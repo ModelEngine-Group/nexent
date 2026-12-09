@@ -15,7 +15,9 @@ from nexent.core.model_service.profiles.instruction_mapping import validate_inst
 from nexent.core.model_service.profiles.parameter_bindings import validate_parameter_bindings
 from nexent.core.model_service.profiles.parameter_rules import compile_parameter_rules, validate_saved_parameter_values
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError, validate_sampling_parameters
-from nexent.core.model_service.profiles.request_parameters import _set, _tokens, apply_extra_api_parameters
+from nexent.core.model_service.profiles.request_parameters import (
+    THINKING_API_PATHS, THINKING_SWITCH_PATHS, _set, _tokens, apply_extra_api_parameters,
+)
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 from nexent.core.models.message_utils import merge_system_messages
 from nexent.core.models.sampling import without_unset_sampling
@@ -52,6 +54,32 @@ def _finite_float(value):
     if not math.isfinite(number):
         raise ValueError("Invalid JSON number")
     return number
+
+
+_THINKING_KEYS = {"enable_thinking", "reasoning_effort", "reasoning_budget_tokens"}
+
+
+def _legacy_thinking_switches(body):
+    switches = {}
+    for path in THINKING_SWITCH_PATHS:
+        value = body
+        for part in _tokens(path):
+            if not isinstance(value, dict) or part not in value:
+                break
+            value = value[part]
+        else:
+            switches[path] = value
+    return switches
+
+
+def _remove_wire_path(body, tokens):
+    key, *rest = tokens
+    if not rest:
+        body.pop(key, None)
+    elif isinstance(child := body.get(key), dict):
+        _remove_wire_path(child, rest)
+        if not child:
+            body.pop(key)
 
 
 def parse_json(text: str):
@@ -225,6 +253,13 @@ class OpenAIChatAdapter:
             rules = compile_parameter_rules(profile.parameter_rules)
             validate_saved_parameter_values(rules, profile.parameter_values)
             bindings = validate_parameter_bindings(rules, parameter_transform_references())
+            values = profile.parameter_values
+            toggle = values.get("enable_thinking")
+            has_toggle = "enable_thinking" in bindings or type(toggle) is bool
+            can_disable = profile.capabilities.reasoning.can_disable is not False
+            thinking_off = can_disable and (
+                toggle is False or (not has_toggle and values.get("reasoning_effort") == "none")
+            )
             omitted = {"max_tokens", "max_completion_tokens", "max_output_tokens"}
             if request.purpose == "history_summary":
                 omitted.update({"tools", "tool_choice", "parallel_tool_calls", "functions", "function_call"})
@@ -232,6 +267,9 @@ class OpenAIChatAdapter:
                 omitted.update({"tools", "tool_choice", "parallel_tool_calls", "response_format", "stop"})
             for key, binding in bindings.items():
                 if key in omitted or binding["path"].split("/")[1] in omitted:
+                    continue
+                if key in _THINKING_KEYS and (thinking_off or values.get(key) is None or
+                                              (key == "enable_thinking" and toggle is False)):
                     continue
                 if key in {"temperature", "top_p"} and (
                     getattr(profile.capabilities.sampling, key).status == "unsupported"
@@ -244,7 +282,19 @@ class OpenAIChatAdapter:
             body = apply_extra_api_parameters(
                 body, [entry for entry in profile.extra_api_parameters if entry["path"].split("/")[1] not in omitted],
                 parameter_paths=[binding["path"] for binding in bindings.values()],
+                ignored_thinking_paths=THINKING_API_PATHS if has_toggle or thinking_off or not can_disable else (),
             )
+            if not has_toggle and not thinking_off and can_disable:
+                # Manual legacy switches matter only when no canonical switch controls this request.
+                switches = _legacy_thinking_switches(body)
+                if any(value is False or (isinstance(value, str) and value.lower() in {"false", "disabled"})
+                       for value in switches.values()):
+                    paths = (*THINKING_API_PATHS, *(binding["path"] for key, binding in bindings.items()
+                                                   if key in _THINKING_KEYS))
+                else:
+                    paths = THINKING_SWITCH_PATHS if len(switches) > 1 else ()
+                for path in paths:
+                    _remove_wire_path(body, _tokens(path))
             for parameter in omitted:
                 body.pop(parameter, None)
             try:

@@ -7,6 +7,7 @@ import { Form, Input, InputNumber, Select, Switch, Button } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { SamplingInput } from "./SamplingInput";
+import { cn } from "@/lib/utils";
 import { isSamplingField, validSampling } from "@/lib/modelSamplingParameters";
 import type { ModelParameterRule } from "@/types/modelProfile";
 
@@ -20,6 +21,7 @@ interface ModelParameterFieldProps {
   hideReset?: boolean;
   scope?: "outlet" | "conversation";
   inModelSelector?: boolean;
+  hideThinkingHint?: boolean;
   onChange: (key: string, value: unknown) => void;
   onReset: (key: string) => void;
 }
@@ -34,10 +36,15 @@ export function ModelParameterField({
   hideReset = false,
   scope = "outlet",
   inModelSelector = false,
+  hideThinkingHint = false,
   onChange,
   onReset,
 }: ModelParameterFieldProps) {
   const { t } = useTranslation();
+  const effort = rule.key === "reasoning_effort";
+  const budget = rule.key === "reasoning_budget_tokens";
+  const thinkingDegree = effort || budget;
+  const resetOnLeft = inModelSelector || (thinkingDegree && scope === "conversation");
   const value = Object.hasOwn(values, rule.key)
     ? values[rule.key]
     : fallbackValues[rule.key];
@@ -50,13 +57,15 @@ export function ModelParameterField({
     !rule.editable || !rule.allowed_scopes.includes(scope) || pending;
   const options = rule.schema.enum;
   const types = [rule.schema.type].flat();
+  const effortLabel = (option: unknown) =>
+    t(`modelProfile.thinkingLevel.${String(option)}`, { defaultValue: String(option) });
   let control;
   if (Array.isArray(options))
     control = (
       <Select
         className={
           inModelSelector
-            ? "!w-auto min-w-28 max-w-full [&.ant-select-disabled]:!bg-transparent"
+            ? "!w-auto min-w-0 max-w-full [&_.ant-select-content]:justify-end [&_.ant-select-placeholder]:text-right [&.ant-select-disabled]:!bg-transparent"
             : undefined
         }
         variant={inModelSelector ? "borderless" : "outlined"}
@@ -74,6 +83,8 @@ export function ModelParameterField({
         styles={
           inModelSelector
             ? {
+                root: { paddingInline: 4 },
+                content: { marginInlineEnd: 2 },
                 popup: {
                   root: {
                     zIndex: 1200,
@@ -99,22 +110,18 @@ export function ModelParameterField({
             ? "error"
             : undefined
         }
-        value={value === undefined ? undefined : JSON.stringify(value)}
+        value={value === undefined || (effort && value === null) ? undefined : JSON.stringify(value)}
         disabled={disabled}
         options={options
           .filter(
             (option) =>
-              samplingField === undefined ||
-              (option != null && validSampling(samplingField, option, rule.schema))
+              (!effort || option != null) &&
+              (samplingField === undefined ||
+                (option != null && validSampling(samplingField, option, rule.schema)))
           )
           .map((option) => ({
             value: JSON.stringify(option),
-            label:
-              rule.key === "reasoning_effort"
-                ? t(`modelProfile.thinkingLevel.${String(option)}`, {
-                    defaultValue: String(option),
-                  })
-                : String(option),
+            label: effort ? effortLabel(option) : String(option),
           }))}
         onChange={(selected) => {
           if (selected !== undefined) onChange(rule.key, JSON.parse(selected));
@@ -153,14 +160,12 @@ export function ModelParameterField({
   else if (types.some((type) => type === "number" || type === "integer"))
     control = (
       <InputNumber
-        className="!w-full"
+        className={inModelSelector && budget ? "!w-full [&_input]:text-right" : "!w-full"}
+        suffix={
+          budget && (inModelSelector || scope === "outlet") ? "Tokens" : undefined
+        }
         aria-label={label ?? rule.key}
         value={typeof value === "number" ? value : null}
-        placeholder={
-          inModelSelector && rule.key === "reasoning_budget_tokens"
-            ? t("modelProfile.thinkingModeOption.default")
-            : undefined
-        }
         disabled={disabled}
         min={
           typeof rule.schema.minimum === "number"
@@ -176,7 +181,7 @@ export function ModelParameterField({
           types.includes("integer") && !types.includes("number") ? 0 : undefined
         }
         onChange={(next) => {
-          if (next !== null || types.includes("null"))
+          if (next !== null || (!budget && types.includes("null")))
             onChange(rule.key, next);
           else onReset(rule.key);
         }}
@@ -219,6 +224,18 @@ export function ModelParameterField({
         onChange={(event) => onChange(rule.key, event.target.value)}
       />
     );
+  const reset = !hideReset &&
+    Object.hasOwn(values, rule.key) &&
+    !disabled &&
+    !(scope === "outlet" && rule.required) && (
+      <Button
+        className="!w-8 !shrink-0 !px-0"
+        aria-label={resetLabel ?? t("modelProfile.reset")}
+        title={resetLabel ?? t("modelProfile.reset")}
+        icon={<RotateCcw size={14} />}
+        onClick={() => onReset(rule.key)}
+      />
+    );
   return (
     <Form.Item
       required={scope === "outlet" && rule.required}
@@ -232,24 +249,61 @@ export function ModelParameterField({
       <div
         className={
           inModelSelector
-            ? "flex min-h-8 min-w-0 items-center gap-2 [&>.ant-select]:shrink-0 [&>.ant-switch]:shrink-0"
-            : "flex min-h-8 items-center gap-2 [&>.ant-select]:w-full [&>.ant-switch]:shrink-0"
+            ? "grid min-h-8 grid-cols-[2rem_minmax(0,1fr)] items-center gap-2"
+            : "flex min-h-8 items-center gap-2 [&>.ant-select]:w-full [&>.ant-select]:min-w-0 [&>.ant-input-number]:min-w-0 [&>.ant-switch]:shrink-0"
         }
       >
-        {control}
-        {!hideReset &&
-          Object.hasOwn(values, rule.key) &&
-          !disabled &&
-          !(scope === "outlet" && rule.required) && (
-            <Button
-              className="!w-8 !shrink-0 !px-0"
-              aria-label={resetLabel ?? t("modelProfile.reset")}
-              title={resetLabel ?? t("modelProfile.reset")}
-              icon={<RotateCcw size={14} />}
-              onClick={() => onReset(rule.key)}
-            />
-          )}
+        {resetOnLeft && reset}
+        {inModelSelector ? (
+          <div className="col-start-2 row-start-1 flex min-w-0 justify-end">
+            {control}
+          </div>
+        ) : control}
+        {!resetOnLeft && reset}
       </div>
+      {thinkingDegree && !hideThinkingHint && (
+        <ThinkingDegreeHint rule={rule} value={value} className="mt-1" />
+      )}
     </Form.Item>
+  );
+}
+
+export function ThinkingDegreeHint({
+  rule,
+  value,
+  className,
+}: {
+  rule: ModelParameterRule;
+  value: unknown;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  if (value != null || rule.required) return null;
+
+  const { enum: options, minimum, maximum } = rule.schema;
+  let domain = "";
+  if (rule.key === "reasoning_effort" && Array.isArray(options)) {
+    const choices = options
+      .filter((option) => option != null)
+      .map((option) =>
+        t(`modelProfile.thinkingLevel.${String(option)}`, {
+          defaultValue: String(option),
+        })
+      )
+      .join(t("modelProfile.thinkingChoiceSeparator"));
+    if (choices) domain = t("modelProfile.thinkingEffortChoices", { choices });
+  } else if (rule.key === "reasoning_budget_tokens") {
+    if (typeof minimum === "number" && typeof maximum === "number")
+      domain = t("modelProfile.thinkingBudgetRange", { minimum, maximum });
+    else if (typeof minimum === "number")
+      domain = t("modelProfile.thinkingBudgetMinimum", { minimum });
+    else if (typeof maximum === "number")
+      domain = t("modelProfile.thinkingBudgetMaximum", { maximum });
+  }
+
+  return (
+    <p className={cn("text-xs text-muted-foreground", className)}>
+      {domain} {t("modelProfile.thinkingBlankUsesDefault")}
+    </p>
   );
 }

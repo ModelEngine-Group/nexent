@@ -14,11 +14,9 @@ import {
   ModelSamplingFields,
 } from "@/components/chat/ModelParameterSettings";
 import {
-  detectThinkingMode,
   thinkingEnabled,
   thinkingDisplayState,
   enabledThinkingEffort,
-  thinkingDegreePrefill,
 } from "./ModelThinkingSettings";
 import { ModelThinkingToggle } from "@/components/chat/ModelThinkingToggle";
 
@@ -28,6 +26,7 @@ import {
   patchConversationModelPreferences,
 } from "@/services/modelProfileService";
 import { patchModelDraft, readModelDraft } from "@/lib/conversationModelDrafts";
+import { cn } from "@/lib/utils";
 import type { ConversationModelPreferenceView } from "@/types/modelProfile";
 import { ModelParameterField } from "./ModelParameterField";
 import { modelPreferenceErrorMessage } from "@/lib/modelPreferenceErrors";
@@ -136,7 +135,7 @@ export function ConversationModelParameterSummary({
     typeof effort === "string"
       ? t(`modelProfile.thinkingLevel.${effort}`, { defaultValue: effort })
       : typeof budget === "number"
-        ? `${budget} Token`
+        ? `${budget} Tokens`
         : degree
           ? t("modelProfile.thinkingModeOption.default")
           : undefined;
@@ -210,26 +209,6 @@ export function ConversationModelParameters({
               .map((rule) => rule.key)
           : [];
       const values: Record<string, unknown> = reset ? {} : { [key]: value };
-      if (key === "enable_thinking" && value === true) {
-        const effective = {
-          ...preferenceDefaults(query.data, conversationId, agentDefaults),
-          ...query.data!.parameter_values,
-        };
-        const mode = detectThinkingMode(query.data!.field_specs, effective);
-        const degreeKey =
-          mode === "effort" ? "reasoning_effort" : "reasoning_budget_tokens";
-        const rule = query.data!.field_specs.find(
-          (item) =>
-            item.key === degreeKey &&
-            item.editable &&
-            item.allowed_scopes.includes("conversation")
-        );
-        const prefill =
-          effective[degreeKey] ??
-          thinkingDegreePrefill(rule, mode, query.data!.output_limit);
-        if (rule && effective[degreeKey] === undefined && prefill !== undefined)
-          values[degreeKey] = prefill;
-      }
       return savePreferences({
         parameter_values: values,
         delete_parameters: reset ? [key] : removed,
@@ -302,14 +281,19 @@ export function ConversationModelParameters({
           <Form
             layout="horizontal"
             colon={false}
-            className="[&_.ant-form-item]:!mb-1 [&_.ant-form-item-row]:!flex-nowrap [&_.ant-form-item-row]:!items-center [&_.ant-form-item-label]:!flex-none [&_.ant-form-item-label]:!pb-0 [&_.ant-form-item-label]:!text-left [&_.ant-form-item-control]:!min-w-0 [&_.ant-form-item-control]:!flex-1"
+            className={cn(
+              "py-1 [&_.ant-form-item]:!mb-0 [&_.ant-form-item-row]:!flex-nowrap [&_.ant-form-item-row]:!items-center [&_.ant-form-item-row]:justify-between [&_.ant-form-item-row]:gap-2 [&_.ant-form-item-label]:!min-w-0 [&_.ant-form-item-label]:!flex-[0_1_auto] [&_.ant-form-item-label]:!pb-0 [&_.ant-form-item-label]:!text-left [&_.ant-form-item-label>label]:!h-auto [&_.ant-form-item-label>label]:whitespace-normal [&_.ant-form-item-control]:!min-w-0",
+              degree.key === "reasoning_budget_tokens"
+                ? "[&_.ant-form-item-control]:!w-[12.5rem] [&_.ant-form-item-control]:!flex-[0_1_12.5rem]"
+                : "[&_.ant-form-item-control]:!w-40 [&_.ant-form-item-control]:!flex-[0_1_10rem]"
+            )}
           >
             <ModelParameterField
               rule={degree}
               label={
                 degree.key === "reasoning_effort"
                   ? t("chat.modelSelector.reasoningEffort")
-                  : undefined
+                  : t("modelProfile.thinkingBudget")
               }
               values={saved?.parameter_values ?? {}}
               fallbackValues={defaults}

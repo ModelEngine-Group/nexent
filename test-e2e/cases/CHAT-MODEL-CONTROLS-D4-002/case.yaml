@@ -74,9 +74,12 @@ case:
   - order: 5
     action: At 908 by 608 CSS pixels in Chinese and English, select and reset a long effort label on an outlet with
       no effort or sampling defaults. Open Advanced settings, restore sampling defaults and dismiss with Escape.
+      Compare the menu with short, longer and very long model names. Set and restore a thinking budget without an inherited value.
     expected: The choice and reset labels are readable, the effort selector is at most 128 CSS pixels wide, and its
       value agrees with the summary. The sampling panel, readable range placeholders and reset button fit inside
-      the viewport. After Escape the parent menu still allows effort selection.
+      the viewport. After Escape the parent menu still allows effort selection. The menu grows with the model name
+      up to 320 CSS pixels. Longer names are truncated and expose the full name on hover. Reset is left of each degree
+      control, restoring effort keeps the input right-aligned, and restoring an unset budget shows the range guidance.
   expected_results:
   - Candidate scope, thread isolation and existing reset/restore behavior remain correct across all entries.
   - Running/invalid states guard changes and recover after permitted cancel/reselection with original input and valid drafts

@@ -426,6 +426,14 @@ export function ModelOutletAddForm({
           capabilities: editing.profile.capabilities,
         }
       : undefined);
+  const reasoningSupported =
+    (view?.capabilities.reasoning as { status?: string } | undefined)
+      ?.status === "supported";
+  const outletThinkingEnabled = thinkingEnabled(
+    view?.field_specs ?? [],
+    { ...view?.parameter_values, ...values },
+    reasoningSupported
+  );
   const appliedProvider = fullPreview
     ? fullPreview.selected.provider
     : editing && !selectionChanged
@@ -1014,54 +1022,15 @@ export function ModelOutletAddForm({
             }
             thinking={
               <div className="space-y-3">
-                {view &&
-                  ("selected" in view
-                    ? view.selected.provider === null
-                    : !editing?.profile.provider_key) &&
-                  view.field_specs.some(
-                    (rule) => rule.key === "enable_thinking" && rule.editable
-                  ) && (
-                    <Form.Item
-                      label={t("modelProfile.thinkingControl")}
-                      tooltip={t("modelProfile.thinkingControlHelp")}
-                    >
-                      <Select
-                        aria-label={t("modelProfile.thinkingControl")}
-                        value={thinkingControl}
-                        disabled={save.isPending}
-                        onChange={(format: ThinkingControlFormat) =>
-                          setThinkingControl(format)
-                        }
-                        options={(
-                          [
-                            "profile_default",
-                            "enable_thinking",
-                            "thinking_type",
-                            "chat_template",
-                          ] as const
-                        ).map((format) => ({
-                          value: format,
-                          label: t(`modelProfile.thinkingFormat.${format}`),
-                        }))}
-                        getPopupContainer={(trigger) => trigger.parentElement!}
-                      />
-                    </Form.Item>
-                  )}
                 <ModelThinkingSettings
                   layout="panel"
-                  reasoningSupported={
-                    (
-                      view?.capabilities.reasoning as
-                        { status?: string } | undefined
-                    )?.status === "supported"
-                  }
+                  reasoningSupported={reasoningSupported}
                   canDisable={
                     (
                       view?.capabilities.reasoning as
                         { can_disable?: boolean | null } | undefined
                     )?.can_disable
                   }
-                  outputLimit={limits.output_limit ?? inheritedOutputLimit}
                   prefillReady={
                     !!preview.data &&
                     !preview.isFetching &&
@@ -1109,6 +1078,49 @@ export function ModelOutletAddForm({
                       : changeValue(key, value)
                   }
                 />
+                {outletThinkingEnabled && view &&
+                  ("selected" in view
+                    ? view.selected.provider === null
+                    : !editing?.profile.provider_key) &&
+                  view.field_specs.some(
+                    (rule) => rule.key === "enable_thinking" && rule.editable
+                  ) && (
+                    <details className="rounded-md border border-border px-3">
+                      <summary className="cursor-pointer py-2 text-sm">
+                        {t("modelProfile.thinkingControl")}
+                      </summary>
+                      <p className="mb-2 text-xs text-muted-foreground">
+                        {t("modelProfile.thinkingControlHelp")}
+                      </p>
+                      <ul className="mb-3 list-disc space-y-1 ps-5 text-xs text-muted-foreground">
+                        {(["enable_thinking", "thinking_type", "chat_template"] as const).map((format) => (
+                          <li key={format}>{t(`modelProfile.thinkingFormatExample.${format}`)}</li>
+                        ))}
+                      </ul>
+                      <Form.Item>
+                        <Select
+                          aria-label={t("modelProfile.thinkingControl")}
+                          value={thinkingControl}
+                          disabled={save.isPending}
+                          onChange={(format: ThinkingControlFormat) =>
+                            setThinkingControl(format)
+                          }
+                          options={(
+                            [
+                              "profile_default",
+                              "enable_thinking",
+                              "thinking_type",
+                              "chat_template",
+                            ] as const
+                          ).map((format) => ({
+                            value: format,
+                            label: t(`modelProfile.thinkingFormat.${format}`),
+                          }))}
+                          getPopupContainer={(trigger) => trigger.parentElement!}
+                        />
+                      </Form.Item>
+                    </details>
+                  )}
               </div>
             }
             tools={

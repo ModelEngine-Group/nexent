@@ -36,10 +36,7 @@ def test_explicit_thinking_binding_preserves_false_and_survives_storage(preset, 
     prepared = OpenAIChatAdapter().prepare_http_request(ModelRequest(request_id="thinking-test", outlet_id=42,
         config_revision=restored.config_revision, messages=[ModelMessage(semantic_role="user_input",
         content_parts=[{"type":"text","text":"hello"}])]), restored)
-    actual = prepared.json_body
-    for part in path.strip("/").split("/"):
-        actual = actual[part]
-    assert actual == value
+    assert path.split("/")[1] not in prepared.json_body
 
 
 def test_edit_restores_the_original_without_reloading_atoms():

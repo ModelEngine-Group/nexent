@@ -578,10 +578,12 @@ it("suggests qwen3.8, exposes thinking controls and keeps capacity settings to t
     () =>
       expect(api.previewModelProfile.mock.calls.at(-1)?.[0]).toMatchObject({
         thinking_mode: "effort",
-        parameter_values: { enable_thinking: true, reasoning_effort: "low" },
+        parameter_values: { enable_thinking: true },
       }),
     { timeout: 7000 }
   );
+  expect(api.previewModelProfile.mock.calls.at(-1)?.[0].parameter_values)
+    .not.toHaveProperty("reasoning_effort");
   fireEvent.mouseDown(
     screen.getByRole("combobox", { name: "modelProfile.thinkingDegree" })
   );
@@ -1221,7 +1223,7 @@ it.each([false, true])(
   30000
 );
 
-it("MP-03 prefills thinking before model identity is available even with an endpoint", async () => {
+it("MP-03 leaves thinking budget empty before model identity is available even with an endpoint", async () => {
   manualPreviewConfiguration();
   setup();
   fireEvent.change(screen.getByLabelText("modelProfile.endpoint"), {
@@ -1244,7 +1246,7 @@ it("MP-03 prefills thinking before model identity is available even with an endp
         screen.getByRole("spinbutton", {
           name: "modelProfile.thinkingDegree",
         })
-      ).toHaveValue("8000"),
+      ).toHaveValue(""),
     { timeout: 5000 }
   );
   fireEvent.change(screen.getByLabelText("modelProfile.requestModel"), {
@@ -1253,7 +1255,9 @@ it("MP-03 prefills thinking before model identity is available even with an endp
   await waitForSaveReady();
   expect(
     api.previewModelProfile.mock.calls.at(-1)?.[0].parameter_values
-  ).toMatchObject({ enable_thinking: true, reasoning_budget_tokens: 8000 });
+  ).toMatchObject({ enable_thinking: true });
+  expect(api.previewModelProfile.mock.calls.at(-1)?.[0].parameter_values)
+    .not.toHaveProperty("reasoning_budget_tokens");
 });
 
 const checkButton = () =>

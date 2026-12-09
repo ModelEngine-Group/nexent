@@ -7090,8 +7090,20 @@
     "inheritedOutputLimit": "模型出口支持的输出上限；单次请求的输出长度由运行时结合上下文预算决定。",
     "maximumOutput": "最大输出长度（Token）",
     "thinkingGroup": "思考配置",
-    "thinkingControl": "思考开关字段格式",
-    "thinkingControlHelp": "通常沿用档案。自定义服务需按其 API 选择，选择本身不代表已验证。",
+    "thinkingControl": "思考开关的请求格式",
+    "thinkingControlHelp": "通常保留默认。自定义服务需要指定格式时，请按该服务的 API 文档选择。",
+    "thinkingFormatExample": {
+      "enable_thinking": "阿里云百炼 · enable_thinking",
+      "thinking_type": "DeepSeek 官方 Chat Completions API · thinking.type",
+      "chat_template": "vLLM 部署 Qwen3 · chat_template_kwargs.enable_thinking"
+    },
+    "thinkingBudget": "思考预算",
+    "thinkingChoiceSeparator": "、",
+    "thinkingEffortChoices": "可选档位为{{choices}}。",
+    "thinkingBudgetRange": "可填 {{minimum}}–{{maximum}} Tokens。",
+    "thinkingBudgetMinimum": "至少 {{minimum}} Tokens。",
+    "thinkingBudgetMaximum": "最多 {{maximum}} Tokens。",
+    "thinkingBlankUsesDefault": "留空使用模型服务默认值。",
     "thinkingDefaultHint": "档案未声明可用的思考开关；将使用服务默认行为，也可手动指定字段格式。",
     "thinkingFormat": {
       "profile_default": "沿用档案 / 服务默认",

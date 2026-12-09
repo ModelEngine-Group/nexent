@@ -7093,8 +7093,20 @@
     "inheritedOutputLimit": "Output capability of this model outlet. The runtime determines each request’s output length using its context budget.",
     "maximumOutput": "Maximum output length (tokens)",
     "thinkingGroup": "Thinking settings",
-    "thinkingControl": "Thinking switch field format",
-    "thinkingControlHelp": "Normally inherit the profile. For custom services, select the documented API format. This does not verify support.",
+    "thinkingControl": "Thinking toggle request format",
+    "thinkingControlHelp": "Keep the default unless your custom service requires a specific format. Follow its API docs.",
+    "thinkingFormatExample": {
+      "enable_thinking": "Alibaba Cloud Model Studio · enable_thinking",
+      "thinking_type": "Official DeepSeek Chat Completions API · thinking.type",
+      "chat_template": "Qwen3 served by vLLM · chat_template_kwargs.enable_thinking"
+    },
+    "thinkingBudget": "Thinking budget",
+    "thinkingChoiceSeparator": ", ",
+    "thinkingEffortChoices": "Available levels are {{choices}}.",
+    "thinkingBudgetRange": "Enter {{minimum}}–{{maximum}} tokens.",
+    "thinkingBudgetMinimum": "At least {{minimum}} tokens.",
+    "thinkingBudgetMaximum": "Up to {{maximum}} tokens.",
+    "thinkingBlankUsesDefault": "Leave blank to use the model service default.",
     "thinkingDefaultHint": "No thinking switch is declared. Use the service default or select an explicit field format.",
     "thinkingFormat": {
       "profile_default": "Profile / service default",

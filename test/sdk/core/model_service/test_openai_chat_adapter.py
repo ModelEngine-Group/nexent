@@ -89,7 +89,7 @@ def test_prepare_exact_profile_parameters_roles_and_media_without_mutation(profi
         {"role": "system", "content": "rules"},
         {"role": "user", "content": media},
     ]
-    assert body["enable_thinking"] is False
+    assert {"enable_thinking", "reasoning_effort", "thinking_budget", "max_tokens"}.isdisjoint(body)
     assert req.messages[1].content_parts == media
     assert "api_key" not in body
 

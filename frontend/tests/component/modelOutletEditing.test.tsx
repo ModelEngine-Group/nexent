@@ -32,6 +32,7 @@ vi.mock("react-i18next", () => ({
 }));
 // The shared field's actual structured-value behavior is covered by modelOutletAddForm.
 vi.mock("../../components/model/ModelParameterField", () => ({
+  ThinkingDegreeHint: () => null,
   ModelParameterField: ({
     rule,
     onChange,
@@ -147,6 +148,71 @@ beforeEach(() => {
   });
   api.patchConversationModelPreferences.mockResolvedValue(undefined);
 });
+
+it("shows the saved thinking format only while thinking is enabled", async () => {
+  const saved = await api.getModelOutlet();
+  saved.profile.parameter_rules.push({
+    ...rule,
+    key: "enable_thinking",
+    ui_group: "reasoning",
+    schema: { type: "boolean" },
+  });
+  saved.profile.parameter_values.enable_thinking = false;
+  saved.profile.capabilities.reasoning = { status: "supported" };
+  saved.profile.provenance = {
+    provider_metadata: { operator_thinking: { preset: "chat_template" } },
+  };
+  saved.profile.extra_api_parameters = [
+    { path: "/chat_template_kwargs/enable_thinking", value: "false" },
+  ];
+  api.updateModelOutlet.mockImplementation(async (_id, patch) => {
+    Object.assign(saved.profile.parameter_values, patch.parameter_values);
+    return { config_revision: ++saved.config_revision };
+  });
+
+  const open = () => setup(
+    <ModelOutletEditDialog modelId={42} onClose={vi.fn()} onSuccess={vi.fn()} />
+  );
+  const format = "modelProfile.thinkingControl";
+  const toggle = () => screen.getByRole("switch", { name: "modelProfile.thinkingToggle" });
+  const save = async (enabled: boolean, call: number) => {
+    await waitFor(() => expect(api.previewModelOutletPatch.mock.calls.at(-1)?.[1]).toMatchObject({
+      parameter_values: { enable_thinking: enabled },
+    }));
+    await waitForEditSaveReady();
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(api.updateModelOutlet).toHaveBeenCalledTimes(call));
+    expect(api.updateModelOutlet.mock.calls[call - 1][1]).toMatchObject({
+      parameter_values: { enable_thinking: enabled },
+      thinking_control: "chat_template",
+      extra_api_parameters: saved.profile.extra_api_parameters,
+    });
+  };
+
+  const first = open();
+  await screen.findByRole("switch", { name: "modelProfile.thinkingToggle" });
+  expect(toggle()).not.toBeChecked();
+  expect(screen.queryByText(format, { selector: "summary" })).not.toBeInTheDocument();
+  fireEvent.click(toggle());
+  expect(screen.getByText(format, { selector: "summary" })).toBeInTheDocument();
+  fireEvent.click(toggle());
+  expect(screen.queryByText(format, { selector: "summary" })).not.toBeInTheDocument();
+  fireEvent.click(toggle());
+  await save(true, 1);
+  first.unmount();
+
+  const reopened = open();
+  expect(await screen.findByRole("switch", { name: "modelProfile.thinkingToggle" })).toBeChecked();
+  expect(screen.getByText(format, { selector: "summary" })).toBeInTheDocument();
+  fireEvent.click(toggle());
+  expect(screen.queryByText(format, { selector: "summary" })).not.toBeInTheDocument();
+  await save(false, 2);
+  reopened.unmount();
+
+  open();
+  expect(await screen.findByRole("switch", { name: "modelProfile.thinkingToggle" })).not.toBeChecked();
+  expect(screen.queryByText(format, { selector: "summary" })).not.toBeInTheDocument();
+}, 30000);
 
 it("UI-LAYOUT-08 edits visible saved parameters and the displayed revision without echoing credential references or clearing an omitted key", async () => {
   const success = vi.fn();

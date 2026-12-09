@@ -136,6 +136,7 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
     await page.setViewportSize(viewport);
     state.omitEffortDefault = true;
     state.omitSamplingDefaults = true;
+    const compactWidths: number[] = [];
     const requestCount = state.requests.length;
     const preferenceWrites: string[] = [];
     page.on("request", request => {
@@ -154,6 +155,10 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
       await chooseModel(page, "Effort B");
       await openControls(page);
       const menu = settings(page);
+      await expectWithinViewport(menu, viewport.width, viewport.height);
+      const compactWidth = (await menu.boundingBox())!.width;
+      compactWidths.push(compactWidth);
+      expect(compactWidth).toBeLessThan(300);
       const toggle = menu.getByRole("switch");
       await expect(toggle).toBeEnabled();
       if ((await toggle.getAttribute("aria-checked")) !== "true") await toggle.click();
@@ -165,11 +170,18 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
       await expectReadableLabel(select, choice);
       await expect.poll(async () => (await select.boundingBox())?.width ?? Infinity).toBeLessThanOrEqual(128);
       await expect(trigger(page)).toContainText(choice);
-      await menu.getByRole("button", { name: resetEffort }).click();
+      const reset = menu.getByRole("button", { name: resetEffort });
+      const resetBox = (await reset.boundingBox())!;
+      const selectBox = (await select.boundingBox())!;
+      expect(resetBox.x + resetBox.width).toBeLessThanOrEqual(selectBox.x);
+      const selectRight = (await select.boundingBox())!;
+      await reset.click();
       await expect(trigger(page)).toContainText(fallback);
       await page.keyboard.press("Escape");
       await openControls(page);
       await expectReadableLabel(select, fallback);
+      const restoredSelect = (await select.boundingBox())!;
+      expect(Math.abs(restoredSelect.x + restoredSelect.width - selectRight.x - selectRight.width)).toBeLessThanOrEqual(1);
 
       await menu.getByRole("button", { name: advanced, exact: true }).click();
       const panel = page.getByRole("region", { name: advanced, exact: true });
@@ -201,6 +213,55 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
       await select.click();
       await expect(popup.getByText(choice, { exact: true })).toBeVisible();
     }
+
+    let previousWidth = Math.max(...compactWidths);
+    for (const name of ["Effort B Extended Reasoning Model", `Effort B ${"Extended ".repeat(24)}Model`]) {
+      state.effortModelName = name;
+      await page.goto(`${root}/zh/workbench`);
+      await openControls(page);
+      const menu = settings(page);
+      await expectWithinViewport(menu, viewport.width, viewport.height);
+      await expect(menu.getByTitle(name, { exact: true })).toBeVisible();
+      const width = (await menu.boundingBox())!.width;
+      expect(width).toBeGreaterThan(previousWidth);
+      expect(width).toBeLessThanOrEqual(320);
+      previousWidth = width;
+    }
+    await expect.poll(() => settings(page).getByTitle(state.effortModelName, { exact: true }).evaluate(label =>
+      label.scrollWidth > label.clientWidth
+    )).toBe(true);
+
+    state.omitBudgetDefault = true;
+    await page.goto(`${root}/zh/workbench`);
+    await chooseModel(page, "Budget B");
+    await openControls(page);
+    const menu = settings(page);
+    await menu.getByRole("switch").click();
+    const budget = menu.getByRole("spinbutton", { name: "思考预算", exact: true });
+    await expect(budget).toHaveValue("");
+    await expect(menu.getByText("Tokens", { exact: true })).toBeVisible();
+    await expect(menu.getByText(/可填 1024–8192 Tokens.*留空使用模型服务默认值/)).toBeVisible();
+    await budget.fill("3072");
+    await budget.press("Tab");
+    await expect(budget).toHaveValue("3072");
+    await expect(trigger(page)).toContainText("3072 Tokens");
+    await budget.focus();
+    await expect.poll(() => budget.evaluate((input: HTMLInputElement) => {
+      const control = input.closest(".ant-input-number")!;
+      const actions = control.querySelector(".ant-input-number-actions")!.getBoundingClientRect();
+      const unit = control.querySelector(".ant-input-number-suffix")!.getBoundingClientRect();
+      return actions.width > 20 && unit.right <= actions.left && input.scrollWidth <= input.clientWidth;
+    })).toBe(true);
+    await expectWithinViewport(menu, viewport.width, viewport.height);
+    expect((await menu.boundingBox())!.width).toBeLessThanOrEqual(320);
+    const resetBudget = menu.getByRole("button", { name: "继承 Agent / 出口配置" });
+    await expect(resetBudget).toBeEnabled();
+    const resetBudgetBox = (await resetBudget.boundingBox())!;
+    const budgetBox = (await budget.boundingBox())!;
+    expect(resetBudgetBox.x + resetBudgetBox.width).toBeLessThanOrEqual(budgetBox.x);
+    await resetBudget.click();
+    await expect(budget).toHaveValue("");
+
     expect(state.requests).toHaveLength(requestCount);
     expect(preferenceWrites).toEqual([]);
   });

@@ -13,7 +13,7 @@ export async function prepareControls(page: Page, histories: Array<Record<string
   const base = await prepareWorkbench(page, 1, { reasoning: true, histories });
   const state = { ...base, requests: [] as Array<{ path: string; body: any; effective: any; explicit: any }>,
     unavailable: false, delayed: false, release: () => {}, configDelay: 0,
-    omitEffortDefault: false, omitSamplingDefaults: false,
+    omitEffortDefault: false, omitBudgetDefault: false, omitSamplingDefaults: false, effortModelName: "Effort B",
     configGate: undefined as Promise<void> | undefined,
     draft: { ...makeDraft(), model_ids: [1, 3], model_names: ["Default A", "Effort B"] },
   };
@@ -34,7 +34,9 @@ export async function prepareControls(page: Page, histories: Array<Record<string
   };
   const defaults = (id: number) => ({
     ...(!state.omitSamplingDefaults ? { temperature: id === 1 ? 0.6 : 1, top_p: id === 1 ? 0.85 : 1 } : {}),
-    enable_thinking: false, ...(id === 4 ? { reasoning_budget_tokens: 2048 } : id !== 2 && !state.omitEffortDefault ? { reasoning_effort: "low" } : {}) });
+    enable_thinking: false, ...(id === 4
+      ? (state.omitBudgetDefault ? {} : { reasoning_budget_tokens: 2048 })
+      : (id !== 2 && !state.omitEffortDefault ? { reasoning_effort: "low" } : {})) });
   const rules = (id: number) => {
     const rule = (key: string, schema: any, editable = true) => ({ key, schema, visible: true, editable, required: false,
       allowed_scopes: ["conversation"], ui_group: "fixture", ...(key.startsWith("reasoning_") ? { condition: { key: "enable_thinking", op: "eq", value: true } } : {}) });
@@ -106,7 +108,7 @@ export async function prepareControls(page: Page, histories: Array<Record<string
       await route.fulfill({ status: 200, headers: conversationId ? { conversation_id: String(conversationId) } : {}, contentType: "text/event-stream", body: [...events, { type: "done", content: "" }].map(e => `data: ${JSON.stringify(e)}\n\n`).join("") }).catch(() => {});
       return;
     }
-    if (path === "/api/model/list") return json({ data: [model(1, "Default A", effort), model(3, "Effort B", effort),
+    if (path === "/api/model/list") return json({ data: [model(1, "Default A", effort), model(3, state.effortModelName, effort),
       model(4, "Budget B", { status: "supported", source: "catalog", levels: [], controls: [{ type: "budget_tokens", min: 1024, max: 8192 }] }),
       model(2, "Plain Model", { status: "unsupported", levels: [], controls: [], source: "catalog" })] });
     if (path === "/api/config/load_config") {
