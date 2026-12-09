@@ -1,14 +1,13 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { useState } from "react";
-import { Button } from "antd";
+import { Button, Popover } from "antd";
 import { Plus, Tag } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Can } from "@/components/permission/Can";
 import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
 import ResourceTagChips from "@/components/tag/ResourceTagChips";
-import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 
 interface KnowledgeBaseDetailTagsProps {
@@ -24,20 +23,18 @@ export default function KnowledgeBaseDetailTags({
 }: KnowledgeBaseDetailTagsProps) {
   const { t } = useTranslation("common");
   const [assignmentOpen, setAssignmentOpen] = useState(false);
-  const [managementOpen, setManagementOpen] = useState(false);
   const [revision, setRevision] = useState(0);
-  const enabled = assignmentOpen || managementOpen;
+  const enabled = assignmentOpen;
   const { data: libraries, loading: loadingLibraries } = useTagLibraries({
     enabled,
   });
   const library = libraries?.find(
     ({ bucket_key }) => bucket_key === "default_resource"
   );
-  const {
-    data: definitions,
-    loading: loadingDefinitions,
-    refresh,
-  } = useTagDefinitions(library?.bucket_id ?? null, { enabled });
+  const { data: definitions, loading: loadingDefinitions } = useTagDefinitions(
+    library?.bucket_id ?? null,
+    { enabled }
+  );
 
   return (
     <div className="contents">
@@ -54,50 +51,55 @@ export default function KnowledgeBaseDetailTags({
           tagClassName="!m-0 !rounded-full !border-[var(--palette-brand-10)] !bg-[var(--color-select)] !px-2.5 !text-[var(--color-brand)]"
         />
         <Can permission="kb:update">
-          <Button
-            size="small"
-            type="dashed"
-            className="!rounded-full"
-            icon={readOnly ? undefined : <Plus size={14} aria-hidden />}
-            onClick={() => setAssignmentOpen(true)}
-          >
-            {t(
-              readOnly
-                ? "knowledgeBase.action.viewTags"
-                : "tagManagement.action.addTags"
-            )}
-          </Button>
-        </Can>
-        {assignmentOpen && (
-          <ResourceTagAssignmentModal
-            open
-            onClose={() => setAssignmentOpen(false)}
-            resourceType="knowledge_base"
-            resourceId={knowledgeBaseId}
-            definitions={definitions ?? []}
-            definitionsLoading={loadingLibraries || loadingDefinitions}
-            canEdit={!readOnly}
-            onManageDefinitions={
-              readOnly ? undefined : () => setManagementOpen(true)
+          <Popover
+            trigger="click"
+            placement="bottomLeft"
+            open={assignmentOpen}
+            onOpenChange={setAssignmentOpen}
+            destroyOnHidden
+            styles={{ container: { padding: 0 } }}
+            content={
+              <>
+                {assignmentOpen && (
+                  <ResourceTagAssignmentModal
+                    open
+                    onClose={() => setAssignmentOpen(false)}
+                    resourceType="knowledge_base"
+                    resourceId={knowledgeBaseId}
+                    definitions={definitions ?? []}
+                    definitionsLoading={loadingLibraries || loadingDefinitions}
+                    canEdit={!readOnly}
+                    panelHeading={{
+                      title: t("tagManagement.assignmentPanel.knowledgeBase"),
+                      description: t(
+                        "tagManagement.assignmentPanel.resourceHint"
+                      ),
+                    }}
+                    onSaved={() => {
+                      setRevision((value) => value + 1);
+                      onChange?.();
+                    }}
+                  />
+                )}
+              </>
             }
-            onSaved={() => {
-              setRevision((value) => value + 1);
-              onChange?.();
-            }}
-          />
-        )}
-        {managementOpen && library && !readOnly && (
-          <TagDefinitionManagementModal
-            open
-            onClose={() => {
-              setManagementOpen(false);
-              void refresh();
-            }}
-            bucketId={library.bucket_id}
-            bucketName={library.bucket_name}
-            canManage
-          />
-        )}
+          >
+            <Button
+              size="small"
+              type="dashed"
+              className="!rounded-full"
+              aria-haspopup="dialog"
+              aria-expanded={assignmentOpen}
+              icon={readOnly ? undefined : <Plus size={14} aria-hidden />}
+            >
+              {t(
+                readOnly
+                  ? "knowledgeBase.action.viewTags"
+                  : "tagManagement.action.addTags"
+              )}
+            </Button>
+          </Popover>
+        </Can>
       </dd>
     </div>
   );

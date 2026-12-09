@@ -316,21 +316,21 @@ const UploadDropZone = ({
             </p>
             <p
               className={`ant-upload-text ${
-                isCreatingMode ? "!mb-1 text-xs" : "!mb-2 text-base"
+                isCreatingMode ? "!mb-1 !text-body-2" : "!mb-2 text-base"
               }`}
             >
               {t("knowledgeBase.upload.dragHint")}
             </p>
             <p
               className={`ant-upload-hint text-gray-500 ${
-                isCreatingMode ? "text-xs" : ""
+                isCreatingMode ? "!text-body-1" : ""
               }`}
             >
               {t("knowledgeBase.upload.supportedFormats")}
             </p>
             <p
               className={`ant-upload-hint text-gray-500 ${
-                isCreatingMode ? "!mt-0 text-xs" : "!mt-1"
+                isCreatingMode ? "!mt-0 !text-body-1" : "!mt-1"
               }`}
             >
               {t("knowledgeBase.upload.fileSizeLimit", {

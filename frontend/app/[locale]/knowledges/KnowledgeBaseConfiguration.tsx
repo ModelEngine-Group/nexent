@@ -1335,7 +1335,7 @@ function DataConfig({ isActive }: DataConfigProps) {
                       <h2 className="text-lg font-semibold">
                         {t("document.title.createNew")}
                       </h2>
-                      <p className="mt-1 text-sm font-normal text-[var(--color-text-secondary)]">
+                      <p className="mt-1 text-body-1 font-normal text-[var(--color-text-secondary)]">
                         {t("knowledgeBase.create.subtitle")}
                       </p>
                     </div>
@@ -1439,7 +1439,7 @@ function DataConfig({ isActive }: DataConfigProps) {
             </>
           ) : (
             <div className="flex h-full min-h-0 flex-col">
-              <header className="flex min-h-16 shrink-0 items-center border-b border-gray-200 bg-[var(--navigation-surface)] px-4 py-3 sm:px-6">
+              <header className="flex min-h-16 shrink-0 items-center border-b border-gray-200 bg-[var(--navigation-surface)] py-3">
                 <Button
                   type="text"
                   className="!inline-flex !h-10 min-w-0 max-w-full !gap-2 !rounded-lg !bg-white !px-3 hover:!bg-[var(--color-select)]"

@@ -60,16 +60,16 @@ export default function KnowledgeBaseCreateSettings({
     <>
       <section className="space-y-4 border-t border-[var(--color-border-separator)] px-6 py-5">
         <div className="grid gap-1">
-          <h3 className="text-base font-semibold">
+          <h3 className="text-body-3 font-semibold">
             {t("knowledgeBase.create.advancedSettings")}
           </h3>
-          <p className="text-sm text-[var(--color-text-secondary)]">
+          <p className="text-body-1 text-[var(--color-text-secondary)]">
             {t("knowledgeBase.create.storageHint")}
           </p>
         </div>
         {onPreserveSourceFileChange && (
           <div className="grid gap-2">
-            <label htmlFor="kb-create-copy">
+            <label htmlFor="kb-create-copy" className="text-body-2 font-medium">
               {copyLabel} <span className="text-[var(--color-error)]">*</span>
             </label>
             <Select
@@ -94,7 +94,7 @@ export default function KnowledgeBaseCreateSettings({
             />
             <p
               id="kb-create-copy-hint"
-              className="text-sm text-[var(--color-text-secondary)]"
+              className="text-body-1 text-[var(--color-text-secondary)]"
             >
               {t("knowledgeBase.create.copyHint")}
             </p>
@@ -102,9 +102,9 @@ export default function KnowledgeBaseCreateSettings({
         )}
         {onQuotaLimitBytesChange && (
           <div className="grid gap-2">
-            <label htmlFor="kb-create-quota">
+            <label htmlFor="kb-create-quota" className="text-body-2 font-medium">
               {quotaLabel}{" "}
-              <span className="text-[var(--color-text-secondary)]">
+              <span className="text-body-1 font-normal text-[var(--color-text-secondary)]">
                 {t("knowledgeBase.create.optional")}
               </span>
             </label>
@@ -140,7 +140,7 @@ export default function KnowledgeBaseCreateSettings({
             </div>
             <p
               id="kb-create-quota-hint"
-              className="text-sm text-[var(--color-text-secondary)]"
+              className="text-body-1 text-[var(--color-text-secondary)]"
             >
               {t("knowledgeBase.create.quotaHint")}
             </p>
@@ -151,10 +151,10 @@ export default function KnowledgeBaseCreateSettings({
       <Can permission="kb.groups:update">
         <section className="space-y-4 border-t border-[var(--color-border-separator)] px-6 py-5">
           <div>
-            <h3 id="kb-create-access" className="text-base font-semibold">
+            <h3 id="kb-create-access" className="text-body-3 font-semibold">
               {t("knowledgeBase.detail.access")}
             </h3>
-            <p className="text-sm text-[var(--color-text-secondary)]">
+            <p className="text-body-1 text-[var(--color-text-secondary)]">
               {t("knowledgeBase.create.accessHint")}
             </p>
           </div>
@@ -177,11 +177,11 @@ export default function KnowledgeBaseCreateSettings({
                     className="shrink-0 text-[var(--color-text-secondary)]"
                   />
                   <span className="min-w-0">
-                    <span className="block truncate">
+                    <span className="block truncate text-body-2">
                       {t(`knowledgeBase.create.access.${value}`)}
                     </span>
                     <span
-                      className="block truncate text-sm text-[var(--color-text-secondary)]"
+                      className="block truncate text-body-1 text-[var(--color-text-secondary)]"
                       title={t(`knowledgeBase.create.access.${value}.hint`)}
                     >
                       {t(`knowledgeBase.create.access.${value}.hint`)}
@@ -195,8 +195,10 @@ export default function KnowledgeBaseCreateSettings({
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <span id="kb-create-groups">{groupLabel}</span>{" "}
-                  <span className="text-sm text-[var(--color-text-secondary)]">
+                  <span id="kb-create-groups" className="text-body-2 font-medium">
+                    {groupLabel}
+                  </span>{" "}
+                  <span className="text-body-1 text-[var(--color-text-secondary)]">
                     {t("knowledgeBase.create.groupsSelected", {
                       selected: selectedGroups.length,
                       total: groups.length,
@@ -232,14 +234,14 @@ export default function KnowledgeBaseCreateSettings({
                       <span className="flex items-center justify-between gap-3">
                         <span className="min-w-0">
                           <span
-                            className="block truncate"
+                            className="block truncate text-body-2"
                             title={group.group_name}
                           >
                             {group.group_name}
                           </span>
                           {group.group_description && (
                             <span
-                              className="block truncate text-sm text-[var(--color-text-secondary)]"
+                              className="block truncate text-body-1 text-[var(--color-text-secondary)]"
                               title={group.group_description}
                             >
                               {group.group_description}
@@ -247,7 +249,7 @@ export default function KnowledgeBaseCreateSettings({
                           )}
                         </span>
                         {group.user_count != null && (
-                          <span className="shrink-0 text-sm text-[var(--color-text-secondary)]">
+                          <span className="shrink-0 text-body-1 text-[var(--color-text-secondary)]">
                             {t("knowledgeBase.create.groupMembers", {
                               count: group.user_count,
                             })}

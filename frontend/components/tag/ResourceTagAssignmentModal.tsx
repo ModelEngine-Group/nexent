@@ -34,6 +34,7 @@ import type {
   TagDefinition,
   TagSelectionMode,
 } from "@/types/tagManagement";
+import TagAssignmentPanel from "./TagAssignmentPanel";
 
 interface ResourceTagAssignmentModalProps {
   open: boolean;
@@ -51,6 +52,7 @@ interface ResourceTagAssignmentModalProps {
   onSaved?: (assignment: TagAssignment) => void;
   onConfirmSelection?: (selection: Record<number, number[]>) => void;
   onManageDefinitions?: () => void;
+  panelHeading?: { title: string; description: string };
 }
 
 interface BulkTarget {
@@ -60,6 +62,14 @@ interface BulkTarget {
 }
 
 const DEFINITION_PAGE_SIZE = 8;
+
+function assignmentsToSelection(assignments: TagAssignment["assignments"]) {
+  const selection: Record<number, number[]> = {};
+  for (const { definition_id, value_id } of assignments) {
+    (selection[definition_id] ??= []).push(value_id);
+  }
+  return selection;
+}
 
 export default function ResourceTagAssignmentModal({
   open,
@@ -76,9 +86,11 @@ export default function ResourceTagAssignmentModal({
   onSaved,
   onConfirmSelection,
   onManageDefinitions,
+  panelHeading,
 }: ResourceTagAssignmentModalProps) {
   const { t } = useTranslation("common");
   const { message } = App.useApp();
+  const isPanel = Boolean(panelHeading);
   const isDraftSelection = Boolean(onConfirmSelection);
   const assignmentState = useTagAssignments(
     resourceType,
@@ -87,6 +99,7 @@ export default function ResourceTagAssignmentModal({
   );
   const [selected, setSelected] = useState<Record<number, number[]>>({});
   const [saving, setSaving] = useState(false);
+  const savingSingleRef = useRef(false);
   const [bulkTargets, setBulkTargets] = useState<BulkTarget[]>([]);
   const [bulkOutcomes, setBulkOutcomes] = useState<TagAssignmentBulkOutcome[]>(
     []
@@ -136,12 +149,9 @@ export default function ResourceTagAssignmentModal({
       setSelected(initialSelection ?? {});
       return;
     }
-    const next: Record<number, number[]> = {};
-    for (const assignment of assignmentState.data?.assignments ?? []) {
-      const group = next[assignment.definition_id] ?? [];
-      group.push(assignment.value_id);
-      next[assignment.definition_id] = group;
-    }
+    const next = assignmentsToSelection(
+      assignmentState.data?.assignments ?? []
+    );
     if (Object.keys(next).length === 0 && initialSelection) {
       for (const [definitionId, valueIds] of Object.entries(initialSelection)) {
         next[Number(definitionId)] = valueIds;
@@ -184,10 +194,22 @@ export default function ResourceTagAssignmentModal({
       ).toLocaleLowerCase();
       return (
         name.includes(search) ||
-        definition.definition_key.toLocaleLowerCase().includes(search)
+        definition.definition_key.toLocaleLowerCase().includes(search) ||
+        (isPanel &&
+          definition.values?.some(
+            (value) =>
+              value.status === "active" &&
+              getTagValueDisplayName(
+                definition.definition_key,
+                value.display_value,
+                t
+              )
+                .toLocaleLowerCase()
+                .includes(search)
+          ))
       );
     });
-  }, [activeDefinitions, definitionSearch, t]);
+  }, [activeDefinitions, definitionSearch, isPanel, t]);
 
   useEffect(() => {
     if (!open || filteredDefinitions.length === 0) return;
@@ -239,49 +261,80 @@ export default function ResourceTagAssignmentModal({
     !assignmentsReady &&
     Boolean(assignmentState.error);
 
-  const saveSingle = useCallback(async () => {
-    if (!canEdit || !assignmentsReady || definitionsLoading) return;
-    const valueIds = Object.values(selected).flat();
-    if (valueIds.length > 100) {
-      message.warning(t("tagManagement.warning.assignmentCapacity"));
-      return;
-    }
-    if (onConfirmSelection) {
-      onConfirmSelection(selected);
-      onClose();
-      return;
-    }
-    setSaving(true);
-    try {
-      const result = await assignmentState.replace({ value_ids: valueIds });
-      onSaved?.(result);
-      message.success(t("tagManagement.message.assignmentsSaved"));
-      const projection = result.projection_status;
-      if (projection && projection.status !== "synced") {
-        message.warning(
-          t("tagManagement.warning.projectionPending", {
-            status: projection.status,
-          })
-        );
+  const saveSingle = useCallback(
+    async (next = selected) => {
+      if (
+        !canEdit ||
+        !assignmentsReady ||
+        definitionsLoading ||
+        savingSingleRef.current
+      )
+        return;
+      const valueIds = Object.values(next).flat();
+      if (valueIds.length > 100) {
+        message.warning(t("tagManagement.warning.assignmentCapacity"));
+        return;
       }
-      onClose();
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSaving(false);
-    }
-  }, [
-    assignmentState,
-    assignmentsReady,
-    canEdit,
-    definitionsLoading,
-    message,
-    onClose,
-    onConfirmSelection,
-    onSaved,
-    selected,
-    t,
-  ]);
+      if (onConfirmSelection) {
+        onConfirmSelection(next);
+        onClose();
+        return;
+      }
+      savingSingleRef.current = true;
+      setSaving(true);
+      if (isPanel) setSelected(next);
+      try {
+        const payload = { value_ids: valueIds };
+        const result = isPanel
+          ? await tagManagementApi.replaceAssignments(
+              resourceType,
+              resourceId,
+              payload,
+              {
+                provider,
+                knowledgeBaseId,
+              }
+            )
+          : await assignmentState.replace(payload);
+        if (isPanel) setSelected(assignmentsToSelection(result.assignments));
+        onSaved?.(result);
+        if (!isPanel)
+          message.success(t("tagManagement.message.assignmentsSaved"));
+        const projection = result.projection_status;
+        if (projection && projection.status !== "synced") {
+          message.warning(
+            t("tagManagement.warning.projectionPending", {
+              status: projection.status,
+            })
+          );
+        }
+        if (!isPanel) onClose();
+      } catch (error) {
+        if (isPanel) setSelected(selected);
+        message.error(error instanceof Error ? error.message : String(error));
+      } finally {
+        savingSingleRef.current = false;
+        setSaving(false);
+      }
+    },
+    [
+      assignmentState,
+      assignmentsReady,
+      canEdit,
+      definitionsLoading,
+      isPanel,
+      knowledgeBaseId,
+      message,
+      onClose,
+      onConfirmSelection,
+      onSaved,
+      provider,
+      resourceId,
+      resourceType,
+      selected,
+      t,
+    ]
+  );
 
   const saveBulk = useCallback(async () => {
     if (!canEdit || !assignmentsReady || definitionsLoading) return;
@@ -425,6 +478,28 @@ export default function ResourceTagAssignmentModal({
   const activeDefinition = filteredDefinitions.find(
     (definition) => definition.definition_id === activeDefinitionId
   );
+
+  if (panelHeading) {
+    return (
+      <TagAssignmentPanel
+        {...panelHeading}
+        definitions={filteredDefinitions}
+        activeDefinition={activeDefinition}
+        selected={selected}
+        search={definitionSearch}
+        onSearchChange={setDefinitionSearch}
+        onActivate={setActiveDefinitionId}
+        onChange={(next) => void saveSingle(next)}
+        canEdit={canEdit}
+        ready={assignmentsReady && !definitionsLoading}
+        loading={definitionsLoading || assignmentState.loading}
+        error={assignmentsUnavailable ? assignmentState.error : null}
+        onRetry={() => void assignmentState.refresh()}
+        saving={saving}
+        onClose={onClose}
+      />
+    );
+  }
 
   return (
     <Modal

@@ -103,8 +103,27 @@ vi.mock("@/components/tag/ResourceTagChips", () => ({
   default: () => null,
 }));
 vi.mock("@/components/tag/ResourceTagAssignmentModal", () => ({
-  default: ({ open, canEdit }: { open: boolean; canEdit: boolean }) =>
-    open ? <div data-testid="tag-assignment">{String(canEdit)}</div> : null,
+  default: ({
+    open,
+    canEdit,
+    resourceId,
+    panelHeading,
+  }: {
+    open: boolean;
+    canEdit: boolean;
+    resourceId: string;
+    panelHeading?: { title: string };
+  }) =>
+    open ? (
+      <div
+        role="dialog"
+        aria-label={panelHeading?.title}
+        data-testid="tag-assignment"
+        data-resource-id={resourceId}
+      >
+        {String(canEdit)}
+      </div>
+    ) : null,
 }));
 vi.mock("@/components/tag/TagDefinitionManagementModal", () => ({
   default: () => null,
@@ -240,6 +259,33 @@ it("passes the selected embedding model to the editor", () => {
       expectedChunkSize: 256,
     })
   );
+});
+
+it("opens anchored tag editors for the knowledge base and the selected document", async () => {
+  renderDetail();
+  const addTags = screen.getByRole("button", {
+    name: "tagManagement.action.addTags",
+  });
+  fireEvent.click(addTags);
+  expect(addTags).toHaveAttribute("aria-expanded", "true");
+  expect(
+    await screen.findByRole("dialog", {
+      name: "tagManagement.assignmentPanel.knowledgeBase",
+    })
+  ).toHaveAttribute("data-resource-id", "test-kb");
+  fireEvent.click(addTags);
+
+  const row = screen.getByRole("row", { name: /Beta.pdf/ });
+  const documentTags = within(row).getByRole("button", {
+    name: "document.action.assignTags",
+  });
+  fireEvent.click(documentTags);
+  expect(documentTags).toHaveAttribute("aria-expanded", "true");
+  expect(
+    await screen.findByRole("dialog", {
+      name: "tagManagement.assignmentPanel.document",
+    })
+  ).toHaveAttribute("data-resource-id", "document-b");
 });
 
 it("shows create settings, applies the copy dropdown, and clears selected groups for private access", async () => {
@@ -798,7 +844,7 @@ describe("knowledge base detail", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "knowledgeBase.action.viewTags" })
     );
-    expect(screen.getByTestId("tag-assignment")).toHaveTextContent("false");
+    expect(await screen.findByTestId("tag-assignment")).toHaveTextContent("false");
     expect(
       screen.queryByRole("combobox", {
         name: "knowledgeBase.create.field.permission",

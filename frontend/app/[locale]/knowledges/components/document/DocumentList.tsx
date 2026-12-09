@@ -22,6 +22,7 @@ import {
   Tabs,
   Tooltip,
   Pagination,
+  Popover,
 } from "antd";
 const { TextArea } = Input;
 import { ReloadOutlined } from "@ant-design/icons";
@@ -252,10 +253,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     // Use fixed height instead of percentage
     const uploadHeight = UI_CONFIG.UPLOAD_COMPONENT_HEIGHT;
     const groupsEdited = useRef(false);
-    const [assignTarget, setAssignTarget] = useState<{
-      docId: string;
-      canEdit: boolean;
-    } | null>(null);
+    const [assignDocId, setAssignDocId] = useState<string | null>(null);
     // Tag metadata is only read after the user opens a tag-related UI.
     const [tagsUiRequested, setTagsUiRequested] = useState(false);
     const {
@@ -824,7 +822,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
         }`}
       >
         {!isCreatingMode && (
-          <header className="mb-4 flex shrink-0 flex-wrap items-start justify-between gap-4 border-b border-gray-200 bg-[var(--navigation-surface)] px-4 py-4 sm:px-6">
+          <header className="mb-4 flex shrink-0 flex-wrap items-start justify-between gap-4 border-b border-gray-200 bg-[var(--navigation-surface)] py-4">
             <div className="flex min-w-0 gap-3">
               <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-[var(--color-select)] text-[var(--color-brand)]">
                 <FolderOpen size={24} aria-hidden />
@@ -973,15 +971,17 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
         <div
           className={
             showSummary
-              ? "grid min-w-0 gap-4 px-1 pb-1 xl:grow xl:grid-cols-[minmax(0,1fr)_minmax(280px,28%)]"
+              ? "grid min-w-0 gap-4 pb-1 xl:grow xl:grid-cols-[minmax(0,1fr)_minmax(280px,28%)]"
               : isCreatingMode
                 ? undefined
-                : "px-1 pb-1"
+                : "pb-1"
           }
         >
           <div
             className={
-              isCreatingMode ? "min-w-0" : "min-w-0 rounded-lg bg-white p-4"
+              isCreatingMode
+                ? "min-w-0"
+                : "min-w-0 rounded-lg bg-white px-4 py-4 sm:px-6"
             }
           >
             {!isCreatingMode && !isDataMate && (
@@ -995,7 +995,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                   items={[
                     {
                       key: "documents",
-                      label: t("knowledgeBase.tag.documents", {
+                      label: t("knowledgeBase.detail.documentsTab", {
                         count: documents.length,
                       }),
                       icon: <FileText size={16} aria-hidden />,
@@ -1118,13 +1118,13 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                   ) : (
                     <div>
                       <section className="space-y-5 px-6 py-5">
-                        <h3 className="text-base font-semibold">
+                        <h3 className="text-body-3 font-semibold">
                           {t("knowledgeBase.create.basicInfo")}
                         </h3>
                         <div>
                           <label
                             htmlFor="kb-create-name"
-                            className="mb-2 block text-sm font-medium"
+                            className="mb-2 block text-body-2 font-medium"
                           >
                             {t("knowledgeBase.create.field.name")}{" "}
                             <span className="text-red-500">*</span>
@@ -1159,7 +1159,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                           {(nameStatus === NAME_CHECK_STATUS.EXISTS_IN_TENANT ||
                             nameStatus ===
                               NAME_CHECK_STATUS.EXISTS_IN_OTHER_TENANT) && (
-                            <div className="mt-2 flex items-center gap-1 text-xs text-red-500">
+                            <div className="mt-2 flex items-center gap-1 text-body-1 text-red-500">
                               <AlertCircle size={14} />
                               <span>
                                 {t("tenantResources.knowledgeBase.nameExists")}
@@ -1172,7 +1172,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                           <div>
                             <label
                               htmlFor="kb-create-model"
-                              className="mb-2 block text-sm font-medium"
+                              className="mb-2 block text-body-2 font-medium"
                             >
                               {t("knowledgeBase.create.field.embeddingModel")}{" "}
                               <span className="text-red-500">*</span>
@@ -1273,10 +1273,10 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                     key={label}
                                     className="min-w-0 px-3 py-2"
                                   >
-                                    <dt className="text-xs text-[var(--color-text-secondary)]">
+                                    <dt className="text-body-1 text-[var(--color-text-secondary)]">
                                       {t(String(label))}
                                     </dt>
-                                    <dd className="text-sm font-medium">
+                                    <dd className="text-body-2 font-medium">
                                       {value || "—"}
                                     </dd>
                                   </div>
@@ -1287,7 +1287,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                         )}
 
                         <div className="shrink-0">
-                          <div className="mb-2 text-sm font-medium">
+                          <div className="mb-2 text-body-2 font-medium">
                             {t("knowledgeBase.create.uploadTitle")}{" "}
                             <span className="text-red-500">*</span>
                           </div>
@@ -1323,7 +1323,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                               autoUpload={false}
                             />
                           </div>
-                          <p className="mt-2 text-sm text-[var(--color-text-secondary)]">
+                          <p className="mt-2 text-body-1 text-[var(--color-text-secondary)]">
                             {t("knowledgeBase.create.uploadHint")}
                           </p>
                         </div>
@@ -1540,20 +1540,71 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                   >
                                     {t("common.preview")}
                                   </button>
-                                  <button
-                                    onClick={() => {
-                                      if (!knowledgeBaseId) return;
-                                      setTagsUiRequested(true);
-                                      setAssignTarget({
-                                        docId: doc.id,
-                                        canEdit: !isReadOnlyMode,
-                                      });
+                                  <Popover
+                                    trigger="click"
+                                    placement="bottomRight"
+                                    open={assignDocId === doc.id}
+                                    onOpenChange={(open) => {
+                                      if (open && knowledgeBaseId) {
+                                        setTagsUiRequested(true);
+                                        setAssignDocId(doc.id);
+                                      } else {
+                                        setAssignDocId((current) =>
+                                          current === doc.id ? null : current
+                                        );
+                                      }
                                     }}
-                                    className={LAYOUT.ACTION_PREVIEW_TEXT}
-                                    title={t("document.action.assignTags")}
+                                    destroyOnHidden
+                                    styles={{ container: { padding: 0 } }}
+                                    content={
+                                      <>
+                                        {assignDocId === doc.id && (
+                                          <ResourceTagAssignmentModal
+                                            open
+                                            onClose={() =>
+                                              setAssignDocId((current) =>
+                                                current === doc.id
+                                                  ? null
+                                                  : current
+                                              )
+                                            }
+                                            resourceType="knowledge_document"
+                                            resourceId={doc.id}
+                                            definitions={
+                                              assignDefinitions ?? []
+                                            }
+                                            canEdit={!isReadOnlyMode}
+                                            provider="local"
+                                            knowledgeBaseId={knowledgeBaseId}
+                                            definitionsLoading={
+                                              tagLibrariesLoading ||
+                                              assignDefinitionsLoading
+                                            }
+                                            panelHeading={{
+                                              title: t(
+                                                "tagManagement.assignmentPanel.document",
+                                                { name: doc.name }
+                                              ),
+                                              description: t(
+                                                "tagManagement.assignmentPanel.documentHint"
+                                              ),
+                                            }}
+                                            onSaved={() => onRefresh?.()}
+                                          />
+                                        )}
+                                      </>
+                                    }
                                   >
-                                    {t("document.action.assignTags")}
-                                  </button>
+                                    <button
+                                      type="button"
+                                      className={LAYOUT.ACTION_PREVIEW_TEXT}
+                                      title={t("document.action.assignTags")}
+                                      aria-haspopup="dialog"
+                                      aria-expanded={assignDocId === doc.id}
+                                    >
+                                      {t("document.action.assignTags")}
+                                    </button>
+                                  </Popover>
                                   {!isReadOnlyMode && (
                                     <button
                                       onClick={() =>
@@ -1820,23 +1871,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
           bucketName={documentLibrary?.bucket_name ?? ""}
           canManage={!isReadOnlyMode}
           documentTags
-        />
-
-        <ResourceTagAssignmentModal
-          open={assignTarget !== null}
-          onClose={() => setAssignTarget(null)}
-          resourceType="knowledge_document"
-          resourceId={assignTarget?.docId ?? ""}
-          definitions={assignDefinitions ?? []}
-          canEdit={assignTarget?.canEdit ?? false}
-          provider="local"
-          knowledgeBaseId={knowledgeBaseId}
-          definitionsLoading={assignDefinitionsLoading}
-          onSaved={() => onRefresh?.()}
-          onManageDefinitions={() => {
-            setTagsUiRequested(true);
-            setTagManagementOpen(true);
-          }}
         />
 
         {selectedFile && (
