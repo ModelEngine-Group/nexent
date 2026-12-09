@@ -151,13 +151,16 @@ def test_usage_calibrates_post_response_maintenance(old_input, old_reserve, entr
         assert len(requests) == (5 if entrypoint == "agent_tools" else 4)
         assert len(summaries) == 2
         completion_material = str(summaries[-1]["messages"])
-        assert "completed_turn_tail" in completion_material and "HELLO" in completion_material
+        assert "completed_turn_tail" not in completion_material
+        assert "HELLO" in completion_material
+        assert summaries[-1]["messages"][-1]["role"] == "user"
+        assert "<completed_action_history" not in completion_material
         if entrypoint == "agent_tools":
             assert [request["stop"] for request in main_requests[:2]] == [["<RESULT>"]] * 2
             results = [message for message in main_requests[1]["messages"]
                        if message["role"] == "user" and "<RESULT>" in str(message["content"])]
             assert results and "&lt;/code&gt;\nTOOL_OK" in str(results[-1]["content"]).replace("\\n", "\n")
-            assert "TOOL_OK" in completion_material
+            assert "TOOL_OK" in completion_material and "<RESULT>" in completion_material
             assert len(str(main_requests[1]["messages"])) < len(str(main_requests[0]["messages"]))
         for body in requests:
             assert not {"max_tokens", "max_completion_tokens", "max_output_tokens"}.intersection(body)
@@ -239,7 +242,11 @@ def test_provider_overflow_splits_the_summary_and_resends_once(overflow_error):
         assert response.content == "FINAL_ANSWER" and len(bodies) == 6
         assert [event["status"] for event in statuses] == ["compacting", "ready"]
         assert "OLD_USER" in json.dumps(bodies[2]) and "OLD_ANSWER" in json.dumps(bodies[3])
-        assert "ordered_partial_summaries" in json.dumps(bodies[4])
+        assert "first" in str(bodies[4]["messages"][1]["content"])
+        assert "second" in str(bodies[4]["messages"][1:-1])
+        for body in bodies[1:5]:
+            assert body["messages"][-1]["role"] == "user"
+            assert "completed_action_history" not in json.dumps(body)
         final = json.dumps(bodies[-1])
         assert all(value in final for value in ("MERGED_SUMMARY", "CURRENT_TASK", "FIXED_POLICY"))
         assert "OLD_USER" not in final and manager._agent_history is None
@@ -323,8 +330,7 @@ def test_jiuwen_native_summary_sends_only_paired_history_to_provider(unexpected_
         profile = resolved_profile_for_test(f"http://127.0.0.1:{server.server_port}/v1")
         client = LegacyChatModel.from_profile(profile, "controlled-key")
         model = SummaryModel(JiuwenServiceModel(client.service, profile, RunCancellationScope()))
-        summary, attempts = summarize_history(ContextManager(), {"messages": messages},
-                                              lambda: [{"messages": messages}], model, lambda: False)
+        summary, attempts = summarize_history(ContextManager(), messages, model, lambda: False)
         assert summary == (None if unexpected_call else "summary")
         assert attempts == len(sent) == (1 if unexpected_call else 4)
         bodies = sent if unexpected_call else sent[:3]
@@ -335,6 +341,8 @@ def test_jiuwen_native_summary_sends_only_paired_history_to_provider(unexpected_
             assert request_messages[1]["role"] == "assistant" and request_messages[1]["tool_calls"] == [call]
             assert request_messages[2]["role"] == "tool" and request_messages[2]["tool_call_id"] == call["id"]
             assert call["id"] not in request_messages[-1]["content"]
+            assert request_messages[-1]["role"] == "user"
+            assert "completed_action_history" not in json.dumps(request_messages)
             outcomes.append(request_messages[2]["content"])
         assert outcomes[0] == output
         if not unexpected_call:

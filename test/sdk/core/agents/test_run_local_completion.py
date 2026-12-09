@@ -249,14 +249,14 @@ async def test_actual_attempt_material_and_next_send_keep_uncovered_tail(saved_p
     summary_text = "\n".join(m["content"] if isinstance(m["content"], str) else
                              "".join(p.get("text", "") for p in m["content"] or [])
                              for m in summary_body["messages"])
-    material = summary_text.split("Conversation content to summarize:\n", 1)[1]
-    material = json.loads(material)
     actual = sender.bodies[1 if retry else 0]
-    assert material["input"] == {key: actual[key] for key in ("messages", "tools") if key in actual}
-    assert material["output"]["content"] == response.content_parts
-    assert material["output"]["finish_reason"] == response.finish_reason
-    assert "LATER_TOOL_RESULT" not in json.dumps(material) and "PRIVATE_THOUGHT" not in json.dumps(material)
-    assert json.dumps(material).count("PRIOR_PERSISTED_SUMMARY") == 1
+    assert summary_body["messages"][1:-2] == [m for m in actual["messages"] if m["role"] != "system"]
+    assert summary_body["messages"][-2]["role"] == "assistant"
+    assert response.content_parts[0]["text"] in str(summary_body["messages"][-2]["content"])
+    assert summary_body["messages"][-1]["role"] == "user"
+    assert "LATER_TOOL_RESULT" not in summary_text and "PRIVATE_THOUGHT" not in summary_text
+    assert summary_text.count("PRIOR_PERSISTED_SUMMARY") == 1
+    assert "<completed_action_history" not in summary_text
     assert runtime.context_manager.consume_history_summary_event() is None
     if core == "jiuwen":
         await model.invoke([*messages, {"role": "assistant", "content": "VISIBLE_ACCEPTED_OUTPUT"},

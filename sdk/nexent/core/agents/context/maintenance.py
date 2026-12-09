@@ -4,7 +4,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 
-from .bounded_summary import native_summary_source, ordered_message_blocks, summarize_with_splits
+from .bounded_summary import summarize_messages
 
 
 logger = logging.getLogger("agent_context.runtime")
@@ -20,31 +20,17 @@ class AgentHistoryBoundary:
     current: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
 
-def summarize_history(manager, material, blocks, model, cancelled, *, deadline=None, native_messages=None):
+def summarize_history(manager, messages, model, cancelled, *, deadline=None):
     attempts = 0
-    source = native_summary_source(model, native_messages or material.get("messages", []))
-    if source is not None:
-        material = {"messages": source}
 
-    def native_blocks():
-        return ordered_message_blocks(source)
-
-    def summarize(value, _deadline):
+    def generate(source_messages):
         nonlocal attempts
         attempts += 1
-        options = {"call_type": "history_summary", "retry_context_error": False}
-        if source is None:
-            return manager._llm.generate_summary(value, model, **options)
-        if "ordered_partial_summaries" in value:
-            return manager._llm.generate_summary(json.dumps(value, ensure_ascii=False), model, **options)
-        messages = value.get("messages")
-        if messages is None:
-            messages = [message for block in value["ordered_source"] for message in block["messages"]]
-        return manager._llm.generate_summary("", model, source_messages=messages, **options)
+        return manager._llm.generate_summary(
+            "", model, call_type="history_summary", retry_context_error=False, source_messages=source_messages,
+        )
 
-    partition_blocks = native_blocks if source is not None and native_messages is not None else blocks
-    return summarize_with_splits(material, partition_blocks, summarize, cancelled=cancelled,
-                                 deadline=deadline, native=source is not None), attempts
+    return summarize_messages(messages, generate, cancelled=cancelled, deadline=deadline), attempts
 
 
 def complete_agent_context(*, manager, response, model, cancelled, display=False, defer_to_next_turn=False,
@@ -92,18 +78,13 @@ def complete_agent_context(*, manager, response, model, cancelled, display=False
         output["refusal"] = response.refusal
     source = json.loads(snapshot.semantic_json)
 
-    def source_blocks():
-        return [*([{"tools": source["tools"]}] if "tools" in source else []),
-                *ordered_message_blocks(source["messages"]), {"output": output}]
-
     display_fields = {"display_id": f"maintenance:{snapshot.request_id}:{snapshot.attempt}", "display_scope": "run"}
     adopted = False
     if display:
         manager._emit_history_summary_status("compacting", **display_fields)
     try:
         text, attempts = summarize_history(
-            manager, {"input": source, "output": output}, source_blocks, model, cancelled,
-            native_messages=[*source["messages"], output, *completed_tool_results],
+            manager, [*source["messages"], output, *completed_tool_results], model, cancelled,
         )
         if cancelled() or not text:
             return None
@@ -149,20 +130,11 @@ def finish_agent_context(*, manager, run_context, current_items, final_output, m
                   if item.type not in {ContextItemType.SYSTEM, ContextItemType.HISTORY_SUMMARY,
                                        ContextItemType.CONVERSATION_TURN}
                   and (item.id, manager._fingerprint(item.content)) not in covered]
-    tail = [{"type": item.type.value, "content": item.content} for item in tail_items]
-    material = {"completed_turn_tail": tail, "final_output": final_output}
-    if base is not None:
-        material["accepted_summary"] = base.content["summary"]
-
-    def source_blocks():
-        return [*([{"accepted_summary": material["accepted_summary"]}] if base is not None else []),
-                *tail, {"final_output": final_output}]
-
-    native_messages = None
-    if getattr(model, "supports_native_summary", False) is True:
-        native_messages = manager.build_context_messages(([base] if base is not None else []) + tail_items)
-        native_messages.append({"role": "assistant", "content": final_output})
-    text, _ = summarize_history(manager, material, source_blocks, model, cancelled, native_messages=native_messages)
+    messages = manager.build_context_messages(([base] if base is not None else []) + tail_items)
+    final_message = {"role": "assistant", "content": final_output}
+    if not messages or messages[-1] != final_message:
+        messages.append(final_message)
+    text, _ = summarize_history(manager, messages, model, cancelled)
     if (cancelled() or epoch != manager._agent_epoch or base is not manager._agent_history
             or not isinstance(text, str) or not text.strip()):
         return None
@@ -180,7 +152,7 @@ def finish_agent_context(*, manager, run_context, current_items, final_output, m
              "history_tail_message_id": tail_id or None,
              "previous_summary_unit_id": checkpoint.content.get("unit_id") if checkpoint else None,
              "trigger": "completed_turn"}
-    logger.info("event=context_completed_turn_checkpoint tail_items=%s", len(tail))
+    logger.info("event=context_completed_turn_checkpoint tail_items=%s", len(tail_items))
     return event
 
 
@@ -217,8 +189,7 @@ def compact_deferred_history(manager, run_context, model):
     manager._emit_history_summary_status("compacting", **display)
     adopted = False
     try:
-        text, attempts = summarize_history(manager, {"messages": original},
-            lambda: [{"messages": manager.build_context_messages([item])} for item in items], model, cancelled)
+        text, attempts = summarize_history(manager, original, model, cancelled)
         if not text or cancelled():
             return
         identity = tuple((item.id, manager._fingerprint(item.content)) for item in items)

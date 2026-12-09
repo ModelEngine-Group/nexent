@@ -113,7 +113,8 @@ def test_jiuwen_native_result_keeps_one_body_and_a_readable_reference(matching, 
         assert wire[2]["role"] == "tool" and wire[2]["content"] == messages[2]["content"]
     else:
         assert messages[2]["content"] == output
-        assert "independent observation" in messages[3]["content"]
+        assert "independent observation" not in str(messages)
+        assert "<completed_action_history" not in str(messages)
 
 
 def test_parallel_same_name_preserves_model_order_and_actual_result_order():
@@ -135,7 +136,7 @@ def test_multiple_model_steps_are_not_merged_and_duplicate_delivery_is_idempoten
 
 @pytest.mark.parametrize("message_format", ["codeagent", "openai_chat_completions"])
 @pytest.mark.parametrize("change", ["missing", "conflict", "cancelled_without_result", "wrong_id"])
-def test_incomplete_or_conflicting_group_is_read_only(change, message_format):
+def test_incomplete_or_conflicting_result_uses_original_call_id(change, message_format):
     values = records()
     if change in {"missing", "cancelled_without_result"}:
         values.pop()
@@ -146,8 +147,13 @@ def test_incomplete_or_conflicting_group_is_read_only(change, message_format):
     else:
         values[-1]["execution_event"]["call_id"] = "foreign-call"
     messages = ContextManager(message_format=message_format).build_context_messages([history(values)])
-    assert not any(m.get("tool_calls") or m["role"] == "tool" for m in messages)
-    assert "read_only" in str(messages)
+    assert "<completed_action_history" not in str(messages)
+    if message_format == "codeagent":
+        assert [m["role"] for m in messages] == ["user", "assistant"]
+    else:
+        result = next(m for m in messages if m.get("tool_call_id") == "step-a-call-1")
+        assert json.loads(result["content"])["execution_status"] == "unknown"
+        assert result["tool_call_id"] in {call["id"] for call in messages[1]["tool_calls"]}
 
 
 @pytest.mark.parametrize("result", ["ERROR", "Cancelled", "success"])
@@ -234,10 +240,10 @@ def test_untrusted_or_ambiguous_facts_cannot_create_native_call_pairs(mutation):
             record["execution_event"]["call_id"] = "step-a-call-0"
         values += second
     messages = render(values)
-    expected_pairs = 1 if mutation == "reused_provider_id" else 0
+    expected_pairs = int(mutation in {"reused_provider_id", "invalid_result_kind", "invalid_result_text"})
     assert sum(bool(m.get("tool_calls")) for m in messages) == expected_pairs
     assert sum(m["role"] == "tool" for m in messages) == expected_pairs
-    assert "read_only" in str(messages)
+    assert "<completed_action_history" not in str(messages)
     assert messages[-1] == {"role": "assistant", "content": "old final"}
 
 
@@ -361,3 +367,30 @@ def test_chat_format_rejects_nonstandard_current_action_messages(message):
     item = ContextItem.from_input(ContextItemInput(id="action", type="current_action", content={"messages": [message]}))
     with pytest.raises(ContextItemRenderingError):
         ContextManager(message_format="openai_chat_completions").build_context_messages([item])
+
+
+def test_subagent_internal_results_are_omitted_but_delegation_result_survives():
+    root = records(count=1, group="delegation")
+    root[0]["execution_event"]["name"] = "delegate"
+    root[1]["execution_event"]["result"] = "child final answer"
+    child = records(count=1, group="child")
+    for record in child:
+        record["invocation_id"] = "child-run"
+    child[1]["execution_event"]["result"] = "child internal sentinel"
+    messages = render([root[0], *child, root[1]])
+    assert messages[1]["tool_calls"][0]["function"]["name"] == "delegate"
+    assert messages[2]["tool_call_id"] == messages[1]["tool_calls"][0]["id"]
+    assert messages[2]["content"] == "child final answer"
+    assert "child internal sentinel" not in str(messages)
+    assert "<completed_action_history" not in str(messages)
+
+
+def test_saved_summary_hides_legacy_execution_block_without_rewriting_storage():
+    item = ContextItemInput(id="saved-summary", type="history_summary", content={
+        "summary": {"markdown": "Keep task state.\n<completed_action_history>OLD_LOG</completed_action_history>"},
+        "unit_id": 1, "covered_through_message_id": 2,
+    })
+    messages = ContextManager().build_context_messages([item])
+    assert "Keep task state." in str(messages)
+    assert "OLD_LOG" not in str(messages)
+    assert "OLD_LOG" in item.content["summary"]["markdown"]
