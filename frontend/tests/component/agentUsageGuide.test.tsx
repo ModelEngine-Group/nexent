@@ -13,6 +13,7 @@ import { AgentUsageGuideModal } from "../../app/[locale]/agent-space/components/
 import { MyAgentCard } from "../../app/[locale]/agent-space/components/MyAgentCard";
 import A2AServerSettingsPanel from "../../app/[locale]/agents/components/a2a/A2AServerSettingsPanel";
 import { a2aClientService } from "@/services/a2aService";
+import { usePublishedAgentList } from "@/hooks/agent/usePublishedAgentList";
 import { fetchPublishedAgentList } from "@/services/agentConfigService";
 import { configService } from "@/services/configService";
 import agentRepositoryService from "@/services/agentRepositoryService";
@@ -460,6 +461,39 @@ describe("Agent usage guide component coverage", () => {
     const example = await screen.findByText(/\/nb\/v1\/chat\/run/);
     expect(example.textContent).toContain("<YOUR_API_KEY>");
     expect(example.textContent).toContain("demo_agent");
+  });
+
+  it("reuses the published list when opening the editor after the northbound guide", async () => {
+    function EditorCollaborators() {
+      const { availableAgents } = usePublishedAgentList();
+      return (
+        <ul>
+          {availableAgents.map((agent) => <li key={agent.id}>{agent.name}</li>)}
+        </ul>
+      );
+    }
+
+    const user = userEvent.setup();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <App>
+          <AgentUsageGuideModal agent={editableAgent} locale="en" open onClose={vi.fn()} />
+        </App>
+      </QueryClientProvider>
+    );
+    expect(fetchPublishedAgentList).not.toHaveBeenCalled();
+    await openTab(user, "agentUsageGuide.tabs.northbound");
+    await screen.findByText(/\bdemo_agent\b/);
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <EditorCollaborators />
+      </QueryClientProvider>
+    );
+    expect(screen.getByRole("listitem")).toHaveTextContent("demo_agent");
   });
 
   it("keeps guide tab content stable and lets a backdrop click close the modal", async () => {

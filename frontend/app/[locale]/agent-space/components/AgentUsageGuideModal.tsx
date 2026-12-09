@@ -20,8 +20,7 @@ import {
 import { a2aClientService } from "@/services/a2aService";
 import { withBasePath } from "@/lib/basePath";
 import { copyToClipboard } from "@/lib/clipboard";
-import { fetchPublishedAgentList } from "@/services/agentConfigService";
-import type { Agent } from "@/types/agentConfig";
+import { usePublishedAgentList } from "@/hooks/agent/usePublishedAgentList";
 import type { MyEditableAgentItem } from "@/types/agentRepository";
 
 interface AgentUsageGuideModalProps {
@@ -57,13 +56,11 @@ export function AgentUsageGuideModal({
     queryFn: () => a2aClientService.getServerSettings(agentId!),
     enabled: open && activeTab === "a2a" && agentId != null,
   });
-  const publishedAgentsQuery = useQuery({
-    queryKey: ["publishedAgentsList"],
-    queryFn: fetchPublishedAgentList,
+  const publishedAgentsQuery = usePublishedAgentList({
     enabled: open && activeTab === "northbound" && agentId != null,
   });
-  const publishedAgent = publishedAgentsQuery.data?.data?.find(
-    (candidate: Agent) => candidate.id === String(agentId)
+  const publishedAgent = publishedAgentsQuery.agents.find(
+    (candidate) => candidate.id === String(agentId)
   );
 
   const origin = typeof window === "undefined" ? "" : window.location.origin;
