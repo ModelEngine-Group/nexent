@@ -3,7 +3,7 @@
 ## Environment
 
 - Baseline: `develop` @ `42db9eeb6` (serial per-KB detail calls)
-- Fix: `fix-northbound-aidp-kb-detail` @ `849c8ca57` (timing run), follow-up `3ffdd67af` (only simplifies the `is_multimodal` derivation)
+- Fix: `fix-northbound-aidp-kb-detail` @ `849c8ca57` (timing run), follow-ups `3ffdd67af` (multimodal derivation) and `05ad1443d` (mock catalog shape)
 - Local stack: `worktrees/deploy` + `backend.http.config_service` + `backend.http.gateway_service`
 - AIDP: local mock on `127.0.0.1:30081` (27 KBs; Agent `oiwqjqea` can access 23)
 - Endpoint: `GET /nb/v1/agents/oiwqjqea/knowledge-bases`
