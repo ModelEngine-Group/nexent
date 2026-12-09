@@ -1422,3 +1422,198 @@ class TestDefaultGroupManagement:
         assert "result=success" in messages[0]
         assert "user_id=admin-1" in messages[0]
         assert 'details={"tenant_id":"tenant-1","default_group_id":7}' in messages[0]
+
+
+class TestGroupBatchDelete:
+    """Test the cascade batch delete endpoint"""
+
+    def test_batch_delete_groups_success(self):
+        """Cascade delete returns every removed group and the unbound member count"""
+        result = {
+            "deleted_group_ids": [5, 6, 7],
+            "deleted_count": 3,
+            "unbound_member_count": 4,
+            "requested_count": 1,
+        }
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.return_value = result
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [5]},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            data = response.json()
+            assert data["message"] == "Groups deleted successfully"
+            assert data["data"] == result
+            mock_batch_delete.assert_called_once_with(group_ids=[5], user_id="user-123")
+
+    def test_batch_delete_groups_rejects_empty_selection(self):
+        """An empty group_ids list fails schema validation before reaching the service"""
+        response = client.post(
+            "/groups/batch/delete",
+            json={"group_ids": []},
+            headers={"Authorization": "Bearer token"},
+        )
+
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+    def test_batch_delete_groups_not_found(self):
+        """None of the requested groups exists"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.side_effect = NotFoundException("None of the requested groups were found")
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [999]},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.NOT_FOUND
+            assert "None of the requested groups were found" in response.json()["detail"]
+
+    def test_batch_delete_groups_unauthorized(self):
+        """A non-manager cannot cascade delete"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.side_effect = UnauthorizedError("not authorized to delete groups")
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [5]},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.UNAUTHORIZED
+
+
+class TestGroupBatchMove:
+    """Test the batch move endpoint"""
+
+    def test_batch_move_groups_success(self):
+        """All groups move and the response reports no failures"""
+        result = {
+            "moved": [{"group_id": 5, "updated_count": 1}, {"group_id": 6, "updated_count": 3}],
+            "failed": [],
+            "moved_count": 2,
+            "failed_count": 0,
+        }
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.return_value = result
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5, 6], "parent_group_id": 9},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            data = response.json()
+            assert data["message"] == "Groups moved successfully"
+            assert data["data"] == result
+            mock_batch_move.assert_called_once_with(
+                group_ids=[5, 6], new_parent_id=9, user_id="user-123"
+            )
+
+    def test_batch_move_groups_to_top_level(self):
+        """Explicit null parent is forwarded as None, not rejected"""
+        result = {"moved": [{"group_id": 5, "updated_count": 1}], "failed": [], "moved_count": 1, "failed_count": 0}
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.return_value = result
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5], "parent_group_id": None},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            assert mock_batch_move.call_args.kwargs["new_parent_id"] is None
+
+    def test_batch_move_groups_partial_failure_is_http_ok(self):
+        """Per-group rejections stay a 200 so the UI can list them"""
+        result = {
+            "moved": [{"group_id": 5, "updated_count": 1}],
+            "failed": [{"group_id": 6, "reason": "exceeds max level"}],
+            "moved_count": 1,
+            "failed_count": 1,
+        }
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.return_value = result
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5, 6], "parent_group_id": 9},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            assert response.json()["data"]["failed"] == [{"group_id": 6, "reason": "exceeds max level"}]
+
+    def test_batch_move_groups_rejects_empty_selection(self):
+        """An empty group_ids list fails schema validation"""
+        response = client.put(
+            "/groups/batch/parent",
+            json={"group_ids": [], "parent_group_id": 9},
+            headers={"Authorization": "Bearer token"},
+        )
+
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+    def test_batch_move_route_is_not_swallowed_by_group_id_path(self):
+        """PUT /groups/batch/parent must not be parsed as group_id='batch'.
+
+        The literal route is registered before PUT /{group_id}/parent; if the
+        order ever regresses the wildcard wins and the int conversion of
+        "batch" fails, so this asserts the real endpoint answered.
+        """
+        result = {"moved": [], "failed": [], "moved_count": 0, "failed_count": 0}
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.return_value = result
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5], "parent_group_id": 9},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code != HTTPStatus.UNPROCESSABLE_ENTITY
+            mock_batch_move.assert_called_once()
+
+    def test_batch_move_groups_unauthorized(self):
+        """A non-manager cannot batch move"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.side_effect = UnauthorizedError("not authorized to move groups")
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5], "parent_group_id": 9},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.UNAUTHORIZED

@@ -18,7 +18,7 @@ from management.services.permission.identity.group_tree import (
 from management.utils.serialization import convert_string_to_list
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, ValidationError
 from infrastructure.system_configuration.runtime import get_config_snapshot
-from sqlalchemy import case, func, text
+from sqlalchemy import case, func, or_, text
 
 def query_groups(group_id: Union[int, str, List[int]]) -> Union[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
     """
@@ -395,6 +395,85 @@ def remove_group(group_id: int, updated_by: Optional[str] = None) -> bool:
         ).update(update_data, synchronize_session=False)
 
         return result > 0
+
+
+def remove_group_subtrees(group_ids: List[int], updated_by: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Soft delete several groups together with their whole active subtrees.
+
+    Unlike remove_group this never rejects a group for still having children or
+    members: callers asked for a cascade delete, so descendants are collected by
+    path prefix and every membership row of the collected groups is unbound in
+    the same transaction. Rows of a soft-deleted ancestor that already sit under
+    a deleted path stay untouched because only active (delete_flag='N') rows are
+    read and written.
+
+    Args:
+        group_ids (List[int]): Root group IDs to delete; descendants follow
+        updated_by (Optional[str]): Updated by user
+
+    Returns:
+        Dict[str, Any]: deleted_group_ids (every group removed, roots first),
+            deleted_count and unbound_member_count
+
+    Raises:
+        NotFoundException: When none of the requested groups is active
+    """
+    if not group_ids:
+        return {"deleted_group_ids": [], "deleted_count": 0, "unbound_member_count": 0}
+
+    with get_db_session() as session:
+        roots = (
+            session.query(TenantGroupInfo)
+            .filter(TenantGroupInfo.group_id.in_(group_ids), TenantGroupInfo.delete_flag == "N")
+            .all()
+        )
+        if not roots:
+            raise NotFoundException("None of the requested groups were found")
+
+        # Path prefixes are canonical ("/1/5/12/"), so a LIKE on each root path
+        # collects the subtree without confusing "/1/5/" with "/1/50/".
+        paths = [root.group_path or f"/{root.group_id}/" for root in roots]
+        subtree_filter = or_(*[TenantGroupInfo.group_path.like(f"{path}%") for path in paths])
+        subtree_rows = (
+            session.query(TenantGroupInfo)
+            .filter(
+                TenantGroupInfo.delete_flag == "N",
+                TenantGroupInfo.group_id.in_(group_ids) | subtree_filter,
+            )
+            .all()
+        )
+        # De-duplicate: a group can be both a requested root and a descendant of
+        # another requested root.
+        targets = {row.group_id: row for row in subtree_rows}
+        target_ids = list(targets)
+
+        update_data: Dict[str, Any] = {"delete_flag": "Y"}
+        if updated_by:
+            update_data["updated_by"] = updated_by
+
+        deleted_count = (
+            session.query(TenantGroupInfo)
+            .filter(TenantGroupInfo.group_id.in_(target_ids), TenantGroupInfo.delete_flag == "N")
+            .update(update_data, synchronize_session=False)
+        )
+        unbound_member_count = (
+            session.query(TenantGroupUser)
+            .filter(TenantGroupUser.group_id.in_(target_ids), TenantGroupUser.delete_flag == "N")
+            .update(update_data, synchronize_session=False)
+        )
+
+        # Roots first, then descendants by path depth so the caller can report a
+        # stable order.
+        ordered_ids = sorted(
+            target_ids,
+            key=lambda gid: (path_level(targets[gid].group_path or f"/{gid}/"), gid),
+        )
+        return {
+            "deleted_group_ids": ordered_ids,
+            "deleted_count": deleted_count,
+            "unbound_member_count": unbound_member_count,
+        }
 
 
 def add_user_to_group(group_id: int, user_id: str, created_by: Optional[str] = None, db_session=None) -> int:

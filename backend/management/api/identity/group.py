@@ -10,7 +10,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from starlette.responses import JSONResponse
 
-from contracts.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, GroupTreeRequest, GroupMoveRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest
+from contracts.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, GroupTreeRequest, GroupMoveRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest, GroupBatchDeleteRequest, GroupBatchMoveRequest
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
 from management.services.permission.identity.session import authenticate, get_current_user_id
 from management.utils.managed_read import managed_read
@@ -19,7 +19,8 @@ from management.services.permission.identity.groups import (
     create_group, get_group_info, update_group, delete_group, move_group,
     add_user_to_single_group, remove_user_from_single_group, get_group_users,
     add_user_to_groups, get_tenant_default_group_id, set_tenant_default_group_id,
-    get_groups_by_tenant, get_group_tree, update_group_members
+    get_groups_by_tenant, get_group_tree, update_group_members,
+    batch_delete_groups, batch_move_groups
 )
 from management.services.permission.identity.tenants import get_tenant_info
 from management.services.permission.identity.session import get_current_user_id
@@ -89,6 +90,108 @@ async def create_group_endpoint(
     except Exception as exc:
         logger.error(f"Unexpected error during group creation: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to create group")
+
+
+@router.post("/batch/delete")
+async def batch_delete_groups_endpoint(
+    request: GroupBatchDeleteRequest, http_request: Request, authorization: Optional[str] = Header(None)
+) -> JSONResponse:
+    """
+    Delete several groups at once, cascading into their active subtrees.
+
+    Args:
+        request: Group IDs to delete
+        authorization: Bearer token for authentication
+
+    Returns:
+        JSONResponse: Removed group IDs and unbound membership count
+    """
+    try:
+        # Get current user ID from token
+        user_id, operator_tenant_id = get_current_user_id(authorization)
+
+        result = batch_delete_groups(group_ids=request.group_ids, user_id=user_id)
+
+        logger.info(f"Batch deleted {result['deleted_count']} groups by user {user_id}")
+
+        record_security_event(
+            "group_batch_delete",
+            request=http_request,
+            user_id=user_id,
+            tenant_id=operator_tenant_id,
+            details={
+                "requested_count": result["requested_count"],
+                "deleted_count": result["deleted_count"],
+                "unbound_member_count": result["unbound_member_count"],
+                "group_ids": request.group_ids[:20],
+            },
+        )
+        return JSONResponse(status_code=HTTPStatus.OK, content={"message": "Groups deleted successfully", "data": result})
+
+    except NotFoundException as exc:
+        logger.warning(f"Groups not found for batch deletion: {request.group_ids}")
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc))
+    except ValidationError as exc:
+        logger.warning(f"Batch group deletion validation error: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
+    except UnauthorizedError as exc:
+        logger.warning(f"Unauthorized batch group deletion attempt: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
+    except Exception as exc:
+        logger.error(f"Unexpected error during batch group deletion: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to delete groups")
+
+
+@router.put("/batch/parent")
+async def batch_move_groups_endpoint(
+    request: GroupBatchMoveRequest, http_request: Request, authorization: Optional[str] = Header(None)
+) -> JSONResponse:
+    """
+    Move several groups under one new parent.
+
+    Args:
+        request: Group IDs and the new parent group ID (null moves to top level)
+        authorization: Bearer token for authentication
+
+    Returns:
+        JSONResponse: Per-group moved results and rejections
+    """
+    try:
+        # Get current user ID from token
+        user_id, operator_tenant_id = get_current_user_id(authorization)
+
+        result = batch_move_groups(
+            group_ids=request.group_ids, new_parent_id=request.parent_group_id, user_id=user_id
+        )
+
+        logger.info(f"Batch moved {result['moved_count']} groups by user {user_id}")
+
+        record_security_event(
+            "group_batch_move",
+            request=http_request,
+            user_id=user_id,
+            tenant_id=operator_tenant_id,
+            details={
+                "parent_group_id": request.parent_group_id,
+                "moved_count": result["moved_count"],
+                "failed_count": result["failed_count"],
+                "group_ids": request.group_ids[:20],
+            },
+        )
+        return JSONResponse(status_code=HTTPStatus.OK, content={"message": "Groups moved successfully", "data": result})
+
+    except NotFoundException as exc:
+        logger.warning(f"Groups not found for batch move: {request.group_ids}")
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc))
+    except ValidationError as exc:
+        logger.warning(f"Batch group move validation error: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
+    except UnauthorizedError as exc:
+        logger.warning(f"Unauthorized batch group move attempt: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
+    except Exception as exc:
+        logger.error(f"Unexpected error during batch group move: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to move groups")
 
 
 @router.get("/{group_id}")

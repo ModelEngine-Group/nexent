@@ -74,6 +74,22 @@ export interface MoveGroupResponse {
 
 export type GroupDeleteRejectionReason = "HAS_CHILDREN" | "HAS_MEMBERS";
 
+/** Result of a cascade batch delete: every removed group and unbound membership. */
+export interface BatchDeleteGroupsResult {
+  deleted_group_ids: number[];
+  deleted_count: number;
+  unbound_member_count: number;
+  requested_count: number;
+}
+
+/** Per-group outcome of a batch move; failures carry the backend reason. */
+export interface BatchMoveGroupsResult {
+  moved: { group_id: number; updated_count: number }[];
+  failed: { group_id: number; reason: string }[];
+  moved_count: number;
+  failed_count: number;
+}
+
 /**
  * Structured delete rejection (HTTP 400) carrying the backend reason payload
  * so the UI can localize the message instead of parsing a detail string.
@@ -321,6 +337,44 @@ export async function addUserToGroup(
   }
 }
 
+/** One membership outcome of POST /groups/members/batch (1 user -> N groups). */
+export interface AddUserToGroupsResultItem {
+  group_id: number;
+  user_id: string;
+  group_user_id?: number;
+  already_member?: boolean;
+  /** Present instead of the membership fields when that one group failed. */
+  error?: string;
+}
+
+/**
+ * Add one user to several groups in a single call.
+ *
+ * The endpoint is user-centric (1 user -> N groups), so callers that selected
+ * many users loop over this. Per-group failures are reported as `error` rows
+ * rather than aborting the whole call, matching the backend's partial-success
+ * semantics.
+ */
+export async function addUserToGroups(
+  userId: string,
+  groupIds: number[]
+): Promise<AddUserToGroupsResultItem[]> {
+  try {
+    const response = await fetchWithAuth(API_ENDPOINTS.groups.batchAddMembers, {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId, group_ids: groupIds }),
+    });
+
+    const result = await response.json();
+    return result.data ?? [];
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
+    throw new ApiError(500, "Failed to add user to groups");
+  }
+}
+
 /**
  * Remove user from group
  */
@@ -337,6 +391,61 @@ export async function removeUserFromGroup(
       throw error;
     }
     throw new ApiError(500, "Failed to remove user from group");
+  }
+}
+
+/**
+ * Delete several groups at once, cascading into their whole active subtrees.
+ *
+ * Unlike the single-group delete this never rejects a group for still having
+ * children or members: the caller explicitly asked for a cascade, so
+ * descendants are removed and their memberships unbound in one transaction.
+ * The response lists every removed group so the UI can state exactly what went.
+ */
+export async function batchDeleteGroups(
+  groupIds: number[]
+): Promise<BatchDeleteGroupsResult> {
+  try {
+    const response = await fetchWithAuth(API_ENDPOINTS.groups.batchDelete, {
+      method: "POST",
+      body: JSON.stringify({ group_ids: groupIds }),
+    });
+
+    const result = await response.json();
+    return result.data;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
+    throw new ApiError(500, "Failed to delete groups");
+  }
+}
+
+/**
+ * Move several groups under one new parent; explicit null moves them to top
+ * level. Groups that the backend rejects are reported in `failed` instead of
+ * aborting the whole batch.
+ */
+export async function batchMoveGroups(
+  groupIds: number[],
+  parentGroupId: number | null
+): Promise<BatchMoveGroupsResult> {
+  try {
+    const response = await fetchWithAuth(API_ENDPOINTS.groups.batchMove, {
+      method: "PUT",
+      body: JSON.stringify({
+        group_ids: groupIds,
+        parent_group_id: parentGroupId,
+      }),
+    });
+
+    const result = await response.json();
+    return result.data;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
+    throw new ApiError(500, "Failed to move groups");
   }
 }
 

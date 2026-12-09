@@ -37,6 +37,7 @@ from management.db.identity.group import (
     query_groups_by_tenant,
     query_groups_by_user,
     remove_group,
+    remove_group_subtrees,
     remove_user_from_group,
 )
 from management.db.identity.user_tenant import get_user_tenant_by_user_id, get_user_tenant_in_tenant
@@ -486,6 +487,142 @@ def move_group(group_id: int, new_parent_id: Optional[int], user_id: str) -> Dic
         "group_path": group.get("group_path"),
         "updated_count": updated_count,
     }
+
+
+def batch_delete_groups(group_ids: List[int], user_id: str) -> Dict[str, Any]:
+    """
+    Delete several groups at once, cascading into their whole active subtrees.
+
+    The single-group delete_group refuses a group that still has children or
+    members so ordinary deletes never silently drop data. A batch delete is an
+    explicit cascade request, so this function removes the requested roots plus
+    every active descendant and unbinds all their memberships in one
+    transaction. The caller receives the full list of removed groups and the
+    number of unbound memberships so the UI can state exactly what happened.
+
+    Args:
+        group_ids (List[int]): Root group IDs to delete
+        user_id (str): Current user ID
+
+    Returns:
+        Dict[str, Any]: deleted_group_ids, deleted_count, unbound_member_count
+            and the requested_count that was asked for
+
+    Raises:
+        NotFoundException: When the user or none of the requested groups exists
+        UnauthorizedError: When user doesn't have permission
+        ValidationError: When no group ID is supplied
+    """
+    if not group_ids:
+        raise ValidationError("group_ids is required for batch deletion")
+
+    # Check user permission
+    user_info = get_user_tenant_by_user_id(user_id)
+    if not user_info:
+        raise NotFoundException(f"User {user_id} not found")
+
+    user_role = roles_from_record(user_info)
+    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+        raise UnauthorizedError(f"User role {user_role} not authorized to delete groups")
+
+    result = remove_group_subtrees(group_ids=group_ids, updated_by=user_id)
+
+    logger.info(
+        f"Batch deleted {result['deleted_count']} groups "
+        f"(requested {len(group_ids)}, unbound {result['unbound_member_count']} memberships) by user {user_id}"
+    )
+
+    return {**result, "requested_count": len(group_ids)}
+
+
+def batch_move_groups(group_ids: List[int], new_parent_id: Optional[int], user_id: str) -> Dict[str, Any]:
+    """
+    Move several groups under one new parent, each keeping its own subtree.
+
+    Groups are moved one at a time through move_group_subtree so every existing
+    hierarchy rule still applies (same tenant, no cycle, sibling name
+    uniqueness, MAX_GROUP_LEVEL). A group whose move is rejected is reported as
+    a failure and the remaining groups still move, because a batch selection is
+    not an atomic unit: reporting "nothing moved" after the first collision
+    would be worse than moving what is valid and naming what is not.
+
+    Redundant roots are dropped first: when both an ancestor and its descendant
+    are selected, moving the ancestor already carries the descendant along, and
+    moving the descendant afterwards would relocate it out of the subtree it was
+    just moved with.
+
+    Args:
+        group_ids (List[int]): Group IDs to move
+        new_parent_id (Optional[int]): New parent group ID; None moves to top level
+        user_id (str): Current user ID
+
+    Returns:
+        Dict[str, Any]: moved (list of per-group results), failed (list of
+            group_id plus reason), moved_count and failed_count
+
+    Raises:
+        NotFoundException: When the user does not exist
+        UnauthorizedError: When user doesn't have permission
+        ValidationError: When no group ID is supplied
+    """
+    if not group_ids:
+        raise ValidationError("group_ids is required for batch moving")
+
+    # Check user permission
+    user_info = get_user_tenant_by_user_id(user_id)
+    if not user_info:
+        raise NotFoundException(f"User {user_id} not found")
+
+    user_role = roles_from_record(user_info)
+    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+        raise UnauthorizedError(f"User role {user_role} not authorized to move groups")
+
+    requested = query_groups(list(dict.fromkeys(group_ids)))
+    requested_rows = requested if isinstance(requested, list) else []
+    roots = _topmost_groups(requested_rows)
+
+    moved: List[Dict[str, Any]] = []
+    failed: List[Dict[str, Any]] = []
+    for group in roots:
+        group_id = group["group_id"]
+        try:
+            updated_count = move_group_subtree(group_id=group_id, new_parent_id=new_parent_id, updated_by=user_id)
+            moved.append({"group_id": group_id, "updated_count": updated_count})
+        except Exception as exc:
+            logger.warning(f"Batch move skipped group {group_id}: {str(exc)}")
+            failed.append({"group_id": group_id, "reason": str(exc)})
+
+    logger.info(
+        f"Batch moved {len(moved)} groups under parent {new_parent_id} "
+        f"({len(failed)} failed) by user {user_id}"
+    )
+
+    return {
+        "moved": moved,
+        "failed": failed,
+        "moved_count": len(moved),
+        "failed_count": len(failed),
+    }
+
+
+def _topmost_groups(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Keep only the rows that have no other requested row among their ancestors.
+
+    Paths are canonical ("/1/5/12/"), so a requested group whose path starts
+    with another requested group's path is already carried by that ancestor's
+    subtree move.
+    """
+    paths = {row.get("group_path") or f"/{row['group_id']}/" for row in rows}
+    return [
+        row
+        for row in rows
+        if not any(
+            other != (row.get("group_path") or f"/{row['group_id']}/")
+            and (row.get("group_path") or f"/{row['group_id']}/").startswith(other)
+            for other in paths
+        )
+    ]
 
 
 def add_user_to_single_group(group_id: int, user_id: str, current_user_id: str) -> Dict[str, Any]:

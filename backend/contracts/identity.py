@@ -212,6 +212,25 @@ class GroupMoveRequest(BaseModel):
     )
 
 
+class GroupBatchDeleteRequest(BaseModel):
+    """Request model for deleting several groups in one call"""
+
+    group_ids: List[int] = Field(
+        ..., min_length=1, description="Group IDs to delete; whole active subtrees are removed"
+    )
+
+
+class GroupBatchMoveRequest(BaseModel):
+    """Request model for moving several groups under one new parent"""
+
+    group_ids: List[int] = Field(
+        ..., min_length=1, description="Group IDs to move; each keeps its own subtree"
+    )
+    parent_group_id: Optional[int] = Field(
+        ..., description="New parent group ID; explicit null moves them to top level"
+    )
+
+
 class GroupUpdateRequest(BaseModel):
     """Request model for updating group information"""
 

@@ -20,15 +20,17 @@ import type { ColumnsType } from "antd/es/table";
 import { Plus, UserMinus } from "lucide-react";
 import { UserIdentity } from "@/components/auth/UserIdentity";
 import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
+import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useUserList } from "@/hooks/user/useUserList";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { getRoleColor } from "@/lib/auth";
 import { roleLabelKey } from "@/lib/roles";
 import {
-  addUserToGroup,
+  addUserToGroups,
   getGroupMembers,
   removeUserFromGroup,
+  updateGroupMembers,
   type Group,
 } from "@/services/groupService";
 import type { User } from "@/services/userService";
@@ -65,6 +67,12 @@ const ADD_MEMBERS_SEARCH_WIDTH = 320;
  * joined this group (child-group members are excluded by the backend), with
  * add/remove operations reusing the existing member endpoints. No pagination,
  * matching the previous member window.
+ *
+ * Batch operations:
+ * - Remove: the member table gets a checkbox column and a bulk action bar, so
+ *   several direct members can be unbound in one confirmation.
+ * - Add: the picker keeps its multi-select, and the dialog additionally takes a
+ *   list of target groups so the same users can join several groups at once.
  */
 export default function GroupMembersPanel({
   group,
@@ -78,9 +86,12 @@ export default function GroupMembersPanel({
   const queryClient = useQueryClient();
   const [addOpen, setAddOpen] = useState(false);
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [targetGroupIds, setTargetGroupIds] = useState<number[]>([]);
   const [userSearch, setUserSearch] = useState("");
   const [userPage, setUserPage] = useState(1);
   const [submitting, setSubmitting] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
 
   // Only the add-member picker needs the unpaginated tenant user list.
   const { data: userData, isLoading: usersLoading } = useUserList(
@@ -102,9 +113,24 @@ export default function GroupMembersPanel({
     () => new Set(members.map((member) => member.id)),
     [members]
   );
+  // While every target group already contains a user, that user is already
+  // fully covered and is hidden. As soon as one extra group is picked the
+  // filter must relax to "not in every target", otherwise the users this
+  // dialog exists to move would disappear the moment a second group is added.
+  const fullyCoveredIds = useMemo(() => {
+    if (targetGroupIds.length <= 1) return memberIds;
+    const covered = new Set<string>();
+    for (const user of allUsers) {
+      const userGroups = new Set(user.group_ids ?? []);
+      if (targetGroupIds.every((groupId) => userGroups.has(groupId))) {
+        covered.add(user.id);
+      }
+    }
+    return covered;
+  }, [allUsers, memberIds, targetGroupIds]);
   const availableUsers = useMemo(
-    () => allUsers.filter((user) => !memberIds.has(user.id)),
-    [allUsers, memberIds]
+    () => allUsers.filter((user) => !fullyCoveredIds.has(user.id)),
+    [allUsers, fullyCoveredIds]
   );
   const filteredUsers = useMemo(() => {
     const keyword = userSearch.trim().toLowerCase();
@@ -119,17 +145,34 @@ export default function GroupMembersPanel({
   const closeAdd = () => {
     setAddOpen(false);
     setSelectedUserIds([]);
+    setTargetGroupIds([]);
     setUserSearch("");
     setUserPage(1);
   };
 
+  /**
+   * Add every selected user to every target group.
+   *
+   * The backend endpoint is user-centric (1 user -> N groups) and reports a
+   * per-group `error` row instead of failing the whole call, so the users are
+   * looped here and the failed rows of all users are counted together.
+   */
   const handleAdd = async () => {
+    if (selectedUserIds.length === 0 || targetGroupIds.length === 0) return;
     setSubmitting(true);
     try {
+      let failed = 0;
       for (const userId of selectedUserIds) {
-        await addUserToGroup(group.group_id, userId);
+        const results = await addUserToGroups(userId, targetGroupIds);
+        failed += results.filter((item) => Boolean(item.error)).length;
       }
-      message.success(t("tenantResources.groups.updated"));
+      if (failed > 0) {
+        message.warning(
+          t("tenantResources.groups.batchAddPartialFailed", { count: failed })
+        );
+      } else {
+        message.success(t("tenantResources.groups.updated"));
+      }
       closeAdd();
       await refreshMembers();
       onChanged();
@@ -143,6 +186,51 @@ export default function GroupMembersPanel({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  /**
+   * Unbind every selected member from this group in one request.
+   *
+   * PUT /groups/{id}/members replaces the whole direct-member list, so sending
+   * the remaining ids removes the selection atomically instead of firing one
+   * DELETE per row.
+   */
+  const handleBatchRemove = () => {
+    const removingIds = new Set(selectedMemberIds);
+    const remainingIds = members
+      .filter((member) => !removingIds.has(member.id))
+      .map((member) => member.id);
+    confirm({
+      title: t("tenantResources.groups.batchRemoveConfirm", {
+        name: group.group_name,
+        count: selectedMemberIds.length,
+      }),
+      content: "",
+      okText: t("common.confirm"),
+      cancelText: t("common.cancel"),
+      onOk: async () => {
+        setRemoving(true);
+        try {
+          await updateGroupMembers(group.group_id, remainingIds);
+          message.success(
+            t("tenantResources.groups.batchRemoveDone", {
+              count: selectedMemberIds.length,
+            })
+          );
+          setSelectedMemberIds([]);
+          await refreshMembers();
+          onChanged();
+        } catch (error) {
+          message.error(
+            error instanceof Error
+              ? error.message
+              : t("tenantResources.groups.updateFailed")
+          );
+        } finally {
+          setRemoving(false);
+        }
+      },
+    });
   };
 
   const handleRemove = (member: User) => {
@@ -269,12 +357,42 @@ export default function GroupMembersPanel({
   return (
     <div className="flex flex-col gap-3">
       {canManage && (
-        <div className="flex justify-end">
+        <div className="flex items-center justify-between gap-3">
+          {/* Bulk bar only exists while a selection is live, so the default
+              row keeps the single "add member" button on the right. */}
+          {selectedMemberIds.length > 0 ? (
+            <div className="flex items-center gap-2">
+              <Text type="secondary" className="text-xs">
+                {t("tenantResources.groups.selectedMemberCount", {
+                  count: selectedMemberIds.length,
+                })}
+              </Text>
+              <Button
+                danger
+                size="small"
+                icon={<UserMinus className="h-4 w-4" />}
+                loading={removing}
+                onClick={handleBatchRemove}
+              >
+                {t("tenantResources.groups.batchRemove")}
+              </Button>
+              <Button
+                size="small"
+                type="text"
+                onClick={() => setSelectedMemberIds([])}
+              >
+                {t("tenantResources.groups.clearSelection")}
+              </Button>
+            </div>
+          ) : (
+            <span />
+          )}
           <Button
             type="primary"
             icon={<Plus className="h-4 w-4" />}
             onClick={() => {
               setSelectedUserIds([]);
+              setTargetGroupIds([group.group_id]);
               setUserSearch("");
               setUserPage(1);
               setAddOpen(true);
@@ -297,6 +415,14 @@ export default function GroupMembersPanel({
         loading={membersQuery.isLoading}
         dataSource={members}
         columns={columns}
+        rowSelection={
+          canManage
+            ? {
+                selectedRowKeys: selectedMemberIds,
+                onChange: (keys) => setSelectedMemberIds(keys as string[]),
+              }
+            : undefined
+        }
         pagination={false}
         locale={{ emptyText: t("tenantResources.groups.noMembers") }}
       />
@@ -312,10 +438,28 @@ export default function GroupMembersPanel({
         okText={t("common.confirm")}
         cancelText={t("common.cancel")}
         confirmLoading={submitting}
-        okButtonProps={{ disabled: selectedUserIds.length === 0 }}
+        okButtonProps={{
+          disabled:
+            selectedUserIds.length === 0 || targetGroupIds.length === 0,
+        }}
         width={ADD_MEMBERS_MODAL_WIDTH}
         destroyOnHidden
       >
+        <div className="mb-3 flex flex-col gap-1">
+          <Text className="text-xs">
+            {t("tenantResources.groups.targetGroups")}
+          </Text>
+          <GroupTreeSelect
+            tenantId={tenantId}
+            multiple
+            value={targetGroupIds}
+            onChange={(value) => setTargetGroupIds((value as number[]) ?? [])}
+            placeholder={t("tenantResources.groups.selectTargetGroups")}
+          />
+          <Text type="secondary" className="text-xs">
+            {t("tenantResources.groups.targetGroupsHint")}
+          </Text>
+        </div>
         <div className="mb-3 flex items-center justify-between gap-3">
           <Input.Search
             allowClear

@@ -919,6 +919,9 @@ export const API_ENDPOINTS = {
     update: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
     delete: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
     move: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/parent`,
+    batchDelete: `${API_BASE_URL}/groups/batch/delete`,
+    batchMove: `${API_BASE_URL}/groups/batch/parent`,
+    batchAddMembers: `${API_BASE_URL}/groups/members/batch`,
     // Group members
     members: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/members`,
     addMember: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/members`,

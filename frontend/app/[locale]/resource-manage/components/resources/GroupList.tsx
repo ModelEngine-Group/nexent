@@ -31,7 +31,7 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { Folder, Plus } from "lucide-react";
+import { Folder, Plus, Trash2, ArrowUpDown } from "lucide-react";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { hasRole } from "@/lib/roles";
 import { useGroupTree } from "@/hooks/group/useGroupTree";
@@ -46,6 +46,8 @@ import GroupCreateDrawer from "./group-tree/GroupCreateDrawer";
 import GroupEditModal from "./group-tree/GroupEditModal";
 import GroupMoveModal from "./group-tree/GroupMoveModal";
 import GroupDeleteModal from "./group-tree/GroupDeleteModal";
+import GroupBatchMoveModal from "./group-tree/GroupBatchMoveModal";
+import GroupBatchDeleteModal from "./group-tree/GroupBatchDeleteModal";
 import GroupMembersPanel from "./group-tree/GroupMembersPanel";
 
 const { Text, Title } = Typography;
@@ -180,6 +182,12 @@ export default function GroupList({
   const [moveTarget, setMoveTarget] = useState<Group | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Group | null>(null);
   const [dragActiveId, setDragActiveId] = useState<number | null>(null);
+  // Batch selection of tree nodes. Kept as the checked roots only: the batch
+  // endpoints cascade into subtrees themselves, so sending the full checked
+  // set would only repeat ids that are already implied.
+  const [checkedIds, setCheckedIds] = useState<number[]>([]);
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [batchMoveOpen, setBatchMoveOpen] = useState(false);
 
   const invalidateGroupData = useCallback(() => {
     // Group changes affect tree counts, flat lists and user memberships.
@@ -187,6 +195,13 @@ export default function GroupList({
     queryClient.invalidateQueries({ queryKey: ["groups"] });
     queryClient.invalidateQueries({ queryKey: ["users"] });
   }, [queryClient]);
+
+  // Drop checked ids that no longer exist so the bulk bar never offers a
+  // batch against a group another action already removed.
+  const effectiveCheckedIds = useMemo(
+    () => checkedIds.filter((id) => byId.has(id)),
+    [checkedIds, byId]
+  );
 
   // Reset view state when the tenant changes (SU tenant switch), using the
   // render-phase previous-value adjustment pattern instead of an effect.
@@ -197,6 +212,7 @@ export default function GroupList({
     setSelectedId(null);
     setExpandedKeys(null);
     setDetailTab("members");
+    setCheckedIds([]);
   }
 
   // Default selection: first top-level group; keep any still-existing selection.
@@ -395,15 +411,42 @@ export default function GroupList({
             onChange={(event) => setKeyword(event.target.value)}
             placeholder={t("tenantResources.groups.searchPlaceholder")}
           />
-          {canManage && (
-            <Button
-              type="primary"
-              icon={<Plus className="h-4 w-4" />}
-              onClick={() => setCreateState({ open: true, parentId: null })}
-            >
-              {t("tenantResources.groups.createNew")}
-            </Button>
-          )}
+          <div className="flex shrink-0 items-center gap-2">
+            {canManage && effectiveCheckedIds.length > 0 && (
+              <>
+                <Text type="secondary" className="text-xs">
+                  {t("tenantResources.groups.selectedGroupCount", {
+                    count: effectiveCheckedIds.length,
+                  })}
+                </Text>
+                <Button
+                  icon={<ArrowUpDown className="h-4 w-4" />}
+                  onClick={() => setBatchMoveOpen(true)}
+                >
+                  {t("tenantResources.groups.batchMove")}
+                </Button>
+                <Button
+                  danger
+                  icon={<Trash2 className="h-4 w-4" />}
+                  onClick={() => setBatchDeleteOpen(true)}
+                >
+                  {t("tenantResources.groups.batchDelete")}
+                </Button>
+                <Button type="text" onClick={() => setCheckedIds([])}>
+                  {t("tenantResources.groups.clearSelection")}
+                </Button>
+              </>
+            )}
+            {canManage && (
+              <Button
+                type="primary"
+                icon={<Plus className="h-4 w-4" />}
+                onClick={() => setCreateState({ open: true, parentId: null })}
+              >
+                {t("tenantResources.groups.createNew")}
+              </Button>
+            )}
+          </div>
         </ConfigProvider>
       </div>
 
@@ -433,6 +476,16 @@ export default function GroupList({
               onExpand={(keys) => setExpandedKeys(keys as React.Key[])}
               onSelect={(keys) => {
                 if (keys.length > 0) setSelectedId(Number(keys[0]));
+              }}
+              // Checkboxes drive the batch actions. checkStrictly keeps
+              // parent and child independent, so checking a parent does not
+              // silently select the subtree it would cascade-delete.
+              checkable={canManage}
+              checkStrictly
+              checkedKeys={effectiveCheckedIds}
+              onCheck={(keys) => {
+                const list = Array.isArray(keys) ? keys : keys.checked;
+                setCheckedIds(list.map(Number));
               }}
             />
           </GroupTreeBox>
@@ -512,6 +565,32 @@ export default function GroupList({
           setSelectedId(parentId ?? fallback);
           invalidateGroupData();
         }}
+      />
+      <GroupBatchDeleteModal
+        key={batchDeleteOpen ? "batch-delete-open" : "batch-delete-closed"}
+        open={batchDeleteOpen}
+        groupIds={effectiveCheckedIds}
+        groups={flat}
+        onClose={() => setBatchDeleteOpen(false)}
+        onDeleted={() => {
+          setBatchDeleteOpen(false);
+          setCheckedIds([]);
+          // The detail pane may have been showing a group that just went away;
+          // the effective selection falls back to the first remaining root.
+          setSelectedId(null);
+          invalidateGroupData();
+        }}
+      />
+      <GroupBatchMoveModal
+        key={batchMoveOpen ? "batch-move-open" : "batch-move-closed"}
+        open={batchMoveOpen}
+        groupIds={effectiveCheckedIds}
+        groups={flat}
+        onClose={() => {
+          setBatchMoveOpen(false);
+          setCheckedIds([]);
+        }}
+        onChanged={invalidateGroupData}
       />
     </div>
   );

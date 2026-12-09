@@ -40,7 +40,10 @@ from management.services.permission.identity.groups import (
     get_group_users,
     get_group_user_count,
     add_user_to_groups,
-    update_group_members
+    update_group_members,
+    batch_delete_groups,
+    batch_move_groups,
+    _topmost_groups
 )
 # These imports are used in the patch decorators, not directly in the test functions
 
@@ -968,3 +971,242 @@ def test_update_group_members_group_not_found(mock_query_groups, mock_get_user, 
             user_ids=["user1", "user2"],
             current_user_id="test_user"
         )
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.remove_group_subtrees')
+def test_batch_delete_groups_success(mock_remove_subtrees, mock_get_user, mock_user_info):
+    """Batch delete cascades into subtrees and unbinds members instead of rejecting"""
+    mock_get_user.return_value = mock_user_info
+    mock_remove_subtrees.return_value = {
+        "deleted_group_ids": [5, 6, 7],
+        "deleted_count": 3,
+        "unbound_member_count": 4,
+    }
+
+    result = batch_delete_groups(group_ids=[5], user_id="test_user")
+
+    assert result["deleted_count"] == 3
+    assert result["unbound_member_count"] == 4
+    assert result["requested_count"] == 1
+    assert result["deleted_group_ids"] == [5, 6, 7]
+    mock_remove_subtrees.assert_called_once_with(group_ids=[5], updated_by="test_user")
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.remove_group_subtrees')
+def test_batch_delete_groups_never_checks_children_or_members(mock_remove_subtrees, mock_get_user, mock_user_info):
+    """A batch delete must not consult count_active_children / count_group_users.
+
+    Those guards exist so an ordinary single delete never silently drops data;
+    an explicit batch cascade is the opposite request, so calling them would
+    make the endpoint reject the very groups the user asked to remove.
+    """
+    mock_get_user.return_value = mock_user_info
+    mock_remove_subtrees.return_value = {
+        "deleted_group_ids": [1],
+        "deleted_count": 1,
+        "unbound_member_count": 0,
+    }
+
+    with patch('management.services.permission.identity.groups.count_active_children') as mock_children, \
+         patch('management.services.permission.identity.groups.count_group_users') as mock_users:
+        batch_delete_groups(group_ids=[1], user_id="test_user")
+
+    mock_children.assert_not_called()
+    mock_users.assert_not_called()
+
+
+def test_batch_delete_groups_requires_ids():
+    """An empty selection is a validation error, not a no-op success"""
+    with pytest.raises(ValidationError, match="group_ids is required"):
+        batch_delete_groups(group_ids=[], user_id="test_user")
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+def test_batch_delete_groups_user_not_found(mock_get_user):
+    """Batch delete fails when the operator does not exist"""
+    mock_get_user.return_value = None
+
+    with pytest.raises(NotFoundException, match="User test_user not found"):
+        batch_delete_groups(group_ids=[1], user_id="test_user")
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+def test_batch_delete_groups_unauthorized_role(mock_get_user, mock_user_info):
+    """Batch delete rejects a role outside GROUP_MANAGE_ROLES"""
+    mock_user_info["user_role"] = "USER"
+    mock_get_user.return_value = mock_user_info
+
+    with pytest.raises(UnauthorizedError, match="not authorized to delete groups"):
+        batch_delete_groups(group_ids=[1], user_id="test_user")
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.permission.identity.groups.move_group_subtree')
+def test_batch_move_groups_success(mock_move_subtree, mock_query_groups, mock_get_user, mock_user_info):
+    """Every selected group moves under the same new parent"""
+    mock_get_user.return_value = mock_user_info
+    mock_query_groups.return_value = [
+        {"group_id": 5, "group_path": "/5/"},
+        {"group_id": 6, "group_path": "/6/"},
+    ]
+    mock_move_subtree.side_effect = [1, 3]
+
+    result = batch_move_groups(group_ids=[5, 6], new_parent_id=9, user_id="test_user")
+
+    assert result["moved_count"] == 2
+    assert result["failed_count"] == 0
+    assert result["failed"] == []
+    assert result["moved"] == [
+        {"group_id": 5, "updated_count": 1},
+        {"group_id": 6, "updated_count": 3},
+    ]
+    assert mock_move_subtree.call_count == 2
+    assert mock_move_subtree.call_args_list[0].kwargs == {
+        "group_id": 5, "new_parent_id": 9, "updated_by": "test_user"
+    }
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.permission.identity.groups.move_group_subtree')
+def test_batch_move_groups_to_top_level(mock_move_subtree, mock_query_groups, mock_get_user, mock_user_info):
+    """Explicit null parent moves every group to top level"""
+    mock_get_user.return_value = mock_user_info
+    mock_query_groups.return_value = [{"group_id": 5, "group_path": "/5/"}]
+    mock_move_subtree.return_value = 1
+
+    result = batch_move_groups(group_ids=[5], new_parent_id=None, user_id="test_user")
+
+    assert result["moved_count"] == 1
+    assert mock_move_subtree.call_args.kwargs["new_parent_id"] is None
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.permission.identity.groups.move_group_subtree')
+def test_batch_move_groups_partial_failure(mock_move_subtree, mock_query_groups, mock_get_user, mock_user_info):
+    """A rejected group is reported while the remaining groups still move.
+
+    A batch selection is not an atomic unit: one group hitting the level limit
+    must not strand the others that the backend already accepted.
+    """
+    mock_get_user.return_value = mock_user_info
+    mock_query_groups.return_value = [
+        {"group_id": 5, "group_path": "/5/"},
+        {"group_id": 6, "group_path": "/6/"},
+    ]
+    mock_move_subtree.side_effect = [1, ValidationError("exceeds max level")]
+
+    result = batch_move_groups(group_ids=[5, 6], new_parent_id=9, user_id="test_user")
+
+    assert result["moved_count"] == 1
+    assert result["failed_count"] == 1
+    assert result["moved"] == [{"group_id": 5, "updated_count": 1}]
+    assert result["failed"][0]["group_id"] == 6
+    assert "exceeds max level" in result["failed"][0]["reason"]
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.permission.identity.groups.move_group_subtree')
+def test_batch_move_groups_drops_redundant_descendant(mock_move_subtree, mock_query_groups, mock_get_user, mock_user_info):
+    """Selecting an ancestor and its descendant moves only the ancestor.
+
+    The ancestor's subtree move already carries the descendant along; moving it
+    a second time would target a stale path and fail for no reason.
+    """
+    mock_get_user.return_value = mock_user_info
+    mock_query_groups.return_value = [
+        {"group_id": 5, "group_path": "/5/"},
+        {"group_id": 12, "group_path": "/5/12/"},
+    ]
+    mock_move_subtree.return_value = 2
+
+    result = batch_move_groups(group_ids=[5, 12], new_parent_id=9, user_id="test_user")
+
+    assert result["moved_count"] == 1
+    assert result["moved"] == [{"group_id": 5, "updated_count": 2}]
+    mock_move_subtree.assert_called_once()
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.permission.identity.groups.move_group_subtree')
+def test_batch_move_groups_keeps_prefix_lookalike_sibling(mock_move_subtree, mock_query_groups, mock_get_user, mock_user_info):
+    """'/1/5/' must not swallow '/1/50/': canonical paths end with a slash"""
+    mock_get_user.return_value = mock_user_info
+    mock_query_groups.return_value = [
+        {"group_id": 5, "group_path": "/1/5/"},
+        {"group_id": 50, "group_path": "/1/50/"},
+    ]
+    mock_move_subtree.return_value = 1
+
+    result = batch_move_groups(group_ids=[5, 50], new_parent_id=9, user_id="test_user")
+
+    assert result["moved_count"] == 2
+    assert {item["group_id"] for item in result["moved"]} == {5, 50}
+
+
+def test_batch_move_groups_requires_ids():
+    """An empty selection is a validation error, not a no-op success"""
+    with pytest.raises(ValidationError, match="group_ids is required"):
+        batch_move_groups(group_ids=[], new_parent_id=9, user_id="test_user")
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+def test_batch_move_groups_unauthorized_role(mock_get_user, mock_user_info):
+    """Batch move rejects a role outside GROUP_MANAGE_ROLES"""
+    mock_user_info["user_role"] = "USER"
+    mock_get_user.return_value = mock_user_info
+
+    with pytest.raises(UnauthorizedError, match="not authorized to move groups"):
+        batch_move_groups(group_ids=[1], new_parent_id=9, user_id="test_user")
+
+
+def test_topmost_groups_keeps_siblings():
+    """Siblings have no requested ancestor, so all stay"""
+    rows = [
+        {"group_id": 5, "group_path": "/5/"},
+        {"group_id": 6, "group_path": "/6/"},
+    ]
+
+    assert [row["group_id"] for row in _topmost_groups(rows)] == [5, 6]
+
+
+def test_topmost_groups_drops_descendant():
+    """A row whose path starts with another requested path is carried along"""
+    rows = [
+        {"group_id": 5, "group_path": "/1/5/"},
+        {"group_id": 12, "group_path": "/1/5/12/"},
+        {"group_id": 13, "group_path": "/1/5/12/13/"},
+    ]
+
+    assert [row["group_id"] for row in _topmost_groups(rows)] == [5]
+
+
+def test_topmost_groups_keeps_prefix_lookalike():
+    """'/1/5/' is not an ancestor of '/1/50/' thanks to the trailing slash"""
+    rows = [
+        {"group_id": 5, "group_path": "/1/5/"},
+        {"group_id": 50, "group_path": "/1/50/"},
+    ]
+
+    assert [row["group_id"] for row in _topmost_groups(rows)] == [5, 50]
+
+
+def test_topmost_groups_falls_back_to_id_path():
+    """A row without a stored path still gets a canonical path to compare"""
+    rows = [
+        {"group_id": 7, "group_path": None},
+        {"group_id": 8, "group_path": "/7/8/"},
+    ]
+
+    assert [row["group_id"] for row in _topmost_groups(rows)] == [7]
+
+
+def test_topmost_groups_empty():
+    """No rows means no roots"""
+    assert _topmost_groups([]) == []
