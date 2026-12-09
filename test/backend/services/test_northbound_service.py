@@ -1373,7 +1373,7 @@ class TestGetAgentInfoList:
                 ctx, "conflicting_agent"
             )
 
-    async def test_get_agent_knowledge_bases_returns_accessible_aidp_items(self):
+    async def test_get_agent_knowledge_bases_returns_aidp_catalog_items_without_details(self):
         ctx = MockNorthboundContext(tenant_id="tenant-1", user_id="user-1")
         agent_version_mod.list_published_agents_impl.return_value = [{
             "agent_id": 42,
@@ -1405,12 +1405,7 @@ class TestGetAgentInfoList:
         aidp_service = types.ModuleType(
             "ext_components.aidp.services.aidp_service"
         )
-        aidp_service.get_aidp_kb_impl = MagicMock(return_value={
-            "kds_name": "Policies",
-            "document_count": 2,
-            "chunk_count": 12,
-            "caption_enable": 1,
-        })
+        aidp_service.get_aidp_kb_impl = MagicMock()
         aidp_service.fetch_all_aidp_knowledge_bases_impl = MagicMock(return_value={
             "value": [{"kds_id": "kds-1"}],
             "total_count": 1,
@@ -1421,11 +1416,32 @@ class TestGetAgentInfoList:
         )
         aidp_access_service.resolve_current_aidp_access = MagicMock(
             return_value=types.SimpleNamespace(
-                accessible_rows=[{
-                    "kb_id": "kds-1",
-                    "kds_name": "Fallback name",
-                    "resource_status": "ACTIVE",
-                }]
+                accessible_rows=[
+                    {
+                        "kb_id": "kds-1",
+                        "kds_name": "Policies",
+                        "document_count": 2,
+                        "chunk_count": 12,
+                        "caption_enable": 1,
+                        "resource_status": "ACTIVE",
+                    },
+                    {
+                        "kb_id": "kds-2",
+                        "kds_name": "Manuals",
+                        "kms_config_str": '{"caption_enable": "1"}',
+                        "resource_status": "ACTIVE",
+                    },
+                    {
+                        "kb_id": "kds-3",
+                        "resource_status": "ACTIVE",
+                    },
+                    {
+                        "kb_id": "kds-4",
+                        "kds_name": "Broken config",
+                        "kms_config_str": "not-json",
+                        "resource_status": "ACTIVE",
+                    },
+                ]
             )
         )
         services_module = types.ModuleType("ext_components.aidp.services")
@@ -1450,19 +1466,33 @@ class TestGetAgentInfoList:
         assert result["data"]["source"] == "aidp"
         assert result["data"]["range_parameter"] == "kds_list"
         assert result["data"]["default_selected_ids"] == ["kds-1"]
-        assert result["data"]["knowledge_bases"] == [{
-            "id": "kds-1",
-            "name": "Policies",
-            "document_count": 2,
-            "chunk_count": 12,
-            "is_multimodal": True,
-            "resource_status": "ACTIVE",
-        }]
-        aidp_service.get_aidp_kb_impl.assert_called_once_with(
-            "https://aidp.example",
-            "test-aidp-api-key",
-            "kds-1",
-        )
+        assert result["data"]["knowledge_bases"] == [
+            {
+                "id": "kds-1",
+                "name": "Policies",
+                "is_multimodal": True,
+                "resource_status": "ACTIVE",
+            },
+            {
+                "id": "kds-2",
+                "name": "Manuals",
+                "is_multimodal": True,
+                "resource_status": "ACTIVE",
+            },
+            {
+                "id": "kds-3",
+                "name": "kds-3",
+                "is_multimodal": False,
+                "resource_status": "ACTIVE",
+            },
+            {
+                "id": "kds-4",
+                "name": "Broken config",
+                "is_multimodal": False,
+                "resource_status": "ACTIVE",
+            },
+        ]
+        aidp_service.get_aidp_kb_impl.assert_not_called()
         aidp_access_service.resolve_current_aidp_access.assert_called_once_with(
             server_url="https://aidp.example",
             api_key="test-aidp-api-key",

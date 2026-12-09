@@ -576,6 +576,27 @@ async def get_agent_info_by_name_for_northbound(
         )
 
 
+def _northbound_aidp_is_multimodal(row: Dict[str, Any]) -> bool:
+    """Derive the multimodal flag from one AIDP catalog row.
+
+    AIDP exposes ``caption_enable`` either as a top-level field or inside the
+    JSON-encoded ``kms_config_str`` returned by the catalog list API. The
+    northbound endpoint no longer fetches per-KB details, so it resolves the
+    flag from the catalog row instead of relying on the detail response.
+    """
+    caption = row.get("caption_enable")
+    if caption is None:
+        raw_config = row.get("kms_config_str")
+        if isinstance(raw_config, str) and raw_config.strip():
+            try:
+                config = json.loads(raw_config)
+            except (json.JSONDecodeError, ValueError):
+                config = None
+            if isinstance(config, dict):
+                caption = config.get("caption_enable")
+    return caption in (1, "1", True)
+
+
 async def get_agent_knowledge_bases_for_northbound(
     ctx: NorthboundContext,
     agent_name: str,
@@ -659,9 +680,6 @@ async def get_agent_knowledge_bases_for_northbound(
         from ext_components.aidp.services.aidp_access_service import (
             resolve_current_aidp_access,
         )
-        from ext_components.aidp.services.aidp_service import (
-            get_aidp_kb_impl,
-        )
 
         snapshot = await config_thread_manager.run(
             "control-io",
@@ -677,48 +695,22 @@ async def get_agent_knowledge_bases_for_northbound(
             aidp_tenant_id="aidp",
         )
         rows = snapshot.accessible_rows
-        items = []
-        for row in rows:
-            detail: Dict[str, Any] = {}
-            resource_status = str(row.get("resource_status") or "ACTIVE")
-            try:
-                detail = await config_thread_manager.run(
-                    "control-io",
-                    ManagedTaskSpec(
-                        task_name="northbound-get-aidp-knowledge-base",
-                        owner="management.services.northbound",
-                    ),
-                    get_aidp_kb_impl,
-                    AIDP_SERVER_URL,
-                    AIDP_API_KEY,
-                    str(row["kb_id"]),
-                ) or {}
-                resource_status = "ACTIVE"
-            except Exception as exc:
-                logger.warning(
-                    "AIDP detail fetch failed for northbound knowledge list kb_id=%s: %s",
-                    row["kb_id"],
-                    exc,
-                )
-                resource_status = "UNAVAILABLE"
-            items.append({
+        # Rows come from the live AIDP catalog snapshot. The response no
+        # longer probes each KB for details because AIDP's catalog and detail
+        # contracts do not provide document or chunk counts.
+        items = [
+            {
                 "id": str(row["kb_id"]),
                 "name": str(
-                    detail.get("kds_name")
-                    or detail.get("name")
-                    or row.get("kds_name")
+                    row.get("kds_name")
                     or row.get("name")
                     or row["kb_id"]
                 ),
-                "document_count": int(
-                    detail.get("document_count") or row.get("document_count") or 0
-                ),
-                "chunk_count": int(detail.get("chunk_count") or row.get("chunk_count") or 0),
-                "is_multimodal": (
-                    detail.get("caption_enable", row.get("caption_enable")) in (1, "1", True)
-                ),
-                "resource_status": resource_status,
-            })
+                "is_multimodal": _northbound_aidp_is_multimodal(row),
+                "resource_status": "ACTIVE",
+            }
+            for row in rows
+        ]
         source = "aidp"
         tool_name = AIDP_TOOL_CLASS
         range_parameter = "kds_list"
