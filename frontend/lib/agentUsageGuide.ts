@@ -203,7 +203,7 @@ export function isAnonymousConversationSharePath(pathname: string): boolean {
 }
 
 function webNorthboundBase(origin: string, basePath: string): string {
-  return `${origin}${basePath}/api/nb`;
+  return `${origin}${basePath}/nb`;
 }
 
 export function buildNorthboundRunUrl(

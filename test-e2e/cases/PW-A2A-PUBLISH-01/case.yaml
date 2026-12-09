@@ -32,7 +32,7 @@ case:
   - order: 4
     action: 读取该 Agent A2A 设置
     expected: Registration matches the published version. The publication page shows complete Agent Card and supported
-      REST and JSON-RPC URLs using the current Web origin and deployment prefix.
+      REST and JSON-RPC URLs under /nb/a2a/{endpoint_id} at the current Web origin and deployment prefix.
   - order: 5
     action: 独立外部客户端实际发现卡片
     expected: 真实 Northbound 返回已发布 Agent Card

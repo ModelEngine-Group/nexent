@@ -31,7 +31,7 @@ API 密钥与发布操作相互独立，需要在「个人信息」页面生成�
 ### 调用示例
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
+curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{
@@ -44,19 +44,19 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
 
 | 接口 | 方法 | 说明 |
 |------|------|------|
-| `/api/nb/v1/chat/run` | POST | 启动对话（流式响应） |
-| `/api/nb/v1/chat/stop/{conversation_id}` | GET | 停止对话 |
-| `/api/nb/v1/chat/attachments/upload` | POST | 上传对话附件 |
-| `/api/nb/v1/conversations` | GET | 列出对话 |
-| `/api/nb/v1/conversations/{conversation_id}` | GET | 获取对话历史 |
-| `/api/nb/v1/generate_title` | POST | 生成对话标题 |
-| `/api/nb/v1/conversations/{conversation_id}/title` | PUT | 更新对话标题 |
+| `/nb/v1/chat/run` | POST | 启动对话（流式响应） |
+| `/nb/v1/chat/stop/{conversation_id}` | GET | 停止对话 |
+| `/nb/v1/chat/attachments/upload` | POST | 上传对话附件 |
+| `/nb/v1/conversations` | GET | 列出对话 |
+| `/nb/v1/conversations/{conversation_id}` | GET | 获取对话历史 |
+| `/nb/v1/generate_title` | POST | 生成对话标题 |
+| `/nb/v1/conversations/{conversation_id}/title` | PUT | 更新对话标题 |
 
 > 完整的接口定义、请求/响应示例、错误码说明，请参阅 [调用 Agent 北向 API](./northbound-api)。
 
 ### 复制调用地址
 
-在智能体发布页或「我的智能体 → 调用与分享」复制 cURL 示例。地址使用当前 Web 的协议、主机、端口和部署前缀。例如从 `https://portal.example/nexent/zh/` 打开页面时，调用地址为 `https://portal.example/nexent/api/nb/v1/chat/run`。
+在智能体发布页或「我的智能体 → 调用与分享」复制 cURL 示例。地址使用当前 Web 的协议、主机、端口和部署前缀。例如从 `https://portal.example/nexent/zh/` 打开页面时，调用地址为 `https://portal.example/nexent/nb/v1/chat/run`。
 
 ## 🌐 方式二：发布为 A2A Agent
 
@@ -88,10 +88,10 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
 
 ```bash
 # 获取 Agent Card
-GET /api/nb/a2a/{endpoint_id}/.well-known/agent-card.json
+GET /nb/a2a/{endpoint_id}/.well-known/agent-card.json
 
 # 发送同步消息
-POST /api/nb/a2a/{endpoint_id}/message:send
+POST /nb/a2a/{endpoint_id}/message:send
 Content-Type: application/json
 
 {
@@ -102,7 +102,7 @@ Content-Type: application/json
 }
 
 # 发送流式消息（SSE）
-POST /api/nb/a2a/{endpoint_id}/message:stream
+POST /nb/a2a/{endpoint_id}/message:stream
 Content-Type: application/json
 
 {
@@ -116,7 +116,7 @@ Content-Type: application/json
 #### JSON-RPC 2.0
 
 ```bash
-POST /api/nb/a2a/{endpoint_id}/v1
+POST /nb/a2a/{endpoint_id}/v1
 Content-Type: application/json
 
 {

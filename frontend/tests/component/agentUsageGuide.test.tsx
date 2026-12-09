@@ -595,7 +595,7 @@ describe("Agent usage guide component coverage", () => {
     await openTab(user, "agentUsageGuide.tabs.northbound");
 
     const example = await screen.findByTestId("northbound-curl-example");
-    expect(example).toHaveTextContent("https://web.example.test:30000/team/web/api/nb/v1/chat/run");
+    expect(example).toHaveTextContent("https://web.example.test:30000/team/web/nb/v1/chat/run");
     expect(configService.fetchRuntimeFrontendConfig).not.toHaveBeenCalled();
   });
 
@@ -608,7 +608,7 @@ describe("Agent usage guide component coverage", () => {
     await openTab(user, "agentUsageGuide.tabs.northbound");
     const example = await screen.findByTestId("northbound-curl-example");
     const command = example.querySelector("code")!.textContent;
-    expect(command).toContain("https://web.example.test:30000/team/web/api/nb/v1/chat/run");
+    expect(command).toContain("https://web.example.test:30000/team/web/nb/v1/chat/run");
     await user.click(within(example).getByRole("button", { name: "common.copy" }));
     expect(await navigator.clipboard.readText()).toBe(command);
   });
@@ -671,7 +671,7 @@ describe("Agent usage guide component coverage", () => {
     );
     expect(a2aClientService.getServerSettings).not.toHaveBeenCalled();
     await openTab(user, "agentUsageGuide.tabs.a2a");
-    const endpoint = "https://web.example.test:30000/team/web/api/nb/a2a/agent-card-41";
+    const endpoint = "https://web.example.test:30000/team/web/nb/a2a/agent-card-41";
     const card = await screen.findByText(endpoint + "/.well-known/agent-card.json");
     for (const suffix of ["/message:send", "/message:stream", "/tasks/{task_id}", "/v1"]) {
       expect(screen.getByText(endpoint + suffix)).toBeVisible();
@@ -697,7 +697,7 @@ describe("Agent usage guide component coverage", () => {
       await screen.findByText("agentUsageGuide.a2a.notEnabled")
     ).toBeInTheDocument();
     expect(
-      screen.queryByText(/\/api\/nb\/a2a\//)
+      screen.queryByText(/\/nb\/a2a\//)
     ).not.toBeInTheDocument();
   });
 
@@ -709,7 +709,7 @@ describe("Agent usage guide component coverage", () => {
       <A2AServerSettingsPanel endpointId="demo" supportedInterfaces={[{ protocolBinding }]} />
     );
 
-    const endpoint = "https://web.example.test:30000/team/web/api/nb/a2a/demo";
+    const endpoint = "https://web.example.test:30000/team/web/nb/a2a/demo";
     expect(screen.getByText(endpoint + "/.well-known/agent-card.json")).toBeVisible();
     expect(screen.getByText(endpoint + shown)).toBeVisible();
     expect(screen.queryByText(endpoint + absent)).not.toBeInTheDocument();

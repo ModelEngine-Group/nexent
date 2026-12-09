@@ -253,7 +253,7 @@ test("API and A2A examples use the public Web origin and deployment prefix", () 
     ["https://nexent.example", "/nexent"],
     ["http://[::1]:8080", "/team"],
   ]) {
-    const base = origin + prefix + "/api/nb";
+    const base = origin + prefix + "/nb";
     assert.equal(buildNorthboundRunUrl(origin, prefix), base + "/v1/chat/run");
     const agent = base + "/a2a/agent-2";
     assert.deepEqual(buildA2AUrls(origin, "agent-2", prefix), {

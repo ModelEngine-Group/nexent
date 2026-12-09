@@ -94,7 +94,7 @@ describe("published agent access information", () => {
     );
     const example = screen.getByText(/published_name/).textContent;
     expect(example).toContain(
-      `${window.location.origin}/team/web/api/nb/v1/chat/run`
+      `${window.location.origin}/team/web/nb/v1/chat/run`
     );
     expect(example).toContain("Authorization: Bearer <YOUR_API_KEY>");
     expect(example).not.toContain("Cookie");
@@ -112,7 +112,7 @@ describe("published agent access information", () => {
     await waitFor(() =>
       expect(screen.getByText(/published_name/)).toBeInTheDocument()
     );
-    const base = `${window.location.origin}/team/web/api/nb/a2a/a2a_example`;
+    const base = `${window.location.origin}/team/web/nb/a2a/a2a_example`;
     const card = `${base}/.well-known/agent-card.json`;
     expect(screen.getByLabelText("a2a.server.agentCardUrl")).toHaveValue(card);
     fireEvent.click(
@@ -145,7 +145,7 @@ describe("published agent access information", () => {
       },
     });
     setup();
-    const base = `${window.location.origin}/team/web/api/nb/a2a/rpc_only`;
+    const base = `${window.location.origin}/team/web/nb/a2a/rpc_only`;
     expect(await screen.findByText(base + "/v1")).toBeInTheDocument();
     expect(screen.queryByText(base + "/message:send")).not.toBeInTheDocument();
   });

@@ -149,14 +149,14 @@ journey("PW-A2A-PUBLISH-01", async (context) => {
         return "published a real version and captured its dynamic A2A endpoint";
       },
       async () => {
-        const webApi = await page.evaluate(() => new URL("api/", document.baseURI).href);
-        const response = await page.request.get(`${webApi}a2a/management/agents/${agentId}/settings`);
+        const webBase = await page.evaluate(() => document.baseURI);
+        const response = await page.request.get(new URL(`api/a2a/management/agents/${agentId}/settings`, webBase).href);
         expect(response.status()).toBe(200);
         const row = (await response.json()).data;
         expect(row.endpoint_id).toBe(endpoint);
         expect(String(row.version)).toBe(version);
         await publicationPage.assertLanding(editorUrl);
-        webA2ABase = `${webApi}nb/a2a/${encodeURIComponent(endpoint)}`;
+        webA2ABase = new URL(`nb/a2a/${encodeURIComponent(endpoint)}`, webBase).href;
         await expect(
           publicationPage.content.getByLabel("Agent Card URL", { exact: true }),
         ).toHaveValue(`${webA2ABase}/.well-known/agent-card.json`);

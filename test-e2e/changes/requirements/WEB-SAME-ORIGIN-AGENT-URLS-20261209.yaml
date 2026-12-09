@@ -21,7 +21,7 @@ change:
     reason: 地址生成、公开配置以及两个页面的展示和复制有独立的单元测试。
     behaviors:
     - 根路径、子路径、NodePort 及反向代理部署使用当前 Web 的公开地址。
-    - 北向 cURL、Agent Card 和已开启的协议使用对应的北向路由。
+    - 北向 cURL 使用 /nb/v1/chat/run，Agent Card 和已开启的协议使用 /nb/a2a/{endpoint_id} 下的地址。
     test_selectors:
     - frontend/tests/agentUsageGuide.test.ts
     - frontend/tests/component/agentUsageGuide.test.tsx

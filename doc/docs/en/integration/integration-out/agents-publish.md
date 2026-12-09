@@ -31,7 +31,7 @@ The API key is independent of publishing and is generated on the **Personal Info
 ### Call Example
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
+curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{
@@ -44,19 +44,19 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/nb/v1/chat/run` | POST | Start conversation (streaming response) |
-| `/api/nb/v1/chat/stop/{conversation_id}` | GET | Stop conversation |
-| `/api/nb/v1/chat/attachments/upload` | POST | Upload conversation attachments |
-| `/api/nb/v1/conversations` | GET | List conversations |
-| `/api/nb/v1/conversations/{conversation_id}` | GET | Get conversation history |
-| `/api/nb/v1/generate_title` | POST | Generate conversation title |
-| `/api/nb/v1/conversations/{conversation_id}/title` | PUT | Update conversation title |
+| `/nb/v1/chat/run` | POST | Start conversation (streaming response) |
+| `/nb/v1/chat/stop/{conversation_id}` | GET | Stop conversation |
+| `/nb/v1/chat/attachments/upload` | POST | Upload conversation attachments |
+| `/nb/v1/conversations` | GET | List conversations |
+| `/nb/v1/conversations/{conversation_id}` | GET | Get conversation history |
+| `/nb/v1/generate_title` | POST | Generate conversation title |
+| `/nb/v1/conversations/{conversation_id}/title` | PUT | Update conversation title |
 
 > For complete API definitions, request/response examples, and error codes, see [Northbound API](./northbound-api).
 
 ### Copy the call URL
 
-Copy the cURL example from the Agent publication page or the usage guide in My Agents. The URL uses the current Web protocol, host, port, and deployment prefix. For example, opening `https://portal.example/nexent/en/` gives `https://portal.example/nexent/api/nb/v1/chat/run`.
+Copy the cURL example from the Agent publication page or the usage guide in My Agents. The URL uses the current Web protocol, host, port, and deployment prefix. For example, opening `https://portal.example/nexent/en/` gives `https://portal.example/nexent/nb/v1/chat/run`.
 
 ## Method 2: A2A Publishing
 
@@ -88,10 +88,10 @@ After successful publishing, the system displays A2A Agent call information:
 
 ```bash
 # Get Agent Card
-GET /api/nb/a2a/{endpoint_id}/.well-known/agent-card.json
+GET /nb/a2a/{endpoint_id}/.well-known/agent-card.json
 
 # Send synchronous message
-POST /api/nb/a2a/{endpoint_id}/message:send
+POST /nb/a2a/{endpoint_id}/message:send
 Content-Type: application/json
 
 {
@@ -102,7 +102,7 @@ Content-Type: application/json
 }
 
 # Send streaming message (SSE)
-POST /api/nb/a2a/{endpoint_id}/message:stream
+POST /nb/a2a/{endpoint_id}/message:stream
 Content-Type: application/json
 
 {
@@ -116,7 +116,7 @@ Content-Type: application/json
 #### JSON-RPC 2.0
 
 ```bash
-POST /api/nb/a2a/{endpoint_id}/v1
+POST /nb/a2a/{endpoint_id}/v1
 Content-Type: application/json
 
 {
