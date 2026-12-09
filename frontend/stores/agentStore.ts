@@ -388,7 +388,7 @@ const toToolParams = (tool: Tool): Record<string, unknown> =>
       ) {
         return params;
       }
-      if (parameter.value !== undefined && parameter.value !== null) {
+      if (parameter.value !== undefined && (parameter.value !== null || tool.config_source === "tool")) {
         params[parameter.name] = parameter.value;
       }
       return params;
@@ -431,12 +431,14 @@ async function persistToolChanges(
       continue;
     }
 
-    const result = await updateToolConfig(
-      Number(tool.id),
-      agentId,
-      toToolParams(tool),
-      true
-    );
+    const params = toToolParams(tool);
+    if ((tool.config_source === "tool" || savedTool?.config_source === "tool") && savedTool) {
+      const original = toToolParams(savedTool);
+      for (const key of Object.keys(params)) {
+        if (safeStringify(params[key]) === safeStringify(original[key])) delete params[key];
+      }
+    }
+    const result = await updateToolConfig(Number(tool.id), agentId, params, true);
     if (!result.success) {
       throw new Error(result.message);
     }

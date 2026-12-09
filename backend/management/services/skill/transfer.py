@@ -8,6 +8,7 @@ import os
 from typing import Any, Dict, List, Optional, Tuple
 
 import aiofiles
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.constants.environment import OFFICIAL_SKILLS_ZIP_PATH
 from contracts.errors.exceptions import AppException
 from management.db.skill import repository as skill_db
@@ -213,6 +214,8 @@ def install_skills_from_zip_for_tenant(
     tenant_id: str,
     user_id: Optional[str] = None,
     locale: Optional[str] = None,
+    *,
+    restore_platform_files: bool = False,
 ) -> List[str]:
     """Install official skills into a new tenant by reading ZIP files from OFFICIAL_SKILLS_ZIP_PATH.
 
@@ -301,18 +304,28 @@ def install_skills_from_zip_for_tenant(
         )
 
         try:
+            trusted_name = skill_db.find_official_install(tenant_id, official_name) if validation else None
             existing = skill_db.get_skill_by_name(official_name, tenant_id)
             with open(zip_path, "rb") as f:
                 zip_content = f.read()
 
-            if existing and existing.get("source") == "official":
+            if trusted_name:
+                service.update_skill_from_file(
+                    skill_name=trusted_name, file_content=zip_content, file_type="zip",
+                    tenant_id=tenant_id, user_id=None, **validation,
+                )
+                installed.append(trusted_name)
+                continue
+
+            restore_legacy = restore_platform_files and tenant_id == ASSET_OWNER_TENANT_ID
+            if (not validation or restore_legacy) and existing and existing.get("source") == "official":
+                # System bootstrap may restore files for existing published bindings without upgrading their provenance.
                 service.update_skill_from_file(
                     skill_name=official_name,
                     file_content=zip_content,
                     file_type="zip",
                     tenant_id=tenant_id,
                     user_id=None,
-                    **validation,
                 )
                 logger.info(
                     f"Refreshed official skill '{official_name}' for tenant {tenant_id}"
@@ -335,7 +348,7 @@ def install_skills_from_zip_for_tenant(
                     )
                     if (
                         not candidate_existing
-                        or candidate_existing.get("source") == "official"
+                        or (not validation and candidate_existing.get("source") == "official")
                     ):
                         alias_name = candidate
                         alias_existing = candidate_existing
@@ -388,10 +401,10 @@ def install_skills_from_zip_for_tenant(
             )
         except AppException:
             raise
-        except Exception as e:
-            logger.error(
-                f"Failed to install skill '{skill_name}' from ZIP for tenant {tenant_id}: {e}"
-            )
+        except Exception as exc:
+            logger.error("Failed to install Skill %s for tenant %s (%s)", skill_name, tenant_id, type(exc).__name__)
+            if validation:
+                raise
 
     return installed
 

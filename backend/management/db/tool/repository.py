@@ -49,6 +49,7 @@ def create_or_update_tool_by_tool_info(
     user_id: str,
     version_no: int = 0,
     allow_system: bool = False,
+    *, db_session=None,
 ):
     """
     Create or update a ToolInstance in the database.
@@ -74,7 +75,7 @@ def create_or_update_tool_by_tool_info(
     if "params" in tool_info_dict and tool_info_dict["params"] is not None:
         tool_info_dict["params"] = {k: v for k, v in tool_info_dict["params"].items() if v is not None}
 
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         # Query if there is an existing ToolInstance
         # Note: Do not filter by user_id to avoid creating duplicate instances
         # for the same agent_id and tool_id when different users save

@@ -2,6 +2,9 @@
 
 """Regression coverage for trusted single-tool official ZIP installation."""
 
+from contextlib import nullcontext
+from io import BytesIO
+from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
@@ -9,6 +12,14 @@ import yaml
 
 PACKAGE = "search-web-tavily"
 TENANT = "tenant-1"
+
+
+def _extract_fixture(content, name, root, *, tenant_id, file_overrides, local_skills_dir):
+    staged = Path(local_skills_dir) / name
+    staged.mkdir()
+    member = f"{root}/SKILL.md"
+    with ZipFile(BytesIO(content)) as archive:
+        (staged / "SKILL.md").write_bytes((file_overrides or {}).get(member) or archive.read(member))
 
 
 @pytest.fixture
@@ -25,12 +36,15 @@ def official_install(mocker, tmp_path, skill_modules):
     mocker.patch.object(transfer, "OFFICIAL_SKILLS_ZIP_PATH", str(tmp_path))
     repository = service.skill_db
     find_skill = mocker.patch.object(repository, "get_skill_by_name", return_value=None)
-    create_skill = mocker.patch.object(repository, "create_skill", side_effect=lambda data, tenant: data.copy())
+    create_skill = mocker.patch.object(repository, "create_skill", side_effect=lambda data, tenant, **kwargs: data.copy())
     update_skill = mocker.patch.object(repository, "update_skill", side_effect=lambda name, data, *args, **kw: data)
     manager = mocker.patch.object(service, "get_skill_manager").return_value
+    mocker.patch.object(repository, "find_official_install", create=True, return_value=None)
+    mocker.patch.object(service, "get_db_session", return_value=nullcontext(object()))
+    mocker.patch.object(service.SkillService, "_local_skills_dir", return_value=str(tmp_path / "installed"))
     mocker.patch.object(service.SkillService, "_resolve_local_skills_dir_for_overlay", return_value=None)
     mocker.patch.object(service.SkillService, "_enrich_configs_from_yaml", side_effect=lambda data: data)
-    extract = mocker.patch.object(service.SkillService, "_upload_zip_files")
+    extract = mocker.patch.object(service.SkillService, "_upload_zip_files", side_effect=lambda *args, **kwargs: _extract_fixture(*args, **kwargs))
     delete = mocker.patch.object(service.SkillService, "_delete_local_skill_files")
     mocker.patch.object(repository, "get_tool_ids_by_names", return_value=[])
     mocker.patch.object(service, "get_config_snapshot", return_value={"MAX_SKILL_UPLOAD_SIZE_MB": 1})
@@ -96,7 +110,8 @@ def test_official_zip_records_the_unique_local_dependency(official_install, skil
     resolve.assert_called_once_with("tavily_search", TENANT)
     assert create.call_args.args[0]["name"] == install_name
     assert create.call_args.args[0]["tool_ids"] == [7]
-    manager.save_skill.assert_called_once()
+    assert create.call_args.kwargs["official_package"]["name"] == PACKAGE
+    manager.save_skill.assert_not_called()
     extract.assert_called_once()
     update.assert_not_called()
     delete.assert_not_called()
@@ -106,6 +121,7 @@ def test_official_zip_refresh_rejects_ambiguous_dependency(official_install, ski
     service, transfer = skill_modules
     write, find, create, update, manager, extract, delete = official_install
     find.return_value = {"source": "official", "tool_ids": [7]}
+    service.skill_db.find_official_install.return_value = PACKAGE
     write("allowed-tools: [tavily_search]")
     mocker.patch.object(service.skill_db, "find_available_local_tool_ids", create=True, return_value=[7, 8])
 

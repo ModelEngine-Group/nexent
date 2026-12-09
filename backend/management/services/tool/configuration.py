@@ -241,6 +241,13 @@ def update_tool_info_impl(
     ):
         raise ResourceBindingError("resource_not_visible")
 
+    if tool.get("source") == "local":
+        from management.services.skill.shared_tool import save_scoped_tool
+
+        shared = save_scoped_tool(tool_info, tenant_id, user_id)
+        if shared is not None:
+            return shared
+
     if _is_aidp_search_tool(tool_info.tool_id, tool.get("name")):
         existing = query_tool_instances_by_id(
             tool_info.agent_id,
@@ -465,7 +472,11 @@ def load_last_tool_config_impl(tool_id: int, tenant_id: str, user_id: str):
     tool_instance = search_last_tool_instance_by_tool_id(tool_id, tenant_id, user_id)
     if tool_instance is None:
         raise ValueError(f"Tool configuration not found for tool ID: {tool_id}")
-    return tool_instance.get("params", {})
+    from management.services.skill.shared_tool import project_tool_config
+
+    params = tool_instance.get("params", {})
+    projected = project_tool_config(tool_id, tenant_id, params)
+    return projected[0] if projected is not None else params
 
 
 from management.services.mcp.openapi import (

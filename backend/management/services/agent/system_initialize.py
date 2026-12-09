@@ -37,7 +37,7 @@ def prepare_shared_resources(provider):
 
     install_skills_from_zip_for_tenant(
         skill_names=sorted(name for name in names if not has_files(name)),
-        tenant_id=ASSET_OWNER_TENANT_ID, user_id="system",
+        tenant_id=ASSET_OWNER_TENANT_ID, user_id="system", restore_platform_files=True,
     )
     for skill in skill_db.list_skills(ASSET_OWNER_TENANT_ID):
         if str(skill.get("source")).lower() == "official" and not has_files(skill["name"]):

@@ -1,0 +1,59 @@
+schema_version: '1.0'
+stage: D2
+module: V5-BASELINE
+case:
+  case_id: SKILL-TOOL-CONFIG-D2-001
+  feature_id: F-072
+  business_rule_ids: [F-072-RULE-03, F-072-RULE-04]
+  requirement_ids: [OFFICIAL-SKILL-TOOL-BINDING-20261208]
+  priority: P0
+  title: Trusted official Skill and Tool share one transactional draft configuration
+  type: API-IT
+  status: active
+  automation: automated
+  objective: Exercise Management HTTP configuration routes with real PostgreSQL and staged local ZIP files.
+  preconditions:
+  - An isolated empty PostgreSQL database is provided as NEXENT_OFFICIAL_SKILL_TEST_DSN.
+  test_data:
+    tenant: Case-owned tenant, Agent draft, source ZIP, unverified legacy Skill and Tavily Tool.
+    profile: PostgreSQL and local filesystem with controlled caller identity and policy.
+  steps:
+  - order: 1
+    action: Install and refresh a bundle with an occupied name, then inject a commit failure on the next refresh.
+    expected: The alias receives refreshed provenance, the unverified row is preserved, and failed refresh restores the installed files.
+  - order: 2
+    action: Bind without a key, then inject failure at the second write and retry with valid fields.
+    expected: Both errors preserve prior bindings; success writes one Tool and one Skill with a shared marker.
+  - order: 3
+    action: Save different fields concurrently from each entry point, read both and clear an override.
+    expected: Both fields persist and the cleared field uses its Tool default. The credential value is redacted.
+  - order: 4
+    action: Disable the Tool before and after unbinding the official Skill.
+    expected: A live Skill prevents disabling the Tool. Removing the Skill alone preserves the Tool.
+  expected_results:
+  - Package provenance persists under the installed name and changes on refresh.
+  - Pairing and field edits are transactional with consistent two-entry readback.
+  - Unbinding order protects the active dependency.
+  forbidden_side_effects:
+  - No credential response, half binding, duplicate row, or overwritten unverified Skill.
+  contract:
+    protocol: HTTP JSON
+    method: GET and POST
+    endpoint: /skills/install, /skills/instance, /skills/instance/update, /tool/search, /tool/update
+    request_expectations: [Scoped fixture draft with trusted and unverified Skill records.]
+    response_expectations: ["Structured install, read, save and dependency failure results."]
+  acceptance:
+  - id: AC-01
+    description: Trusted install and refresh record provenance without replacing the unverified row.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Shared writes are atomic, concurrent fields survive, defaults apply and responses redact credentials.
+    steps: [2, 3]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: A live Skill prevents Tool disable while Skill unbinding preserves Tool config.
+    steps: [4]
+    expected_results: [3]

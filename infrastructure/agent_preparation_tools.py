@@ -27,6 +27,11 @@ def merge_runtime_tool_records(
     for skill_instance, skill in bound_skill_pairs:
         if not skill:
             continue
+        if skill_instance and skill_instance.get("uses_shared_tool_config"):
+            tool_ids = skill.get("tool_ids") or []
+            if len(tool_ids) != 1 or tool_ids[0] not in explicit_tool_ids:
+                raise ValidationError("Official Skill requires an enabled shared Tool binding")
+            continue
         effective_config = dict(skill.get("config_values") or {})
         if not use_snapshot_definitions:
             effective_config.update(skill_instance.get("config_values") or {})

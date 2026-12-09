@@ -402,6 +402,14 @@ def search_tool_info_impl(
 
     if tool_instance:
         params = dict(tool_instance["params"] or {})
+        if user_id:
+            from management.services.skill.shared_tool import project_tool_config
+
+            shared = project_tool_config(tool_id, tenant_id, params)
+            if shared is not None:
+                values, fields = shared
+                return {"params": values, "enabled": tool_instance["enabled"],
+                        "config_source": "tool", "configured_fields": fields}
         if user_id and _is_aidp_search_tool(tool_id):
             snapshot = _resolve_aidp_snapshot(user_id, tenant_id)
             existing_ids = _parse_kds_list(params.get("kds_list"))

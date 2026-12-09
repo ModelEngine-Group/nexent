@@ -294,7 +294,7 @@ async def update_agent_info_api(
     except (AppException, HTTPException):
         raise
     except Exception as e:
-        logger.error(f"Agent update error: {str(e)}")
+        logger.error("Agent update error (%s)", type(e).__name__)
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Agent update error.")
 
 

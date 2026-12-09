@@ -2,19 +2,24 @@
 
 """Skill management service."""
 
+from hashlib import sha256
 import io
 import logging
 import os
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
 import zipfile
 from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Union
 
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from contracts.constants.environment import ROOT_DIR
+from infrastructure.rdb.client import get_db_session
 from infrastructure.skill_local_config import overlay_skill_config_files
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, ForbiddenError, SkillException
+from contracts.errors.exceptions import AppException, ForbiddenError, ResourceBindingError, SkillException
 from management.db.identity.group import query_group_ids_by_user
 from management.db.skill import repository as skill_db
 from management.services.skill.local_config import SkillConfigPaths
@@ -322,6 +327,13 @@ class SkillService(SkillArchiveOperations):
         the old DB value).
         """
         out = dict(skill)
+        if out.get("config_source") == "tool":
+            from management.services.skill.shared_tool import project_skill_config
+
+            try:
+                return {**out, **project_skill_config(out, out["tenant_id"])}
+            except ResourceBindingError:
+                return {**out, "config_schemas": [], "config_values": {}}
         local_dir = path_context.local_dir if path_context is not None else self._resolve_local_skills_dir_for_overlay()
         if not local_dir:
             return out
@@ -735,6 +747,15 @@ class SkillService(SkillArchiveOperations):
             if params is not None:
                 data["config_values"] = params
 
+        if official_package_name is not None:
+            data.update({"name": name, "source": "official"})
+            if not update:
+                data.update({"created_by": user_id, "updated_by": user_id})
+                _apply_default_skill_permission_fields(data, user_id)
+            return self._save_official_archive(
+                content, original_root, manifest_path, text, data, official_package_name, tenant_id, user_id, update,
+            )
+
         if update:
             result = skill_db.update_skill(
                 name, data, tenant_id, updated_by=user_id or None
@@ -773,6 +794,48 @@ class SkillService(SkillArchiveOperations):
                 self._upload_zip_files(
                     content, name, original_root, tenant_id=tenant_id
                 )
+        return self._enrich_configs_from_yaml(result)
+
+    def _save_official_archive(
+        self, content, root, manifest_path, text, data, package_name, tenant_id, user_id, update,
+    ):
+        name = data["name"]
+        tenant_dir = Path(self._local_skills_dir(tenant_id))
+        destination = Path(_resolve_local_skill_path(str(tenant_dir), name))
+        tenant_dir.mkdir(parents=True, exist_ok=True)
+        overrides = {manifest_path: _replace_skill_frontmatter_name(text, name).encode("utf-8")} if name != package_name else None
+
+        with TemporaryDirectory(prefix=".official-skill-", dir=tenant_dir.parent) as temporary:
+            staging = Path(temporary)
+            self._upload_zip_files(content, name, root, tenant_id=tenant_id, file_overrides=overrides,
+                                   local_skills_dir=str(staging))
+            installed = staging / name
+            digest = sha256()
+            for path in sorted(installed.rglob("*")):
+                if path.is_file():
+                    digest.update(path.relative_to(installed).as_posix().encode("utf-8") + b"\x00")
+                    digest.update(sha256(path.read_bytes()).digest())
+            provenance = {"name": package_name, "sha256": digest.hexdigest()}
+            backup = staging / ".previous"
+            moved = False
+            try:
+                with get_db_session() as session:
+                    if update:
+                        result = skill_db.update_skill(name, data, tenant_id, updated_by=user_id,
+                                                       official_package=provenance, db_session=session)
+                        if destination.exists():
+                            destination.rename(backup)
+                    else:
+                        result = skill_db.create_skill(data, tenant_id, official_package=provenance, db_session=session)
+                    installed.rename(destination)
+                    moved = True
+            except BaseException:
+                if moved:
+                    shutil.rmtree(destination)
+                if backup.exists():
+                    backup.rename(destination)
+                raise
+
         return self._enrich_configs_from_yaml(result)
 
     def update_skill_from_file(
@@ -1005,10 +1068,10 @@ class SkillService(SkillArchiveOperations):
                 skill_id = skill_instance.get("skill_id")
                 skill = skill_db.get_skill_by_id(skill_id, tenant_id)
                 if skill:
-                    effective_config_values = dict(skill.get("config_values") or {})
-                    effective_config_values.update(
-                        skill_instance.get("config_values") or {}
-                    )
+                    effective_config_values = {}
+                    if not skill_instance.get("uses_shared_tool_config"):
+                        effective_config_values = {**(skill.get("config_values") or {}),
+                                                   **(skill_instance.get("config_values") or {})}
                     # Get skill info from ag_skill_info_t (repository returns keys: name, description, content)
                     merged = {
                         "skill_id": skill_id,
@@ -1301,14 +1364,9 @@ class SkillService(SkillArchiveOperations):
         Returns:
             Created or updated skill instance dict
         """
-        from management.db.skill import repository as skill_db_module
+        from management.services.skill.shared_tool import save_skill_binding
 
-        return skill_db_module.create_or_update_skill_by_skill_info(
-            skill_info=skill_info,
-            tenant_id=tenant_id,
-            user_id=user_id,
-            version_no=version_no,
-        )
+        return save_skill_binding(skill_info, tenant_id, user_id, version_no=version_no)
 
     def list_skill_instances(
         self, agent_id: int, tenant_id: str, version_no: int = 0

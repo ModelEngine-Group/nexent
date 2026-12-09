@@ -619,6 +619,7 @@ export const API_ENDPOINTS = {
       const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
       return `${API_BASE_URL}/skills/${skillName}/files/${encodedPath}`;
     },
+    instance: `${API_BASE_URL}/skills/instance`,
     instanceList: `${API_BASE_URL}/skills/instance/list`,
     instanceUpdate: `${API_BASE_URL}/skills/instance/update`,
     scan: `${API_BASE_URL}/skills/scan_skill`,

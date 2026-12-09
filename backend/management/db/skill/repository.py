@@ -78,6 +78,7 @@ def create_or_update_skill_by_skill_info(
     user_id: str,
     version_no: int = 0,
     allow_system: bool = False,
+    *, db_session=None,
 ):
     """
     Create or update a SkillInstance in the database.
@@ -104,7 +105,7 @@ def create_or_update_skill_by_skill_info(
     skill_info_dict.setdefault("created_by", user_id)
     skill_info_dict.setdefault("updated_by", user_id)
 
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         query = session.query(SkillInstance).filter(
             SkillInstance.tenant_id == tenant_id,
             SkillInstance.agent_id == skill_info_dict.get("agent_id"),
@@ -388,6 +389,7 @@ def _to_dict(skill: SkillInfo, *, include_content: bool = True) -> Dict[str, Any
         "config_schemas": skill.config_schemas,
         "config_values": skill.config_values,
         "source": skill.source,
+        **({"config_source": "tool"} if isinstance(getattr(skill, "official_package", None), dict) else {}),
         "group_ids": convert_string_to_list(skill.group_ids),
         "ingroup_permission": skill.ingroup_permission,
         "created_by": skill.created_by,
@@ -569,14 +571,14 @@ def list_global_official_skills() -> List[Dict[str, Any]]:
         return [_to_dict(s) for s in skills]
 
 
-def create_skill(skill_data: Dict[str, Any], tenant_id: str) -> Dict[str, Any]:
+def create_skill(skill_data: Dict[str, Any], tenant_id: str, *, official_package=None, db_session=None) -> Dict[str, Any]:
     """Create a new skill for a tenant.
 
     Args:
         skill_data: Skill data dict
         tenant_id: Tenant ID for the skill
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         _raise_if_skill_limit_reached(session, tenant_id)
 
         skill = SkillInfo(
@@ -588,6 +590,7 @@ def create_skill(skill_data: Dict[str, Any], tenant_id: str) -> Dict[str, Any]:
             config_schemas=_params_value_for_db(skill_data.get("config_schemas")),
             config_values=_params_value_for_db(skill_data.get("config_values")),
             source=skill_data.get("source", "custom"),
+            official_package=official_package,
             group_ids=(
                 convert_list_to_string(skill_data.get("group_ids"))
                 if isinstance(skill_data.get("group_ids"), list)
@@ -619,7 +622,7 @@ def create_skill(skill_data: Dict[str, Any], tenant_id: str) -> Dict[str, Any]:
                 )
                 session.add(rel)
 
-        session.commit()
+        session.flush()
 
         result = _to_dict(skill)
         result["tool_ids"] = tool_ids
@@ -631,6 +634,7 @@ def update_skill(
     skill_data: Dict[str, Any],
     tenant_id: str,
     updated_by: Optional[str] = None,
+    *, official_package=None, db_session=None,
 ) -> Dict[str, Any]:
     """Update an existing skill for a tenant.
 
@@ -645,7 +649,7 @@ def update_skill(
         with session.execute(update()) can let autoflush emit an UPDATE that overwrites JSON
         params with stale in-memory values, so we avoid ORM writes for this row.
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         skill = (
             session.query(SkillInfo)
             .filter(
@@ -656,11 +660,30 @@ def update_skill(
             .first()
         )
 
+        if db_session is not None:
+            skill = session.scalar(select(SkillInfo).where(
+                SkillInfo.skill_name == skill_name, SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag != "Y",
+            ).with_for_update())
         if not skill:
             raise ValueError(f"Skill not found: {skill_name}")
 
         skill_id = skill.skill_id
         row_values = _build_skill_update_values(skill_data, updated_by)
+        if official_package is None:
+            _require_skill_content_editable(skill)
+        else:
+            installed = getattr(skill, "official_package", None)
+            if not isinstance(installed, dict) or installed.get("name") != official_package["name"]:
+                raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Official Skill installation identity changed")
+            if skill_data["tool_ids"] != _get_tool_ids(session, skill_id) and session.scalar(
+                select(SkillInstance.skill_id).where(
+                    SkillInstance.skill_id == skill_id, SkillInstance.uses_shared_tool_config.is_(True),
+                    SkillInstance.delete_flag != "Y",
+                ).limit(1)
+            ) is not None:
+                raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "An Agent version still uses this Skill dependency")
+            row_values["official_package"] = official_package
+
 
         session.execute(
             sa_update(SkillInfo)
@@ -679,7 +702,7 @@ def update_skill(
                 updated_by=updated_by,
             )
 
-        session.commit()
+        session.flush()
 
         refreshed = (
             session.query(SkillInfo)
@@ -722,6 +745,7 @@ def update_skill_by_id(
         if not skill:
             raise ValueError(f"Skill not found: {skill_id}")
 
+        _require_skill_content_editable(skill)
         row_values = _build_skill_update_values(skill_data, updated_by)
 
         if "name" in skill_data:
@@ -826,6 +850,20 @@ def get_tool_names_by_ids(session, tool_ids: List[int]) -> List[str]:
         return []
     tools = session.query(ToolInfo.name).filter(ToolInfo.tool_id.in_(tool_ids)).all()
     return [t.name for t in tools]
+
+
+def find_official_install(tenant_id: str, package_name: str) -> Optional[str]:
+    """Find the trusted installation, including a numbered alias."""
+    with get_db_session() as session:
+        return session.scalar(select(SkillInfo.skill_name).where(
+            SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag != "Y",
+            SkillInfo.official_package["name"].astext == package_name,
+        ).order_by(SkillInfo.skill_id).limit(1))
+
+
+def _require_skill_content_editable(skill: SkillInfo) -> None:
+    if isinstance(getattr(skill, "official_package", None), dict):
+        raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Copy the official Skill before editing it")
 
 
 def find_available_local_tool_ids(tool_name: str, tenant_id: str) -> list[int]:
@@ -958,6 +996,8 @@ def upsert_scanned_skills(skills: List[Dict[str, Any]], user_id: str, tenant_id:
 
             if skill_name in existing_dict:
                 existing = existing_dict[skill_name]
+                if isinstance(getattr(existing, "official_package", None), dict):
+                    continue
                 # Unconditionally overwrite all fields on every scan (same as tools)
                 existing.skill_description = _normalize_skill_description(skill_data.get("description", ""))
                 existing.skill_tags = skill_data.get("tags", [])

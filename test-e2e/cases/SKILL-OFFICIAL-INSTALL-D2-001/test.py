@@ -64,13 +64,16 @@ def test_official_single_tool_install(monkeypatch, tmp_path):
         assert tenant == TENANT
         return deepcopy(installed.get(name))
 
-    def save_skill(data, tenant):
+    def save_skill(data, tenant, **kwargs):
         assert tenant == TENANT
         installed[data["name"]] = deepcopy(data)
         return deepcopy(data)
 
     monkeypatch.setattr(repository, "get_db_session", sessions)
     monkeypatch.setattr(repository, "get_skill_by_name", read_skill)
+    monkeypatch.setattr(repository, "find_official_install", lambda tenant, name: name if name in installed else None)
+    monkeypatch.setattr(service, "get_db_session", sessions)
+    monkeypatch.setattr(service.SkillService, "_local_skills_dir", lambda *args: str(tmp_path / "installed"))
     monkeypatch.setattr(repository, "create_skill", save_skill)
     monkeypatch.setattr(repository, "update_skill", lambda *args, **kwargs: pytest.fail("Rejected refresh updated Skill"))
     monkeypatch.setattr(transfer, "OFFICIAL_SKILLS_ZIP_PATH", str(tmp_path))
@@ -78,7 +81,13 @@ def test_official_single_tool_install(monkeypatch, tmp_path):
     monkeypatch.setattr(service.SkillService, "_resolve_local_skills_dir_for_overlay", lambda self: None)
     monkeypatch.setattr(service.SkillService, "_enrich_configs_from_yaml", lambda self, row: row)
     monkeypatch.setattr(service.SkillService, "_delete_local_skill_files", lambda *args, **kwargs: writes.append("delete"))
-    monkeypatch.setattr(service.SkillService, "_upload_zip_files", lambda *args, **kwargs: writes.append("extract"))
+    extract = service.SkillService._upload_zip_files
+
+    def track_extract(self, *args, **kwargs):
+        writes.append("extract")
+        return extract(self, *args, **kwargs)
+
+    monkeypatch.setattr(service.SkillService, "_upload_zip_files", track_extract)
 
     class Files:
         def save_skill(self, data, *, tenant_id):
@@ -119,7 +128,7 @@ def test_official_single_tool_install(monkeypatch, tmp_path):
             assert created.json()["total"] == 1
             assert installed[PACKAGE]["tool_ids"] == [5]
             original = deepcopy(installed)
-            assert writes == ["manifest", "extract"]
+            assert writes == ["extract"]
 
             with engine.begin() as conn:
                 conn.execute(tools.insert(), {**base_tool, "tool_id": 6})
@@ -127,6 +136,6 @@ def test_official_single_tool_install(monkeypatch, tmp_path):
             assert ambiguous.status_code == 400, ambiguous.text
             assert ambiguous.json()["details"]["reason"] == "ambiguous_local_tool"
             assert ambiguous.json()["details"]["tool_name"] == TOOL
-            assert installed == original and writes == ["manifest", "extract"]
+            assert installed == original and writes == ["extract"]
     finally:
         engine.dispose()

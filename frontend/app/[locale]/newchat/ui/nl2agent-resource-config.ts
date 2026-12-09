@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import type { SkillParam, ToolParam } from "@/types/agentConfig";
 
 export type Nl2AgentResourceParam = ToolParam | SkillParam;
@@ -20,7 +22,8 @@ export const validateNl2AgentResourceConfig = (
   const values = new Map(params.map((param) => [param.name, param.value]));
   return params.flatMap((param) => {
     if (param.depends_on && !values.get(param.depends_on)) return [];
-    if (!param.required || !isMissingValue(param.value)) return [];
+    if (!param.required || !isMissingValue(param.value) ||
+        ("configured" in param && param.configured && param.value == null)) return [];
     return [
       { field: param.name, message: "Required configuration is missing" },
     ];
@@ -30,7 +33,9 @@ export const validateNl2AgentResourceConfig = (
 export const nl2AgentParamsToRecord = (
   params: Nl2AgentResourceParam[]
 ): Record<string, unknown> =>
-  Object.fromEntries(params.map((param) => [param.name, param.value]));
+  Object.fromEntries(params
+    .filter((param) => !("changed" in param) || param.changed !== false)
+    .map((param) => [param.name, param.value]));
 
 export const readApiFieldErrors = (
   details: unknown

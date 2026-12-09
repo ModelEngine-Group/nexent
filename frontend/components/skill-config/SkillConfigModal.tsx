@@ -37,7 +37,7 @@ import {
 export interface SkillConfigModalProps {
   isOpen: boolean;
   onCancel: () => void;
-  onSave?: (params: SkillParam[]) => void;
+  onSave?: (params: SkillParam[]) => void | Promise<void>;
   skill: Skill;
   initialParams: SkillParam[];
   currentAgentId?: number;
@@ -185,7 +185,10 @@ export default function SkillConfigModal({
       if (savedConfigValues[param.name] !== undefined) {
         return { ...param, value: savedConfigValues[param.name] };
       }
-      return { ...param, value: extractDefaultValue(param.value, param.type) };
+      return {
+        ...param,
+        value: skill.config_source === "tool" ? param.value : extractDefaultValue(param.value, param.type),
+      };
     });
 
     setCurrentParams(merged);
@@ -204,6 +207,7 @@ export default function SkillConfigModal({
     isOpen,
     initialParams,
     skill.config_values,
+    skill.config_source,
     skillRequiresKbSelection,
     kbParamName,
   ]);
@@ -368,6 +372,16 @@ export default function SkillConfigModal({
 
     const placeholder = getLocalizedDescription(param) || param.name;
 
+    if (param.sensitive) {
+      return (
+        <Input.Password
+          value={param.value == null ? "" : String(param.value)}
+          onChange={(e) => updateParamValue(index, e.target.value)}
+          placeholder={param.configured ? "••••••••" : placeholder}
+          autoComplete="new-password"
+        />
+      );
+    }
     switch (param.type) {
       case "number":
         return (
@@ -405,7 +419,7 @@ export default function SkillConfigModal({
     }
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!currentAgentId) {
       message.error(t("agentConfig.skill.noAgentSelected"));
       return;
@@ -422,7 +436,7 @@ export default function SkillConfigModal({
         }
         continue;
       }
-      if (param.required) {
+      if (param.required && !(param.configured && param.value == null)) {
         const value = param.value;
         const empty =
           value === undefined ||
@@ -437,14 +451,23 @@ export default function SkillConfigModal({
     }
 
     const paramsToSave = currentParams.map((param) => {
-      if (skillRequiresKbSelection && param.name === kbParamName) {
-        return { ...param, value: selectedKbIds };
-      }
-      return { ...param };
+      const value =
+        skillRequiresKbSelection && param.name === kbParamName ? selectedKbIds : param.value;
+      if (skill.config_source !== "tool") return { ...param, value };
+      const original = skill.config_values?.[param.name] ??
+        initialParams?.find((field) => field.name === param.name)?.value;
+      return {
+        ...param,
+        value,
+        changed: param.changed === true || JSON.stringify(value ?? null) !== JSON.stringify(original ?? null),
+      };
     });
 
-    if (onSave) {
-      onSave(paramsToSave);
+    try {
+      await onSave?.(paramsToSave);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t("agentConfig.skills.saveFailed"));
+      return;
     }
     message.success(t("toolConfig.message.saveSuccess"));
     onCancel();

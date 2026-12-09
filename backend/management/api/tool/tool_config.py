@@ -129,7 +129,7 @@ async def update_tool_info_api(
         logging.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
     except Exception as e:
-        logging.exception("Failed to update tool")
+        logging.error("Failed to update tool (%s)", type(e).__name__)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Failed to update tool",

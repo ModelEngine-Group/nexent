@@ -29,6 +29,7 @@ from contracts.errors.exceptions import (
     AgentNotFoundError,
     AgentRelationConflict,
     AgentRelationValidationError,
+    ValidationError,
     AppException,
     ForbiddenError,
     ResourceBindingError,
@@ -390,8 +391,18 @@ async def get_agent_info_impl(
             logger.warning(f"Failed to calculate agent permission: {str(e)}")
 
     try:
+        from management.services.skill.shared_tool import project_tool_config
+
         tool_info = search_tools_for_sub_agent(agent_id=agent_id, tenant_id=tenant_id)
         for tool in tool_info:
+            if tool.get("source") == "local" and isinstance(tool.get("tool_id"), int):
+                specs = tool.get("params") or []
+                values = {spec["name"]: spec.get("default") for spec in specs if spec.get("name")}
+                safe = project_tool_config(tool["tool_id"], tenant_id, values)
+                if safe is not None:
+                    tool["config_source"] = "tool"
+                    tool["configured_fields"] = safe[1]
+                    tool["params"] = [{**spec, "default": safe[0].get(spec.get("name"))} for spec in specs]
             tool["unavailable_reasons"] = (
                 [AgentUnavailableReason.MCP_MODEL_UNAVAILABLE]
                 if tool_has_deleted_model(tool, tenant_id)
@@ -889,13 +900,25 @@ async def update_agent_info_impl(
         logger.error(f"Failed to update agent info: {str(e)}")
         raise ValueError(f"Failed to update agent info: {str(e)}")
 
+    shared_skill_ids, shared_tool_ids = set(), set()
+    if agent_id is not None and getattr(request, "version_no", 0) == 0:
+        from management.services.skill.shared_tool import apply_bulk_shared_bindings
+
+        try:
+            shared_skill_ids, shared_tool_ids = apply_bulk_shared_bindings(
+                agent_id, tenant_id, user_id, requested_skills if isinstance(requested_skills, list) else None,
+                request.enabled_skill_ids, request.enabled_tool_ids,
+            )
+        except ValidationError as exc:
+            raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, str(exc)) from exc
+
     # Handle enabled tools saving when provided
     try:
         if request.enabled_tool_ids is not None and agent_id is not None:
             # Handle unselected tool（already exist instance）→ enabled=False
             for instance in existing_instances:
                 inst_tool_id = instance.get("tool_id")
-                if inst_tool_id is not None and inst_tool_id not in enabled_set:
+                if inst_tool_id is not None and inst_tool_id not in enabled_set | shared_tool_ids:
                     create_or_update_tool_by_tool_info(
                         tool_info=ToolInstanceInfoRequest(
                             tool_id=inst_tool_id,
@@ -908,7 +931,7 @@ async def update_agent_info_impl(
                     )
 
             # Handle selected tool → enabled=True（create or update）
-            for tool_id in enabled_set:
+            for tool_id in enabled_set - shared_tool_ids:
                 # Keep existing params if any
                 existing_instance = next(
                     (
@@ -973,7 +996,7 @@ async def update_agent_info_impl(
             # Handle unselected skill (already exist instance) -> enabled=False
             for instance in existing_instances:
                 inst_skill_id = instance.get("skill_id")
-                if inst_skill_id is not None and inst_skill_id not in enabled_set:
+                if inst_skill_id is not None and inst_skill_id not in enabled_set | shared_skill_ids:
                     skill_db.create_or_update_skill_by_skill_info(
                         skill_info=SkillInstanceInfoRequest(
                             skill_id=inst_skill_id,
@@ -988,7 +1011,7 @@ async def update_agent_info_impl(
                     )
 
             # Handle selected skill -> enabled=True (create or update)
-            for skill_id in enabled_set:
+            for skill_id in enabled_set - shared_skill_ids:
                 existing_instance = next(
                     (
                         inst

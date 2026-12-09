@@ -387,6 +387,7 @@ class SkillArchiveOperations:
         *,
         tenant_id: Optional[str],
         file_overrides: Optional[Dict[str, bytes]] = None,
+        local_skills_dir: Optional[str] = None,
     ) -> None:
         """Extract ZIP files to local storage only.
 
@@ -398,6 +399,7 @@ class SkillArchiveOperations:
         import zipfile
 
         zip_stream = io.BytesIO(zip_bytes)
+        local_skills_dir = local_skills_dir or self._local_skills_dir(tenant_id)
 
         try:
             with zipfile.ZipFile(zip_stream, "r") as zf:
@@ -465,7 +467,7 @@ class SkillArchiveOperations:
                         continue
 
                     _resolve_local_skill_path(
-                        self._local_skills_dir(tenant_id),
+                        local_skills_dir,
                         skill_name,
                         relative_path,
                     )
@@ -478,7 +480,6 @@ class SkillArchiveOperations:
                         if file_overrides and file_path in file_overrides
                         else _read_zip_member(zf, file_path)
                     )
-                    local_skills_dir = self._local_skills_dir(tenant_id)
                     local_path = _resolve_local_skill_path(
                         local_skills_dir,
                         skill_name,

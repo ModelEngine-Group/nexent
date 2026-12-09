@@ -5,3 +5,4 @@
 - D2 [API-076](../../cases/API-076/case.yaml) · active
 - D2 [SKILL-LIST-CONTENT-D2-001](../../cases/SKILL-LIST-CONTENT-D2-001/case.yaml) · active
 - D2 [SKILL-OFFICIAL-INSTALL-D2-001](../../cases/SKILL-OFFICIAL-INSTALL-D2-001/case.yaml) · active
+- D2 [SKILL-TOOL-CONFIG-D2-001](../../cases/SKILL-TOOL-CONFIG-D2-001/case.yaml) · active

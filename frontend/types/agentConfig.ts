@@ -250,6 +250,7 @@ export interface Agent {
 }
 
 export interface Tool {
+  config_source?: "tool";
   updated_by_cas_username?: string | null;
   id: string;
   name: string;
@@ -342,6 +343,9 @@ export interface AidpKnowledgeBaseListResponse {
 
 export interface SkillParam {
   name: string;
+  configured?: boolean;
+  sensitive?: boolean;
+  changed?: boolean;
   type: "string" | "number" | "boolean" | "array" | "object" | "Optional";
   required: boolean;
   value?: any;
@@ -375,6 +379,7 @@ export interface ToolSubGroup {
 // Skill interface for skill management
 export interface Skill {
   blocked_by_denylist?: boolean;
+  config_source?: "tool";
   skill_id: number;
   tenant_id?: string;
   name: string;

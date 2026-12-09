@@ -390,6 +390,11 @@ async def export_agent_by_agent_id(
     except Exception as e:
         logger.warning(f"Failed to collect skill instances for agent {agent_id}: {e}")
 
+    if any(tool.source == "local" for tool in tool_list):
+        from management.services.skill.shared_tool import redact_exported_tools
+
+        redact_exported_tools(tenant_id, tool_list)
+
     # Check if any tool is KnowledgeBaseSearchTool and set its metadata to empty dict
     for tool in tool_list:
         if tool.class_name == "AidpSearchTool":

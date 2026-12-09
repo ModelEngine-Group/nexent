@@ -187,6 +187,11 @@ def publish_version_impl(
             db_session=session,
         )
 
+        if any(skill.get("uses_shared_tool_config") for skill in skills_draft):
+            from management.services.skill.shared_tool import validate_publication
+
+            validate_publication(session, tenant_id, agent_id, skills_draft)
+
         # Insert skill instance snapshots
         for skill in skills_draft:
             skill_snapshot = skill.copy()

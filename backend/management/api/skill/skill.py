@@ -16,7 +16,7 @@ from permissions.models import CurrentUser
 from contracts.errors.exceptions import RunModelControlsError
 from management.services.permission.asset_owner import can_view_skill
 from management.services.monitor.audit import AUDIT_DETAIL_LIST_LIMIT, record_security_event
-from contracts.errors.exceptions import AgentDraftEditError, ResourceBindingError
+from contracts.errors.exceptions import AgentDraftEditError, ResourceBindingError, ValidationError
 from management.services.agent.authorization import require_agent_draft_edit
 from management.services.conversation.creation_history import (
     prepare_creation_history,
@@ -426,6 +426,24 @@ async def update_skill_from_file(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+def _project_instance(instance, skill, tenant_id, *, merge_template=False):
+    instance.update(skill_name=skill.get("name"), skill_description=skill.get("description", ""),
+                    skill_content=skill.get("content", ""))
+    projection = None
+    if skill.get("config_source") == "tool":
+        from management.services.skill.shared_tool import project_skill_config
+
+        projection = project_skill_config(
+            skill, tenant_id, agent_id=instance["agent_id"], version_no=instance.get("version_no", 0), instance=instance,
+        )
+    if projection is not None:
+        instance.update(projection)
+        return
+    instance["config_schemas"] = skill.get("config_schemas") or []
+    defaults, overrides = skill.get("config_values") or {}, instance.get("config_values") or {}
+    instance["config_values"] = {**defaults, **overrides} if merge_template else overrides or defaults
+
+
 @router.get("/instance")
 async def get_skill_instance(
     agent_id: int = Query(..., description="Agent ID"),
@@ -442,27 +460,25 @@ async def get_skill_instance(
             agent_id=agent_id, skill_id=skill_id, tenant_id=tenant_id, version_no=version_no
         )
 
+        skill = service.get_skill_by_id(skill_id, tenant_id)
+        if not instance and skill and skill.get("config_source") == "tool" and version_no == 0:
+            user_id, _ = get_current_user_id(authorization)
+            require_agent_draft_edit(agent_id=agent_id, tenant_id=tenant_id, user_id=user_id)
+            if not any(item["skill_id"] == skill_id for item in service.list_visible_skills(tenant_id=tenant_id, user_id=user_id)):
+                raise HTTPException(status_code=404, detail="Skill not found")
+            instance = {"agent_id": agent_id, "skill_id": skill_id, "version_no": 0, "enabled": False}
         if not instance:
             raise HTTPException(
                 status_code=404, detail=f"Skill instance not found for agent {agent_id} and skill {skill_id}"
             )
-
-        # Enrich with skill info from ag_skill_info_t (skill_name, skill_description, skill_content, config_schemas, config_values)
-        # The instance's per-agent overrides are mapped to config_values for the frontend.
-        skill = service.get_skill_by_id(skill_id, tenant_id)
         if skill:
-            instance_config_values = instance.get("config_values") or {}
-            instance["skill_name"] = skill.get("name")
-            instance["skill_description"] = skill.get("description", "")
-            instance["skill_content"] = skill.get("content", "")
-            # Template defaults from YAML-enriched skill
-            instance["config_schemas"] = skill.get("config_schemas") or []
-            # Per-agent overrides from SkillInstance.config_values override the template defaults
-            merged = dict(skill.get("config_values") or {})
-            merged.update(instance_config_values)
-            instance["config_values"] = merged
+            _project_instance(instance, skill, tenant_id, merge_template=True)
 
         return JSONResponse(content=instance)
+    except AgentDraftEditError as e:
+        raise HTTPException(status_code=403, detail={"code": e.code}) from e
+    except ResourceBindingError as e:
+        raise HTTPException(status_code=400, detail={"code": e.code}) from e
     except UnauthorizedError as e:
         raise HTTPException(status_code=401, detail=str(e))
     except HTTPException:
@@ -511,15 +527,7 @@ async def update_skill_instance(
             skill_info=request, tenant_id=tenant_id, user_id=user_id, version_no=request.version_no
         )
 
-        # Enrich with template info so the frontend gets config_schemas and config_values
-        instance_config_values = instance.get("config_values") or {}
-        instance["skill_name"] = skill.get("name")
-        instance["skill_description"] = skill.get("description", "")
-        instance["skill_content"] = skill.get("content", "")
-        instance["config_schemas"] = skill.get("config_schemas") or []
-        merged = dict(skill.get("config_values") or {})
-        merged.update(instance_config_values)
-        instance["config_values"] = merged
+        _project_instance(instance, skill, tenant_id, merge_template=True)
 
         # config_values may embed secrets and never reaches the log.
         record_security_event(
@@ -549,10 +557,10 @@ async def update_skill_instance(
         raise HTTPException(status_code=401, detail=str(e))
     except HTTPException:
         raise
-    except SkillException as e:
+    except (SkillException, ValidationError) as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.error(f"Error updating skill instance: {e}")
+        logger.error("Error updating skill instance (%s)", type(e).__name__)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -570,21 +578,16 @@ async def list_skill_instances(
 
         instances = service.list_skill_instances(agent_id=agent_id, tenant_id=tenant_id, version_no=version_no)
 
-        # Enrich with skill info from ag_skill_info_t (skill_name, skill_description, skill_content, config_values)
-        # Also include config_schemas and config_values from the template (via YAML enrichment).
-        # The instance's per-agent overrides (config_values) are used as-is for the frontend.
         for instance in instances:
             skill = service.get_skill_by_id(instance.get("skill_id"), tenant_id)
             if skill:
-                instance["skill_name"] = skill.get("name")
-                instance["skill_description"] = skill.get("description", "")
-                instance["skill_content"] = skill.get("content", "")
-                # Template defaults from YAML-enriched skill
-                instance["config_schemas"] = skill.get("config_schemas") or []
-                # Per-agent config_values from SkillInstance override template defaults
-                instance["config_values"] = instance.get("config_values") or skill.get("config_values") or {}
+                _project_instance(instance, skill, tenant_id)
 
         return JSONResponse(content={"instances": instances})
+    except AgentDraftEditError as e:
+        raise HTTPException(status_code=403, detail={"code": e.code}) from e
+    except ResourceBindingError as e:
+        raise HTTPException(status_code=400, detail={"code": e.code}) from e
     except UnauthorizedError as e:
         raise HTTPException(status_code=401, detail=str(e))
     except Exception as e:

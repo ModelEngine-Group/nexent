@@ -353,8 +353,11 @@ export const toPersistedBindings = (
       const canonical = skillCatalog.find(
         (skill) => Number(skill.skill_id) === skillId
       );
+      const shared = canonical?.config_source === "tool" ||
+        item.draftParams.some((param) => "changed" in param);
       return {
         ...canonical,
+        ...(shared ? { config_source: "tool" as const } : {}),
         skill_id: skillId,
         name: canonical?.name || item.resource.candidate.name,
         description:
@@ -362,7 +365,7 @@ export const toPersistedBindings = (
         source: canonical?.source || "custom",
         config_schemas:
           canonical?.config_schemas || (item.draftParams as SkillParam[]),
-        config_values: nl2AgentParamsToRecord(item.draftParams),
+        config_values: shared ? {} : nl2AgentParamsToRecord(item.draftParams),
       } satisfies Skill;
     });
 

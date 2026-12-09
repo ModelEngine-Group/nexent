@@ -9085,6 +9085,12 @@ def _bridge_legacy_model_lookup_patch():
         yield
 
 
+@pytest.fixture(autouse=True)
+def _stub_shared_skill_persistence():
+    """Keep legacy Agent unit tests isolated from the shared binding transaction."""
+    with patch("management.services.skill.shared_tool.apply_bulk_shared_bindings", return_value=(set(), set())):
+        yield
+
 # Tests for update_agent_info_impl skill handling exception
 @patch('management.services.agent.service.skill_db.create_or_update_skill_by_skill_info')
 @patch('management.services.agent.service.skill_db.query_skill_instances_by_agent_id')

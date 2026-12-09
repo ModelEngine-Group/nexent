@@ -1424,7 +1424,7 @@ class TestCreateSkill:
         result = create_skill(skill_data, 'tenant1')
 
         session.add.assert_called()
-        session.commit.assert_called()
+        session.commit.assert_not_called()
 
     def test_create_skill_truncates_description_to_database_limit(self, monkeypatch, mock_session):
         """Long third-party descriptions must not make skill uploads fail."""
@@ -1528,7 +1528,7 @@ class TestCreateSkill:
         assert len(relations) == 3
         assert all(relation.created_by == 'installer' for relation in relations)
         assert all(relation.updated_by == 'installer' for relation in relations)
-        session.commit.assert_called()
+        session.commit.assert_not_called()
 
 
 # ===== update_skill Tests =====
