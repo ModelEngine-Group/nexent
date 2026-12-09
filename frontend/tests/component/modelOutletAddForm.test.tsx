@@ -431,6 +431,63 @@ it("keeps a manually selected profile when the requested ID changes", async () =
   });
 }, 15000);
 
+it("uses the new profile's thinking and tool settings after leaving Other", async () => {
+  const glm = { key: "zhipuai/glm-5.3", name: "GLM-5.3", revision: "m1" };
+  api.listModelProfiles.mockResolvedValue({ items: [glm] });
+  api.previewModelProfile.mockImplementation(async (draft) => {
+    if (!draft.model_profile) return { ...preview, parameter_values: draft.parameter_values };
+    if (
+      Object.hasOwn(draft.parameter_values, "enable_thinking") ||
+      draft.native_tool_call_supported !== undefined
+    ) {
+      throw new ApiError(422, "PARAMETER_UNKNOWN");
+    }
+    return {
+      ...preview,
+      selected: { model: glm.key, provider: null },
+      capabilities: {
+        reasoning: { status: "supported", can_disable: false },
+        tools: { status: "supported" },
+      },
+      parameter_values: draft.parameter_values,
+    };
+  });
+  setup();
+  fillIdentity();
+  const selectProfile = async (label: string) => {
+    fireEvent.mouseDown(screen.getByLabelText("modelProfile.modelProfile"));
+    fireEvent.click(
+      await screen.findByText(label, { selector: ".ant-select-item-option-content" })
+    );
+  };
+  const thinking = () => screen.getByRole("switch", { name: "modelProfile.thinkingToggle" });
+  const tools = () => screen.getByRole("switch", { name: "modelProfile.nativeTools" });
+  await selectProfile("modelProfile.otherProfile");
+  fireEvent.click(thinking());
+  fireEvent.click(tools());
+  fireEvent.change(screen.getByRole("spinbutton", { name: "temperature" }), {
+    target: { value: "0.5" },
+  });
+  await waitForSaveReady();
+  expect(api.previewModelProfile.mock.calls.at(-1)?.[0]).toMatchObject({
+    parameter_values: { enable_thinking: true, temperature: 0.5 },
+    native_tool_call_supported: true,
+  });
+
+  await selectProfile(glm.name);
+  await waitForSaveReady();
+  expect(thinking()).toBeChecked();
+  expect(thinking()).toBeDisabled();
+  expect(tools()).toBeChecked();
+  expect(tools()).toBeDisabled();
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(api.createModelOutlet).toHaveBeenCalledOnce());
+  const saved = api.createModelOutlet.mock.calls[0][0];
+  expect(saved.parameter_values).toEqual({ temperature: 0.5 });
+  expect(saved.thinking_control).toBe("profile_default");
+  expect(saved.native_tool_call_supported).toBeUndefined();
+}, 30000);
+
 it("keeps an unchanged batch draft ready when its parent recreates equivalent connection values", async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },

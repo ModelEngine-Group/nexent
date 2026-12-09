@@ -436,6 +436,8 @@ export function ModelOutletAddForm({
   });
   const previewCurrent = previewIdentity(debounced) === currentIdentity;
   const fullPreview = previewCurrent ? preview.data : undefined;
+  const selectedModelKey =
+    modelKey ?? model?.key ?? fullPreview?.selected.model ?? undefined;
   const matchingPreview =
     fullPreview ??
     (lastPreview?.identity === currentIdentity
@@ -725,6 +727,16 @@ export function ModelOutletAddForm({
     setSelectionChanged(true);
     setThinkingControl("profile_default");
     setThinkingMode(undefined);
+    if (isOther && key !== "__other__") {
+      if (editing) setResetParameters(true);
+      setValues((previous) => {
+        const next = { ...previous };
+        delete next.enable_thinking;
+        thinkingDegreeKeys.forEach((field) => delete next[field]);
+        return next;
+      });
+      setNativeTools(undefined);
+    }
     if (key === "__other__") {
       setAdvanced(["advanced"]);
       if (!isOther) {
@@ -928,12 +940,7 @@ export function ModelOutletAddForm({
                     ? matchesProfileKeywords(input, item)
                     : String(option?.label ?? "").includes(input);
                 }}
-                value={
-                  modelKey ??
-                  model?.key ??
-                  fullPreview?.selected.model ??
-                  undefined
-                }
+                value={selectedModelKey}
                 placeholder={t("modelProfile.chooseProfile")}
                 loading={models.isLoading}
                 options={[
@@ -950,7 +957,7 @@ export function ModelOutletAddForm({
                   { value: "__other__", label: t("modelProfile.otherProfile") },
                 ]}
                 onSelect={(key) => {
-                  if (key === modelKey) changeModelProfile(key);
+                  if (key === selectedModelKey) changeModelProfile(key);
                 }}
                 onChange={changeModelProfile}
               />
