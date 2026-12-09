@@ -24,6 +24,7 @@ change:
     - Tenant creation provisions default tag libraries before registering static Tools and installing requested official ZIPs, including for a tenant with no users yet.
     - All scoped package guides and examples use registered callable inputs, and constructor YAML matches Tool metadata without embedded credentials.
     - Shared patches preserve supplied false and zero, clear overrides on null, and redact credentials.
+    - Dify and iData accept dataset arrays from Skill forms and preserve the existing JSON string representation for the paired Tool.
     - Official Skill recommendation deduplicates only a currently eligible authorized Local Tool and checks shared config readiness.
     - Unscoped official and custom upload paths preserve their existing policy.
     - Official Workbench mounts merge temporary fields by Tool ID and reject missing, ambiguous or conflicting dependencies.

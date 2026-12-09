@@ -89,10 +89,8 @@ def knowledge_provider():
 def scope_options(provider, dataset):
     if provider == "datamate":
         return {"index_names": [dataset]}
-    if provider == "dify":
-        # Skill forms may submit the array directly even though the SDK expects JSON.
-        return {"dataset_ids": [dataset]}
-    return {"dataset_ids": json.dumps([dataset])}
+    # Both Skill forms submit arrays for catalog fields stored as JSON strings.
+    return {"dataset_ids": [dataset]}
 
 
 def verify_knowledge_scope(monkeypatch, tmp_path, core, provider, record_property):

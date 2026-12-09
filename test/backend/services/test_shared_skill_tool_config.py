@@ -2,6 +2,7 @@
 
 """Focused unit checks of shared constructor options."""
 
+import json
 from contextlib import nullcontext
 from unittest.mock import Mock
 
@@ -38,6 +39,27 @@ def test_shared_patch_validates_the_resulting_configuration(invalid):
 
     with pytest.raises(ValidationError):
         merge_shared_values(TOOL, {"tavily_api_key": "fixture"}, invalid)
+
+
+@pytest.mark.parametrize("name", ["dify_search", "idata_search"])
+@pytest.mark.parametrize("value", [["browser-fixture"], '["browser-fixture"]'])
+def test_shared_knowledge_picker_accepts_arrays_and_existing_json_strings(name, value):
+    from infrastructure.shared_tool_configuration import merge_shared_values
+
+    tool = {"name": name, "params": [{"name": "dataset_ids", "type": "string", "optional": False}]}
+    saved = merge_shared_values(tool, {}, {"dataset_ids": value})
+    assert saved == {"dataset_ids": json.dumps(["browser-fixture"])}
+    assert merge_shared_values(tool, saved, {}) == saved
+
+
+@pytest.mark.parametrize("value", [[], [3], [""], '{"id": "browser-fixture"}'])
+def test_shared_idata_rejects_invalid_dataset_selections(value):
+    from contracts.errors.exceptions import ValidationError
+    from infrastructure.shared_tool_configuration import merge_shared_values
+
+    tool = {"name": "idata_search", "params": [{"name": "dataset_ids", "type": "string", "optional": False}]}
+    with pytest.raises(ValidationError):
+        merge_shared_values(tool, {}, {"dataset_ids": value})
 
 
 @pytest.mark.parametrize("enabled, expected_fields, expected_tools", [

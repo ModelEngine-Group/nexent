@@ -127,7 +127,7 @@ def _valid_type(kind, value):
 
 def normalize_tool_value(tool, name, spec, value):
     """Validate and normalize one constructor value using its catalog declaration."""
-    if name == "dataset_ids" and tool["name"] == "dify_search" and not _empty(value):
+    if name == "dataset_ids" and tool["name"] in {"dify_search", "idata_search"} and not _empty(value):
         try:
             ids = json.loads(value) if isinstance(value, str) else value
             if not isinstance(ids, list) or not ids or not all(isinstance(item, str) and item.strip() for item in ids):
