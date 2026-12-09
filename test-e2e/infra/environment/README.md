@@ -51,13 +51,4 @@ Keep the test deployment on an isolated host or give it a separate Compose proje
 
 Daily build/deploy/preflight hooks belong in machine-local `config/pipeline.yaml`. Each hook is an argv array, not an interpolated shell command. Use only explicit `{python}`, `{repo}`, `{home}`, `{run}` tokens and pass credentials through existing local configuration. No build or deployment is performed unless `daily --execute` is requested. Empty hooks fail closed. Existing deployment scripts, latest image tags and container recreation policy are unchanged.
 
-For Daily hosts with unreliable access to Debian's APT servers, add these arguments to the existing Management and Runtime `docker buildx build` commands in the machine-local build hook or its wrapper:
-
-```text
---build-arg APT_MIRROR=tsinghua-https
---build-arg APT_SECURITY_MIRROR=tsinghua-https
-```
-
-`APT_MIRROR` selects the regular Debian archive and `APT_SECURITY_MIRROR` selects the security archive. Both use HTTPS and preserve Debian's APT signing and expiration checks. Each override is optional. Set both to route packages from `trixie-security` and the regular archive through Tsinghua. The existing `--registry mainland` preset keeps its current behavior. Validate the opted-in Management build before deploying the images.
-
 This candidate controller does not fetch Git, enable schedules, migrate databases, switch the running Ubuntu suite, or automatically recover an interrupted destructive test. A pending deployment recovery blocks execution. Those cutover operations require the remaining migration and same-commit validation gates.

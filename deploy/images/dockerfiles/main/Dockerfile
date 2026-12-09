@@ -3,7 +3,6 @@
 FROM python:3.11-slim AS base
 ARG MIRROR
 ARG APT_MIRROR
-ARG APT_SECURITY_MIRROR
 ARG TARGETARCH
 LABEL authors="nexent"
 ENV TZ=Asia/Shanghai
@@ -17,27 +16,14 @@ RUN --mount=type=cache,id=nexent-main-apt-cache-${TARGETARCH},target=/var/cache/
     --mount=type=cache,id=nexent-main-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean && \
     mkdir -p /var/cache/apt/archives /var/lib/apt/lists/partial && \
-    debian_mirror="" && security_mirror="" && \
-    case "$APT_MIRROR" in \
-        tsinghua) \
-            debian_mirror=http://mirrors.tuna.tsinghua.edu.cn/debian; \
-            security_mirror=http://security.debian.org/debian-security ;; \
-        tsinghua-https) debian_mirror=https://mirrors.tuna.tsinghua.edu.cn/debian ;; \
-    esac && \
-    case "$APT_SECURITY_MIRROR" in \
-        "") ;; \
-        tsinghua-https) security_mirror=https://mirrors.tuna.tsinghua.edu.cn/debian-security ;; \
-        *) echo "Unsupported APT_SECURITY_MIRROR: $APT_SECURITY_MIRROR" >&2; exit 1 ;; \
-    esac && \
-    if [ -n "$debian_mirror" ] || [ -n "$security_mirror" ]; then \
+    if [ "$APT_MIRROR" = "tsinghua" ]; then \
         for apt_source in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list; do \
             [ -f "$apt_source" ] || continue; \
-            if [ -n "$debian_mirror" ]; then \
-                sed -Ei "s#https?://deb\.debian\.org/debian([[:space:]/]|$)#${debian_mirror}\\1#g" "$apt_source" || exit 1; \
-            fi; \
-            if [ -n "$security_mirror" ]; then \
-                sed -Ei "s#https?://(deb|security)\.debian\.org/debian-security([[:space:]/]|$)#${security_mirror}\\2#g" "$apt_source" || exit 1; \
-            fi; \
+            sed -i \
+                -e 's|https\?://deb.debian.org/debian-security|http://security.debian.org/debian-security|g' \
+                -e 's|https\?://security.debian.org/debian-security|http://security.debian.org/debian-security|g' \
+                -e 's|https\?://deb.debian.org/debian|http://mirrors.tuna.tsinghua.edu.cn/debian|g' \
+                "$apt_source"; \
         done; \
     fi && \
     apt-get update && \
