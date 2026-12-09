@@ -101,7 +101,7 @@ server {
     server_tokens off;
     root /opt/web;
     absolute_redirect off;
-    client_max_body_size 1024m;
+    client_max_body_size 1100m;
     access_log /dev/stdout web;
     access_log /mnt/nexent-data/logs/web/nexent_web.log web;
     access_log /mnt/nexent-data/logs/web/nexent_web_error.log web if=$nexent_log_http_error;

@@ -264,7 +264,7 @@ def storage_state(store, bucket, prefix):
 def test_file_range_signature_and_oversize_cleanup(release):
     # Use a sparse file to exercise the full production threshold without allocating it in memory.
     limit = release["upload_limit_bytes"]
-    assert isinstance(limit, int) and 64 * 1024 <= limit <= 1024**3
+    assert isinstance(limit, int) and 64 * 1024 <= limit <= 1100 * 1024**2
     temp = release["directory"] / "upload-temp"
     assert temp.is_dir()
     def temp_files():
