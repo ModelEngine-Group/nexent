@@ -36,7 +36,8 @@ def enforce_user_conversation_limit(session, user_id: str | None, *, config=None
     if count >= limit:
         raise AppException(
             ErrorCode.TENANT_RESOURCE_EXCEEDED,
-            f"Conversation history limit reached: maximum {limit} conversations per user",
+            f"You have reached your conversation limit ({limit}). "
+            "Delete an existing conversation before creating a new one.",
             details={"resource": "conversations", "scope": "user", "limit": limit, "current_count": count},
         )
 
@@ -64,7 +65,8 @@ def enforce_conversation_turn_limit(
     if turn_count >= limit:
         raise AppException(
             ErrorCode.TENANT_RESOURCE_EXCEEDED,
-            f"Conversation turn limit reached: maximum {limit} turns per conversation",
+            f"This conversation has reached its turn limit ({limit}). "
+            "Start a new conversation to continue.",
             details={
                 "resource": "conversation_turns",
                 "scope": "conversation",
