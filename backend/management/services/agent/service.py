@@ -908,6 +908,7 @@ async def update_agent_info_impl(
             shared_skill_ids, shared_tool_ids = apply_bulk_shared_bindings(
                 agent_id, tenant_id, user_id, requested_skills if isinstance(requested_skills, list) else None,
                 request.enabled_skill_ids, request.enabled_tool_ids,
+                getattr(request, "shared_tool_params", None),
             )
         except ValidationError as exc:
             raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, str(exc)) from exc

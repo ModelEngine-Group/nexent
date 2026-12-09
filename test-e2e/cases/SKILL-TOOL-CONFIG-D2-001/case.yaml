@@ -28,16 +28,20 @@ case:
     action: Reject edits through both entry points with the tenant outside the shared-write scope, then opt in, save different fields concurrently, read both and clear an override.
     expected: Closed scope preserves the binding. Both allowed fields persist and the cleared field uses its Tool default. The credential value is redacted.
   - order: 4
-    action: Disable the Tool before unbinding the official Skill. Close shared writes, unbind the Skill, and edit and disable the now-independent Tool.
-    expected: A live Skill prevents disabling the Tool. Removing the Skill alone preserves the Tool, which remains independently editable with shared writes closed.
+    action: Remove the independent Tool selection, then close shared writes and remove the official Skill. Select the Tool independently again.
+    expected: The active Skill keeps the Tool enabled after removing the independent selection. Removing the last Skill disables its dependency-only Tool and keeps its configuration available for future independent selection.
   - order: 5
     action: From a fresh draft, reject a bulk selection outside the enabled package scope and an incomplete selection, inject a second-write failure, retry and send a one-field selection edit after another Tool update.
     expected: The failed selection leaves no bindings. Retrying creates one shared pair, and subsequent selection requests preserve all omitted Tool fields.
+  - order: 6
+    action: In separate fresh drafts, add the Skill or Tool first. Read the other configuration, save edited fields, remove the manual Tool selection and reselect it before removing the Skill.
+    expected: Both orders share the latest values, credentials are redacted, and only an independent selection clears the dependency-only marker. Each draft persists a single Tool instance.
   expected_results:
   - Package provenance persists under the installed name and changes on refresh.
   - Pairing and field edits are transactional with consistent two-entry readback.
   - Unbinding order protects the active dependency.
   - Bulk Skill selection creates one linked Tool instance and preserves concurrent different-field edits and the stored credential.
+  - Tool selection is independent of the shared parameters. Both entry points can overwrite the latest value and preserve omitted fields.
   forbidden_side_effects:
   - No credential response, half binding, duplicate row, or overwritten unverified Skill.
   contract:
@@ -58,11 +62,16 @@ case:
     expected_results: [2]
     forbidden_side_effects: [1]
   - id: AC-03
-    description: A live Skill prevents Tool disable while Skill unbinding preserves Tool config.
+    description: Removing an independent Tool selection retains the active Skill dependency. Removing the last Skill deactivates its dependency-only Tool and preserves saved fields for reselection.
     steps: [4]
     expected_results: [3]
   - id: AC-04
     description: Bulk Agent selection auto-binds atomically and merges only supplied shared fields.
     steps: [5]
     expected_results: [4]
+    forbidden_side_effects: [1]
+  - id: AC-MANUAL-SELECTION
+    description: Each addition order updates a single Tool instance, with independent selection and field-level readback.
+    steps: [6]
+    expected_results: [5]
     forbidden_side_effects: [1]

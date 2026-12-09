@@ -430,6 +430,7 @@ class AgentInfoRequest(BaseModel):
     business_logic_model_name: Optional[str] = None
     business_logic_model_id: Optional[int] = None
     enabled_tool_ids: Optional[List[int]] = None
+    shared_tool_params: Optional[Dict[int, Dict[str, Any]]] = None
     enabled_skill_ids: Optional[List[int]] = None
     skill_instances: Optional[List[AgentSkillInstanceRequest]] = None
     related_agent_ids: Optional[List[int]] = None

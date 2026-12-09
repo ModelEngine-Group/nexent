@@ -37,10 +37,14 @@ def _local_tool(session, tenant_id, tool_id):
     return as_dict(tool)
 
 
-def _dependency(session, tenant_id, skill_id):
-    ids = list(session.scalars(select(SkillToolRelation.tool_id).where(
+def _skill_tool_ids(session, skill_id):
+    return list(session.scalars(select(SkillToolRelation.tool_id).where(
         SkillToolRelation.skill_id == skill_id, SkillToolRelation.delete_flag == "N",
     ).limit(2)))
+
+
+def _dependency(session, tenant_id, skill_id):
+    ids = _skill_tool_ids(session, skill_id)
     if len(ids) != 1:
         raise ResourceBindingError("official_skill_dependency_unavailable")
     return _local_tool(session, tenant_id, ids[0])
@@ -50,6 +54,23 @@ def _scoped_tool_skills(session, tenant_id, tool_id):
     return _official_skills(tenant_id).join(
         SkillToolRelation, SkillToolRelation.skill_id == SkillInfo.skill_id,
     ).where(SkillToolRelation.tool_id == tool_id, SkillToolRelation.delete_flag == "N")
+
+
+def _scoped_tool_ids(session, tenant_id, tool_ids):
+    if not tool_ids:
+        return set()
+    return set(session.scalars(_official_skills(tenant_id).join(
+        SkillToolRelation, SkillToolRelation.skill_id == SkillInfo.skill_id,
+    ).with_only_columns(SkillToolRelation.tool_id).where(
+        SkillToolRelation.tool_id.in_(tool_ids), SkillToolRelation.delete_flag == "N",
+    ).distinct()))
+
+
+def shared_catalog_tool_ids(tenant_id, local_tool_ids):
+    if not local_tool_ids:
+        return set()
+    with get_db_session() as session:
+        return _scoped_tool_ids(session, tenant_id, local_tool_ids)
 
 
 def _instances(model, tenant_id, agent_id, version_no):
@@ -103,10 +124,11 @@ def _active_shared_packages(session, tenant_id, agent_id, tool_id):
     ).distinct()).all()
 
 
-def _save_tool(session, tool, incoming, tenant_id, user_id):
+def _save_tool(session, tool, incoming, tenant_id, user_id, *, from_skill=False):
     agent_id, tool_id = incoming.agent_id, incoming.tool_id
     current = _tool_instance(session, tenant_id, agent_id, tool_id)
     params = current.params if current else {}
+    dependency_only = bool(current and current.is_skill_dependency_only)
     if incoming.enabled:
         require_tool_allowed(tenant_id, tool["name"], tool_id, session=session)
         if incoming.params and any(
@@ -116,10 +138,13 @@ def _save_tool(session, tool, incoming, tenant_id, user_id):
             raise ResourceBindingError("official_skill_rollout_disabled")
         params = merge_shared_values(tool, params, incoming.params)
         _validate_tool_references(tool, params, incoming.params, tenant_id, user_id)
+        dependency_only = from_skill and not (current and current.enabled and not dependency_only)
     elif _active_shared_packages(session, tenant_id, agent_id, tool_id):
-        raise ResourceBindingError("official_skill_requires_tool")
+        incoming = incoming.model_copy(update={"enabled": True})
+        dependency_only = True
     return create_or_update_tool_by_tool_info(
         incoming.model_copy(update={"params": params or {}}), tenant_id, user_id, db_session=session,
+        is_skill_dependency_only=dependency_only,
     )
 
 
@@ -162,11 +187,19 @@ def save_skill_binding(incoming, tenant_id, user_id, *, db_session=None, version
                     tool_id=tool["tool_id"], agent_id=fields["agent_id"],
                     params=fields.get("config_values") or {}, enabled=True,
                 )
-                _save_tool(session, tool, request, tenant_id, user_id)
+                _save_tool(session, tool, request, tenant_id, user_id, from_skill=True)
             fields = {**fields, "config_values": None,
                       "uses_shared_tool_config": fields.get("enabled", True)
                       or bool(current and current.uses_shared_tool_config)}
-        return create_or_update_skill_by_skill_info(fields, tenant_id, user_id, db_session=session)
+        instance = create_or_update_skill_by_skill_info(fields, tenant_id, user_id, db_session=session)
+        if skill is not None and not fields.get("enabled", True):
+            for tool_id in _skill_tool_ids(session, skill.skill_id):
+                linked = _tool_instance(session, tenant_id, fields["agent_id"], tool_id)
+                if (linked is not None and linked.enabled and linked.is_skill_dependency_only
+                        and not _active_shared_packages(session, tenant_id, fields["agent_id"], tool_id)):
+                    linked.enabled = False
+                    linked.updated_by = user_id
+        return instance
 
 
 def project_skill_config(skill, tenant_id, *, agent_id=None, version_no=0, instance=None):
@@ -247,8 +280,14 @@ def validate_publication(session, tenant_id, agent_id, skills):
         merge_shared_values(tool, linked.params, {})
 
 
-def apply_bulk_shared_bindings(agent_id, tenant_id, user_id, requested_skills, enabled_skill_ids, enabled_tool_ids):
+def apply_bulk_shared_bindings(
+    agent_id, tenant_id, user_id, requested_skills, enabled_skill_ids, enabled_tool_ids, shared_tool_params=None,
+):
     """Apply the shared subset of an Agent resource save and return the handled IDs."""
+    shared_tool_params = shared_tool_params or {}
+    selected_tools = set(enabled_tool_ids or [])
+    if shared_tool_params.keys() - selected_tools:
+        raise ValidationError("Shared Tool settings require a selected Tool")
     if requested_skills is None and enabled_skill_ids is None and enabled_tool_ids is None:
         return set(), set()
     from contracts.skill import SkillInstanceInfoRequest
@@ -261,6 +300,8 @@ def apply_bulk_shared_bindings(agent_id, tenant_id, user_id, requested_skills, e
     replacing_skills = requested_skills is not None or enabled_skill_ids is not None
     with get_db_session() as session:
         _lock(session, agent_id, tenant_id)
+        if shared_tool_params.keys() - _scoped_tool_ids(session, tenant_id, shared_tool_params.keys()):
+            raise ValidationError("Settings must belong to a shared Tool")
         previous = {
             row.skill_id: row for row in session.scalars(
                 _instances(SkillInstance, tenant_id, agent_id, 0).where(SkillInstance.uses_shared_tool_config.is_(True)),
@@ -274,32 +315,32 @@ def apply_bulk_shared_bindings(agent_id, tenant_id, user_id, requested_skills, e
         for skill_id in sorted(managed):
             item = selected.get(skill_id)
             enabled = (skill_id in selected and (item is None or item.enabled)) if replacing_skills else previous[skill_id].enabled
+            config_values = None
             if enabled:
-                required_tools.add(_dependency(session, tenant_id, skill_id)["tool_id"])
+                tool_id = _dependency(session, tenant_id, skill_id)["tool_id"]
+                required_tools.add(tool_id)
+                config_values = {**((item.config_values or {}) if item else {}), **shared_tool_params.get(tool_id, {})}
             if replacing_skills:
                 save_skill_binding(
                     SkillInstanceInfoRequest(
                         agent_id=agent_id,
                         skill_id=skill_id,
                         enabled=enabled,
-                        config_values=item.config_values if item is not None and enabled else None,
+                        config_values=config_values,
                     ),
                     tenant_id, user_id, db_session=session,
                 )
         handled_tools = set(required_tools)
         if enabled_tool_ids is not None:
-            selected_tools = set(enabled_tool_ids)
             old_tools = set(session.scalars(
                 _instances(ToolInstance, tenant_id, agent_id, 0).with_only_columns(ToolInstance.tool_id),
             ))
-            candidates = (selected_tools | old_tools) - required_tools
-            scoped_ids = set(session.scalars(_official_skills(tenant_id).join(
-                SkillToolRelation, SkillToolRelation.skill_id == SkillInfo.skill_id,
-            ).with_only_columns(SkillToolRelation.tool_id).where(
-                SkillToolRelation.tool_id.in_(candidates), SkillToolRelation.delete_flag == "N",
-            ))) if candidates else set()
+            scoped_ids = _scoped_tool_ids(session, tenant_id, selected_tools | old_tools)
             for tool_id in sorted(scoped_ids):
-                request = ToolInstanceInfoRequest(tool_id=tool_id, agent_id=agent_id, enabled=tool_id in selected_tools, params={})
+                request = ToolInstanceInfoRequest(
+                    tool_id=tool_id, agent_id=agent_id, enabled=tool_id in selected_tools,
+                    params={} if replacing_skills and tool_id in required_tools else shared_tool_params.get(tool_id, {}),
+                )
                 _save_tool(session, _local_tool(session, tenant_id, tool_id), request, tenant_id, user_id)
             handled_tools.update(scoped_ids)
         return managed, handled_tools

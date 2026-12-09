@@ -137,6 +137,7 @@ export const fetchTools = async () => {
     const formattedTools = data.map((tool: any) => ({
       id: String(tool.tool_id),
       name: tool.name,
+      config_source: tool.config_source as "tool" | undefined,
       origin_name: tool.origin_name,
       description: tool.description,
       description_zh: tool.description_zh,
@@ -715,6 +716,7 @@ export interface UpdateAgentInfoPayload {
   business_logic_model_name?: string;
   business_logic_model_id?: number;
   enabled_tool_ids?: number[];
+  shared_tool_params?: Record<number, Record<string, unknown>>;
   enabled_skill_ids?: number[];
   skill_instances?: Array<{
     skill_id: number;
@@ -1222,6 +1224,7 @@ export const searchAgentInfo = async (
               description_zh: tool.description_zh,
               source: tool.source,
               config_source: tool.config_source,
+              is_skill_dependency_only: tool.is_skill_dependency_only === true,
               is_available: tool.is_available,
               usage: tool.usage,
               category: tool.category,

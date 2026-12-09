@@ -410,7 +410,8 @@ def search_tool_info_impl(
             if shared is not None:
                 values, fields = shared
                 return {"params": values, "enabled": tool_instance["enabled"],
-                        "config_source": "tool", "configured_fields": fields}
+                        "config_source": "tool", "configured_fields": fields,
+                        "is_skill_dependency_only": tool_instance.get("is_skill_dependency_only", False)}
         if is_aidp_search:
             snapshot = _resolve_aidp_snapshot(user_id, tenant_id)
             existing_ids = _parse_kds_list(params.get("kds_list"))

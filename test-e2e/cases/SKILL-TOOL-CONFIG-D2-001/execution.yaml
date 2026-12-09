@@ -9,6 +9,7 @@ acceptance_bindings:
   AC-02: [test_trusted_skill_and_tool_share_a_transactional_binding]
   AC-03: [test_trusted_skill_and_tool_share_a_transactional_binding]
   AC-04: [test_bulk_skill_selection_auto_binds_and_merges_shared_fields]
+  AC-MANUAL-SELECTION: [test_manual_tool_selection_and_skill_share_fields_in_either_order]
 preparation:
   families: []
   anchors: false

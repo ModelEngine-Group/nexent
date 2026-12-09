@@ -47,6 +47,7 @@ feature:
   - rule_id: AGENT-EDITOR-RULE-010
     description: The Skill and Tool configuration dialogs read the same saved draft fields.
       Saving one sends only its edited fields. A failed save keeps the dialog available for retry, and credentials already configured stay masked.
+      When the Skill alone binds the Tool, the editor displays only the Skill. Adding either resource after the other preloads the shared parameters.
   required_test_stages:
   - D4
   source:

@@ -251,6 +251,7 @@ export interface Agent {
 
 export interface Tool {
   config_source?: "tool";
+  is_skill_dependency_only?: boolean;
   updated_by_cas_username?: string | null;
   id: string;
   name: string;

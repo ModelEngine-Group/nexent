@@ -204,7 +204,7 @@ def test_trusted_skill_and_tool_share_a_transactional_binding(app_client, monkey
     assert tool_read["configured_fields"] == ["tavily_api_key"]
     save_tool({"max_results": None})
     assert _ok(client.get("/skills/instance", params=query))["config_values"]["max_results"] == 5
-    _ok(client.post("/tool/update", json={**tool_request, "enabled": False, "params": {}}), 400)
+    _ok(client.post("/tool/update", json={**tool_request, "enabled": False, "params": {}}))
     _, protected = shared_tool.apply_bulk_shared_bindings(1, TENANT, "editor", None, None, [])
     assert protected == {70}
     with sessions() as session:
@@ -214,11 +214,12 @@ def test_trusted_skill_and_tool_share_a_transactional_binding(app_client, monkey
         skill = session.scalars(select(SkillInstance)).one()
         tool = session.scalars(select(ToolInstance)).one()
         assert skill.uses_shared_tool_config and skill.config_values is None
-        assert tool.enabled and tool.params == {"tavily_api_key": "fixture-key", "image_filter": False}
+        assert tool.enabled and tool.is_skill_dependency_only
+        assert tool.params == {"tavily_api_key": "fixture-key", "image_filter": False}
     with monkeypatch.context() as rollout:
         rollout.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", "")
         _ok(client.post("/skills/instance/update", json={**skill_request, "enabled": False}))
-        assert _ok(client.post("/tool/search", json=tool_request))["enabled"]
+        assert not _ok(client.post("/tool/search", json=tool_request))["enabled"]
         save_tool({"max_results": 3})
         assert _ok(client.post("/tool/search", json=tool_request))["params"]["max_results"] == 3
         _ok(client.post("/tool/update", json={**tool_request, "enabled": False, "params": {}}))
@@ -271,3 +272,64 @@ def test_bulk_skill_selection_auto_binds_and_merges_shared_fields(app_client, mo
         assert skill_instance.enabled and skill_instance.uses_shared_tool_config
         assert skill_instance.config_values is None
         assert tool_instance.enabled and tool_instance.params["tavily_api_key"] == "fixture-selection-key"
+
+
+@pytest.mark.case_id("SKILL-TOOL-CONFIG-D2-001")
+@pytest.mark.stage("D2")
+@pytest.mark.parametrize("skill_first", [True, False], ids=["skill_first", "tool_first"])
+def test_manual_tool_selection_and_skill_share_fields_in_either_order(app_client, skill_first):
+    client, sessions, _, _ = app_client
+    _ok(client.post("/skills/install", json={"skill_names": [PACKAGE]}))
+    with sessions() as session:
+        skill_id = session.scalar(select(SkillInfo.skill_id).where(SkillInfo.skill_name == f"{PACKAGE}_1"))
+    identity = {"agent_id": 1, "skill_id": skill_id}
+    tool_identity = {"agent_id": 1, "tool_id": 70}
+
+    def set_skill(fields, enabled=True):
+        return _ok(client.post("/skills/instance/update", json={
+            **identity, "enabled": enabled, "config_values": fields,
+        }))
+
+    def set_tool(fields, enabled=True):
+        return _ok(client.post("/agent/update", json={
+            "agent_id": 1, "enabled_tool_ids": [70] if enabled else [],
+            "shared_tool_params": {"70": fields} if enabled else {},
+        }))
+
+    def read_tool():
+        return _ok(client.post("/tool/search", json=tool_identity))
+
+    def read_skill():
+        return _ok(client.get("/skills/instance", params=identity))
+
+    if skill_first:
+        set_skill({"tavily_api_key": "fixture-shared", "max_results": 4})
+        first = read_tool()
+        assert first["enabled"] and first["is_skill_dependency_only"]
+        assert first["params"]["max_results"] == 4
+        set_tool({"max_results": 6})
+        assert read_skill()["config_values"]["max_results"] == 6
+    else:
+        set_tool({"tavily_api_key": "fixture-shared", "max_results": 6})
+        previews = read_skill()
+        assert not previews["enabled"] and previews["config_values"]["max_results"] == 6
+        assert previews["configured_fields"] == ["tavily_api_key"]
+        set_skill({"max_results": 9})
+        assert read_tool()["params"]["max_results"] == 9
+
+    assert not read_tool()["is_skill_dependency_only"]
+    set_skill({"max_results": 7})
+    assert read_tool()["params"]["max_results"] == 7
+    set_tool({}, enabled=False)
+    remaining = read_tool()
+    assert remaining["enabled"] and remaining["is_skill_dependency_only"]
+    assert remaining["params"]["max_results"] == 7 and remaining["configured_fields"] == ["tavily_api_key"]
+
+    set_tool({})
+    set_skill({}, enabled=False)
+    assert read_tool()["enabled"] and not read_tool()["is_skill_dependency_only"]
+    set_tool({}, enabled=False)
+    assert not read_tool()["enabled"]
+    with sessions() as session:
+        tool = session.scalars(select(ToolInstance)).one()
+        assert tool.params["max_results"] == 7 and tool.params["tavily_api_key"] == "fixture-shared"

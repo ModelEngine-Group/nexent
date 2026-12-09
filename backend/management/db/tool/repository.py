@@ -49,7 +49,7 @@ def create_or_update_tool_by_tool_info(
     user_id: str,
     version_no: int = 0,
     allow_system: bool = False,
-    *, db_session=None,
+    *, db_session=None, is_skill_dependency_only: bool | None = None,
 ):
     """
     Create or update a ToolInstance in the database.
@@ -70,6 +70,8 @@ def create_or_update_tool_by_tool_info(
         raise ValueError("System Agent is managed by the platform")
 
     tool_info_dict = tool_info.__dict__ | {"tenant_id": tenant_id, "user_id": user_id, "version_no": version_no}
+    if is_skill_dependency_only is not None:
+        tool_info_dict["is_skill_dependency_only"] = is_skill_dependency_only
 
     # Filter out null values from params to avoid saving nulls to database
     if "params" in tool_info_dict and tool_info_dict["params"] is not None:

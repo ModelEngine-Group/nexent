@@ -15,10 +15,12 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
   let rejectTool = false;
   let rejectSelection = false;
   let selected = true;
+  let manualTool = true;
   let hasCredential = true;
   let saved = { max_results: 5, image_filter: true };
   const updates: { entry: string; fields: Record<string, unknown> }[] = [];
   const selectionAttempts: Record<string, unknown>[] = [];
+  const toolSelections: { ids: number[]; fields: Record<string, unknown> }[] = [];
   const configuredFields = () => hasCredential ? ["tavily_api_key"] : [];
   const schemas = () => [
     { name: "tavily_api_key", type: "string", required: true, sensitive: true, configured: hasCredential },
@@ -36,6 +38,7 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
       optional: !field.required, default: field.value, description: field.name,
     })),
     config_source: "tool", is_available: true, description: "Tavily fixture Tool", inputs: {},
+    configured_fields: configuredFields(), is_skill_dependency_only: selected && !manualTool,
   });
 
   await page.route("**/api/**", async (route) => {
@@ -46,7 +49,8 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
       status, contentType: "application/json", body: JSON.stringify(body),
     });
     if (endpoint === "/agent/search_info") {
-      return json({ ...editor.draft, permission, skills: selected ? [skill()] : [], tools: selected ? [tool()] : [] });
+      return json({ ...editor.draft, permission, skills: selected ? [skill()] : [],
+        tools: selected || manualTool ? [tool()] : [] });
     }
     if (endpoint === "/skills") return json([skill()]);
     if (endpoint === "/skills/instance/list") return json(selected ? [skill()] : []);
@@ -58,10 +62,19 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
     }
     if (endpoint === "/tool/search") {
       expect(request.postDataJSON()).toMatchObject({ tool_id: toolId, agent_id: 42 });
-      return json({ config_source: "tool", configured_fields: configuredFields(), params: saved, enabled: true });
+      return json({ config_source: "tool", configured_fields: configuredFields(), params: saved, enabled: selected || manualTool });
     }
     if (endpoint === "/agent/update") {
       const body = request.postDataJSON();
+      if ("enabled_tool_ids" in body) {
+        const fields = body.shared_tool_params?.[toolId] ?? {};
+        const { tavily_api_key: credential, ...values } = fields;
+        hasCredential ||= Boolean(credential);
+        saved = { ...saved, ...values };
+        manualTool = body.enabled_tool_ids.includes(toolId);
+        toolSelections.push({ ids: body.enabled_tool_ids, fields: { ...(credential ? { credentialSupplied: true } : {}), ...values } });
+        return json({ agent_id: 42 });
+      }
       expect(body).toEqual({ agent_id: 42, enabled_skill_ids: [skillId], skill_instances: [
         { skill_id: skillId, enabled: true, config_values: expect.any(Object) },
       ] });
@@ -123,6 +136,19 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
   const openDrawer = () => page.getByTestId("agent-skill-add-entry").click();
   const confirmSelection = () => drawer.getByRole("button", { name: label("resourcePicker.confirm"), exact: true }).click();
   const saveDrawerConfig = () => drawerConfig.getByRole("button", { name: label("common.save"), exact: true }).click();
+  const toolDrawer = page.getByRole("dialog", { name: label("resourcePicker.addTool") });
+  const toolDrawerConfig = page.locator('[data-config-variant="tool"]');
+  const openToolDrawer = async () => {
+    await page.getByTestId("agent-tool-add-entry").click();
+    await toolDrawer.getByRole("option", { name: toolName, exact: true }).press("Enter");
+    await expect(toolDrawerConfig.getByRole("spinbutton")).toBeVisible();
+  };
+  const saveToolSelection = async () => {
+    await toolDrawerConfig.getByRole("button", { name: label("workbench.controls.saveConfig"), exact: true }).click();
+    await toolDrawer.getByRole("button", { name: label("resourcePicker.confirm"), exact: true }).click();
+    await expect(toolDrawer).toHaveCount(0);
+    await expect(toolButton).toBeEnabled();
+  };
   const steps = contract.expectedIds("steps");
   const assertions = contract.expectedIds("assertions");
 
@@ -178,6 +204,7 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
   });
   await contract.step(steps[3], async () => {
     selected = false;
+    manualTool = false;
     hasCredential = false;
     saved = { max_results: 5, image_filter: true };
     await page.reload();
@@ -195,15 +222,20 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
     await confirmSelection();
     await expect(drawer).toHaveCount(0);
     await expect(skillButton).toBeEnabled();
-    await openTool();
-    await expect(limit).toHaveValue("2");
-    await assertMasked();
+    await expect(toolButton).toHaveCount(0);
+    await openToolDrawer();
+    await expect(toolDrawerConfig.getByRole("spinbutton")).toHaveValue("2");
+    await expect(toolDrawerConfig.locator('input[type="password"]')).toHaveValue("");
+    await toolDrawerConfig.getByRole("spinbutton").fill("4");
+    await saveToolSelection();
+    await openSkill();
+    await expect(limit).toHaveValue("4");
     await close();
   });
   await contract.step(steps[4], async () => {
     await openDrawer();
     await drawer.getByRole("button", { name: label("skillPool.configure"), exact: true }).click();
-    await expect(drawerConfig.getByRole("spinbutton")).toHaveValue("2");
+    await expect(drawerConfig.getByRole("spinbutton")).toHaveValue("4");
     await expect(drawerConfig.locator('input[type="password"]')).toHaveValue("");
     await drawerConfig.getByRole("switch").click();
     await saveDrawerConfig();
@@ -217,6 +249,37 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
     await close();
   });
   await contract.step(steps[5], async () => {
+    selected = false;
+    manualTool = false;
+    hasCredential = false;
+    saved = { max_results: 5, image_filter: true };
+    await page.reload();
+    await openToolDrawer();
+    await toolDrawerConfig.locator('input[type="password"]').fill("fixture-tool-first");
+    await toolDrawerConfig.getByRole("spinbutton").fill("7");
+    await saveToolSelection();
+    await openDrawer();
+    await drawer.getByRole("option", { name: skillName, exact: true }).press("Enter");
+    await expect(drawerConfig.getByRole("spinbutton")).toHaveValue("7");
+    await expect(drawerConfig.locator('input[type="password"]')).toHaveValue("");
+    await drawerConfig.getByRole("spinbutton").fill("8");
+    await saveDrawerConfig();
+    await confirmSelection();
+    await expect(drawer).toHaveCount(0);
+    await openTool();
+    await expect(limit).toHaveValue("8");
+    await close();
+    await page.getByTestId(`agent-selected-tool-${toolId}`).getByRole("button", { name: /移除/ }).click();
+    await expect(toolButton).toHaveCount(0);
+    await expect.poll(() => manualTool).toBe(false);
+    await openSkill();
+    await expect(limit).toHaveValue("8");
+    await close();
+    await openToolDrawer();
+    await expect(toolDrawerConfig.getByRole("spinbutton")).toHaveValue("8");
+    await saveToolSelection();
+  });
+  await contract.step(steps[6], async () => {
     permission = "READ_ONLY";
     await page.reload();
     await expect(skillButton).toBeDisabled();
@@ -239,11 +302,20 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
     expect(editor.unexpectedWrites).toEqual([]);
   });
   await contract.assertion(assertions[3], async () => {
-    expect(saved).toEqual({ max_results: 9, image_filter: false });
     expect(selectionAttempts).toEqual([
       { credentialSupplied: true, max_results: 2 },
       { credentialSupplied: true, max_results: 2 },
       { image_filter: false },
+      { max_results: 8 },
+    ]);
+  });
+  await contract.assertion(assertions[4], async () => {
+    expect(saved).toEqual({ max_results: 8, image_filter: true });
+    expect(toolSelections).toEqual([
+      { ids: [toolId], fields: { max_results: 4 } },
+      { ids: [toolId], fields: { credentialSupplied: true, max_results: 7 } },
+      { ids: [], fields: {} },
+      { ids: [toolId], fields: {} },
     ]);
   });
 });

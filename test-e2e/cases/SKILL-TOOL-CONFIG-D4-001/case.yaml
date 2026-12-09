@@ -29,11 +29,14 @@ case:
       expected: The rejected Tool edit retains input without mutating the shared configuration. Retry succeeds and both dialogs show the committed fields on reopen.
     - order: 4
       action: Open a fresh draft, configure and select the official Skill, then retry after a rejected selection save.
-      expected: The drawer stays open after rejection. A successful retry selects the Skill and shows its automatically bound Tool without a reload or separate Tool write.
+      expected: The drawer stays open after rejection. A successful retry shows only the Skill. Manually selecting its Tool opens a form with the saved values, and submitting an edit updates the Skill immediately.
     - order: 5
       action: Edit the selected Skill in the selection drawer and change a different shared field from another client before confirmation.
       expected: The selection request includes only the field edited in the drawer and the Tool shows both persisted changes.
     - order: 6
+      action: In a fresh draft, configure the Tool first, add the Skill second, change the shared limit from the Skill, then remove and reselect the manual Tool.
+      expected: The Skill opens with the saved Tool value and a masked credential. The Tool reads the later Skill edit. Removing and reselecting the manual entry preserves the shared fields.
+    - order: 7
       action: Reload as a read-only Agent viewer.
       expected: Both configuration controls and publication are disabled.
   expected_results:
@@ -41,6 +44,7 @@ case:
     - A failed save preserves the user's input and supports retry. A concurrent edit to a different field stays intact.
     - The read-only editor prevents an attempt to configure either resource or publish.
     - First selection creates both draft bindings after a successful save, and editing through the drawer preserves a concurrent change and an unchanged masked credential.
+    - Either order uses the stored values and displays the Tool only when independently selected.
   forbidden_side_effects:
     - No stored credential is echoed in a browser field or returned in an unchanged configuration request. Only first-time selection sends the credential entered by the fixture. No external provider or real tenant data is used.
   actor: Agent draft editor, then a read-only viewer
@@ -55,11 +59,16 @@ case:
       forbidden_side_effects: [1]
     - id: AC-READ-ONLY
       description: Read-only viewers cannot activate the configuration or publication controls.
-      steps: [6]
+      steps: [7]
       expected_results: [3]
       forbidden_side_effects: [1]
     - id: AC-SKILL-SELECTION
-      description: First Skill selection displays the automatically bound Tool, and the drawer sends field-level edits with retry.
+      description: First Skill selection displays only the Skill. Manual Tool selection and Skill re-edits read and patch the shared parameters.
       steps: [4, 5]
       expected_results: [4]
+      forbidden_side_effects: [1]
+    - id: AC-MANUAL-TOOL
+      description: Tool-first selection, Skill overwrite and independent removal preserve shared fields while updating list visibility.
+      steps: [6]
+      expected_results: [5]
       forbidden_side_effects: [1]

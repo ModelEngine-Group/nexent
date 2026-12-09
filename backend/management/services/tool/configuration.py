@@ -330,8 +330,12 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
         tools_info = query_all_tools(tenant_id)
 
     from management.services.configuration.resource_denylist import load_tool_denylist
+    from management.services.skill.shared_tool import shared_catalog_tool_ids
 
     denylist = load_tool_denylist(tenant_id) if tools_info else None
+    shared_ids = shared_catalog_tool_ids(
+        tenant_id, [tool["tool_id"] for tool in tools_info if tool.get("source") == "local"],
+    )
     updated_by_email_map = get_user_email_map(
         [tool.get("updated_by", "") for tool in tools_info]
     )
@@ -371,6 +375,8 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
             "updated_by": tool.get("updated_by", ""),
             "updated_by_name": updated_by_email_map.get(tool.get("updated_by"), ""),
         }
+        if tool["tool_id"] in shared_ids:
+            formatted_tool["config_source"] = "tool"
         formatted_tools.append(formatted_tool)
     from management.services.permission.identity.display import enrich_cas_usernames
 

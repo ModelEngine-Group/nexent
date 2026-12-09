@@ -39,6 +39,7 @@ change:
     - Shared writes and recommendation preference are independently enabled for an exact tenant and trusted package; a closed recommendation scope leaves eligible Local Tools visible.
     - The shared Tool editor computes its patch against the values loaded into its own dialog and waits for the save response.
     - The Skill selection drawer sends edited shared fields, preserves legacy Skill configuration and reads back the linked Tool before updating the editor.
+    - Selecting a Tool from a Skill-derived binding uses the persisted fields, saves only changed values and exposes only the independent selection in the Agent editor.
     test_selectors:
     - test/backend/services/test_official_skill_installation.py
     - test/backend/app/test_agentos_workbench_tools.py

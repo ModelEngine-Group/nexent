@@ -72,7 +72,7 @@ export interface ToolConfigModalProps {
   isOpen: boolean;
   onCancel: () => void;
   onSave?: (params: ToolParam[]) => void;
-  onSaveTool?: (tool: Tool) => void;
+  onSaveTool?: (tool: Tool, sharedFields?: Record<string, unknown>) => void;
   tool: Tool;
   initialParams: ToolParam[];
   selectedTool?: Tool | null;
@@ -1555,15 +1555,17 @@ export default function ToolConfigModal({
           }
         });
       }
-      if (!localOnly && currentAgentId && toolToSave.config_source === "tool") {
-        const fields = diffSharedToolParams(
+      const sharedFields = toolToSave.config_source === "tool"
+        ? diffSharedToolParams(
           syncedParams,
           withExtraToolParams(initialParams, toolToSave.name)
-        );
-        if (Object.keys(fields).length > 0) {
+        )
+        : undefined;
+      if (!localOnly && currentAgentId && sharedFields) {
+        if (Object.keys(sharedFields).length > 0) {
           setIsLoading(true);
           try {
-            const result = await updateToolConfig(Number(toolToSave.id), currentAgentId, fields, true);
+            const result = await updateToolConfig(Number(toolToSave.id), currentAgentId, sharedFields, true);
             if (!result.success) {
               message.error(result.message);
               return;
@@ -1622,7 +1624,7 @@ export default function ToolConfigModal({
       // Call onSaveTool with the full tool (including display_names) when
       // the parent handles the draft commit itself (localOnly mode).
       if (onSaveTool) {
-        onSaveTool(updatedTool);
+        onSaveTool(updatedTool, sharedFields);
       }
     } catch {
       // Form validation failed, error will be shown by antd Form
