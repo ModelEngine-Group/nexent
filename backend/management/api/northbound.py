@@ -1,4 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from management.api.file.http import ObjectStreamingResponse
+from management.services.file.download import open_download, read_download
 
 """Northbound chat, knowledge and A2A HTTP routes."""
 
@@ -6,18 +8,13 @@ import base64
 import hashlib
 import json
 import logging
-import re
 from http import HTTPStatus
 from typing import Annotated, Any, Dict, List, Literal, Optional
-from urllib.parse import unquote, urlparse
 
-import httpx
-from contracts.constants.environment import MINIO_ENDPOINT
 from contracts.a2a import JSONRPCRequest
 from contracts.agent import reject_legacy_agent_fields
 from contracts.authentication import NorthboundContext
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, RATE_LIMIT_EXCEEDED_DETAIL, CONFIG_SERVICE_NAME
-from contracts.knowledge import VectorDatabaseType, HybridSearchRequest, ProcessParams
 from contracts.conversation import GenerateTitleRequest
 from contracts.errors.exceptions import AppException, ConversationNotFoundError, ForbiddenError, LimitExceededError, NorthboundStopInProgressError, NotFoundException, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
 from contracts.identity import ApiKeyTargetRequest, ApiUserBatchCreateRequest
@@ -41,21 +38,14 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from management.services.permission.identity.session import generate_session_jwt, get_user_language
+from management.services.permission.identity.session import get_user_language
 from management.services.permission.identity.northbound import get_northbound_context as _get_northbound_context
+from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
+from contracts.errors.exceptions import ManagementReadBusyError
 from pydantic import ValidationError as PydanticValidationError
-from contracts.a2a import JSONRPCRequest
-from contracts.agent import reject_legacy_agent_fields
-from contracts.authentication import NorthboundContext
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID, NORTHBOUND_SERVICE_NAME, RATE_LIMIT_EXCEEDED_DETAIL
-from contracts.constants.environment import MINIO_ENDPOINT
-from contracts.conversation import GenerateTitleRequest
-from contracts.errors.exceptions import AppException, ConversationNotFoundError, ForbiddenError, LimitExceededError, NotFoundException, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
-from contracts.identity import ApiKeyTargetRequest, ApiUserBatchCreateRequest
-from contracts.knowledge import HybridSearchRequest, ProcessParams, VectorDatabaseType
-from contracts.tool import ToolParamsRequest
+from contracts.constants.constants import NORTHBOUND_SERVICE_NAME
+from contracts.knowledge import HybridSearchRequest
 from management.db.identity.user_tenant import get_user_role_by_tenant
-from management.db.knowledge_base.repository import get_index_name_by_knowledge_name
 from management.services.agent.a2a.service import (
     A2AServerServiceError,
     AgentNotEnabledError,
@@ -66,26 +56,26 @@ from management.services.agent.a2a.service import (
 )
 from management.services.file.service import (
     check_file_access,
-    get_file_stream_impl,
     get_file_url_impl,
     upload_files_impl,
 )
-from management.services.knowledge_base.ingestion import trigger_data_process
 from management.services.knowledge_base.service import (
-    ElasticSearchService,
     KnowledgeBaseNeedsModelConfigError,
-    get_vector_db_core,
 )
-from management.services.knowledge_base.task_state import get_redis_service
 from management.services.monitor.audit import record_security_event
 from management.services.permission.api_keys import (
     create_api_users_batch,
     refresh_user_api_key,
     revoke_user_api_keys,
 )
-from management.api.file.http import build_content_disposition_header, build_storage_proxy_url
-from pydantic import ValidationError as PydanticValidationError
+from management.api.file.http import build_content_disposition_header
 from management.services.northbound import (
+    create_knowledge_base_for_northbound,
+    list_knowledge_chunks_for_northbound,
+    delete_knowledge_base_for_northbound,
+    list_knowledge_files_for_northbound,
+    list_knowledge_indices_for_northbound,
+    delete_knowledge_document_for_northbound,
     generate_conversation_title,
     get_agent_info_by_name_for_northbound,
     get_agent_info_list,
@@ -93,11 +83,14 @@ from management.services.northbound import (
     get_conversation_history,
     list_configured_models,
     list_conversations,
+    search_hybrid_for_northbound,
+
     resume_streaming_chat,
     start_streaming_chat,
     stop_chat,
     update_conversation_title,
     upload_files_for_northbound,
+    process_uploaded_knowledge_for_northbound,
 )
 
 logger = logging.getLogger(__name__)
@@ -105,22 +98,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/nb/v1", tags=["northbound"])
 
 __all__ = ["router", "_get_northbound_context"]
-
-
-def _resolve_proxy_download_filename(presigned_url: str, content_disposition: str) -> str:
-    """Resolve a stable download filename for the northbound file proxy."""
-    if content_disposition:
-        filename_star_match = re.search(r"filename\*=UTF-8''([^;]+)", content_disposition)
-        if filename_star_match:
-            return unquote(filename_star_match.group(1)) or "download"
-
-        filename_match = re.search(r'filename="?([^";]+)"?', content_disposition)
-        if filename_match:
-            return filename_match.group(1) or "download"
-
-    path = unquote(urlparse(presigned_url).path)
-    filename = path.split("/")[-1].strip()
-    return filename or "download"
 
 
 @router.get("/health")
@@ -684,60 +661,33 @@ async def update_convs_title(
 
 @router.get("/file/fetch")
 async def fetch_file_from_presigned_url(
-    presigned_url: str = Query(..., description="Presigned URL from MinIO storage"),
+    request: Request,
+    presigned_url: str = Query(..., description="Nexent download ticket or existing presigned URL"),
 ):
-    """
-    Fetch file content from a MinIO presigned URL.
+    """Redeem an application ticket or reauthorize a legacy object reference."""
+    from contracts.constants import environment
+    from contracts.object_tickets import TICKET_PREFIX
+    from management.api.file.http import legacy_storage_object_name
+    from management.api.file.knowledge_content import read_image_ticket
+    from management.api.file.ticket import (
+        download_authorized_object_response,
+        download_ticket_response,
+    )
+    from management.services.knowledge_base.image_ticket import IMAGE_TICKET_PREFIX
 
-    This endpoint acts as a proxy - it downloads the file from MinIO
-    (which is only accessible from within the container network) and
-    returns the file content to external callers (e.g., MCP tools).
-
-    The presigned_url parameter should be URL-encoded by the caller.
-
-    No separate login is required; MinIO verifies the signed URL. Only the
-    configured storage origin is permitted, and redirects are never followed.
-    """
     if not presigned_url:
-        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail="presigned_url is required")
+        raise HTTPException(HTTPStatus.BAD_REQUEST, "presigned_url is required")
+    if presigned_url.startswith(IMAGE_TICKET_PREFIX):
+        ctx = await _get_northbound_context(request)
+        return await read_image_ticket(presigned_url, ctx.user_id, ctx.tenant_id, northbound=True)
+    if presigned_url.startswith(TICKET_PREFIX):
+        return await download_ticket_response(presigned_url, request)
 
-    storage_url = build_storage_proxy_url(presigned_url, MINIO_ENDPOINT)
-
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0), follow_redirects=False, trust_env=False) as client:
-            response = await client.get(storage_url)
-
-        if response.status_code != 200:
-            logging.error(f"Failed to fetch file from presigned_url, status: {response.status_code}")
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_GATEWAY,
-                detail=f"Failed to fetch file from storage, status: {response.status_code}",
-            )
-
-        content_type = response.headers.get("Content-Type", "application/octet-stream")
-        content_disposition = response.headers.get("Content-Disposition", "")
-        download_filename = _resolve_proxy_download_filename(presigned_url, content_disposition)
-
-        headers = {
-            "Content-Type": content_type,
-            "Content-Disposition": build_content_disposition_header(download_filename),
-        }
-
-        return StreamingResponse(
-            content=response.aiter_bytes(), status_code=HTTPStatus.OK, headers=headers, media_type=content_type
-        )
-
-    except httpx.TimeoutException:
-        logging.error(f"Timeout fetching file from presigned_url")
-        raise HTTPException(status_code=HTTPStatus.GATEWAY_TIMEOUT, detail="Timeout fetching file from storage")
-    except httpx.RequestError:
-        logging.error("Request error fetching file from configured storage")
-        raise HTTPException(status_code=HTTPStatus.BAD_GATEWAY, detail="Failed to fetch file from storage") from None
-    except HTTPException:
-        raise
-    except Exception as e:
-        logging.error(f"Unexpected error fetching file: {str(e)}", exc_info=e)
-        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Internal server error")
+    key = legacy_storage_object_name(presigned_url, environment.MINIO_ENDPOINT, environment.MINIO_DEFAULT_BUCKET)
+    ctx = await _get_northbound_context(request)
+    if not check_file_access(key, ctx.user_id, ctx.tenant_id):
+        raise HTTPException(HTTPStatus.FORBIDDEN, "You don't have permission to access this file")
+    return await download_authorized_object_response(key, request)
 
 
 async def _require_asset_owner_context(request: Request) -> NorthboundContext:
@@ -762,8 +712,7 @@ async def get_list_indices(
     """
     try:
         ctx = await _require_asset_owner_context(request)
-        vdb_core = get_vector_db_core(db_type=VectorDatabaseType.ELASTICSEARCH)
-        return ElasticSearchService.list_indices(pattern, True, ctx.tenant_id, ctx.user_id, vdb_core)
+        return await list_knowledge_indices_for_northbound(ctx=ctx, pattern=pattern)
     except LimitExceededError as e:
         logger.exception("Rate limit exceeded while listing knowledge bases")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
@@ -799,7 +748,6 @@ async def create_new_index(
     """
     try:
         ctx = await _require_asset_owner_context(request)
-        vdb_core = get_vector_db_core(db_type=VectorDatabaseType.ELASTICSEARCH)
 
         ingroup_permission = None
         group_ids = None
@@ -814,12 +762,10 @@ async def create_new_index(
         if isinstance(embedding_model_id, bool) or not isinstance(embedding_model_id, int):
             raise ValueError("embedding_model_id must be an integer")
 
-        return ElasticSearchService.create_knowledge_base(
+        return await create_knowledge_base_for_northbound(
             knowledge_name=index_name,
             embedding_dim=embedding_dim,
-            vdb_core=vdb_core,
-            user_id=ctx.user_id,
-            tenant_id=ctx.tenant_id,
+            ctx=ctx,
             ingroup_permission=ingroup_permission,
             group_ids=group_ids,
             embedding_model_id=embedding_model_id,
@@ -854,14 +800,15 @@ async def delete_index(
     logger.debug("Received northbound request to delete knowledge base")
     try:
         ctx = await _require_asset_owner_context(request)
-        vdb_core = get_vector_db_core(db_type=VectorDatabaseType.ELASTICSEARCH)
-        return await ElasticSearchService.full_delete_knowledge_base(index_name, vdb_core, ctx.user_id)
+        return await delete_knowledge_base_for_northbound(ctx=ctx, index_name=index_name)
     except AppException:
         # Preserve the EDS code/details for northbound clients.
         raise
     except LimitExceededError as e:
         logger.exception("Rate limit exceeded while deleting index")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail='No permission to modify this knowledge base') from exc
     except UnauthorizedError as e:
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
     except HTTPException:
@@ -882,14 +829,13 @@ async def get_index_files(
     """
     try:
         ctx = await _require_asset_owner_context(request)
-        vdb_core = get_vector_db_core(db_type=VectorDatabaseType.ELASTICSEARCH)
         logger.debug(
             "Listing files for index %s, tenant_id=%s, user_id=%s",
             index_name,
             ctx.tenant_id,
             ctx.user_id,
         )
-        result = await ElasticSearchService.list_files(index_name, include_chunks=False, vdb_core=vdb_core)
+        result = await list_knowledge_files_for_northbound(ctx=ctx, index_name=index_name)
         return {
             "status": "success",
             "files": result.get("files", []),
@@ -901,6 +847,8 @@ async def get_index_files(
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
     except HTTPException:
         raise
+    except (TimeoutError, DeadlineExceeded):
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail='Error getting index files') from None
     except Exception:
         logger.exception("Error getting files for index")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Error getting index files")
@@ -929,7 +877,6 @@ async def get_index_chunks(
     """
     try:
         ctx = await _require_asset_owner_context(request)
-        vdb_core = get_vector_db_core(db_type=VectorDatabaseType.ELASTICSEARCH)
 
         if path_or_url is not None and not check_file_access(path_or_url, ctx.user_id, ctx.tenant_id):
             raise HTTPException(
@@ -937,13 +884,10 @@ async def get_index_chunks(
                 detail="You don't have permission to access this file",
             )
 
-        return ElasticSearchService.get_index_chunks(
-            index_name=index_name,
-            page=page,
-            page_size=page_size,
-            path_or_url=path_or_url,
-            vdb_core=vdb_core,
-        )
+        return await list_knowledge_chunks_for_northbound(ctx=ctx, index_name=index_name, page=page,
+            page_size=page_size, path_or_url=path_or_url)
+    except ScopeDenied:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="You don't have permission to access this knowledge base") from None
     except ValueError as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))
     except LimitExceededError as e:
@@ -969,24 +913,11 @@ async def hybrid_search(
     """
     try:
         ctx = await _require_asset_owner_context(request)
-        vdb_core = get_vector_db_core(db_type=VectorDatabaseType.ELASTICSEARCH)
-
-        resolved_index_names: List[str] = []
-        for requested_name in payload.index_names:
-            try:
-                resolved_name = get_index_name_by_knowledge_name(requested_name, ctx.tenant_id)
-            except Exception:
-                resolved_name = requested_name
-            resolved_index_names.append(resolved_name)
-
-        return ElasticSearchService.search_hybrid(
-            index_names=resolved_index_names,
-            query=payload.query,
-            tenant_id=ctx.tenant_id,
-            top_k=payload.top_k,
-            weight_accurate=payload.weight_accurate,
-            vdb_core=vdb_core,
-        )
+        return await search_hybrid_for_northbound(ctx, payload)
+    except Conflict as exc:
+        raise HTTPException(status_code=HTTPStatus.CONFLICT, detail="Knowledge bases are not ready for hybrid search") from exc
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="No access to the selected knowledge bases") from exc
     except KnowledgeBaseNeedsModelConfigError as exc:
         raise HTTPException(
             status_code=HTTPStatus.CONFLICT,
@@ -1025,40 +956,14 @@ async def delete_documents(
 ):
     """Delete a document by scope. Restricted to asset administrators."""
     try:
-        await _require_asset_owner_context(request)
-        vdb_core = get_vector_db_core(db_type=VectorDatabaseType.ELASTICSEARCH)
-        logger.debug("Deleting documents for index %s scope=%s", index_name, scope)
-        result = await ElasticSearchService.delete_document_by_scope(index_name, path_or_url, scope, vdb_core)
-
-        if scope == "full":
-            try:
-                redis_service = get_redis_service()
-                redis_cleanup_result = redis_service.delete_document_records(index_name, path_or_url)
-                result["redis_cleanup"] = redis_cleanup_result
-                original_message = result.get("message", "Documents deleted successfully")
-                result["message"] = (
-                    f"{original_message}. "
-                    f"Cleaned up {redis_cleanup_result['total_deleted']} Redis records "
-                    f"({redis_cleanup_result['celery_tasks_deleted']} tasks, "
-                    f"{redis_cleanup_result['cache_keys_deleted']} cache keys)."
-                )
-                if redis_cleanup_result.get("errors"):
-                    result["redis_warnings"] = redis_cleanup_result["errors"]
-            except Exception as redis_error:
-                logger.warning(
-                    "Redis cleanup failed for index %s: %s",
-                    index_name,
-                    redis_error,
-                )
-                result["redis_cleanup_error"] = "Redis cleanup could not be completed."
-                original_message = result.get("message", "Documents deleted successfully")
-                result["message"] = f"{original_message}. Redis cleanup could not be completed."
-
-        return result
+        ctx = await _require_asset_owner_context(request)
+        return await delete_knowledge_document_for_northbound(
+            ctx=ctx, index_name=index_name, path_or_url=path_or_url, scope=scope,
+        )
     except ValueError as exc:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST, detail="Invalid document deletion request"
-        ) from exc
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail="Invalid document deletion request") from exc
+    except ScopeDenied:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Permission denied")
     except LimitExceededError as e:
         logger.exception("Rate limit exceeded while deleting documents")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
@@ -1066,6 +971,8 @@ async def delete_documents(
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
     except HTTPException:
         raise
+    except (TimeoutError, DeadlineExceeded):
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail='Error deleting documents') from None
     except Exception:
         logger.exception("Error deleting documents for index")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Error deleting documents")
@@ -1091,7 +998,7 @@ async def upload_files(
                 detail="No files in the request",
             )
 
-        errors, uploaded_file_paths, uploaded_filenames = await upload_files_impl(
+        upload_result = await upload_files_impl(
             destination,
             file,
             None,
@@ -1100,20 +1007,12 @@ async def upload_files(
             uploader_tenant_id=ctx.tenant_id,
             upload_owner_service=CONFIG_SERVICE_NAME,
         )
+        errors, uploaded_file_paths, uploaded_filenames = upload_result
 
         if uploaded_file_paths:
-            files = [
-                {"path_or_url": path, "filename": name} for path, name in zip(uploaded_file_paths, uploaded_filenames)
-            ]
-            # Internal data-process / ES indexing expects JWT, not northbound API key
-            internal_jwt = generate_session_jwt(ctx.user_id)
-            process_params = ProcessParams(
-                chunking_strategy="basic",
-                source_type="minio",
-                index_name=index_name,
-                authorization=internal_jwt,
+            process_result = await process_uploaded_knowledge_for_northbound(
+                ctx=ctx, index_name=index_name, upload_result=upload_result,
             )
-            process_result = await trigger_data_process(files, process_params, tenant_id=ctx.tenant_id)
 
             if process_result is None or (
                 isinstance(process_result, dict) and process_result.get("status") == "error"
@@ -1149,6 +1048,9 @@ async def upload_files(
         raise
     except AppException:
         raise
+    except (TimeoutError, DeadlineExceeded):
+        return JSONResponse(status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                            content={"message": "File upload error."})
     except Exception:
         logger.exception("File upload error")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="File upload error.")
@@ -1196,38 +1098,26 @@ async def get_storage_file(
             result = await get_file_url_impl(object_name=object_name, expires=expires)
             return RedirectResponse(url=result["url"])
         if download == "stream":
-            file_stream, content_type = await get_file_stream_impl(object_name=object_name)
-            logger.info(
-                "Streaming file: object_name=%s, content_type=%s",
-                object_name,
-                content_type,
-            )
-
             download_filename = filename
             if not download_filename:
                 download_filename = object_name.split("/")[-1] if "/" in object_name else object_name
 
             content_disposition = build_content_disposition_header(download_filename)
 
-            return StreamingResponse(
-                file_stream,
+            etag = f'"{object_name}"'
+            stream, content_type = await open_download(object_name, request)
+            return ObjectStreamingResponse(
+                stream,
                 media_type=content_type,
                 headers={
                     "Content-Disposition": content_disposition,
                     "Cache-Control": "public, max-age=3600",
-                    "ETag": f'"{object_name}"',
+                    "ETag": etag,
                 },
             )
         if download == "base64":
-            file_stream, content_type = await get_file_stream_impl(object_name=object_name)
-            try:
-                data = file_stream.read()
-            except Exception as exc:
-                logger.error("Failed to read file stream for base64: %s", str(exc))
-                raise HTTPException(
-                    status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-                    detail="Failed to read file content for base64 encoding",
-                )
+            file_data, content_type = await read_download(object_name, request)
+            data = file_data
 
             base64_content = base64.b64encode(data).decode("utf-8")
             return JSONResponse(
@@ -1252,6 +1142,11 @@ async def get_storage_file(
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
     except HTTPException:
         raise
+    except DeadlineExceeded:
+        return JSONResponse(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, content={'message': 'Failed to get file.'})
+    except ManagementReadBusyError as error:
+        raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL,
+                            headers={'Retry-After': str(error.retry_after_seconds)}) from None
     except Exception:
         logger.exception("Failed to get file")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to get file.")

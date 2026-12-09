@@ -1,0 +1,34 @@
+# Paths are relative to the repository-root build context.
+**
+!VERSION
+!backend/**
+!sdk/**
+!infrastructure/**
+!deploy/common/run-sql-migrations.sh
+!deploy/common/run-ops-sql-migrations.sh
+!deploy/common/start-backend.sh
+!deploy/images/cache_tiktoken.py
+!deploy/sql/init.sql
+!deploy/sql/ops-init.sql
+!deploy/sql/migrations/**
+!deploy/sql/tools/supabase_to_postgres/**
+
+# Exclude local development output inside the allowed directories.
+**/.git
+**/.gitignore
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.coverage
+**/.env
+**/.env.*
+**/logs
+**/*.log
+**/uploads
+**/node_modules
+backend/flower_db.sqlite
+backend/uv.lock
+sdk/uv.lock

@@ -24,7 +24,6 @@ from runtime.model.service import ModelService
 from runtime.agentos.conversation_projection import recover_pending_turns
 from runtime.agentos.memory_completion import recover_memory_jobs
 from runtime.recovery import recover_streaming_runs, watch_executions
-from infrastructure.rdb.model_records import fail_detecting_models_on_startup, get_model_by_model_id
 from infrastructure.model_adapter import get_adapter_from_config
 from runtime.agentos.debug import stop_agentos_debug as stop_agentos_debug
 from runtime.agentos.ephemeral import create_ephemeral_run_router
@@ -48,7 +47,19 @@ from nexent.core.concurrency import (
     set_default_thread_manager,
 )
 from runtime.trajectory import configure_runtime_trajectory
-from runtime.thread_management import runtime_thread_manager, shutdown_agent_stream_tasks
+from runtime.agentos.knowledge import create_knowledge_router
+from runtime.agentos.tools import create_tool_router
+from runtime.knowledge_base.dispatch import knowledge_lifespan
+from runtime.thread_management import (
+    runtime_thread_manager,
+    shutdown_agent_stream_tasks,
+)
+
+from infrastructure.rdb.model_invocation import read_invocation_model
+from infrastructure.rdb.model_metadata import read_model_metadata
+from infrastructure.rdb.model_records import (
+    fail_detecting_models_on_startup,
+)
 from runtime.identity import uses_distributed_runtime
 from runtime.sandbox_runtime import configure_runtime_coordination
 from infrastructure.redis.run_state import runtime_state_service
@@ -139,7 +150,8 @@ async def runtime_lifespan(_app):
         automation_recovery = asyncio.create_task(recover_pending_manual_projections(), name="manual-automation-recovery")
         reconciler = asyncio.create_task(watch_executions(runtime_thread_manager))
         try:
-            yield
+            async with knowledge_lifespan(_app):
+                yield
         finally:
             recovery.cancel()
             memory_recovery.cancel()
@@ -208,8 +220,10 @@ async def thread_capacity():
 app.add_middleware(ExceptionHandlerMiddleware)
 app.add_middleware(AgentOSMiddleware)
 
-app.include_router(create_model_router(ModelService(get_model_by_model_id, get_adapter_from_config)))
+app.include_router(create_model_router(ModelService(read_invocation_model, get_adapter_from_config, list_records=read_model_metadata)))
+app.include_router(create_tool_router())
 app.include_router(create_memory_store_router())
+app.include_router(create_knowledge_router())
 app.include_router(create_model_administration_router())
 app.include_router(create_evaluation_router())
 app.include_router(create_run_lifecycle_router())

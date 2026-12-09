@@ -14,52 +14,18 @@ Main features include:
 
 import json
 import logging
-from contextvars import ContextVar
 from typing import Any, Optional
 
-from contracts.constants.constants import DATAMATE_URL
 from contracts.constants.environment import ES_API_KEY, ES_HOST
 from contracts.knowledge import VectorDatabaseType
+from contracts.knowledge_chunk_projection import PUBLIC_CHUNK_FIELDS
 from infrastructure.vdb.client import create_datamate_core, create_elasticsearch_core
 from management.db.knowledge_base.repository import get_knowledge_record
 from management.services.model.resolver import (
     get_embedding_model_by_id,
 )
 from nexent.vector_database.base import VectorDatabaseCore
-from management.services.knowledge_base.task_state import get_redis_service
-from management.services.configuration.tenant.settings import tenant_config_manager
-
-
-def _update_progress(task_id: str, processed: int, total: int):
-    """Helper function to update progress in Redis"""
-    try:
-        redis_service = get_redis_service()
-
-        # If this task has been marked as cancelled, stop updating progress
-        # and raise an exception so the caller can abort long-running work.
-        if redis_service.is_task_cancelled(task_id):
-            logger.debug(
-                f"[PROGRESS CALLBACK] Task {task_id} is marked as cancelled; "
-                f"stopping further indexing work at {processed}/{total}."
-            )
-            raise RuntimeError(
-                "Indexing cancelled because the task was marked as cancelled."
-            )
-
-        success = redis_service.save_progress_info(task_id, processed, total)
-        if success:
-            percentage = processed * 100 // total if total > 0 else 0
-            logger.debug(
-                f"[PROGRESS CALLBACK] Updated progress for task {task_id}: {processed}/{total} ({percentage}%)"
-            )
-        else:
-            logger.warning(
-                f"[PROGRESS CALLBACK] Failed to save progress for task {task_id}: {processed}/{total}"
-            )
-    except Exception as e:
-        logger.warning(
-            f"[PROGRESS CALLBACK] Exception updating progress for task {task_id}: {str(e)}"
-        )
+from management.services.knowledge_base.providers.configuration import datamate_configuration_url
 
 
 class KnowledgeBaseNeedsModelConfigError(Exception):
@@ -166,25 +132,12 @@ def get_embedding_model_by_index_name(
         return None, None, {"status": "error", "needs_update": False, "message": str(e)}
 
 
-ALLOWED_CHUNK_FIELDS = {
-    "id",
-    "title",
-    "filename",
-    "path_or_url",
-    "content",
-    "create_time",
-    "language",
-    "author",
-    "date",
-}
+ALLOWED_CHUNK_FIELDS = PUBLIC_CHUNK_FIELDS
 
 # Configure logging
 logger = logging.getLogger("vectordatabase_service")
 
 _QUOTA_LIMIT_UNSET = object()
-_SKIP_INDEX_SOURCE_CLEANUP: ContextVar[bool] = ContextVar(
-    "skip_index_source_cleanup", default=False
-)
 
 
 def get_vector_db_core(
@@ -209,9 +162,7 @@ def get_vector_db_core(
 
     if db_type == VectorDatabaseType.DATAMATE:
         if tenant_id:
-            datamate_url = tenant_config_manager.get_app_config(
-                DATAMATE_URL, tenant_id=tenant_id
-            )
+            datamate_url = datamate_configuration_url(tenant_id)
             if not datamate_url:
                 raise ValueError(f"DataMate URL not configured for tenant {tenant_id}")
             return create_datamate_core(base_url=datamate_url)
@@ -236,39 +187,3 @@ def _rethrow_or_plain(exc: Exception) -> None:
         raise Exception(json.dumps(parsed, ensure_ascii=False))
 
     raise Exception(msg)
-
-
-def check_knowledge_base_exist_impl(
-    knowledge_name: str,
-    vdb_core: VectorDatabaseCore,
-    user_id: str,
-    tenant_id: str,
-    exclude_index_name: Optional[str] = None,
-) -> dict:
-    """
-    Check knowledge base existence and handle orphan cases
-
-    Args:
-        knowledge_name: Name of the knowledge base to check
-        vdb_core: Elasticsearch core instance
-        user_id: Current user ID
-        tenant_id: Current tenant ID
-        exclude_index_name: Optional index name to exclude from the check (used when updating an existing knowledge base)
-
-    Returns:
-        dict: Status information about the knowledge base
-    """
-    # 1. Check if knowledge_name exists in PG for the current tenant
-    pg_record = get_knowledge_record(
-        {"knowledge_name": knowledge_name, "tenant_id": tenant_id}
-    )
-
-    # Case A: Knowledge base name already exists in the same tenant
-    if pg_record:
-        # If we're excluding a specific index and this is the one we found, consider it available
-        if exclude_index_name and pg_record.get("index_name") == exclude_index_name:
-            return {"status": "available"}
-        return {"status": "exists_in_tenant"}
-
-    # Case B: Name is available in this tenant
-    return {"status": "available"}

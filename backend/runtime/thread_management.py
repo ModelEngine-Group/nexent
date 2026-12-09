@@ -3,6 +3,7 @@
 import asyncio
 import logging
 
+from contracts.constants.constants import DATA_PROCESS_CONCURRENCY
 from contracts.constants.environment import (
     RUNTIME_AGENT_THREAD_CANCEL_GRACE_SECONDS,
     RUNTIME_AGENT_THREAD_MAX_QUEUE_SIZE,
@@ -22,6 +23,14 @@ runtime_thread_manager = ThreadManager(
             max_queue_size=RUNTIME_AGENT_THREAD_MAX_QUEUE_SIZE,
             queue_timeout_seconds=RUNTIME_AGENT_THREAD_QUEUE_TIMEOUT_SECONDS,
             cancel_grace_seconds=RUNTIME_AGENT_THREAD_CANCEL_GRACE_SECONDS,
+            shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
+        "data-process": LanePolicy(
+            name="data-process",
+            max_workers=DATA_PROCESS_CONCURRENCY,
+            max_queue_size=16,
+            queue_timeout_seconds=5,
+            cancel_grace_seconds=2,
             shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
         ),
         "control-io": LanePolicy(

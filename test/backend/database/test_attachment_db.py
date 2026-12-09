@@ -5,13 +5,15 @@ Unit tests for backend/management/db/file/attachment.py
 Tests attachment database utility functions
 """
 
-from test.common.contract_stubs import install_business_constant_stubs
 import os
 import sys
-import pytest
-from unittest.mock import MagicMock, patch, mock_open, call
 from io import BytesIO
-from datetime import datetime
+from unittest.mock import MagicMock, call, patch
+
+import pytest
+from nexent.storage.errors import Unavailable
+
+from test.common.contract_stubs import install_business_constant_stubs
 
 # Add project root to Python path
 sys.path.insert(0, os.path.abspath(os.path.join(
@@ -52,6 +54,7 @@ nexent_mock.storage = nexent_storage_mock
 sys.modules['nexent'] = nexent_mock
 sys.modules['nexent.storage'] = nexent_storage_mock
 sys.modules['nexent.storage.storage_client_factory'] = nexent_storage_factory_mock
+sys.modules["infrastructure.attachment_upload"] = MagicMock()
 
 # Mock infrastructure.rdb.client
 minio_client_mock = MagicMock()
@@ -65,17 +68,36 @@ sys.modules['database'] = MagicMock()
 sys.modules['infrastructure.rdb.client'] = client_mock
 sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
 from test.common.database_stubs import install_serialization_stub
+
 install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 from test.common.database_stubs import install_serialization_stub
+
 install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 sys.modules['infrastructure.rdb.client'] = client_mock
 sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
 from test.common.database_stubs import install_serialization_stub
+
 install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 
 # Patch minio_client before importing
 with patch('management.db.file.attachment.minio_client', minio_client_mock):
-    from management.db.file.attachment import generate_object_name, upload_file, upload_fileobj, download_file, get_file_url, get_file_size_from_minio, get_file_size_from_minio_strict, file_exists, copy_file, list_files, delete_file, get_file_stream, get_file_stream_raw, get_file_range, get_content_type, build_s3_url, _normalize_object_and_bucket
+    from management.db.file.attachment import (
+        build_s3_url,
+        delete_file,
+        file_exists,
+        generate_object_name,
+        get_file_size_from_minio,
+        get_file_size_from_minio_strict,
+        get_file_stream,
+        get_file_url,
+        upload_file,
+        upload_fileobj,
+    )
+
+
+from contracts.file_types import get_content_type
+
+from infrastructure.object_storage.read_access import normalize_object_location
 
 
 class TestGenerateObjectName:
@@ -128,7 +150,7 @@ class TestGenerateObjectName:
 class TestUploadFile:
     """Test cases for upload_file function"""
 
-    @patch('management.db.file.attachment.get_file_url')
+    @patch('management.db.file.attachment.issue_download_url')
     @patch('management.db.file.attachment.os.path.exists')
     @patch('management.db.file.attachment.os.path.getsize')
     @patch('management.db.file.attachment.os.path.basename')
@@ -138,7 +160,7 @@ class TestUploadFile:
         mock_exists.return_value = True
         mock_getsize.return_value = 1024
         minio_client_mock.upload_file.return_value = (True, '/bucket/attachments/test.txt')
-        mock_get_file_url.return_value = {'success': True, 'url': 'http://minio:9000/presigned-url?signature=xxx'}
+        mock_get_file_url.return_value = 'http://minio:9000/presigned-url?signature=xxx'
 
         result = upload_file('/path/to/test.txt', 'attachments/test.txt', 'bucket')
 
@@ -159,7 +181,7 @@ class TestUploadFile:
     @patch('management.db.file.attachment.os.path.getsize')
     @patch('management.db.file.attachment.os.path.basename')
     @patch('management.db.file.attachment.generate_object_name')
-    @patch('management.db.file.attachment.get_file_url')
+    @patch('management.db.file.attachment.issue_download_url')
     def test_upload_file_auto_generate_object_name(self, mock_get_file_url, mock_generate, mock_basename, mock_getsize, mock_exists):
         """Test upload_file auto-generates object name when not provided"""
         mock_basename.return_value = 'test.txt'
@@ -167,7 +189,7 @@ class TestUploadFile:
         mock_getsize.return_value = 1024
         mock_generate.return_value = 'attachments/20240101120000_abc123.txt'
         minio_client_mock.upload_file.return_value = (True, '/bucket/attachments/20240101120000_abc123.txt')
-        mock_get_file_url.return_value = {'success': True, 'url': 'http://minio:9000/presigned-url'}
+        mock_get_file_url.return_value = 'http://minio:9000/presigned-url'
 
         result = upload_file('/path/to/test.txt', None, 'bucket')
 
@@ -196,7 +218,7 @@ class TestUploadFile:
     @patch('management.db.file.attachment.os.path.exists')
     @patch('management.db.file.attachment.os.path.getsize')
     @patch('management.db.file.attachment.os.path.basename')
-    @patch('management.db.file.attachment.get_file_url')
+    @patch('management.db.file.attachment.issue_download_url')
     def test_upload_file_without_presigned_url(self, mock_get_file_url, mock_basename, mock_getsize, mock_exists):
         """Test upload_file when generate_presigned_url is False"""
         mock_basename.return_value = 'test.txt'
@@ -214,21 +236,21 @@ class TestUploadFile:
     @patch('management.db.file.attachment.os.path.exists')
     @patch('management.db.file.attachment.os.path.getsize')
     @patch('management.db.file.attachment.os.path.basename')
-    @patch('management.db.file.attachment.get_file_url')
+    @patch('management.db.file.attachment.issue_download_url')
     def test_upload_file_custom_presigned_url_expires(self, mock_get_file_url, mock_basename, mock_getsize, mock_exists):
         """Test upload_file with custom presigned URL expiration"""
         mock_basename.return_value = 'test.txt'
         mock_exists.return_value = True
         mock_getsize.return_value = 1024
         minio_client_mock.upload_file.return_value = (True, '/bucket/attachments/test.txt')
-        mock_get_file_url.return_value = {'success': True, 'url': 'http://minio:9000/presigned-url'}
+        mock_get_file_url.return_value = 'http://minio:9000/presigned-url'
 
         result = upload_file('/path/to/test.txt', 'attachments/test.txt', 'bucket', presigned_url_expires=7200)
 
         assert result['success'] is True
-        mock_get_file_url.assert_called_once_with('attachments/test.txt', 'bucket', 7200)
+        mock_get_file_url.assert_called_once_with('attachments/test.txt', 7200, bucket='bucket')
 
-    @patch('management.db.file.attachment.get_file_url')
+    @patch('management.db.file.attachment.issue_download_url')
     @patch('management.db.file.attachment.os.path.exists')
     @patch('management.db.file.attachment.os.path.getsize')
     @patch('management.db.file.attachment.os.path.basename')
@@ -238,7 +260,7 @@ class TestUploadFile:
         mock_exists.return_value = False
         mock_getsize.return_value = 1024
         minio_client_mock.upload_file.return_value = (True, '/bucket/attachments/missing.txt')
-        mock_get_file_url.return_value = {'success': True, 'url': 'http://minio:9000/presigned-url'}
+        mock_get_file_url.return_value = 'http://minio:9000/presigned-url'
 
         result = upload_file('/path/to/missing.txt', 'attachments/missing.txt', 'bucket')
 
@@ -253,13 +275,19 @@ class TestUploadFile:
 class TestUploadFileobj:
     """Test cases for upload_fileobj function"""
 
+    @pytest.fixture(autouse=True)
+    def mock_put_attachment(self):
+        with patch("management.db.file.attachment.put_attachment", return_value="/bucket/selection") as mock:
+            self.put = mock
+            yield
+
     @patch('management.db.file.attachment.generate_object_name')
-    @patch('management.db.file.attachment.get_file_url')
+    @patch('management.db.file.attachment.issue_download_url')
     def test_upload_fileobj_success(self, mock_get_file_url, mock_generate):
         """Test successful file object upload with presigned URL"""
         mock_generate.return_value = 'attachments/20240101120000_abc123.txt'
-        minio_client_mock.upload_fileobj.return_value = (True, '/bucket/attachments/20240101120000_abc123.txt')
-        mock_get_file_url.return_value = {'success': True, 'url': 'http://minio:9000/presigned-url?signature=xxx'}
+        self.put.return_value = '/bucket/attachments/20240101120000_abc123.txt'
+        mock_get_file_url.return_value = 'http://minio:9000/presigned-url?signature=xxx'
 
         file_obj = BytesIO(b'test data')
         result = upload_fileobj(file_obj, 'test.txt', 'bucket', 'attachments')
@@ -274,40 +302,42 @@ class TestUploadFileobj:
         assert 'presigned-url' in result['presigned_url']
         assert 'upload_time' in result
         mock_generate.assert_called_once_with('test.txt', prefix='attachments')
-        minio_client_mock.upload_fileobj.assert_called_once()
+        self.put.assert_called_once_with(
+            file_obj, result['object_name'], 'bucket', content_type='application/octet-stream', size=9,
+        )
         mock_get_file_url.assert_called_once()
 
     @patch('management.db.file.attachment.generate_object_name')
     def test_upload_fileobj_failure(self, mock_generate):
         """Test upload_fileobj handles upload failure"""
         mock_generate.return_value = 'attachments/20240101120000_abc123.txt'
-        minio_client_mock.upload_fileobj.return_value = (False, 'Upload failed')
+        self.put.side_effect = Unavailable()
 
         file_obj = BytesIO(b'test data')
         result = upload_fileobj(file_obj, 'test.txt', 'bucket')
 
         assert result['success'] is False
-        assert result['error'] == 'Upload failed'
+        assert result['error'] == 'Storage is unavailable'
         assert 'url' not in result
         assert 'presigned_url' not in result
 
     @patch('management.db.file.attachment.generate_object_name')
-    @patch('management.db.file.attachment.get_file_url')
+    @patch('management.db.file.attachment.issue_download_url')
     def test_upload_fileobj_preserves_file_position(self, mock_get_file_url, mock_generate):
         """Test upload_fileobj seeks to beginning before upload and restores position after"""
         mock_generate.return_value = 'attachments/test.txt'
-        mock_get_file_url.return_value = {'success': True, 'url': 'http://minio:9000/presigned-url'}
+        mock_get_file_url.return_value = 'http://minio:9000/presigned-url'
 
         file_obj = BytesIO(b'full test data content')
         original_pos = 4
         file_obj.seek(original_pos)
 
         captured_data = {}
-        def capture_upload(file_obj_arg, object_name, bucket):
+        def capture_upload(file_obj_arg, object_name, bucket, **_kwargs):
             captured_data['position_before_read'] = file_obj_arg.tell()
             captured_data['content'] = file_obj_arg.read()
-            return (True, '/bucket/attachments/test.txt')
-        minio_client_mock.upload_fileobj.side_effect = capture_upload
+            return '/bucket/attachments/test.txt'
+        self.put.side_effect = capture_upload
 
         result = upload_fileobj(file_obj, 'test.txt', 'bucket')
 
@@ -315,11 +345,11 @@ class TestUploadFileobj:
         assert captured_data['content'] == b'full test data content'
 
     @patch('management.db.file.attachment.generate_object_name')
-    @patch('management.db.file.attachment.get_file_url')
+    @patch('management.db.file.attachment.issue_download_url')
     def test_upload_fileobj_without_presigned_url(self, mock_get_file_url, mock_generate):
         """Test upload_fileobj when generate_presigned_url is False"""
         mock_generate.return_value = 'attachments/test.txt'
-        minio_client_mock.upload_fileobj.return_value = (True, '/bucket/attachments/test.txt')
+        self.put.return_value = '/bucket/attachments/test.txt'
 
         file_obj = BytesIO(b'test data')
         result = upload_fileobj(file_obj, 'test.txt', 'bucket', generate_presigned_url=False)
@@ -330,27 +360,26 @@ class TestUploadFileobj:
         mock_get_file_url.assert_not_called()
 
     @patch('management.db.file.attachment.generate_object_name')
-    @patch('management.db.file.attachment.get_file_url')
+    @patch('management.db.file.attachment.issue_download_url')
     def test_upload_fileobj_custom_presigned_url_expires(self, mock_get_file_url, mock_generate):
         """Test upload_fileobj with custom presigned URL expiration"""
         mock_generate.return_value = 'attachments/test.txt'
-        minio_client_mock.upload_fileobj.return_value = (True, '/bucket/attachments/test.txt')
-        mock_get_file_url.return_value = {'success': True, 'url': 'http://minio:9000/presigned-url'}
+        self.put.return_value = '/bucket/attachments/test.txt'
+        mock_get_file_url.return_value = 'http://minio:9000/presigned-url'
 
         file_obj = BytesIO(b'test data')
         result = upload_fileobj(file_obj, 'test.txt', 'bucket', presigned_url_expires=7200)
 
         assert result['success'] is True
-        mock_get_file_url.assert_called_once_with('attachments/test.txt', 'bucket', 7200)
+        mock_get_file_url.assert_called_once_with('attachments/test.txt', 7200, bucket='bucket')
 
     @patch('management.db.file.attachment.generate_object_name')
-    @patch('management.db.file.attachment.get_file_url')
-    @patch('management.db.file.attachment.minio_client')
-    def test_upload_fileobj_file_size_calculation_valueerror_sets_zero(self, mock_client, mock_get_file_url, mock_generate):
+    @patch('management.db.file.attachment.issue_download_url')
+    def test_upload_fileobj_file_size_calculation_valueerror_sets_zero(self, mock_get_file_url, mock_generate):
         """Test upload_fileobj handles ValueError during file size calculation by setting file_size=0"""
         mock_generate.return_value = 'attachments/test.txt'
-        mock_get_file_url.return_value = {'success': True, 'url': 'http://minio:9000/presigned-url'}
-        mock_client.upload_fileobj.return_value = (True, '/bucket/attachments/test.txt')
+        mock_get_file_url.return_value = 'http://minio:9000/presigned-url'
+        self.put.return_value = '/bucket/attachments/test.txt'
 
         file_obj = MagicMock()
         file_obj.tell.side_effect = ValueError("Not a valid file")
@@ -363,13 +392,12 @@ class TestUploadFileobj:
         assert result['file_size'] == 0
 
     @patch('management.db.file.attachment.generate_object_name')
-    @patch('management.db.file.attachment.get_file_url')
-    @patch('management.db.file.attachment.minio_client')
-    def test_upload_fileobj_file_size_calculation_ioerror_sets_zero(self, mock_client, mock_get_file_url, mock_generate):
+    @patch('management.db.file.attachment.issue_download_url')
+    def test_upload_fileobj_file_size_calculation_ioerror_sets_zero(self, mock_get_file_url, mock_generate):
         """Test upload_fileobj handles IOError during file size calculation by setting file_size=0"""
         mock_generate.return_value = 'attachments/test.txt'
-        mock_get_file_url.return_value = {'success': True, 'url': 'http://minio:9000/presigned-url'}
-        mock_client.upload_fileobj.return_value = (True, '/bucket/attachments/test.txt')
+        mock_get_file_url.return_value = 'http://minio:9000/presigned-url'
+        self.put.return_value = '/bucket/attachments/test.txt'
 
         file_obj = MagicMock()
         file_obj.tell.side_effect = IOError("IO error")
@@ -382,13 +410,12 @@ class TestUploadFileobj:
         assert result['file_size'] == 0
 
     @patch('management.db.file.attachment.generate_object_name')
-    @patch('management.db.file.attachment.get_file_url')
-    @patch('management.db.file.attachment.minio_client')
-    def test_upload_fileobj_restore_position_valueerror_ignored(self, mock_client, mock_get_file_url, mock_generate):
+    @patch('management.db.file.attachment.issue_download_url')
+    def test_upload_fileobj_restore_position_valueerror_ignored(self, mock_get_file_url, mock_generate):
         """Test upload_fileobj ignores ValueError when restoring file position after upload"""
         mock_generate.return_value = 'attachments/test.txt'
-        mock_get_file_url.return_value = {'success': True, 'url': 'http://minio:9000/presigned-url'}
-        mock_client.upload_fileobj.return_value = (True, '/bucket/attachments/test.txt')
+        mock_get_file_url.return_value = 'http://minio:9000/presigned-url'
+        self.put.return_value = '/bucket/attachments/test.txt'
 
         file_obj = MagicMock()
         file_obj.tell.return_value = 0
@@ -400,13 +427,12 @@ class TestUploadFileobj:
         assert result['success'] is True
 
     @patch('management.db.file.attachment.generate_object_name')
-    @patch('management.db.file.attachment.get_file_url')
-    @patch('management.db.file.attachment.minio_client')
-    def test_upload_fileobj_restore_position_ioerror_ignored(self, mock_client, mock_get_file_url, mock_generate):
+    @patch('management.db.file.attachment.issue_download_url')
+    def test_upload_fileobj_restore_position_ioerror_ignored(self, mock_get_file_url, mock_generate):
         """Test upload_fileobj ignores IOError when restoring file position after upload"""
         mock_generate.return_value = 'attachments/test.txt'
-        mock_get_file_url.return_value = {'success': True, 'url': 'http://minio:9000/presigned-url'}
-        mock_client.upload_fileobj.return_value = (True, '/bucket/attachments/test.txt')
+        mock_get_file_url.return_value = 'http://minio:9000/presigned-url'
+        self.put.return_value = '/bucket/attachments/test.txt'
 
         file_obj = MagicMock()
         file_obj.tell.return_value = 0
@@ -416,33 +442,6 @@ class TestUploadFileobj:
         result = upload_fileobj(file_obj, 'test.txt', 'bucket')
 
         assert result['success'] is True
-
-
-class TestDownloadFile:
-    """Test cases for download_file function"""
-
-    def test_download_file_success(self):
-        """Test successful file download"""
-        minio_client_mock.download_file.return_value = (True, 'Downloaded successfully')
-
-        result = download_file('attachments/test.txt', '/path/to/download.txt', 'bucket')
-
-        assert result['success'] is True
-        assert result['object_name'] == 'attachments/test.txt'
-        assert result['file_path'] == '/path/to/download.txt'
-        assert 'error' not in result
-        minio_client_mock.download_file.assert_called_once_with(
-            'attachments/test.txt', '/path/to/download.txt', 'bucket'
-        )
-
-    def test_download_file_failure(self):
-        """Test download_file handles download failure"""
-        minio_client_mock.download_file.return_value = (False, 'Download failed')
-
-        result = download_file('attachments/test.txt', '/path/to/download.txt', 'bucket')
-
-        assert result['success'] is False
-        assert result['error'] == 'Download failed'
 
 
 class TestGetFileUrl:
@@ -553,63 +552,6 @@ class TestGetFileSizeFromMinio:
         mock_client.get_file_size_strict.assert_called_once_with(
             'knowledge_base/test.txt', 'source-bucket'
         )
-
-
-class TestListFiles:
-    """Test cases for list_files function"""
-
-    def test_list_files_success(self):
-        """Test successful file listing"""
-        from datetime import datetime
-        mock_files = [
-            {
-                'key': 'attachments/file1.txt',
-                'size': 100,
-                'last_modified': datetime(2024, 1, 1)
-            },
-            {
-                'key': 'attachments/file2.txt',
-                'size': 200,
-                'last_modified': datetime(2024, 1, 2)
-            }
-        ]
-        minio_client_mock.list_files.return_value = mock_files
-        minio_client_mock.get_file_url.return_value = (True, 'http://example.com/file1.txt')
-
-        files = list_files('attachments/', 'bucket')
-
-        assert len(files) == 2
-        assert files[0]['key'] == 'attachments/file1.txt'
-        assert files[0]['size'] == 100
-        assert 'content_type' in files[0]
-        assert 'url' in files[0]
-        minio_client_mock.list_files.assert_called_once_with('attachments/', 'bucket')
-
-    def test_list_files_empty(self):
-        """Test list_files with empty result"""
-        minio_client_mock.list_files.return_value = []
-
-        files = list_files('attachments/', 'bucket')
-
-        assert files == []
-
-    def test_list_files_url_generation_failure(self):
-        """Test list_files handles URL generation failure"""
-        from datetime import datetime
-        mock_files = [
-            {
-                'key': 'attachments/file1.txt',
-                'size': 100,
-                'last_modified': datetime(2024, 1, 1)
-            }
-        ]
-        minio_client_mock.list_files.return_value = mock_files
-        minio_client_mock.get_file_url.return_value = (False, 'URL generation failed')
-
-        files = list_files('attachments/', 'bucket')
-
-        assert len(files) == 1
-        assert 'url' not in files[0]
 
 
 class TestDeleteFile:
@@ -799,108 +741,16 @@ class TestFileExists:
             mock_client.file_exists.assert_called_once_with('test/file.txt', None)
 
 
-class TestCopyFile:
-    """Test cases for copy_file function"""
-
-    def test_copy_file_success(self):
-        """Test successful file copy"""
-        with patch('management.db.file.attachment.minio_client') as mock_client:
-            mock_client.copy_file.return_value = (True, 'dest/file.pdf')
-
-            result = copy_file('source/file.pdf', 'dest/file.pdf')
-
-            assert result['success'] is True
-            assert result['object_name'] == 'dest/file.pdf'
-            mock_client.copy_file.assert_called_once_with('source/file.pdf', 'dest/file.pdf', None)
-
-    def test_copy_file_with_custom_bucket(self):
-        """Test copy_file with custom bucket"""
-        with patch('management.db.file.attachment.minio_client') as mock_client:
-            mock_client.copy_file.return_value = (True, 'dest/file.pdf')
-
-            result = copy_file('source/file.pdf', 'dest/file.pdf', bucket='custom-bucket')
-
-            assert result['success'] is True
-            mock_client.copy_file.assert_called_once_with('source/file.pdf', 'dest/file.pdf', 'custom-bucket')
-
-    def test_copy_file_failure(self):
-        """Test copy_file handles errors"""
-        with patch('management.db.file.attachment.minio_client') as mock_client:
-            mock_client.copy_file.return_value = (False, 'Copy failed')
-
-            result = copy_file('source/file.pdf', 'dest/file.pdf')
-
-            assert result['success'] is False
-            assert 'Copy failed' in result['error']
-
-
-class TestGetFileRange:
-    """Unit tests for get_file_range function."""
-
-    def test_range_calls_client_get_file_range(self):
-        """When start and end are provided, calls client.get_file_range."""
-        with patch('management.db.file.attachment.minio_client') as mock_client:
-            mock_body = MagicMock()
-            mock_client.get_file_range.return_value = (True, mock_body)
-
-            result = get_file_range('attachments/doc.pdf', start=0, end=1023)
-
-            assert result is mock_body
-            mock_client.get_file_range.assert_called_once_with('attachments/doc.pdf', 0, 1023, None)
-
-    def test_range_with_custom_bucket(self):
-        """Passes bucket parameter through to the underlying client call."""
-        with patch('management.db.file.attachment.minio_client') as mock_client:
-            mock_body = MagicMock()
-            mock_client.get_file_range.return_value = (True, mock_body)
-
-            result = get_file_range('attachments/doc.pdf', start=512, end=1023, bucket='my-bucket')
-
-            assert result is mock_body
-            mock_client.get_file_range.assert_called_once_with('attachments/doc.pdf', 512, 1023, 'my-bucket')
-
-    def test_range_returns_none_on_client_failure(self):
-        """Returns None when client returns success=False for a range request."""
-        with patch('management.db.file.attachment.minio_client') as mock_client:
-            mock_client.get_file_range.return_value = (False, 'NoSuchKey')
-
-            result = get_file_range('missing/doc.pdf', start=0, end=100)
-
-            assert result is None
-
-
-class TestGetFileStreamRaw:
-    """Unit tests for get_file_stream_raw function."""
-
-    def test_returns_raw_stream_on_success(self):
-        """Returns the underlying raw stream object on success."""
-        with patch('management.db.file.attachment.minio_client') as mock_client:
-            mock_body = MagicMock()
-            mock_client.get_file_stream.return_value = (True, mock_body)
-
-            result = get_file_stream_raw('attachments/doc.pdf')
-
-            assert result is mock_body
-            mock_client.get_file_stream.assert_called_once_with('attachments/doc.pdf', None)
-
-    def test_returns_none_on_failure(self):
-        """Returns None when client returns success=False."""
-        with patch('management.db.file.attachment.minio_client') as mock_client:
-            mock_client.get_file_stream.return_value = (False, 'error')
-
-            result = get_file_stream_raw('missing/doc.pdf')
-
-            assert result is None
 class TestS3UrlHelpers:
     """Test cases for S3 URL helpers and normalization."""
 
-    def test_normalize_object_and_bucket_s3_url(self):
-        object_name, bucket = _normalize_object_and_bucket("s3://my-bucket/path/to/file.txt")
+    def test_normalize_object_location_s3_url(self):
+        object_name, bucket = normalize_object_location("s3://my-bucket/path/to/file.txt")
         assert object_name == "path/to/file.txt"
         assert bucket == "my-bucket"
 
-    def test_normalize_object_and_bucket_slash_path(self):
-        object_name, bucket = _normalize_object_and_bucket("/my-bucket/path/to/file.txt")
+    def test_normalize_object_location_slash_path(self):
+        object_name, bucket = normalize_object_location("/my-bucket/path/to/file.txt")
         assert object_name == "path/to/file.txt"
         assert bucket == "my-bucket"
 

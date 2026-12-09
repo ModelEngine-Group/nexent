@@ -214,13 +214,13 @@ Docker 模式下，脚本的内部流程如下：
     ├─ 从 Hub 获取资源，或读取本地目录/压缩包
     ├─ 只筛选用户选择的 Profile
     ├─ 复制到 nexent-config:/mnt/nexent/official-agents/
-    └─ docker exec nexent-config
+    └─ docker exec nexent-management
          curl -fsS -X POST --get \
            --data-urlencode "profiles=<selected-profiles>" \
            http://127.0.0.1:5010/repository/agent/internal/official/sync
 ```
 
-官方资源最终存放在 `nexent-config` 容器的：
+官方资源最终存放在 `nexent-management` 容器的：
 
 ```text
 /mnt/nexent/official-agents/{profile}/{bundle}/
@@ -274,14 +274,14 @@ bash deploy/deploy-official-agents.sh \
 ### 11.1 检查 Docker 容器中的资源
 
 ```bash
-docker exec nexent-config \
+docker exec nexent-management \
   find /mnt/nexent/official-agents -name agent.json -print
 ```
 
 检查同步脚本输出：
 
 ```bash
-docker logs nexent-config --tail 200
+docker logs nexent-management --tail 200
 ```
 
 ### 11.2 检查页面
@@ -332,7 +332,7 @@ docker logs nexent-config --tail 200
 3. 对 Docker 部署检查官方 Bundle 文件是否已清理：
 
    ```bash
-   docker exec nexent-config \
+   docker exec nexent-management \
      find /mnt/nexent/official-agents -iname '*<bundle-name>*' -print
    ```
 

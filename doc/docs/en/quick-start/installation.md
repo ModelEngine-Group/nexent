@@ -64,7 +64,6 @@ The Bash menu prompts you for deployment options. Use the arrow keys or `j/k` to
 | --- | --- | --- |
 | `infrastructure` | Required | Provides Elasticsearch, PostgreSQL, Redis, and MinIO. |
 | `application` | Yes | Starts Web, Gateway, Management, Runtime, MCP, and Ops. Keep this selected to use the web interface, run agents, or inspect execution traces. |
-| `data-process` | Yes | Starts the service that parses and imports files for knowledge bases. |
 | `terminal` | No | Provides OpenSSH for the agent terminal tool. |
 | `monitoring` | No | Sends telemetry to the selected OpenTelemetry backend. |
 
@@ -80,11 +79,11 @@ Use `--defaults` to skip the configuration menu and override individual options 
 # Use saved deploy.options or built-in defaults without opening the TUI
 bash deploy.sh docker --defaults
 
-# Default components and development ports
-bash deploy.sh docker --defaults --components infrastructure,application,data-process --port-policy development --image-source general
+# Default component set, development port policy, standard image source
+bash deploy.sh docker --defaults --components infrastructure,application --port-policy development --image-source general
 
-# Include the OpenSSH service
-bash deploy.sh docker --defaults --components infrastructure,application,data-process,terminal
+# Add the terminal tool to the default component set
+bash deploy.sh docker --components infrastructure,application,terminal
 
 # Use a mainland registry
 bash deploy.sh docker --defaults --image-source mainland
@@ -184,7 +183,7 @@ curl --fail http://localhost:5016/health/ready
 If Web opens but management API calls fail, run the Gateway image's built-in `curl` to check Management readiness from inside the container. This also works with the production port policy, where Management is reachable only on the container network.
 
 ```bash
-docker exec nexent-gateway curl --fail --show-error --silent --noproxy '*' --max-time 5 http://nexent-config:5010/health/ready
+docker exec nexent-gateway curl --fail --show-error --silent --noproxy '*' --max-time 5 http://nexent-management:5010/health/ready
 ```
 
 For legacy account migration, administrator account issues, and data recovery, see the [migration and troubleshooting guide](https://github.com/ModelEngine-Group/nexent/blob/develop/deploy/sql/tools/supabase_to_postgres/README.md).
@@ -199,7 +198,7 @@ Nexent uses a microservice architecture deployed with Docker Compose.
 | --- | --- | --- |
 | nexent-web | Web interface. Browser requests reach the backend through Gateway. | 3000 |
 | nexent-gateway | Common API entry point. Authenticates requests and forwards them to Management, Runtime, and Ops. | 5013 |
-| nexent-config | Management service for configuration, resource management, and Northbound APIs | 5010 |
+| nexent-management | Management service for configuration, resource management, and Northbound APIs | 5010 |
 | nexent-runtime | Agent runtime API | 5014 |
 | nexent-mcp | MCP management and tool service | 5011/5015 |
 | nexent-ops | Operations metrics and historical trace queries | 5016 |
@@ -217,7 +216,6 @@ Nexent uses a microservice architecture deployed with Docker Compose.
 
 | Service or component | Description |
 | --- | --- |
-| nexent-data-process | Data processing API (port 5012) and background processing jobs |
 | nexent-openssh-server | SSH terminal for agents |
 | monitoring | Installs the OpenTelemetry Collector and starts the monitoring services for the selected backend |
 
@@ -274,7 +272,7 @@ The table shows common host port mappings under the `development` policy. The `p
 | Management API | 5010 | 5010 | Configuration and management service |
 | Runtime API | 5014 | 5014 | Agent runtime service |
 | MCP API | 5011/5015 | 5011/5015 | MCP management and tool service |
-| Data Processing | 5012 | 5012 | Data processing API |
+| Gateway API | 5013 | 5013 | Unified API entry point including Northbound APIs |
 | PostgreSQL | 5432 | 5434 | Database connection |
 | Elasticsearch | 9200 | 9210 | Search engine API |
 | MinIO API | 9000 | 9010 | Object storage API |
@@ -330,7 +328,7 @@ To stop capturing new conversations while keeping historical traces available du
 To also send telemetry to another platform, select `monitoring` in the deployment menu and choose a destination. Local capture has its own setting. The following command adds Phoenix to the default component set.
 
 ```bash
-bash deploy.sh docker --components infrastructure,application,data-process,monitoring --monitoring-provider phoenix
+bash deploy.sh docker --components infrastructure,application,monitoring --monitoring-provider phoenix
 ```
 
 | Destination | Access after deployment |
@@ -543,7 +541,7 @@ After Nexent is deployed, you can install official agents from the official agen
 Before deployment, make sure that:
 
 1. Nexent has been deployed with Docker or Kubernetes;
-2. The `nexent-config` service is running and database initialization is complete;
+2. The `nexent-management` service is running and database initialization is complete;
 3. The deployment package contains `deploy/official-agents`;
 4. Docker deployments use Git Bash or WSL to run the script; Kubernetes deployments use a terminal with access to the target cluster.
 
@@ -559,7 +557,7 @@ bash deploy/deploy-official-agents.sh
 
 The script scans the actual first-level directories under `deploy/official-agents` and presents them as the available profiles. You can enter one profile, multiple profiles such as `2,3`, or `all` to install every profile. The script validates the directories and `agent.json` files. Invalid selections stop before any copy or synchronization operation.
 
-For Docker deployments, the selected profiles are copied to `/mnt/nexent/official-agents/` in the `nexent-config` container and then synchronized to the official agent repository.
+For Docker deployments, the selected profiles are copied to `/mnt/nexent/official-agents/` in the `nexent-management` container and then synchronized to the official agent repository.
 
 For Kubernetes deployments, run:
 
@@ -586,7 +584,7 @@ The deployment stage only publishes templates. It does not create knowledge base
 For Docker deployments, inspect the copied resources with:
 
 ```bash
-docker exec nexent-config find /mnt/nexent/official-agents -name agent.json -print
+docker exec nexent-management find /mnt/nexent/official-agents -name agent.json -print
 ```
 
 Then sign in to Nexent, open the **Agent Repository**, switch to the official agent list, and confirm that the selected profiles are available.

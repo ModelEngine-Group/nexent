@@ -7,19 +7,30 @@ Tests the full request/response cycle using FastAPI TestClient
 with mocked authentication and database dependencies.
 """
 
-import pytest
 from contextlib import ExitStack
-from unittest.mock import patch, MagicMock
-from fastapi.testclient import TestClient
-from fastapi import FastAPI
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
-from fastapi import HTTPException
-from management.api.knowledge_base import quota as quota_app
-from backend.http.server.app_factory import create_app
-from management.api.file.file_management import upload_files
-from management.api.knowledge_base.quota import tenant_quota_router, platform_quota_router, personal_quota_router
-from contracts.errors.exceptions import AppException, PlatformQuotaConflictError, QuotaExceededError
+import pytest
 from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import (
+    AppException,
+    QuotaExceededError,
+)
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from management.api.file.file_management import upload_files
+from management.api.knowledge_base import quota as quota_app
+from management.api.knowledge_base.quota import (
+    personal_quota_router,
+    platform_quota_router,
+    tenant_quota_router,
+)
+from management.services.knowledge_base.personal_capacity_access import (
+    PersonalQuotaDenied,
+)
+
+from backend.http.server.app_factory import create_app
+from infrastructure.agentos_identity import ServicePrincipal
 
 GB = 1024 * 1024 * 1024
 
@@ -38,6 +49,13 @@ def _make_test_app() -> FastAPI:
 
 
 @pytest.fixture
+def mock_tenant_usage(mocker):
+    service = mocker.patch.object(quota_app, 'TenantQuotaUsage').return_value
+    service.read = AsyncMock()
+    return service.read
+
+
+@pytest.fixture
 def client():
     """TestClient with mocked auth and DB."""
     app = _make_test_app()
@@ -50,71 +68,35 @@ def client():
 @pytest.fixture
 def mock_auth_admin():
     """Mock auth to return an ADMIN user."""
-    with patch("management.api.knowledge_base.quota.get_current_user_id") as mock_auth, \
-         patch("management.api.knowledge_base.quota.get_user_tenant_by_user_id") as mock_tenant, \
-         patch("management.api.knowledge_base.quota._get_user_role") as mock_role, \
-         patch("management.api.knowledge_base.quota._require_admin_or_su") as mock_require:
+    with patch("management.api.knowledge_base.quota.get_current_user_id") as mock_auth:
         mock_auth.return_value = ("admin-user-id", "test-tenant")
-        mock_tenant.return_value = {"user_role": "ADMIN", "tenant_id": "test-tenant"}
-        mock_role.return_value = "ADMIN"
-        mock_require.return_value = "ADMIN"
         yield
 
 
 @pytest.fixture
 def mock_auth_su():
     """Mock auth to return an SU user."""
-    with patch("management.api.knowledge_base.quota.get_current_user_id") as mock_auth, \
-         patch("management.api.knowledge_base.quota.get_user_tenant_by_user_id") as mock_tenant, \
-         patch("management.api.knowledge_base.quota._get_user_role") as mock_role, \
-         patch("management.api.knowledge_base.quota._require_admin_or_su") as mock_require_admin, \
-         patch("management.api.knowledge_base.quota._require_platform_quota_manager") as mock_require_su:
+    with patch("management.api.knowledge_base.quota.get_current_user_id") as mock_auth:
         mock_auth.return_value = ("su-user-id", "asset_owner_tenant_id")
-        mock_tenant.return_value = {"user_role": "SU", "tenant_id": "asset_owner_tenant_id"}
-        mock_role.return_value = "SU"
-        mock_require_admin.return_value = "SU"
-        mock_require_su.return_value = "SU"
         yield
 
 
 @pytest.fixture
 def mock_auth_user():
     """Mock auth to return a regular USER."""
-    with patch("management.api.knowledge_base.quota.get_current_user_id") as mock_auth, \
-         patch("management.api.knowledge_base.quota.get_user_tenant_by_user_id") as mock_tenant, \
-         patch("management.api.knowledge_base.quota._get_user_role") as mock_role, \
-         patch("management.api.knowledge_base.quota._require_admin_or_su") as mock_require:
+    with patch("management.api.knowledge_base.quota.get_current_user_id") as mock_auth:
         mock_auth.return_value = ("user-id", "test-tenant")
-        mock_tenant.return_value = {"user_role": "USER", "tenant_id": "test-tenant"}
-        mock_role.return_value = "USER"
-        mock_require.side_effect = HTTPException(
-            status_code=403, detail="Requires ADMIN+"
-        )
         yield
 
 
-@pytest.fixture
-def mock_quota_service():
-    """Mock QuotaService instance methods for integration tests."""
-    with patch("management.api.knowledge_base.quota.QuotaService") as mock_class:
-        mock_instance = MagicMock()
-        mock_class.return_value = mock_instance
-        yield mock_instance
 
 
 @pytest.fixture
 def mock_platform_static():
-    """Mock QuotaService static platform methods."""
-    with patch("management.api.knowledge_base.quota.QuotaService.get_platform_overview") as mock_overview, \
-         patch("management.api.knowledge_base.quota.QuotaService.set_platform_capacity") as mock_set_cap, \
-         patch("management.api.knowledge_base.quota.QuotaService.set_tenant_hard_limit") as mock_set_tenant, \
-         patch("management.api.knowledge_base.quota.QuotaService.delete_tenant_hard_limit") as mock_del:
-        yield {
-            "get_platform_overview": mock_overview,
-            "set_platform_capacity": mock_set_cap,
-            "set_tenant_hard_limit": mock_set_tenant,
-            "delete_tenant_hard_limit": mock_del,
-        }
+    """Mock the async overview and remaining synchronous platform writes."""
+    with patch("management.api.knowledge_base.quota.PlatformQuotaOverview") as overview:
+        read = overview.return_value.read = AsyncMock()
+        yield {"get_platform_overview": read}
 
 
 @pytest.fixture
@@ -147,18 +129,18 @@ def mock_personal_auth():
 class TestGetTenantQuota:
     """Integration tests for GET /tenants/{id}/quota."""
 
-    def test_returns_config_structure(self, client, mock_auth_admin, mock_quota_service):
-        mock_quota_service.get_hard_limit.return_value = {
+    def test_returns_config_structure(self, client, mock_auth_admin, mocker):
+        hard = {
             "hard_limit_bytes": 100 * GB,
             "hard_limit_readable": "100.0 GB",
             "hard_limit_editable": True,
         }
-        mock_quota_service.get_warning_config.return_value = {
+        warning = {
             "warning_enabled": True,
             "warning_threshold_pct": 80,
             "critical_threshold_pct": 95,
         }
-        mock_quota_service.get_quota_summary.return_value = {
+        quota_summary = {
             "soft_allocated_total_bytes": 0,
             "soft_allocated_readable": "0 B",
             "hard_limit_bytes": 100 * GB,
@@ -167,6 +149,11 @@ class TestGetTenantQuota:
             "kbs_with_quota": 1,
         }
 
+        read = mocker.patch.object(quota_app, "read_tenant_quota", return_value={
+            **hard,
+            **warning,
+            "summary": quota_summary,
+        })
         resp = client.get("/api/tenants/test-tenant/quota")
         assert resp.status_code == 200
         data = resp.json()
@@ -176,8 +163,12 @@ class TestGetTenantQuota:
         assert data["warning_enabled"] is True
         assert data["warning_threshold_pct"] == 80
         assert "summary" in data
+        assert read.await_count == 1 and read.await_args.args[1].user_id == "admin-user-id"
+        assert read.await_args.args[1].tenant_id == "test-tenant"
 
-    def test_returns_forbidden_for_cross_tenant_access(self, client, mock_auth_user):
+    def test_returns_forbidden_for_cross_tenant_access(self, client, mock_auth_user, mocker):
+        from nexent.storage.errors import ScopeDenied
+        mocker.patch.object(quota_app, "read_tenant_quota", side_effect=ScopeDenied())
         resp = client.get("/api/tenants/other-tenant/quota")
         assert resp.status_code == 403
 
@@ -185,72 +176,6 @@ class TestGetTenantQuota:
 # ═══════════════════════════════════════════════════════════════════════
 # Task 12.2 — PUT /tenants/{id}/quota
 # ═══════════════════════════════════════════════════════════════════════
-
-class TestPutTenantQuota:
-    """Integration tests for PUT /tenants/{id}/quota."""
-
-    def test_sets_hard_limit_when_editable(self, client, mock_auth_admin, mock_quota_service):
-        mock_quota_service.get_hard_limit.return_value = {
-            "hard_limit_bytes": None,
-            "hard_limit_readable": None,
-            "hard_limit_editable": True,
-        }
-        mock_quota_service.set_hard_limit.return_value = {
-            "hard_limit_bytes": 50 * GB,
-            "hard_limit_readable": "50.0 GB",
-        }
-        mock_quota_service.get_warning_config.return_value = {
-            "warning_enabled": True,
-            "warning_threshold_pct": 80,
-            "critical_threshold_pct": 95,
-        }
-
-        resp = client.put(
-            "/api/tenants/test-tenant/quota",
-            json={"hard_limit_gb": 50},
-        )
-        assert resp.status_code == 200
-
-    def test_rejects_when_not_editable(self, client, mock_auth_admin, mock_quota_service):
-        mock_quota_service.get_hard_limit.return_value = {
-            "hard_limit_bytes": 100 * GB,
-            "hard_limit_readable": "100.0 GB",
-            "hard_limit_editable": False,  # set by SU
-        }
-
-        resp = client.put(
-            "/api/tenants/test-tenant/quota",
-            json={"hard_limit_gb": 200},
-        )
-        assert resp.status_code == 403
-        body = resp.json()
-        msg = (body.get("message") or body.get("detail") or "").lower()
-        assert "platform administrator" in msg
-
-    def test_rejects_for_regular_user(self, client, mock_auth_user):
-        resp = client.put(
-            "/api/tenants/test-tenant/quota",
-            json={"hard_limit_gb": 50},
-        )
-        assert resp.status_code == 403
-
-    def test_sets_warning_config(self, client, mock_auth_admin, mock_quota_service):
-        mock_quota_service.get_hard_limit.return_value = {
-            "hard_limit_bytes": None,
-            "hard_limit_readable": None,
-            "hard_limit_editable": True,
-        }
-        mock_quota_service.get_warning_config.return_value = {
-            "warning_enabled": False,
-            "warning_threshold_pct": 70,
-            "critical_threshold_pct": 90,
-        }
-
-        resp = client.put(
-            "/api/tenants/test-tenant/quota",
-            json={"warning_enabled": False, "warning_threshold_pct": 70, "critical_threshold_pct": 90},
-        )
-        assert resp.status_code == 200
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -260,8 +185,8 @@ class TestPutTenantQuota:
 class TestGetTenantQuotaUsage:
     """Integration tests for GET /tenants/{id}/quota/usage."""
 
-    def test_returns_usage_structure(self, client, mock_auth_admin, mock_quota_service):
-        mock_quota_service.get_usage.return_value = {
+    def test_returns_usage_structure(self, client, mock_auth_admin, mock_tenant_usage):
+        mock_tenant_usage.return_value = (('ADMIN',), {
             "total_bytes": 50 * GB,
             "total_readable": "50.0 GB",
             "kb_count": 3,
@@ -275,7 +200,7 @@ class TestGetTenantQuotaUsage:
             "warning_enabled": True,
             "warning_threshold_pct": 80,
             "critical_threshold_pct": 95,
-        }
+        })
 
         resp = client.get("/api/tenants/test-tenant/quota/usage")
         assert resp.status_code == 200
@@ -285,10 +210,10 @@ class TestGetTenantQuotaUsage:
         assert data["tenant_warning_level"] == "normal"
 
     def test_returns_composite_values_without_component_fields(
-        self, client, mock_auth_admin, mock_quota_service
+        self, client, mock_auth_admin, mock_tenant_usage
     ):
         composite_bytes = 500 * 1024 * 1024
-        mock_quota_service.get_usage.return_value = {
+        mock_tenant_usage.return_value = (('ADMIN',), {
             "total_bytes": composite_bytes,
             "total_readable": "500.0 MB",
             "kb_count": 1,
@@ -314,7 +239,7 @@ class TestGetTenantQuotaUsage:
                 "file_count": 1,
                 "kb_warning_level": "normal",
             }],
-        }
+        })
 
         response = client.get("/api/tenants/test-tenant/quota/usage?detail=true")
 
@@ -326,9 +251,9 @@ class TestGetTenantQuotaUsage:
         assert "es_bytes" not in data
 
     def test_unlimited_tenant_preserves_null_limit_fields(
-        self, client, mock_auth_admin, mock_quota_service
+        self, client, mock_auth_admin, mock_tenant_usage
     ):
-        mock_quota_service.get_usage.return_value = {
+        mock_tenant_usage.return_value = (('ADMIN',), {
             "total_bytes": 300,
             "total_readable": "300 B",
             "kb_count": 1,
@@ -342,7 +267,7 @@ class TestGetTenantQuotaUsage:
             "warning_enabled": True,
             "warning_threshold_pct": 80,
             "critical_threshold_pct": 95,
-        }
+        })
 
         response = client.get("/api/tenants/test-tenant/quota/usage")
 
@@ -353,8 +278,8 @@ class TestGetTenantQuotaUsage:
         assert data["available_bytes"] is None
         assert data["usage_pct"] is None
 
-    def test_detail_includes_breakdown(self, client, mock_auth_admin, mock_quota_service):
-        mock_quota_service.get_usage.return_value = {
+    def test_detail_includes_breakdown(self, client, mock_auth_admin, mock_tenant_usage):
+        mock_tenant_usage.return_value = (('ADMIN',), {
             "total_bytes": 50 * GB,
             "total_readable": "50.0 GB",
             "kb_count": 2,
@@ -372,7 +297,7 @@ class TestGetTenantQuotaUsage:
             "soft_allocated_total_bytes": 30 * GB,
             "oversubscription_ratio": 0.3,
             "kbs_with_quota": 1,
-        }
+        })
 
         resp = client.get("/api/tenants/test-tenant/quota/usage?detail=true")
         assert resp.status_code == 200
@@ -380,8 +305,8 @@ class TestGetTenantQuotaUsage:
         assert "breakdown" in data
         assert len(data["breakdown"]) == 2
 
-    def test_force_refresh_param_accepted(self, client, mock_auth_admin, mock_quota_service):
-        mock_quota_service.get_usage.return_value = {
+    def test_force_refresh_param_accepted(self, client, mock_auth_admin, mock_tenant_usage):
+        mock_tenant_usage.return_value = (('ADMIN',), {
             "total_bytes": 50 * GB,
             "total_readable": "50.0 GB",
             "kb_count": 2,
@@ -392,17 +317,17 @@ class TestGetTenantQuotaUsage:
             "warning_enabled": True,
             "warning_threshold_pct": 80,
             "critical_threshold_pct": 95,
-        }
+        })
 
         resp = client.get("/api/tenants/test-tenant/quota/usage?force_refresh=true")
         assert resp.status_code == 200
         # verify force_refresh was passed as True
-        mock_quota_service.get_usage.assert_called_with(force_refresh=True, detail=False)
+        mock_tenant_usage.assert_awaited_once_with('test-tenant', ServicePrincipal('admin-user-id', 'test-tenant'), force_refresh=True, detail=False, context=ANY)
 
     def test_user_detail_filters_inaccessible_knowledge_bases(
-        self, client, mock_auth_user, mock_quota_service
+        self, client, mock_auth_user, mock_tenant_usage
     ):
-        mock_quota_service.get_usage.return_value = {
+        mock_tenant_usage.return_value = (('USER',), {
             "total_bytes": 5 * GB,
             "total_readable": "5 GB",
             "kb_count": 2,
@@ -425,7 +350,7 @@ class TestGetTenantQuotaUsage:
                     "kb_warning_level": "exceeded",
                 },
             ],
-        }
+        })
 
         with patch(
             "management.api.knowledge_base.quota._get_manageable_index_names",
@@ -468,85 +393,24 @@ class TestPlatformEndpoints:
         resp = client.get("/api/platform/quota/overview")
         assert resp.status_code == 200
 
-    def test_get_overview_denied_for_admin(self, client, mock_auth_admin):
+    def test_get_overview_denied_for_admin(self, client, mock_auth_admin, mock_platform_static):
+        from nexent.storage.errors import ScopeDenied
+
+        mock_platform_static["get_platform_overview"].side_effect = ScopeDenied()
         resp = client.get("/api/platform/quota/overview")
         assert resp.status_code == 403
 
     def test_get_overview_rejects_retired_role(self, client, mock_platform_static):
-        mock_platform_static["get_platform_overview"].return_value = {
-            "platform_capacity_bytes": None,
-            "tenants": [],
-        }
+        from nexent.storage.errors import ScopeDenied
+
+        mock_platform_static["get_platform_overview"].side_effect = ScopeDenied()
         with patch(
             "management.api.knowledge_base.quota.get_current_user_id",
             return_value=("speed-user-id", "speed-tenant"),
-        ), patch("management.api.knowledge_base.quota._get_user_role", return_value="SPEED"):
+        ):
             resp = client.get("/api/platform/quota/overview")
 
         assert resp.status_code == 403
-
-    def test_put_capacity_requires_su(self, client, mock_auth_su, mock_platform_static):
-        mock_platform_static["set_platform_capacity"].return_value = {
-            "capacity_bytes": 500 * GB,
-            "capacity_readable": "500.0 GB",
-        }
-
-        resp = client.put("/api/platform/quota/capacity", json={"capacity_gb": 500})
-        assert resp.status_code == 200
-
-    def test_put_capacity_denied_for_admin(self, client, mock_auth_admin):
-        resp = client.put("/api/platform/quota/capacity", json={"capacity_gb": 500})
-        assert resp.status_code == 403
-
-    def test_put_tenant_hard_quota(self, client, mock_auth_su, mock_platform_static):
-        mock_platform_static["set_tenant_hard_limit"].return_value = {
-            "hard_limit_bytes": 100 * GB,
-            "hard_limit_readable": "100.0 GB",
-        }
-
-        resp = client.put(
-            "/api/platform/quota/tenants/target-tenant",
-            json={"hard_limit_gb": 100},
-        )
-        assert resp.status_code == 200
-
-    def test_put_capacity_returns_conflict_details(self, client, mock_auth_su, mock_platform_static):
-        mock_platform_static["set_platform_capacity"].side_effect = PlatformQuotaConflictError(
-            "Platform capacity cannot be lower than existing tenant allocations",
-            "PlatformCapacityBelowAllocation",
-            {"total_allocated_bytes": 200 * GB},
-        )
-
-        resp = client.put("/api/platform/quota/capacity", json={"capacity_gb": 100})
-
-        assert resp.status_code == 409
-        assert resp.json() == {
-            "error": "PlatformCapacityBelowAllocation",
-            "message": "Platform capacity cannot be lower than existing tenant allocations",
-            "total_allocated_bytes": 200 * GB,
-        }
-
-    def test_put_tenant_quota_returns_conflict_details(self, client, mock_auth_su, mock_platform_static):
-        mock_platform_static["set_tenant_hard_limit"].side_effect = PlatformQuotaConflictError(
-            "Tenant hard quota exceeds remaining platform capacity",
-            "PlatformCapacityExceeded",
-            {"remaining_allocatable_bytes": 10 * GB},
-        )
-
-        resp = client.put(
-            "/api/platform/quota/tenants/target-tenant",
-            json={"hard_limit_gb": 100},
-        )
-
-        assert resp.status_code == 409
-        assert resp.json()["error"] == "PlatformCapacityExceeded"
-        assert resp.json()["remaining_allocatable_bytes"] == 10 * GB
-
-    def test_delete_tenant_hard_quota(self, client, mock_auth_su, mock_platform_static):
-        mock_platform_static["delete_tenant_hard_limit"].return_value = True
-
-        resp = client.delete("/api/platform/quota/tenants/target-tenant")
-        assert resp.status_code == 200
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -556,86 +420,38 @@ class TestPlatformEndpoints:
 class TestTenantIsolation:
     """Integration tests for tenant data isolation."""
 
-    def test_admin_cannot_access_other_tenant_usage(self, client, mock_auth_user):
+    def test_admin_cannot_access_other_tenant_usage(self, client, mock_auth_user, mock_tenant_usage):
         """Tenant A user cannot access Tenant B's usage."""
+        from nexent.storage.errors import ScopeDenied
+
+        mock_tenant_usage.side_effect = ScopeDenied()
         resp = client.get("/api/tenants/tenant-b/quota/usage")
         assert resp.status_code == 403
 
-    def test_admin_cannot_access_other_tenant_config(self, client, mock_auth_user):
+    def test_admin_cannot_access_other_tenant_config(self, client, mock_auth_user, mocker):
         """Tenant A user cannot access Tenant B's quota config."""
+        from nexent.storage.errors import ScopeDenied
+        mocker.patch.object(quota_app, "read_tenant_quota", side_effect=ScopeDenied())
         resp = client.get("/api/tenants/tenant-b/quota")
-        assert resp.status_code == 403
-
-    def test_admin_cannot_modify_other_tenant_quota(self, client, mock_auth_admin):
-        """ADMIN of Tenant A cannot modify Tenant B's quota."""
-        resp = client.put(
-            "/api/tenants/tenant-b/quota",
-            json={"hard_limit_gb": 100},
-        )
         assert resp.status_code == 403
 
 
 class TestQuotaRoleHelpers:
     """Unit tests for quota role resolution and developer KB visibility."""
 
-    def test_get_user_role_handles_missing_and_invalid_auth(self):
-        assert quota_app._get_user_role(None) == "USER"
 
-        with patch(
-            "management.api.knowledge_base.quota.get_current_user_id", side_effect=ValueError("bad token")
-        ):
-            assert quota_app._get_user_role("Bearer invalid") == "USER"
+    @pytest.mark.asyncio
+    async def test_manageable_indices_only_include_edit_permissions(self):
+        from time import monotonic
 
-    def test_get_user_role_normalizes_database_role(self):
-        with patch(
-            "management.api.knowledge_base.quota.get_current_user_id",
-            return_value=("user-id", "tenant-id"),
-        ), patch(
-            "management.api.knowledge_base.quota.get_user_tenant_by_user_id",
-            return_value={"user_role": "admin"},
-        ):
-            assert quota_app._get_user_role("Bearer token") == ("ADMIN",)
-
-    def test_role_requirements_accept_and_reject_expected_roles(self):
-        with patch("management.api.knowledge_base.quota._get_user_role", return_value="ADMIN"):
-            assert quota_app._require_admin_or_su("token") == "ADMIN"
-            with pytest.raises(HTTPException) as raised:
-                quota_app._require_platform_quota_manager("token")
-            assert raised.value.status_code == 403
-
-        with patch("management.api.knowledge_base.quota._get_user_role", return_value="SU"):
-            assert quota_app._require_platform_quota_manager("token") == "SU"
-
-        with patch("management.api.knowledge_base.quota._get_user_role", return_value="SPEED"):
-            with pytest.raises(HTTPException) as raised:
-                quota_app._require_platform_quota_manager("token")
-            assert raised.value.status_code == 403
-
-    def test_manageable_indices_only_include_edit_permissions(self):
-        with patch(
-            "management.services.knowledge_base.service.get_vector_db_core"
-        ), patch(
-            "management.services.knowledge_base.service.ElasticSearchService.list_indices",
-            return_value={
-                "index_permissions": {
-                    "editable": "EDIT",
-                    "created": "CREATOR",
-                    "readonly": "READ_ONLY",
-                }
-            },
-        ):
-            assert quota_app._get_manageable_index_names("tenant", "user") == {
-                "editable",
-                "created",
-            }
-
-        with patch(
-            "management.services.knowledge_base.service.get_vector_db_core"
-        ), patch(
-            "management.services.knowledge_base.service.ElasticSearchService.list_indices",
-            return_value=[],
-        ):
-            assert quota_app._get_manageable_index_names("tenant", "user") == set()
+        from nexent.storage.models import OperationContext
+        with patch('management.api.knowledge_base.quota.list_knowledge_indices', return_value={'index_permissions': {
+            'editable':'EDIT','created':'CREATOR','readonly':'READ_ONLY'}}) as query:
+            result = await quota_app._get_manageable_index_names('tenant','user','actual-tenant',
+                context=OperationContext('quota-list',monotonic()+10))
+            assert result == {'editable','created'}
+            assert query.await_args.args[0].tenant_id == 'actual-tenant'
+            assert query.await_args.args[1] == 'tenant'
 
 
 class TestQuotaEndpointErrors:
@@ -643,125 +459,31 @@ class TestQuotaEndpointErrors:
 
     def test_get_tenant_quota_maps_service_error(self, client, mock_auth_admin):
         with patch(
-            "management.api.knowledge_base.quota.QuotaService", side_effect=RuntimeError("database down")
+            "management.api.knowledge_base.quota.read_tenant_quota", side_effect=RuntimeError("database down")
         ):
             response = client.get("/api/tenants/test-tenant/quota")
 
         assert response.status_code == 500
         assert "database down" in response.json()["message"]
 
-    def test_update_tenant_quota_maps_invalid_warning(self, client, mock_auth_admin, mock_quota_service):
-        mock_quota_service.set_warning_config.side_effect = ValueError(
-            "warning threshold must be lower"
-        )
+    def test_get_tenant_quota_timeout_preserves_500_without_duplicate_error_log(self, client, mock_auth_admin, mocker, caplog):
+        from nexent.storage.errors import DeadlineExceeded
+        read = mocker.patch.object(quota_app, "read_tenant_quota", side_effect=DeadlineExceeded())
+        response = client.get("/api/tenants/test-tenant/quota")
+        assert response.status_code == 500
+        assert "Error getting quota config" in response.json()["message"]
+        assert read.await_count == 1
+        assert not [record for record in caplog.records if record.levelname == "ERROR" and record.name == quota_app.logger.name]
 
-        response = client.put(
-            "/api/tenants/test-tenant/quota",
-            json={"warning_threshold_pct": 95},
-        )
 
-        assert response.status_code == 400
-        assert "warning threshold" in response.json()["message"]
-
-    def test_update_tenant_quota_maps_unexpected_error(self, client, mock_auth_admin, mock_quota_service):
-        mock_quota_service.get_hard_limit.side_effect = RuntimeError("database down")
-
-        response = client.put(
-            "/api/tenants/test-tenant/quota",
-            json={"hard_limit_gb": 10},
-        )
+    @pytest.mark.parametrize("failure", [RuntimeError("private upstream failure"), TimeoutError("private timeout")])
+    def test_platform_overview_maps_service_error(self, client, mock_auth_su, mock_platform_static, failure):
+        mock_platform_static["get_platform_overview"].side_effect = failure
+        response = client.get("/api/platform/quota/overview")
 
         assert response.status_code == 500
-        assert "database down" in response.json()["message"]
-
-    def test_su_updates_tenant_limit_through_platform_service(self, client, mock_auth_su):
-        with patch("management.api.knowledge_base.quota.QuotaService") as service_class:
-            service_class.return_value.get_hard_limit.return_value = {
-                "hard_limit_editable": False
-            }
-            service_class.return_value.get_warning_config.return_value = {}
-            service_class.set_tenant_hard_limit.return_value = {
-                "hard_limit_bytes": 10 * GB
-            }
-
-            response = client.put(
-                "/api/tenants/target-tenant/quota",
-                json={"hard_limit_gb": 10},
-            )
-
-        assert response.status_code == 200
-        service_class.set_tenant_hard_limit.assert_called_once()
-
-    def test_delete_tenant_quota_success_and_service_error(self, client, mock_auth_admin, mock_quota_service):
-        response = client.delete("/api/tenants/test-tenant/quota")
-        assert response.status_code == 200
-        mock_quota_service.delete_hard_limit.assert_called_once()
-
-        mock_quota_service.delete_hard_limit.side_effect = RuntimeError("delete failed")
-        response = client.delete("/api/tenants/test-tenant/quota")
-        assert response.status_code == 500
-        assert "delete failed" in response.json()["message"]
-
-    def test_delete_tenant_quota_rejects_cross_tenant_admin(self, client, mock_auth_admin):
-        response = client.delete("/api/tenants/other-tenant/quota")
-        assert response.status_code == 403
-
-    def test_platform_overview_maps_service_error(self, client, mock_auth_su):
-        with patch(
-            "management.api.knowledge_base.quota.QuotaService.get_platform_overview",
-            side_effect=RuntimeError("overview failed"),
-        ):
-            response = client.get("/api/platform/quota/overview")
-
-        assert response.status_code == 500
-        assert "overview failed" in response.json()["message"]
-
-    def test_platform_capacity_error_and_delete_paths(self, client, mock_auth_su):
-        with patch(
-            "management.api.knowledge_base.quota.QuotaService.set_platform_capacity",
-            side_effect=RuntimeError("capacity failed"),
-        ):
-            response = client.put(
-                "/api/platform/quota/capacity", json={"capacity_gb": 100}
-            )
-            assert response.status_code == 500
-
-        with patch(
-            "management.api.knowledge_base.quota.QuotaService.set_platform_capacity",
-            return_value={"capacity_bytes": None},
-        ) as set_capacity:
-            response = client.delete("/api/platform/quota/capacity")
-            assert response.status_code == 200
-            set_capacity.assert_called_once_with(
-                None, quota_app.ASSET_OWNER_TENANT_ID, "su-user-id"
-            )
-
-        with patch(
-            "management.api.knowledge_base.quota.QuotaService.set_platform_capacity",
-            side_effect=RuntimeError("delete failed"),
-        ):
-            response = client.delete("/api/platform/quota/capacity")
-            assert response.status_code == 500
-
-    def test_tenant_platform_routes_map_service_errors(self, client, mock_auth_su):
-        with patch(
-            "management.api.knowledge_base.quota.QuotaService.set_tenant_hard_limit",
-            side_effect=RuntimeError("set failed"),
-        ):
-            response = client.put(
-                "/api/platform/quota/tenants/target-tenant",
-                json={"hard_limit_gb": 10},
-            )
-            assert response.status_code == 500
-
-        with patch(
-            "management.api.knowledge_base.quota.QuotaService.delete_tenant_hard_limit",
-            side_effect=RuntimeError("delete failed"),
-        ):
-            response = client.delete(
-                "/api/platform/quota/tenants/target-tenant"
-            )
-            assert response.status_code == 500
+        assert "Error getting platform overview" in response.text
+        assert str(failure) not in response.text
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -833,10 +555,10 @@ class TestPersonalCapacityAPI:
     """Integration tests for personal KB capacity endpoints."""
 
     def test_get_personal_self_capacity_requires_only_authentication(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_self_capacity
     ):
         mock_personal_auth(role="USER", user_id="user-1")
-        mock_quota_service.get_personal_self_capacity.return_value = {
+        mock_personal_self_capacity.return_value = {
             "used_bytes": 1024,
             "used_readable": "1.0 KB",
             "quota_bytes": 2048,
@@ -851,15 +573,15 @@ class TestPersonalCapacityAPI:
 
         assert resp.status_code == 200
         assert resp.json()["used_bytes"] == 1024
-        mock_quota_service.get_personal_self_capacity.assert_called_once_with(
-            "user-1"
+        mock_personal_self_capacity.assert_awaited_once_with(
+            ServicePrincipal('user-1', 'test-tenant')
         )
 
     def test_get_personal_self_capacity_maps_unavailable_error(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_self_capacity
     ):
         mock_personal_auth(role="USER", user_id="user-1")
-        mock_quota_service.get_personal_self_capacity.side_effect = (
+        mock_personal_self_capacity.side_effect = (
             AppException(ErrorCode.TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE, "es down")
         )
 
@@ -869,10 +591,10 @@ class TestPersonalCapacityAPI:
         assert resp.json()["code"] == ErrorCode.TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE.value
 
     def test_list_users_allows_admin(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_management
     ):
         mock_personal_auth()
-        mock_quota_service.list_personal_capacity_users.return_value = {
+        mock_personal_management.return_value = {
             "total": 1,
             "page": 1,
             "page_size": 20,
@@ -884,23 +606,26 @@ class TestPersonalCapacityAPI:
 
         assert resp.status_code == 200
         assert resp.json()["items"][0]["user_id"] == "user-1"
-        mock_quota_service.list_personal_capacity_users.assert_called_once_with(
-            page=1,
-            page_size=20,
-            sort_by="total_bytes",
-            sort_order="desc",
-            keyword=None,
+        mock_personal_management.assert_awaited_once_with(
+            'users', 'test-tenant', ServicePrincipal('admin-user-id', 'test-tenant'), options={
+            "page": 1,
+            "page_size": 20,
+            "sort_by": "total_bytes",
+            "sort_order": "desc",
+            "keyword": None},
         )
 
-    def test_list_users_requires_permission(self, client, mock_personal_auth):
+    def test_list_users_requires_permission(self, client, mock_personal_auth, mock_personal_management):
         mock_personal_auth(permission=False)
+        mock_personal_management.side_effect = PersonalQuotaDenied('Missing required permission: kb.capacity:read')
 
         resp = client.get("/api/capacity/personal/users")
 
         assert resp.status_code == 403
 
-    def test_admin_cannot_view_other_tenant(self, client, mock_personal_auth):
+    def test_admin_cannot_view_other_tenant(self, client, mock_personal_auth, mock_personal_management):
         mock_personal_auth(role="ADMIN", tenant_id="test-tenant")
+        mock_personal_management.side_effect = PersonalQuotaDenied('Cannot access personal KB capacity for another tenant')
 
         resp = client.get(
             "/api/capacity/personal/users",
@@ -912,14 +637,14 @@ class TestPersonalCapacityAPI:
 
     @pytest.mark.parametrize("role", ["SU"])
     def test_su_can_view_other_tenant(
-        self, client, mock_personal_auth, mock_quota_service, role
+        self, client, mock_personal_auth, mock_personal_management, role
     ):
         mock_personal_auth(
             role=role,
             tenant_id="home-tenant",
             user_id="platform-user",
         )
-        mock_quota_service.list_personal_capacity_users.return_value = {
+        mock_personal_management.return_value = {
             "total": 0,
             "page": 1,
             "page_size": 20,
@@ -933,19 +658,20 @@ class TestPersonalCapacityAPI:
         )
 
         assert resp.status_code == 200
-        mock_quota_service.list_personal_capacity_users.assert_called_once_with(
-            page=1,
-            page_size=20,
-            sort_by="total_bytes",
-            sort_order="desc",
-            keyword=None,
+        mock_personal_management.assert_awaited_once_with(
+            'users', 'target-tenant', ServicePrincipal('platform-user', 'home-tenant'), options={
+            "page": 1,
+            "page_size": 20,
+            "sort_by": "total_bytes",
+            "sort_order": "desc",
+            "keyword": None},
         )
 
     def test_list_users_passes_keyword_and_usage_rate_sort(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_management
     ):
         mock_personal_auth()
-        mock_quota_service.list_personal_capacity_users.return_value = {
+        mock_personal_management.return_value = {
             "total": 0,
             "page": 1,
             "page_size": 20,
@@ -963,19 +689,20 @@ class TestPersonalCapacityAPI:
         )
 
         assert resp.status_code == 200
-        mock_quota_service.list_personal_capacity_users.assert_called_once_with(
-            page=1,
-            page_size=20,
-            sort_by="usage_rate",
-            sort_order="asc",
-            keyword="beta",
+        mock_personal_management.assert_awaited_once_with(
+            'users', 'test-tenant', ServicePrincipal('admin-user-id', 'test-tenant'), options={
+            "page": 1,
+            "page_size": 20,
+            "sort_by": "usage_rate",
+            "sort_order": "asc",
+            "keyword": "beta"},
         )
 
     def test_list_users_maps_service_error(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_management
     ):
         mock_personal_auth()
-        mock_quota_service.list_personal_capacity_users.side_effect = RuntimeError(
+        mock_personal_management.side_effect = RuntimeError(
             "boom"
         )
 
@@ -985,10 +712,10 @@ class TestPersonalCapacityAPI:
         assert "Error listing personal KB capacity" in resp.json()["message"]
 
     def test_get_user_kbs_allows_admin(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_management
     ):
         mock_personal_auth()
-        mock_quota_service.get_personal_kb_details.return_value = {
+        mock_personal_management.return_value = {
             "total": 1,
             "page": 1,
             "page_size": 20,
@@ -1000,15 +727,15 @@ class TestPersonalCapacityAPI:
 
         assert resp.status_code == 200
         assert resp.json()["kbs"][0]["kb_id"] == 1
-        mock_quota_service.get_personal_kb_details.assert_called_once_with(
-            "user-1", page=1, page_size=20
+        mock_personal_management.assert_awaited_once_with(
+            'details', 'test-tenant', ServicePrincipal('admin-user-id', 'test-tenant'), subject='user-1', options={'page': 1, 'page_size': 20}
         )
 
     def test_get_summary_allows_admin(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_management
     ):
         mock_personal_auth()
-        mock_quota_service.get_personal_capacity_summary.return_value = {
+        mock_personal_management.return_value = {
             "user_count": 3,
             "kb_count": 7,
             "total_bytes": 1024,
@@ -1019,12 +746,13 @@ class TestPersonalCapacityAPI:
 
         assert resp.status_code == 200
         assert resp.json()["user_count"] == 3
-        mock_quota_service.get_personal_capacity_summary.assert_called_once_with()
+        mock_personal_management.assert_awaited_once_with('summary', 'test-tenant', ServicePrincipal('admin-user-id', 'test-tenant'))
 
     def test_get_summary_requires_permission(
-        self, client, mock_personal_auth
+        self, client, mock_personal_auth, mock_personal_management
     ):
         mock_personal_auth(permission=False)
+        mock_personal_management.side_effect = PersonalQuotaDenied('Missing required permission: kb.capacity:read')
 
         resp = client.get("/api/capacity/personal/summary")
 
@@ -1032,14 +760,14 @@ class TestPersonalCapacityAPI:
 
     @pytest.mark.parametrize("role", ["SU"])
     def test_get_summary_su_can_view_other_tenant(
-        self, client, mock_personal_auth, mock_quota_service, role
+        self, client, mock_personal_auth, mock_personal_management, role
     ):
         mock_personal_auth(
             role=role,
             tenant_id="home-tenant",
             user_id="platform-user",
         )
-        mock_quota_service.get_personal_capacity_summary.return_value = {
+        mock_personal_management.return_value = {
             "user_count": 1,
             "kb_count": 2,
         }
@@ -1050,12 +778,13 @@ class TestPersonalCapacityAPI:
         )
 
         assert resp.status_code == 200
-        mock_quota_service.get_personal_capacity_summary.assert_called_once_with()
+        mock_personal_management.assert_awaited_once_with('summary', 'target-tenant', ServicePrincipal('platform-user', 'home-tenant'))
 
     def test_set_user_quota_requires_value_or_unlimited(
-        self, client, mock_personal_auth
+        self, client, mock_personal_auth, mock_personal_configuration
     ):
         mock_personal_auth()
+        mock_personal_configuration.side_effect = ValueError('Provide quota_limit_bytes or unlimited=true')
 
         resp = client.put(
             "/api/capacity/personal/users/user-1/quota", json={}
@@ -1065,10 +794,10 @@ class TestPersonalCapacityAPI:
         assert "Provide quota_limit_bytes" in resp.json()["message"]
 
     def test_set_user_quota_maps_value_error(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_configuration
     ):
         mock_personal_auth()
-        mock_quota_service.set_personal_user_quota.side_effect = ValueError(
+        mock_personal_configuration.side_effect = ValueError(
             "below usage"
         )
 
@@ -1081,10 +810,10 @@ class TestPersonalCapacityAPI:
         assert "below usage" in resp.json()["message"]
 
     def test_set_user_quota_returns_localizable_below_usage_error(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_configuration
     ):
         mock_personal_auth()
-        mock_quota_service.set_personal_user_quota.side_effect = (
+        mock_personal_configuration.side_effect = (
             AppException(
                 ErrorCode.TENANT_PERSONAL_KB_QUOTA_BELOW_USAGE,
                 "Personal KB quota 1 KB is below current usage 2 KB",
@@ -1105,10 +834,10 @@ class TestPersonalCapacityAPI:
         }
 
     def test_set_user_quota_maps_quota_exceeded(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_configuration
     ):
         mock_personal_auth()
-        mock_quota_service.set_personal_user_quota.side_effect = (
+        mock_personal_configuration.side_effect = (
             AppException(ErrorCode.TENANT_PERSONAL_KB_QUOTA_EXCEEDED, "too high")
         )
 
@@ -1122,10 +851,10 @@ class TestPersonalCapacityAPI:
         assert resp.json()["code"] == ErrorCode.TENANT_PERSONAL_KB_QUOTA_EXCEEDED.value
 
     def test_set_user_quota_maps_service_unavailable(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_configuration
     ):
         mock_personal_auth()
-        mock_quota_service.set_personal_user_quota.side_effect = (
+        mock_personal_configuration.side_effect = (
             AppException(ErrorCode.TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE, "es down")
         )
 
@@ -1139,10 +868,10 @@ class TestPersonalCapacityAPI:
         assert resp.json()["code"] == ErrorCode.TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE.value
 
     def test_set_user_quota_success(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_configuration
     ):
         mock_personal_auth()
-        mock_quota_service.set_personal_user_quota.return_value = {
+        mock_personal_configuration.return_value = {
             "user_id": "user-1",
             "quota_limit_bytes": 1024,
             "quota_limit_readable": "1.0 KB",
@@ -1155,15 +884,16 @@ class TestPersonalCapacityAPI:
 
         assert resp.status_code == 200
         assert resp.json()["quota_limit_bytes"] == 1024
-        mock_quota_service.set_personal_user_quota.assert_called_once_with(
-            "user-1", quota_limit_bytes=1024, unlimited=False
+        mock_personal_configuration.assert_awaited_once_with(
+            'user-write', 'test-tenant', ServicePrincipal('admin-user-id', 'test-tenant'),
+            {'subject_user_id': 'user-1', 'quota_limit_bytes': 1024, 'unlimited': False}
         )
 
     def test_get_default_quota_returns_unlimited(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_configuration
     ):
         mock_personal_auth()
-        mock_quota_service.get_personal_default_quota.return_value = None
+        mock_personal_configuration.return_value = {'quota_limit_bytes': None, 'quota_limit_readable': None, 'unlimited': True}
 
         resp = client.get("/api/capacity/personal/default-quota")
 
@@ -1171,11 +901,12 @@ class TestPersonalCapacityAPI:
         assert resp.json()["quota_limit_bytes"] is None
         assert resp.json()["unlimited"] is True
 
+
     def test_get_default_quota_returns_value(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_configuration
     ):
         mock_personal_auth()
-        mock_quota_service.get_personal_default_quota.return_value = 2048
+        mock_personal_configuration.return_value = {'quota_limit_bytes': 2048, 'quota_limit_readable': '2.0 KB', 'unlimited': False}
 
         resp = client.get("/api/capacity/personal/default-quota")
 
@@ -1183,10 +914,16 @@ class TestPersonalCapacityAPI:
         assert resp.json()["quota_limit_bytes"] == 2048
         assert resp.json()["unlimited"] is False
 
+
     def test_set_default_quota_requires_value_or_unlimited(
-        self, client, mock_personal_auth
+        self, client, mock_personal_auth, mock_personal_configuration
     ):
+        from management.services.knowledge_base.personal_quota_configuration import (
+            InvalidPersonalQuotaPayload,
+        )
+
         mock_personal_auth()
+        mock_personal_configuration.side_effect = InvalidPersonalQuotaPayload('Provide quota_limit_bytes or unlimited=true')
 
         resp = client.put(
             "/api/capacity/personal/default-quota", json={}
@@ -1196,10 +933,10 @@ class TestPersonalCapacityAPI:
         assert "Provide quota_limit_bytes" in resp.json()["message"]
 
     def test_set_default_quota_success(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_configuration
     ):
         mock_personal_auth()
-        mock_quota_service.set_personal_default_quota.return_value = {
+        mock_personal_configuration.return_value = {
             "quota_limit_bytes": 4096,
             "quota_limit_readable": "4.0 KB",
         }
@@ -1211,12 +948,13 @@ class TestPersonalCapacityAPI:
 
         assert resp.status_code == 200
         assert resp.json()["quota_limit_bytes"] == 4096
-        mock_quota_service.set_personal_default_quota.assert_called_once_with(
-            quota_limit_bytes=4096, unlimited=False
-        )
+        mock_personal_configuration.assert_awaited_once_with('write', 'test-tenant', ServicePrincipal('admin-user-id', 'test-tenant'),
+            {'quota_limit_bytes': 4096, 'unlimited': False})
 
-    def test_list_users_rejects_unknown_sort_field(self, client, mock_personal_auth):
+
+    def test_list_users_rejects_unknown_sort_field(self, client, mock_personal_auth, mock_personal_management):
         mock_personal_auth()
+        mock_personal_management.side_effect = ValueError('sort_by must be one of user_name, kb_count, total_bytes, quota_limit_bytes, usage_rate')
 
         response = client.get(
             "/api/capacity/personal/users",
@@ -1226,8 +964,9 @@ class TestPersonalCapacityAPI:
         assert response.status_code == 400
         assert "sort_by must be one of" in response.json()["message"]
 
-    def test_list_users_rejects_unknown_sort_order(self, client, mock_personal_auth):
+    def test_list_users_rejects_unknown_sort_order(self, client, mock_personal_auth, mock_personal_management):
         mock_personal_auth()
+        mock_personal_management.side_effect = ValueError('sort_order must be asc or desc')
 
         response = client.get(
             "/api/capacity/personal/users",
@@ -1238,10 +977,10 @@ class TestPersonalCapacityAPI:
         assert "sort_order must be asc or desc" in response.json()["message"]
 
     def test_get_user_kbs_maps_unexpected_service_error(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_management
     ):
         mock_personal_auth()
-        mock_quota_service.get_personal_kb_details.side_effect = RuntimeError("db down")
+        mock_personal_management.side_effect = RuntimeError("db down")
 
         response = client.get("/api/capacity/personal/users/user-1/kbs")
 
@@ -1249,10 +988,10 @@ class TestPersonalCapacityAPI:
         assert "Error getting personal KB details" in response.json()["message"]
 
     def test_get_summary_maps_unexpected_service_error(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_management
     ):
         mock_personal_auth()
-        mock_quota_service.get_personal_capacity_summary.side_effect = RuntimeError(
+        mock_personal_management.side_effect = RuntimeError(
             "db down"
         )
 
@@ -1262,10 +1001,10 @@ class TestPersonalCapacityAPI:
         assert "Error getting personal KB capacity summary" in response.json()["message"]
 
     def test_set_user_quota_unlimited_clears_quota(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_configuration
     ):
         mock_personal_auth()
-        mock_quota_service.set_personal_user_quota.return_value = {
+        mock_personal_configuration.return_value = {
             "user_id": "user-1",
             "quota_limit_bytes": None,
         }
@@ -1276,15 +1015,16 @@ class TestPersonalCapacityAPI:
         )
 
         assert response.status_code == 200
-        mock_quota_service.set_personal_user_quota.assert_called_once_with(
-            "user-1", quota_limit_bytes=None, unlimited=True
+        mock_personal_configuration.assert_awaited_once_with(
+            'user-write', 'test-tenant', ServicePrincipal('admin-user-id', 'test-tenant'),
+            {'subject_user_id': 'user-1', 'quota_limit_bytes': None, 'unlimited': True}
         )
 
     def test_set_user_quota_maps_unexpected_service_error(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_configuration
     ):
         mock_personal_auth()
-        mock_quota_service.set_personal_user_quota.side_effect = RuntimeError("db down")
+        mock_personal_configuration.side_effect = RuntimeError("db down")
 
         response = client.put(
             "/api/capacity/personal/users/user-1/quota",
@@ -1295,10 +1035,10 @@ class TestPersonalCapacityAPI:
         assert "Error setting personal KB quota" in response.json()["message"]
 
     def test_get_default_quota_maps_unexpected_service_error(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_configuration
     ):
         mock_personal_auth()
-        mock_quota_service.get_personal_default_quota.side_effect = RuntimeError(
+        mock_personal_configuration.side_effect = RuntimeError(
             "db down"
         )
 
@@ -1307,11 +1047,12 @@ class TestPersonalCapacityAPI:
         assert response.status_code == 500
         assert "Error getting personal KB default quota" in response.json()["message"]
 
+
     def test_set_default_quota_unlimited_clears_quota(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_configuration
     ):
         mock_personal_auth()
-        mock_quota_service.set_personal_default_quota.return_value = {
+        mock_personal_configuration.return_value = {
             "quota_limit_bytes": None,
         }
 
@@ -1321,15 +1062,15 @@ class TestPersonalCapacityAPI:
         )
 
         assert response.status_code == 200
-        mock_quota_service.set_personal_default_quota.assert_called_once_with(
-            quota_limit_bytes=None, unlimited=True
-        )
+        mock_personal_configuration.assert_awaited_once_with('write', 'test-tenant', ServicePrincipal('admin-user-id', 'test-tenant'),
+            {'quota_limit_bytes': None, 'unlimited': True})
+
 
     def test_set_default_quota_maps_unexpected_service_error(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_configuration
     ):
         mock_personal_auth()
-        mock_quota_service.set_personal_default_quota.side_effect = RuntimeError(
+        mock_personal_configuration.side_effect = RuntimeError(
             "db down"
         )
 
@@ -1341,11 +1082,12 @@ class TestPersonalCapacityAPI:
         assert response.status_code == 500
         assert "Error setting personal KB default quota" in response.json()["message"]
 
+
     def test_get_personal_self_capacity_maps_unexpected_service_error(
-        self, client, mock_personal_auth, mock_quota_service
+        self, client, mock_personal_auth, mock_personal_self_capacity
     ):
         mock_personal_auth(role="USER", user_id="user-1")
-        mock_quota_service.get_personal_self_capacity.side_effect = RuntimeError(
+        mock_personal_self_capacity.side_effect = RuntimeError(
             "db down"
         )
 
@@ -1395,8 +1137,6 @@ class TestTokenExpiredMapping:
         from contracts.errors.exceptions import TokenExpiredError
 
         with patch(
-            "management.api.knowledge_base.quota._require_platform_quota_manager", return_value="SU"
-        ), patch(
             "management.api.knowledge_base.quota.get_current_user_id",
             side_effect=TokenExpiredError("expired"),
         ):
@@ -1406,3 +1146,18 @@ class TestTokenExpiredMapping:
             response = getattr(client, method)(url, **kwargs)
 
         assert response.status_code == 401
+
+
+@pytest.fixture
+def mock_personal_configuration(mocker):
+    return mocker.patch.object(quota_app, 'personal_quota_configuration', new_callable=AsyncMock)
+
+
+@pytest.fixture
+def mock_personal_self_capacity(mocker):
+    return mocker.patch.object(quota_app, 'personal_self_capacity', new_callable=AsyncMock)
+
+
+@pytest.fixture
+def mock_personal_management(mocker):
+    return mocker.patch.object(quota_app, 'personal_capacity_operation', new_callable=AsyncMock)

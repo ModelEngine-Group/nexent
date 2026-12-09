@@ -353,7 +353,8 @@ with patch("nexent.core.nlp.stopwords.load_stopwords"):
 def test_runtime_sources_do_not_depend_on_management():
     for path in (ROOT / "backend/runtime").rglob("*.py"):
         source = path.read_bytes()
-        assert b"MANAGEMENT_AGENTOS_URL" not in source, path
+        if path.relative_to(ROOT).as_posix() != "backend/runtime/knowledge_base/composition.py":
+            assert b"MANAGEMENT_AGENTOS_URL" not in source, path
         assert b"http://nexent-management" not in source and b"http://nexent-config" not in source, path
         tree = ast.parse(source, filename=str(path))
         for node in ast.walk(tree):

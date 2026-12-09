@@ -58,7 +58,7 @@ if [ "$#" -eq 3 ]; then
 fi
 
 env_args=(
-  -e POSTGRES_HOST=postgres -e POSTGRES_USER=root -e POSTGRES_DB=nexent
+  -e POSTGRES_HOST=postgres -e POSTGRES_PORT=5432 -e POSTGRES_USER=root -e POSTGRES_DB=nexent
   -e "NEXENT_POSTGRES_PASSWORD=$password" -e REDIS_URL=redis://redis:6379/0
   -e "JWT_SECRET=$signing_key" -e GATEWAY_AUTH_ENABLED=false -e LANGFUSE_ENABLED=false
   -e MINIO_ENDPOINT=http://minio:9000
@@ -89,6 +89,12 @@ with build_opener(ProxyHandler({})).open(sys.argv[1], timeout=2) as response:
 check_shared_monitoring() {
   docker exec "$1" sh -ec '
     test -f /opt/infrastructure/monitoring/runtime.py
+    for launcher in /opt/backend/http/*_service.py; do
+      if [ -e "$launcher" ] || [ -L "$launcher" ]; then
+        echo "Unexpected HTTP launcher: $launcher" >&2
+        exit 1
+      fi
+    done
     if [ -d /opt/backend/ops ]; then
       echo "Unexpected Ops source in producer image" >&2
       exit 1
@@ -105,7 +111,7 @@ check_shared_monitoring() {
 
 docker run -d --name "$prefix-management" --network "$prefix" --network-alias management \
   "${env_args[@]}" --mount "type=bind,source=$repo/deploy/sql,target=/opt/nexent/sql,readonly" \
-  --entrypoint /opt/nexent/scripts/start-backend.sh "$1" python -m backend.http.config_service >/dev/null
+  --entrypoint /opt/nexent/scripts/start-backend.sh "$1" python -m management.launcher >/dev/null
 wait_ready "$prefix-management" 5010
 check_shared_monitoring "$prefix-management"
 docker exec "$prefix-management" sh -ec '
@@ -123,7 +129,7 @@ docker run -d --name "$prefix-runtime" --network "$prefix" --network-alias runti
   "${env_args[@]}" -e MONITORING_PROVIDER=otlp -e ENABLE_TELEMETRY=false \
   -e LOCAL_FILE_MONITORING_ENABLED=true -e TRAJECTORY_READ_ENABLED=false \
   --tmpfs /tmp/nexent-trajectory -e TRAJECTORY_ROOT_DIR=/tmp/nexent-trajectory \
-  --entrypoint /opt/nexent/scripts/start-backend.sh "$2" python -m backend.http.runtime_service >/dev/null
+  --entrypoint /opt/nexent/scripts/start-backend.sh "$2" python -m runtime.launcher >/dev/null
 wait_ready "$prefix-runtime" 5014
 check_shared_monitoring "$prefix-runtime"
 docker exec "$prefix-runtime" sh -ec '
@@ -155,7 +161,7 @@ docker run -d --name "$prefix-runtime-read" --network "$prefix" "${env_args[@]}"
   -e MONITORING_PROVIDER=otlp -e ENABLE_TELEMETRY=false \
   -e LOCAL_FILE_MONITORING_ENABLED=false -e TRAJECTORY_READ_ENABLED=true \
   --tmpfs /tmp/nexent-trajectory -e TRAJECTORY_ROOT_DIR=/tmp/nexent-trajectory \
-  --entrypoint /opt/nexent/scripts/start-backend.sh "$2" python -m backend.http.runtime_service >/dev/null
+  --entrypoint /opt/nexent/scripts/start-backend.sh "$2" python -m runtime.launcher >/dev/null
 wait_ready "$prefix-runtime-read" 5014
 
 for runtime in "$prefix-runtime" "$prefix-runtime-read"; do
@@ -222,7 +228,7 @@ done
 
 docker run -d --name "$prefix-mcp" --network "$prefix" "${env_args[@]}" \
   -e "NEXENT_MCP_INTERNAL_TOKEN=$signing_key" -e NEXENT_SQL_STARTUP_MODE=off -e OPS_MONITORING_ENABLED=false -e PYTHON_DOTENV_DISABLED=1 \
-  --entrypoint /opt/nexent/scripts/start-backend.sh "$1" python -m backend.http.mcp_service >/dev/null
+  --entrypoint /opt/nexent/scripts/start-backend.sh "$1" python -m backend.mcp.launcher >/dev/null
 wait_ready "$prefix-mcp" 5015 /tools/outer_api
 
 if [ "$#" -eq 3 ]; then
@@ -304,7 +310,7 @@ from urllib.request import ProxyHandler, build_opener
 
 from fastmcp import Client
 from fastmcp.client.transports import SSETransport
-from backend.http.mcp_service import get_registered_openapi_services, register_openapi_service
+from backend.mcp.launcher import get_registered_openapi_services, register_openapi_service
 
 opener = build_opener(ProxyHandler({}))
 url = "http://127.0.0.1:5011/mcp/smoke/sse"
@@ -346,12 +352,12 @@ PY
 docker exec "$prefix-mcp" test ! -d /opt/backend/ops
 if [ "$#" -eq 3 ]; then
   docker exec "$prefix-ops" sh -ec '
-    test ! -e /opt/backend/http/config_service.py
-    test ! -e /opt/backend/http/runtime_service.py
+    test ! -e /opt/backend/management/launcher.py
+    test ! -e /opt/backend/runtime/launcher.py
     test ! -e /opt/backend/management/api/application.py
     test ! -d /opt/backend/data_process
     test ! -d /opt/deploy/sql
     test ! -d /opt/sdk
   '
-  docker exec "$prefix-ops" test ! -e /opt/backend/http/mcp_service.py
+  docker exec "$prefix-ops" test ! -e /opt/backend/mcp/launcher.py
 fi

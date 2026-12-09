@@ -1054,6 +1054,8 @@ class NexentAgent(AgentResources):
             f.write("\n".join(lines) + "\n")
 
     def _resolve_tool_class(self, name):
+        if name == "KnowledgeBaseSearchTool":
+            return super()._resolve_tool_class(name)
         return globals().get(name)
 
     @contextmanager

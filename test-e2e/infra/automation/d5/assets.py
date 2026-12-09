@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """D5 assets, command gates and timing helpers."""
 
 from __future__ import annotations
@@ -59,7 +60,7 @@ async def run_posix_contract(contract: Path, *, timeout: float = 1200) -> tuple[
     if os.name != "nt":
         return await run_command(require_command("bash"), str(contract), timeout=timeout)
     docker = require_command("docker")
-    container = os.environ.get("NEXENT_TEST_CONFIG_CONTAINER", "nexent-config")
+    container = os.environ.get("NEXENT_TEST_CONFIG_CONTAINER", "nexent-management")
     code, image = await run_command(docker, "inspect", "--format", "{{.Image}}", container)
     if code or not image.strip().startswith("sha256:"):
         from shared.asset_registry import AssetDependencyError

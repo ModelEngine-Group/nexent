@@ -46,6 +46,12 @@ import { completeTrailingToolCalls } from "@/lib/toolCallStatus";
 import type { SourceAttributes } from "@/types/source";
 import { getAidpImageMarkerKey, getSourceAttributes } from "@/lib/source";
 import {
+  getKnowledgeSourceAttributes,
+  knowledgeImageRequest,
+  knowledgeReferenceKey,
+  parseKnowledgePictures,
+} from "@/lib/knowledgeReference";
+import {
   appendClarificationPart,
   isClarificationFallback,
   isHumanInteractionEvent,
@@ -1374,16 +1380,17 @@ export const searchImagesRegistry = new Map<
   Map<string, SearchSource>
 >();
 
-const AIDP_IMAGE_MARKER_PATTERN = /\/__aidp_image__\/([a-z]+\d+)/gi;
+const SEARCH_IMAGE_MARKER_PATTERN =
+  /\/__(?:aidp|knowledge)_image__\/([a-z]+\d+)/gi;
 const MARKDOWN_IMAGE_URL_PATTERN =
   /!\[[^\]]*\]\(\s*<?([^>\s)]+)>?(?:\s+["'][^)]*["'])?\s*\)/g;
 
-export function extractAidpImageKeys(texts: readonly string[]): string[] {
+export function extractSearchImageKeys(texts: readonly string[]): string[] {
   const keys: string[] = [];
   const seen = new Set<string>();
   for (const text of texts) {
-    AIDP_IMAGE_MARKER_PATTERN.lastIndex = 0;
-    for (const match of text.matchAll(AIDP_IMAGE_MARKER_PATTERN)) {
+    SEARCH_IMAGE_MARKER_PATTERN.lastIndex = 0;
+    for (const match of text.matchAll(SEARCH_IMAGE_MARKER_PATTERN)) {
       const key = match[1];
       if (!seen.has(key)) {
         seen.add(key);
@@ -1413,13 +1420,14 @@ export function extractMarkdownImageUrls(texts: readonly string[]): string[] {
 export const INDEPENDENT_AIDP_THUMBNAIL_PART = "ind-aidp-thumbnail";
 
 export function buildSearchThumbnailParts(
-  images: readonly Pick<SearchSource, "url" | "imageKey">[],
+  images: readonly Pick<SearchSource, "url" | "imageKey" | "fileRef" | "imageRef" | "legacyImageRef">[],
   answerTexts: readonly string[]
 ) {
   const displayedUrls = new Set(extractMarkdownImageUrls(answerTexts));
   const inlineImageKeys = new Set([...displayedUrls].map(getAidpImageMarkerKey));
   const parts: (
     | { type: "image"; image: string }
+    | { type: "text"; text: string }
     | { type: "data"; name: typeof INDEPENDENT_AIDP_THUMBNAIL_PART; data: string }
   )[] = [];
 
@@ -1429,7 +1437,15 @@ export function buildSearchThumbnailParts(
     }
   }
 
-  for (const { url } of images) {
+  for (const image of images) {
+    const { url, imageKey } = image;
+    if (imageKey && knowledgeImageRequest(image)) {
+      if (!inlineImageKeys.has(imageKey)) {
+        parts.push({ type: "text", text: `\n\n![${imageKey}](/__knowledge_image__/${imageKey})` });
+        inlineImageKeys.add(imageKey);
+      }
+      continue;
+    }
     if (displayedUrls.has(url)) continue;
     displayedUrls.add(url);
     // assistant-ui drops relative URLs in native image parts during history import.
@@ -2771,6 +2787,29 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       }
     };
 
+    const appendKnowledgeImages = (payload: unknown) => {
+      for (const picture of parseKnowledgePictures(payload)) {
+        const key = knowledgeReferenceKey(picture);
+        if (
+          searchImagesAccumulator.some(
+            (image) =>
+              knowledgeReferenceKey(image) === key &&
+              image.citeIndex === picture.citeIndex &&
+              image.toolSign === picture.toolSign
+          )
+        )
+          continue;
+        searchImagesAccumulator.push({
+          ...picture,
+          url: "",
+          title: "",
+          sourceType: "file",
+          isImage: true,
+          imageKey: `${picture.toolSign}${picture.citeIndex}`,
+        });
+      }
+    };
+
     const updateVerificationPanel = (result: VerificationContent): boolean => {
       // Each verification lifecycle begins with `start`. Create its card as
       // soon as that SSE event arrives so all following phases stream into it.
@@ -3096,6 +3135,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                 ? parsed.images_url
                 : [];
               appendSearchImages(imageUrls);
+              appendKnowledgeImages(parsed);
             } catch (e) {
               log.warn("[ChatModelAdapter] Failed to parse picture_web:", e);
             }
@@ -3373,10 +3413,17 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                 const citeIndex = result.cite_index ?? result.citeIndex ?? 0;
                 const imageMetadata = parseImageMetadata(result.text);
                 const resolvedUrl = imageMetadata?.image_url || url;
-                const text = imageMetadata ? "" : result.text;
+                const knowledgeAttributes =
+                  getKnowledgeSourceAttributes(result);
+                const text =
+                  imageMetadata || knowledgeImageRequest(knowledgeAttributes)
+                    ? ""
+                    : result.text;
                 const isImage =
                   result.score_details?.chunk_type === "image" ||
-                  Boolean(imageMetadata);
+                  Boolean(
+                    imageMetadata || knowledgeImageRequest(knowledgeAttributes)
+                  );
                 const retrievalHighlightTerms = getRetrievalHighlightTerms(
                   result.score_details
                 );
@@ -3403,6 +3450,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                     isImage,
                     imageKey: result.image_key,
                     retrievalHighlightTerms,
+                    ...knowledgeAttributes,
                     ...getSourceAttributes(
                       result.search_type,
                       result.score_details
@@ -3427,6 +3475,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                     isImage,
                     imageKey: result.image_key,
                     retrievalHighlightTerms,
+                    ...knowledgeAttributes,
                     ...getSourceAttributes(
                       result.search_type,
                       result.score_details
@@ -3562,6 +3611,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                 ? parsed.images_url
                 : [];
               appendSearchImages(imageUrls);
+              appendKnowledgeImages(parsed);
             } catch (e) {
               log.warn("[ChatModelAdapter] Failed to parse picture_web:", e);
             }
@@ -3717,10 +3767,18 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                   const citeIndex = result.cite_index ?? result.citeIndex ?? 0;
                   const imageMetadata = parseImageMetadata(result.text);
                   const resolvedUrl = imageMetadata?.image_url || url;
-                  const text = imageMetadata ? "" : result.text;
+                  const knowledgeAttributes =
+                    getKnowledgeSourceAttributes(result);
+                  const text =
+                    imageMetadata || knowledgeImageRequest(knowledgeAttributes)
+                      ? ""
+                      : result.text;
                   const isImage =
                     result.score_details?.chunk_type === "image" ||
-                    Boolean(imageMetadata);
+                    Boolean(
+                      imageMetadata ||
+                      knowledgeImageRequest(knowledgeAttributes)
+                    );
                   const retrievalHighlightTerms = getRetrievalHighlightTerms(
                     result.score_details
                   );
@@ -3747,6 +3805,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                       isImage,
                       imageKey: result.image_key,
                       retrievalHighlightTerms,
+                      ...knowledgeAttributes,
                       ...getSourceAttributes(
                         result.search_type,
                         result.score_details
@@ -3771,6 +3830,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                       isImage,
                       imageKey: result.image_key,
                       retrievalHighlightTerms,
+                      ...knowledgeAttributes,
                       ...getSourceAttributes(
                         result.search_type,
                         result.score_details
@@ -3810,13 +3870,19 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       const answerTexts = contentParts.flatMap((part) =>
         part?.type === "text" && typeof part.text === "string" ? [part.text] : []
       );
-      const answerImageKeys = extractAidpImageKeys(answerTexts);
+      const answerImageKeys = extractSearchImageKeys(answerTexts);
       const imageMetadata = searchSourcesAccumulator.filter(
         (source) => source.isImage
       );
       const matchedImageSources = new Set<SearchSource>();
       for (const [index, image] of searchImagesAccumulator.entries()) {
         const metadata = imageMetadata.find((source) => {
+          if (knowledgeImageRequest(image))
+            return (
+              knowledgeReferenceKey(source) === knowledgeReferenceKey(image) &&
+              source.citeIndex === image.citeIndex &&
+              source.toolSign === image.toolSign
+            );
           if (!source.url || matchedImageSources.has(source)) return false;
           const relativeUrl = source.url.replace(/^\/+/, "");
           return image.url.endsWith(relativeUrl);
@@ -3835,7 +3901,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           url: image.url,
           title: metadata?.title || image.title,
           text: metadata?.text || image.text,
-          sourceType: "url",
+          sourceType: knowledgeImageRequest(image) ? "file" : "url",
           isImage: true,
           imageKey,
         };
@@ -3881,6 +3947,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             searchType: source.searchType,
             sourceMetadata: source.sourceMetadata,
             sourceReference: source.sourceReference,
+            fileRef: source.fileRef,
+            imageRef: source.imageRef,
+            legacyImageRef: source.legacyImageRef,
+            sourceLocation: source.sourceLocation,
             publishedDate: source.publishedDate,
             messageId, // used by thread.tsx / MarkdownText to look up from registry
           });
@@ -3901,6 +3971,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           searchType: image.searchType,
           sourceMetadata: image.sourceMetadata,
           sourceReference: image.sourceReference,
+          fileRef: image.fileRef,
+          imageRef: image.imageRef,
+          legacyImageRef: image.legacyImageRef,
+          sourceLocation: image.sourceLocation,
           messageId,
         });
       }

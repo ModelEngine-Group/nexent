@@ -15,10 +15,10 @@ from test.common.test_mocks import setup_common_mocks, patch_minio_client_initia
 mocks = setup_common_mocks()
 
 # Mock the specific database modules that datamate_service imports
-knowledge_db_mock = MagicMock()
-knowledge_db_mock.upsert_knowledge_record = MagicMock()
-knowledge_db_mock.get_knowledge_info_by_tenant_and_source = MagicMock()
-knowledge_db_mock.delete_knowledge_record = MagicMock()
+catalog_mock = MagicMock()
+catalog_mock.upsert_datamate_record = MagicMock()
+catalog_mock.list_datamate_records = MagicMock()
+catalog_mock.delete_datamate_record = MagicMock()
 
 # Mock database client and models
 database_client_mock = MagicMock()
@@ -70,7 +70,7 @@ sqlalchemy_mock.exc = sqlalchemy_exc_mock
 sqlalchemy_mock.sql = sqlalchemy_sql_mock
 
 # Set up sys.modules mocks
-sys.modules['management.db.knowledge_base.repository'] = knowledge_db_mock
+
 sys.modules['infrastructure.rdb.client'] = database_client_mock
 sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
 from test.common.database_stubs import install_serialization_stub
@@ -88,6 +88,8 @@ install_shared_contract_stub(consts_exceptions_mock, 'exceptions')
 sys.modules['sqlalchemy'] = sqlalchemy_mock
 sys.modules['sqlalchemy.exc'] = sqlalchemy_exc_mock
 sys.modules['sqlalchemy.sql'] = sqlalchemy_sql_mock
+sys.modules['management.services.knowledge_base.providers.configuration'] = MagicMock()
+sys.modules['management.services.knowledge_base.providers.catalog'] = catalog_mock
 
 # Patch storage factory before importing the module under test
 with patch_minio_client_initialization():
@@ -108,11 +110,11 @@ def mock_datamate_sync_setup(monkeypatch):
         "management.services.knowledge_base.providers.datamate.MODEL_ENGINE_ENABLED", "true"
     )
 
-    # Mock tenant_config_manager to return a valid DataMate URL
+    # Mock the tenant-scoped SI URL reader to return a valid DataMate URL
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = "http://datamate.example.com"
+    mock_config_manager.return_value = "http://datamate.example.com"
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", mock_config_manager
     )
 
     return mock_config_manager
@@ -136,27 +138,27 @@ def test_get_datamate_core_success(monkeypatch):
     """Test _get_datamate_core function with valid configuration."""
     # Mock DATAMATE_URL constant in the service module
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.DATAMATE_URL", "DATAMATE_URL"
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", MagicMock()
     )
 
-    # Mock tenant_config_manager
+    # Mock the tenant-scoped SI URL reader
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = "http://datamate.example.com"
+    mock_config_manager.return_value = "http://datamate.example.com"
 
     # Mock DataMateCore
     mock_datamate_core = MagicMock()
     datamate_core_class = MagicMock(return_value=mock_datamate_core)
 
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager)
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", mock_config_manager)
     monkeypatch.setattr(
         "management.services.knowledge_base.providers.datamate.DataMateCore", datamate_core_class)
 
     result = _get_datamate_core("tenant1")
 
     assert result == mock_datamate_core
-    mock_config_manager.get_app_config.assert_called_once_with(
-        "DATAMATE_URL", tenant_id="tenant1")
+    mock_config_manager.assert_called_once_with(
+        "tenant1")
     datamate_core_class.assert_called_once_with(
         base_url="http://datamate.example.com", verify_ssl=True)
 
@@ -165,27 +167,27 @@ def test_get_datamate_core_https_ssl_verification(monkeypatch):
     """Test _get_datamate_core function with HTTPS URL disables SSL verification."""
     # Mock DATAMATE_URL constant in the service module
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.DATAMATE_URL", "DATAMATE_URL"
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", MagicMock()
     )
 
-    # Mock tenant_config_manager
+    # Mock the tenant-scoped SI URL reader
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = "https://datamate.example.com"
+    mock_config_manager.return_value = "https://datamate.example.com"
 
     # Mock DataMateCore
     mock_datamate_core = MagicMock()
     datamate_core_class = MagicMock(return_value=mock_datamate_core)
 
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager)
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", mock_config_manager)
     monkeypatch.setattr(
         "management.services.knowledge_base.providers.datamate.DataMateCore", datamate_core_class)
 
     result = _get_datamate_core("tenant1")
 
     assert result == mock_datamate_core
-    mock_config_manager.get_app_config.assert_called_once_with(
-        "DATAMATE_URL", tenant_id="tenant1")
+    mock_config_manager.assert_called_once_with(
+        "tenant1")
     datamate_core_class.assert_called_once_with(
         base_url="https://datamate.example.com", verify_ssl=False)
 
@@ -194,27 +196,27 @@ def test_get_datamate_core_http_ssl_verification(monkeypatch):
     """Test _get_datamate_core function with HTTP URL enables SSL verification."""
     # Mock DATAMATE_URL constant in the service module
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.DATAMATE_URL", "DATAMATE_URL"
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", MagicMock()
     )
 
-    # Mock tenant_config_manager
+    # Mock the tenant-scoped SI URL reader
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = "http://datamate.example.com"
+    mock_config_manager.return_value = "http://datamate.example.com"
 
     # Mock DataMateCore
     mock_datamate_core = MagicMock()
     datamate_core_class = MagicMock(return_value=mock_datamate_core)
 
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager)
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", mock_config_manager)
     monkeypatch.setattr(
         "management.services.knowledge_base.providers.datamate.DataMateCore", datamate_core_class)
 
     result = _get_datamate_core("tenant1")
 
     assert result == mock_datamate_core
-    mock_config_manager.get_app_config.assert_called_once_with(
-        "DATAMATE_URL", tenant_id="tenant1")
+    mock_config_manager.assert_called_once_with(
+        "tenant1")
     datamate_core_class.assert_called_once_with(
         base_url="http://datamate.example.com", verify_ssl=True)
 
@@ -223,23 +225,23 @@ def test_get_datamate_core_missing_config(monkeypatch):
     """Test _get_datamate_core function with missing configuration."""
     # Mock DATAMATE_URL constant in the service module
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.DATAMATE_URL", "DATAMATE_URL"
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", MagicMock()
     )
 
-    # Mock tenant_config_manager to return None
+    # Mock the tenant-scoped SI URL reader to return None
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = None
+    mock_config_manager.return_value = None
 
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager)
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", mock_config_manager)
 
     with pytest.raises(ValueError) as excinfo:
         _get_datamate_core("tenant1")
 
     assert "DataMate URL not configured for tenant tenant1" in str(
         excinfo.value)
-    mock_config_manager.get_app_config.assert_called_once_with(
-        "DATAMATE_URL", tenant_id="tenant1")
+    mock_config_manager.assert_called_once_with(
+        "tenant1")
 
 
 @pytest.mark.asyncio
@@ -291,12 +293,12 @@ async def test_fetch_datamate_knowledge_base_file_list_failure(monkeypatch):
 async def test_create_datamate_knowledge_records_success(monkeypatch):
     """Test _create_datamate_knowledge_records function with successful record creation."""
     # Reset mock state from previous tests
-    knowledge_db_mock.upsert_knowledge_record.side_effect = None
-    knowledge_db_mock.upsert_knowledge_record.reset_mock()
+    catalog_mock.upsert_datamate_record.side_effect = None
+    catalog_mock.upsert_datamate_record.reset_mock()
 
     # Mock upsert_knowledge_record
     mock_created_record = {"id": "record1", "index_name": "kb1"}
-    knowledge_db_mock.upsert_knowledge_record.return_value = mock_created_record
+    catalog_mock.upsert_datamate_record.return_value = mock_created_record
 
     result = await _create_datamate_knowledge_records(
         knowledge_base_ids=["kb1", "kb2"],
@@ -311,10 +313,10 @@ async def test_create_datamate_knowledge_records_success(monkeypatch):
     assert result[1] == mock_created_record
 
     # Verify upsert_knowledge_record was called twice
-    assert knowledge_db_mock.upsert_knowledge_record.call_count == 2
+    assert catalog_mock.upsert_datamate_record.call_count == 2
 
     # Check the call arguments for first record
-    first_call_args = knowledge_db_mock.upsert_knowledge_record.call_args_list[0][0][0]
+    first_call_args = catalog_mock.upsert_datamate_record.call_args_list[0][0][0]
     assert first_call_args["index_name"] == "kb1"
     assert first_call_args["knowledge_name"] == "Knowledge Base 1"
     assert first_call_args["tenant_id"] == "tenant1"
@@ -326,10 +328,10 @@ async def test_create_datamate_knowledge_records_success(monkeypatch):
 async def test_create_datamate_knowledge_records_partial_failure(monkeypatch):
     """Test _create_datamate_knowledge_records function with partial failure."""
     # Reset mock state from previous tests
-    knowledge_db_mock.upsert_knowledge_record.reset_mock()
+    catalog_mock.upsert_datamate_record.reset_mock()
 
     # Mock upsert_knowledge_record to fail on second call
-    knowledge_db_mock.upsert_knowledge_record.side_effect = [
+    catalog_mock.upsert_datamate_record.side_effect = [
         {"id": "record1", "index_name": "kb1"},  # First call succeeds
         Exception("Database error")  # Second call fails
     ]
@@ -347,16 +349,16 @@ async def test_create_datamate_knowledge_records_partial_failure(monkeypatch):
     assert result[0]["id"] == "record1"
 
     # Verify upsert_knowledge_record was called twice (second failed but didn't crash)
-    assert knowledge_db_mock.upsert_knowledge_record.call_count == 2
+    assert catalog_mock.upsert_datamate_record.call_count == 2
 
 
 @pytest.mark.asyncio
 async def test_sync_datamate_knowledge_bases_success(monkeypatch, mock_datamate_sync_setup):
     """Test sync_datamate_knowledge_bases_and_create_records with successful sync."""
     # Reset mock state from previous tests
-    knowledge_db_mock.get_knowledge_info_by_tenant_and_source.reset_mock()
-    knowledge_db_mock.upsert_knowledge_record.reset_mock()
-    knowledge_db_mock.delete_knowledge_record.reset_mock()
+    catalog_mock.list_datamate_records.reset_mock()
+    catalog_mock.upsert_datamate_record.reset_mock()
+    catalog_mock.delete_datamate_record.reset_mock()
 
     # Mock the _get_datamate_core function - now accepts two parameters
     fake_core = MagicMock()
@@ -377,11 +379,11 @@ async def test_sync_datamate_knowledge_bases_success(monkeypatch, mock_datamate_
 
     # Mock database functions that are imported directly
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.get_knowledge_info_by_tenant_and_source",
+        "management.services.knowledge_base.providers.datamate.list_datamate_records",
         MagicMock(return_value=[])
     )
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.delete_knowledge_record",
+        "management.services.knowledge_base.providers.datamate.delete_datamate_record",
         MagicMock(return_value=True)
     )
 
@@ -409,9 +411,9 @@ async def test_sync_datamate_knowledge_bases_success(monkeypatch, mock_datamate_
 async def test_sync_datamate_knowledge_bases_no_indices(monkeypatch, mock_datamate_sync_setup):
     """Test sync_datamate_knowledge_bases_and_create_records when no knowledge bases exist."""
     # Reset mock state from previous tests
-    knowledge_db_mock.get_knowledge_info_by_tenant_and_source.reset_mock()
-    knowledge_db_mock.upsert_knowledge_record.reset_mock()
-    knowledge_db_mock.delete_knowledge_record.reset_mock()
+    catalog_mock.list_datamate_records.reset_mock()
+    catalog_mock.upsert_datamate_record.reset_mock()
+    catalog_mock.delete_datamate_record.reset_mock()
 
     # Mock the _get_datamate_core function - now accepts two parameters
     fake_core = MagicMock()
@@ -436,9 +438,9 @@ async def test_sync_datamate_knowledge_bases_no_indices(monkeypatch, mock_datama
 async def test_sync_datamate_knowledge_bases_with_deletions(monkeypatch, mock_datamate_sync_setup):
     """Test sync_datamate_knowledge_bases_and_create_records with soft deletions."""
     # Reset mock state from previous tests
-    knowledge_db_mock.get_knowledge_info_by_tenant_and_source.reset_mock()
-    knowledge_db_mock.upsert_knowledge_record.reset_mock()
-    knowledge_db_mock.delete_knowledge_record.reset_mock()
+    catalog_mock.list_datamate_records.reset_mock()
+    catalog_mock.upsert_datamate_record.reset_mock()
+    catalog_mock.delete_datamate_record.reset_mock()
 
     # Mock the _get_datamate_core function - now accepts two parameters
     fake_core = MagicMock()
@@ -462,11 +464,11 @@ async def test_sync_datamate_knowledge_bases_with_deletions(monkeypatch, mock_da
     mock_delete_record = MagicMock(return_value=True)
 
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.get_knowledge_info_by_tenant_and_source",
+        "management.services.knowledge_base.providers.datamate.list_datamate_records",
         mock_get_knowledge_info
     )
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.delete_knowledge_record",
+        "management.services.knowledge_base.providers.datamate.delete_datamate_record",
         mock_delete_record
     )
 
@@ -484,7 +486,8 @@ async def test_sync_datamate_knowledge_bases_with_deletions(monkeypatch, mock_da
     # kb2 should be deleted
     mock_delete_record.assert_called_once_with({
         "index_name": "kb2",
-        "user_id": "user1"
+        "user_id": "user1",
+        "tenant_id": "tenant1",
     })
 
 
@@ -496,11 +499,11 @@ async def test_sync_datamate_knowledge_bases_datamate_url_not_configured(monkeyp
         "management.services.knowledge_base.providers.datamate.MODEL_ENGINE_ENABLED", "true"
     )
 
-    # Mock tenant_config_manager to return None (no DataMate URL configured)
+    # Mock the tenant-scoped SI URL reader to return None (no DataMate URL configured)
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = None
+    mock_config_manager.return_value = None
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", mock_config_manager
     )
 
     # Mock logger to capture warning message
@@ -534,11 +537,11 @@ async def test_sync_datamate_knowledge_bases_datamate_url_empty_string(monkeypat
         "management.services.knowledge_base.providers.datamate.MODEL_ENGINE_ENABLED", "true"
     )
 
-    # Mock tenant_config_manager to return empty string
+    # Mock the tenant-scoped SI URL reader to return empty string
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = ""
+    mock_config_manager.return_value = ""
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", mock_config_manager
     )
 
     # Mock logger to capture warning message
@@ -571,9 +574,9 @@ async def test_sync_datamate_knowledge_bases_error_handling(monkeypatch):
         MagicMock(side_effect=Exception("API connection failed"))
     )
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = "http://datamate.example.com"
+    mock_config_manager.return_value = "http://datamate.example.com"
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager",
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url",
         mock_config_manager,
     )
 
@@ -588,9 +591,9 @@ async def test_sync_datamate_knowledge_bases_error_handling(monkeypatch):
 async def test_sync_datamate_knowledge_bases_with_custom_datamate_url(monkeypatch, mock_datamate_sync_setup):
     """Test sync_datamate_knowledge_bases_and_create_records with custom datamate_url from request."""
     # Reset mock state from previous tests
-    knowledge_db_mock.get_knowledge_info_by_tenant_and_source.reset_mock()
-    knowledge_db_mock.upsert_knowledge_record.reset_mock()
-    knowledge_db_mock.delete_knowledge_record.reset_mock()
+    catalog_mock.list_datamate_records.reset_mock()
+    catalog_mock.upsert_datamate_record.reset_mock()
+    catalog_mock.delete_datamate_record.reset_mock()
 
     # Custom datamate URL provided in request - should be used directly
     custom_datamate_url = "http://custom-datamate.example.com:8080"
@@ -619,11 +622,11 @@ async def test_sync_datamate_knowledge_bases_with_custom_datamate_url(monkeypatc
 
     # Mock database functions that are imported directly
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.get_knowledge_info_by_tenant_and_source",
+        "management.services.knowledge_base.providers.datamate.list_datamate_records",
         MagicMock(return_value=[])
     )
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.delete_knowledge_record",
+        "management.services.knowledge_base.providers.datamate.delete_datamate_record",
         MagicMock(return_value=True)
     )
 
@@ -659,11 +662,11 @@ async def test_sync_datamate_knowledge_bases_with_none_datamate_url(monkeypatch)
         "management.services.knowledge_base.providers.datamate.MODEL_ENGINE_ENABLED", "true"
     )
 
-    # Mock tenant_config_manager to return a configured URL
+    # Mock the tenant-scoped SI URL reader to return a configured URL
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = "http://tenant-configured.example.com"
+    mock_config_manager.return_value = "http://tenant-configured.example.com"
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", mock_config_manager
     )
 
     # Mock the _get_datamate_core function
@@ -688,11 +691,11 @@ async def test_sync_datamate_knowledge_bases_with_none_datamate_url(monkeypatch)
 
     # Mock database functions
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.get_knowledge_info_by_tenant_and_source",
+        "management.services.knowledge_base.providers.datamate.list_datamate_records",
         MagicMock(return_value=[])
     )
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.delete_knowledge_record",
+        "management.services.knowledge_base.providers.datamate.delete_datamate_record",
         MagicMock(return_value=True)
     )
 
@@ -726,11 +729,11 @@ async def test_sync_datamate_knowledge_bases_with_empty_datamate_url(monkeypatch
         "management.services.knowledge_base.providers.datamate.MODEL_ENGINE_ENABLED", "true"
     )
 
-    # Mock tenant_config_manager to return a configured URL
+    # Mock the tenant-scoped SI URL reader to return a configured URL
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = "http://fallback-url.example.com"
+    mock_config_manager.return_value = "http://fallback-url.example.com"
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", mock_config_manager
     )
 
     # Mock the _get_datamate_core function
@@ -755,11 +758,11 @@ async def test_sync_datamate_knowledge_bases_with_empty_datamate_url(monkeypatch
 
     # Mock database functions
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.get_knowledge_info_by_tenant_and_source",
+        "management.services.knowledge_base.providers.datamate.list_datamate_records",
         MagicMock(return_value=[])
     )
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.delete_knowledge_record",
+        "management.services.knowledge_base.providers.datamate.delete_datamate_record",
         MagicMock(return_value=True)
     )
 
@@ -818,11 +821,11 @@ async def test_sync_datamate_knowledge_bases_with_https_datamate_url(monkeypatch
 
     # Mock database functions
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.get_knowledge_info_by_tenant_and_source",
+        "management.services.knowledge_base.providers.datamate.list_datamate_records",
         MagicMock(return_value=[])
     )
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.delete_knowledge_record",
+        "management.services.knowledge_base.providers.datamate.delete_datamate_record",
         MagicMock(return_value=True)
     )
 
@@ -855,11 +858,11 @@ async def test_check_datamate_connection_success(monkeypatch):
         "management.services.knowledge_base.providers.datamate.MODEL_ENGINE_ENABLED", "true"
     )
 
-    # Mock tenant_config_manager to return a configured URL
+    # Mock the tenant-scoped SI URL reader to return a configured URL
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = "http://datamate.example.com"
+    mock_config_manager.return_value = "http://datamate.example.com"
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", mock_config_manager
     )
 
     # Mock the _get_datamate_core function
@@ -926,11 +929,11 @@ async def test_check_datamate_connection_url_not_configured(monkeypatch):
         "management.services.knowledge_base.providers.datamate.MODEL_ENGINE_ENABLED", "true"
     )
 
-    # Mock tenant_config_manager to return None (no DataMate URL configured)
+    # Mock the tenant-scoped SI URL reader to return None (no DataMate URL configured)
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = None
+    mock_config_manager.return_value = None
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", mock_config_manager
     )
 
     # Mock logger to capture warning message
@@ -960,11 +963,11 @@ async def test_check_datamate_connection_empty_url(monkeypatch):
         "management.services.knowledge_base.providers.datamate.MODEL_ENGINE_ENABLED", "true"
     )
 
-    # Mock tenant_config_manager to return empty string
+    # Mock the tenant-scoped SI URL reader to return empty string
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = ""
+    mock_config_manager.return_value = ""
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", mock_config_manager
     )
 
     # Mock logger to capture warning message
@@ -992,11 +995,11 @@ async def test_check_datamate_connection_api_error(monkeypatch):
         "management.services.knowledge_base.providers.datamate.MODEL_ENGINE_ENABLED", "true"
     )
 
-    # Mock tenant_config_manager to return a configured URL
+    # Mock the tenant-scoped SI URL reader to return a configured URL
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = "http://datamate.example.com"
+    mock_config_manager.return_value = "http://datamate.example.com"
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", mock_config_manager
     )
 
     # Mock the _get_datamate_core function to raise an exception
@@ -1082,11 +1085,11 @@ async def test_check_datamate_connection_with_none_url(monkeypatch):
         "management.services.knowledge_base.providers.datamate.MODEL_ENGINE_ENABLED", "true"
     )
 
-    # Mock tenant_config_manager to return a configured URL
+    # Mock the tenant-scoped SI URL reader to return a configured URL
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = "http://tenant-configured.example.com"
+    mock_config_manager.return_value = "http://tenant-configured.example.com"
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", mock_config_manager
     )
 
     # Mock the _get_datamate_core function
@@ -1180,11 +1183,11 @@ async def test_check_datamate_connection_configuration_error(monkeypatch):
         "management.services.knowledge_base.providers.datamate.MODEL_ENGINE_ENABLED", "true"
     )
 
-    # Mock tenant_config_manager to return a configured URL
+    # Mock the tenant-scoped SI URL reader to return a configured URL
     mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = "http://datamate.example.com"
+    mock_config_manager.return_value = "http://datamate.example.com"
     monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager
+        "management.services.knowledge_base.providers.datamate.datamate_configuration_url", mock_config_manager
     )
 
     # Mock the _get_datamate_core function to raise ValueError (configuration error)

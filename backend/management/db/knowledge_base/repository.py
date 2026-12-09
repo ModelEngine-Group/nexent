@@ -1,4 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from infrastructure.system_configuration.runtime import get_config_snapshot
 
 import logging
 import uuid
@@ -8,7 +9,11 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import func, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from infrastructure.system_configuration.runtime import get_config_snapshot
+from contracts.constants.environment import (
+    MAX_KNOWLEDGE_BASES_PER_TENANT,
+    MAX_KNOWLEDGE_BASES_PER_USER,
+    MAX_PRIVILEGED_KNOWLEDGE_BASES_PER_USER,
+)
 from contracts.constants.constants import VALID_SUMMARY_FREQUENCIES
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, DuplicateError
@@ -219,66 +224,6 @@ def create_knowledge_record(query: Dict[str, Any]) -> Dict[str, Any]:
         raise e
 
 
-def upsert_knowledge_record(query: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Create or update a knowledge base record (upsert operation).
-    If a record with the same index_name and tenant_id exists, update it.
-    Otherwise, create a new record.
-
-    Args:
-        query: Dictionary containing knowledge base data, must include:
-            - index_name: Knowledge base name (used as unique identifier)
-            - tenant_id: Tenant ID
-            - knowledge_name: User-facing knowledge base name
-            - knowledge_describe: Knowledge base description
-            - knowledge_sources: Knowledge base sources (optional, default 'elasticsearch')
-            - embedding_model_name: Embedding model name
-            - user_id: User ID for created_by and updated_by fields
-
-    Returns:
-        Dict[str, Any]: Dictionary with 'knowledge_id' and 'index_name'
-    """
-    try:
-        with get_db_session() as session:
-            # Check if record exists
-            existing_record = (
-                session.query(KnowledgeRecord)
-                .filter(
-                    KnowledgeRecord.index_name == query["index_name"],
-                    KnowledgeRecord.tenant_id == query["tenant_id"],
-                    KnowledgeRecord.delete_flag != "Y",
-                )
-                .first()
-            )
-
-            if existing_record:
-                # Update existing record
-                existing_record.knowledge_name = query.get("knowledge_name") or query.get("index_name")
-                existing_record.knowledge_describe = query.get("knowledge_describe", "")
-                existing_record.knowledge_sources = query.get("knowledge_sources", "elasticsearch")
-                existing_record.embedding_model_name = query.get("embedding_model_name")
-                existing_record.embedding_model_id = query.get("embedding_model_id")
-                existing_record.updated_by = query.get("user_id")
-                existing_record.update_time = func.current_timestamp()
-
-                # Update per-KB soft quota if provided
-                if "quota_limit_bytes" in query:
-                    existing_record.quota_limit_bytes = query["quota_limit_bytes"]
-
-                session.flush()
-                session.commit()
-                return {
-                    "knowledge_id": existing_record.knowledge_id,
-                    "index_name": existing_record.index_name,
-                    "knowledge_name": existing_record.knowledge_name,
-                }
-            else:
-                # Create in the same transaction as the existence check so the
-                # name lock and resource limits cannot be bypassed concurrently.
-                return _create_knowledge_record_in_session(session, query)
-
-    except SQLAlchemyError as e:
-        raise e
 
 
 def update_knowledge_record(query: Dict[str, Any]) -> bool:
@@ -572,31 +517,6 @@ def get_private_knowledge_info_by_creator(tenant_id: str, created_by: str) -> Li
         return [as_dict(item) for item in result]
 
 
-def get_knowledge_info_by_tenant_and_source(tenant_id: str, knowledge_sources: str) -> List[Dict[str, Any]]:
-    """
-    Get knowledge base records by tenant ID and knowledge sources.
-
-    Args:
-        tenant_id: Tenant ID to filter by
-        knowledge_sources: Knowledge sources to filter by (e.g., 'datamate')
-
-    Returns:
-        List[Dict[str, Any]]: List of knowledge base record dictionaries
-    """
-    try:
-        with get_db_session() as session:
-            result = (
-                session.query(KnowledgeRecord)
-                .filter(
-                    KnowledgeRecord.tenant_id == tenant_id,
-                    KnowledgeRecord.knowledge_sources == knowledge_sources,
-                    KnowledgeRecord.delete_flag != "Y",
-                )
-                .all()
-            )
-            return [as_dict(item) for item in result]
-    except SQLAlchemyError as e:
-        raise e
 
 
 def update_model_name_by_index_name(index_name: str, embedding_model_name: str, tenant_id: str, user_id: str) -> bool:
@@ -743,29 +663,6 @@ def get_knowledge_name_map_by_index_names(index_names: List[str], tenant_id: str
         raise
 
 
-def update_summary_frequency(index_name: str, summary_frequency: Optional[str], _tenant_id: str, user_id: str) -> bool:
-    """Update the auto-summary frequency for a knowledge base."""
-    valid_frequencies = VALID_SUMMARY_FREQUENCIES
-    if summary_frequency not in valid_frequencies:
-        raise ValueError(f"Invalid summary_frequency: {summary_frequency}")
-    try:
-        with get_db_session() as session:
-            record = (
-                session.query(KnowledgeRecord)
-                .filter(KnowledgeRecord.index_name == index_name, KnowledgeRecord.delete_flag != "Y")
-                .first()
-            )
-            if not record:
-                return False
-            record.summary_frequency = summary_frequency
-            record.updated_by = user_id
-            session.commit()
-            return True
-    except SQLAlchemyError:
-        logger.exception("Update summary frequency error")
-        raise
-
-
 def update_last_summary_time(index_name: str):
     """Update last_summary_time to now after a successful summary generation."""
 
@@ -799,19 +696,4 @@ def update_last_doc_update_time(index_name: str):
                 session.commit()
     except SQLAlchemyError:
         logger.exception("Update last doc update time error")
-        raise
-
-
-def get_knowledge_bases_for_auto_summary() -> List[Dict[str, Any]]:
-    """Query all knowledge bases with non-null summary_frequency."""
-    try:
-        with get_db_session() as session:
-            records = (
-                session.query(KnowledgeRecord)
-                .filter(KnowledgeRecord.summary_frequency.isnot(None), KnowledgeRecord.delete_flag != "Y")
-                .all()
-            )
-            return [as_dict(record) for record in records]
-    except SQLAlchemyError:
-        logger.exception("Get knowledge bases error")
         raise

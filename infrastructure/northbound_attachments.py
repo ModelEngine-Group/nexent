@@ -6,12 +6,16 @@ from typing import Any, Dict, List, Optional
 
 from nexent.multi_modal.utils import parse_s3_url
 
+from contracts.object_tickets import InvalidObjectTicket, issue_download_url
+from infrastructure.file_reads import read_attachment_size
+from infrastructure.object_storage.read_access import can_read_object
+
 
 def normalize_northbound_attachments(
     attachments: Optional[List[Any]],
     user_id: str,
     tenant_id: str,
-    *, validate_urls_access, get_file_url, get_file_size_from_minio, build_proxy_url,
+    *, validate_urls_access,
 ) -> Optional[List[Dict[str, Any]]]:
     """Convert northbound attachment references into internal minio_files objects.
 
@@ -40,12 +44,12 @@ def normalize_northbound_attachments(
             # Add presigned_url if available, or generate one if we have object_name
             if "presigned_url" in attachment:
                 normalized_file["presigned_url"] = attachment["presigned_url"]
-            elif normalized_file.get("object_name"):
+            elif isinstance(normalized_file["object_name"], str) and can_read_object(
+                normalized_file["object_name"], user_id, tenant_id,
+            ):
                 try:
-                    presigned_result = get_file_url(object_name=normalized_file["object_name"], expires=86400)
-                    if presigned_result.get("success") and presigned_result.get("url"):
-                        normalized_file["presigned_url"] = build_proxy_url(presigned_result["url"])
-                except Exception:
+                    normalized_file["presigned_url"] = issue_download_url(normalized_file["object_name"])
+                except InvalidObjectTicket:
                     pass
             normalized_files.append(normalized_file)
             continue
@@ -77,7 +81,6 @@ def normalize_northbound_attachments(
 
         try:
             validate_urls_access([validate_url], user_id, tenant_id)
-            presigned_result = get_file_url(object_name=object_name, expires=86400)
         except PermissionError as exc:
             detail = str(exc)
             if "Invalid S3 URL format" in detail:
@@ -86,7 +89,7 @@ def normalize_northbound_attachments(
 
         # Get file size from MinIO
         try:
-            file_size = get_file_size_from_minio(object_name)
+            file_size = read_attachment_size(object_name)
         except Exception:
             file_size = 0
 
@@ -101,9 +104,10 @@ def normalize_northbound_attachments(
             "url": f"/nexent/{object_name}",
             "description": "",
         }
-        # Use MCP proxy URL for presigned_url (same as frontend format)
-        if presigned_result.get("success") and presigned_result.get("url"):
-            normalized_file["presigned_url"] = build_proxy_url(presigned_result["url"])
+        try:
+            normalized_file["presigned_url"] = issue_download_url(object_name)
+        except InvalidObjectTicket:
+            pass
         normalized_files.append(normalized_file)
 
     return normalized_files

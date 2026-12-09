@@ -1,48 +1,31 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Document deletion submits through the managed coordinator."""
 
-import sys
-from types import ModuleType
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
+from infrastructure.agentos_identity import ServicePrincipal
 from management.services.knowledge_base import deletion
 
 
-@pytest.fixture
-def worker_settings(monkeypatch):
-    monkeypatch.setattr(deletion, "REDIS_URL", "redis://broker.invalid:6379/0")
-    monkeypatch.setattr(deletion, "REDIS_BACKEND_URL", "redis://results.invalid:6379/1")
+@pytest.mark.parametrize("scope", ["full", "source_only"])
+async def test_document_deletion_delegates_with_current_actor(mocker, scope):
+    request = AsyncMock(return_value={"status": "DELETED"})
+    ingestion = mocker.patch.object(deletion, "default_coordinator")
+    coordinator = mocker.patch.object(
+        deletion, "default_deletion_coordinator", return_value=SimpleNamespace(request=request)
+    )
+    project = mocker.patch.object(deletion, "project_deletion", return_value={"status": "success"})
 
-
-@pytest.fixture
-def celery_constructor(monkeypatch, mocker):
-    module = ModuleType("celery")
-    module.Celery = mocker.Mock()
-    monkeypatch.setitem(sys.modules, module.__name__, module)
-    return module.Celery
-
-
-def test_worker_control_uses_the_configured_broker_and_backend(worker_settings, celery_constructor):
-    result = deletion._create_worker_control()
-
-    assert result is celery_constructor.return_value
-    celery_constructor.assert_called_once_with(
-        "nexent",
-        broker="redis://broker.invalid:6379/0",
-        backend="redis://results.invalid:6379/1",
-        broker_transport_options={"master_name": "mymaster"},
+    result = await deletion.KnowledgeBaseDocumentDeletionService.delete_document_by_scope(
+        "kb", "source.txt", scope, requested_by="editor", tenant_id="tenant", file_id="a" * 32, remove_tags=True
     )
 
-
-@pytest.mark.parametrize("setting", ["REDIS_URL", "REDIS_BACKEND_URL"])
-def test_worker_control_requires_both_redis_settings(monkeypatch, worker_settings, celery_constructor, setting):
-    monkeypatch.setattr(deletion, setting, "")
-
-    assert deletion._create_worker_control() is None
-    celery_constructor.assert_not_called()
-
-
-def test_worker_control_is_optional_without_celery(monkeypatch, worker_settings):
-    monkeypatch.setitem(sys.modules, "celery", None)
-
-    assert deletion._create_worker_control() is None
+    assert result == {"status": "success"}
+    coordinator.assert_called_once_with(ingestion.return_value)
+    request.assert_awaited_once_with(
+        "kb", "source.txt", scope, ServicePrincipal("editor", "tenant"), file_id="a" * 32, remove_tags=True
+    )
+    project.assert_called_once_with({"status": "DELETED"})

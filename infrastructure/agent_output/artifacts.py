@@ -3,9 +3,7 @@
 
 import logging
 
-from contracts.constants.environment import NORTHBOUND_EXTERNAL_URL
-from infrastructure.object_storage.client import minio_client
-from infrastructure.object_storage.read_access import build_attachment_proxy_url
+from contracts.object_tickets import InvalidObjectTicket, issue_download_url
 
 logger = logging.getLogger(__name__)
 
@@ -31,20 +29,9 @@ def enrich_file_uploads_with_presigned_urls(
         object_name = str(result.get("object_name") or "").strip()
         if object_name and not enriched_result.get("presigned_url"):
             try:
-                success, url = minio_client.get_file_url(object_name=object_name, expires=expires)
-                if success and url:
-                    enriched_result["presigned_url"] = build_attachment_proxy_url(url, NORTHBOUND_EXTERNAL_URL)
-                else:
-                    logger.warning(
-                        "Failed to generate presigned URL object_name=%s error=%s",
-                        object_name,
-                        url if not success else None,
-                    )
-            except Exception:
-                logger.exception(
-                    "Failed to enrich file upload with presigned URL object_name=%s",
-                    object_name,
-                )
+                enriched_result["presigned_url"] = issue_download_url(object_name, expires)
+            except InvalidObjectTicket:
+                logger.warning("Unable to issue download link for run output")
         enriched_results.append(enriched_result)
     return enriched_results
 

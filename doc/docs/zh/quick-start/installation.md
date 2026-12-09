@@ -64,7 +64,6 @@ bash deploy.sh docker
 | --- | --- | --- |
 | `infrastructure` | 必选 | 提供 Elasticsearch、PostgreSQL、Redis 和 MinIO。 |
 | `application` | 是 | 启动 Web、Gateway、Management、Runtime、MCP 和 Ops 服务。需要访问网页、运行智能体或查看运行轨迹时，保留此项。 |
-| `data-process` | 是 | 启动数据处理服务，供知识库解析、导入文件使用。 |
 | `terminal` | 否 | 为智能体的终端工具提供 OpenSSH 服务。 |
 | `monitoring` | 否 | 将遥测数据发送到所选 OpenTelemetry 后端。 |
 
@@ -80,11 +79,11 @@ bash deploy.sh docker
 # 使用已保存的 deploy.options 或内置默认值，不进入 TUI
 bash deploy.sh docker --defaults
 
-# Default components and development ports
-bash deploy.sh docker --defaults --components infrastructure,application,data-process --port-policy development --image-source general
+# 默认组件组合，development 端口策略，标准镜像源
+bash deploy.sh docker --defaults --components infrastructure,application --port-policy development --image-source general
 
-# Include the OpenSSH service
-bash deploy.sh docker --defaults --components infrastructure,application,data-process,terminal
+# 同时启用终端工具
+bash deploy.sh docker --components infrastructure,application,terminal
 
 # Use a mainland registry
 bash deploy.sh docker --defaults --image-source mainland
@@ -184,7 +183,7 @@ curl --fail http://localhost:5016/health/ready
 如果 Web 已经打开，但调用管理接口失败，可以用 Gateway 镜像自带的 `curl` 从容器内检查 Management 是否就绪。以下命令也适用于仅在容器网络内提供 Management 服务的生产端口策略。
 
 ```bash
-docker exec nexent-gateway curl --fail --show-error --silent --noproxy '*' --max-time 5 http://nexent-config:5010/health/ready
+docker exec nexent-gateway curl --fail --show-error --silent --noproxy '*' --max-time 5 http://nexent-management:5010/health/ready
 ```
 
 历史账号迁移、管理员账号异常和数据恢复请参阅[统一迁移与排障手册](https://github.com/ModelEngine-Group/nexent/blob/develop/deploy/sql/tools/supabase_to_postgres/README.md)。
@@ -200,7 +199,7 @@ Nexent 采用微服务架构，通过 Docker Compose 进行部署。
 |---------|-------------|--------------|
 | nexent-web | Web 界面，浏览器请求通过 Gateway 访问后端 | 3000 |
 | nexent-gateway | 统一 API 入口，负责身份校验并向 Management、Runtime 和 Ops 转发请求 | 5013 |
-| nexent-config | Management 服务，负责配置、资源管理和北向业务 API | 5010 |
+| nexent-management | Management 服务，负责配置、资源管理和北向业务 API | 5010 |
 | nexent-runtime | 智能体运行时 API | 5014 |
 | nexent-mcp | MCP 管理与工具服务 | 5011/5015 |
 | nexent-ops | 运维指标和历史轨迹查询 | 5016 |
@@ -218,7 +217,6 @@ Nexent 采用微服务架构，通过 Docker Compose 进行部署。
 
 | 服务或组件 | 描述 |
 |---------|-------------|
-| nexent-data-process | 数据处理 API（5012 端口）和后台处理任务 |
 | nexent-openssh-server | AI 智能体 SSH 终端 |
 | monitoring | 安装 OpenTelemetry Collector，并按所选后端启动对应的监控服务 |
 
@@ -275,7 +273,7 @@ bash uninstall.sh docker delete-all
 | Management API | 5010 | 5010 | 配置与管理服务 |
 | Runtime API | 5014 | 5014 | 智能体运行时服务 |
 | MCP API | 5011/5015 | 5011/5015 | MCP 管理与工具服务 |
-| 数据处理 | 5012 | 5012 | 数据处理 API |
+| Gateway API | 5013 | 5013 | 统一 API 入口，包含北向 API |
 | PostgreSQL | 5432 | 5434 | 数据库连接 |
 | Elasticsearch | 9200 | 9210 | 搜索引擎 API |
 | MinIO API | 9000 | 9010 | 对象存储 API |
@@ -331,7 +329,7 @@ Docker 部署模板默认使用系统级沙箱，可在多次运行之间复用�
 需要同时向其他平台上报时，在部署菜单中额外勾选 `monitoring` 并选择目标。本地采集开关独立生效。例如，以下命令在默认应用组件的基础上部署 Phoenix。
 
 ```bash
-bash deploy.sh docker --components infrastructure,application,data-process,monitoring --monitoring-provider phoenix
+bash deploy.sh docker --components infrastructure,application,monitoring --monitoring-provider phoenix
 ```
 
 | 目标 | 部署后的访问方式 |
@@ -544,7 +542,7 @@ Nexent 主平台安装完成后，可以从部署包中的官方智能体资源�
 执行前请确认：
 
 1. Nexent 已完成 Docker 或 Kubernetes 部署；
-2. `nexent-config` 服务已启动并完成数据库初始化；
+2. `nexent-management` 服务已启动并完成数据库初始化；
 3. 部署包中存在 `deploy/official-agents` 目录；
 4. Docker 环境使用 Git Bash 或 WSL 执行脚本；Kubernetes 环境使用能够访问目标集群的终端执行脚本。
 
@@ -560,7 +558,7 @@ bash deploy/deploy-official-agents.sh
 
 脚本会扫描 `deploy/official-agents` 下实际存在的一级目录，并将这些目录作为可选 Profile 显示。可以输入单个 Profile、多个 Profile（例如 `2,3`），或输入 `all` 安装全部 Profile。脚本会校验目录和 `agent.json`，选择无效时不会执行复制或同步。
 
-Docker 部署时，脚本会将选中的 Profile 复制到 `nexent-config` 容器的 `/mnt/nexent/official-agents/`，然后同步到官方智能体仓库。
+Docker 部署时，脚本会将选中的 Profile 复制到 `nexent-management` 容器的 `/mnt/nexent/official-agents/`，然后同步到官方智能体仓库。
 
 Kubernetes 环境执行：
 
@@ -587,7 +585,7 @@ bash deploy/deploy-official-agents.sh \
 Docker 环境可以查看已复制的资源：
 
 ```bash
-docker exec nexent-config find /mnt/nexent/official-agents -name agent.json -print
+docker exec nexent-management find /mnt/nexent/official-agents -name agent.json -print
 ```
 
 登录 Nexent 后，打开 **智能体仓库**，切换到官方智能体列表，确认所选 Profile 中的模板已经出现。

@@ -3,6 +3,7 @@
 
 import os
 import sys
+from contextlib import asynccontextmanager
 from types import ModuleType
 from unittest.mock import AsyncMock, Mock
 
@@ -25,6 +26,11 @@ def resources(monkeypatch):
     streams = AsyncMock(return_value=[])
     stop_configuration = AsyncMock()
     clear_default = Mock()
+    @asynccontextmanager
+    async def knowledge_dispatch(_app):
+        yield
+
+    monkeypatch.setattr(application, "knowledge_lifespan", knowledge_dispatch)
     monkeypatch.setattr(application, "local_trajectory_processor", processor)
     monkeypatch.setattr(SandboxPoolManager, "_instance", sandbox)
     monkeypatch.setattr(application, "runtime_thread_manager", manager)

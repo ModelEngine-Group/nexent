@@ -3,11 +3,43 @@
 """Object-read scope shared by Management and Runtime tool adapters."""
 
 import logging
-from urllib.parse import quote
 
-from contracts.constants.constants import ASSET_OWNER_ATTACHMENTS_PREFIX, ASSET_OWNER_TENANT_ID
+from contracts.constants.constants import (
+    ASSET_OWNER_ATTACHMENTS_PREFIX,
+    ASSET_OWNER_TENANT_ID,
+    S3_URL_PREFIX,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def normalize_object_location(object_name: str, bucket: str | None = None) -> tuple[str, str | None]:
+    """
+    Normalize object_name + bucket from supported URL styles.
+
+    Supports:
+    - s3://bucket/key
+    - /bucket/key
+    - key (uses provided bucket or default bucket)
+    """
+    if not object_name:
+        return object_name, bucket
+
+    if object_name.startswith(S3_URL_PREFIX):
+        s3_path = object_name[len(S3_URL_PREFIX) :]
+        parts = s3_path.split("/", 1)
+        parsed_bucket = parts[0] if parts[0] else None
+        parsed_key = parts[1] if len(parts) > 1 else ""
+        return parsed_key, parsed_bucket or bucket
+
+    if object_name.startswith("/"):
+        path = object_name.lstrip("/")
+        parts = path.split("/", 1)
+        parsed_bucket = parts[0] if parts[0] else None
+        parsed_key = parts[1] if len(parts) > 1 else ""
+        return parsed_key, parsed_bucket or bucket
+
+    return object_name, bucket
 
 
 def can_read_object(object_name: str, user_id: str, tenant_id: str | None) -> bool:
@@ -35,12 +67,6 @@ def require_s3_read_access(urls: list[str], user_id: str, tenant_id: str) -> Non
             raise PermissionError("Invalid S3 URL") from exc
         if not can_read_object(object_name, user_id, tenant_id):
             raise PermissionError("Object is outside the run's read scope")
-
-
-def build_attachment_proxy_url(presigned_url: str, northbound_url: str) -> str:
-    if not presigned_url:
-        return ""
-    return f"{northbound_url}/nb/v1/file/fetch?presigned_url={quote(presigned_url, safe='')}"
 
 
 def validate_s3_url_access(

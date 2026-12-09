@@ -18,7 +18,6 @@ OFFICIAL_SKILLS_DIR = PROJECT_ROOT / "deploy" / "docker" / "assets" / "official-
 
 APPLICATION_DEPLOYMENTS = {
     "nexent-config",
-    "nexent-data-process",
     "nexent-mcp",
     "nexent-gateway",
     "nexent-ops",
@@ -37,7 +36,6 @@ THREE_REPLICA_APPLICATIONS = {
 APPLICATION_SINGLE_REPLICA = {
     "nexent-mcp",
     "nexent-config",
-    "nexent-data-process",
     "nexent-gateway",
     "nexent-runtime",
     "nexent-supabase-kong",
@@ -46,7 +44,6 @@ APPLICATION_SINGLE_REPLICA = {
 }
 STARTUP_RECOVERY_DEPLOYMENTS = {
     "nexent-config",
-    "nexent-data-process",
     "nexent-runtime",
 }
 APPLICATION_PVCS = {
@@ -56,6 +53,7 @@ APPLICATION_PVCS = {
     "nexent-logs",
     "nexent-project-config",
     "nexent-trajectory",
+    "nexent-ssh-keys",
 }
 INFRASTRUCTURE_PVCS = {
     "nexent-elasticsearch",
@@ -426,17 +424,46 @@ def test_compose_sql_is_migrated_independently_of_management(filename: str) -> N
     assert migrator["restart"] == "no"
     assert migrator["environment"]["NEXENT_SQL_SKIP_IF_CURRENT"] == "true"
     assert "../../sql:/opt/nexent/sql:ro" in migrator["volumes"]
-    assert "healthcheck" in services["nexent-config"]
-    for name in ("nexent-config", "nexent-runtime"):
+    assert "healthcheck" in services["nexent-management"]
+    for name in ("nexent-management", "nexent-runtime"):
         service = services[name]
         assert service["environment"]["NEXENT_SQL_STARTUP_MODE"] == "wait"
         assert service["depends_on"]["nexent-sql-migrate"]["condition"] == "service_started"
         assert "../../sql:/opt/nexent/sql:ro" in service["volumes"]
-    assert "nexent-config" not in services["nexent-runtime"]["depends_on"]
-    assert "nexent-config" not in services["nexent-gateway"]["depends_on"]
-    for name in ("nexent-mcp", "nexent-data-process"):
-        assert services[name]["depends_on"]["nexent-config"]["condition"] == "service_healthy"
-        assert not any("/opt/nexent/sql" in str(volume) for volume in services[name].get("volumes", []))
+    assert "nexent-management" not in services["nexent-runtime"]["depends_on"]
+    assert "nexent-management" not in services["nexent-gateway"]["depends_on"]
+    mcp = services["nexent-mcp"]
+    assert mcp["depends_on"]["nexent-management"]["condition"] == "service_healthy"
+    assert not any("/opt/nexent/sql" in str(volume) for volume in mcp.get("volumes", []))
+
+
+@pytest.mark.parametrize(("configured", "expected"), [
+    (None, "http://nexent-config:5010"),
+    ("http://nexent-management:5010/", "http://nexent-config:5010"),
+    ("https://management.example.internal:5010", "https://management.example.internal:5010"),
+])
+def test_runtime_callback_uses_helm_service_or_explicit_override(chart_dirs, configured, expected):
+    import base64
+
+    args = [*_application_dynamic_args(), "--set", "global.sandboxProvider=docker"]
+    if configured is not None:
+        encoded = base64.b64encode(configured.encode()).decode()
+        args.extend(["--set-string", f"nexent-common.envFiles.rootData.MANAGEMENT_AGENTOS_URL={encoded}"])
+    rendered = _template(chart_dirs["application"], "nexent", args)
+    assert rendered.returncode == 0, rendered.stderr
+    documents = {(d["kind"], d["metadata"]["name"]): d for d in _documents(rendered.stdout)}
+    runtime = documents["Deployment", "nexent-runtime"]["spec"]["template"]["spec"]["containers"][0]
+    key = "MANAGEMENT_AGENTOS_URL"
+    effective = {}
+    for source in runtime["envFrom"]:
+        if "configMapRef" in source:
+            effective.update(documents["ConfigMap", source["configMapRef"]["name"]]["data"])
+        if "secretRef" in source:
+            data = documents["Secret", source["secretRef"]["name"]]["data"] or {}
+            if key in data:
+                effective[key] = base64.b64decode(data[key]).decode()
+    assert ("Service", "nexent-config") in documents
+    assert effective[key] == expected
 
 
 def test_helm_sql_is_migrated_independently_of_management(chart_dirs: dict[str, Path]) -> None:
@@ -460,7 +487,7 @@ def test_helm_sql_is_migrated_independently_of_management(chart_dirs: dict[str, 
     deployments = {
         document["metadata"]["name"]: document for document in docs if document.get("kind") == "Deployment"
     }
-    for name in ("nexent-config", "nexent-runtime", "nexent-mcp", "nexent-data-process"):
+    for name in ("nexent-config", "nexent-runtime", "nexent-mcp"):
         pod = deployments[name]["spec"]["template"]["spec"]
         container = pod["containers"][0]
         env = {item["name"]: item.get("value") for item in container["env"]}
@@ -677,7 +704,6 @@ def test_nodeport_service_defaults_render_without_explicit_ports(chart_dirs: dic
     application_args = [*_application_dynamic_args()]
     for component in (
         "nexent-config",
-        "nexent-data-process",
         "nexent-mcp",
         "nexent-runtime",
         "nexent-supabase-auth",
@@ -915,7 +941,10 @@ def test_web_mounts_persistent_project_configuration(chart_dirs: dict[str, Path]
     )
     assert project_config_pvc["spec"]["resources"]["requests"]["storage"] == "1Gi"
 
-    local = _template(chart_dirs["application"], "nexent", [])
+    local = _template(chart_dirs["application"], "nexent", [
+        "--set", "global.sharedStorage.mode=local", "--set", "nexent-runtime.replicaCount=1",
+        "--set", "global.sandboxProvider=docker",
+    ])
     assert local.returncode == 0, local.stderr
     project_config_pv = next(
         document
@@ -1177,7 +1206,7 @@ def test_deploy_without_application_component_skips_official_skills_sync(
     project, env, mock_log = isolated_k8s_project
     env["MOCK_INFRA_EXISTS"] = "true"
     command = _deploy_command(project, "nexent")
-    command[command.index("--components") + 1] = "data-process"
+    command[command.index("--components") + 1] = "infrastructure"
 
     result = _run(command, check=False, env=env)
 

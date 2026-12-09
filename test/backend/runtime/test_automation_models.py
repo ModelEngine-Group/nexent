@@ -10,6 +10,7 @@ import pytest
 from contracts.agentos import AgentRunLookup, AgentRunReference, ChatOptions
 from contracts.automation import AutomationIntentContext, AutomationPromptContext
 from infrastructure.agentos_identity import ServicePrincipal
+from nexent.storage.models import OperationContext
 from runtime.agentos import automation_context, automation_models
 from runtime.model import chat
 from runtime.model.service import ModelAccessError, ModelService
@@ -31,7 +32,9 @@ async def test_local_model_chat_invokes_runtime_adapter_in_actor_scope(mocker):
     )
 
     assert await chat.invoke_chat_prompt(**options, model_service=service) == "answer"
-    load.assert_called_once_with(7, "tenant")
+    load.assert_called_once()
+    assert load.call_args.args == (7, ServicePrincipal("actor", "tenant"))
+    assert isinstance(load.call_args.kwargs["context"], OperationContext)
     assert adapter.call_args.kwargs == {"stream": False, "temperature": 0.2, "top_p": 0.9}
     assert invoke.await_args.args[0].messages == [
         {"role": "system", "content": "system"}, {"role": "user", "content": "question"},

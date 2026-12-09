@@ -1,39 +1,37 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from contracts.object_tickets import InvalidObjectTicket, issue_download_url
+from management.api.file.http import ObjectStreamingResponse
+from management.services.file.download import open_download, open_preview, read_download
 
 from contracts.errors.exceptions import AppException, FileTooLargeException, NotFoundException, QuotaExceededError, UnauthorizedError, UnsupportedFileTypeException
-from contracts.knowledge import ProcessParams
-from contracts.constants.constants import CONFIG_SERVICE_NAME
 from management.api.file.http import _build_datamate_url_from_parts, _build_object_etag, _normalize_datamate_download_url, _parse_range_header, build_content_disposition_header
 import base64
 import logging
 import re
-from datetime import datetime
 from http import HTTPStatus
 from typing import Annotated, List, Literal, Optional
 from urllib.parse import unquote, urlparse
 import httpx
+from nexent.storage.errors import DeadlineExceeded
+from nexent.storage.errors import StorageError
+from contracts.errors.exceptions import ManagementReadBusyError
 from fastapi import APIRouter, Body, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
-from starlette.background import BackgroundTask
 from management.utils.knowledge_permission import require_knowledge_base_edit_permission
 from contracts.errors.exceptions import AppException, FileTooLargeException, NotFoundException, QuotaExceededError, UnauthorizedError, UnsupportedFileTypeException
-from contracts.knowledge import ProcessParams
 from contracts.constants.constants import CONFIG_SERVICE_NAME
 from management.services.file.service import (
     check_file_access,
-    delete_file_impl,
-    get_file_stream_impl,
     get_file_url_impl,
-    get_preview_stream,
     list_files_impl,
-    resolve_preview_file,
     upload_files_impl,
 )
+from management.services.file.object_deletion import delete_file_impl
+from management.services.file.preview import resolve_preview_file
 from management.services.monitor.audit import AUDIT_DETAIL_LIST_LIMIT, record_security_event
 from management.services.permission.identity.session import get_current_user_id
-from management.services.knowledge_base.ingestion import trigger_data_process
-from contracts.errors.ingestion import classify_ingestion_exception
+from management.services.knowledge_base.ingestion import submit_knowledge_files
 
 
 logger = logging.getLogger("file_management_app")
@@ -95,6 +93,11 @@ async def upload_files(
             for record in getattr(upload_result, "file_records", [])
             if isinstance(record, dict)
         ]
+        for record in file_records:
+            for field in ("uploaded_at", "failed_at"):
+                value = record[field]
+                if isinstance(value, str) and value.endswith("+00:00"):
+                    record[field] = value.removesuffix("+00:00") + "Z"
 
         if uploaded_file_paths:
             response_content = {
@@ -148,6 +151,9 @@ async def upload_files(
         raise
     except QuotaExceededError:
         raise
+    except (TimeoutError, DeadlineExceeded):
+        return JSONResponse(status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                            content={"message": "File upload error."})
     except Exception as e:
         logger.error(f"File upload error: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="File upload error.")
@@ -163,165 +169,25 @@ async def process_files(
     chunking_strategy: Annotated[Optional[str], Body(...)] = "basic",
     authorization: Annotated[Optional[str], Header()] = None,
 ):
-    """
-    Trigger data processing for a list of uploaded files.
-    files: List of dicts, each with "path_or_url" and "filename"
-    chunking_strategy: chunking strategy, could be chosen from basic/by_title/none
-    index_name: index name in elasticsearch
-    destination: 'local' or 'minio'
-    """
+    """Admit uploaded files through Management's persistent ingestion pipeline."""
+    from infrastructure.agentos_identity import ServicePrincipal
+
     user_id, tenant_id = get_current_user_id(authorization)
     require_knowledge_base_edit_permission(index_name, user_id, tenant_id)
-
-    process_params = ProcessParams(
-        chunking_strategy=chunking_strategy,
-        source_type=destination,
-        index_name=index_name,
-        authorization=authorization,
+    process_result = await submit_knowledge_files(
+        files, index_name, ServicePrincipal(user_id, tenant_id),
+        destination=destination, chunking_strategy=chunking_strategy,
     )
-
-    process_result = await trigger_data_process(files, process_params, tenant_id=tenant_id)
-
-    def persist_submit_failure(file_details: dict, error: object):
-        """Persist a durable task-submit failure without hiding other batch results."""
-        try:
-            from management.db.knowledge_base.file_lifecycle import get_file_record, transition_file_record
-
-            record = get_file_record(
-                file_id=file_details.get("file_id"),
-                tenant_id=tenant_id,
-                index_name=index_name,
-                object_name=file_details.get("path_or_url"),
-                include_hidden=True,
-            )
-            if record:
-                classified = classify_ingestion_exception(error, "TASK_SUBMIT")
-                transition_file_record(
-                    record["file_id"],
-                    status="FAILED",
-                    stage="TASK_SUBMIT",
-                    expected_statuses=("UPLOADED", "UPLOADING", "PROCESSING", "FORWARDING"),
-                    error_code=classified.error_code,
-                    error_message=classified.error_message,
-                    error_stage="TASK_SUBMIT",
-                    failed_at=datetime.utcnow(),
-                    updated_by=user_id,
-                )
-        except Exception as lifecycle_exc:
-            logger.warning("Failed to persist process-submit error: %s", lifecycle_exc)
-
-    def persist_submit_task(file_details: dict, task_id: Optional[str]):
-        """Persist the parent chain ID so deletion can revoke a queued chain."""
-        if not task_id:
-            return
-        try:
-            from management.db.knowledge_base.file_lifecycle import get_file_record, transition_file_record
-
-            record = get_file_record(
-                file_id=file_details.get("file_id"),
-                tenant_id=tenant_id,
-                index_name=index_name,
-                object_name=file_details.get("path_or_url"),
-                include_hidden=True,
-            )
-            if record and file_details.get("file_id") and record.get("file_id") != file_details.get("file_id"):
-                logger.warning(
-                    "Ignoring mismatched lifecycle row while persisting task ID %s: expected=%s actual=%s",
-                    task_id,
-                    file_details.get("file_id"),
-                    record.get("file_id"),
-                )
-                return
-            if record:
-                transition_file_record(
-                    record["file_id"],
-                    parent_task_id=task_id,
-                    expected_statuses=("UPLOADING", "UPLOADED", "PROCESSING", "FORWARDING"),
-                    updated_by=user_id,
-                )
-        except Exception as lifecycle_exc:
-            logger.warning("Failed to persist process task ID %s: %s", task_id, lifecycle_exc)
-
-    if process_result is None or (isinstance(process_result, dict) and process_result.get("status") == "error"):
-        error_message = "Data process service failed"
-        if isinstance(process_result, dict) and "message" in process_result:
-            error_message = process_result["message"]
-        for file_details in files:
-            persist_submit_failure(file_details, process_result or error_message)
-        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=error_message)
-
-    # New batch responses identify every submitted file. Persist only the failed items,
-    # allowing successful files to continue through their Celery chains.
-    if isinstance(process_result, dict) and isinstance(process_result.get("results"), list):
-        files_by_id = {
-            file_details.get("file_id"): file_details for file_details in files if file_details.get("file_id")
-        }
-        files_by_source = {
-            file_details.get("path_or_url"): file_details for file_details in files if file_details.get("path_or_url")
-        }
-        for submitted_result in process_result["results"]:
-            if not isinstance(submitted_result, dict) or submitted_result.get("status") != "SUBMITTED":
-                continue
-            file_details = files_by_id.get(submitted_result.get("file_id"))
-            if file_details is None:
-                file_details = files_by_source.get(submitted_result.get("source"))
-            if file_details is not None:
-                persist_submit_task(file_details, submitted_result.get("task_id"))
-
-        failed_results = [
-            result
-            for result in process_result["results"]
-            if isinstance(result, dict) and result.get("status") == "FAILED"
-        ]
-        for failed_result in failed_results:
-            file_details = files_by_id.get(failed_result.get("file_id"))
-            if file_details is None:
-                file_details = files_by_source.get(failed_result.get("source"))
-            if file_details is not None:
-                persist_submit_failure(
-                    file_details,
-                    failed_result,
-                )
-
-        submitted_count = process_result.get("submitted_count")
-        if submitted_count is None:
-            submitted_count = sum(
-                1
-                for result in process_result["results"]
-                if isinstance(result, dict) and result.get("status") == "SUBMITTED"
-            )
-        if failed_results and not submitted_count:
-            error_message = failed_results[0].get("error_message") or "Data process service failed"
-            raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=error_message)
-
-        if failed_results:
-            return JSONResponse(
-                status_code=HTTPStatus.CREATED,
-                content={
-                    "message": "Files processing partially triggered",
-                    "process_tasks": process_result,
-                    "failed_files": failed_results,
-                },
-            )
-
-    elif isinstance(process_result, dict) and process_result.get("task_id"):
-        # Single-file / legacy data-process responses expose one parent chain ID.
-        if len(files) == 1:
-            persist_submit_task(files[0], process_result["task_id"])
-
-    # A legacy batch service may only return task_ids. An explicit empty list means
-    # no file was submitted; mark every file failed instead of leaving UPLOADED rows.
-    if (
-        isinstance(process_result, dict)
-        and "results" not in process_result
-        and "task_ids" in process_result
-        and not process_result.get("task_ids")
-    ):
-        error_message = process_result.get("message") or "No processing tasks were submitted"
-        for file_details in files:
-            persist_submit_failure(file_details, process_result)
-        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=error_message)
-
+    if not process_result or process_result.get("status") in {"error", "failed"}:
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                            detail=(process_result or {}).get("message") or "Data process service failed")
+    failed_results = [row for row in process_result.get("results", []) if row["status"] == "FAILED"]
+    if failed_results:
+        return JSONResponse(
+            status_code=HTTPStatus.CREATED,
+            content={"message": "Files processing partially triggered", "process_tasks": process_result,
+                     "failed_files": failed_results},
+        )
     return JSONResponse(
         status_code=HTTPStatus.CREATED,
         content={"message": "Files processing triggered successfully", "process_tasks": process_result},
@@ -330,6 +196,7 @@ async def process_files(
 
 @file_management_config_router.get("/download/{object_name:path}")
 async def get_storage_file(
+    http_request: Request,
     object_name: str = PathParam(..., description="File object name"),
     download: str = Query(
         "ignore",
@@ -375,34 +242,26 @@ async def get_storage_file(
             result = await get_file_url_impl(object_name=object_name, expires=expires)
             return RedirectResponse(url=result["url"])
         elif download == "stream":
-            file_stream, content_type = await get_file_stream_impl(object_name=object_name)
-            logger.info(f"Streaming file: object_name={object_name}, content_type={content_type}")
-
             download_filename = filename
             if not download_filename:
                 download_filename = object_name.split("/")[-1] if "/" in object_name else object_name
 
             content_disposition = build_content_disposition_header(download_filename)
 
-            return StreamingResponse(
-                file_stream,
+            etag = _build_object_etag(object_name)
+            stream, content_type = await open_download(object_name, http_request)
+            return ObjectStreamingResponse(
+                stream,
                 media_type=content_type,
                 headers={
                     "Content-Disposition": content_disposition,
                     "Cache-Control": "public, max-age=3600",
-                    "ETag": _build_object_etag(object_name),
+                    "ETag": etag,
                 },
             )
         elif download == "base64":
-            file_stream, content_type = await get_file_stream_impl(object_name=object_name)
-            try:
-                data = file_stream.read()
-            except Exception as exc:
-                logger.error("Failed to read file stream for base64: %s", str(exc))
-                raise HTTPException(
-                    status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-                    detail="Failed to read file content for base64 encoding",
-                )
+            file_data, content_type = await read_download(object_name, http_request)
+            data = file_data
 
             base64_content = base64.b64encode(data).decode("utf-8")
             return JSONResponse(
@@ -422,6 +281,10 @@ async def get_storage_file(
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
     except NotFoundException as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="File not found.") from e
+    except DeadlineExceeded:
+        return JSONResponse(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, content={'message': 'Failed to get file.'})
+    except ManagementReadBusyError:
+        raise
     except Exception as e:
         logger.error(f"Failed to get file: object_name={object_name}, error={str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to get file.")
@@ -459,10 +322,14 @@ async def get_storage_files(
 
         files = filtered_files
 
-        if not include_urls:
-            for file in files:
-                if "url" in file:
-                    del file["url"]
+        for file in files:
+            if include_urls:
+                try:
+                    file["url"] = issue_download_url(file["key"])
+                except InvalidObjectTicket:
+                    pass
+            else:
+                file.pop("url", None)
 
         return {"total": len(files), "files": files}
     except HTTPException:
@@ -584,17 +451,6 @@ async def remove_storage_file(
     try:
         user_id, tenant_id = get_current_user_id(authorization)
 
-        if not check_file_access(
-            object_name,
-            user_id,
-            tenant_id,
-            required_permission="DELETE",
-        ):
-            logger.warning("[remove_storage_file] Access denied")
-            raise HTTPException(
-                status_code=HTTPStatus.FORBIDDEN, detail="You don't have permission to delete this file"
-            )
-
         await delete_file_impl(
             object_name=object_name,
             tenant_id=tenant_id,
@@ -606,6 +462,8 @@ async def remove_storage_file(
     except PermissionError as e:
         logger.warning("[remove_storage_file] Tenant ownership check failed")
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(e))
+    except (TimeoutError, DeadlineExceeded):
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Remove storage file error.") from None
     except Exception:
         logger.exception("Remove storage file error")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Remove storage file error.")
@@ -646,7 +504,7 @@ async def get_storage_file_batch_urls(
                 continue
 
             try:
-                result = get_file_url_impl(object_name=object_name, expires=expires)
+                result = await get_file_url_impl(object_name=object_name, expires=expires)
                 results.append(
                     {
                         "object_name": object_name,
@@ -675,6 +533,7 @@ async def get_storage_file_batch_urls(
 
 @file_management_config_router.get("/preview/{object_name:path}")
 async def preview_file(
+    http_request: Request,
     object_name: str = PathParam(..., description="File object name to preview"),
     filename: Annotated[Optional[str], Query(description="Original filename for display (optional)")] = None,
     range_header: Annotated[Optional[str], Header(alias="range")] = None,
@@ -719,6 +578,8 @@ async def preview_file(
         raise
     except UnauthorizedError as e:
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
+    except DeadlineExceeded:
+        return JSONResponse(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, content={'message': 'Failed to preview file'})
     except Exception as e:
         logger.error(f"[preview_file] Unexpected error: object_name={object_name}, error={str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to preview file")
@@ -759,12 +620,11 @@ async def preview_file(
     try:
         if start is not None:
             # 206 Partial Content
-            stream = get_preview_stream(actual_name, start, end)
-            return StreamingResponse(
-                stream.iter_chunks(chunk_size=64 * 1024),
+            stream = await open_preview(actual_name, http_request, start, end)
+            return ObjectStreamingResponse(
+                stream,
                 status_code=HTTPStatus.PARTIAL_CONTENT,
                 media_type=content_type,
-                background=BackgroundTask(stream.close),
                 headers={
                     **common_headers,
                     "Content-Range": f"bytes {start}-{end}/{total_size}",
@@ -773,12 +633,11 @@ async def preview_file(
             )
         else:
             # 200 Full Content — no Range header present.
-            stream = get_preview_stream(actual_name)
-            return StreamingResponse(
-                stream.iter_chunks(chunk_size=64 * 1024),
+            stream = await open_preview(actual_name, http_request)
+            return ObjectStreamingResponse(
+                stream,
                 status_code=HTTPStatus.OK,
                 media_type=content_type,
-                background=BackgroundTask(stream.close),
                 headers={
                     **common_headers,
                     "Content-Length": str(total_size),
@@ -787,6 +646,12 @@ async def preview_file(
     except NotFoundException as e:
         logger.error(f"[preview_file] File not found when streaming: object_name={object_name}, error={str(e)}")
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=f"File not found: {object_name}")
+    except DeadlineExceeded:
+        return JSONResponse(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, content={'message': 'Failed to preview file'})
+    except ManagementReadBusyError:
+        raise
+    except StorageError:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=f"File not found: {object_name}") from None
     except Exception as e:
         logger.error(f"[preview_file] Unexpected error when streaming: object_name={object_name}, error={str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to preview file")

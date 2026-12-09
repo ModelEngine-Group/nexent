@@ -137,7 +137,9 @@ async def _prepare_workbench_debug_snapshot(request, user_id, tenant_id, *, lang
     tools = None
     compile_options = {}
     if config.knowledge_scope is not None:
-        from management.services.knowledge_base.scope import build_runtime_knowledge_resources
+        from management.services.knowledge_base.scope import (
+            build_runtime_knowledge_resources,
+        )
 
         knowledge, tools = await run_blocking(
             "snapshot-debug-workbench-knowledge", resolve_workbench_knowledge, config, plan, request, user_id, tenant_id,
@@ -200,7 +202,9 @@ async def prepare_debug_snapshot(
     knowledge = None
     compile_options = {}
     if request.knowledge_scope is not None:
-        from management.services.knowledge_base.scope import build_runtime_knowledge_resources
+        from management.services.knowledge_base.scope import (
+            build_runtime_knowledge_resources,
+        )
 
         scope = await run_blocking(
             "snapshot-debug-knowledge", prepare_native_knowledge,
@@ -250,7 +254,9 @@ def prepare_native_knowledge(
     request: AgentRequest, conversation: dict | None, user_id: str, tenant_id: str,
 ) -> PreparedNativeKnowledge | None:
     from management.services.knowledge_base.scope import (
-        resolve_knowledge_scope, resolve_root_version, snapshot_runtime_knowledge_tree,
+        resolve_knowledge_scope,
+        resolve_root_version,
+        snapshot_runtime_knowledge_tree,
     )
 
     stored = conversation.get("knowledge_scope") if conversation is not None else None
@@ -288,9 +294,12 @@ async def prepare_conversation_snapshot(
     preserve_shared_reasoning: bool = False, automation_confirmation: bool = False,
 ) -> PreparedAgentRun | None:
     """Compile a conversation bound to an owned row or an internal reserved sequence value."""
-    from management.services.agent.preparation.run import create_agent_run_info
-    from management.services.model.run_controls import preflight_agent_turn_controls, validate_agent_model_selection
     from management.db.agent.repository import search_agent_info_by_agent_id
+    from management.services.agent.preparation.run import create_agent_run_info
+    from management.services.model.run_controls import (
+        preflight_agent_turn_controls,
+        validate_agent_model_selection,
+    )
 
     if request.conversation_id != reference.conversation_id:
         raise ForbiddenError("Conversation does not match the admitted run")
@@ -342,7 +351,9 @@ async def prepare_conversation_snapshot(
             "prepared_workbench": workbench,
         }
         if workbench.knowledge is not None:
-            from management.services.knowledge_base.scope import build_runtime_knowledge_resources
+            from management.services.knowledge_base.scope import (
+                build_runtime_knowledge_resources,
+            )
 
             request = request.model_copy(update={"tool_params": workbench.knowledge.tool_params})
             compile_options.update(
@@ -350,7 +361,9 @@ async def prepare_conversation_snapshot(
                 runtime_knowledge_context={"scope": build_runtime_knowledge_resources(workbench.knowledge)},
             )
     if native_knowledge is not None:
-        from management.services.knowledge_base.scope import build_runtime_knowledge_resources
+        from management.services.knowledge_base.scope import (
+            build_runtime_knowledge_resources,
+        )
 
         resolved = native_knowledge.resolution
         request = request.model_copy(update={"tool_params": resolved.tool_params, "version_no": native_knowledge.root_version})
@@ -358,7 +371,9 @@ async def prepare_conversation_snapshot(
             authorized_knowledge_tools=native_knowledge.authorized_tools,
             runtime_knowledge_context={"scope": build_runtime_knowledge_resources(resolved)},
         )
-    from nexent.core.model_service.profiles.protocol_parameters import without_outlet_token_limits
+    from nexent.core.model_service.profiles.protocol_parameters import (
+        without_outlet_token_limits,
+    )
 
     saved_preferences = conversation.get("model_parameter_preferences") or {}
     saved_preferences = {key: without_outlet_token_limits(value) if isinstance(value, dict) else value

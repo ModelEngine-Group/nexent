@@ -5,8 +5,6 @@
 import logging
 from typing import Any
 
-from rapidfuzz import fuzz
-
 from contracts.constants.environment import ENABLE_AIDP_KNOWLEDGE
 from contracts.errors.exceptions import AgentDraftEditError
 from contracts.tool import ToolSourceEnum
@@ -53,10 +51,12 @@ from infrastructure.nl2agent_resource_recommendation import (
 )
 from management.db.agent.repository import query_all_agent_info_by_tenant_id, update_agent_draft_fields
 from management.db.skill.repository import query_enabled_skill_instances
-from management.db.tool.repository import query_all_enabled_tool_instances, query_all_tools
+from management.db.tool.repository import (
+    query_all_enabled_tool_instances,
+    query_all_tools,
+)
 from management.services.agent.authorization import require_agent_draft_edit
-from management.services.knowledge_base.recommendation import load_visible_knowledge
-from nexent.core.concurrency import run_blocking
+from management.services.agent.runtime_inputs import runtime_input_contract as _runtime_input_contract
 from management.services.agent.nl2agent_tools import (
     AgentDraftFields,
     INSTALLED_RESOURCE_SOURCES,
@@ -67,6 +67,10 @@ from management.services.agent.nl2agent_tools import (
     ResourceSearchOutput,
     UNINSTALLED_RESOURCE_SOURCES,
 )
+from management.services.knowledge_base.recommendation import load_visible_knowledge
+from nexent.core.agent_names import validate_agent_name
+from nexent.core.concurrency import run_blocking
+from rapidfuzz import fuzz
 
 logger = logging.getLogger(__name__)
 
@@ -267,10 +271,10 @@ async def _load_internal_uninstalled_resource_catalog(
     user_id: str,
 ) -> list[dict[str, Any]]:
     from management.services.repository.mcp.service import list_community_mcp_services
+    from management.services.skill.transfer import get_official_skills_with_status
     from management.services.skill.skill_repository import (
         list_skill_repository_listings_impl,
     )
-    from management.services.skill.transfer import get_official_skills_with_status
 
     if not tenant_id or not user_id:
         raise ValueError("Resource discovery requires an authenticated identity")
@@ -398,10 +402,7 @@ async def recommend_installed_resources_impl(
             for instance in query_enabled_skill_instances(agent_id=agent_id, tenant_id=tenant_id, version_no=0)
         }
     async def load_knowledge(tool_name):
-        return await run_blocking(
-            "nl2agent-visible-knowledge", load_visible_knowledge, tool_name,
-            user_id=user_id, tenant_id=tenant_id, lane="control-io", owner="management",
-        )
+        return await load_visible_knowledge(tool_name, user_id=user_id, tenant_id=tenant_id)
 
     async def draft_description():
         draft = require_agent_draft_edit(agent_id=agent_id, tenant_id=tenant_id, user_id=user_id)

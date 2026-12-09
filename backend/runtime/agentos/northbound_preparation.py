@@ -32,7 +32,6 @@ from backend.http.server.northbound import check_and_consume_rate_limit
 from infrastructure.agent_attachments import validate_attachment_references
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.northbound_attachments import normalize_northbound_attachments
-from infrastructure.object_storage.read_access import build_attachment_proxy_url
 from infrastructure.rdb.agent_snapshot_records import read_northbound_agent_version
 from infrastructure.rdb.conversation_state import conversation_belongs_to
 from infrastructure.redis.run_state import runtime_state_service
@@ -92,16 +91,8 @@ def _reservation_key(payload: NorthboundChatPreparation, actor: ServicePrincipal
 def _attachments(attachments, actor):
     if not attachments:
         return attachments
-    from infrastructure.object_storage.client import minio_client
-
-    def presign(*, object_name, expires):
-        success, value = minio_client.get_file_url(object_name, expires=expires)
-        return {"success": success, "url": value if success else None}
-
     return normalize_northbound_attachments(
         attachments, actor.user_id, actor.tenant_id, validate_urls_access=validate_attachment_references,
-        get_file_url=presign, get_file_size_from_minio=minio_client.get_file_size,
-        build_proxy_url=lambda url: build_attachment_proxy_url(url, NORTHBOUND_EXTERNAL_URL),
     )
 
 

@@ -11,6 +11,15 @@ import {
 import type { TagAssignmentValue } from "@/types/tagManagement";
 
 // Knowledge base basic type
+export interface KnowledgeBaseDeletionProgress {
+  knowledge_id: number;
+  index_name: string;
+  display_name: string;
+  status: "pending" | "blocked";
+  phase: "files" | "collection_submitting" | "metadata_pending";
+  reason?: "authorization" | "file_cleanup" | "reconciliation";
+}
+
 export interface KnowledgeBase {
   tags?: string[];
   id: string; // Internal index_name
@@ -44,7 +53,20 @@ export interface KnowledgeBase {
   summaryFrequency?: string | null;
   lastSummaryTime?: string | null;
   preserve_source_file?: boolean;
+  statisticsState?: "pending" | "unavailable";
 }
+
+export type KnowledgeBaseStatistics = Partial<
+  Pick<
+    KnowledgeBase,
+    | "documentCount"
+    | "chunkCount"
+    | "createdAt"
+    | "store_size"
+    | "process_source"
+    | "statisticsState"
+  >
+>;
 
 // Create knowledge base parameter type
 export interface KnowledgeBaseCreateParams {
@@ -59,6 +81,8 @@ export interface KnowledgeBaseCreateParams {
   // Per-KB soft storage quota in bytes (null = unlimited)
   quota_limit_bytes?: number | null;
 }
+
+export type DocumentDeletionStatus = "success" | "pending";
 
 // Document type
 export interface Document {
@@ -144,6 +168,14 @@ export type KnowledgeBaseAction =
   | {
       type: typeof KNOWLEDGE_BASE_ACTION_TYPES.FETCH_SUCCESS;
       payload: KnowledgeBase[];
+    }
+  | {
+      type: typeof KNOWLEDGE_BASE_ACTION_TYPES.APPEND_PAGE;
+      payload: KnowledgeBase[];
+    }
+  | {
+      type: typeof KNOWLEDGE_BASE_ACTION_TYPES.MERGE_STATISTICS;
+      payload: Map<number, KnowledgeBaseStatistics>;
     }
   | {
       type: typeof KNOWLEDGE_BASE_ACTION_TYPES.SELECT_KNOWLEDGE_BASE;

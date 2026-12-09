@@ -457,7 +457,7 @@ class ModeSwitch:
             try:
                 data = asyncio.run(self._gateway_deployment_mode())
                 containers = json.loads(subprocess.check_output(
-                    ["docker", "inspect", "nexent-config", "nexent-runtime", "nexent-web", "nexent-data-process"],
+                    ["docker", "inspect", "nexent-management", "nexent-runtime", "nexent-web"],
                     text=True, timeout=20))
                 expected = {"ENABLE_AIDP_KNOWLEDGE": str(expected_aidp).lower(),
                             "MODEL_ENGINE_ENABLED": updates.get("MODEL_ENGINE_ENABLED",
@@ -479,11 +479,11 @@ class ModeSwitch:
                 matched = all(all(values.get(key, "false" if key.endswith("ENABLED") or key == "ENABLE_AIDP_KNOWLEDGE"
                                                           else "") == value for key, value in expected.items())
                               for values in actual)
-                tfp_expected = ({name: TFP_CONTAINER_MODE for name in ("/nexent-config", "/nexent-runtime")}
+                tfp_expected = ({name: TFP_CONTAINER_MODE for name in ("/nexent-management", "/nexent-runtime")}
                                 if label == "tfp" else self.tfp_baseline if label == "restore-local" else {})
                 tfp_actual = {container["Name"]: {key: values.get(key) for key in TFP_CONTAINER_MODE}
                               for container, values in zip(containers, actual)
-                              if container["Name"] in {"/nexent-config", "/nexent-runtime"}}
+                              if container["Name"] in {"/nexent-management", "/nexent-runtime"}}
                 tfp_matched = all(tfp_actual.get(name) == values for name, values in tfp_expected.items())
                 expected_core = updates.get(CORE_KEY, self.baseline_values.get(CORE_KEY, DEFAULT_CORE))
                 core_matched = (not self.jiuwen_requested or

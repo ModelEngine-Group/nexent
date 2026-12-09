@@ -58,7 +58,7 @@ change:
     - test/backend/database/test_management_batch_queries.py
     - test/backend/services/test_management_batch_reads.py
     - test/backend/services/test_management_list_contracts.py
-    - test/backend/services/test_quota_cache_concurrency.py
+    - test/backend/services/test_quota_cache_async.py
     - test/backend/services/test_embedding_status_batch.py
     - test/backend/app/test_managed_read.py
     - test/sdk/vector_database/test_elasticsearch_batch_details.py

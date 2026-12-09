@@ -5,6 +5,7 @@ from test.common.contract_stubs import install_business_contract_stubs
 import asyncio
 import pytest
 import sys
+import unittest
 import types
 import importlib.util
 from pathlib import Path
@@ -347,6 +348,7 @@ sys.modules['management.services.knowledge_base.providers.aidp'] = _create_stub_
 sys.modules['management.services.model.adapter'] = _create_stub_module(
     "management.services.model.adapter",
     get_llm_adapter=MagicMock(return_value="stub_llm_adapter"),
+    _fetch_slot_config=MagicMock(return_value=None),
     get_vlm_adapter=MagicMock(return_value="stub_vlm_adapter"),
     restore_model_snapshot=MagicMock(return_value=None),
 )
@@ -1517,41 +1519,20 @@ class TestCreateToolConfigList:
 
     @pytest.mark.asyncio
     async def test_create_tool_config_list_with_analyze_text_file_tool(self):
-        """Ensure AnalyzeTextFileTool receives text-specific metadata."""
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "AnalyzeTextFileTool"
-        mock_tool_config.return_value = mock_tool_instance
-
+        """Pass the selected analysis model to Management preparation."""
+        tool = MagicMock(class_name="AnalyzeTextFileTool")
         with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_llm_adapter') as mock_get_llm_model, \
-                patch('management.services.agent.preparation.tools.minio_client', new_callable=MagicMock) as mock_minio_client:
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "AnalyzeTextFileTool",
-                    "name": "analyze_text_file",
-                    "description": "Analyze text file tool",
-                    "inputs": "string",
-                    "output_type": "array",
-                    "params": [{"name": "prompt", "default": "describe"}],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_llm_model.return_value = "mock_llm_model"
-
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as find_tools, \
+                patch('management.services.agent.preparation.analysis.prepare_analysis_tool', return_value=True) as prepare:
+            mock_tool_config.return_value = tool
+            find_tools.return_value = [{
+                "class_name": "AnalyzeTextFileTool", "name": "analyze_text_file", "description": "Analyze text",
+                "inputs": "{}", "output_type": "array", "params": [{"name": "selected_model_id", "default": 7}],
+                "source": "local", "usage": None,
+            }]
             result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            assert len(result) == 1
-            assert result[0] is mock_tool_instance
-            mock_get_llm_model.assert_called_once_with("tenant_1", None, modality="llm_long_context")
-            # Verify metadata includes validate_url_access lambda
-            assert "llm_model" in mock_tool_instance.metadata
-            assert "storage_client" in mock_tool_instance.metadata
-            assert "data_process_service_url" in mock_tool_instance.metadata
-            assert "validate_url_access" in mock_tool_instance.metadata
-            assert callable(mock_tool_instance.metadata["validate_url_access"])
+        assert result == [tool]
+        prepare.assert_called_once_with(tool, "tenant_1")
 
     @pytest.mark.asyncio
     async def test_create_tool_config_list_with_knowledge_base_tool_metadata(self):
@@ -1917,7 +1898,7 @@ class TestCreateToolConfigList:
                 patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
                 patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names', return_value={"idx_override": "Override KB"}), \
-                patch('management.services.agent.preparation.tools.get_llm_adapter', return_value='llm-model'):
+                patch('management.services.agent.preparation.analysis.prepare_analysis_tool', return_value=True):
             mock_tool_config.side_effect = [kb_tool, analyze_tool]
             mock_get_vector_db_core.return_value = 'vdb-core'
             mock_embedding.return_value = ('embedding-model', 1, {'status': 'ok'})
@@ -1996,7 +1977,7 @@ class TestCreateToolConfigList:
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
                 patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_llm_adapter', return_value='llm-model'):
+                patch('management.services.agent.preparation.analysis.prepare_analysis_tool', return_value=True):
             mock_tool_config.return_value = mock_tool_instance
 
             mock_search_tools.return_value = [
@@ -2208,48 +2189,19 @@ class TestCreateToolConfigList:
             mock_validate.assert_called_once_with(test_urls, "user_123")
 
     @pytest.mark.asyncio
-    async def test_create_tool_config_list_analyze_text_file_tool_validate_url_access(self):
-        """
-        Test that AnalyzeTextFileTool receives validate_url_access callback that
-        properly calls validate_urls_access with user_id.
-        """
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "AnalyzeTextFileTool"
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+    async def test_create_tool_config_list_analyze_text_file_tool_rejects_invalid_descriptor(self):
+        """Reject text analysis when its portable configuration cannot be prepared."""
+        tool = MagicMock(class_name="AnalyzeTextFileTool")
+        with patch('management.services.agent.preparation.tools.ToolConfig', return_value=tool), \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_llm_adapter') as mock_get_llm_model, \
-                patch('management.services.agent.preparation.tools.minio_client', new_callable=MagicMock), \
-                patch('management.services.agent.preparation.tools.validate_urls_access') as mock_validate:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "AnalyzeTextFileTool",
-                    "name": "analyze_text_file",
-                    "description": "Analyze text file tool",
-                    "inputs": "array",
-                    "output_type": "array",
-                    "params": [],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_llm_model.return_value = "mock_llm_model"
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_456")
-
-            assert len(result) == 1
-            assert "validate_url_access" in result[0].metadata
-            assert callable(result[0].metadata["validate_url_access"])
-
-            # Test that the callback properly wraps validate_urls_access
-            mock_validate.reset_mock()
-            test_urls = ["s3://bucket/document.pdf"]
-            result[0].metadata["validate_url_access"](test_urls)
-            mock_validate.assert_called_once_with(test_urls, "user_456")
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as find_tools, \
+                patch('management.services.agent.preparation.analysis.prepare_analysis_tool', return_value=False):
+            find_tools.return_value = [{
+                "class_name": "AnalyzeTextFileTool", "name": "analyze_text_file", "description": "Analyze text",
+                "inputs": "{}", "output_type": "array", "params": [], "source": "local", "usage": None,
+            }]
+            with pytest.raises(Exception, match="Unsupported text analysis configuration"):
+                await create_tool_config_list("agent_1", "tenant_1", "user_1")
 
 
 class TestCreateAgentConfig:
@@ -3589,7 +3541,7 @@ class TestCreateAgentConfig:
                 'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                'management.services.agent.preparation.resources.ElasticSearchService'
+                'management.services.agent.preparation.resources.SummaryMetadata'
             ) as mock_es_service,
             patch(
                 'management.services.agent.preparation.resources.logger'
@@ -3661,7 +3613,7 @@ class TestCreateAgentConfig:
             mock_get_knowledge_name_map.return_value = {"idx_a": "idx_a", "idx_b": "idx_b"}
 
             mock_es_instance = Mock()
-            mock_es_instance.get_summary.side_effect = [
+            mock_es_instance.read.side_effect = [
                 {"summary": "AAA"},
                 Exception("boom"),
             ]
@@ -3680,9 +3632,9 @@ class TestCreateAgentConfig:
                 },
             )
 
-            assert mock_es_instance.get_summary.call_args_list == [
-                ((), {"index_name": "idx_a"}),
-                ((), {"index_name": "idx_b"}),
+            assert mock_es_instance.read.call_args_list == [
+                (("idx_a", unittest.mock.ANY), {"context": unittest.mock.ANY}),
+                (("idx_b", unittest.mock.ANY), {"context": unittest.mock.ANY}),
             ]
             mock_logger.warning.assert_called_once()
             assert "idx_b" in mock_logger.warning.call_args[0][0]
@@ -3696,7 +3648,7 @@ class TestCreateAgentConfig:
             ]["local_display_names"] == ["selected resources"]
 
             # Ensure only the first KnowledgeBaseSearchTool is processed.
-            assert "idx_c" not in str(mock_es_instance.get_summary.call_args_list)
+            assert "idx_c" not in str(mock_es_instance.read.call_args_list)
 
     def test_scoped_summary_uses_only_effective_tool_indices(self):
         """Scoped runs build routing summaries from the final tool whitelist."""
@@ -3712,23 +3664,23 @@ class TestCreateAgentConfig:
         )
 
         with patch(
-            'management.services.agent.preparation.resources.ElasticSearchService'
+            'management.services.agent.preparation.resources.SummaryMetadata'
         ) as mock_es_service:
-            mock_es_service.return_value.get_summary.return_value = {
+            mock_es_service.return_value.read.return_value = {
                 "summary": "Selected summary"
             }
             summaries, no_indexes = (
                 resource_preparation._build_effective_knowledge_base_summary(
-                    [kb_tool],
-                    include_empty_message=False,
+                    [kb_tool], Mock(),
+                    context=Mock(), include_empty_message=False,
                 )
             )
 
         assert summaries == [{"index_name": "selected-index", "display_name": "Selected Knowledge Base",
                               "summary": "Selected summary"}]
         assert no_indexes is False
-        mock_es_service.return_value.get_summary.assert_called_once_with(
-            index_name="selected-index"
+        mock_es_service.return_value.read.assert_called_once_with(
+            "selected-index", unittest.mock.ANY, context=unittest.mock.ANY
         )
 
     def test_scoped_summary_excludes_configured_but_denied_indices(self):
@@ -3746,23 +3698,23 @@ class TestCreateAgentConfig:
         )
 
         with patch(
-            'management.services.agent.preparation.resources.ElasticSearchService'
+            'management.services.agent.preparation.resources.SummaryMetadata'
         ) as mock_es_service:
-            mock_es_service.return_value.get_summary.return_value = {
+            mock_es_service.return_value.read.return_value = {
                 "summary": "Allowed summary"
             }
             summaries, no_indexes = (
                 resource_preparation._build_effective_knowledge_base_summary(
-                    [kb_tool],
-                    include_empty_message=False,
+                    [kb_tool], Mock(),
+                    context=Mock(), include_empty_message=False,
                 )
             )
 
         assert summaries == [{"index_name": "allowed-index", "display_name": "Allowed Knowledge Base",
                               "summary": "Allowed summary"}]
         assert no_indexes is False
-        mock_es_service.return_value.get_summary.assert_called_once_with(
-            index_name="allowed-index"
+        mock_es_service.return_value.read.assert_called_once_with(
+            "allowed-index", unittest.mock.ANY, context=unittest.mock.ANY
         )
 
     def test_scoped_empty_summary_does_not_restore_agent_defaults(self):
@@ -3774,12 +3726,12 @@ class TestCreateAgentConfig:
         )
 
         with patch(
-            'management.services.agent.preparation.resources.ElasticSearchService'
+            'management.services.agent.preparation.resources.SummaryMetadata'
         ) as mock_es_service:
             summaries, no_indexes = (
                 resource_preparation._build_effective_knowledge_base_summary(
-                    [kb_tool],
-                    include_empty_message=False,
+                    [kb_tool], Mock(),
+                    context=Mock(), include_empty_message=False,
                 )
             )
 
@@ -3815,7 +3767,7 @@ class TestCreateAgentConfig:
                 'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                'management.services.agent.preparation.resources.ElasticSearchService'
+                'management.services.agent.preparation.resources.SummaryMetadata'
             ) as mock_es_service,
             patch(
                 'management.services.agent.preparation.inputs.prepare_prompt_templates'
@@ -3875,7 +3827,7 @@ class TestCreateAgentConfig:
             mock_get_knowledge_name_map.return_value = {"idx1": "idx1", "idx2": "idx2"}
 
             mock_es_instance = Mock()
-            mock_es_instance.get_summary.side_effect = [
+            mock_es_instance.read.side_effect = [
                 {"summary": "Summary 1"},
                 {"summary": "Summary 2"},
             ]
@@ -3884,7 +3836,7 @@ class TestCreateAgentConfig:
             await create_agent_config("agent_1", "tenant_1", "user_1", "zh", "test query")
 
             # Verify ElasticSearchService was called for both indices
-            assert mock_es_instance.get_summary.call_count == 2
+            assert mock_es_instance.read.call_count == 2
 
             # Verify get_knowledge_name_map_by_index_names was NOT called
             # because we're using the mapping from tool.metadata
@@ -3925,7 +3877,7 @@ class TestCreateAgentConfig:
                 'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                'management.services.agent.preparation.resources.ElasticSearchService'
+                'management.services.agent.preparation.resources.SummaryMetadata'
             ) as mock_es_service,
             patch(
                 'management.services.agent.preparation.inputs.prepare_prompt_templates'
@@ -3977,7 +3929,7 @@ class TestCreateAgentConfig:
             mock_get_knowledge_name_map.return_value = {}
 
             mock_es_instance = Mock()
-            mock_es_instance.get_summary.side_effect = [
+            mock_es_instance.read.side_effect = [
                 {"summary": "Summary 1"},
                 {"summary": "Summary 2"},
             ]
@@ -4018,7 +3970,7 @@ class TestCreateAgentConfig:
                 'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                'management.services.agent.preparation.resources.ElasticSearchService'
+                'management.services.agent.preparation.resources.SummaryMetadata'
             ) as mock_es_service,
             patch(
                 'management.services.agent.preparation.inputs.prepare_prompt_templates'

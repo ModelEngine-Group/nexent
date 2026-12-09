@@ -61,7 +61,7 @@ def prepare_knowledge_search(tool, user_id: str, tenant_id: str, document_paths)
             index_names=params.get("index_names") or [],
             allowed=[],
             display_name_to_index={},
-            document_paths=document_paths,
+            native_documents=True,
             usage=tool.usage,
             # Match the SDK constructor before the strict wire contract sees the value.
             top_k=max(1, min(int(params.get("top_k") or 3), 100)),
@@ -88,17 +88,25 @@ def prepare_knowledge_search(tool, user_id: str, tenant_id: str, document_paths)
         ) for name in allowed
     ]
     binding.display_name_to_index = {display: name for name, display in names.items()}
-    if allowed:
-        first = by_index[allowed[0]]
-        model_id = first.get("embedding_model_id")
-        model = get_model_by_model_id(model_id, tenant_id) if model_id and first["tenant_id"] == tenant_id else None
-        if not model or model.get("model_type") not in {"embedding", "multi_embedding"}:
-            raise ValidationError(
-                f"No embedding model found for index '{allowed[0]}'. Please configure an embedding model for this knowledge base."
-            )
-        binding.embedding = _model_binding(model)
-        if binding.rerank and binding.rerank_model_name:
-            binding.reranker, binding.default_reranker = _rerank_bindings(tenant_id, binding.rerank_model_name)
+    if document_paths:
+        from time import monotonic
+        from uuid import uuid4
+
+        from nexent.storage.models import OperationContext
+        from infrastructure.knowledge_tool_files import prepare_authorized_tool_files
+
+        context = OperationContext("runtime-knowledge-tool-" + uuid4().hex, monotonic() + 10)
+        binding.file_refs = prepare_authorized_tool_files(
+            user_id, tenant_id, [ref.knowledge_id for ref in binding.allowed], document_paths, context=context,
+        )
+    for name in allowed:
+        model_id = by_index[name].get("embedding_model_id")
+        model = get_model_by_model_id(model_id, tenant_id) if model_id else None
+        if not model or model.get("tenant_id") != tenant_id or model.get("model_type") not in {"embedding", "multi_embedding"}:
+            raise ValidationError(f"No embedding model found for index '{name}'.")
+        binding.embedding_models[name] = _model_binding(model)
+    if allowed and binding.rerank and binding.rerank_model_name:
+        binding.reranker, binding.default_reranker = _rerank_bindings(tenant_id, binding.rerank_model_name)
 
     tool.params = {**params, "index_names": binding.index_names}
     tool.metadata = {

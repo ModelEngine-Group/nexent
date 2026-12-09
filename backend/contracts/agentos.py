@@ -1,13 +1,26 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Neutral AgentOS v1 transport and Management submission request shapes."""
 
+import base64
+import binascii
 from enum import Enum
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, PositiveInt, field_validator, model_serializer, model_validator
-
+from contracts.agentos_knowledge import KnowledgeFileReference, KnowledgeOperation
 from contracts.model import WorkbenchGenerationConfig
 from contracts.runtime_metadata import validate_runtime_metadata
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    JsonValue,
+    PositiveInt,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 NAMESPACE = "/internal/agentos/"
 AGENTOS_PREPARATION_STOP = "agentos preparation stop"
@@ -86,6 +99,7 @@ class EvaluationAgentRun(BaseModel):
 
 
 class AgentOperation(str, Enum):
+    INVOKE_TOOL = NAMESPACE + "v1/agent/tools/invoke"
     RUN = NAMESPACE + "v1/agent/run"
     RUN_EPHEMERAL = NAMESPACE + "v1/agent/run-ephemeral"
     APPLY_CREATOR_PROMPT = NAMESPACE + "v1/creator/apply-prompt"
@@ -184,6 +198,22 @@ class ToolBinding(RunSpecModel):
     version: str = Field(min_length=1)
     parameters: dict[str, JsonValue] = Field(default_factory=dict)
     credential_ref: str | None = None
+
+
+class AgentToolInvocation(RunSpecModel):
+    run_id: str = Field(pattern=RUN_ID_PATTERN)
+    tool: ToolBinding
+    inputs: dict[str, JsonValue]
+    language: Literal["zh", "en"] = "en"
+
+
+class AgentToolResult(RunSpecModel):
+    result: JsonValue
+
+
+class KnowledgeToolInput(RunSpecModel):
+    query: str = Field(min_length=1)
+    index_names: list[str] | None = Field(default=None, max_length=100)
 
 
 class ParallelExecutorBinding(RunSpecModel):
@@ -492,15 +522,23 @@ class KnowledgeSearchBinding(RunSpecModel):
     index_names: list[str]
     allowed: list[KnowledgeSearchIndexBinding]
     display_name_to_index: dict[str, str]
-    document_paths: list[str] | None = None
+    file_refs: list[KnowledgeFileReference] | None = None
     top_k: int = 3
     search_mode: Literal["accurate", "hybrid", "semantic"] = "hybrid"
     rerank: bool = False
     rerank_model_name: str = ""
-    embedding: RevisionedModelBinding | None = None
+    embedding_models: dict[str, RevisionedModelBinding] = Field(default_factory=dict)
     reranker: RevisionedModelBinding | None = None
     default_reranker: RevisionedModelBinding | None = None
     usage: str | None = None
+    native_documents: bool = False
+
+    @model_serializer(mode="wrap")
+    def serialize_search_binding(self, handler):
+        result = handler(self)
+        if not self.native_documents:
+            result.pop("native_documents", None)
+        return result
 
 
 class EvaluationAgentOptions(RunSpecModel):
@@ -856,6 +894,7 @@ class EvaluationAgentResult(BaseModel):
 
 class ModelOperation(str, Enum):
     GET = NAMESPACE + "v1/model/get"
+    LIST = NAMESPACE + "v1/model/list"
     INVOKE = NAMESPACE + "v1/model/invoke"
 
 
@@ -942,6 +981,19 @@ class WorkbenchSkillMounts(RunSpecModel):
 
 
 class ManagementOperation(str, Enum):
+    KNOWLEDGE_COLLECTION_METADATA_AUTHORIZE = NAMESPACE + 'v1/knowledge/authorize-collection-metadata'
+    KNOWLEDGE_COLLECTION_AUTHORIZE = NAMESPACE + 'v1/knowledge/authorize-collection'
+    KNOWLEDGE_CHUNK_MUTATION_AUTHORIZE = NAMESPACE + 'v1/knowledge/authorize-chunk-mutation'
+    KNOWLEDGE_CHUNKS_AUTHORIZE = NAMESPACE + 'v1/knowledge/authorize-chunks'
+    KNOWLEDGE_BASE_DELETION_AUTHORIZE = NAMESPACE + 'v1/knowledge/authorize-base-deletion'
+    KNOWLEDGE_AUTHORIZE = NAMESPACE + "v1/knowledge/authorize"
+    KNOWLEDGE_SEARCH_AUTHORIZE = NAMESPACE + "v1/knowledge/authorize-search"
+    KNOWLEDGE_LEGACY_IMAGE_AUTHORIZE = NAMESPACE + "v1/knowledge/authorize-legacy-image"
+    KNOWLEDGE_CONTENT_AUTHORIZE = NAMESPACE + "v1/knowledge/authorize-content"
+    FILE_CLEANSE = NAMESPACE + "v1/file/cleanse"
+    FILE_CLEANSE_STATUS = NAMESPACE + "v1/file/cleanse-status"
+    FILE_CLEANSE_CANCEL = NAMESPACE + "v1/file/cleanse-cancel"
+    FILE_CLEANSE_RELEASE = NAMESPACE + "v1/file/cleanse-release"
     AUTOMATION_PROPOSAL = NAMESPACE + "v1/automation/create-proposal"
     MEMORY_STORED = NAMESPACE + "v1/memory/stored"
     NL2AGENT_TOOL = NAMESPACE + "v1/agent/nl2agent/tool"
@@ -976,11 +1028,11 @@ MANAGEMENT_OPERATION_PATHS = frozenset(operation.value for operation in Manageme
 
 AgentOSOperation = (
     AgentOperation | ModelOperation | ModelAdministrationOperation | MemoryOperation
-    | ManagementOperation
+    | KnowledgeOperation | ManagementOperation
 )
 OPERATIONS_BY_PATH: dict[str, AgentOSOperation] = {
     operation.value: operation
-    for operations in (AgentOperation, ModelOperation, ModelAdministrationOperation, MemoryOperation)
+    for operations in (AgentOperation, ModelOperation, ModelAdministrationOperation, MemoryOperation, KnowledgeOperation)
     for operation in operations
 }
 
@@ -1019,6 +1071,23 @@ class EmbeddingInvocation(ModelInvokeBase):
     # Automatic Memory only; other model callers retain their existing policy.
     memory_timeout_seconds: Annotated[float, Field(gt=0, le=10)] | None = None
 
+    input_type: Literal["text", "image"] = "text"
+
+    @model_validator(mode="after")
+    def inline_images(self):
+        if self.input_type == "image":
+            allowed = {f"data:image/{kind};base64" for kind in ("png", "jpeg", "gif", "webp", "bmp", "tiff")}
+            for value in self.input:
+                header, separator, data = value.partition(",")
+                if header not in allowed or not separator:
+                    raise ValueError("Image embedding requires an inline base64 image")
+                try:
+                    if not base64.b64decode(data, validate=True):
+                        raise ValueError("Image embedding requires nonempty bytes")
+                except (binascii.Error, ValueError) as error:
+                    raise ValueError("Invalid inline image encoding") from error
+        return self
+
 
 class RerankInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -1046,8 +1115,26 @@ ModelInvocation = Annotated[
 class ModelMetadata(ModelReference):
     model_type: str
     display_name: str | None
+    model_name: str | None = None
     revision: str
     profile_version: str | None = None
+    embedding_dimensions: int | None = Field(default=None, gt=0, strict=True)
+    qualified_name: str | None = None
+
+
+class ModelListQuery(RunSpecModel):
+    model_type: Literal["llm", "chat", "embedding", "multi_embedding", "rerank", "tts", "asr"] | None = None
+    page_size: int = Field(default=100, ge=1, le=1000)
+    cursor: str | None = Field(default=None, max_length=4096)
+
+
+class ModelCatalogEntry(ModelMetadata):
+    pass
+
+
+class ModelCatalogPage(RunSpecModel):
+    models: list[ModelCatalogEntry]
+    next_cursor: str | None = None
 
 
 class ModelResult(BaseModel):

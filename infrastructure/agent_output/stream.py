@@ -4,6 +4,8 @@
 
 import json
 import logging
+
+from contracts.agentos_knowledge import validate_knowledge_source_reference
 from typing import Any, Dict, Optional
 
 from starlette.responses import StreamingResponse
@@ -414,6 +416,10 @@ class AssistantMessageProjection:
                         "source_title": result.get("title", ""),
                         "source_location": result.get("url", ""),
                         "source_content": result.get("text", ""),
+                        "knowledge_reference": validate_knowledge_source_reference(
+                            {key: result[key] for key in ("file_ref", "image_ref", "legacy_image_ref", "location") if key in result}
+                            if result.get("file_ref") is not None or result.get("legacy_image_ref") is not None else None
+                        ),
                         "aidp_metadata": result.get(
                             "score_details", {}
                         ).get("metadata"),

@@ -1,0 +1,50 @@
+schema_version: '1.0'
+change:
+  change_id: DPR-PR-4505-REGRESSIONS
+  change_type: bugfix
+  bug_id: DPR-PR-4505-REGRESSIONS
+  title: Fix confirmed deployment, SDK, and knowledge lifecycle regressions
+  description: Correct behavior identified on PR 4505 while retaining existing public routes, storage ownership and runtime contracts.
+  observed_behavior: The image context excluded the tokenizer cache script, and the shared environment could override the Kubernetes Management address. Runtime knowledge tooling also caused standalone SDK initialization to fail, and individual ingestion failures could block unrelated work.
+  expected_behavior: >-
+    Build both role images with the tokenizer script available, preserve explicit Management endpoints, initialize the SDK without peer source,
+    advance queued pages fairly, and confine confirmed failures to their file. Honor the source retention setting after publication.
+    Stream binary downloads, refresh quota when delayed deletion finishes, and use safe messages for unexpected API failures.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Existing tests lacked final environment precedence, isolated SDK imports, later queue pages after revocation, and the affected file-level failure paths.
+  feature_contract_changed: false
+  affected_features:
+    existing: [DPR-KNOWLEDGE, DPR-WEB-IMAGE, TFP-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [DPR-PARSER-IMAGES-D5-001]
+    modified: [DPR-KB-WORKER-D3-001, DPR-KB-IMAGES-D3-001, TFP-D1-004]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Include the tokenizer script and verify the effective Runtime callback address.
+    - Initialize fast-path independently of Runtime and keep the exact implementation check.
+    - Discover later queue pages and confine confirmed model and vector errors to the current file.
+    - Enqueue source-only cleanup upon confirmed publication while preserving file and vector identity.
+    - Close binary streams on send failure, refresh delayed deletion quota and keep internal exception text out of public responses.
+    reason: Focused UT and Helm rendering cover the affected decisions. Existing formal cases preserve SDK identity and signed storage/provider boundaries.
+    test_selectors:
+    - test/backend/deploy/test_service_image_sources.py::test_main_context_includes_tiktoken_cache_script
+    - test/sdk/core/agents/test_tool_fastpath_registry.py
+    - test/backend/services/test_knowledge_dispatch.py
+    - test/backend/services/test_knowledge_worker.py
+    - test/backend/services/test_knowledge_ingestion_coordinator.py
+    - test/backend/services/test_knowledge_deletion_coordinator.py::test_source_only_does_not_access_runtime_or_cancel_cleanse
+    - test/backend/services/test_file_download.py
+    - test/backend/app/test_northbound_file_body.py
+    - test/backend/app/test_knowledge_summary_app.py::test_summary_stream_hides_unexpected_exception_text
+    - test/backend/app/test_quota_app.py
+    - test/backend/app/test_vectordatabase_app.py::test_knowledge_health_hides_unexpected_provider_errors
+    - frontend/tests/component/knowledgeDeletionProgress.test.tsx
+  notes: See four-service-runtime-decoupling/changes/management-data-process-retirement/design.md in nexent-doc. The D3 probes exercise owned storage and credentials; TFP-D1-004 keeps a controlled SDK executor boundary.

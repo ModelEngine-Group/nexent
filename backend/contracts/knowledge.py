@@ -11,6 +11,13 @@ from enum import Enum
 if TYPE_CHECKING:
     from contracts.tool import ToolParamsRequest
 
+KEY_TENANT_HARD_LIMIT_BYTES = "KB_QUOTA_TENANT_HARD_LIMIT_BYTES"
+KEY_PLATFORM_CAPACITY_BYTES = "PLATFORM_KB_STORAGE_CAPACITY_BYTES"
+INTERRUPTED_UPLOADS = "interrupted_uploads"
+STORAGE_LEDGER_DATASET = "knowledge_storage_objects"
+STORAGE_LEDGER_HISTORY_DATASET = "knowledge_storage_history"
+STORAGE_LEDGER_OWNER_DATASET = "knowledge_storage_owner"
+
 
 @dataclass
 class ResolvedKnowledgeScope:
@@ -221,13 +228,6 @@ class HybridSearchRequest(BaseModel):
 
 
 # Request models
-class ProcessParams(BaseModel):
-    chunking_strategy: Optional[str] = "basic"
-    source_type: str
-    index_name: str
-    authorization: Optional[str] = None
-
-
 # used in Knowledge Summary request
 class ChangeSummaryRequest(BaseModel):
     summary_result: str

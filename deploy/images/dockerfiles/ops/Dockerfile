@@ -22,7 +22,8 @@ RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
 
 RUN --mount=type=cache,id=nexent-ops-apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=nexent-ops-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
-    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    sed -i 's|^URIs: http://|URIs: https://|' /etc/apt/sources.list.d/debian.sources && \
+    apt-get update --error-on=any && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         bind9-dnsutils curl file iproute2 jq less lsof netcat-openbsd \
         postgresql-client procps redis-tools unzip
 
@@ -37,7 +38,7 @@ COPY backend/ext_components/__init__.py /opt/backend/ext_components/
 COPY backend/ext_components/aidp/__init__.py /opt/backend/ext_components/aidp/
 COPY backend/ext_components/aidp/consts/aidp_exceptions.py /opt/backend/ext_components/aidp/consts/
 COPY backend/gateway/__init__.py /opt/backend/gateway/
-COPY backend/http/logging.py backend/http/rotating_file_handler.py backend/http/ops_service.py /opt/backend/http/
+COPY backend/http/logging.py backend/http/rotating_file_handler.py /opt/backend/http/
 COPY backend/http/server/__init__.py backend/http/server/exception_handlers.py backend/http/server/northbound.py backend/http/server/request_context.py /opt/backend/http/server/
 COPY infrastructure/redis /opt/infrastructure/redis
 COPY backend/management/__init__.py /opt/backend/management/
@@ -76,10 +77,6 @@ COPY \
     backend/management/db/identity/token.py \
     backend/management/db/identity/user_tenant.py \
     /opt/backend/management/db/identity/
-COPY \
-    backend/management/db/knowledge_base/__init__.py \
-    backend/management/db/knowledge_base/models.py \
-    /opt/backend/management/db/knowledge_base/
 COPY backend/management/db/mcp/__init__.py backend/management/db/mcp/models.py /opt/backend/management/db/mcp/
 COPY backend/management/db/model/__init__.py backend/management/db/model/models.py /opt/backend/management/db/model/
 COPY backend/management/services/__init__.py /opt/backend/management/services/
@@ -145,4 +142,4 @@ RUN ln -s start-ops.sh /opt/nexent/scripts/start-backend.sh
 COPY deploy/sql/ops-init.sql /opt/nexent/ops-sql/ops-init.sql
 COPY deploy/sql/migrations/ops/ /opt/nexent/ops-sql/migrations/
 
-ENTRYPOINT ["/opt/nexent/scripts/start-ops.sh", "python", "-m", "backend.http.ops_service"]
+ENTRYPOINT ["/opt/nexent/scripts/start-ops.sh", "python", "-m", "ops.launcher"]

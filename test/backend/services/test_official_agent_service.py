@@ -207,6 +207,8 @@ install_business_contract_stubs(consts_model)
 from management.services.repository.agent import official as official_agent_service  # noqa: E402
 
 
+from infrastructure.agentos_identity import ServicePrincipal
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -904,19 +906,28 @@ async def test_install_mcp_servers_raises_on_same_name_different_url():
 
 # ---------------------------------------------------------------------------
 # _create_knowledge_bases
+
+
+@pytest.fixture(autouse=True)
+def seed_text_writer():
+    module = types.ModuleType("management.services.knowledge_base.seed_documents")
+    module.index_seed_texts = AsyncMock()
+    module.get_seed_model_name = AsyncMock(return_value="repo/model")
+    with patch.dict(sys.modules, {module.__name__: module}):
+        yield module.index_seed_texts
 # ---------------------------------------------------------------------------
 
 
-async def test_create_knowledge_bases_creates_and_indexes():
+async def test_create_knowledge_bases_creates_and_indexes(seed_text_writer):
     bundle = _make_bundle(name="research", has_knowledge=True)
     fake_kb_db = types.ModuleType("management.db.knowledge_base.repository")
     fake_kb_db.get_knowledge_record = MagicMock(return_value=None)
     fake_kb_db.update_knowledge_record = MagicMock()
     fake_vdb = types.ModuleType("management.services.knowledge_base.service")
     fake_vdb.ElasticSearchService = MagicMock()
-    fake_vdb.ElasticSearchService.create_knowledge_base.return_value = {
+    fake_vdb.ElasticSearchService.create_knowledge_base = AsyncMock(return_value={
         "id": "42-abc"
-    }
+    })
     fake_vdb.ElasticSearchService.index_documents = MagicMock()
     fake_vdb.get_embedding_model_by_id = MagicMock(return_value=(MagicMock(), 5))
     fake_vdb.get_vector_db_core = MagicMock(return_value=MagicMock())
@@ -924,6 +935,7 @@ async def test_create_knowledge_bases_creates_and_indexes():
     fake_kb_common.get_vector_db_core = fake_vdb.get_vector_db_core
     fake_kb_service = types.ModuleType("management.services.knowledge_base.service")
     fake_kb_service.ElasticSearchService = fake_vdb.ElasticSearchService
+    fake_kb_service.create_knowledge_base = fake_vdb.ElasticSearchService.create_knowledge_base
     fake_model_resolver = types.ModuleType("management.services.model.resolver")
     fake_model_resolver.get_embedding_model_by_id = fake_vdb.get_embedding_model_by_id
     fake_group_db = types.ModuleType("management.db.identity.group")
@@ -935,6 +947,7 @@ async def test_create_knowledge_bases_creates_and_indexes():
             "management.db.knowledge_base.repository": fake_kb_db,
             "management.services.knowledge_base.common": fake_kb_common,
             "management.services.knowledge_base.service": fake_kb_service,
+            "management.services.knowledge_base.creation": fake_kb_service,
             "management.services.model.resolver": fake_model_resolver,
             "management.db.identity.group": fake_group_db,
         },
@@ -947,26 +960,19 @@ async def test_create_knowledge_bases_creates_and_indexes():
     fake_vdb.ElasticSearchService.create_knowledge_base.assert_called_once_with(
         knowledge_name="KB",
         embedding_dim=None,
-        vdb_core=fake_vdb.get_vector_db_core.return_value,
-        user_id="u",
-            tenant_id="tenant-1",
+        actor=ServicePrincipal("u", "tenant-1"),
             embedding_model_id=5,
             ingroup_permission="READ_ONLY",
             group_ids=[],
         )
-    fake_vdb.ElasticSearchService.index_documents.assert_called_once()
-    call = fake_vdb.ElasticSearchService.index_documents.call_args
-    assert call.kwargs["index_name"] == "42-abc"
-    assert call.kwargs["model_id"] == 5
-    assert call.kwargs["data"] == [
-        {
-            "content": "hi",
-            "path_or_url": "a.md",
-            "source_type": "local",
-            "filename": "a.md",
-            "metadata": {"title": "a.md"},
-        }
-    ]
+    fake_vdb.ElasticSearchService.index_documents.assert_not_called()
+    seed_text_writer.assert_awaited_once()
+    call = seed_text_writer.await_args
+    assert call.args[0] == "42-abc"
+    assert [(doc.content, doc.file_name) for doc in call.args[1]] == [("hi", "a.md")]
+    assert call.args[2].user_id == "u" and call.args[2].tenant_id == "tenant-1"
+    assert call.kwargs["embedding_model_name"] == "repo/model"
+
 
 
 async def test_create_knowledge_bases_reuses_existing():
@@ -984,6 +990,7 @@ async def test_create_knowledge_bases_reuses_existing():
     fake_kb_common.get_vector_db_core = fake_vdb.get_vector_db_core
     fake_kb_service = types.ModuleType("management.services.knowledge_base.service")
     fake_kb_service.ElasticSearchService = fake_vdb.ElasticSearchService
+    fake_kb_service.create_knowledge_base = fake_vdb.ElasticSearchService.create_knowledge_base
     fake_model_resolver = types.ModuleType("management.services.model.resolver")
     fake_model_resolver.get_embedding_model_by_id = fake_vdb.get_embedding_model_by_id
     fake_group_db = types.ModuleType("management.db.identity.group")
@@ -995,6 +1002,7 @@ async def test_create_knowledge_bases_reuses_existing():
             "management.db.knowledge_base.repository": fake_kb_db,
             "management.services.knowledge_base.common": fake_kb_common,
             "management.services.knowledge_base.service": fake_kb_service,
+            "management.services.knowledge_base.creation": fake_kb_service,
             "management.services.model.resolver": fake_model_resolver,
             "management.db.identity.group": fake_group_db,
         },
@@ -1042,15 +1050,16 @@ async def test_create_knowledge_bases_can_create_unique_copy(
     fake_kb_db.update_knowledge_record = MagicMock()
     fake_vdb = types.ModuleType("management.services.knowledge_base.service")
     fake_vdb.ElasticSearchService = MagicMock()
-    fake_vdb.ElasticSearchService.create_knowledge_base.return_value = {
+    fake_vdb.ElasticSearchService.create_knowledge_base = AsyncMock(return_value={
         "id": "43-def"
-    }
+    })
     fake_vdb.get_embedding_model_by_id = MagicMock(return_value=(MagicMock(), 5))
     fake_vdb.get_vector_db_core = MagicMock(return_value=MagicMock())
     fake_kb_common = types.ModuleType("management.services.knowledge_base.common")
     fake_kb_common.get_vector_db_core = fake_vdb.get_vector_db_core
     fake_kb_service = types.ModuleType("management.services.knowledge_base.service")
     fake_kb_service.ElasticSearchService = fake_vdb.ElasticSearchService
+    fake_kb_service.create_knowledge_base = fake_vdb.ElasticSearchService.create_knowledge_base
     fake_model_resolver = types.ModuleType("management.services.model.resolver")
     fake_model_resolver.get_embedding_model_by_id = fake_vdb.get_embedding_model_by_id
     fake_group_db = types.ModuleType("management.db.identity.group")
@@ -1062,6 +1071,7 @@ async def test_create_knowledge_bases_can_create_unique_copy(
             "management.db.knowledge_base.repository": fake_kb_db,
             "management.services.knowledge_base.common": fake_kb_common,
             "management.services.knowledge_base.service": fake_kb_service,
+            "management.services.knowledge_base.creation": fake_kb_service,
             "management.services.model.resolver": fake_model_resolver,
             "management.db.identity.group": fake_group_db,
         },
@@ -1402,15 +1412,16 @@ async def test_create_knowledge_bases_uploads_binary_docs(tmp_path):
     fake_kb_db.update_knowledge_record = MagicMock()
     fake_vdb = types.ModuleType("management.services.knowledge_base.service")
     fake_vdb.ElasticSearchService = MagicMock()
-    fake_vdb.ElasticSearchService.create_knowledge_base.return_value = {
+    fake_vdb.ElasticSearchService.create_knowledge_base = AsyncMock(return_value={
         "id": "42-abc"
-    }
+    })
     fake_vdb.get_embedding_model_by_id = MagicMock(return_value=(MagicMock(), 5))
     fake_vdb.get_vector_db_core = MagicMock()
     fake_kb_common = types.ModuleType("management.services.knowledge_base.common")
     fake_kb_common.get_vector_db_core = fake_vdb.get_vector_db_core
     fake_kb_service = types.ModuleType("management.services.knowledge_base.service")
     fake_kb_service.ElasticSearchService = fake_vdb.ElasticSearchService
+    fake_kb_service.create_knowledge_base = fake_vdb.ElasticSearchService.create_knowledge_base
     fake_model_resolver = types.ModuleType("management.services.model.resolver")
     fake_model_resolver.get_embedding_model_by_id = fake_vdb.get_embedding_model_by_id
     fake_group_db = types.ModuleType("management.db.identity.group")
@@ -1420,7 +1431,7 @@ async def test_create_knowledge_bases_uploads_binary_docs(tmp_path):
         return_value=([], ["minio/a.docx"], ["a.docx"])
     )
     fake_utils = types.ModuleType("management.services.knowledge_base.ingestion")
-    fake_utils.trigger_data_process = AsyncMock()
+    fake_utils.submit_knowledge_files = AsyncMock()
 
     with patch.dict(
         sys.modules,
@@ -1429,6 +1440,7 @@ async def test_create_knowledge_bases_uploads_binary_docs(tmp_path):
             "management.db.knowledge_base.repository": fake_kb_db,
             "management.services.knowledge_base.common": fake_kb_common,
             "management.services.knowledge_base.service": fake_kb_service,
+            "management.services.knowledge_base.creation": fake_kb_service,
             "management.services.model.resolver": fake_model_resolver,
             "management.db.identity.group": fake_group_db,
             "management.services.file.service": fake_file_svc,
@@ -1451,13 +1463,12 @@ async def test_create_knowledge_bases_uploads_binary_docs(tmp_path):
     assert upload_kwargs["user_id"] == "u"
     assert upload_kwargs["uploader_tenant_id"] == "tenant-1"
 
-    fake_utils.trigger_data_process.assert_awaited_once()
-    files, process_params = fake_utils.trigger_data_process.await_args.args
-    assert files == [{"path_or_url": "minio/a.docx", "filename": "a.docx"}]
-    assert process_params.index_name == "42-abc"
-    assert process_params.source_type == "minio"
-    assert process_params.model_id == 5
-    assert process_params.authorization == "auth"
+    fake_utils.submit_knowledge_files.assert_awaited_once()
+    files, index_name, actor = fake_utils.submit_knowledge_files.await_args.args
+    assert files == [{"path_or_url": "minio/a.docx", "filename": "a.docx", "file_id": None}]
+    assert index_name == "42-abc"
+    assert actor.user_id == "u" and actor.tenant_id == "tenant-1"
+    assert "authorization" not in fake_utils.submit_knowledge_files.await_args.kwargs
 
 
 async def test_install_bundle_records_steps():
@@ -1732,7 +1743,7 @@ async def test_index_binary_docs_skips_processing_when_upload_returns_no_path(tm
     fake_file_svc = types.ModuleType("management.services.file.service")
     fake_file_svc.upload_files_impl = AsyncMock(return_value=([], [], []))
     fake_utils = types.ModuleType("management.services.knowledge_base.ingestion")
-    fake_utils.trigger_data_process = AsyncMock()
+    fake_utils.submit_knowledge_files = AsyncMock()
     doc = _KnowledgeBaseSeedDoc(file_name="guide.pdf", file_path=str(binary_file))
 
     with patch.dict(
@@ -1747,12 +1758,10 @@ async def test_index_binary_docs_skips_processing_when_upload_returns_no_path(tm
             [doc],
             tenant_id="tenant-1",
             user_id="u",
-            embedding_model_id=5,
-            authorization="auth",
         )
 
     fake_file_svc.upload_files_impl.assert_awaited_once()
-    fake_utils.trigger_data_process.assert_not_awaited()
+    fake_utils.submit_knowledge_files.assert_not_awaited()
 
 
 def test_update_existing_agent_kb_refs_updates_matching_tool_instance():

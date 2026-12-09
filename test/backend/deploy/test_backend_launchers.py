@@ -27,9 +27,9 @@ def test_config_chart_launches_the_package_module(paused):
     deployment = next(doc for doc in documents if doc.get("kind") == "Deployment"
                       and doc["metadata"]["name"] == "nexent-config")
     config = next(container for container in deployment["spec"]["template"]["spec"]["containers"]
-                  if container["name"] == "nexent-config")
+                  if container["name"] == "nexent-management")
     assert config["command"] == [
-        "/opt/nexent/scripts/start-backend.sh", "python", "-m", "backend.http.config_service",
+        "/opt/nexent/scripts/start-backend.sh", "python", "-m", "management.launcher",
     ]
     assert {"name": "NEXENT_SQL_STARTUP_MODE", "value": "wait"} in config["env"]
     jobs = [doc for doc in documents if doc.get("kind") == "Job"
@@ -53,27 +53,5 @@ def test_docker_services_wait_for_the_external_migrator(suffix):
     compose = root / f"deploy/docker/compose/docker-compose{suffix}"
     services = yaml.safe_load(compose.read_text(encoding="utf-8"))["services"]
     assert services["nexent-sql-migrate"]["environment"]["NEXENT_SQL_SKIP_IF_CURRENT"] == "true"
-    for name in ("nexent-config", "nexent-runtime"):
+    for name in ("nexent-management", "nexent-runtime"):
         assert services[name]["environment"]["NEXENT_SQL_STARTUP_MODE"] == "wait"
-
-
-def test_data_process_chart_skips_ops_initialization_with_shared_monitoring_enabled():
-    helm = shutil.which("helm")
-    assert helm, "Helm is required for backend launcher template verification"
-    root = Path(__file__).resolve().parents[3]
-    result = subprocess.run(
-        [helm, "template", "launcher-test", str(root / "deploy/k8s/helm/nexent"),
-         "--set", "global.sandboxProvider=docker",
-         "--set", "nexent-runtime.replicaCount=1",
-         "--set", "nexent-common.secrets.jwtSecret=isolated-launcher-fixture"],
-        capture_output=True, text=True, timeout=20,
-    )
-    assert result.returncode == 0, result.stderr
-    documents = [doc for doc in yaml.safe_load_all(result.stdout) if isinstance(doc, dict)]
-    deployment = next(doc for doc in documents if doc.get("kind") == "Deployment"
-                      and doc["metadata"]["name"] == "nexent-data-process")
-    container = deployment["spec"]["template"]["spec"]["containers"][0]
-    settings = {entry["name"]: entry for entry in container["env"]}
-    assert settings["NEXENT_SQL_STARTUP_MODE"]["value"] == "off"
-    assert "OPS_MONITORING_ENABLED" not in settings
-    assert "backend.http.data_process_service" in container["command"][-1]

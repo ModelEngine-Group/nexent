@@ -24,7 +24,7 @@ services:
       - /opt/nexent/scripts/start-ops.sh
       - python
       - -m
-      - backend.http.ops_service
+      - ops.launcher
     healthcheck:
       test:
         - CMD

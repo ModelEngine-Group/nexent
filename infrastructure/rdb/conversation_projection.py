@@ -20,6 +20,7 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_message_write import touch_conversation_activity
 from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
+from contracts.agentos_knowledge import validate_knowledge_source_reference
 from infrastructure.rdb.conversation_source import ConversationSourceImage, ConversationSourceSearch
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 
@@ -360,6 +361,7 @@ def persist_assistant_run_batch(
                         "retrieval_highlight_terms": record.get("retrieval_highlight_terms"),
                         "aidp_metadata": record.get("aidp_metadata"),
                         "aidp_source_reference": record.get("aidp_source_reference"),
+                        "knowledge_reference": validate_knowledge_source_reference(record.get("knowledge_reference")),
                         "published_date": record.get("published_date"),
                         "cite_index": record.get("cite_index"),
                         "search_type": record.get("search_type"),

@@ -127,22 +127,20 @@ Then start the services you need to debug from the repository root. The services
 
 ```bash
 export PYTHONPATH="$PWD/backend"
-python -m backend.http.mcp_service
-python -m backend.http.data_process_service
-python -m backend.http.config_service
-python -m backend.http.runtime_service
-python -m backend.http.gateway_service
-python -m backend.http.ops_service
+python -m backend.mcp.launcher
+python -m management.launcher
+python -m runtime.launcher
+python -m gateway.launcher
+python -m ops.launcher
 ```
 
 | Service | Primary Responsibility |
 | --- | --- |
-| `mcp_service.py` | Built-in tool and MCP tool APIs |
-| `data_process_service.py` | Document parsing, chunking, and vectorization tasks |
-| `config_service.py` | Model, agent, knowledge-base, and resource configuration APIs |
-| `runtime_service.py` | Agent execution and streaming chat |
-| `gateway_service.py` | Northbound APIs for external systems |
-| `ops_service.py` | Operations APIs: health, system configuration, access control, and monitoring (port 5016 by default) |
+| `backend.mcp.launcher` | Built-in tool and MCP tool APIs |
+| `management.launcher` | Model, agent, knowledge-base, and resource configuration APIs |
+| `runtime.launcher` | Agent execution and streaming chat |
+| `gateway.launcher` | Northbound APIs for external systems |
+| `ops.launcher` | Monitoring, trajectories, and operational configuration |
 
 ```mermaid
 flowchart LR

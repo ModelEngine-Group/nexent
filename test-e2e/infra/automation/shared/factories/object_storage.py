@@ -27,7 +27,7 @@ def configured_product_storage():
     required = ('MINIO_ENDPOINT','MINIO_ACCESS_KEY','MINIO_SECRET_KEY','MINIO_DEFAULT_BUCKET')
     values = {key: os.environ.get(key, '') for key in (*required, 'MINIO_REGION')}
     if not all(values[key] for key in required):
-        config = _inspect(os.getenv('NEXENT_TEST_CONFIG_CONTAINER', 'nexent-config'))
+        config = _inspect(os.getenv('NEXENT_TEST_CONFIG_CONTAINER', 'nexent-management'))
         deployed = dict(row.split('=', 1) for row in config['Config'].get('Env', []) if '=' in row)
         for key in values:
             values[key] = values[key] or deployed.get(key, '')
