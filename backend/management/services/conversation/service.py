@@ -27,7 +27,6 @@ from contracts.conversation import (
 )
 from contracts.errors.exceptions import AppException, ConversationNotFoundError, ValidationError
 from contracts.constants.constants import CHAT_MODE_VALUES
-from infrastructure.trace.trajectory_runtime import request_conversation_cleanup
 from management.db.conversation.repository import branch_conversation, create_conversation, create_conversation_message, create_message_unit, create_source_image, create_source_search, delete_conversation, delete_conversations_batch, get_conversation, get_conversation_history, get_historical_context, get_latest_assistant_message_id, get_latest_user_message_id, get_message_id_by_index, get_source_images_by_conversation, get_source_images_by_message, get_source_searches_by_conversation, get_source_searches_by_message, persist_assistant_run_batch as persist_assistant_run_batch_db, rename_conversation, save_history_summary, update_conversation_agent_id, update_conversation_chat_mode, update_conversation_knowledge_scope, replace_conversation_workbench_config, replace_conversation_workbench_and_metadata, update_conversation_message_content, update_conversation_message_status, update_message_minio_files, update_message_opinion, update_message_unit_content, update_message_unit_status
 # Public read facade consumed by Agent subscriptions; these are intentional re-exports.
 from management.db.conversation.repository import (  # noqa: F401
@@ -729,22 +728,6 @@ def rename_conversation_service(conversation_id: int, name: str, user_id: str,
         raise Exception(str(e))
 
 
-def _request_trajectory_cleanup(conversation_ids, user_id):
-    """Keep committed deletes successful; maintenance retries a missed handoff."""
-    if not conversation_ids:
-        return
-    try:
-        if request_conversation_cleanup(conversation_ids, user_id):
-            return
-    except Exception as error:  # noqa: BLE001 - A telemetry handoff cannot roll back the committed conversation delete.
-        logger.warning(
-            "trajectory.conversation_cleanup_deferred count=%s exception_type=%s",
-            len(conversation_ids), type(error).__name__,
-        )
-        return
-    logger.warning("trajectory.conversation_cleanup_deferred count=%s", len(conversation_ids))
-
-
 async def delete_conversation_service(conversation_id: int, user_id: str, tenant_id: str) -> bool:
     """
     Delete specified conversation
@@ -774,7 +757,6 @@ async def delete_conversation_service(conversation_id: int, user_id: str, tenant
         # instead of collapsing into a generic 500.
         raise ConversationNotFoundError(f"Conversation {conversation_id} does not exist or has been deleted")
 
-    _request_trajectory_cleanup([conversation_id], user_id)
     return True
 
 
@@ -817,7 +799,6 @@ async def delete_conversations_batch_service(conversation_ids: List[int], user_i
             )
 
         deleted_ids = delete_conversations_batch(conversation_ids, user_id)
-        _request_trajectory_cleanup(deleted_ids, user_id)
         deleted_set = set(deleted_ids)
         failed_ids = [cid for cid in conversation_ids if cid not in deleted_set]
 

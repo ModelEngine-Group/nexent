@@ -20,6 +20,7 @@ from contracts.constants.constants import (
     ASSET_OWNER_ROLE,
     ASSET_OWNER_TENANT_ID,
     DEFAULT_TENANT_ID,
+    INVITATION_REGISTRATION_DISABLED_DETAIL,
     OAUTH_PENDING_EXPIRE_SECONDS,
     OAUTH_PENDING_PURPOSE,
 )
@@ -68,6 +69,7 @@ from management.services.permission.identity.groups import add_user_to_groups
 from management.services.permission.identity.invitations import (
     check_invitation_available,
     get_invitation_by_code,
+    is_invitation_enabled,
     use_invitation_code,
 )
 from management.services.permission.identity.registration import (
@@ -398,6 +400,9 @@ async def complete_pending_oauth_account(
 
     if len(password or "") < 6:
         raise OAuthLinkError("Password must be at least 6 characters")
+
+    if not is_invitation_enabled():
+        raise OAuthLinkError(INVITATION_REGISTRATION_DISABLED_DETAIL)
 
     final_email = _validate_email(provider_email or email)
     normalized_invite_code = invite_code.upper()

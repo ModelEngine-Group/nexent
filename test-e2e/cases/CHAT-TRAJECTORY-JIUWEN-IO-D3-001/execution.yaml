@@ -8,6 +8,7 @@ acceptance_bindings:
   AC-01: [test_jiuwen_root_and_local_tool]
   AC-02: [test_jiuwen_delegated_tool_bodies]
   AC-03: [test_jiuwen_no_final_answer]
+  AC-04: [test_jiuwen_root_and_local_tool]
 preparation:
   families: []
   anchors: false
@@ -19,3 +20,5 @@ notes: The case owns the loopback HTTP model peer, Jiuwen worker lanes, real loc
   closes clients and providers, joins managed execution, checks zero active workers and removes the archive.
   During cancellation, the case flushes while the real model request is active and checks the raw archive;
   all terminal variants confirm publication contains only real ended spans before accessing Ops.
+  The Docker variant owns its test workspace and controls only the remote pool and executor.
+  It checks preparation, allocation and workspace timestamps, confirms exactly one executor release and verifies workspace removal.

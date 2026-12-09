@@ -6000,6 +6000,7 @@
       "source": "backend/management/api/configuration/tenant_config.py",
       "route_id": "route-14cd6642d00b5714",
       "credential_kinds": [
+        "anonymous",
         "session"
       ]
     },

@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-JIUWEN-SANDBOX-INIT-20261207
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-JIUWEN-SANDBOX-INIT-20261207
+  title: 记录九问运行准备并统一沙箱初始化计时
+  description: 九问从加载运行资源到工具构建完成期间记录运行准备。两个核心在公共执行器工厂中记录一次沙箱初始化，核心独立执行的预热、工作区设置和代码执行分别计时。
+  observed_behavior: 会话 170 的九问执行缺少沙箱重建阶段。smolagents 的初始化计时还可能包含预热及延迟路径的工作区设置。会话 173 显示沙箱节点后，根执行到该节点仍有 6.37 秒未分项记录，日志包含九问模块加载及组件注册。
+  expected_behavior: 九问运行准备与沙箱分配各自按实测时间显示。两个核心的沙箱初始化都覆盖实际执行器分配，记录成功、回退、失败或取消状态。后续工作区和预热按实际阶段显示，历史嵌套阶段可继续折叠。
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: 既有 smolagents 执行器阶段 UT 和九问本地工具 D3 未证明九问框架和工具准备、沙箱分配分开采集并能经 Ops 冷读。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-JIUWEN-IO-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 核对九问运行准备只覆盖实际的框架与工具准备，在调用沙箱工厂前结束。异常和取消保留其自身状态。
+    - 验证九问分配成功、本地回退、失败及取消时的阶段结果、真实父子层级和单次执行。
+    - 验证本地采集关闭时不生成阶段，并保留原执行器分配结果。
+    - 核对 smolagents 的直接和延迟创建在公共工厂生成单一阶段，预热与工作区设置在分配结束后执行。
+    reason: SDK UT 验证两个核心的相同分配边界，既有九问 D3 验证工厂轨迹到归档和冷读，无需新增 D1。
+    test_selectors:
+    - test/sdk/core/agents/observability/test_phase_capture.py
+  notes: 复用 chat-local-file-trajectory/changes/chat-trajectory-phases 的 AC-02/03 和 TRJ-RULE-001。
+    Runtime 负责阶段采集。D3 沿用独占回环模型、OTLP、工作线程及 Ops 客户端，受控沙箱池无需外部准备资源。

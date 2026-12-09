@@ -382,7 +382,7 @@ class NexentAgent(AgentResources):
                         if group is not None and getattr(group, "_closed", False):
                             _sandbox_tree_context.pop("session_container_group", None)
 
-                def build_executor():
+                def create_executor():
                     python_executor = None
                     script_runner = None
                     with _sandbox_tree_context["initialization_lock"]:
@@ -559,25 +559,6 @@ class NexentAgent(AgentResources):
                                 finally:
                                     release_executor(python_executor)
                             raise
-
-                def create_executor():
-                    from nexent.monitor.phase_capture import trace_phase
-
-                    with trace_phase(
-                        "agent.sandbox.initialize",
-                        input_value={
-                            "level": self.sandbox_config.level.value,
-                            "scope": self.sandbox_config.scope.value,
-                        },
-                        attributes={"agent.name": agent_config.name},
-                    ) as phase:
-                        executor = build_executor()
-                        backend = getattr(executor, "_nexent_backend", "unknown")
-                        phase.set_output({
-                            "backend": backend,
-                            "fallback": backend == "local" and self.sandbox_config.level != SandboxLevel.LOCAL,
-                        })
-                        return executor
 
                 if deferred:
                     from nexent.core.agents.cores.smolagents.tool_fastpath import (

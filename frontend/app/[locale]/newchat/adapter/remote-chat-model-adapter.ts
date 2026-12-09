@@ -64,6 +64,7 @@ import type {
 } from "@/types/clarification";
 import { extractMinioFiles } from "../utils/history-attachments";
 import { fromMessageAnnotationWireItems } from "../utils/message-annotations";
+import type { ArtifactAttachmentLike } from "../utils/conversation-artifacts";
 
 // Backend SSE chunk format
 interface ImageMetadata {
@@ -721,9 +722,8 @@ function extractTextContent(messages: readonly ThreadMessage[]): string {
 }
 
 function parseFileAttachments(
-  content: string,
-  messageId: string
-): CompleteAttachment[] {
+  content: string
+): Omit<ArtifactAttachmentLike, "id">[] {
   try {
     const payload = JSON.parse(content) as {
       file_uploads?: FileUpload[];
@@ -734,14 +734,13 @@ function parseFileAttachments(
       : payload.skill_file_uploads;
     if (!Array.isArray(fileUploads)) return [];
 
-    const attachments: CompleteAttachment[] = fileUploads.map((file, index) => {
+    return fileUploads.map((file) => {
       const name = file.file_name || file.name || "Generated file";
       const contentType =
         file.mime_type || file.type || "application/octet-stream";
       const url = file.preview_url || file.presigned_url || file.url;
 
       return {
-        id: `${messageId}-skill-file-${index}`,
         status: { type: "complete" as const },
         type: "file" as const,
         name,
@@ -762,10 +761,8 @@ function parseFileAttachments(
         url: file.url,
         presigned_url: file.presigned_url,
         size: file.file_size ?? file.file_size_bytes ?? file.size,
-      } as unknown as CompleteAttachment;
+      };
     });
-
-    return attachments;
   } catch (error) {
     log.warn("[ChatModelAdapter] Failed to parse file_uploads:", error);
     return [];
@@ -2672,7 +2669,6 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const searchSourcesAccumulator: SearchSource[] = [];
     const searchImagesAccumulator: SearchSource[] = [];
     const consumedImageMetadata = new Set<SearchSource>();
-    let skillFileAttachments: CompleteAttachment[] = [];
     let nl2a: Nl2aMessage | undefined;
     let promptCardResultDelivered = false;
     const acceptNl2aBoundary = (chunk: SseChunk): boolean => {
@@ -2825,6 +2821,26 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
 
     // Generate a stable message ID for this stream so MarkdownText can look up sources
     const messageId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const fileAttachments = new Map<string | number, CompleteAttachment>();
+    const mergeFileAttachments = (content: string) => {
+      for (const attachment of parseFileAttachments(content)) {
+        const index = fileAttachments.size;
+        const objectName = attachment.object_name;
+        const key =
+          typeof objectName === "string" && objectName ? objectName : index;
+        const id =
+          fileAttachments.get(key)?.id ?? `${messageId}-skill-file-${index}`;
+        fileAttachments.set(key, { ...attachment, id });
+      }
+      const skillFileAttachments = [...fileAttachments.values()];
+      skillFileUploadsRegistry.set(messageId, skillFileAttachments);
+      return {
+        type: "text" as const,
+        text: "",
+        isSkillFiles: true,
+        skillFileAttachments,
+      };
+    };
     const resolveStreamStatus = (
       streamFinished: boolean
     ): ChatModelRunResult["status"] => {
@@ -3014,21 +3030,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           }
 
           if (chunk.type === "files" || chunk.type === "skill_files") {
-            skillFileAttachments = [
-              ...skillFileAttachments,
-              ...parseFileAttachments(chunk.content, messageId),
-            ];
-            skillFileUploadsRegistry.set(messageId, skillFileAttachments);
             flushOpenReasoning();
-            const skillPart: any = {
-              type: "text",
-              text: "",
-              isSkillFiles: true,
-              skillFileAttachments,
-            };
-            const skillMeta = buildMetadata();
-            if (skillMeta) skillPart.metadata = skillMeta;
-            contentParts.push(skillPart);
+            // Keep message-level snapshots in arrival order when sub-agent
+            // parts are regrouped for display.
+            contentParts.push(mergeFileAttachments(chunk.content));
             yield buildStreamResult(contentParts);
             continue;
           }
@@ -3546,17 +3551,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               yield buildStreamResult(contentParts);
             }
           } else if (chunk.type === "files" || chunk.type === "skill_files") {
-            skillFileAttachments = [
-              ...skillFileAttachments,
-              ...parseFileAttachments(chunk.content, messageId),
-            ];
-            skillFileUploadsRegistry.set(messageId, skillFileAttachments);
-            contentParts.push({
-              type: "text",
-              text: "",
-              isSkillFiles: true,
-              skillFileAttachments,
-            });
+            contentParts.push(mergeFileAttachments(chunk.content));
             yield buildStreamResult(contentParts);
           } else if (chunk.type === "picture_web") {
             try {

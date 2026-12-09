@@ -121,11 +121,12 @@ class StatisticsRefresher:
 class SummaryWorker:
     """One managed service; scan compensation and refresh without blocking capture."""
 
-    def __init__(self, store, repository):
+    def __init__(self, store, repository, *, subscriber=None):
         from .projection import Projector
 
         self.store, self.repository = store, repository
         self.projector = Projector(store, repository)
+        self._subscriber = subscriber
         self._pending = {}
         self._pending_lock = threading.Lock()
         self.store.on_publish = self.notify
@@ -133,13 +134,15 @@ class SummaryWorker:
         self._next_scan = 0
         self._stopping = False
 
-    def notify(self, identity):
-        key = (identity.tenant_id, identity.owner_user_id, identity.conversation_id)
+    def notify(self, identity, trajectory_id):
+        key = (identity, trajectory_id)
         with self._pending_lock:
-            if len(self._pending) >= 1000 and key not in self._pending:
+            if key in self._pending:
+                return
+            if len(self._pending) >= 1000:
                 logger.warning("trajectory.summary_queue_full")
                 return
-            self._pending[key] = identity
+            self._pending[key] = None
 
     def request_stop(self):
         self._stopping = True
@@ -160,17 +163,26 @@ class SummaryWorker:
                     )
                 cancel_event.wait(0.2)
         finally:
-            if self._iterator is not None:
-                self._iterator.close()
+            try:
+                if self._subscriber is not None:
+                    self._subscriber.close()
+            finally:
+                if self._iterator is not None:
+                    self._iterator.close()
 
     def tick(self):
         self.check()
+        if self._subscriber is not None:
+            for identity, trajectory_id in self._subscriber.poll():
+                self.notify(identity, trajectory_id)
         with self._pending_lock:
-            pending = (
-                self._pending.pop(next(iter(self._pending))) if self._pending else None
-            )
+            pending = next(iter(self._pending), None)
+            if pending is not None:
+                del self._pending[pending]
         if pending is not None:
-            self.projector.sync(pending, self.check)
+            identity, trajectory_id = pending
+            self._sync(identity, trajectory_id=trajectory_id)
+        self.check()
         now = time.monotonic()
         if self._iterator is None and now >= self._next_scan:
             self.repository.placeholders()
@@ -183,16 +195,18 @@ class SummaryWorker:
                 self._iterator = None
                 self._next_scan = now + 60
             else:
-                try:
-                    self.projector.sync(identity, self.check)
-                except PermissionError:
-                    pass
-                except Exception as error:  # noqa: BLE001 - Keep background failures retryable and isolate Agent capture.
-                    logger.warning(
-                        "trajectory.summary_sync_deferred exception_type=%s",
-                        type(error).__name__,
-                    )
-                return
+                self._sync(identity)
+
+    def _sync(self, identity, **options):
+        try:
+            self.projector.sync(identity, self.check, **options)
+        except PermissionError:
+            pass
+        except Exception as error:  # noqa: BLE001 - A failed projection remains eligible for reconciliation.
+            logger.warning(
+                "trajectory.summary_sync_deferred exception_type=%s",
+                type(error).__name__,
+            )
 
 
 class StatisticsWorker:
