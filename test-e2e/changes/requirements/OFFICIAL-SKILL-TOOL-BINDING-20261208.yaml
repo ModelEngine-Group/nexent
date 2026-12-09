@@ -12,7 +12,7 @@ change:
     retired: []
   affected_cases:
     existing: [WB-SKILL-SUMMARY-D2-001, AOS-TRANSPORT-D3-001, AGENT-CORE-GLOBAL-D3-001]
-    added: [SKILL-OFFICIAL-INSTALL-D2-001, SKILL-TOOL-CONFIG-D2-001, SKILL-OFFICIAL-TAVILY-D3-001, SKILL-DRAFT-MIGRATION-D5-001]
+    added: [SKILL-OFFICIAL-INSTALL-D2-001, SKILL-TOOL-CONFIG-D2-001, SKILL-OFFICIAL-TAVILY-D3-001, SKILL-DRAFT-MIGRATION-D5-001, WB-SKILL-CREDENTIALS-D3-001]
     modified: [NL2A-COVERAGE-D3-001, WB-SKILL-PRECEDENCE-D1-001]
     retired: []
   traditional_ut:
@@ -32,6 +32,7 @@ change:
     - Publication validates trusted official Skill bindings even before their draft is marked as migrated.
     - Read-only Agent viewers cannot publish through the Management route.
     - Historical official provenance requires a reviewed record, a full archive match and the uniquely declared tenant Tool; custom and modified copies stay unverified.
+    - Workbench mount credentials are sealed to their execution scope and masked in public configuration projections.
     test_selectors:
     - test/backend/services/test_official_skill_installation.py
     - test/backend/app/test_agentos_workbench_tools.py
@@ -41,6 +42,8 @@ change:
     - test/backend/services/test_shared_skill_tool_config.py
     - test/backend/services/test_official_skill_draft_migration.py
     - test/backend/services/test_official_skill_provenance.py
+    - test/backend/services/test_workbench_mount_credentials.py
+    - test/backend/services/test_workbench_debug_runtime_grant.py::test_debug_grant_seals_credentials_until_membership_is_confirmed
     - test/backend/app/test_agent_app.py::test_read_only_editor_cannot_publish
     - test/backend/app/test_agent_app.py::test_publish_version_api_reports_missing_shared_tool
     - test/backend/services/test_official_skill_recommendation.py

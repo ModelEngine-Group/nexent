@@ -69,8 +69,11 @@ feature:
   - rule_id: WB-CONTROLS-RULE-009
     description: A trusted official Skill mount updates the paired Local Tool by ID in the current Workbench run.
       Prepared reconstruction uses the same values while leaving the stored Agent version unchanged.
+  - rule_id: WB-CONTROLS-RULE-010
+    description: Workbench stores mount credentials as authenticated ciphertext and restores them only within an authorized execution scope. Public responses preserve non-sensitive settings and mark configured credentials with a mask.
   required_test_stages:
   - D1
+  - D3
   - D4
   source:
     requirement_ids:

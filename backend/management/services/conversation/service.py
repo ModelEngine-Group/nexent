@@ -43,6 +43,7 @@ from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 from management.services.model.text import remove_think_blocks
 from management.services.conversation.runtime_output import is_runtime_event, project_runtime_history
 from management.services.conversation.nexent_output import normalize_nexent_history
+from infrastructure.workbench_credentials import public_workbench_config
 
 logger = logging.getLogger("conversation_management_service")
 monitoring_manager = get_monitoring_manager()
@@ -620,7 +621,7 @@ def update_conversation_knowledge_scope_service(
         from management.services.agent.workbench import assert_workbench_version
 
         assert_workbench_version(conversation, expected_workbench_config_version)
-        next_config = {**canonical, "knowledge_scope": knowledge_scope}
+        next_config = {**public_workbench_config(canonical), "knowledge_scope": knowledge_scope}
         updated = update_conversation_workbench_config_service(
             conversation_id=conversation_id,
             config=next_config,

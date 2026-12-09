@@ -13,6 +13,7 @@ from contracts.automation import (
 from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.errors.exceptions import AutomationCapabilityNotReadyError, AutomationNotFoundError
 from infrastructure.rdb.workbench_mounts import WORKBENCH_EXECUTION_KEY, workbench_execution_config
+from infrastructure.workbench_credentials import conversation_mount_scope, open_workbench_config, protect_workbench_config
 
 
 def _as_utc(value: datetime | str) -> datetime:
@@ -107,14 +108,16 @@ def build_task_record(
         None, conversation.get("workbench_config"), conversation.get("workbench_config_version"),
     )
     if workbench is not None:
+        scope = conversation_mount_scope(user_id, request.conversation_id)
         try:
-            config = WorkbenchSessionConfig.model_validate(workbench["config"])
-        except ValidationError as exc:
+            config = WorkbenchSessionConfig.model_validate(open_workbench_config(workbench["config"], scope))
+            protected = protect_workbench_config(config.model_dump(mode="json"), scope, previous=workbench["config"])
+        except (ValidationError, ValueError) as exc:
             raise AutomationCapabilityNotReadyError(
                 "The configuration saved for this Workbench conversation is invalid.",
             ) from exc
         runtime_snapshot[WORKBENCH_EXECUTION_KEY] = {
-            **workbench, "config": config.model_dump(mode="json"),
+            **workbench, "config": protected,
         }
     task_data = {
         "tenant_id": tenant_id,

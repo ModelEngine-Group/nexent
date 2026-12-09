@@ -10,6 +10,7 @@ from infrastructure.rdb.automation_ownership import AgentAutomationRun, AgentAut
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_record import ConversationRecord
 from infrastructure.rdb.conversation_state import tenant_membership_matches
+from infrastructure.workbench_credentials import conversation_mount_scope, open_workbench_config
 
 
 WORKBENCH_EXECUTION_KEY = "_workbench_execution"
@@ -55,7 +56,8 @@ def read_automation_workbench_mounts(session, lookup, user_id, tenant_id):
     )
     if execution is None or execution["version"] != lookup.workbench_version:
         return None
-    return WorkbenchSessionConfig.model_validate(execution["config"]).skill_mounts
+    config = open_workbench_config(execution["config"], conversation_mount_scope(user_id, lookup.conversation_id))
+    return WorkbenchSessionConfig.model_validate(config).skill_mounts
 
 
 def read_workbench_skill_mounts(
@@ -93,5 +95,6 @@ def read_workbench_skill_mounts(
                 config = staged.get("config")
         if config is None:
             return None
-        mounts = WorkbenchSessionConfig.model_validate(config).skill_mounts
+        restored = open_workbench_config(config, conversation_mount_scope(user_id, lookup.conversation_id))
+        mounts = WorkbenchSessionConfig.model_validate(restored).skill_mounts
         return WorkbenchSkillMounts(mounts=[mount.model_dump(mode="json") for mount in mounts])

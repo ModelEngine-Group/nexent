@@ -74,6 +74,9 @@ from infrastructure.automation_chat_confirmation import route_chat_confirmation
 from infrastructure.mcp_snapshot_headers import prepare_bound_mcp_header_metadata
 from infrastructure.monitoring.runtime_catalog import prepare_runtime_monitoring_catalog
 from infrastructure.rdb import conversation_staging as store
+from infrastructure.workbench_credentials import (
+    conversation_mount_scope, open_workbench_config, prepare_workbench_config_input, public_workbench_config,
+)
 from infrastructure.rdb.agent_admission import (
     AdmissionScopeError,
     conversation_claim_scope,
@@ -200,12 +203,18 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
                 raise ForbiddenError("Conversation history boundary is not accessible")
     workbench = plan = knowledge = None
     old_workbench_version = conversation.get("workbench_config_version") or 0
+    workbench_changed = False
     if request.entrypoint == "workbench":
         current = conversation.get("workbench_config")
         if conversation and request.expected_workbench_config_version != old_workbench_version:
-            raise WorkbenchConfigVersionConflict(old_workbench_version, current)
-        supplied = request.workbench or WorkbenchSessionConfig.model_validate(current)
+            raise WorkbenchConfigVersionConflict(old_workbench_version, public_workbench_config(current))
+        credential_scope = conversation_mount_scope(user, reference.conversation_id)
+        supplied = WorkbenchSessionConfig.model_validate(prepare_workbench_config_input(
+            request.workbench.model_dump(mode="json") if request.workbench is not None else None,
+            current, credential_scope,
+        ))
         workbench, plan = resolve_runtime_workbench_plan(supplied, actor)
+        workbench_changed = workbench.model_dump(mode="json") != open_workbench_config(current, credential_scope)
         root = plan.root.identity
         policy = plan.root.published_snapshot
         if workbench.knowledge_scope is not None:
@@ -239,8 +248,7 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
     scope = PreparedConversationScope(
         **reference.model_dump(), automation_proposal_only=True if confirmation or request.entrypoint == "automation" else None,
         historical_context=history, runtime_metadata=metadata, runtime_metadata_version=metadata_version,
-        workbench_config_version=(old_workbench_version + int(workbench.model_dump(mode="json") != conversation.get("workbench_config"))
-                                  if workbench is not None else None),
+        workbench_config_version=old_workbench_version + int(workbench_changed) if workbench is not None else None,
     )
     query = prepend_current_time(
         format_annotations_for_llm(request.query, request.annotations), payload.timezone, language=payload.language,

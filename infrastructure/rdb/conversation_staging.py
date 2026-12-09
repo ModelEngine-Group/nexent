@@ -56,6 +56,7 @@ from infrastructure.rdb.conversation_record import ConversationRecord
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.trajectory.repository import seed_conversation
+from infrastructure.workbench_credentials import conversation_mount_scope, protect_workbench_config
 
 
 def _owned(session, conversation_id, user_id, tenant_id, *, lock=False):
@@ -90,7 +91,10 @@ def _create_staged_conversation(
     enforce_user_conversation_limit(db_session, user_id)
     data = add_creation_tracking({
         "conversation_id": reserved_conversation_id, "conversation_title": title, "agent_id": agent_id,
-        "chat_mode": chat_mode, "workbench_config": workbench_config,
+        "chat_mode": chat_mode,
+        "workbench_config": protect_workbench_config(
+            workbench_config, conversation_mount_scope(user_id, reserved_conversation_id),
+        ),
         "workbench_config_version": 1 if workbench_config is not None else 0,
         "knowledge_scope": knowledge_scope, "selected_model_id": selected_model_id,
         "model_parameter_preferences": model_parameter_preferences or {}, "delete_flag": "N",
@@ -125,6 +129,7 @@ def stage_turn(
             "metadata_update": {**metadata, "value": strip_reserved_runtime_metadata_fields(metadata["value"])},
         }
     with get_db_session() as session:
+        previous_workbench = None
         if initial_title is None:
             if _owned(session, reference.conversation_id, user_id, tenant_id) is None:
                 raise AdmissionScopeError
@@ -146,6 +151,7 @@ def stage_turn(
                 validate_source(session, reference.conversation_id, user_id, saved_user, user_turn)
             if workbench is not None:
                 _require_workbench_version(conversation, workbench["expected_version"], workbench["config"])
+                previous_workbench = conversation.workbench_config
             if knowledge is not None and conversation.knowledge_scope != knowledge["expected"]:
                 raise PreparedTurnConflict
             if (metadata_update := user_turn.get("metadata_update")) is not None:
@@ -181,6 +187,12 @@ def stage_turn(
                 **({"selected_model_id": selected_model_id} if selected_model_id is not None else {}),
                 **({"model_parameter_preferences": model_parameter_preferences} if model_parameter_preferences else {}),
             )
+        if workbench is not None:
+            protected_config = protect_workbench_config(
+                workbench["config"], conversation_mount_scope(user_id, reference.conversation_id),
+                previous=previous_workbench,
+            )
+            user_turn = {**user_turn, "workbench_update": {**workbench, "config": protected_config}}
         row.status = "dispatching"
         row.conversation_id = reference.conversation_id
         row.prepared_automation_context = user_turn.get("automation")

@@ -30,6 +30,9 @@ from infrastructure.workbench_plan import (
 )
 from infrastructure.resource_denylist import load_tool_denylist
 from infrastructure.skill_execution import model_readable_skill_files
+from infrastructure.workbench_credentials import (
+    conversation_mount_scope, open_workbench_config, prepare_workbench_config_input, public_workbench_config,
+)
 from infrastructure.workbench_skill_execution import resolve_skill_config, select_workbench_skill_ids, workbench_shared_tool
 from contracts.constants.constants import (
     ASSET_OWNER_TENANT_ID,
@@ -446,7 +449,7 @@ def assert_workbench_version(
     if expected_version is None or int(expected_version) != current_version:
         raise WorkbenchConfigVersionConflict(
             current_version,
-            deepcopy(conversation.get("workbench_config")),
+            public_workbench_config(conversation.get("workbench_config")),
         )
 
 
@@ -466,13 +469,16 @@ def prepare_portable_workbench(
         metadata_version = int(conversation.get("runtime_metadata_version") or 0)
         if request.metadata is not None and request.expected_metadata_version not in (None, metadata_version):
             raise RuntimeMetadataVersionConflict(metadata_version)
-    requested = request.workbench
-    if requested is None and stored is not None:
-        requested = WorkbenchSessionConfig.model_validate(stored)
+    scope = conversation_mount_scope(user_id, (conversation or {}).get("conversation_id", request.conversation_id))
+    requested = prepare_workbench_config_input(
+        request.workbench.model_dump(mode="json") if request.workbench is not None else None, stored, scope,
+    )
     if requested is None:
         raise ValidationError("Workbench configuration is required")
-    canonical, plan = resolve_runtime_workbench_plan(requested, ServicePrincipal(user_id, tenant_id))
-    version = previous_version + int(canonical.model_dump(mode="json") != stored)
+    canonical, plan = resolve_runtime_workbench_plan(
+        WorkbenchSessionConfig.model_validate(requested), ServicePrincipal(user_id, tenant_id),
+    )
+    version = previous_version + int(canonical.model_dump(mode="json") != open_workbench_config(stored, scope))
     if canonical.knowledge_scope is None:
         return PreparedWorkbench(canonical, plan, previous_version, version)
 
