@@ -496,6 +496,8 @@ export default function GroupList({
                 group={selectedGroup}
                 tenantId={tenantId}
                 canManage={canManage}
+                flatGroups={flat}
+                onSelectGroup={setSelectedId}
                 onChanged={invalidateGroupData}
               />
             ),

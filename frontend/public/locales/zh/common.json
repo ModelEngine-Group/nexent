@@ -7742,5 +7742,12 @@
   "dreaming.reason.memory_disabled": "自动记忆已关闭。",
   "memory.manager.tenantMemoryLoadError": "无法加载租户记忆设置。",
   "tenantResources.tabs.memory": "记忆设置",
-  "tenantResources.groups.memberBatchMode": "批量移除"
+  "tenantResources.groups.memberBatchMode": "批量移除",
+  "tenantResources.groups.scopeDirect": "直接成员 {{count}}",
+  "tenantResources.groups.scopeSubtree": "含下级 {{count}}",
+  "tenantResources.groups.memberGroups": "所属用户组",
+  "tenantResources.groups.noSubtreeMembers": "本组及下级用户组都没有成员",
+  "tenantResources.groups.subtreeNote": "列出「{{name}}」及其下级共 {{groups}} 个用户组的成员，同一个人只显示一行。",
+  "tenantResources.groups.subtreePartialFailed": "部分下级用户组的成员没能加载，列表可能不完整。",
+  "tenantResources.groups.scopeSubtreePlain": "含下级"
 }

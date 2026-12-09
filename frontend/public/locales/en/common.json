@@ -7745,5 +7745,12 @@
   "dreaming.reason.memory_disabled": "Automatic memory is off.",
   "memory.manager.tenantMemoryLoadError": "Could not load the tenant memory setting.",
   "tenantResources.tabs.memory": "Memory Settings",
-  "tenantResources.groups.memberBatchMode": "Bulk remove"
+  "tenantResources.groups.memberBatchMode": "Bulk remove",
+  "tenantResources.groups.scopeDirect": "Direct {{count}}",
+  "tenantResources.groups.scopeSubtree": "With child groups {{count}}",
+  "tenantResources.groups.memberGroups": "Groups",
+  "tenantResources.groups.noSubtreeMembers": "No members in this group or its child groups",
+  "tenantResources.groups.subtreeNote": "Members of \"{{name}}\" and its child groups, {{groups}} groups in total. Each person is listed once.",
+  "tenantResources.groups.subtreePartialFailed": "Some child groups failed to load, so this list may be incomplete.",
+  "tenantResources.groups.scopeSubtreePlain": "With child groups"
 }

@@ -4,12 +4,13 @@
 
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
   Input,
   Modal,
+  Segmented,
   Table,
   Tag,
   Tooltip,
@@ -25,6 +26,10 @@ import SelectionActionBar from "./SelectionActionBar";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useUserList } from "@/hooks/user/useUserList";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import {
+  buildDisplayNameMap,
+  getDescendantIds,
+} from "@/hooks/group/groupDisplay";
 import { getRoleColor } from "@/lib/auth";
 import { roleLabelKey } from "@/lib/roles";
 import {
@@ -37,10 +42,28 @@ import {
 import type { User } from "@/services/userService";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 
+/** Which memberships the table lists. */
+type MemberScope = "direct" | "subtree";
+
+/**
+ * One row of the subtree table: a user plus every group inside the selected
+ * subtree that they joined directly. A user who sits in three departments is
+ * still one row — repeating them per group would make the table read as if
+ * three different people shared one mailbox.
+ */
+interface SubtreeMemberRow {
+  user: User;
+  groupIds: number[];
+}
+
 interface GroupMembersPanelProps {
   group: Group;
   tenantId: string | null;
   canManage: boolean;
+  /** Every group of the tenant, used to resolve descendants and display names. */
+  flatGroups: Group[];
+  /** Jump the tree to another group, used by the "group" tags of a row. */
+  onSelectGroup?: (groupId: number) => void;
   /** Notify the owner to refresh tree counts and user rows after a change. */
   onChanged: () => void;
 }
@@ -64,12 +87,21 @@ const ADD_MEMBERS_MODAL_WIDTH = 720;
 const ADD_MEMBERS_SEARCH_WIDTH = 320;
 
 /**
- * Direct-membership tab of the group detail pane: lists users who directly
- * joined this group (child-group members are excluded by the backend), with
- * add/remove operations reusing the existing member endpoints. No pagination,
- * matching the previous member window.
+ * Membership tab of the group detail pane.
  *
- * Batch operations:
+ * Two scopes, because "who is in this department" and "who can see what this
+ * department sees" are different questions and the backend only answers the
+ * first one:
+ * - direct: users who joined this group itself. The only scope that supports
+ *   add/remove, since those endpoints act on the group's own membership rows.
+ * - subtree: this group plus every descendant. Read-only, assembled on the
+ *   client from one members request per group, because the backend has no
+ *   endpoint that walks the hierarchy.
+ *
+ * Subtree rows are deduplicated by user: someone in three child departments is
+ * one row carrying all three group tags, not three identical rows.
+ *
+ * Batch operations (direct scope only):
  * - Remove: the member table gets a checkbox column and a bulk action bar, so
  *   several direct members can be unbound in one confirmation.
  * - Add: the picker keeps its multi-select, and the dialog additionally takes a
@@ -85,6 +117,8 @@ export default function GroupMembersPanel({
   group,
   tenantId,
   canManage,
+  flatGroups,
+  onSelectGroup,
   onChanged,
 }: GroupMembersPanelProps) {
   const { t } = useTranslation("common");
@@ -99,6 +133,15 @@ export default function GroupMembersPanel({
   const [submitting, setSubmitting] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
+  // null means "not chosen yet for this group": the scope then falls back to a
+  // default derived from the data, so a department that only holds people in
+  // its child groups opens on those people instead of on an empty table.
+  const [scopeChoice, setScopeChoice] = useState<MemberScope | null>(null);
+  const [prevGroupId, setPrevGroupId] = useState(group.group_id);
+  if (prevGroupId !== group.group_id) {
+    setPrevGroupId(group.group_id);
+    setScopeChoice(null);
+  }
   // The selection is scoped to the group it was made in rather than reset by
   // an effect: keys of the previously viewed group would otherwise survive the
   // switch, and the bar would report "N members selected" while none of them
@@ -132,13 +175,65 @@ export default function GroupMembersPanel({
   const members = useMemo(() => membersQuery.data ?? [], [membersQuery.data]);
   const refreshMembers = () =>
     queryClient.invalidateQueries({
-      queryKey: ["group-members", group.group_id],
+      queryKey: ["group-members"],
     });
+
+  // Descendants of the selected group, deepest-first is irrelevant here: the
+  // subtree table is keyed by user, so only the set of groups matters.
+  const descendantIds = useMemo(
+    () => getDescendantIds(group.group_id, flatGroups),
+    [group.group_id, flatGroups]
+  );
+  const subtreeGroupIds = useMemo(
+    () => [group.group_id, ...descendantIds],
+    [group.group_id, descendantIds]
+  );
+  // Only fetched while the subtree scope is on, and one request per group
+  // because the backend cannot walk the hierarchy itself. `useQueries` keeps
+  // them independent so a single failing child group cannot blank the table.
+  const subtreeMembersQuery = useQueries({
+    queries: subtreeGroupIds.map((groupId) => ({
+      queryKey: ["group-members", groupId],
+      queryFn: () => getGroupMembers(groupId),
+      enabled: memberScope === "subtree",
+    })),
+  });
+  const subtreeLoading = subtreeMembersQuery.some((query) => query.isLoading);
+  const subtreeFailed = subtreeMembersQuery.some((query) => query.isError);
+  const subtreeRows = useMemo<SubtreeMemberRow[]>(() => {
+    const byUser = new Map<string, SubtreeMemberRow>();
+    subtreeMembersQuery.forEach((query, index) => {
+      const groupId = subtreeGroupIds[index];
+      for (const user of query.data ?? []) {
+        const existing = byUser.get(user.id);
+        if (existing) {
+          if (!existing.groupIds.includes(groupId)) existing.groupIds.push(groupId);
+          continue;
+        }
+        byUser.set(user.id, { user, groupIds: [groupId] });
+      }
+    });
+    return Array.from(byUser.values());
+  }, [subtreeMembersQuery, subtreeGroupIds]);
+  // Disambiguated labels: two departments may share a name under different
+  // parents, and a bare name would make the tags ambiguous.
+  const displayNameMap = useMemo(
+    () => buildDisplayNameMap(flatGroups),
+    [flatGroups]
+  );
 
   const memberIds = useMemo(
     () => new Set(members.map((member) => member.id)),
     [members]
   );
+  // Fall back to the subtree view only when the group has descendants and no
+  // direct member of its own; otherwise the direct list is what a reader
+  // expects to see first.
+  const memberScope: MemberScope =
+    scopeChoice ??
+    (!membersQuery.isLoading && members.length === 0 && descendantIds.length > 0
+      ? "subtree"
+      : "direct");
   // While every target group already contains a user, that user is already
   // fully covered and is hidden. As soon as one extra group is picked the
   // filter must relax to "not in every target", otherwise the users this
@@ -343,6 +438,74 @@ export default function GroupMembersPanel({
     [t, canManage, group.group_id, displayName]
   );
 
+  // Subtree columns: the direct columns minus the remove action, plus the
+  // groups each person belongs to. Row actions are dropped on purpose — the
+  // endpoints behind them act on this group's own membership rows, so a
+  // remove button next to someone who is only here through a child department
+  // would either fail or silently do nothing.
+  const subtreeColumns: ColumnsType<SubtreeMemberRow> = useMemo(
+    () => [
+      {
+        title: <UserIdentityLabel emailLabelKey="common.email" />,
+        key: "username",
+        render: (_: unknown, record) => record.user.username || "-",
+      },
+      {
+        title: t("tenantResources.groups.memberName"),
+        key: "cas_username",
+        width: "20%",
+        render: (_: unknown, record) => (
+          <UserIdentity casUsername={record.user.cas_username} fallback="-" />
+        ),
+      },
+      {
+        title: t("tenantResources.users.role"),
+        key: "role",
+        width: "20%",
+        render: (_: unknown, record) => (
+          <div className="flex flex-wrap gap-1">
+            {(record.user.roles ?? [record.user.role]).map((value) => (
+              <Tag key={value} color={getRoleColor(value)}>
+                {t(roleLabelKey(value))}
+              </Tag>
+            ))}
+          </div>
+        ),
+      },
+      {
+        title: t("tenantResources.groups.memberGroups"),
+        key: "groups",
+        width: "34%",
+        render: (_: unknown, record) => (
+          <div className="flex flex-wrap gap-1">
+            {record.groupIds.map((groupId) => {
+              const label = displayNameMap.get(groupId);
+              if (!label) return null;
+              const isSelf = groupId === group.group_id;
+              // Clicking a tag jumps the tree to that group; without it the
+              // reader has to hunt the department down in the tree by name.
+              return onSelectGroup && !isSelf ? (
+                <Tag
+                  key={groupId}
+                  color="geekblue"
+                  className="cursor-pointer"
+                  onClick={() => onSelectGroup(groupId)}
+                >
+                  {label}
+                </Tag>
+              ) : (
+                <Tag key={groupId} color={isSelf ? "blue" : "geekblue"}>
+                  {label}
+                </Tag>
+              );
+            })}
+          </div>
+        ),
+      },
+    ],
+    [t, displayNameMap, group.group_id, onSelectGroup]
+  );
+
   // Picker columns: same fields as the member table minus the row actions.
   const pickerColumns: ColumnsType<User> = useMemo(
     () => [
@@ -381,116 +544,183 @@ export default function GroupMembersPanel({
   );
 
   const hasSelection = selectedMemberIds.length > 0;
+  // The subtree scope has no row actions at all, so the batch/select affordance
+  // would only produce buttons that cannot act. Hide it instead of leaving a
+  // dead control, and keep the scope switch visible for readers without
+  // management rights too — "who is in this department" is a question everyone
+  // with access to the tab can ask.
+  const directActionsVisible = canManage && memberScope === "direct";
+  const subtreeCount = subtreeRows.length;
 
   return (
     <div className="flex flex-col gap-3">
-      {canManage && (
-        <div className="flex items-center justify-between gap-3">
-          {/* Selection mode replaces the plain action row: while it is on, the
-              add-member button yields to the selection bar so the two never
-              compete for the same slot. */}
-          {selectMode ? (
-            <SelectionActionBar
-              className="min-w-0 flex-1"
-              active={hasSelection}
-              status={
-                hasSelection
-                  ? t("tenantResources.groups.selectedMemberCount", {
-                      count: selectedMemberIds.length,
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Segmented<MemberScope>
+          size="small"
+          value={memberScope}
+          onChange={(value) => {
+            setScopeChoice(value);
+            // Ticking rows belong to the direct table; a scope switch must not
+            // leave a selection behind that the new table cannot show.
+            setSelectMode(false);
+            setMemberSelection({ scope: "", ids: [] });
+          }}
+          options={[
+            {
+              label: t("tenantResources.groups.scopeDirect", {
+                count: members.length,
+              }),
+              value: "direct",
+            },
+            {
+              // The subtree count comes from one request per group, so it is
+              // only known once that scope is open. Outside it the label stays
+              // plain: a hard-coded 0 would read as "nobody below" when the
+              // answer is simply not loaded yet.
+              label:
+                memberScope === "subtree"
+                  ? t("tenantResources.groups.scopeSubtree", {
+                      count: subtreeLoading ? "…" : subtreeCount,
                     })
-                  : t("tenantResources.groups.selectMembersFirst")
-              }
-              actions={
-                hasSelection && (
-                  <Button
-                    danger
-                    size="small"
-                    icon={<UserMinus className="h-3.5 w-3.5" />}
-                    loading={removing}
-                    onClick={handleBatchRemove}
-                  >
-                    {t("tenantResources.groups.removeMember")}
-                  </Button>
-                )
-              }
-              extra={
-                <>
-                  {hasSelection && (
-                    <Tooltip title={t("tenantResources.groups.clearSelection")}>
-                      <Button
-                        size="small"
-                        type="text"
-                        aria-label={t("tenantResources.groups.clearSelection")}
-                        icon={<X className="h-3.5 w-3.5" />}
-                        onClick={() => setSelectedMemberIds([])}
-                      />
-                    </Tooltip>
-                  )}
+                  : t("tenantResources.groups.scopeSubtreePlain"),
+              value: "subtree",
+            },
+          ]}
+        />
+        {directActionsVisible && !selectMode && (
+          <Button
+            size="small"
+            type="text"
+            icon={<ListChecks className="h-4 w-4" />}
+            onClick={() => setSelectMode(true)}
+          >
+            {t("tenantResources.groups.memberBatchMode")}
+          </Button>
+        )}
+      </div>
+      {directActionsVisible && selectMode && (
+        <SelectionActionBar
+          active={hasSelection}
+          status={
+            hasSelection
+              ? t("tenantResources.groups.selectedMemberCount", {
+                  count: selectedMemberIds.length,
+                })
+              : t("tenantResources.groups.selectMembersFirst")
+          }
+          actions={
+            hasSelection && (
+              <Button
+                danger
+                size="small"
+                icon={<UserMinus className="h-3.5 w-3.5" />}
+                loading={removing}
+                onClick={handleBatchRemove}
+              >
+                {t("tenantResources.groups.removeMember")}
+              </Button>
+            )
+          }
+          extra={
+            <>
+              {hasSelection && (
+                <Tooltip title={t("tenantResources.groups.clearSelection")}>
                   <Button
                     size="small"
                     type="text"
-                    icon={<Check className="h-3.5 w-3.5" />}
-                    onClick={leaveSelectMode}
-                  >
-                    {t("tenantResources.groups.exitEditMode")}
-                  </Button>
-                </>
-              }
-            />
-          ) : (
-            <Button
-              size="small"
-              type="text"
-              icon={<ListChecks className="h-4 w-4" />}
-              onClick={() => setSelectMode(true)}
-            >
-              {t("tenantResources.groups.memberBatchMode")}
-            </Button>
-          )}
-          {!selectMode && (
-            <Button
-              type="primary"
-              icon={<Plus className="h-4 w-4" />}
-              onClick={() => {
-                setSelectedUserIds([]);
-                setTargetGroupIds([group.group_id]);
-                setUserSearch("");
-                setUserPage(1);
-                setAddOpen(true);
-              }}
-            >
-              {t("tenantResources.groups.addMember")}
-            </Button>
-          )}
+                    aria-label={t("tenantResources.groups.clearSelection")}
+                    icon={<X className="h-3.5 w-3.5" />}
+                    onClick={() => setSelectedMemberIds([])}
+                  />
+                </Tooltip>
+              )}
+              <Button
+                size="small"
+                type="text"
+                icon={<Check className="h-3.5 w-3.5" />}
+                onClick={leaveSelectMode}
+              >
+                {t("tenantResources.groups.exitEditMode")}
+              </Button>
+            </>
+          }
+        />
+      )}
+      {canManage && memberScope === "direct" && !selectMode && (
+        <div className="flex justify-end">
+          <Button
+            type="primary"
+            icon={<Plus className="h-4 w-4" />}
+            onClick={() => {
+              setSelectedUserIds([]);
+              setTargetGroupIds([group.group_id]);
+              setUserSearch("");
+              setUserPage(1);
+              setAddOpen(true);
+            }}
+          >
+            {t("tenantResources.groups.addMember")}
+          </Button>
         </div>
       )}
-      {membersQuery.isError && (
+      {memberScope === "direct" && membersQuery.isError && (
         <Alert
           type="error"
           showIcon
           title={t("tenantResources.groups.loadMembersFailed")}
         />
       )}
-      <Table
-        rowKey="id"
-        size="small"
-        loading={membersQuery.isLoading}
-        dataSource={members}
-        columns={columns}
-        rowSelection={
-          canManage && selectMode
-            ? {
-                selectedRowKeys: selectedMemberIds,
-                onChange: (keys) => setSelectedMemberIds(keys as string[]),
-              }
-            : undefined
-        }
-        pagination={false}
-        locale={{ emptyText: t("tenantResources.groups.noMembers") }}
-      />
-      <Text type="secondary" className="text-xs">
-        {t("tenantResources.groups.memberNote", { name: group.group_name })}
-      </Text>
+      {memberScope === "subtree" && subtreeFailed && (
+        <Alert
+          type="warning"
+          showIcon
+          title={t("tenantResources.groups.subtreePartialFailed")}
+        />
+      )}
+      {memberScope === "subtree" ? (
+        <>
+          <Table
+            rowKey={(record) => record.user.id}
+            size="small"
+            loading={subtreeLoading}
+            dataSource={subtreeRows}
+            columns={subtreeColumns}
+            pagination={false}
+            locale={{
+              emptyText: t("tenantResources.groups.noSubtreeMembers"),
+            }}
+          />
+          <Text type="secondary" className="text-xs">
+            {t("tenantResources.groups.subtreeNote", {
+              name: group.group_name,
+              groups: subtreeGroupIds.length,
+            })}
+          </Text>
+        </>
+      ) : (
+        <>
+          <Table
+            rowKey="id"
+            size="small"
+            loading={membersQuery.isLoading}
+            dataSource={members}
+            columns={columns}
+            rowSelection={
+              canManage && selectMode
+                ? {
+                    selectedRowKeys: selectedMemberIds,
+                    onChange: (keys) => setSelectedMemberIds(keys as string[]),
+                  }
+                : undefined
+            }
+            pagination={false}
+            locale={{ emptyText: t("tenantResources.groups.noMembers") }}
+          />
+          <Text type="secondary" className="text-xs">
+            {t("tenantResources.groups.memberNote", { name: group.group_name })}
+          </Text>
+        </>
+      )}
 
       <Modal
         centered
