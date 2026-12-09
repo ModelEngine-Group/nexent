@@ -188,6 +188,16 @@ export default function GroupMembersPanel({
     () => [group.group_id, ...descendantIds],
     [group.group_id, descendantIds]
   );
+  // Fall back to the subtree view only when the group has descendants and no
+  // direct member of its own; otherwise the direct list is what a reader
+  // expects to see first. Declared before `subtreeMembersQuery`, which reads it
+  // in its `enabled` flag: a `const` read above its own declaration throws a
+  // temporal-dead-zone ReferenceError and takes the whole panel down.
+  const memberScope: MemberScope =
+    scopeChoice ??
+    (!membersQuery.isLoading && members.length === 0 && descendantIds.length > 0
+      ? "subtree"
+      : "direct");
   // Only fetched while the subtree scope is on, and one request per group
   // because the backend cannot walk the hierarchy itself. `useQueries` keeps
   // them independent so a single failing child group cannot blank the table.
@@ -226,14 +236,6 @@ export default function GroupMembersPanel({
     () => new Set(members.map((member) => member.id)),
     [members]
   );
-  // Fall back to the subtree view only when the group has descendants and no
-  // direct member of its own; otherwise the direct list is what a reader
-  // expects to see first.
-  const memberScope: MemberScope =
-    scopeChoice ??
-    (!membersQuery.isLoading && members.length === 0 && descendantIds.length > 0
-      ? "subtree"
-      : "direct");
   // While every target group already contains a user, that user is already
   // fully covered and is hidden. As soon as one extra group is picked the
   // filter must relax to "not in every target", otherwise the users this
