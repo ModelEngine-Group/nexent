@@ -5,6 +5,9 @@ implementations:
   file: test.test.tsx
   selector: NL2A-RESOURCE-D1-001
 acceptance_bindings:
+  AC-07:
+  - NL2A-RESOURCE-D1-001 > preselects a single new Skill or MCP tool when a coverage card refreshes
+  - NL2A-RESOURCE-D1-001 > leaves multiple new MCP tools unchecked and retains explicit choices
   AC-06:
   - NL2A-RESOURCE-D1-001 > loads deferred tool configuration before opening from Bind
   - NL2A-RESOURCE-D1-001 > loads deferred skill configuration before opening from Bind

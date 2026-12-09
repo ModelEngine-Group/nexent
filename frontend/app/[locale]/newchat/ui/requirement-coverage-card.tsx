@@ -427,7 +427,7 @@ export function RequirementCoverageCard({
       content: [
         {
           type: "text",
-          text: t("nl2agent.unified.update"),
+          text: refreshCoverage ? "" : t("nl2agent.unified.update"),
         },
       ],
       metadata: { custom: { nl2agentCardAction: action } },

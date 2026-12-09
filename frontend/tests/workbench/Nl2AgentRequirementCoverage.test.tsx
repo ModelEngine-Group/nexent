@@ -154,6 +154,7 @@ it.each([
     action: "refresh_user_confirmed_coverage",
     result: { card_id: "card", state_version: 3 },
   });
+  expect(append.mock.calls[0][0].content).toEqual([{ type: "text", text: "" }]);
   expect(screen.queryByRole("button", { name: "nl2agent.unified.verify" })).toBeNull();
 });
 

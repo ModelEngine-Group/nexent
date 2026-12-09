@@ -6,8 +6,10 @@ case:
   feature_id: F-045
   requirement_ids:
   - NL2A-RESOURCE-CARD-20261021
+  - NL2AGENT-DEFAULT-CONFIRMED-SELECTION-20261209
   business_rule_ids:
   - F-045-RULE-02
+  - F-045-RULE-13
   title: Three resource types share one NL2Agent binding card
   type: FE-COMP
   priority: P1
@@ -47,6 +49,9 @@ case:
   - order: 6
     action: Bind unconfigured version 2 Tool and Skill resources with delayed and failing configuration adapters, then retry.
     expected: No dialog or binding while loading; successful loads show fields and saved values; failures show an error and permit retry.
+  - order: 7
+    action: Refresh a requirement card after adding a Skill or an MCP service from a gap or an unsuitable recommendation.
+    expected: A single new resource is checked and replaces the previous automatic default. Explicit choices and existing bindings are preserved. Multiple new MCP tools remain unchecked.
   expected_results:
   - One card displays Local/MCP/Skill sources plus Knowledge without exposing managed
     names.
@@ -60,9 +65,11 @@ case:
     use Associated.
   - Version 2 Bind loads Tool or Skill fields and saved values before opening configuration;
     failed loads remain closed and retryable without binding.
+  - The refreshed card stages a single new resource by default and leaves multiple new MCP tools for manual selection.
   forbidden_side_effects:
   - No persistence on drawer cancellation or empty selection; no generation on failed
     binding.
+  - Refreshing the card and applying default choices never persist a binding.
   unit_boundary: Real card reducer, draft validation, presentation helpers and knowledge
     picker; controlled external drawer, catalogs, assistant API, store and persistence.
   inputs:
@@ -71,6 +78,11 @@ case:
   assertions:
   - Type labels, knowledge selection draft, persistence payload, continuation gating.
   acceptance:
+  - id: AC-07
+    description: Refreshing coverage preselects a single new Skill or MCP tool while preserving user choices and bindings, and leaves multi-tool MCP selection to the user.
+    steps: [7]
+    expected_results: [7]
+    forbidden_side_effects: [2]
   - id: AC-06
     description: Bind-triggered configuration waits for schema and saved values, handles load failure and retries without premature persistence.
     steps: [6]

@@ -141,6 +141,11 @@ feature:
       coverage and refresh the card for binding without searching or checking its
       capability again. A resource saved outside that action remains a catalog entry.
       Other requirements retain their coverage. Explicit binding remains required.
+      Preselect a single newly added selectable resource for its originating requirement.
+      Replace the previous automatic default while preserving explicit choices and
+      existing bindings. Leave multiple newly added MCP tools unchecked.
+      The automatic refresh renders the updated resource card directly. Refresh
+      errors remain visible in the creator panel.
   required_test_stages:
   - D4
   - D1

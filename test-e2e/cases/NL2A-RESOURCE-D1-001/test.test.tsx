@@ -10,7 +10,9 @@ import {
   within,
 } from "@testing-library/react";
 import { InstalledResourceBindingCard } from "@/app/newchat/ui/installed-resource-binding-card";
-import type { Nl2aRecommendedResource } from "@/app/newchat/adapter/remote-chat-model-adapter";
+import type { Nl2aRecommendedResource, Nl2aUnifiedResourcesPayload } from "@/app/newchat/adapter/remote-chat-model-adapter";
+import { initializeItems } from "@/app/newchat/ui/nl2agent-binding-state";
+import { restoreUnifiedDraft } from "@/app/newchat/ui/nl2agent-unified-draft";
 
 const mock = vi.hoisted(() => ({
   append: vi.fn(),
@@ -25,6 +27,7 @@ const mock = vi.hoisted(() => ({
   replace: vi.fn(),
   refetch: vi.fn(),
   registerCard: vi.fn(),
+  resourceDrafts: new Map(),
   submitCard: vi.fn(),
   markResourcesBound: vi.fn(),
   requestConfigFocus: vi.fn(),
@@ -43,7 +46,8 @@ vi.mock("@/app/i18n", () => ({
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (_key: string, fallback: string) => fallback ?? _key,
+    t: (key: string, fallback?: string | object) =>
+      typeof fallback === "string" ? fallback : key,
   }),
 }));
 vi.mock("@assistant-ui/react", () => ({
@@ -78,6 +82,8 @@ vi.mock("@/contexts/nl2AgentFlow", () => ({
     markResourcesBound: mock.markResourcesBound,
     requestConfigFocus: mock.requestConfigFocus,
     isCardInteractive: () => true,
+    resourceDrafts: mock.resourceDrafts,
+    sessionGeneration: 1,
   }),
 }));
 vi.mock("@/hooks/agent/useToolList", () => ({
@@ -206,6 +212,7 @@ async function choosePolicy() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mock.resourceDrafts.clear();
   mock.tools = [];
   mock.editedAgent = undefined;
   mock.knowledgeError = false;
@@ -229,6 +236,84 @@ beforeEach(() => {
 });
 
 describe("NL2A-RESOURCE-D1-001", () => {
+  const coverageCard = (
+    existing: Nl2aRecommendedResource[],
+    added: Nl2aRecommendedResource[] = []
+  ): Nl2aUnifiedResourcesPayload => ({
+    subtype: "requirement_resources",
+    protocol_version: 2,
+    purpose: "generate",
+    agent_id: 42,
+    conversation_id: "7",
+    run_id: "run",
+    card_id: added.length ? "next-card" : "old-card",
+    ...(added.length ? { previous_card_id: "old-card" } : {}),
+    state_version: added.length ? 4 : 2,
+    resources: [...added, ...existing],
+    requirements: [{
+      requirement_id: "policy",
+      query: "Search the policy",
+      required: true,
+      coverage_status: added.length || existing.length ? "covered" : "uncovered",
+      covered_resources: [...added, ...existing].map((item) => ({
+        candidate_ref: item.candidate.candidate_ref,
+        name: item.candidate.name,
+        user_confirmed: added.includes(item),
+      })),
+      installable_resources: [],
+    }],
+  });
+
+  it("preselects a single new Skill or MCP tool when a coverage card refreshes", () => {
+    const recommendation = resource("Existing recommendation", 3);
+    const skill = resource("New Skill", 7, "skill");
+    const tool = resource("New MCP tool", 8);
+    tool.candidate.source = "MCP_TOOL";
+    const scenarios: [Nl2aRecommendedResource[], Nl2aRecommendedResource][] = [
+      [[], skill],
+      [[recommendation], skill],
+      [[], tool],
+      [[recommendation], tool],
+      [[{ ...recommendation, is_bound: true, readiness: "ready" }], skill],
+    ];
+    for (const [existing, added] of scenarios) {
+      const previous = coverageCard(existing);
+      mock.resourceDrafts.set("1:42:7:old-card", restoreUnifiedDraft(previous, initializeItems(existing)));
+      const card = coverageCard(existing, [added]);
+      const view = render(<InstalledResourceBindingCard payload={card} unifiedPayload={card} />);
+      expect(screen.getByRole("checkbox", { name: added.candidate.name })).toBeChecked();
+      if (existing[0]?.is_bound) {
+        const bound = screen.getByRole("checkbox", { name: recommendation.candidate.name });
+        expect(bound).toBeChecked();
+        expect(bound).toBeDisabled();
+      } else if (existing.length) {
+        expect(screen.getByRole("checkbox", { name: recommendation.candidate.name })).not.toBeChecked();
+      }
+      view.unmount();
+    }
+    expect(mock.updateToolConfig).not.toHaveBeenCalled();
+    expect(mock.saveSkillInstance).not.toHaveBeenCalled();
+  });
+
+  it("leaves multiple new MCP tools unchecked and retains explicit choices", () => {
+    const oldDefault = resource("Existing recommendation", 3);
+    const explicitlySelected = resource("Explicit choice", 4);
+    const added = [resource("MCP read", 5), resource("MCP write", 6)];
+    added.forEach((item) => { item.candidate.source = "MCP_TOOL"; });
+    const previous = coverageCard([oldDefault, explicitlySelected]);
+    const draft = restoreUnifiedDraft(previous, initializeItems(previous.resources));
+    draft.selections.policy.push(explicitlySelected.candidate.candidate_ref);
+    mock.resourceDrafts.set("1:42:7:old-card", draft);
+    const card = coverageCard(previous.resources, added);
+    render(<InstalledResourceBindingCard payload={card} unifiedPayload={card} />);
+    for (const item of [oldDefault, ...added]) {
+      expect(screen.getByRole("checkbox", { name: item.candidate.name })).not.toBeChecked();
+    }
+    expect(screen.getByRole("checkbox", { name: explicitlySelected.candidate.name })).toBeChecked();
+    expect(mock.updateToolConfig).not.toHaveBeenCalled();
+    expect(mock.saveSkillInstance).not.toHaveBeenCalled();
+  });
+
   it.each(["tool", "skill"] as const)(
     "loads deferred %s configuration before opening from Bind",
     async (type) => {
