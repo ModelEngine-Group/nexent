@@ -1085,12 +1085,12 @@ const HomeContent: FC<{
     [identity, queryClient, setSelectedAgent]
   );
 
-  const handleAgentSelectedFromLanding = useCallback(
-    async (card: Agent) => {
+  const handleStartAgentConversation = useCallback(
+    async (agentId: number) => {
       const revision = ++selectionRevisionRef.current;
       try {
         const agent = await queryClient.fetchQuery(
-          publishedAgentForChatOptions(identity, Number(card.id))
+          publishedAgentForChatOptions(identity, agentId)
         );
         if (revision !== selectionRevisionRef.current) return;
         if (agent) {
@@ -1141,6 +1141,7 @@ const HomeContent: FC<{
             onRenameSuccess={handleConversationRenamed}
             onPrepareNewConversation={handlePrepareNewConversation}
             onNewConversation={handleNewConversation}
+            onStartAgentConversation={handleStartAgentConversation}
             selectedAgent={sidebarSelectedAgent}
             isRestoringView={isRestoringSidebar}
             onAgentSelected={handleAgentSwitched}
@@ -1170,7 +1171,7 @@ const HomeContent: FC<{
             }
             isLoadingAgents={isLoadingAgents}
             selectedAgent={selectedAgent}
-            onAgentSelected={handleAgentSelectedFromLanding}
+            onAgentSelected={(agent) => handleStartAgentConversation(Number(agent.id))}
             onBack={handleThreadBack}
             chatMode={chatMode}
             onChatModeChange={handleChatModeChange}
