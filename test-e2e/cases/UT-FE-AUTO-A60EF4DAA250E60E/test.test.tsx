@@ -245,8 +245,7 @@ vi.mock('@/app/[locale]/newchat/ui/directive-text', () => ({ DirectiveText: () =
 vi.mock('@/app/[locale]/newchat/ui/quote', () => ({ QuoteBlock: () => null }));
 vi.mock('@/app/[locale]/newchat/ui/branch-picker', () => ({ BranchPicker: () => null }));
 vi.mock('@/app/[locale]/newchat/ui/dot-matrix', () => ({ DotMatrix: () => null }));
-vi.mock('@/app/[locale]/newchat/ui/message-timing', () => ({ MessageTiming: () => null }));
-vi.mock('@/app/[locale]/newchat/ui/token-usage', () => ({ SingleTurnTokenUsage: () => null }));
+vi.mock('@/app/[locale]/newchat/ui/turn-metrics', () => ({ TurnMetrics: () => null }));
 vi.mock('@/app/[locale]/newchat/ui/tool-fallback', () => ({ ToolFallback: () => null }));
 vi.mock('@/app/[locale]/newchat/ui/tool-recommendations', () => ({ ToolRecommendations: () => null }));
 vi.mock('@/app/[locale]/newchat/ui/agent-draft-card', () => ({ AgentDraftCard: () => null }));

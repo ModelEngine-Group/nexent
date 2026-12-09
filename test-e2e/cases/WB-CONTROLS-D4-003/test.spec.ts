@@ -237,7 +237,6 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
     }
     return result;
   };
-  let workbenchLabels: string[] = [];
   const assertOptions = async () => {
     await open();
     await effort.click();
@@ -247,12 +246,10 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
       "自动",
       ...options.map(([, label]) => label),
     ]);
-    const labels = await optionLabels.allTextContents();
     await selectOption("低").click();
     await expect(popup).toBeHidden();
     await choose("自动", true);
     await choose("低", true);
-    return labels;
   };
   await contract.precondition(
     contract.expectedIds("preconditions")[0],
@@ -301,7 +298,7 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
         return advanced!.y - effort!.y - effort!.height;
       })
       .toBeLessThanOrEqual(16);
-    workbenchLabels = await assertOptions();
+    await assertOptions();
     await settings
       .getByRole("button", { name: "高级设置", exact: true })
       .hover();
@@ -331,7 +328,7 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
     await expect(settings.getByRole("combobox")).toHaveCount(0);
     await setThinking(true);
     await expect(effortValue).toHaveText("高");
-    expect(await assertOptions()).toEqual(workbenchLabels);
+    await assertOptions();
     await settings
       .getByRole("button", { name: "高级设置", exact: true })
       .hover();
@@ -640,6 +637,7 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
         const beforeRequests = requests.length;
         const beforeWrites = writes.length;
         const beforePreferenceWrites = preferenceWrites.length;
+        await input.fill("Draft retained during history switch");
         const composerNode = await input.elementHandle();
         try {
           await historyRow("Model history 902").click();
@@ -656,6 +654,11 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
                 element.isConnected && Boolean(element.closest("[inert]")),
             ),
           ).toBe(true);
+          const loadingComposer = page.locator("[inert] form").filter({ has: trigger });
+          const protectedSend = loadingComposer.locator('button[aria-label="发送"]');
+          await protectedSend.dispatchEvent("click");
+          await composerNode!.dispatchEvent("keydown", { key: "Enter", code: "Enter" });
+          await loadingComposer.dispatchEvent("submit", { bubbles: true, cancelable: true });
           expect(requests).toHaveLength(beforeRequests);
           expect(writes).toHaveLength(beforeWrites);
           expect(preferenceWrites).toHaveLength(beforePreferenceWrites);
@@ -673,6 +676,9 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
           panel.getByRole("spinbutton", { name: "温度", exact: true }),
         ).toHaveValue("");
         await closeSettings();
+        const afterSwitchRun = await explicitSend("Completed history switch");
+        expect(afterSwitchRun.body.conversation_id).toBe(902);
+        expect(requests).toHaveLength(beforeRequests + 1);
         await historyRow("Model history 901").click();
         await expect(trigger).toContainText("Automatic Model");
         await open();
@@ -691,7 +697,7 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
           panel.getByRole("spinbutton", { name: "Top P", exact: true }),
         ).toHaveValue("0.37");
         await closeSettings();
-        expect(requests).toHaveLength(beforeRequests);
+        expect(requests).toHaveLength(beforeRequests + 1);
         expect(writes).toHaveLength(beforeWrites);
         expect(preferenceWrites).toHaveLength(beforePreferenceWrites);
         expect(JSON.stringify([defaultRun, selectedRun])).toBe(frozenRequests);

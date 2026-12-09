@@ -1,0 +1,74 @@
+{
+  "schema_version": "1.0",
+  "stage": "D2",
+  "module": "CHAT-MESSAGE",
+  "case": {
+    "case_id": "CHAT-TURN-METRICS-D2-001",
+    "feature_id": "CHAT-TURN-METRICS",
+    "requirement_ids": [
+      "CHAT-TURN-METRICS-20261207"
+    ],
+    "business_rule_ids": [
+      "CHAT-TURN-METRICS-RULE-001"
+    ],
+    "title": "Conversation turn metrics API and replay",
+    "type": "API-IT",
+    "priority": "P1",
+    "status": "active",
+    "automation": "automated",
+    "objective": "The same single versioned summary and service-side E2E attach to the assistant message in terminal SSE and history.",
+    "preconditions": [
+      "Use an isolated authorized conversation and a controlled provider or browser fixture."
+    ],
+    "test_data": {
+      "profile": "mock"
+    },
+    "steps": [
+      {
+        "order": 1,
+        "action": "Complete and resume an authorized run, then read history.",
+        "expected": "The same single versioned summary and service-side E2E attach to the assistant message in terminal SSE and history."
+      }
+    ],
+    "expected_results": [
+      "The same single versioned summary and service-side E2E attach to the assistant message in terminal SSE and history."
+    ],
+    "forbidden_side_effects": [
+      "No duplicate or cross-run metrics and no invented missing data."
+    ],
+    "contract": {
+      "protocol": "HTTP/SSE and JSON",
+      "method": "POST and GET",
+      "endpoint": "/api/agent/run and conversation history",
+      "request_expectations": [
+        "Existing authenticated calls"
+      ],
+      "response_expectations": [
+        "The same single versioned summary and service-side E2E attach to the assistant message in terminal SSE and history."
+      ]
+    },
+    "acceptance": [
+      {
+        "id": "AC-01",
+        "description": "The same single versioned summary and service-side E2E attach to the assistant message in terminal SSE and history.",
+        "steps": [
+          1
+        ],
+        "expected_results": [
+          1
+        ],
+        "forbidden_side_effects": [
+          1
+        ]
+      }
+    ],
+    "execution": {
+      "profiles": [
+        {
+          "name": "mock",
+          "required_services": []
+        }
+      ]
+    }
+  }
+}

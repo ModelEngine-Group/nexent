@@ -8,12 +8,27 @@ to live with it rather than behind a business service. ``get_request_id`` and
 business import.
 """
 
+import time
 import uuid
 from typing import Optional
 
 from fastapi import Request
+from fastapi.routing import APIRoute
 
 REQUEST_ID_HEADER = "x-request-id"
+
+
+class ConversationRunRoute(APIRoute):
+    """Capture service ingress before parsing the conversation request."""
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def ingress(request: Request):
+            request.state.metrics_started_ns = time.time_ns()
+            return await handler(request)
+
+        return ingress
 
 
 def get_request_id(request: Optional[Request] = None) -> str:

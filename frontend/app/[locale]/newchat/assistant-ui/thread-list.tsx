@@ -604,6 +604,7 @@ interface ThreadListProps {
   newChatDesign?: boolean;
   selectedAgentId?: number;
   onNewConversation?: () => void | Promise<void>;
+  onStartAgentConversation?: (agentId: number) => void;
 }
 
 export const ThreadList: FC<ThreadListProps> = ({
@@ -616,6 +617,7 @@ export const ThreadList: FC<ThreadListProps> = ({
   newChatDesign = false,
   selectedAgentId,
   onNewConversation,
+  onStartAgentConversation,
 }) => {
   const { t } = useTranslation();
   const batchSelection = useBatchSelection();
@@ -686,6 +688,7 @@ export const ThreadList: FC<ThreadListProps> = ({
               onHistoryAgentSelected={onHistoryAgentSelected}
               onRenameSuccess={onRenameSuccess}
               onNewConversation={onNewConversation}
+              onStartAgentConversation={onStartAgentConversation}
               batch={batchSelection}
             />
           </AgentHistoryViewport>

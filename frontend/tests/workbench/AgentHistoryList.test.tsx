@@ -128,7 +128,10 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-function renderHistory(selectedAgentId?: number) {
+function renderHistory(
+  selectedAgentId?: number,
+  onStartAgentConversation?: (agentId: number) => void
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
@@ -137,7 +140,11 @@ function renderHistory(selectedAgentId?: number) {
     <QueryClientProvider client={client}>
       <TooltipProvider>
         <AgentHistoryViewport enabled={selectedAgentId === undefined}>
-          <AgentHistoryList searchQuery="" selectedAgentId={selectedAgentId} />
+          <AgentHistoryList
+            searchQuery=""
+            selectedAgentId={selectedAgentId}
+            onStartAgentConversation={onStartAgentConversation}
+          />
         </AgentHistoryViewport>
       </TooltipProvider>
     </QueryClientProvider>
@@ -196,6 +203,50 @@ it("does not enter share mode if opening the selected conversation fails", async
     await screen.findByText("chatInterface.shareCreateFailed")
   ).toBeVisible();
   expect(useConversationShareRequest.getState().request).toBeNull();
+});
+
+it("starts a new conversation for the requested Agent without opening its history", async () => {
+  const [available] = agentGroups.items;
+  vi.spyOn(conversationService, "getAgentGroups").mockResolvedValue({
+    ...agentGroups,
+    items: [
+      available,
+      {
+        ...available,
+        group_key: "agent:8",
+        agent_id: 8,
+        agent_name: "Unavailable",
+        agent_available: false,
+      },
+      {
+        ...available,
+        group_key: "agent:9",
+        agent_id: 9,
+        agent_name: "Deleted",
+        agent_available: false,
+        agent_deleted: true,
+      },
+    ],
+  });
+  const getConversations = vi.spyOn(
+    conversationService,
+    "getAgentGroupConversations"
+  );
+  const onStartAgentConversation = vi.fn();
+  renderHistory(undefined, onStartAgentConversation);
+
+  const group = await screen.findByRole("button", { name: "Agent Seven" });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "chat.sidebar.newConversation · Agent Seven",
+    })
+  );
+  expect(onStartAgentConversation).toHaveBeenCalledExactlyOnceWith(7);
+  expect(group).toHaveAttribute("aria-expanded", "false");
+  expect(getConversations).not.toHaveBeenCalled();
+  expect(
+    screen.getAllByRole("button", { name: /chat\.sidebar\.newConversation/ })
+  ).toHaveLength(1);
 });
 
 it("shows animated skeleton rows without visible loading copy", async () => {
@@ -450,13 +501,8 @@ it("keeps an active out-of-page Agent group in place when loading more groups", 
   const firstGroup = await screen.findByRole("button", { name: "Agent 01" });
   const [agentIcon, toggleIcon] = firstGroup.querySelectorAll("svg");
   expect(agentIcon).toHaveClass("size-5");
-  expect(firstGroup).toHaveClass("gap-5", "px-0");
-  expect(toggleIcon).toHaveClass(
-    "w-0",
-    "opacity-0",
-    "group-hover:opacity-100",
-    "group-focus-visible:opacity-100"
-  );
+  expect(firstGroup).toHaveClass("gap-2", "px-0");
+  expect(toggleIcon).toHaveClass("size-3.5", "shrink-0");
   const firstPageOrder = readGroupOrder();
   expect(firstPageOrder).toHaveLength(11);
   expect(firstPageOrder[10]).toBe("xxxxx");
