@@ -1,0 +1,105 @@
+schema_version: '1.0'
+stage: D1
+module: AIDP-KNOWLEDGE
+case:
+  case_id: AIDP-UPLOADPROGRESS-D1-001
+  feature_id: AIDP-UPLOAD-PROGRESS
+  business_rule_ids:
+  - AIDP-UPLOAD-PROGRESS-RULE-01
+  - AIDP-UPLOAD-PROGRESS-RULE-03
+  title: 上传任务列表的等权入库进度、状态边界与轮询隔离
+  type: FE-COMP
+  priority: P0
+  status: active
+  automation: automated
+  objective: 证明上传任务表按当前 History 阶段等权估算整文件进度、正确处理成功/失败/缺失/越界边界，并让 UPLOADING 维持轮询且同名文件互不串进度。
+  preconditions:
+  - 组件测试环境及产品前端依赖可用；不需要 AIDP 服务、数据库或真实模型。
+  - 使用独立 QueryClient、受控 HTTP 与模拟时钟代替真实轮询等待。
+  - 上传任务响应由 case-local 受控数据提供，阶段百分比使用 AIDP History 的原始字段。
+  test_data:
+    source_role:
+    - direct_input
+    trace: SDD 05-upload-progress 的 UP-001/UP-002/UP-003、AC-UP-001/002/005 与 2026-11-05 AIDP History stages 契约；用户确认整文件百分比由 Nexent 等权估算。
+    data: 同名不同 UUID 的五阶段行（100/100/50/0/0 与 100/100/100/100/100）、COMPLETED 无阶段行、FAILED 阶段行、缺少 stages 的旧行、越界与非数值阶段、含 0/0 计数但明示 100 的阶段、UPLOADING 行。
+  steps:
+  - order: 1
+    action: 加载包含两个同名不同 UUID 文件的上传任务页：A 五阶段为 100/100/50/0/0（其中 chunker 为 0/0 但明示 100），B 为全部 100 的 COMPLETED。
+    expected: A 行显示估算 50%，B 行显示 100%；各行只使用自身 UUID 的阶段数据，同名文件不会互相串进度；状态单元格内显示整文件估算进度条与百分比，并标注估算。
+  - order: 2
+    action: 在同页加载 COMPLETED 且无 stages 的行、FAILED 阶段为 80/100/0/0/0 的行、缺少 stages 的旧运行中行、百分比越界的行，以及含非数值阶段的行。
+    expected: COMPLETED 无阶段仍显示 100%；FAILED 显示 36% 并保持失败状态样式；越界值被限定到 0—100 后参与平均；旧运行中行与非数值阶段显示“进度暂不可用”，不以 0 冒充；页面不因无效阶段崩溃。
+  - order: 3
+    action: 返回仅有 UPLOADING 行且管道统计 extracting/queued 均为 0 的任务页，推进模拟时钟 10 秒。
+    expected: UPLOADING 被视为未结束状态并维持 10 秒轮询，10 秒后再次请求 History；状态列显示上传中，不显示为成功。
+  - order: 4
+    action: 详情打开后任务行由 EXTRACTING 变为 COMPLETED，同时另一知识库返回旧 UUID 的迟到响应。
+    expected: 详情跟随同一 UUID 的轮询结果更新；切换知识库后旧知识库的迟到响应不渲染到当前任务页。
+  - order: 5
+    action: 在可编辑知识库勾选一个失败任务和一个成功任务，观察顶部重新提取按钮并提交。
+    expected: 成功任务复选框不可选；选中失败任务后顶部“重新提取”可用，提交只携带选中失败任务的 file_uuid，成功后清空选择并刷新任务列表。
+  expected_results:
+  - A 行显示估算 50%，B 行显示 100%；各行只使用自身 UUID 的阶段数据，同名文件不会互相串进度；状态单元格内显示整文件估算进度条与百分比，并标注估算。
+  - COMPLETED 无阶段仍显示 100%；FAILED 显示 36% 并保持失败状态样式；越界值被限定到 0—100 后参与平均；旧运行中行与非数值阶段显示“进度暂不可用”，不以 0 冒充；页面不因无效阶段崩溃。
+  - UPLOADING 被视为未结束状态并维持 10 秒轮询，10 秒后再次请求 History；状态列显示上传中，不显示为成功。
+  - 详情跟随同一 UUID 的轮询结果更新；切换知识库后旧知识库的迟到响应不渲染到当前任务页。
+  - 成功任务不可被批量重试勾选；顶部“重新提取”只提交选中的失败任务，成功后清空选择并刷新列表。
+  forbidden_side_effects:
+  - 不得使用浏览器上传抽屉的传输百分比、文件名或行序推算入库进度。
+  - 不得改写 History 阶段原始百分比或把 FAILED 强制为 100%。
+  - 不得因进度展示失败使任务列表不可用或对实际 AIDP、数据库或模型发起请求。
+  unit_boundary: 真实上传任务页、查询 hook、React Query 缓存与前端服务层协作；只替换外部身份、路由与 HTTP 边界。
+  inputs:
+  - case-local History 响应、独立 QueryClient、模拟时钟与受控身份。
+  assertions:
+  - 五阶段 100/100/50/0/0 的估算值为 50%，各阶段原始值保持不变。
+  - COMPLETED 显示 100% 覆盖阶段缺失；FAILED 保留计算值（36%）并显示失败样式。
+  - 缺阶段、空数组或非数值百分比只显示进度暂不可用；越界百分比被限定到 0—100。
+  - UPLOADING/EXTRACTING 维持 10 秒轮询，终态停止。
+  - 同名不同 UUID 的文件与跨知识库迟到响应互不覆盖。
+  - 批量重试只包含选中失败任务，非失败行不可选。
+  acceptance:
+  - id: AC-01
+    description: 五阶段 100/100/50/0/0 等权平均为 50%，0/0 但明示 100 的阶段参与计算，同名不同 UUID 在状态单元格内独立显示整文件估算值。
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+    - 2
+  - id: AC-02
+    description: COMPLETED 显示 100%，FAILED 保留计算值，缺失或无效阶段只显示进度暂不可用。
+    steps:
+    - 2
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 2
+    - 3
+  - id: AC-03
+    description: UPLOADING 维持任务页轮询并正确显示上传中状态。
+    steps:
+    - 3
+    expected_results:
+    - 3
+    forbidden_side_effects:
+    - 3
+  - id: AC-04
+    description: 详情与列表按 file_uuid 跟随轮询更新，切换知识库后迟到响应不覆盖当前任务。
+    steps:
+    - 4
+    expected_results:
+    - 4
+    forbidden_side_effects:
+    - 1
+    - 3
+  - id: AC-05
+    description: 批量重试只勾选失败任务，提交只携带选中失败 UUID，成功后清空选择并刷新列表。
+    steps:
+    - 5
+    expected_results:
+    - 5
+    forbidden_side_effects:
+    - 1
+    - 3

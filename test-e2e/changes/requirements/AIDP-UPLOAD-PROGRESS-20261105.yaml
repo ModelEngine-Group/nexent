@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: AIDP-UPLOAD-PROGRESS-20261105
+  change_type: requirement
+  requirement_id: AIDP-UI-05
+  title: 上传任务整文件入库估算进度与统一任务详情
+  description: 知识库详情“上传任务”页签为每个文件展示基于 AIDP History stages[].stage_progress_percent 的等权估算整文件进度；2026-11-12 UCD 修订后，列表把状态色点、进行中阶段名、整文件估算进度、详情与失败重试合并在状态单元格，并补充上传时间列与勾选失败的批量重试；原“错误详情”扩展为所有状态可打开的同一“详情”抽屉，运行中展示 History 阶段并随轮询刷新，可按真实 start_time/end_time 显示阶段时间条；COMPLETED/FAILED 按 file_uuid 展示 Archive 阶段百分比与紧凑耗时，终态因缺少逐阶段起止时间不画精确甘特图，失败在顶部浅红提示块展示原始错误原因并保留重试。新增 Nexent 只读 Archive 代理，History 查询参数不变，上传抽屉与浏览器传输百分比不参与入库进度。
+  affected_features:
+    existing: []
+    added:
+    - AIDP-UPLOAD-PROGRESS
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added:
+    - AIDP-UPLOADPROGRESS-D1-001
+    - AIDP-UPLOADPROGRESS-D1-002
+    - AIDP-ARCHIVE-D1-001
+    - AIDP-UPLOADPROGRESS-D2-001
+    - AIDP-UPLOADPROGRESS-D3-001
+    - AIDP-UPLOADPROGRESS-D4-001
+    - AIDP-UPLOADPROGRESS-D5-001
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 归档阶段字段的 JSON 字符串解析与路由权限顺序属于既有 AIDP 后端模块的单元契约，沿用其测试文件加强边界断言；页面级进度、统一详情与轮询链路在 Legacy UT 中没有对应载体，由新增正式 D1/D2/D3/D5 覆盖，不重复建立前端 UT（用户 2026-10-26 约定）。
+    behaviors:
+    - Archive 响应的 stage_durations/stage_progresses JSON 字符串被安全解析为有限非负数映射，非法条目跳过而不使整条归档失败；业务非零 code 与 HTTP 失败映射为可读 AppException 并保留上游诊断。
+    - Archive 路由在 READ 权限校验后才触达上游，UTF-8 UUID 路径按知识库上下文转发；History 响应继续透传 stages 与 file_uuid。
+    test_selectors:
+    - test/ext_components/aidp/test_aidp_service.py::TestArchiveStageMetrics
+    - test/ext_components/aidp/test_aidp_mgmt_app.py::TestUploadTaskArchiveEndpoint
+  notes: 设计依据为 local-docs/aidp-2026-11-sdd/05-upload-progress、AIDP-文件入库进度接口记录-20261105 与 2026-11-12 UCD 交接（analysis 第 05/06 节、images/05.png、06.png）；History 查询参数用户确认不变。UCD 修订确认：列表百分比必须为整文件估算值，阶段名只作状态说明；Archive 无终态逐阶段起止时间，终态只展示真实阶段百分比/耗时与失败原因，不推算甘特起点；进行中可使用真实 History 时间。现有 AIDP-FE-LIST-01 / AIDP-FE-FILES-01 / AIDP-RET-* 均不覆盖知识库详情“上传任务”页签的阶段进度、统一详情与 Archive 代理，因此按准入规则新增本组 Case。D4 浏览器旅程因本对话不部署且未取得共享部署环境租约标为 blocked/manual，Mock 与真实 AIDP 结果分开记录。

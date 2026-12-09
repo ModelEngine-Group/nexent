@@ -1,0 +1,25 @@
+schema_version: '1.0'
+case_id: AIDP-UPLOADPROGRESS-D5-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_
+timeout_seconds: 180
+acceptance_bindings:
+  AC-01:
+  - test_permission_matrix_allows_read_only_and_rejects_edit
+  - test_denied_and_missing_knowledge_bases_never_reach_upstream
+  AC-02:
+  - test_cross_knowledge_base_uuid_does_not_leak_other_library_data
+  AC-03:
+  - test_archive_outage_keeps_task_list_and_never_leaks_credentials
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  Permission records, user roles and groups are replaced at the service
+  boundary; the archive-outage and cross-library proofs use the repository AIDP
+  mock on an ephemeral loopback port with a disposable state file. No product
+  database, shared deployment port or real credential is used.

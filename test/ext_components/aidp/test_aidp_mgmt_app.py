@@ -509,3 +509,39 @@ class TestAidpGraphRoutes:
             "reject", "市民中心", "市政务服务中心", None,
         )
         assert required == ["EDIT"]
+
+class TestUploadTaskArchiveEndpoint:
+    """GET /knowledge-bases/{kds_id}/upload-tasks/{file_uuid}/archive."""
+
+    def test_archive_requires_read_and_forwards_uuid(self):
+        client = _client()
+        from ext_components.aidp.apps import aidp_mgmt_app
+        from ext_components.aidp.services import aidp_permission_service
+
+        file_uuid = "00000000-0000-4000-8000-000000000001"
+        archive = MagicMock(return_value={
+            "file_uuid": file_uuid,
+            "status": "COMPLETED",
+            "stage_durations": {"ocr": 12.0},
+            "stage_progresses": {"ocr": 100.0},
+            "total_duration": 12.0,
+        })
+        with patch.object(aidp_permission_service, "require_permission",
+                          return_value=MagicMock(permission="READ_ONLY")) as require,              patch.object(aidp_mgmt_app, "get_aidp_doc_archive_impl", archive):
+            response = client.get(
+                f"/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/{file_uuid}/archive",
+                headers=_bearer(),
+            )
+
+        assert response.status_code == HTTPStatus.OK
+        assert response.json()["stage_durations"] == {"ocr": 12.0}
+        archive.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", file_uuid)
+        assert require.call_args.kwargs["required"] == "READ"
+
+    def test_archive_rejects_a_non_uuid_file_identifier(self):
+        response = _client().get(
+            "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/not-a-uuid/archive",
+            headers=_bearer(),
+        )
+
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY

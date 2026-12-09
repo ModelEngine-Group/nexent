@@ -35,6 +35,7 @@ import type {
   AidpUploadResponse,
   AidpDocumentRemoveResponse,
   AidpUploadTaskListResponse,
+  AidpUploadTaskArchive,
   AidpModelListResponse,
   AidpCreateKbPayload,
   AidpSetPermissionPayload,
@@ -804,6 +805,39 @@ class AidpKnowledgeService {
         queued: Number(result.stats?.queued) || 0,
       },
       retention_days: Number(result.retention_days) || 30,
+    };
+  }
+
+  /**
+   * Load one terminal upload task's ingestion archive (stage percentages and
+   * durations). AIDP builds the archive only after the file settles, so the
+   * task-detail panel requests it on demand instead of during list polling.
+   */
+  async getUploadTaskArchive(
+    id: string,
+    fileUuid: string,
+    signal?: AbortSignal
+  ): Promise<AidpUploadTaskArchive> {
+    const url = buildUrl(
+      API_ENDPOINTS.aidpMgmt.kbUploadTaskArchive(id, fileUuid),
+      {}
+    );
+    const response = await fetchWithErrorHandling(url, {
+      method: "GET",
+      headers: getAuthHeaders(),
+      signal,
+    });
+    const result = await response.json();
+    return {
+      ...result,
+      stage_durations:
+        result?.stage_durations && typeof result.stage_durations === "object"
+          ? result.stage_durations
+          : {},
+      stage_progresses:
+        result?.stage_progresses && typeof result.stage_progresses === "object"
+          ? result.stage_progresses
+          : {},
     };
   }
 

@@ -517,6 +517,8 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/files/move`,
     kbUploadTasks: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/upload-tasks`,
+    kbUploadTaskArchive: (id: string, fileUuid: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/upload-tasks/${encodeURIComponent(fileUuid)}/archive`,
     retryKbUploadTasks: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/upload-tasks/retry`,
     removeKbDocuments: (id: string) =>

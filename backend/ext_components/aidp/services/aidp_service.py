@@ -6,6 +6,7 @@ Handles API calls to AIDP for paginated knowledge base listing.
 """
 import json
 import logging
+import math
 import time
 from datetime import datetime, timezone
 from typing import Annotated, Any, Dict, List, Literal
@@ -98,6 +99,22 @@ def _extract_upload_failures(response: httpx.Response) -> List[Dict[str, str]]:
 
 
 
+
+
+def _get_file_archive_path(
+    kds_id: str, file_uuid: str, tenant_id: str | None = None
+) -> str:
+    """Build the knowledge-base scoped ingestion-archive API path.
+
+    Unlike the file actions that carry the file in the request body
+    (``History``/``Retry``/``Remove``/``Download``), AIDP addresses one
+    archived file in the path
+    (``.../KnowledgeBases/{kds_id}/KnowledgeFiles/{file_uuid}/Archive``).
+    """
+    return (
+        f"/KnowledgeBase/Tenants/{_resolve_tenant_id(tenant_id)}"
+        f"/KnowledgeBases/{kds_id}/KnowledgeFiles/{file_uuid}/Archive"
+    )
 
 
 
@@ -322,6 +339,79 @@ def _warn_when_history_status_unreadable(items: List[Any], fs_id: str) -> None:
         len(item_dicts),
         sorted(item_dicts[0].keys()),
     )
+
+
+def _parse_stage_metric_map(value: Any, *, context: str) -> Dict[str, float]:
+    """Parse one AIDP stage metric field into a name -> number mapping.
+
+    AIDP sends ``stage_durations`` (seconds) and ``stage_progresses``
+    (percentages) as JSON **strings**, while deployments have also been
+    observed to send an already-decoded mapping. Invalid entries are skipped
+    one at a time: a single bad stage must not discard the rest of the archive
+    record, and an unparsable string degrades to an empty mapping instead of
+    failing the request.
+    """
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return {}
+        try:
+            value = json.loads(text)
+        except ValueError:
+            logger.warning("AIDP %s is not valid JSON; stage metrics ignored", context)
+            return {}
+    if not isinstance(value, dict):
+        if value is not None and value != "":
+            logger.warning("AIDP %s is not a mapping; stage metrics ignored", context)
+        return {}
+    metrics: Dict[str, float] = {}
+    for raw_name, raw_value in value.items():
+        name = str(raw_name).strip()
+        if not name or isinstance(raw_value, bool):
+            continue
+        try:
+            number = float(raw_value)
+        except (TypeError, ValueError):
+            logger.warning("AIDP %s skipped non-numeric stage %r", context, name)
+            continue
+        if not math.isfinite(number) or number < 0:
+            logger.warning(
+                "AIDP %s skipped invalid stage %r value %r", context, name, raw_value
+            )
+            continue
+        metrics[name] = number
+    return metrics
+
+
+def _normalize_archive_payload(
+    data: Dict[str, Any], *, kds_id: str, file_uuid: str
+) -> Dict[str, Any]:
+    """Return an AIDP archive payload with its stage metrics safely parsed.
+
+    Every other archive field is carried through unchanged: AIDP owns the
+    file identity, timestamps and failure reason, and the UI reads them
+    verbatim. ``total_duration`` is normalized to a non-negative number of
+    seconds, or ``None`` when upstream did not report a usable value.
+    """
+    context = f"archive ({kds_id}/{file_uuid})"
+    out = dict(data)
+    out["stage_durations"] = _parse_stage_metric_map(
+        data.get("stage_durations"), context=f"{context} stage_durations"
+    )
+    out["stage_progresses"] = _parse_stage_metric_map(
+        data.get("stage_progresses"), context=f"{context} stage_progresses"
+    )
+    raw_total = data.get("total_duration")
+    total: float | None = None
+    if not isinstance(raw_total, bool):
+        try:
+            candidate = float(raw_total)
+        except (TypeError, ValueError):
+            candidate = None
+        if candidate is not None and math.isfinite(candidate) and candidate >= 0:
+            total = candidate
+    out["total_duration"] = total
+    return out
 
 
 
@@ -1919,6 +2009,108 @@ def list_aidp_doc_history_impl(
             ErrorCode.AIDP_RESPONSE_ERROR,
             f"Failed to parse AIDP API response: {str(e)}",
         )
+
+
+def get_aidp_doc_archive_impl(
+    server_url: str,
+    api_key: str,
+    kds_id: str,
+    file_uuid: str,
+) -> Dict[str, Any]:
+    """Read the ingestion archive of one terminal AIDP knowledge file.
+
+    Endpoint: ``GET .../KnowledgeBases/{kds_id}/KnowledgeFiles/{file_uuid}/Archive``
+    Response: ``{"code": 200, "data": {...,"stage_durations":"...","stage_progresses":"...","total_duration":<seconds>}}``
+
+    AIDP generates the archive once a file reaches a terminal status, so a
+    missing archive or a non-zero business ``code`` is a normal transient
+    answer for a file that just settled. The upstream code/message are kept in
+    the diagnostic details while the message returned to the UI stays readable.
+    """
+    normalized_url = _validate_params(server_url, api_key)
+
+    if not isinstance(kds_id, str) or not kds_id.strip():
+        raise AppException(
+            ErrorCode.AIDP_CONFIG_INVALID,
+            "AIDP file archive requires a non-empty knowledge base id",
+        )
+    normalized_uuid = file_uuid.strip() if isinstance(file_uuid, str) else ""
+    if not normalized_uuid:
+        raise AppException(
+            ErrorCode.AIDP_CONFIG_INVALID,
+            "AIDP file archive requires a non-empty file UUID",
+        )
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Accept": "application/json",
+    }
+    archive_path = _get_file_archive_path(kds_id.strip(), normalized_uuid)
+    archive_url = urljoin(f"{normalized_url}/", archive_path)
+    logger.info(
+        "Reading AIDP file archive %s of KB %s from %s",
+        normalized_uuid,
+        kds_id,
+        archive_url,
+    )
+
+    try:
+        client = http_client_manager.get_sync_client(
+            base_url=normalized_url,
+            timeout=_AIDP_READ_TIMEOUT_SECONDS,
+            verify_ssl=False,
+        )
+        response = _request_with_retry(
+            lambda: client.get(archive_url, headers=headers),
+            context=f"doc-archive:{kds_id}",
+        )
+        response.raise_for_status()
+        result = response.json()
+    except httpx.RequestError as e:
+        logger.exception("AIDP file archive request failed: %s", e)
+        raise AppException(
+            ErrorCode.AIDP_CONNECTION_ERROR,
+            f"AIDP API request failed: {str(e)}",
+        )
+    except httpx.HTTPStatusError as e:
+        _raise_aidp_http_error(e, "file archive")
+    except ValueError as e:
+        logger.exception("Failed to parse AIDP file archive response: %s", e)
+        raise AppException(
+            ErrorCode.AIDP_RESPONSE_ERROR,
+            f"Failed to parse AIDP API response: {str(e)}",
+        )
+
+    if not isinstance(result, dict):
+        raise AppException(
+            ErrorCode.AIDP_RESPONSE_ERROR,
+            "Unexpected AIDP file archive response format",
+        )
+    code = result.get("code")
+    data = result.get("data")
+    if code not in (None, 0, 200, "0", "200") or not isinstance(data, dict):
+        upstream_message = (
+            result.get("message") or result.get("msg") or result.get("detail")
+        )
+        logger.warning(
+            "AIDP file archive %s/%s unavailable: code=%r message=%r",
+            kds_id,
+            normalized_uuid,
+            code,
+            upstream_message,
+        )
+        raise AppException(
+            ErrorCode.AIDP_SERVICE_ERROR,
+            _normalize_upstream_error(upstream_message)
+            or "AIDP file archive is not available",
+            details={
+                "upstream_code": code,
+                "upstream_status": response.status_code,
+            },
+        )
+    return _normalize_archive_payload(
+        data, kds_id=kds_id, file_uuid=normalized_uuid
+    )
 
 
 # AIDP ModelService endpoint for listing applicable models.

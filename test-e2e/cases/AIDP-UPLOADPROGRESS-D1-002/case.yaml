@@ -1,0 +1,104 @@
+schema_version: '1.0'
+stage: D1
+module: AIDP-KNOWLEDGE
+case:
+  case_id: AIDP-UPLOADPROGRESS-D1-002
+  feature_id: AIDP-UPLOAD-PROGRESS
+  business_rule_ids:
+  - AIDP-UPLOAD-PROGRESS-RULE-02
+  - AIDP-UPLOAD-PROGRESS-RULE-03
+  title: 统一任务详情在运行中、成功与失败状态下的阶段展示与归档降级
+  type: FE-COMP
+  priority: P0
+  status: active
+  automation: automated
+  objective: 证明运行中、成功、失败任务共用同一个“任务详情”，运行中只读 History 不请求 Archive，终态按 file_uuid 加载归档百分比与耗时，失败展示原始原因并保留重试，归档失败可降级与手动重试。
+  preconditions:
+  - 组件测试环境及产品前端依赖可用；不需要 AIDP 服务、数据库或真实模型。
+  - 使用独立 QueryClient、受控 HTTP 与模拟时钟代替真实轮询等待。
+  - Archive 由 case-local 受控响应提供，阶段时长与百分比使用 JSON 字符串形式。
+  test_data:
+    source_role:
+    - direct_input
+    trace: SDD 05-upload-progress 的 UP-002/UP-004、AC-UP-003/004/005、2026-11-05 AIDP Archive 契约与 2026-11-12 UCD 05/06 修订；用户确认失败详情保留原始错误原因与重试，终态因缺少逐阶段起止时间不做精确甘特图。
+    data: 运行中 EXTRACTING 行、成功 COMPLETED 行、失败 FAILED 行（含 JSON 字符串失败原因）、同名不同 UUID 的两个文件、Archive 成功/业务非零码/HTTP 500/非法 JSON 响应、Archive 慢响应。
+  steps:
+  - order: 1
+    action: 依次打开运行中、成功和失败任务的“任务详情”入口，观察标题、文件名、状态与总进度。
+    expected: 三种状态都能从同一个“详情”入口打开同一抽屉；顶部展示当前文件与状态；运行中不显示归档耗时，成功和失败显示归档耗时区域。
+  - order: 2
+    action: 运行中打开详情，并推进任务轮询使同一 UUID 的阶段百分比变化。
+    expected: 运行中只展示 History 阶段名称、百分比与耗时并随轮询更新，可按 History 真实 start_time/end_time 显示阶段时间条；不请求 Archive；无阶段时显示“暂无阶段进度”，状态仍可读。
+  - order: 3
+    action: 打开成功任务的详情，等待 Archive 返回 JSON 字符串阶段时长与百分比；再打开失败任务详情。
+    expected: 成功与失败均按 file_uuid 请求 Archive 并展示阶段百分比与紧凑耗时；终态不显示逐阶段时间轴，也不用耗时累加推算阶段起点；成功不出现错误原因区；失败在顶部浅红提示块展示 Archive 优先或 History 回退的原始错误原因并可重试。
+  - order: 4
+    action: 让 Archive 返回业务非零码、HTTP 500、超时与非法 JSON，随后点击“重试加载”使其中一次成功。
+    expected: 详情保留 History 状态、阶段与原有失败原因，显示可读的归档暂不可用提示与手动重试；不伪造耗时或完成结果；重试成功后补齐归档阶段与耗时，任务列表保持可用。
+  - order: 5
+    action: 快速先打开文件 A 的详情再打开同名文件 B，A 的 Archive 输出较晚返回；随后关闭详情。
+    expected: 详情只展示当前 UUID 的 B 数据，A 的迟到响应被忽略；关闭详情后不再发起该文件的归档请求。
+  expected_results:
+  - 三种状态都能从同一个“详情”入口打开同一抽屉；顶部展示当前文件与状态；运行中不显示归档耗时，成功和失败显示归档耗时区域。
+  - 运行中只展示 History 阶段名称、百分比与耗时并随轮询更新，可按真实 start_time/end_time 显示阶段时间条；不请求 Archive；无阶段时显示“暂无阶段进度”，状态仍可读。
+  - 成功与失败均按 file_uuid 请求 Archive 并展示阶段百分比与紧凑耗时；终态不显示逐阶段时间轴，不用耗时累加推算起点；成功不出现错误原因区；失败在顶部浅红提示块展示原始错误原因并可重试。
+  - 详情保留 History 状态、阶段与原有失败原因，显示可读的归档暂不可用提示与手动重试；不伪造耗时或完成结果；重试成功后补齐归档阶段与耗时，任务列表保持可用。
+  - 详情只展示当前 UUID 的 B 数据，A 的迟到响应被忽略；关闭详情后不再发起该文件的归档请求。
+  forbidden_side_effects:
+  - 不得在运行中状态请求 Archive，也不得以文件名匹配归档。
+  - 不得把 AIDP 错误码当作用户可读的失败原因，不得吞掉原有失败原因。
+  - 不得因 Archive 失败清空 History 内容、关闭详情或使任务重试入口不可用。
+  - 不得对实际 AIDP、数据库或模型发起请求。
+  unit_boundary: 真实上传任务页、详情抽屉、查询 hook、React Query 缓存与前端服务层协作；只替换外部身份、路由与 HTTP 边界。
+  inputs:
+  - case-local History 与 Archive 响应、独立 QueryClient、模拟时钟与受控身份。
+  assertions:
+  - 运行中不请求 Archive，阶段来自 History 并随轮询更新，可按真实时间显示阶段时间条。
+  - 成功/失败按 file_uuid 请求 Archive 并解析 JSON 字符串形式的阶段时长与百分比；终态不显示时间轴。
+  - 失败保留原始错误原因与重试，成功不出现错误原因区。
+  - Archive 业务失败、HTTP 失败、超时与非法 JSON 时回退 History 并允许手动重试。
+  - 同名文件与迟到响应不覆盖当前详情，关闭后不再请求。
+  acceptance:
+  - id: AC-01
+    description: 运行中、成功、失败共用同一个任务详情入口与抽屉，并展示当前文件状态。
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-02
+    description: 运行中只读 History 阶段且不请求 Archive，阶段随轮询更新，可按真实起止时间显示进行中阶段条。
+    steps:
+    - 2
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 1
+    - 4
+  - id: AC-03
+    description: 成功与失败按 file_uuid 加载归档阶段百分比和耗时，终态不画精确时间轴；失败在顶部提示块保留原始原因与重试。
+    steps:
+    - 3
+    expected_results:
+    - 3
+    forbidden_side_effects:
+    - 2
+  - id: AC-04
+    description: 归档业务/HTTP/超时/非法 JSON 失败均可降级并手动重试，不破坏列表与原失败原因。
+    steps:
+    - 4
+    expected_results:
+    - 4
+    forbidden_side_effects:
+    - 3
+    - 4
+  - id: AC-05
+    description: 同名不同 UUID 的详情与迟到归档响应互不覆盖，关闭详情后停止请求。
+    steps:
+    - 5
+    expected_results:
+    - 5
+    forbidden_side_effects:
+    - 1
+    - 4

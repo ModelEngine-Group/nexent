@@ -1,0 +1,24 @@
+schema_version: '1.0'
+case_id: AIDP-UPLOADPROGRESS-D3-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_
+timeout_seconds: 180
+acceptance_bindings:
+  AC-01:
+  - test_history_stages_follow_upstream_transitions
+  AC-02:
+  - test_terminal_archive_is_normalized_and_running_archive_is_unavailable
+  AC-03:
+  - test_legacy_history_and_invalid_archive_degrade_without_failing
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  The repository AIDP mock is started as a child process on an ephemeral
+  loopback port with a disposable state file, then shut down and reaped in
+  finally. History transitions use the mock's documented doc-status control.
+  No product database, shared deployment port or real AIDP is touched.

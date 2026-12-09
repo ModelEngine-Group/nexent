@@ -1,0 +1,78 @@
+schema_version: '1.0'
+stage: D1
+module: AIDP-KNOWLEDGE
+case:
+  case_id: AIDP-ARCHIVE-D1-001
+  feature_id: AIDP-UPLOAD-PROGRESS
+  business_rule_ids:
+  - AIDP-UPLOAD-PROGRESS-RULE-02
+  title: AIDP 归档数据的 JSON 字符串阶段时长与百分比安全归一化
+  type: BE-UT
+  priority: P1
+  status: active
+  automation: automated
+  objective: 证明 Archive 响应中的 stage_durations/stage_progresses JSON 字符串被安全解析为字符串键到有限非负数映射，坏数据只跳过自身而不使整条归档失败，其他字段与失败原因原样保留。
+  preconditions:
+  - 后端依赖可用；不连接 AIDP、数据库或外部服务。
+  - 直接以 case-local Archive data 字典调用归档归一化函数。
+  test_data:
+    source_role:
+    - direct_input
+    trace: 2026-11-05 AIDP Archive 契约（stage_durations/stage_progresses 为 JSON 字符串，total_duration 为秒）与 SDD D-UP-004 / UP-D1-02。
+    data: 合法 JSON 字符串（含小数百分比）、部分缺键、非法 JSON、空字符串、负数、非数值、NaN/Infinity、已是字典的输入、缺失 total_duration、额外字段与 JSON 字符串失败原因。
+  steps:
+  - order: 1
+    action: 传入合法 JSON 字符串形式的 stage_durations 与 stage_progresses，包含秒与带小数的百分比和 total_duration。
+    expected: 两个字段解析为字符串键到浮点数映射，键与原始阶段名保持；total_duration 保留非负秒值；不改变其他归档字段。
+  - order: 2
+    action: 传入部分缺键、非法 JSON、空字符串、负数、非数值与 NaN/Infinity 的阶段数据。
+    expected: 合法条目保留，非法键或数值被跳过并记录诊断；非法 JSON 与空字符串降级为空映射；整条归档记录不被判为失败，异常不抛到调用方。
+  - order: 3
+    action: 传入已是字典的阶段数据、缺少 total_duration 或 total_duration 非法，以及带额外字段和 extraction_failure_reason JSON 字符串的归档。
+    expected: 字典输入同样被归一化；缺失或非法 total_duration 归一为 None；额外字段与原始失败原因原样保留，空阶段数据补为空映射。
+  expected_results:
+  - 两个阶段字段解析为字符串键到浮点数映射，键与原始阶段名保持；total_duration 保留非负秒值；其他归档字段不变。
+  - 非法条目只跳过自身；非法 JSON 与空字符串降级为空映射；整条归档不被判为失败且不抛异常。
+  - 字典输入被归一化；非法 total_duration 为 None；额外字段与原始失败原因保留，缺失阶段补为空映射。
+  forbidden_side_effects:
+  - 不得因单个非法阶段值丢弃整条归档记录或抛异常到任务页。
+  - 不得把 AIDP 错误码或 stage_status 当作百分比，也不得自行换算单位或补造阶段。
+  - 不得访问实际 AIDP、数据库或模型。
+  unit_boundary: 归档归一化函数及其阶段映射解析；以直接字典输入代替 HTTP 与数据库。
+  inputs:
+  - case-local Archive data 字典与 JSON 字符串阶段字段。
+  assertions:
+  - 合法 JSON 字符串解析为字符串键到有限非负数映射。
+  - 非法键、负数、非数值与 NaN/Infinity 被跳过，其余条目保留。
+  - 非法 JSON、空字符串与缺失字段降级为空映射且不抛异常。
+  - total_duration 保留非负数值，非法或缺失为 None。
+  - 其他归档字段与原始失败原因保持不变。
+  acceptance:
+  - id: AC-01
+    description: 合法阶段 JSON 字符串被解析为数值映射，total_duration 与其他归档字段保留。
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 2
+    - 3
+  - id: AC-02
+    description: 部分非法阶段数据只跳过自身，非法 JSON 与空字符串降级为空映射且不抛异常。
+    steps:
+    - 2
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 1
+    - 2
+    - 3
+  - id: AC-03
+    description: 字典输入、缺失或非法 total_duration、额外字段与失败原因均按契约保留。
+    steps:
+    - 3
+    expected_results:
+    - 3
+    forbidden_side_effects:
+    - 1
+    - 3

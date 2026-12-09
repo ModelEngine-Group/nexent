@@ -1,0 +1,88 @@
+schema_version: '1.0'
+stage: D5
+module: AIDP-KNOWLEDGE
+case:
+  case_id: AIDP-UPLOADPROGRESS-D5-001
+  feature_id: AIDP-UPLOAD-PROGRESS
+  business_rule_ids:
+  - AIDP-UPLOAD-PROGRESS-RULE-03
+  title: 上传任务 History/Archive 的权限边界、跨库隔离与归档故障可靠性
+  type: SECURITY
+  priority: P0
+  status: active
+  automation: automated
+  objective: 证明 History/Archive 代理只在目标知识库 READ 权限下触达上游、跨库 UUID 不泄露他库信息、重试仍要求 EDIT，且归档慢、5xx 或业务失败时任务列表与失败详情持续可用且不泄露凭据。
+  preconditions:
+  - 后端依赖可用；上游 AIDP 以受控 HTTP 替身或仓库 Mock 提供。
+  - 权限决策以受控权限记录替换，不访问产品数据库。
+  test_data:
+    source_role:
+    - direct_input
+    trace: SDD 05-upload-progress UP-D5-01/UP-D5-02、AC-UP-004/005/006 与现有 KB READ/EDIT 权限契约。
+    data: 无权限、READ、EDIT 三种身份；kb-a 与 kb-b 的 file_uuid；Archive 慢响应、HTTP 5xx、业务非零 code 与非法 JSON；失败原因 JSON 字符串。
+  steps:
+  - order: 1
+    action: 以无目标知识库 READ 权限的身份请求 History 与 Archive，再以 READ 身份重试；以无 EDIT 身份请求失败重试，再以 EDIT 身份重试。
+    expected: 无 READ 时两个代理均被拒绝且上游请求数为 0；READ 时两个代理成功；无 EDIT 时重试被拒绝且不触达上游；EDIT 时重试按现有协议转发。
+  - order: 2
+    action: 以 kb-a 路径请求 kb-b 的 file_uuid 归档，并观察响应与日志。
+    expected: 请求被拒绝或上游按 UUID 拒绝，响应不包含 kb-b 的文件名、阶段或失败原因；日志不出现其他库敏感信息。
+  - order: 3
+    action: 在 Archive 返回慢响应、HTTP 5xx、业务非零 code 和非法 JSON 时同时查询 History 与失败详情，随后恢复 Archive。
+    expected: History 列表始终 200 且失败原因保留；详情降级提示可读，日志含上游状态或业务码；响应不含 AIDP 地址、API Key 或内部堆栈；恢复后同一请求可成功。
+  expected_results:
+  - 无 READ 不触达上游，READ 可查询，无 EDIT 不重试，EDIT 可重试。
+  - 跨库 UUID 不泄露他库文件信息，日志不含其他库敏感信息。
+  - 归档故障期间列表与失败详情可用，错误可读且无凭据泄露，恢复后请求成功。
+  forbidden_side_effects:
+  - 不得在拒绝路径触达 AIDP，不得把 AIDP 凭据、地址或堆栈返回给浏览器。
+  - 不得因归档故障改写任务状态、清除失败原因或阻塞重试。
+  - 不得访问产品数据库、共享部署环境或真实 AIDP。
+  risk_type: SECURITY
+  risk: 无 READ 用户可以借 History/Archive 读取其他知识库文件阶段与归档；归档故障或错误处理泄露 AIDP 凭据并阻塞任务页。
+  condition:
+  - 目标知识库无 READ 权限
+  - 使用另一知识库的 file_uuid
+  - Archive 慢响应、5xx、业务失败或非法 JSON
+  - 无 EDIT 权限触发重试
+  metrics:
+  - 拒绝路径的上游 HTTP 请求数
+  - 代理 HTTP 状态码与响应体敏感标记
+  - History 代理在 Archive 故障期间的成功率
+  - 恢复后 Archive 请求成功率
+  thresholds:
+  - 无 READ/EDIT 的拒绝路径上游请求数为 0
+  - 响应体不含 api key、token、Authorization、AIDP 地址或堆栈
+  - Archive 5xx/慢响应时 History 列表保持 200 且失败原因不变
+  recovery_expectations:
+  - 恢复 READ 权限后 History/Archive 查询成功。
+  - Archive 恢复后同一终态文件的归档详情可加载。
+  - 归档失败不改变后续任务轮询与重试入口。
+  acceptance:
+  - id: AC-01
+    description: READ/EDIT 权限组合正确，拒绝路径不触达上游。
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+    - 3
+  - id: AC-02
+    description: 跨库 UUID 被拒绝且不泄露他库信息。
+    steps:
+    - 2
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 1
+    - 2
+  - id: AC-03
+    description: 归档故障期间列表与失败详情可用、错误可读、无凭据泄露，恢复后可成功。
+    steps:
+    - 3
+    expected_results:
+    - 3
+    forbidden_side_effects:
+    - 2
+    - 3

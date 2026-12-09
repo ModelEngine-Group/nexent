@@ -43,6 +43,22 @@ export interface AidpKbDetail {
   bind_lib_name?: string | null;
 }
 
+export interface AidpUploadTaskStage {
+  /** Stage name reported by AIDP (for example ocr, chunker, embedding, vdb, graph). */
+  stage_name?: string | null;
+  progress_current?: number | string | null;
+  progress_total?: number | string | null;
+  /** AIDP-reported stage percentage; the only value used for progress math. */
+  stage_progress_percent?: number | string | null;
+  /** AIDP stage state (for example COMPLETED, RUNNING, PENDING). */
+  stage_status?: string | null;
+  /** Epoch seconds; 0 means the stage has not started. */
+  start_time?: number | string | null;
+  /** Epoch seconds; 0 means the stage has not ended. */
+  end_time?: number | string | null;
+  [key: string]: unknown;
+}
+
 export interface AidpDocumentItem {
   file_uuid: string;
   file_ino_no: string;
@@ -63,6 +79,26 @@ export interface AidpDocumentItem {
   extraction_failure_reason?: string | null;
   reason?: string | null;
   first_upload_time?: number | null;
+  /** Per-stage ingestion progress reported by the history endpoint. */
+  stages?: AidpUploadTaskStage[] | null;
+  [key: string]: unknown;
+}
+
+export interface AidpUploadTaskArchive {
+  file_uuid?: string;
+  file_name?: string;
+  file_type?: string;
+  file_size?: number;
+  status?: string | number | null;
+  extraction_failure_reason?: string | null;
+  first_upload_time?: number | null;
+  archived_at?: number | null;
+  /** Stage name -> seconds, parsed from AIDP's JSON string. */
+  stage_durations?: Record<string, number>;
+  /** Stage name -> percentage, parsed from AIDP's JSON string. */
+  stage_progresses?: Record<string, number>;
+  /** Whole-file archive duration in seconds. */
+  total_duration?: number | null;
   [key: string]: unknown;
 }
 

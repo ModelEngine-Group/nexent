@@ -1,0 +1,55 @@
+schema_version: '1.0'
+stage: D4
+module: AIDP-KNOWLEDGE
+case:
+  case_id: AIDP-UPLOADPROGRESS-D4-001
+  feature_id: AIDP-UPLOAD-PROGRESS
+  business_rule_ids:
+  - AIDP-UPLOAD-PROGRESS-RULE-01
+  - AIDP-UPLOAD-PROGRESS-RULE-02
+  - AIDP-UPLOAD-PROGRESS-RULE-03
+  title: 上传任务页整文件估算进度与统一任务详情的浏览器旅程
+  type: E2E
+  priority: P1
+  status: blocked
+  automation: manual
+  objective: 在已部署的 AIDP 场景前端与后端上，以浏览器观察同名不同 UUID 文件的进度列、运行中/成功/失败统一详情、归档降级与切换刷新行为。阻断原因：本次实施未取得共享部署环境租约，浏览器旅程尚未执行。
+  preconditions:
+  - 已通过 local-tools/envctl.py acquire 取得共享部署环境租约，且前后端来自同一目标 commit。
+  - AIDP 场景已配置可控 Mock 或真实 AIDP，并可构造运行中、成功、失败的同名文件。
+  test_data:
+    source_role:
+    - direct_input
+    trace: SDD 05-upload-progress UP-D4-01/02/03、AC-UP-001/002/003/004/005 与 2026-11-12 UCD 图 05/06 修订。
+    data: 同名不同 UUID 的运行中、成功、失败任务；无阶段旧行；Archive 暂不可用与恢复；切换知识库、翻页与关闭详情。
+  steps:
+  - order: 1
+    action: 打开知识库详情“上传任务”页签，观察同名不同 UUID 的运行中、成功、失败与无阶段旧行。
+    expected: 状态单元格内分别显示整文件估算进度条/百分比或“进度暂不可用”；进行中同时显示真实阶段名，成功显示 100%，失败保持失败样式；上传时间列可见；搜索、状态筛选、分页仍可用。
+  - order: 2
+    action: 依次打开运行中、成功与失败任务的“任务详情”，等待运行中任务轮询变化。
+    expected: 三种状态共用同一详情入口；运行中阶段随轮询更新并可显示真实阶段时间条且不出现归档耗时；成功/失败显示归档阶段百分比与紧凑耗时但终态不显示精确时间轴；只有失败在顶部浅红提示块显示原始错误原因与可用重试。
+  - order: 3
+    action: 使 Archive 暂不可用后再恢复，并在详情打开时快速切换文件、知识库、翻页与关闭抽屉。
+    expected: 归档失败显示轻量提示与手动重试并保留 History 内容；详情始终只展示当前文件；关闭或离开后不再出现旧请求结果。
+  expected_results:
+  - 列表在状态单元格按 UUID 分别显示整文件估算进度，成功 100%，失败保持失败样式，无阶段显示进度暂不可用，搜索筛选分页可用。
+  - 三种状态共用统一详情；运行中可按真实时间展示阶段条且不请求归档；终态展示真实阶段百分比与耗时、不做精确时间轴；失败在顶部提示块展示原因与重试。
+  - 归档失败可降级重试，切换/翻页/关闭后旧结果不覆盖当前文件。
+  forbidden_side_effects:
+  - 不得展示上传抽屉的浏览器传输百分比为入库进度。
+  - 不得把 Mock 浏览器结果当作真实 AIDP 验收。
+  - 不得修改共享部署环境配置、历史数据或其他工作树。
+  actor: 具备目标知识库 READ 权限的用户；失败重试使用具备 EDIT 权限的同一用户
+  journey:
+  - 登录并进入 AIDP 知识库列表，选择目标知识库进入详情
+  - 切换到“上传任务”页签并检查进度列
+  - 打开运行中任务详情并观察轮询
+  - 打开成功与失败任务详情，触发重试加载与失败重试
+  - 切换文件、知识库、翻页并关闭详情
+  final_business_result:
+  - 用户无需离开上传任务页即可判断每个文件的整文件入库估算进度与所处阶段
+  - 成功与失败任务可查看归档阶段耗时，失败任务可看到原始原因并重试
+  failure_evidence:
+  - 浏览器截图与网络记录（History/Archive 请求与状态）
+  - 前端控制台错误与后端日志中的上游状态/业务码

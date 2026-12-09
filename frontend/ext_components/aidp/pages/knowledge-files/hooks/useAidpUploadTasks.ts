@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
+import { isTaskRunning } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpTaskProgress";
 import log from "@/lib/logger";
 
 /**
@@ -11,8 +12,9 @@ import log from "@/lib/logger";
  * status column and the retry action possible.
  *
  * Polling keeps running only while the tasks tab is visible and the upstream
- * stats report work still in flight (extracting or queued), so a settled
- * knowledge base stops polling after one idle refresh.
+ * work is not settled. The pipeline counters alone are not enough: AIDP's
+ * ``waiting_record_count`` does not necessarily count a file that is already
+ * ``UPLOADING``, so a visible running row also keeps the 10s refresh alive.
  */
 export const useAidpUploadTasks = (
   id: string,
@@ -56,9 +58,13 @@ export const useAidpUploadTasks = (
     refetchOnWindowFocus: false,
     refetchInterval: (query) => {
       if (!active) return false;
-      const stats = query.state.data?.stats;
+      const data = query.state.data;
+      const stats = data?.stats;
       if (!stats) return 10_000;
-      return stats.extracting + stats.queued > 0 ? 10_000 : false;
+      const runningRow = (data?.value ?? []).some((row) =>
+        isTaskRunning(row.status)
+      );
+      return stats.extracting + stats.queued > 0 || runningRow ? 10_000 : false;
     },
     refetchIntervalInBackground: false,
     retry: false,

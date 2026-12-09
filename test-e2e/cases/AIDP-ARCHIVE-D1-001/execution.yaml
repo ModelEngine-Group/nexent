@@ -1,0 +1,22 @@
+schema_version: '1.0'
+case_id: AIDP-ARCHIVE-D1-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_
+acceptance_bindings:
+  AC-01:
+  - test_valid_stage_json_strings_and_total_duration_are_parsed
+  AC-02:
+  - test_invalid_stage_entries_are_skipped_without_failing_the_record
+  - test_unreadable_stage_fields_degrade_to_an_empty_mapping
+  AC-03:
+  - test_dict_input_and_invalid_total_duration_are_normalized
+  - test_missing_stage_fields_become_empty_mappings
+  - test_boolean_and_infinite_total_durations_are_rejected
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained normalization proof; no HTTP, database or AIDP access.

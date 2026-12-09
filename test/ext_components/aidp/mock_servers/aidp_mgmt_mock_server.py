@@ -23,6 +23,7 @@ Simulates the AIDP native API endpoints consumed by backend/services/aidp_servic
   - PATCH  /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/KnowledgeFiles         (rename file)
   - GET    /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Channels               (ingestion channels)
   - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/KnowledgeFiles/History (all-status file history)
+  - GET    /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/KnowledgeFiles/{file_uuid}/Archive (terminal file archive)
   - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/KnowledgeFiles/Remove  (remove docs)
   - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/KnowledgeFiles/Retry  (retry failed docs)
   - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/KnowledgeFiles/Download (download doc)
@@ -67,7 +68,15 @@ Document status simulation (drives the "processing status" UI):
     real AIDP), while ``POST .../KnowledgeFiles/History`` returns every status.
   * ``POST .../KnowledgeFiles/History`` returns records from the last 30 days
     and supports page, page_size, file-name keyword, and numeric status filters.
-    Tune the default page size with ``POST /_mock/history-page-size?size=N``.
+    Each record carries the per-stage ``stages[]`` list of the 2026-11-05
+    contract (``ocr/chunker/embedding/vdb/graph``) with the chunker reporting
+    the documented ``0/0`` counters plus an explicit percentage. Use
+    ``POST /_mock/history-stages?mode=absent`` to simulate legacy rows.
+  * ``GET .../KnowledgeFiles/{file_uuid}/Archive`` serves terminal files with
+    JSON-string ``stage_durations``/``stage_progresses``. Non-terminal files
+    answer with a non-zero business ``code``. Tune the payload shape with
+    ``POST /_mock/archive-stages?mode=valid|invalid|missing``.
+    Tune the default History page size with ``POST /_mock/history-page-size?size=N``.
   * ``GET .../OcrAnnotate/{file_uuid}`` serves docx/xlsx/pptx/pdf/txt unchanged
     and answers every other format with a PDF, reporting the name it served
     in the ``X-File-Name`` header, so a
@@ -1865,6 +1874,116 @@ def _doc_effective_status(doc: Dict[str, Any]) -> int | str:
     return normalized
 
 
+# Stage names and per-status percentage plans mirror the 2026-11-05 AIDP
+# History contract (``ocr/chunker/embedding/vdb/graph``). The chunker keeps the
+# documented ``0/0`` counters with an explicit 100 percent so callers that
+# divide counters instead of trusting ``stage_progress_percent`` fail here.
+_STAGE_NAMES = ("ocr", "chunker", "embedding", "vdb", "graph")
+_STAGE_DURATIONS = (120.0, 60.0, 45.0, 30.0, 15.0)
+_STAGE_PLANS = {
+    1: (100.0, 100.0, 100.0, 100.0, 100.0),
+    2: (100.0, 60.0, 0.0, 0.0, 0.0),
+    3: (100.0, 100.0, 40.0, 0.0, 0.0),
+    4: (25.0, 0.0, 0.0, 0.0, 0.0),
+    5: (100.0, 100.0, 100.0, 100.0, 0.0),
+}
+# ``valid`` returns JSON strings as the real service does; ``invalid`` and
+# ``missing`` exercise the proxy's degradation paths.
+_ARCHIVE_STAGE_MODE = "valid"
+# ``present`` mirrors the 2026-11-05 History contract; ``absent`` simulates
+# rows recorded before stages were introduced.
+_HISTORY_STAGE_MODE = "present"
+
+
+def _status_code(status: int | str) -> int:
+    """Normalize an effective document status to its numeric code."""
+    if isinstance(status, int) and not isinstance(status, bool):
+        return status
+    try:
+        return int(str(status).strip())
+    except (TypeError, ValueError):
+        return 1
+
+
+def _doc_stages(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Build the per-stage progress list History reports for one document."""
+    code = _status_code(_doc_effective_status(doc))
+    percents = _STAGE_PLANS.get(code, _STAGE_PLANS[1])
+    now = int(time.time())
+    failed_stage = {3: "embedding", 5: "graph"}.get(code)
+    stages: List[Dict[str, Any]] = []
+    for index, (name, percent) in enumerate(zip(_STAGE_NAMES, percents)):
+        if percent >= 100:
+            stage_status = "COMPLETED"
+        elif name == failed_stage:
+            stage_status = "FAILED"
+        elif percent > 0:
+            stage_status = "RUNNING"
+        else:
+            stage_status = "PENDING"
+        if name == "chunker" and percent > 0:
+            current, total = 0, 0
+        elif percent > 0:
+            current, total = int(percent), 100
+        else:
+            current, total = 0, 0
+        started = percent > 0 or stage_status == "FAILED"
+        finished = stage_status in ("COMPLETED", "FAILED")
+        stages.append({
+            "stage_name": name,
+            "progress_current": current,
+            "progress_total": total,
+            "stage_progress_percent": float(percent),
+            "stage_status": stage_status,
+            "start_time": now - (len(_STAGE_NAMES) - index) * 60 if started else 0,
+            "end_time": now - (len(_STAGE_NAMES) - index - 1) * 60 if finished else 0,
+        })
+    return stages
+
+
+def _doc_archive(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Build the Archive ``data`` object for one terminal document."""
+    code = _status_code(_doc_effective_status(doc))
+    stages = _doc_stages(doc)
+    durations = {
+        stage["stage_name"]: round(
+            _STAGE_DURATIONS[index] * (stage["stage_progress_percent"] / 100.0), 1
+        )
+        for index, stage in enumerate(stages)
+    }
+    progresses = {
+        stage["stage_name"]: stage["stage_progress_percent"] for stage in stages
+    }
+    now = int(time.time())
+    first_upload = (
+        doc.get("first_upload_time")
+        or doc.get("create_time")
+        or doc.get("update_time")
+        or now
+    )
+    total_duration = round(sum(durations.values()), 1)
+    data: Dict[str, Any] = {
+        "file_uuid": doc.get("file_uuid"),
+        "file_name": doc.get("file_name"),
+        "file_type": doc.get("file_type"),
+        "file_size": doc.get("file_size"),
+        "status": code,
+        "extraction_failure_reason": doc.get("extraction_failure_reason"),
+        "first_upload_time": first_upload,
+        # The Archive contract defines total_duration as archived_at minus
+        # first_upload_time, so the mock must keep those two values consistent.
+        "archived_at": int(first_upload + total_duration),
+        "total_duration": total_duration,
+    }
+    if _ARCHIVE_STAGE_MODE == "invalid":
+        data["stage_durations"] = "not-json"
+        data["stage_progresses"] = "{broken"
+    elif _ARCHIVE_STAGE_MODE != "missing":
+        data["stage_durations"] = json.dumps(durations, ensure_ascii=False)
+        data["stage_progresses"] = json.dumps(progresses, ensure_ascii=False)
+    return data
+
+
 def _visible_in_completed_listing(doc: Dict[str, Any]) -> bool:
     """Whether a document appears in the legacy completed-files listing.
 
@@ -2220,6 +2339,41 @@ def schedule_failures(
         "status_code": _FAIL_STATUS_CODE,
         "total_triggered": _FAIL_TOTAL_TRIGGERED,
     })
+
+
+@app.post("/_mock/archive-stages")
+def set_archive_stage_mode(
+    mode: str = Query(
+        "valid",
+        pattern="^(valid|invalid|missing)$",
+        description="Archive stage payload shape: valid JSON strings, invalid JSON or missing fields",
+    ),
+) -> JSONResponse:
+    """Tune how the Archive endpoint reports its stage metrics.
+
+    ``valid`` returns JSON strings as the real service does. ``invalid`` and
+    ``missing`` exercise the proxy's degradation paths without stopping the
+    mock.
+    """
+    global _ARCHIVE_STAGE_MODE
+    _ARCHIVE_STAGE_MODE = mode
+    logger.info("MOCK CONFIG  archive stage mode = %s", _ARCHIVE_STAGE_MODE)
+    return JSONResponse(content={"archive_stage_mode": _ARCHIVE_STAGE_MODE})
+
+
+@app.post("/_mock/history-stages")
+def set_history_stage_mode(
+    mode: str = Query(
+        "present",
+        pattern="^(present|absent)$",
+        description="Include stages[] in History rows or simulate legacy rows without them",
+    ),
+) -> JSONResponse:
+    """Tune whether History rows carry the 2026-11-05 ``stages[]`` list."""
+    global _HISTORY_STAGE_MODE
+    _HISTORY_STAGE_MODE = mode
+    logger.info("MOCK CONFIG  history stage mode = %s", _HISTORY_STAGE_MODE)
+    return JSONResponse(content={"history_stage_mode": _HISTORY_STAGE_MODE})
 
 
 @app.get("/_mock/fail-status")
@@ -3899,6 +4053,11 @@ def knowledge_file_history(
             **doc,
             "dir_path": _channel_src_dir(kds_id),
             "status": _doc_effective_status(doc),
+            **(
+                {"stages": _doc_stages(doc)}
+                if _HISTORY_STAGE_MODE == "present"
+                else {}
+            ),
         }
         for doc in _DOCUMENTS_BY_KB.get(kds_id, [])
         if (_document_timestamp(doc) is not None
@@ -3960,6 +4119,38 @@ def knowledge_file_history(
         "next_link": next_link,
         **stats,
     })
+
+
+@app.get(f"{_KB_PREFIX}/{{kds_id}}/KnowledgeFiles/{{file_uuid}}/Archive")
+def knowledge_file_archive(
+    kds_id: str,
+    file_uuid: str,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    """Return one terminal file's ingestion archive.
+
+    AIDP only builds an archive after a file settles, and it reports a missing
+    archive through a non-zero business ``code`` on an HTTP 200 response. Both
+    shapes are mirrored so the proxy's degradation path is exercised locally.
+    """
+    _check_auth(authorization)
+
+    if kds_id not in _KNOWLEDGE_BASES:
+        return JSONResponse(
+            status_code=404,
+            content={"detail": f"Knowledge base {kds_id} not found"},
+        )
+    doc = _find_document(kds_id, file_uuid)
+    if doc is None or _doc_effective_status(doc) not in (1, 3, 5):
+        logger.info(
+            "FILE ARCHIVE  kds_id=%s file_uuid=%s -> business failure", kds_id, file_uuid
+        )
+        return JSONResponse(content={
+            "code": 404001,
+            "message": f"Get file archive for {file_uuid} failed",
+        })
+    logger.info("FILE ARCHIVE  kds_id=%s file_uuid=%s -> ok", kds_id, file_uuid)
+    return JSONResponse(content={"code": 200, "data": _doc_archive(doc)})
 
 
 @app.post(f"{_KB_PREFIX}/{{kds_id}}/KnowledgeFiles/Retry")
@@ -7367,6 +7558,9 @@ def reset_state() -> Dict[str, str]:
     _ONTOLOGY_IMPORT_FAIL_API_NAMES.clear()
     _ONTOLOGY_METADATA_FAIL_CHUNK_IDS.clear()
     _SENSITIVE_WORDS.clear()
+    global _ARCHIVE_STAGE_MODE, _HISTORY_STAGE_MODE
+    _ARCHIVE_STAGE_MODE = "valid"
+    _HISTORY_STAGE_MODE = "present"
     _seed_initial_data()
     _seed_ontology_data()
     _ensure_ontology_chunks()

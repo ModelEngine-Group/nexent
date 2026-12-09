@@ -1,0 +1,81 @@
+schema_version: '1.0'
+stage: D3
+module: AIDP-KNOWLEDGE
+case:
+  case_id: AIDP-UPLOADPROGRESS-D3-001
+  feature_id: AIDP-UPLOAD-PROGRESS
+  business_rule_ids:
+  - AIDP-UPLOAD-PROGRESS-RULE-01
+  - AIDP-UPLOAD-PROGRESS-RULE-02
+  title: 真实后端链路对接可控 AIDP Mock 的入库阶段与归档
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: 以仓库 AIDP Mock 作为真实 HTTP 上游，经 Nexent History/Archive 代理验证运行中阶段变化、终态归档读取与旧行/坏归档降级，不声称真实 AIDP 已上线。
+  preconditions:
+  - 后端依赖与仓库 AIDP Mock 可用；Mock 绑定临时回环端口与一次性状态文件。
+  - 不连接真实 AIDP、产品数据库或共享环境端口。
+  test_data:
+    source_role:
+    - direct_input
+    trace: SDD 05-upload-progress UP-D3-01/UP-D3-02、AC-UP-001/003/004 与 Mock 契约；真实 AIDP smoke 另列。
+    data: 同一 UUID 的 UPLOADING→EXTRACTING→COMPLETED 阶段序列、失败终态、可用/不可用 Archive、非法 JSON 归档、旧无 stages 行。
+  steps:
+  - order: 1
+    action: 启动临时 AIDP Mock，使同一 file_uuid 的 History 从 UPLOADING 依次变为 EXTRACTING、COMPLETED，并在每次变化后经 Nexent History 代理查询。
+    expected: 每次代理请求保持既有查询参数；响应状态与 stages 随上游变化，阶段明细仍属该 file_uuid，Nexent 不改写阶段原始百分比。
+  - order: 2
+    action: 在 COMPLETED 与 FAILED 终态通过 Nexent Archive 代理读取 Mock 归档；再让 Mock 对运行中文件或缺失归档返回不可用。
+    expected: 终态归档返回解析后的阶段百分比与秒级耗时；失败终态保留原始错误原因；不可用时代理返回可读失败，History 查询仍成功。
+  - order: 3
+    action: 让 Mock 返回无 stages 的旧行，并返回非法 JSON 形式的归档阶段字段。
+    expected: History 代理仍返回 200 且旧行可读；Archive 代理返回可读结果或错误，不使服务崩溃，重试查询仍可用。
+  expected_results:
+  - History 代理的查询参数与响应结构在阶段变化中保持稳定，阶段与 UUID 对应。
+  - 终态归档经代理解析后可用；失败原因保留；归档不可用时 History 仍可用。
+  - 旧行无 stages 与非法归档 JSON 均被安全降级，服务不崩溃。
+  forbidden_side_effects:
+  - 不得使用产品数据库、共享部署端口、固定历史数据目录或真实 AIDP 凭据。
+  - 不得把 Mock 结果描述为真实 AIDP 验收，不得伪造完成或耗时。
+  - 测试结束后必须停止 Mock 进程并删除一次性状态文件。
+  integration_boundary:
+  - Nexent AIDP 管理路由与服务层
+  - 仓库 AIDP Mock HTTP 服务（回环端口、一次性状态）
+  - History 与 Archive 上游协议
+  observations:
+  - 每次 History/Archive 请求的路径、查询参数与凭据头
+  - 上游返回的状态、stages、归档阶段映射与错误
+  - 代理响应结构与降级行为
+  cleanup:
+  - 停止 Mock 服务进程与线程。
+  - 删除一次性状态文件与临时目录。
+  - 还原环境变量与缓存。
+  acceptance:
+  - id: AC-01
+    description: 同一 UUID 的状态与阶段随上游演进，经代理保持查询参数与原始阶段值。
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+    - 2
+  - id: AC-02
+    description: 终态归档经代理解析可用，失败原因保留，归档不可用时 History 仍可用。
+    steps:
+    - 2
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 2
+  - id: AC-03
+    description: 旧行无阶段与非法归档 JSON 被安全降级，服务与后续查询可用。
+    steps:
+    - 3
+    expected_results:
+    - 3
+    forbidden_side_effects:
+    - 1
+    - 2
+    - 3

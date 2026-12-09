@@ -1,0 +1,80 @@
+schema_version: '1.0'
+stage: D2
+module: AIDP-KNOWLEDGE
+case:
+  case_id: AIDP-UPLOADPROGRESS-D2-001
+  feature_id: AIDP-UPLOAD-PROGRESS
+  business_rule_ids:
+  - AIDP-UPLOAD-PROGRESS-RULE-02
+  - AIDP-UPLOAD-PROGRESS-RULE-03
+  title: 上传任务 History 透传与 Archive 只读代理的 HTTP 契约
+  type: API-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: 证明既有 History 代理保持查询参数、分页/管道统计与 stages/file_uuid 透传，新增 Archive 代理按知识库与 file_uuid 请求 AIDP、安全归一化 JSON 字符串并返回可读失败，浏览器不接触上游凭据。
+  preconditions:
+  - 后端依赖可用；以受控上游替身绑定 HTTP 边界。
+  - 使用 AIDP 管理路由与测试客户端；权限与身份由受控替身提供。
+  test_data:
+    source_role:
+    - direct_input
+    trace: SDD 05-upload-progress UP-D2-01/UP-D2-02、AC-UP-003/004/006 与 2026-11-05 History/Archive 契约。
+    data: 固定 fs_id/dir_path/page/page_size/status/keyword、带 stages 与旧无 stages 的 History 行、Archive 成功体、业务非零 code、HTTP 500、超时、非法 JSON、跨库 UUID。
+  steps:
+  - order: 1
+    action: 以固定分页、状态与关键词请求 History 代理，并让上游返回带 stages 的行与无 stages 的旧行。
+    expected: 上游请求体保持 fs_id/dir_path/page/page_size/status/keyword 现状；响应保留 file_uuid、status、stages 原顺序与值，分页与管道统计字段口径不变；旧行无 stages 仍返回 200。
+  - order: 2
+    action: 以 READ 权限请求目标知识库某 file_uuid 的 Archive，分别返回成功、业务非零 code、HTTP 500、超时与非法 JSON。
+    expected: 请求使用 GET .../KnowledgeBases/{KdsId}/KnowledgeFiles/{FileUuid}/Archive 且携带 Bearer 凭据；成功时阶段时长/百分比为解析后的映射；业务非零、HTTP、超时与非法 JSON 返回可读错误，日志含上游状态或业务码，响应不泄露 AIDP 地址或密钥。
+  - order: 3
+    action: 校验无 READ 权限的 History/Archive 请求、跨知识库伪造 UUID、以及既有重试入口的 EDIT 要求。
+    expected: 无 READ 时两个代理均被拒绝且不触达上游；伪造的其他库 UUID 不返回该库归档；重试仍要求 EDIT，失败提示保留 AIDP 原始可读原因。
+  expected_results:
+  - 上游 History 请求体保持既有查询参数；响应保留 stages 与 file_uuid，分页与管道统计口径不变，旧行兼容。
+  - Archive 代理按知识库与 file_uuid 调用上游并解析 JSON 字符串阶段字段；各类失败可读且不泄露凭据；日志保留上游码。
+  - 无 READ 不触达上游，跨库 UUID 被拒绝，重试仍按 EDIT 授权。
+  forbidden_side_effects:
+  - 不得改写或新增 History 查询参数，不得用 file_name/file_ino_no 代替 file_uuid 查询归档。
+  - 不得在浏览器响应中暴露 AIDP 地址、API Key 或其他库文件信息。
+  - 不得把阶段明细误算成上游分页/管道统计字段，也不得对实际 AIDP 发请求。
+  contract:
+    protocol: HTTP
+    method: GET/POST
+    endpoint: /aidp-mgmt/knowledge-bases/{kds_id}/upload-tasks and /aidp-mgmt/knowledge-bases/{kds_id}/upload-tasks/{file_uuid}/archive
+    request_expectations:
+    - History 上游 POST body 保持 fs_id、dir_path、page、page_size、status、keyword 的现有组合。
+    - Archive 上游 GET 路径使用当前 kds_id 与 file_uuid，Authorization 为 Bearer 凭据。
+    response_expectations:
+    - History 响应保留 value[].file_uuid/status/stages，以及 total_count/stats/retention_days 现有结构。
+    - Archive 响应返回归档数据，stage_durations/stage_progresses 为数值映射，total_duration 为秒。
+    - 失败响应为可读消息，不含 AIDP 地址、密钥或其他知识库信息。
+  acceptance:
+  - id: AC-01
+    description: History 代理请求参数不变并透传 stages/file_uuid，分页与统计口径不变。
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+    - 3
+  - id: AC-02
+    description: Archive 代理按知识库与 UUID 请求上游，解析阶段字段并安全处理各类失败。
+    steps:
+    - 2
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 2
+    - 3
+  - id: AC-03
+    description: 无 READ 不触达上游，跨库 UUID 被拒绝，重试仍按 EDIT 授权。
+    steps:
+    - 3
+    expected_results:
+    - 3
+    forbidden_side_effects:
+    - 2
+    - 3

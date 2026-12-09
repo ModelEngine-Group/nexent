@@ -22,6 +22,7 @@ import time
 from http import HTTPStatus
 from typing import Annotated, Any, Dict, List, Literal, Optional
 from urllib.parse import quote
+from uuid import UUID
 
 import httpx
 from fastapi import (
@@ -101,6 +102,7 @@ from ext_components.aidp.services.aidp_service import (
     _timestamp_to_iso,
     count_aidp_docs_impl,
     create_aidp_kb_impl,
+    get_aidp_doc_archive_impl,
     get_aidp_graph_template_impl,
     get_aidp_kb_impl,
     list_aidp_channels_impl,
@@ -116,8 +118,6 @@ from ext_components.aidp.services.aidp_service import (
     update_aidp_kb_impl,
     upload_aidp_docs_impl,
 )
-from fastapi import APIRouter, File, HTTPException, Path, Query, Request, UploadFile
-from fastapi.responses import JSONResponse, StreamingResponse
 from management.db.identity.user_tenant import get_user_role_by_tenant
 from management.services.knowledge_base.providers.shared_aidp import (
     delete_aidp_kb_impl,
@@ -1914,6 +1914,35 @@ async def list_upload_tasks(
         "stats": stats,
         "retention_days": 30,
     })
+
+
+@aidp_mgmt_router.get(
+    "/knowledge-bases/{kds_id}/upload-tasks/{file_uuid}/archive"
+)
+async def get_upload_task_archive(
+    request: Request,
+    kds_id: Annotated[str, Path(description="Knowledge base ID")],
+    file_uuid: Annotated[UUID, Path(description="AIDP file UUID")],
+) -> JSONResponse:
+    """Read one terminal upload task's ingestion archive.
+
+    The archive only exists after AIDP settles a file, so the frontend requests
+    it on demand from the task-detail panel instead of during list polling.
+    """
+    user_id, tenant_id = await _auth(request)
+    perms.require_permission(kds_id, user_id, tenant_id, required="READ")
+    server_url, api_key = _credentials()
+    result = await run_blocking(
+        "aidp-upload-task-archive",
+        get_aidp_doc_archive_impl,
+        server_url,
+        api_key,
+        kds_id,
+        str(file_uuid),
+        lane="control-io",
+        owner="config",
+    )
+    return JSONResponse(status_code=HTTPStatus.OK, content=result)
 
 
 @aidp_mgmt_router.post("/knowledge-bases/{kds_id}/upload-tasks/retry")

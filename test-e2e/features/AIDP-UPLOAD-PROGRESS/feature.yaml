@@ -1,0 +1,26 @@
+schema_version: '1.0'
+module:
+  id: AIDP-KNOWLEDGE
+  name: AIDP knowledge base management
+feature:
+  feature_id: AIDP-UPLOAD-PROGRESS
+  name: AIDP 上传任务整文件入库进度与统一任务详情
+  status: active
+  description: 知识库详情“上传任务”页签为每个文件展示由 AIDP History 阶段百分比等权估算的整文件入库进度；按 2026-11-12 UCD，列表状态单元格合并状态色点、进行中阶段名、整文件估算进度、详情与失败重试，并提供上传时间与勾选失败批量重试；原“错误详情”扩展为所有状态可打开的“详情”，运行中展示 History 阶段并可按真实时间显示阶段条，成功/失败按 file_uuid 展示 Archive 阶段百分比与紧凑耗时，终态不画精确甘特图，失败在顶部提示块展示原始错误原因并保留重试。上传抽屉的浏览器传输百分比不参与入库进度。
+  business_rules:
+  - rule_id: AIDP-UPLOAD-PROGRESS-RULE-01
+    description: 整文件入库进度只由当前 History 行的 stages[].stage_progress_percent 等权平均并四舍五入得到，各阶段值先限定到 0—100；progress_total=0 时仍使用 AIDP 明示百分比；COMPLETED 固定显示 100%，FAILED 保留按阶段算出的值并显示失败；缺阶段、空数组或任一无效值显示“进度暂不可用”，不以 0 或 100 冒充；总进度标注为估算，不用浏览器传输百分比。列表状态单元格中的阶段名只说明当前进行到哪一步，其阶段百分比不得当作整文件百分比。
+  - rule_id: AIDP-UPLOAD-PROGRESS-RULE-02
+    description: 所有上传任务状态都能打开同一个“详情”；运行中只读 History stages 并随轮询刷新且不请求 Archive，可按真实 start_time/end_time 显示阶段时间条；COMPLETED/FAILED 按 file_uuid 按需请求 Archive，展示归档阶段百分比与紧凑耗时；因 Archive 没有终态逐阶段起止时间，终态不画精确甘特图、不用耗时累加推算起点；失败在顶部浅红提示块展示 Archive 优先或 History 回退的原始错误原因并保留原重试；Archive 业务失败、HTTP 失败、超时或非法 JSON 时保留 History 内容并显示可读提示与手动重试。
+  - rule_id: AIDP-UPLOAD-PROGRESS-RULE-03
+    description: 任务与详情始终以 History file_uuid 关联，同名不同 UUID 不串进度；UPLOADING/EXTRACTING 与既有未结束状态维持任务页 10 秒轮询，终态停止；换知识库、翻页、关闭详情后旧异步归档响应不覆盖当前任务；History/Archive 代理要求目标知识库 READ 权限，重试仍要求 EDIT，浏览器不接触 AIDP 凭据。
+  required_test_stages:
+  - D1
+  - D2
+  - D3
+  - D4
+  - D5
+  source:
+    requirement_ids:
+    - AIDP-UI-05
+    notes: 依据 local-docs/aidp-2026-11-sdd/05-upload-progress 与 AIDP-文件入库进度接口记录-20261105；History 查询参数保持不变，真实 AIDP 上线状态待联调。

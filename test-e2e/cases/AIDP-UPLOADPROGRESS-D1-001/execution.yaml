@@ -1,0 +1,26 @@
+schema_version: '1.0'
+case_id: AIDP-UPLOADPROGRESS-D1-001
+implementations:
+- framework: vitest
+  file: test.test.tsx
+  selector: AIDP-UPLOADPROGRESS-D1-001
+acceptance_bindings:
+  AC-01:
+  - estimates each file progress from equally weighted stages
+  AC-02:
+  - keeps completed, failed and unavailable boundaries
+  AC-03:
+  - polls while a row is uploading even without pipeline counters
+  AC-04:
+  - keeps late knowledge-base responses isolated
+  AC-05:
+  - batch retries only the selected failed rows
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  Component test of the real upload-task tab, query hook, React Query cache and
+  service layer with a controlled HTTP boundary only. No AIDP, database,
+  browser upload transport or product page is used.

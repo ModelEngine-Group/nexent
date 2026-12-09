@@ -141,9 +141,15 @@ const DOCUMENT_STATUS_META: Record<
   number,
   { labelKey: string; dotClass: string }
 > = {
-  0: { labelKey: "aidpKnowledge.fileStatusNothingToDo", dotClass: "bg-gray-400" },
+  0: {
+    labelKey: "aidpKnowledge.fileStatusNothingToDo",
+    dotClass: "bg-gray-400",
+  },
   1: { labelKey: "aidpKnowledge.fileStatusIngested", dotClass: "bg-green-500" },
-  2: { labelKey: "aidpKnowledge.fileStatusExtracting", dotClass: "bg-blue-500" },
+  2: {
+    labelKey: "aidpKnowledge.fileStatusExtracting",
+    dotClass: "bg-blue-500",
+  },
   3: { labelKey: "aidpKnowledge.fileStatusFailed", dotClass: "bg-red-500" },
   4: { labelKey: "aidpKnowledge.fileStatusQueued", dotClass: "bg-gray-400" },
   5: {
@@ -418,7 +424,8 @@ export const TASK_COLUMN_MIN_WIDTHS: Record<string, number> = {
   file_type: 60,
   file_size: 70,
   updated_at: 100,
-  status: 90,
+  uploaded_at: 100,
+  status: 260,
   actions: 175,
 };
 

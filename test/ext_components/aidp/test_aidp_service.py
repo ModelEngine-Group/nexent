@@ -4454,3 +4454,46 @@ class TestFileSummaryImpls:
 
         assert empty == {"result": {}}
 
+class TestArchiveStageMetrics:
+    """AIDP archive stage metrics arrive as JSON strings and degrade per entry."""
+
+    @pytest.fixture
+    def normalize(self, aidp_service_module):
+        return aidp_service_module._normalize_archive_payload
+
+    def test_parses_json_string_maps_and_keeps_other_fields(self, normalize):
+        result = normalize(
+            {
+                "file_uuid": "uuid-1",
+                "file_name": "guide.pdf",
+                "stage_durations": '{"ocr": 12, "chunker": 3.5}',
+                "stage_progresses": '{"ocr": 100, "chunker": 50.5}',
+                "total_duration": 15.5,
+                "extra": "kept",
+            },
+            kds_id="kb-1",
+            file_uuid="uuid-1",
+        )
+
+        assert result["stage_durations"] == {"ocr": 12.0, "chunker": 3.5}
+        assert result["stage_progresses"] == {"ocr": 100.0, "chunker": 50.5}
+        assert result["total_duration"] == 15.5
+        assert result["file_name"] == "guide.pdf"
+        assert result["extra"] == "kept"
+
+    def test_invalid_json_and_single_bad_entries_do_not_fail_the_record(
+        self, normalize
+    ):
+        result = normalize(
+            {
+                "stage_durations": "{broken",
+                "stage_progresses": '{"ocr": 100, "bad": "unknown", "negative": -1}',
+                "total_duration": "not-a-number",
+            },
+            kds_id="kb-1",
+            file_uuid="uuid-2",
+        )
+
+        assert result["stage_durations"] == {}
+        assert result["stage_progresses"] == {"ocr": 100.0}
+        assert result["total_duration"] is None

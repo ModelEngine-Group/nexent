@@ -1,0 +1,29 @@
+schema_version: '1.0'
+case_id: AIDP-UPLOADPROGRESS-D2-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_
+timeout_seconds: 120
+acceptance_bindings:
+  AC-01:
+  - test_history_proxy_forwards_filters_and_preserves_stages
+  AC-02:
+  - test_archive_route_uses_read_permission_and_forwards_uuid
+  - test_archive_wire_contract_parses_stage_json_strings
+  - test_archive_business_failure_is_readable
+  - test_archive_http_and_invalid_json_failures_are_readable
+  - test_archive_timeout_maps_to_connection_error
+  AC-03:
+  - test_read_permission_is_checked_before_any_upstream_call
+  - test_retry_requires_edit_permission
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  AIDP management router mounted on a bare FastAPI app; identity, permission
+  records and upstream AIDP are controlled at the boundary. The Archive wire
+  proof owns an ephemeral loopback HTTP server that is shut down and joined in
+  finally. No database, real AIDP or credential is used.
