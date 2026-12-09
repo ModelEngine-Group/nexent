@@ -7000,7 +7000,6 @@
     "skipTlsVerify": "Skip TLS certificate verification",
     "timeout": "Request timeout (seconds)",
     "extraParameters": "Custom Model Request Parameters",
-    "extraHelp": "Enter a name or a /parent/child path. Values are saved as the selected type. Use JSON for objects and arrays.",
     "reset": "Reset to profile default",
     "omitParameter": "Omit this parameter",
     "useOutletDefault": "Use outlet default",

@@ -159,9 +159,6 @@ export function RequestParametersEditor({
 
   return (
     <div className="@container min-w-0 space-y-2">
-      <p className="text-xs text-muted-foreground">
-        {t("modelProfile.extraHelp")}
-      </p>
       <div className="rounded-md border border-border">
         <div
           aria-hidden="true"
