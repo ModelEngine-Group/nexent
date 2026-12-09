@@ -23,6 +23,7 @@ from nexent.core.model_service.service import (
     ModelServiceError,
 )
 from nexent.core.model_service.sse import SSEEvent
+from nexent.core.model_service.turn_usage import TurnMetrics, turn_usage_scope
 
 
 def complete():
@@ -159,6 +160,7 @@ async def test_sync_async_retry_preserves_snapshot_and_releases_permits(setup):
 @pytest.mark.parametrize("status", [401, 403, 400, 404, 422])
 def test_nonretryable_provider_error_is_safe_and_releases_permit(setup, status):
     profile, request, limiter, service = setup
+    metrics = TurnMetrics("managed")
     sender = Sender(
         [
             ModelTransportError(
@@ -166,17 +168,20 @@ def test_nonretryable_provider_error_is_safe_and_releases_permit(setup, status):
                 response=RawHttpResponse(
                     status,
                     {},
-                    b'{"error":{"message":"private-key-123"}}',
+                    b'{"error":{"message":"private-key-123"},"usage":{"prompt_tokens":11,"completion_tokens":2}}',
                     sensitive_values=("private-key-123",),
                 ),
             )
         ]
     )
-    with pytest.raises(ModelServiceError) as caught:
+    with turn_usage_scope(metrics, "root"), pytest.raises(ModelServiceError) as caught:
         service(sender).invoke(request, profile)
     assert caught.value.error.attempt == 1 and not caught.value.error.will_retry
     assert "private-key" not in str(caught.value) + caught.value.error.model_dump_json()
     assert len(sender.calls) == 1 and not limiter._entries
+    usage = metrics.finish()["usage"]
+    assert usage["total_tokens"] == 13
+    assert usage["coverage"]["total"] == "complete"
 
 
 def test_default_retry_count_is_three_and_exhaustion_is_explicit(setup):

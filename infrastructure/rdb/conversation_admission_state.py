@@ -40,6 +40,7 @@ class PreparedTurn:
     memory_agent_id: int | None = None
     message_source: MessageSource = MessageSource.CHAT
     source_user_message_id: int | None = None
+    metrics_started_ns: int | None = None
 
 
 @dataclass(frozen=True)
@@ -153,6 +154,7 @@ def prepared_turn_view(row, session, *, message_index=None):
         (row.prepared_user_turn or {}).get("memory_agent_id"),
         MessageSource(source or "CHAT"),
         (row.prepared_user_turn or {}).get("source_user_message_id"),
+        (row.prepared_user_turn or {}).get("metrics_started_ns"),
     )
 
 
@@ -471,7 +473,7 @@ def confirm_turn_in_session(session, conversation, turn: PreparedTurn) -> Prepar
         row.prepared_user_turn = {
             key: user_turn[key]
             for key in ("memory_agent_id", "workbench_skill_root", "source_user_message_source",
-                        "source_user_message_id", "background_run") if key in user_turn
+                        "source_user_message_id", "background_run", "metrics_started_ns") if key in user_turn
         } or None
         if omitted_user and user_turn.get("memory_agent_id") is not None:
             row.prepared_user_turn = {**(row.prepared_user_turn or {}), "omitted_user_query": user_turn["query"]}

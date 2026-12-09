@@ -12,6 +12,7 @@ import {
   messageExecutionStatus,
 } from "@/lib/messageExecutionState";
 import { buildHistoricalMessageTiming } from "@/lib/messageTiming";
+import { parseTurnMetricsEvent, type TurnMetrics } from "@/lib/turnMetrics";
 import {
   persistModelDrafts,
   snapshotModelDrafts,
@@ -1648,9 +1649,6 @@ export function makeSubAgentMetadata(input: {
 
 /**
  * Append a parsed `StepTokenCount` to the global streaming registry.
- * Exposed so the `ChatModelAdapter.run` flow and any other writer share a
- * single insertion point. The reader side (`SingleTurnTokenUsage`) keeps
- * importing `stepTokenCounts` directly to avoid an extra re-render.
  */
 export function pushStepTokenCount(step: StepTokenCount): void {
   stepTokenCounts.push(step);
@@ -1683,9 +1681,6 @@ function buildTimingFromTokenCount(
     return null;
   }
 
-  // Store step data in global registry so the currently-streaming message's
-  // `SingleTurnTokenUsage` can render it without subscribing to per-message
-  // metadata updates.
   const identity =
     chunk.unit_index !== undefined
       ? `unit:${chunk.unit_index}`
@@ -2280,6 +2275,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const invocationSlots = new Map<string, InvocationSlot>();
     const contentParts: any[] = [];
     const streamTokenCounts = new Map<string, StepTokenCount>();
+    let turnMetrics: TurnMetrics | undefined;
     let terminalOutcome: string | undefined;
     let replayUnavailable = false;
     let replayFallbackOutcome: string | undefined;
@@ -2876,6 +2872,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             ...(nl2a ? { nl2a } : {}),
             ...(workflowStates.length ? { nl2agentStates: workflowStates } : {}),
             stepTokenCounts: [...streamTokenCounts.values()],
+            ...(turnMetrics ? { turnMetrics } : {}),
           },
         },
       };
@@ -2901,6 +2898,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         for (const line of lines) {
           const chunk = parseSseChunk(line);
           if (!chunk) continue;
+          if (chunk.type === "turn_metrics") {
+            turnMetrics = parseTurnMetricsEvent(chunk.content);
+            continue;
+          }
           if (chunk.type === "status") {
             updateResumeStatus(chunk);
             continue;
@@ -3447,10 +3448,11 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       if (buffer.trim()) {
         const chunk = parseSseChunk(buffer);
         if (chunk?.type === "status") updateResumeStatus(chunk);
+        if (chunk?.type === "turn_metrics") turnMetrics = parseTurnMetricsEvent(chunk.content);
         if (chunk?.type === "token_count") {
           storedTiming = buildTimingFromTokenCount(chunk, streamTokenCounts);
         }
-        if (chunk && chunk.type !== "status") {
+        if (chunk && chunk.type !== "status" && chunk.type !== "turn_metrics") {
           if (!isHumanInteractionEvent(chunk)) {
             if (chunk.type === "final_answer") {
               chunk.content = unwrapFinalAnswer(chunk.content);

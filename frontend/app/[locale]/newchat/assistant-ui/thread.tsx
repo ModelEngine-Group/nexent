@@ -140,8 +140,7 @@ import { BranchPicker } from "../ui/branch-picker";
 import { getCreationRetryTarget } from "@/features/workbench/creationRetry";
 import { getConversationRetryTarget } from "@/lib/conversationRetry";
 import { DotMatrix } from "../ui/dot-matrix";
-import { MessageTiming } from "../ui/message-timing";
-import { SingleTurnTokenUsage } from "../ui/token-usage";
+import { TurnMetrics } from "../ui/turn-metrics";
 import { ToolFallback } from "../ui/tool-fallback";
 import { ToolRecommendations } from "../ui/tool-recommendations";
 import { AgentDraftCard } from "../ui/agent-draft-card";
@@ -2128,8 +2127,7 @@ const AssistantActionBar: FC<{ conversationId?: number }> = ({
         </ActionBarMorePrimitive.Root>
       </div>
       <div className="flex items-center gap-1 ml-auto">
-        <MessageTiming />
-        <SingleTurnTokenUsage />
+        <TurnMetrics />
       </div>
     </ActionBarPrimitive.Root>
   );
