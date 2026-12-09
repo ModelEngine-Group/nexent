@@ -53,6 +53,9 @@ export function ModelParameterField({
     scope === "outlet" &&
     samplingField !== undefined &&
     !rule.required;
+  const inlineClear =
+    scope === "outlet" && !rule.required && (thinkingDegree || !!samplingField);
+  const clearControl = { label: t("modelProfile.clearParameter") };
   const disabled =
     !rule.editable || !rule.allowed_scopes.includes(scope) || pending;
   const options = rule.schema.enum;
@@ -104,7 +107,11 @@ export function ModelParameterField({
             : undefined
         }
         aria-label={label ?? rule.key}
-        allowClear={samplingField !== undefined && !rule.required}
+        allowClear={
+          inlineClear || (samplingField !== undefined && !rule.required)
+            ? clearControl
+            : false
+        }
         status={
           samplingField !== undefined && !validSampling(samplingField, value, rule.schema)
             ? "error"
@@ -142,6 +149,7 @@ export function ModelParameterField({
         schema={rule.schema}
         disabled={disabled}
         showAllowedRange={scope === "outlet"}
+        allowClear={inlineClear}
         onChange={(next) => {
           if (next !== null || optionalSampling) onChange(rule.key, next);
           else onReset(rule.key);
@@ -166,6 +174,7 @@ export function ModelParameterField({
         }
         aria-label={label ?? rule.key}
         value={typeof value === "number" ? value : null}
+        allowClear={inlineClear && clearControl}
         disabled={disabled}
         min={
           typeof rule.schema.minimum === "number"
@@ -225,6 +234,7 @@ export function ModelParameterField({
       />
     );
   const reset = !hideReset &&
+    !inlineClear &&
     Object.hasOwn(values, rule.key) &&
     !disabled &&
     !(scope === "outlet" && rule.required) && (

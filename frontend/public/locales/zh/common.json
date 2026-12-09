@@ -7118,6 +7118,7 @@
       "chat_template": "chat_template_kwargs.enable_thinking"
     },
     "thinkingToggle": "启用思考",
+    "clearParameter": "清除",
     "thinkingLockedOn": "该模型不支持关闭思考。",
     "thinkingLockedOff": "当前模型配置不允许开启思考。",
     "thinkingMode": "思考程度类型",

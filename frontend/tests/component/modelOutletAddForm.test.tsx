@@ -1003,6 +1003,15 @@ it("UI-LAYOUT-03 keeps the parameter panel visible and restores only model overr
         .temperature
     ).toBe(0.9)
   );
+  const sampling = screen.getByRole("region", { name: "modelProfile.samplingGroup" });
+  fireEvent.click(
+    within(sampling).getByRole("button", { name: "modelProfile.clearParameter" })
+  );
+  expect(within(sampling).getByRole("spinbutton", { name: "temperature" })).toHaveValue("");
+  await waitFor(() =>
+    expect(api.previewModelProfile.mock.calls.at(-1)?.[0].parameter_values.temperature)
+      .toBeNull()
+  );
   fireEvent.click(
     screen.getByRole("button", { name: "modelProfile.layout.reset" })
   );

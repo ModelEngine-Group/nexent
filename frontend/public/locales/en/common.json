@@ -7121,6 +7121,7 @@
       "chat_template": "chat_template_kwargs.enable_thinking"
     },
     "thinkingToggle": "Enable thinking",
+    "clearParameter": "Clear",
     "thinkingLockedOn": "Thinking cannot be turned off for this model.",
     "thinkingLockedOff": "This model configuration does not allow thinking to be enabled.",
     "thinkingMode": "Thinking control type",
