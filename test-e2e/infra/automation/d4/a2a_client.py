@@ -101,6 +101,11 @@ async def run(args):
         interfaces = {entry['protocolBinding']: entry['url'] for entry in body['supportedInterfaces']}
         if interfaces.get('HTTP+JSON') != expected or interfaces.get('JSONRPC') != expected + '/v1':
             raise ProbeFailure('Agent Card protocol URLs do not match the expected public entry')
+        bearer = body.get('securitySchemes', {}).get('nexentApiKey', {}).get('httpAuthSecurityScheme', {})
+        if bearer.get('scheme', '').lower() != 'bearer' or bearer.get('bearerFormat') != 'Nexent API Key':
+            raise ProbeFailure('Agent Card must advertise the Nexent API key as an HTTP bearer credential')
+        if body.get('securityRequirements') != [{'schemes': {'nexentApiKey': {'list': []}}}]:
+            raise ProbeFailure('Agent Card must require its advertised Nexent API key for invocation')
         if args.command == 'card':
             return {'name': body['name'], 'version': body['version'], 'interfaces': body['supportedInterfaces']}
         identity = await sign_in('tenant_a_admin')

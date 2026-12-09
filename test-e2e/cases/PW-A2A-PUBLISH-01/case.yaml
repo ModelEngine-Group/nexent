@@ -35,7 +35,7 @@ case:
       REST and JSON-RPC URLs under /nb/a2a/{endpoint_id} at the current Web origin and deployment prefix.
   - order: 5
     action: 独立外部客户端实际发现卡片
-    expected: 通过发布页提供的 URL 获取当前版本的 Agent Card。
+    expected: 匿名访问发布页提供的 URL 可以获取当前版本的卡片。卡片的认证要求引用 HTTP Bearer 方案，凭据为 Nexent API Key。
   - order: 6
     action: 检查已发布 endpoint 和版本
     expected: HTTP+JSON 和 JSON-RPC 完整地址均匹配显式配置的基址，或在未配置时匹配获取卡片的 Web 地址和前缀。
@@ -70,7 +70,7 @@ case:
   final_business_result: *id001
   acceptance:
   - id: AC-01
-    description: 本次隔离 Agent 通过 UI 开启 A2A 并发布，登记信息和北向卡片对应同一 endpoint 与版本。
+    description: 本次隔离 Agent 通过 UI 开启 A2A 并发布。匿名获取的北向卡片对应已登记的 endpoint 与版本，并声明调用所需的 Bearer API Key。
     steps:
     - 1
     - 2

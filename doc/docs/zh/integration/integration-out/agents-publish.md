@@ -138,13 +138,13 @@ Content-Type: application/json
 
 ### 调用认证
 
-两种发布方式的调用均需要在请求头中携带认证信息：
+获取 Nexent 发布的 Agent Card 可以匿名访问。卡片通过 `securitySchemes` 和 `securityRequirements` 告知调用方，HTTP+JSON 和 JSON-RPC 均需使用 Nexent API Key。调用时使用以下请求头。
 
 ```http
 Authorization: Bearer {access_key}
 ```
 
-`access_key` 在平台的「个人信息」中通过「生成 API 密钥」获取。
+在提供智能体的 Nexent 平台，从「个人信息」生成 API 密钥。通过另一套 Nexent 调用时，在已发现列表的「Agent 认证」中填入密钥本身，系统会添加 `Bearer` 前缀。已有发现记录刷新卡片后即可读取认证要求。
 
 ### 安全建议
 

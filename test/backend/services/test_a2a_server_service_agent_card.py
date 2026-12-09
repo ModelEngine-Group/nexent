@@ -459,9 +459,20 @@ class TestBuildAgentCardBaseExtended:
             agent_info={}
         )
 
-        assert "securitySchemes" in result
-        assert "security" in result
-        assert result["security"] == []
+        assert result["securitySchemes"] == {
+            "nexentApiKey": {
+                "httpAuthSecurityScheme": {
+                    "scheme": "Bearer",
+                    "bearerFormat": "Nexent API Key",
+                    "description": (
+                        "Generate an API key in Personal Info on the Nexent instance hosting this agent. "
+                        "Send it with each invocation as Authorization: Bearer <key>."
+                    ),
+                }
+            }
+        }
+        assert result["securityRequirements"] == [{"schemes": {"nexentApiKey": {"list": []}}}]
+        assert result["security"] == [{"nexentApiKey": []}]
 
 
 class TestBuildSkillsFromAgentEdgeCases:
@@ -688,3 +699,24 @@ class TestGetAgentCardWithCardOverrides:
 
                 assert result["capabilities"]["streaming"] is False
                 assert result["provider"]["organization"] == "Custom Org"
+                assert "nexentApiKey" in result["securitySchemes"]
+
+    @pytest.mark.parametrize("overrides", [
+        {"securitySchemes": {"custom": {"apiKeySecurityScheme": {"location": "header", "name": "X-API-Key"}}},
+         "securityRequirements": [{"schemes": {"custom": {"list": []}}}]},
+        {"securitySchemes": {"custom": {"httpAuthSecurityScheme": {"scheme": "Basic"}}}},
+        {"securitySchemes": {}},
+        {"securityRequirements": []},
+        {"security": []},
+    ])
+    def test_custom_authentication_keeps_only_declared_security_fields(self, mocker, overrides):
+        from management.services.agent.a2a.service import A2AServerService
+
+        mocker.patch("management.services.agent.a2a.service.a2a_agent_db.get_server_agent_by_endpoint",
+                     return_value={"agent_id": 1, "tenant_id": "tenant-1", "is_enabled": True,
+                                   "card_overrides": overrides})
+        mocker.patch.object(_agent_db_mock, "search_agent_info_by_agent_id", return_value={"name": "test"})
+
+        card = A2AServerService().get_agent_card("test-endpoint", base_url="https://example.test")
+        security_fields = {"securitySchemes", "securityRequirements", "security"}
+        assert {key: card[key] for key in security_fields if key in card} == overrides

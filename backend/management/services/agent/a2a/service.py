@@ -366,8 +366,20 @@ class A2AServerService:
             "skills": self._build_skills_from_agent(agent_info),
             "supportedInterfaces": supported_interfaces,
             "url": agent_url,
-            "securitySchemes": {},
-            "security": [],
+            "securitySchemes": {
+                "nexentApiKey": {
+                    "httpAuthSecurityScheme": {
+                        "scheme": "Bearer",
+                        "bearerFormat": "Nexent API Key",
+                        "description": (
+                            "Generate an API key in Personal Info on the Nexent instance hosting this agent. "
+                            "Send it with each invocation as Authorization: Bearer <key>."
+                        ),
+                    }
+                }
+            },
+            "securityRequirements": [{"schemes": {"nexentApiKey": {"list": []}}}],
+            "security": [{"nexentApiKey": []}],
         }
 
     def get_agent_card(
@@ -428,6 +440,11 @@ class A2AServerService:
 
         card_overrides = server_agent.get("card_overrides", {})
         if card_overrides:
+            # Custom authentication replaces the whole declaration to keep scheme references consistent.
+            security_fields = ("securitySchemes", "securityRequirements", "security")
+            if any(field in card_overrides for field in security_fields):
+                for field in security_fields:
+                    del agent_card[field]
             agent_card.update(card_overrides)
 
         return agent_card

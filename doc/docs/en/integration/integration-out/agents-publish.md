@@ -138,13 +138,13 @@ The Agent Card, REST, and JSON-RPC URLs shown in the UI include the current Web 
 
 ### Call Authentication
 
-Both publishing methods require carrying authentication info in the request header:
+Anyone can fetch a published Nexent Agent Card. Its `securitySchemes` and `securityRequirements` fields tell clients to send a Nexent API key for both HTTP+JSON and JSON-RPC calls. Use the following request header.
 
 ```http
 Authorization: Bearer {access_key}
 ```
 
-The `access_key` is obtained through "Generate API Key" in **Personal Info** on the platform.
+Generate the key in **Personal Info** on the Nexent instance that provides the agent. When calling from another Nexent instance, enter the key itself in the discovered agent's authentication settings. Nexent adds the `Bearer` prefix. Refresh an existing discovery record to load the card's authentication requirements.
 
 ### Security Recommendations
 
