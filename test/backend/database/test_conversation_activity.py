@@ -13,10 +13,11 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql.dml import Insert, Update
 
-from contracts.errors.exceptions import AppException
 from contracts.agent import AgentRequest
-from contracts.conversation import MessageSource, decode_activity_cursor, encode_activity_cursor
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from contracts.conversation import MessageSource, decode_activity_cursor, encode_activity_cursor
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import AppException
 from infrastructure.rdb import conversation_message_write
 from management.db.conversation import repository as db
 
@@ -59,9 +60,15 @@ def test_ordered_pair_keeps_automation_provenance_and_shared_transaction(session
 
 
 def test_ordinary_quota_excludes_automation_and_rejects_before_inserting(session):
-    with pytest.raises(AppException, match="maximum 100 turns") as error:
+    with pytest.raises(AppException) as error:
         db.create_conversation_message(message(message_source="AUTOMATION"), "owner")
-    assert error.value.details["current_count"] == 100
+    assert error.value.error_code == ErrorCode.TENANT_RESOURCE_EXCEEDED
+    assert error.value.details == {
+        "resource": "conversation_turns",
+        "scope": "conversation",
+        "limit": 100,
+        "current_count": 100,
+    }
     query = session.scalar.call_args.args[0]
     sql = str(query.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
     assert "message_source = 'CHAT'" in sql
