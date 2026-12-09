@@ -14,6 +14,7 @@ from test_run_local_completion import setup_core
 
 from nexent.core.agents.context.maintenance import finish_agent_context
 from nexent.core.agents.cores.smolagents.core_agent import CoreAgent
+from nexent.core.model_service.turn_usage import TurnMetrics, turn_usage_scope
 
 
 async def accept(core, runtime, model, state, *, result="REAL_RESULT"):
@@ -47,15 +48,25 @@ def finish(core, runtime, model, state):
 @pytest.mark.parametrize("core", ["jiuwen", "smolagents"])
 async def test_ever_triggered_round_finishes_after_usage_drops(saved_profile, core):
     sender, runtime, model, state = setup_core(core, saved_profile, (70, 30))
-    sender.first_tool_call = core == "jiuwen"
-    await accept(core, runtime, model, state)
-    sender.counts = (1, 1)
-    sender.first_tool_call = core == "jiuwen"
-    await accept(core, runtime, model, state, result="LATE_RESULT")
-    assert sender.summary_count == 1
-    if core == "smolagents":
-        state.steps[1].observations += " LATE_UPDATED_RESULT"
-    event = finish(core, runtime, model, state)
+    metrics = TurnMetrics("root-run")
+    with turn_usage_scope(metrics, "root"):
+        sender.first_tool_call = core == "jiuwen"
+        await accept(core, runtime, model, state)
+        sender.counts = (1, 1)
+        sender.first_tool_call = core == "jiuwen"
+        await accept(core, runtime, model, state, result="LATE_RESULT")
+        assert sender.summary_count == 1
+        if core == "smolagents":
+            state.steps[1].observations += " LATE_UPDATED_RESULT"
+        event = finish(core, runtime, model, state)
+    result = metrics.finish()
+    assert result["compaction"]["applied_count"] == 1
+    context = result["context"]
+    assert context["count_source"] == "estimated"
+    assert context["auto_compaction_enabled"] is True
+    assert context["compaction_trigger_tokens"] == 100
+    assert context["checkpoint_before_tokens"] == context["used_tokens"]
+    assert context["checkpoint_used_tokens"] < context["checkpoint_before_tokens"]
     assert event["coverage_scope"] == "current_completed_turn"
     assert "covered_through_message_id" not in event
     assert event["history_tail_message_id"] == 4
@@ -96,7 +107,12 @@ async def test_invalid_finalization_preserves_prior_checkpoint(saved_profile, co
         mocker.patch.object(manager._llm, "generate_summary", **(
             {"return_value": SimpleNamespace(summary_text="  ")} if failure == "empty" else
             {"side_effect": ValueError("provider failed")}))
-    assert finish(core, runtime, model, state) is None
+    metrics = TurnMetrics("cancelled-or-invalid")
+    with turn_usage_scope(metrics, "root"):
+        assert finish(core, runtime, model, state) is None
+    context = metrics.finish()["context"]
+    assert "checkpoint_used_tokens" not in context
+    assert ("used_tokens" in context) == (failure != "cancelled")
     assert list((runtime.run_context if core == "jiuwen" else runtime._run_context).items) == original
     assert manager.consume_history_summary_event() is None
 

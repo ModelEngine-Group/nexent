@@ -201,19 +201,18 @@ def test_export_rechecks_authorization_before_returning(source):
     assert error.value.status == 404
 
 
-def test_export_retention_does_not_rewrite_source_metadata(source):
+def test_export_includes_past_due_files_and_does_not_rewrite_source_metadata(source):
     service, owner = source
     with service.archive.store._session(owner) as directory:
         meta = directory.read_json("meta.json")
         for run in meta["runs"]:
             run["finished_at"] = "2000-01-01T00:00:00Z"
-            run["expires_at"] = "2099-01-01T00:00:00Z"
+            run["expires_at"] = "2000-02-01T00:00:00Z"
         service.archive.store._save_manifest(directory, meta)
     path = service.archive.store.root / "t/u/7/1/meta.json"
     before = path.read_bytes()
-    with pytest.raises(QueryError) as error:
-        export_conversation(service, ACTOR, "1")
-    assert error.value.code == "nothing_to_export"
+    exported = export_conversation(service, ACTOR, "1")
+    assert len(import_archive(io.BytesIO(exported))["pages"]) == len(meta["runs"])
     assert path.read_bytes() == before
 
 
@@ -221,7 +220,7 @@ def test_export_retention_does_not_rewrite_source_metadata(source):
 def test_export_does_not_return_a_missing_or_changed_snapshot(source, mocker, change):
     service, _ = source
     row = service.catalog.resolve.return_value
-    manifest = service.archive.manifest(row, persist_retention=False)
+    manifest = service.archive.manifest(row)
     expected = ("snapshot_reset", 409)
     if change == "missing":
         mocker.patch.object(service.archive, "manifest", return_value=None)

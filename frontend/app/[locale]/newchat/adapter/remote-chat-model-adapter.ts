@@ -12,10 +12,12 @@ import {
   messageExecutionStatus,
 } from "@/lib/messageExecutionState";
 import { buildHistoricalMessageTiming } from "@/lib/messageTiming";
+import { parseTurnMetricsEvent, type TurnMetrics } from "@/lib/turnMetrics";
 import {
   persistModelDrafts,
   snapshotModelDrafts,
   acknowledgeModelDrafts,
+  waitForConversationPreferenceSaves,
 } from "@/lib/conversationModelDrafts";
 import type { TurnModelControls } from "@/features/model-controls/turnControls";
 import { rejectModelSelection } from "@/features/model-controls/rejectedSelection";
@@ -32,10 +34,14 @@ import { conversationService } from "@/services/conversationService";
 import { clearCachedAssignmentsByResource } from "@/services/tagAssignmentCache";
 import { createWorkbenchAgentDraft } from "@/features/workbench/agentCreationDraft";
 import { ApiError } from "@/services/api";
+import { STATUS_CODES } from "@/const/auth";
 import { notifyWorkbenchConfigResolved } from "@/features/workbench/runtimeEvents";
 import log from "@/lib/logger";
 import { safeUUID } from "@/lib/utils";
-import { acknowledgeConversationUser } from "@/lib/conversationRetry";
+import {
+  acknowledgeConversationUser,
+  getConversationRetryTarget,
+} from "@/lib/conversationRetry";
 import { completeTrailingToolCalls } from "@/lib/toolCallStatus";
 import type { SourceAttributes } from "@/types/source";
 import { getAidpImageMarkerKey, getSourceAttributes } from "@/lib/source";
@@ -59,6 +65,7 @@ import type {
 } from "@/types/clarification";
 import { extractMinioFiles } from "../utils/history-attachments";
 import { fromMessageAnnotationWireItems } from "../utils/message-annotations";
+import type { ArtifactAttachmentLike } from "../utils/conversation-artifacts";
 
 // Backend SSE chunk format
 interface ImageMetadata {
@@ -436,6 +443,8 @@ interface NexentRunConfig {
   resumePreviouslyActive?: boolean;
   onRunId?: (runId: string) => void;
   onRunStarted?: () => void;
+  onMessageSubmitted?: (text: string, afterUserId: number) => void;
+  onMessageRejected?: (text: string) => void;
   onNl2AgentCardResult?: (card: Nl2aMessage | null) => void;
   onMessageAccepted?: (submittedText: string) => void;
   onRunRejected?: (error: unknown, message?: ThreadMessage) => void;
@@ -714,9 +723,8 @@ function extractTextContent(messages: readonly ThreadMessage[]): string {
 }
 
 function parseFileAttachments(
-  content: string,
-  messageId: string
-): CompleteAttachment[] {
+  content: string
+): Omit<ArtifactAttachmentLike, "id">[] {
   try {
     const payload = JSON.parse(content) as {
       file_uploads?: FileUpload[];
@@ -727,14 +735,13 @@ function parseFileAttachments(
       : payload.skill_file_uploads;
     if (!Array.isArray(fileUploads)) return [];
 
-    const attachments: CompleteAttachment[] = fileUploads.map((file, index) => {
+    return fileUploads.map((file) => {
       const name = file.file_name || file.name || "Generated file";
       const contentType =
         file.mime_type || file.type || "application/octet-stream";
       const url = file.preview_url || file.presigned_url || file.url;
 
       return {
-        id: `${messageId}-skill-file-${index}`,
         status: { type: "complete" as const },
         type: "file" as const,
         name,
@@ -755,10 +762,8 @@ function parseFileAttachments(
         url: file.url,
         presigned_url: file.presigned_url,
         size: file.file_size ?? file.file_size_bytes ?? file.size,
-      } as unknown as CompleteAttachment;
+      };
     });
-
-    return attachments;
   } catch (error) {
     log.warn("[ChatModelAdapter] Failed to parse file_uploads:", error);
     return [];
@@ -1644,9 +1649,6 @@ export function makeSubAgentMetadata(input: {
 
 /**
  * Append a parsed `StepTokenCount` to the global streaming registry.
- * Exposed so the `ChatModelAdapter.run` flow and any other writer share a
- * single insertion point. The reader side (`SingleTurnTokenUsage`) keeps
- * importing `stepTokenCounts` directly to avoid an extra re-render.
  */
 export function pushStepTokenCount(step: StepTokenCount): void {
   stepTokenCounts.push(step);
@@ -1679,9 +1681,6 @@ function buildTimingFromTokenCount(
     return null;
   }
 
-  // Store step data in global registry so the currently-streaming message's
-  // `SingleTurnTokenUsage` can render it without subscribing to per-message
-  // metadata updates.
   const identity =
     chunk.unit_index !== undefined
       ? `unit:${chunk.unit_index}`
@@ -1711,6 +1710,8 @@ function buildTimingFromTokenCount(
  *   Each parsed chunk is yielded as a separate ChatModelRunResult update.
  *   Internal status/resume events are skipped (no UI surface).
  */
+const stoppingWorkbenchThreads = new Map<string, Promise<void>>();
+
 export const remoteChatModelAdapter: ChatModelAdapter = {
   async *run({
     messages,
@@ -1940,12 +1941,22 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       requestBody.model_id = Number(modelName);
     }
     const workbenchConfig = custom?.workbenchConfig;
+    const workbenchStart = !!workbenchConfig && !isResume && !isEphemeralRuntime;
+    const stopKey = workbenchStart ? (unstable_threadId ?? serverThreadId) : undefined;
+    if (stopKey) await stoppingWorkbenchThreads.get(stopKey);
     if (creatorTurn && (isNl2Agent || isNl2Skill))
       requestBody.model_id = creatorTurn.model_id;
     if (abortSignal?.aborted) return;
     if (!isResume && preferenceScope) {
       if (hasServerConversationId && !isAgentDebug) {
-        await persistModelDrafts(preferenceScope, numericServerThreadId);
+        try {
+          await waitForConversationPreferenceSaves(numericServerThreadId);
+          await persistModelDrafts(preferenceScope, numericServerThreadId);
+        } catch (error) {
+          if (!custom?.onRunRejected) throw error;
+          custom.onRunRejected(error, messages[lastUserIndex]);
+          return;
+        }
       } else {
         requestBody.model_parameter_preferences = draftSnapshot;
       }
@@ -1959,6 +1970,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     let backendStopPromise: Promise<void> | null = null;
     let abortHandled = false;
     let userAborted = false;
+    // Keep Workbench admission attached long enough to learn the exact run to stop.
+    const admission = workbenchStart ? new AbortController() : undefined;
+    let admissionTimeout: ReturnType<typeof setTimeout> | undefined;
+    let releaseStop: (() => void) | undefined;
     const stopBackendRun = async (runId: string | number) => {
       if (backendStopPromise) return;
       const stop =
@@ -1981,12 +1996,21 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       const abortReason = abortSignal?.reason as
         { detach?: boolean } | undefined;
       if (abortReason?.detach) {
+        admission?.abort();
         log.log(
           `[ChatModelAdapter] Local stream detached from conversation ${backendConversationId ?? "unknown"}`
         );
         return;
       }
       userAborted = true;
+      if (stopKey) {
+        const pending = new Promise<void>((resolve) => { releaseStop = resolve; });
+        stoppingWorkbenchThreads.set(stopKey, pending);
+        void pending.then(() => {
+          if (stoppingWorkbenchThreads.get(stopKey) === pending)
+            stoppingWorkbenchThreads.delete(stopKey);
+        });
+      }
       if (backendConversationId !== null) {
         custom?.onGenerationStopped?.(backendConversationId);
       }
@@ -1997,7 +2021,14 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       ) {
         custom?.onNl2AgentStopped?.(Number(nl2AgentId));
       }
-      if (backendConversationId !== null) {
+      if (admission && backendRunId === null) {
+        admissionTimeout = setTimeout(() => admission.abort(), 60_000);
+        return;
+      }
+      if (admission && backendRunId !== null) {
+        admission.abort();
+        void stopBackendRun(backendRunId).finally(() => releaseStop?.());
+      } else if (backendConversationId !== null) {
         void stopBackendRun(backendConversationId);
       } else if (backendRunId !== null) {
         void stopBackendRun(backendRunId);
@@ -2007,12 +2038,23 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     if (abortSignal?.aborted) handleAbort();
     const cleanupAbortHandler = () => {
       abortSignal?.removeEventListener("abort", handleAbort);
+      clearTimeout(admissionTimeout);
     };
 
     let agentResponse:
       ReadableStreamDefaultReader<Uint8Array> | { type: "json"; data: unknown };
     let returnedRuntimeMetadataVersion: number | undefined;
     try {
+      if (workbenchStart && !custom?.retry_user_message_id) {
+        const prior = messages.slice(0, lastUserIndex);
+        let afterUserId = 0;
+        for (const message of prior) {
+          if (message.role !== "user") continue;
+          const target = getConversationRetryTarget([message], message.id);
+          afterUserId = Math.max(afterUserId, target?.retry_user_message_id ?? 0);
+        }
+        custom?.onMessageSubmitted?.(visibleQuery, afterUserId);
+      }
       agentResponse = await conversationService.runAgent(
         {
           ...requestBody,
@@ -2073,19 +2115,19 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           workbench: workbenchConfig,
           expected_workbench_config_version: custom?.workbenchConfigVersion,
         },
-        abortSignal,
+        admission?.signal ?? abortSignal,
         (conversationId) => {
           const numericId = Number(conversationId);
           if (numericId > 0 && preferenceScope)
             acknowledgeModelDrafts(preferenceScope, draftSnapshot);
           if (!Number.isNaN(numericId) && numericId > 0) {
             backendConversationId = numericId;
-            if (userAborted) {
+            if (userAborted && !admission) {
               custom?.onGenerationStopped?.(numericId);
               void stopBackendRun(numericId);
             }
           }
-          if (!userAborted && numericId > 0 && onServerConversationId) {
+          if ((!userAborted || admission) && numericId > 0 && onServerConversationId) {
             onServerConversationId(
               String(numericId),
               !isResume && !hasServerConversationId ? query : undefined
@@ -2117,9 +2159,16 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         }
       );
       if (userAborted) {
-        if (!("type" in agentResponse)) await agentResponse.cancel();
+        if (!("type" in agentResponse)) {
+          custom?.onRunStarted?.();
+          if (!isResume) custom?.onMessageAccepted?.(query);
+          if (admission && backendRunId === null && backendConversationId !== null)
+            void stopBackendRun(backendConversationId);
+          await agentResponse.cancel();
+        }
         cleanupAbortHandler();
         await backendStopPromise;
+        releaseStop?.();
         return;
       }
       if (!("type" in agentResponse)) custom?.onRunStarted?.();
@@ -2129,6 +2178,23 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         custom.onRuntimeMetadataSent?.(returnedRuntimeMetadataVersion);
       }
     } catch (error: unknown) {
+      const detached = (abortSignal.reason as { detach?: boolean } | undefined)?.detach;
+      if (workbenchStart && detached) {
+        cleanupAbortHandler();
+        return;
+      }
+      // A transport failure after dispatch does not establish backend rejection.
+      const definiteRejection =
+        error instanceof ApiError &&
+        error.code !== STATUS_CODES.SERVER_ERROR &&
+        !(typeof error.code === "number" && error.code >= 500 && error.code < 600);
+      if (
+        workbenchStart &&
+        (definiteRejection ||
+          (error instanceof Error && error.message === "agent_run_conflict"))
+      ) {
+        custom?.onMessageRejected?.(visibleQuery);
+      }
       if (
         !userAborted &&
         error instanceof ApiError &&
@@ -2144,13 +2210,15 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       cleanupAbortHandler();
       if (
         error instanceof Error &&
-        (error.name === "AbortError" || error.message === "请求已被取消")
+        (userAborted || error.name === "AbortError" || error.message === "请求已被取消")
       ) {
         if (abortSignal?.aborted) handleAbort();
         await backendStopPromise;
+        releaseStop?.();
         log.log("[ChatModelAdapter] Request aborted by user");
         return;
       }
+      releaseStop?.();
       log.error("[ChatModelAdapter] Agent request failed:", error);
       if (
         error instanceof ApiError &&
@@ -2207,6 +2275,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const invocationSlots = new Map<string, InvocationSlot>();
     const contentParts: any[] = [];
     const streamTokenCounts = new Map<string, StepTokenCount>();
+    let turnMetrics: TurnMetrics | undefined;
     let terminalOutcome: string | undefined;
     let replayUnavailable = false;
     let replayFallbackOutcome: string | undefined;
@@ -2596,7 +2665,6 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const searchSourcesAccumulator: SearchSource[] = [];
     const searchImagesAccumulator: SearchSource[] = [];
     const consumedImageMetadata = new Set<SearchSource>();
-    let skillFileAttachments: CompleteAttachment[] = [];
     let nl2a: Nl2aMessage | undefined;
     let promptCardResultDelivered = false;
     const acceptNl2aBoundary = (chunk: SseChunk): boolean => {
@@ -2749,6 +2817,26 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
 
     // Generate a stable message ID for this stream so MarkdownText can look up sources
     const messageId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const fileAttachments = new Map<string | number, CompleteAttachment>();
+    const mergeFileAttachments = (content: string) => {
+      for (const attachment of parseFileAttachments(content)) {
+        const index = fileAttachments.size;
+        const objectName = attachment.object_name;
+        const key =
+          typeof objectName === "string" && objectName ? objectName : index;
+        const id =
+          fileAttachments.get(key)?.id ?? `${messageId}-skill-file-${index}`;
+        fileAttachments.set(key, { ...attachment, id });
+      }
+      const skillFileAttachments = [...fileAttachments.values()];
+      skillFileUploadsRegistry.set(messageId, skillFileAttachments);
+      return {
+        type: "text" as const,
+        text: "",
+        isSkillFiles: true,
+        skillFileAttachments,
+      };
+    };
     const resolveStreamStatus = (
       streamFinished: boolean
     ): ChatModelRunResult["status"] => {
@@ -2784,6 +2872,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             ...(nl2a ? { nl2a } : {}),
             ...(workflowStates.length ? { nl2agentStates: workflowStates } : {}),
             stepTokenCounts: [...streamTokenCounts.values()],
+            ...(turnMetrics ? { turnMetrics } : {}),
           },
         },
       };
@@ -2809,6 +2898,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         for (const line of lines) {
           const chunk = parseSseChunk(line);
           if (!chunk) continue;
+          if (chunk.type === "turn_metrics") {
+            turnMetrics = parseTurnMetricsEvent(chunk.content);
+            continue;
+          }
           if (chunk.type === "status") {
             updateResumeStatus(chunk);
             continue;
@@ -2938,21 +3031,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           }
 
           if (chunk.type === "files" || chunk.type === "skill_files") {
-            skillFileAttachments = [
-              ...skillFileAttachments,
-              ...parseFileAttachments(chunk.content, messageId),
-            ];
-            skillFileUploadsRegistry.set(messageId, skillFileAttachments);
             flushOpenReasoning();
-            const skillPart: any = {
-              type: "text",
-              text: "",
-              isSkillFiles: true,
-              skillFileAttachments,
-            };
-            const skillMeta = buildMetadata();
-            if (skillMeta) skillPart.metadata = skillMeta;
-            contentParts.push(skillPart);
+            // Keep message-level snapshots in arrival order when sub-agent
+            // parts are regrouped for display.
+            contentParts.push(mergeFileAttachments(chunk.content));
             yield buildStreamResult(contentParts);
             continue;
           }
@@ -3366,10 +3448,11 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       if (buffer.trim()) {
         const chunk = parseSseChunk(buffer);
         if (chunk?.type === "status") updateResumeStatus(chunk);
+        if (chunk?.type === "turn_metrics") turnMetrics = parseTurnMetricsEvent(chunk.content);
         if (chunk?.type === "token_count") {
           storedTiming = buildTimingFromTokenCount(chunk, streamTokenCounts);
         }
-        if (chunk && chunk.type !== "status") {
+        if (chunk && chunk.type !== "status" && chunk.type !== "turn_metrics") {
           if (!isHumanInteractionEvent(chunk)) {
             if (chunk.type === "final_answer") {
               chunk.content = unwrapFinalAnswer(chunk.content);
@@ -3470,17 +3553,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               yield buildStreamResult(contentParts);
             }
           } else if (chunk.type === "files" || chunk.type === "skill_files") {
-            skillFileAttachments = [
-              ...skillFileAttachments,
-              ...parseFileAttachments(chunk.content, messageId),
-            ];
-            skillFileUploadsRegistry.set(messageId, skillFileAttachments);
-            contentParts.push({
-              type: "text",
-              text: "",
-              isSkillFiles: true,
-              skillFileAttachments,
-            });
+            contentParts.push(mergeFileAttachments(chunk.content));
             yield buildStreamResult(contentParts);
           } else if (chunk.type === "picture_web") {
             try {

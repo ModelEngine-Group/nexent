@@ -72,48 +72,92 @@ const copyScope = (
     })
   ) as ConversationKnowledgeScope;
 
-const normalizeScopeForSource = (
-  value: ConversationKnowledgeScope | null,
-  source: "local" | "aidp" | null
-): ConversationKnowledgeScope => {
-  const scope = copyScope(value);
-  if (!source) return scope;
-  if (scope.local.mode === "disabled" && scope.aidp.mode === "disabled") {
-    return scope;
-  }
-  if (source === "local" && scope.local.mode === "inherit") {
-    return {
-      schema_version: 1,
-      local: { mode: "inherit", knowledge_ids: [] },
-      aidp: { mode: "disabled", kds_ids: [] },
-    };
-  }
-  if (source === "aidp" && scope.aidp.mode === "inherit") {
-    return {
-      ...scope,
-      schema_version: 1,
-      local: { mode: "disabled", knowledge_ids: [] },
-      aidp: { mode: "inherit", kds_ids: [] },
-    };
-  }
-  if (source === "local" && scope.local.mode === "override") {
-    return {
-      ...scope,
-      aidp: { mode: "disabled", kds_ids: [] },
-    };
-  }
-  if (source === "aidp" && scope.aidp.mode === "override") {
-    return {
-      ...scope,
-      local: { mode: "disabled", knowledge_ids: [] },
-    };
-  }
+type KnowledgeSource = "local" | "aidp";
+type ScopeMode = ConversationKnowledgeScope["local"]["mode"];
+
+function scopeForSource(
+  source: KnowledgeSource,
+  mode: ScopeMode,
+  ids: string[] = []
+): ConversationKnowledgeScope {
+  // Select exactly one source, keeping the other source explicitly disabled.
   return {
     schema_version: 1,
-    local: { mode: "disabled", knowledge_ids: [] },
-    aidp: { mode: "disabled", kds_ids: [] },
+    local:
+      source === "local"
+        ? { mode, knowledge_ids: ids }
+        : { mode: "disabled", knowledge_ids: [] },
+    aidp:
+      source === "aidp"
+        ? { mode, kds_ids: ids }
+        : { mode: "disabled", kds_ids: [] },
   };
+}
+
+const normalizeScopeForSource = (
+  value: ConversationKnowledgeScope | null,
+  source: KnowledgeSource | null
+): ConversationKnowledgeScope => {
+  const scope = copyScope(value);
+  if (
+    !source ||
+    (scope.local.mode === "disabled" && scope.aidp.mode === "disabled")
+  ) {
+    return scope;
+  }
+  const selected = scope[source];
+  if (selected.mode !== "override") {
+    return scopeForSource(
+      source,
+      selected.mode === "inherit" ? "inherit" : "disabled"
+    );
+  }
+  const ids =
+    source === "local" ? scope.local.knowledge_ids : scope.aidp.kds_ids;
+  return scopeForSource(source, "override", ids);
 };
+
+function sameSelection(left: string[], right: string[]): boolean {
+  const rightIds = new Set(right);
+  return (
+    left.length === right.length &&
+    new Set(left).size === rightIds.size &&
+    left.every((id) => rightIds.has(id))
+  );
+}
+
+function buildScopeForSelection(
+  source: KnowledgeSource,
+  selectedIds: string[],
+  defaultSelectedIds: string[]
+): ConversationKnowledgeScope {
+  if (selectedIds.length === 0) return scopeForSource(source, "disabled");
+  if (sameSelection(selectedIds, defaultSelectedIds))
+    return scopeForSource(source, "inherit");
+  return scopeForSource(source, "override", selectedIds);
+}
+
+function scopePreview(
+  scope: ConversationKnowledgeScope,
+  localNames: ReadonlyMap<string, string>,
+  aidpNames: ReadonlyMap<string, string>
+): KnowledgeScopeEffectivePreview {
+  const localIds =
+    scope.local.mode === "override" ? scope.local.knowledge_ids : [];
+  const aidpIds = scope.aidp.mode === "override" ? scope.aidp.kds_ids : [];
+  return {
+    local: {
+      disabled: scope.local.mode === "disabled",
+      knowledge_ids: localIds,
+      display_names: localIds.map((id) => localNames.get(id) ?? id),
+    },
+    aidp: {
+      disabled: scope.aidp.mode === "disabled",
+      kds_ids: aidpIds,
+      display_names: aidpIds.map((id) => aidpNames.get(id) ?? id),
+    },
+  };
+}
 
 export const ConversationKnowledgeScopeModal: FC<
   ConversationKnowledgeScopeModalProps
@@ -400,81 +444,8 @@ export const ConversationKnowledgeScopeModal: FC<
   const updateSelectedValues = (source: "local" | "aidp", values: string[]) => {
     setSelectionTouched(true);
     setRestoreDefaultClicked(false);
-    setDraft((current) =>
-      source === "local"
-        ? {
-            ...current,
-            local: { mode: "override", knowledge_ids: values },
-            aidp: { mode: "disabled", kds_ids: [] },
-          }
-        : {
-            ...current,
-            local: { mode: "disabled", knowledge_ids: [] },
-            aidp: { mode: "override", kds_ids: values },
-          }
-    );
+    setDraft(scopeForSource(source, "override", values));
   };
-
-  const sameSelection = (left: string[], right: string[]) => {
-    const rightIds = new Set(right);
-    return (
-      left.length === right.length &&
-      new Set(left).size === rightIds.size &&
-      left.every((id) => rightIds.has(id))
-    );
-  };
-
-  const buildScopeForSelection = (
-    source: "local" | "aidp",
-    selectedIds: string[]
-  ): ConversationKnowledgeScope => {
-    if (selectedIds.length === 0) {
-      return {
-        schema_version: 1,
-        local: { mode: "disabled", knowledge_ids: [] },
-        aidp: { mode: "disabled", kds_ids: [] },
-      };
-    }
-    if (sameSelection(selectedIds, defaultSelectedIds)) {
-      return source === "local"
-        ? {
-            schema_version: 1,
-            local: { mode: "inherit", knowledge_ids: [] },
-            aidp: { mode: "disabled", kds_ids: [] },
-          }
-        : {
-            schema_version: 1,
-            local: { mode: "disabled", knowledge_ids: [] },
-            aidp: { mode: "inherit", kds_ids: [] },
-          };
-    }
-    return source === "local"
-      ? {
-          schema_version: 1,
-          local: { mode: "override", knowledge_ids: selectedIds },
-          aidp: { mode: "disabled", kds_ids: [] },
-        }
-      : {
-          schema_version: 1,
-          local: { mode: "disabled", knowledge_ids: [] },
-          aidp: { mode: "override", kds_ids: selectedIds },
-        };
-  };
-
-  const buildInheritScope = (
-    source: "local" | "aidp"
-  ): ConversationKnowledgeScope =>
-    source === "local"
-      ? {
-          schema_version: 1,
-          local: { mode: "inherit", knowledge_ids: [] },
-          aidp: { mode: "disabled", kds_ids: [] },
-        }
-      : {
-          schema_version: 1,
-          local: { mode: "disabled", knowledge_ids: [] },
-          aidp: { mode: "inherit", kds_ids: [] },
-        };
 
   const toggleKnowledgeBase = (source: "local" | "aidp", id: string) => {
     const currentValues =
@@ -522,48 +493,29 @@ export const ConversationKnowledgeScopeModal: FC<
       configuredSource === "local"
         ? draft.local.knowledge_ids
         : draft.aidp.kds_ids;
-    let nextScope = buildScopeForSelection(configuredSource, selectedIds);
-    if (
+    if (!validateLocalEmbeddingModels()) return;
+    const selectionUnchanged =
       !initialSelectionWasFiltered &&
       !selectionTouched &&
-      sameSelection(selectedIds, initialSelectedIds)
-    ) {
-      nextScope = normalizeScopeForSource(value, configuredSource);
-    }
-    if (restoreDefaultClicked) {
-      nextScope = buildInheritScope(configuredSource);
-    }
-    if (!validateLocalEmbeddingModels()) return;
-    const localNamesById = new Map(
-      localOptions.map((option) => [String(option.value), String(option.label)])
+      sameSelection(selectedIds, initialSelectedIds);
+    const nextScope = restoreDefaultClicked
+      ? scopeForSource(configuredSource, "inherit")
+      : selectionUnchanged
+        ? normalizeScopeForSource(value, configuredSource)
+        : buildScopeForSelection(
+            configuredSource,
+            selectedIds,
+            defaultSelectedIds
+          );
+    const preview = scopePreview(
+      nextScope,
+      new Map(
+        localOptions.map(({ value, label }) => [String(value), String(label)])
+      ),
+      new Map(
+        aidpOptions.map(({ value, label }) => [String(value), String(label)])
+      )
     );
-    const aidpNamesById = new Map(
-      aidpOptions.map((option) => [String(option.value), String(option.label)])
-    );
-    const preview: KnowledgeScopeEffectivePreview = {
-      local: {
-        disabled: nextScope.local.mode === "disabled",
-        knowledge_ids:
-          nextScope.local.mode === "override"
-            ? nextScope.local.knowledge_ids
-            : [],
-        display_names:
-          nextScope.local.mode === "override"
-            ? nextScope.local.knowledge_ids.map(
-                (id) => localNamesById.get(id) ?? id
-              )
-            : [],
-      },
-      aidp: {
-        disabled: nextScope.aidp.mode === "disabled",
-        kds_ids:
-          nextScope.aidp.mode === "override" ? nextScope.aidp.kds_ids : [],
-        display_names:
-          nextScope.aidp.mode === "override"
-            ? nextScope.aidp.kds_ids.map((id) => aidpNamesById.get(id) ?? id)
-            : [],
-      },
-    };
     setSaving(true);
     try {
       await onConfirm(nextScope, preview);

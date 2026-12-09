@@ -94,15 +94,16 @@ def stage(source):
     )
 
 
-def test_confirmation_keeps_the_new_user_identity_on_reentry(database):
+def test_confirmation_keeps_new_user_identity_and_metrics_start_on_reentry(database):
     turn = store.stage_turn(
         "scope", AgentRunReference(conversation_id=42, run_id="a" * 32), "actor", "tenant", 2,
-        {"query": "hello", "minio_files": None, "agent_id": 7, "chat_mode": "execution"},
+        {"query": "hello", "minio_files": None, "agent_id": 7, "chat_mode": "execution", "metrics_started_ns": 12345},
     )
 
     assert turn.source_user_message_id is None
     confirmed = store.confirm_turn(turn)
     assert confirmed.source_user_message_id == 60
+    assert confirmed.metrics_started_ns == 12345
     assert store.confirm_turn(turn) == confirmed
     assert store.pending_turn(42, "actor", "tenant") == confirmed
     with database.sessions() as session:

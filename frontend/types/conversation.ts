@@ -128,6 +128,8 @@ export interface ApiMessageAnnotation {
 }
 
 export interface ApiMessage {
+  /** Finalized statistics included directly on the assistant message in history responses. */
+  turn_metrics?: unknown;
   clarification_response?: unknown;
   annotations?: ApiMessageAnnotation[];
   status?: "pending" | "streaming" | "completed" | "failed" | "stopped";

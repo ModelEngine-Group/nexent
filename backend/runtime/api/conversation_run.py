@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from starlette.responses import Response
 
 from contracts.agent import AgentRequest
@@ -21,12 +22,13 @@ from contracts.errors.domain import domain_error_body
 from contracts.errors.exceptions import (
     AgentNotFoundError,
     ForbiddenError,
+    RunModelControlsError,
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
     ValidationError,
 )
-from backend.http.server.request_context import get_request_id
+from backend.http.server.request_context import ConversationRunRoute, get_request_id
 from gateway.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos.conversation_ingress import (
@@ -36,7 +38,7 @@ from runtime.agentos.conversation_ingress import (
     resume_cursorless_conversation,
 )
 
-router = APIRouter(prefix="/agent")
+router = APIRouter(prefix="/agent", route_class=ConversationRunRoute)
 
 
 @router.post("/run")
@@ -79,6 +81,7 @@ async def run_conversation(
             language="en" if request.cookies.get("NEXT_LOCALE") == "en" else "zh",
             timezone=timezone if timezone and len(timezone) <= 128 else None,
             idempotency_key=idempotency_key,
+            metrics_started_ns=getattr(request.state, "metrics_started_ns", None) if not agent_request.is_debug else None,
         )
         if agent_request.is_debug:
             return await open_debug_conversation(payload, actor, request, conversation_id)
@@ -87,6 +90,9 @@ async def run_conversation(
         return JSONResponse(status_code=404, content=domain_error_body(exc, get_request_id(request)))
     except ForbiddenError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ProviderCapabilityUnknown as exc:
+        error = RunModelControlsError("model_capacity_not_configured")
+        raise HTTPException(status_code=error.status_code, detail=error.to_detail()) from exc
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeServiceTimeoutError as exc:

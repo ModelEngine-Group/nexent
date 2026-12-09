@@ -2,10 +2,10 @@
 """Own projection, statistics and maintenance independently of Agent capture."""
 
 from contracts.constants import environment as config
-from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-from infrastructure.trace.trajectory_runtime import conversation_deleted
-from infrastructure.trace.trajectory_store import TrajectoryFileStore
 from infrastructure.rdb.trajectory.repository import ExecutionRepository
+from infrastructure.trace.trajectory_notifications import PublicationSubscriber
+from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
+from infrastructure.trace.trajectory_store import TrajectoryFileStore
 from nexent.core.concurrency import ManagedTaskSpec, ManagedThreadSpec
 from ops.services.trajectory.cleanup_schedule import read_policies
 from ops.services.trajectory.statistics import StatisticsWorker, SummaryWorker
@@ -28,8 +28,9 @@ class TrajectoryWorkers:
                 close_hook=self.processor.request_stop,
             ),
         )
+        subscriber = PublicationSubscriber(config.REDIS_BACKEND_URL) if config.REDIS_BACKEND_URL else None
         for name, worker in (
-            ("trajectory-summary-compensation", SummaryWorker(store, repository)),
+            ("trajectory-summary-compensation", SummaryWorker(store, repository, subscriber=subscriber)),
             ("trajectory-statistics-refresh", StatisticsWorker(store, repository)),
         ):
             self.workers.append(worker)
@@ -67,7 +68,7 @@ def create_maintenance_processor(settings):
         storage_mode=getattr(settings, "TRAJECTORY_STORAGE_MODE", "single_node"),
         initialize_storage=False,
     )
-    processor = LocalTrajectoryProcessor(
+    return LocalTrajectoryProcessor(
         store,
         lambda: None,
         maintenance_store=store,
@@ -75,5 +76,3 @@ def create_maintenance_processor(settings):
         cleanup_interval_seconds=settings.TRAJECTORY_CLEANUP_INTERVAL_SECONDS,
         cleanup_policy_provider=read_policies,
     )
-    processor.deleted_conversation_check = conversation_deleted
-    return processor

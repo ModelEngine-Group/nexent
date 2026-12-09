@@ -196,13 +196,13 @@ export function ModelSamplingFields(
         onClear={() => {
           const next = { ...control.value };
           delete next.temperature;
-          control.onChange(next);
+          control.onChange(next, ["temperature"]);
         }}
         disabled={
           control.disabled || control.disabledFields?.includes("temperature")
         }
         onChange={(temperature) =>
-          control.onChange({ ...control.value, temperature })
+          control.onChange({ ...control.value, temperature }, ["temperature"])
         }
       />
       <ParameterLevel
@@ -215,10 +215,10 @@ export function ModelSamplingFields(
         onClear={() => {
           const next = { ...control.value };
           delete next.top_p;
-          control.onChange(next);
+          control.onChange(next, ["top_p"]);
         }}
         disabled={control.disabled || control.disabledFields?.includes("top_p")}
-        onChange={(top_p) => control.onChange({ ...control.value, top_p })}
+        onChange={(top_p) => control.onChange({ ...control.value, top_p }, ["top_p"])}
       />
       <p className="text-xs text-muted-foreground">
         {t("modelParams.samplingInheritanceHint")}
@@ -231,7 +231,16 @@ export function ModelSamplingFields(
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          control.onChange({ ...control.defaultValue });
+          const keys = (["temperature", "top_p"] as const).filter(
+            (key) => !control.disabledFields?.includes(key)
+          );
+          const reset = { ...control.value };
+          for (const key of keys) {
+            const value = control.defaultValue[key];
+            if (value === undefined) delete reset[key];
+            else reset[key] = value;
+          }
+          control.onChange(reset, keys);
           setResetVersion((value) => value + 1);
         }}
       >

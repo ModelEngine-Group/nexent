@@ -69,7 +69,7 @@ export function AvatarDropdown({
   const displayName = useUserDisplayName();
   const { isLoading, logout, openLoginModal, openRegisterModal } =
     useAuthenticationContext();
-  const { appVersion } = useDeployment();
+  const { appVersion, enableInvitation } = useDeployment();
   const { config } = useGlobalConfigStore();
   const monitoringUrl = useAccountMonitoring();
   const { currentLanguage, handleLanguageChange } = useLanguageSwitch();
@@ -183,12 +183,16 @@ export function AvatarDropdown({
           label: t("auth.login"),
           onClick: () => openLoginModal(),
         },
-        {
-          key: "register",
-          icon: <UserRoundPlus size={20} />,
-          label: t("auth.register"),
-          onClick: () => openRegisterModal(),
-        },
+        ...(enableInvitation
+          ? [
+              {
+                key: "register",
+                icon: <UserRoundPlus size={20} />,
+                label: t("auth.register"),
+                onClick: () => openRegisterModal(),
+              },
+            ]
+          : []),
       ];
 
   const version = appVersion || APP_VERSION;

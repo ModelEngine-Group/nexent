@@ -43,6 +43,7 @@ from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.tools.prompt_registry import PromptToolPolicySnapshot, filter_effective_prompt_tools
 from nexent.core.utils.observer import ProcessType
 from nexent.monitor import get_monitoring_manager
+from nexent.monitor.phase_capture import trace_phase
 
 
 logger = logging.getLogger(__name__)
@@ -431,51 +432,59 @@ class JiuwenAdapter(AgentCoreAdapter):
         self.run_info.observer.add_message(self.run_info.agent_config.name, ProcessType.EXECUTION_LOGS, log_text)
 
     def prepare(self):
-        from nexent.core.agents.cores.jiuwen.native_dependencies import (
-            AgentCard, CollaborationAgent, LocalFunction, create_collaboration_host, create_deep_agent,
-        )
-        from nexent.core.agents.orchestration.children import child_invocation_factory
-        from nexent.core.agents.orchestration.execution import _get_default_agent_thread_manager
+        with trace_phase("agent.runtime.prepare"):
+            from nexent.core.agents.cores.jiuwen.native_dependencies import (
+                AgentCard,
+                CollaborationAgent,
+                LocalFunction,
+                create_collaboration_host,
+                create_deep_agent,
+            )
+            from nexent.core.agents.orchestration.children import child_invocation_factory
+            from nexent.core.agents.orchestration.execution import _get_default_agent_thread_manager
 
-        info = self.run_info
-        self.manager = info.thread_manager or _get_default_agent_thread_manager()
-        self.scope = info.cancellation_scope or RunCancellationScope(info.stop_event)
-        if self.scope.cancelled:
-            raise RunTerminated()
-        self.resources = AgentResources(
-            observer=info.observer, model_config_list=info.model_config_list, stop_event=info.stop_event,
-            redis_client=info.redis_client, sandbox_config=info.sandbox_config, minio_client=info.minio_client,
-            conversation_id=info.conversation_id, user_id=info.user_id, tenant_id=info.tenant_id,
-            workspace_path=info.workspace_path, workspace_run_id=info.workspace_run_id, minio_files=info.minio_files,
-            cancellation_scope=self.scope, user_context=info.user_context,
-            child_invocation_factory=child_invocation_factory(info, parallel_mode=lambda: self._child_context.get()[1]),
-            runtime_lifecycle=info.__dict__.get("_runtime_run_lifecycle"),
-        )
-        self.resources.core_run_info = info
-        native_tools, collaborators = [], []
-        resource_accesses = {}
-        for config in self.tool_configs:
-            if config.source == "mcp" or config.class_name == "ParallelExecutorTool":
-                continue
-            # The shared execution boundary owns one span for this actual call.
-            tool = self.resources.create_tool(config)
-            if _is_retriever_tool(tool):
-                # Retain the distinct retrieval phase, not a second TOOL span.
-                tool = _wrap_tool_with_monitoring(tool, info.agent_config.name, observer=info.observer)
-            name = config.name or tool.name
-            self.business_tools[name] = tool
-            if name in self.visible_tool_names:
-                file_tool = config.source in {"local", "builtin"} and config.class_name in FILE_TOOL_CLASSES
-                if self.native_parallel and file_tool:
-                    resource_accesses[name] = partial(file_accesses, config.class_name, tool, resources=self.resources)
-                native_tools.append(LocalFunction(
-                    self._tool_card(name=name, description=config.description or tool.description,
-                                    input_params=_tool_schema(tool.inputs),
-                                    parallel_safe=self.native_parallel and (file_tool or is_read_only_tool(config))),
-                    self._business_handler(name, tool.forward, workspace_operation=file_tool and self.native_parallel),
-                ))
-        # The actual backend determines whether a child can join the prepared Docker workspace.
-        self.resources.agent = SimpleNamespace(tools=self.business_tools, python_executor=None)
+            info = self.run_info
+            self.manager = info.thread_manager or _get_default_agent_thread_manager()
+            self.scope = info.cancellation_scope or RunCancellationScope(info.stop_event)
+            if self.scope.cancelled:
+                raise RunTerminated()
+            self.resources = AgentResources(
+                observer=info.observer, model_config_list=info.model_config_list, stop_event=info.stop_event,
+                redis_client=info.redis_client, sandbox_config=info.sandbox_config, minio_client=info.minio_client,
+                conversation_id=info.conversation_id, user_id=info.user_id, tenant_id=info.tenant_id,
+                workspace_path=info.workspace_path, workspace_run_id=info.workspace_run_id, minio_files=info.minio_files,
+                cancellation_scope=self.scope, user_context=info.user_context,
+                child_invocation_factory=child_invocation_factory(info, parallel_mode=lambda: self._child_context.get()[1]),
+                runtime_lifecycle=info.__dict__.get("_runtime_run_lifecycle"),
+            )
+            self.resources.core_run_info = info
+            native_tools, collaborators = [], []
+            resource_accesses = {}
+            for config in self.tool_configs:
+                if config.source == "mcp" or config.class_name == "ParallelExecutorTool":
+                    continue
+                # The shared execution boundary owns one span for this actual call.
+                tool = self.resources.create_tool(config)
+                if _is_retriever_tool(tool):
+                    # Retain the distinct retrieval phase, not a second TOOL span.
+                    tool = _wrap_tool_with_monitoring(tool, info.agent_config.name, observer=info.observer)
+                name = config.name or tool.name
+                self.business_tools[name] = tool
+                if name in self.visible_tool_names:
+                    file_tool = config.source in {"local", "builtin"} and config.class_name in FILE_TOOL_CLASSES
+                    if self.native_parallel and file_tool:
+                        resource_accesses[name] = partial(file_accesses, config.class_name, tool, resources=self.resources)
+                    card = self._tool_card(
+                        name=name, description=config.description or tool.description,
+                        input_params=_tool_schema(tool.inputs),
+                        parallel_safe=self.native_parallel and (file_tool or is_read_only_tool(config)),
+                    )
+                    handler = self._business_handler(
+                        name, tool.forward, workspace_operation=file_tool and self.native_parallel,
+                    )
+                    native_tools.append(LocalFunction(card, handler))
+            # The actual backend determines whether a child can join the prepared Docker workspace.
+            self.resources.agent = SimpleNamespace(tools=self.business_tools, python_executor=None)
         if info.parallel_child_mode != "read_only":
             self._bind_skill_sandbox()
         docker_workspace = getattr(self.resources.agent.python_executor, "_nexent_backend", None) == "docker"
