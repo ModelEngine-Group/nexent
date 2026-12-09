@@ -187,7 +187,7 @@ it("places shared HTTP settings outside each model's body configuration", async 
   });
   expect(screen.getByLabelText("modelProfile.headerValue")).toHaveAttribute(
     "type",
-    "password"
+    "text"
   );
   fireEvent.change(screen.getByPlaceholderText("https://api.example.com/v1"), {
     target: { value: "https://models.invalid/v1" },

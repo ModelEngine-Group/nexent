@@ -101,8 +101,8 @@ export function HttpHeadersEditor({
               )
             }
           />
-          <Input.Password
-            className="col-span-2 row-start-2 min-w-0 focus-within:!ring-2 focus-within:!ring-ring/60 @min-[21rem]:col-span-1 @min-[21rem]:row-start-auto"
+          <Input
+            className="col-span-2 row-start-2 min-w-0 focus-visible:!ring-2 focus-visible:!ring-ring/60 @min-[21rem]:col-span-1 @min-[21rem]:row-start-auto"
             aria-label={t("modelProfile.headerValue")}
             value={row.value ?? ""}
             placeholder={
@@ -111,7 +111,6 @@ export function HttpHeadersEditor({
                 : t("modelProfile.parameterValue")
             }
             variant="borderless"
-            visibilityToggle={row.value !== null && !!row.value}
             disabled={disabled}
             onChange={(event) =>
               update(
