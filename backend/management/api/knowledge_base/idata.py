@@ -12,8 +12,9 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 import logging
 from http import HTTPStatus
+from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 
 from contracts.errors.codes import ErrorCode
@@ -63,15 +64,19 @@ async def fetch_idata_knowledge_spaces_api(
 @router.get("/datasets")
 async def fetch_idata_datasets_api(
     idata_api_base: str = Query(..., description="iData API base URL"),
-    api_key: str = Query(..., description="iData API key"),
+    api_key: str | None = Query(None, description="Legacy iData API key"),
     user_id: str = Query(..., description="iData user ID"),
     knowledge_space_id: str = Query(..., description="Knowledge space ID"),
+    provider_api_key: Annotated[str | None, Header(alias="X-Provider-API-Key")] = None,
 ):
     """
     Fetch datasets (knowledge bases) from iData API.
 
     Returns knowledge bases in a format consistent with DataMate for frontend compatibility.
     """
+    api_key = provider_api_key or api_key
+    if api_key is None:
+        raise HTTPException(status_code=422, detail="iData API key is required")
     try:
         # Normalize URL by removing trailing slash
         idata_api_base = idata_api_base.rstrip("/")

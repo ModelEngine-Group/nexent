@@ -38,10 +38,15 @@ const getKnowledgeBaseConnectionScope = (
   config?: {
     serverUrl?: string;
     apiKey?: string;
+    userId?: string;
+    knowledgeSpaceId?: string;
     tenantId?: string;
   }
 ): string => {
   const serverUrl = config?.serverUrl?.trim() || "";
+  if (toolType === "dify_search" || toolType === "ragflow_search" || toolType === "idata_search") {
+    return JSON.stringify([serverUrl, config?.userId, config?.knowledgeSpaceId, fingerprintCredential(config?.apiKey)]);
+  }
   if (toolType !== "ind_aidp_search") {
     return serverUrl;
   }

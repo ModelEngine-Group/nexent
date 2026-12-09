@@ -16,10 +16,7 @@ import {
   getKbParamNameForSkill,
   ToolKbType,
 } from "@/components/tool-config";
-import {
-  useKnowledgeBasesForToolConfig,
-  useSyncKnowledgeBases,
-} from "@/hooks/useKnowledgeBaseSelector";
+import { useKnowledgeBasesForToolConfig } from "@/hooks/useKnowledgeBaseSelector";
 import {
   ParamDialog,
   ParamField,
@@ -117,6 +114,12 @@ export default function SkillConfigModal({
 
   // Knowledge base selector state
   const [kbSelectorVisible, setKbSelectorVisible] = useState(false);
+  const [kbConnection, setKbConnection] = useState<{
+    serverUrl?: string;
+    apiKey?: string;
+    userId?: string;
+    knowledgeSpaceId?: string;
+  }>();
   const [currentKbParamIndex, setCurrentKbParamIndex] = useState<number | null>(
     null
   );
@@ -127,12 +130,11 @@ export default function SkillConfigModal({
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Fetch knowledge bases based on skill tool type
-  const { data: knowledgeBases = [], isLoading: kbLoading } =
-    useKnowledgeBasesForToolConfig(skillToolType);
-
-  // Sync knowledge bases based on skill tool type
-  const { syncKnowledgeBases, isSyncing } = useSyncKnowledgeBases();
+  const { data: knowledgeBases = [], isFetching: kbLoading, refetch: refreshKnowledgeBases } =
+    useKnowledgeBasesForToolConfig(
+      isOpen && skillRequiresKbSelection && kbSelectorVisible ? skillToolType : null,
+      kbConnection
+    );
 
   // Sync selectedKbDisplayNames when knowledgeBases or selectedKbIds changes
   useEffect(() => {
@@ -151,6 +153,7 @@ export default function SkillConfigModal({
       setHasSubmitted(false);
       setKbSelectorVisible(false);
       setCurrentKbParamIndex(null);
+      setKbConnection(undefined);
     }
   }, [isOpen]);
 
@@ -232,6 +235,17 @@ export default function SkillConfigModal({
 
   // Open knowledge base selector for index_names parameter
   const openKbSelector = (paramIndex: number) => {
+    const getText = (name: string) => {
+      const value = currentParams.find((param) => param.name === name)?.value;
+      return typeof value === "string" ? value.trim() || undefined : undefined;
+    };
+
+    setKbConnection({
+      serverUrl: getText("server_url"),
+      apiKey: getText("api_key"),
+      userId: getText("user_id"),
+      knowledgeSpaceId: getText("knowledge_space_id"),
+    });
     setCurrentKbParamIndex(paramIndex);
     setKbSelectorVisible(true);
   };
@@ -545,14 +559,14 @@ export default function SkillConfigModal({
         isLoading={kbLoading}
         onSync={async () => {
           try {
-            await syncKnowledgeBases(skillToolType);
+            await refreshKnowledgeBases({ throwOnError: true });
             message.success(t("knowledgeBase.message.syncSuccess"));
           } catch (error) {
             log.error("Failed to sync knowledge bases:", error);
             message.error(t("knowledgeBase.message.syncError"));
           }
         }}
-        syncLoading={!!kbLoading || !!isSyncing}
+        syncLoading={kbLoading}
       />
     </ParamDialog>
   );

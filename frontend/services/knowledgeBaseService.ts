@@ -105,11 +105,10 @@ class KnowledgeBaseService {
     // Call backend proxy endpoint to avoid CORS issues
     const url = new URL(API_ENDPOINTS.dify.datasets, window.location.origin);
     url.searchParams.set("dify_api_base", difyApiBase);
-    url.searchParams.set("api_key", apiKey);
 
     const response = await fetch(url.toString(), {
       method: "GET",
-      headers: getAuthHeaders(),
+      headers: { ...getAuthHeaders(), "X-Provider-API-Key": apiKey },
     });
 
     const result = await response.json();
@@ -195,11 +194,10 @@ class KnowledgeBaseService {
         globalThis.location.origin
       );
       url.searchParams.set("ragflow_api_base", ragflowApiBase);
-      url.searchParams.set("api_key", apiKey);
 
       const response = await fetch(url.toString(), {
         method: "GET",
-        headers: getAuthHeaders(),
+        headers: { ...getAuthHeaders(), "X-Provider-API-Key": apiKey },
       });
 
       const result = await response.json();
@@ -303,13 +301,12 @@ class KnowledgeBaseService {
     try {
       const url = new URL(API_ENDPOINTS.idata.datasets, window.location.origin);
       url.searchParams.set("idata_api_base", idataApiBase);
-      url.searchParams.set("api_key", apiKey);
       url.searchParams.set("user_id", userId);
       url.searchParams.set("knowledge_space_id", knowledgeSpaceId);
 
       const response = await fetch(url.toString(), {
         method: "GET",
-        headers: getAuthHeaders(),
+        headers: { ...getAuthHeaders(), "X-Provider-API-Key": apiKey },
       });
 
       const result = await response.json();
