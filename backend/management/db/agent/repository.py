@@ -612,11 +612,13 @@ def query_agent_list_candidates_by_tenant_id(
         AgentInfo.tenant_id == tenant_id,
         AgentInfo.version_no == 0,
         AgentInfo.delete_flag != "Y",
-        or_(AgentInfo.agent_origin.is_(None), AgentInfo.agent_origin != "SYSTEM"),
-        or_(AgentInfo.system_key.is_(None), AgentInfo.system_key == ""),
     ]
     if not include_disabled:
         conditions.append(AgentInfo.enabled.is_(True))
+    conditions.extend([
+        or_(AgentInfo.agent_origin.is_(None), AgentInfo.agent_origin != "SYSTEM"),
+        or_(AgentInfo.system_key.is_(None), AgentInfo.system_key == ""),
+    ])
     with get_db_session() as session:
         rows = (
             session.query(*columns)
