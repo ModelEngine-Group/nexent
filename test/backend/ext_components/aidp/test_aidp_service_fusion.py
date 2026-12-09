@@ -194,9 +194,9 @@ class TestChunkSearchImpl:
             "logical_operator": "or",
             "conditions": [{
                 "name": "original_file_name",
-                # Real AIDP rejects "=" on string fields (400 code 1002);
-                # "contains" is the verified operator for the file-name filter.
-                "comparison_operator": "contains",
+                # The chunk search is scoped to one exact original file name;
+                # "is" prevents similarly named files from leaking in.
+                "comparison_operator": "is",
                 "value": "演示.pdf",
             }],
         }
