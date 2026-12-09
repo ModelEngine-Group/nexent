@@ -4,7 +4,9 @@
 
 from contextlib import contextmanager
 from copy import deepcopy
+from hashlib import sha256
 from pathlib import Path
+from shutil import copyfile
 import sys
 from zipfile import ZipFile
 
@@ -14,28 +16,40 @@ import pytest
 from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend"), str(ROOT / "sdk")]
 
 from backend.http.server.exception_handlers import register_exception_handlers
+from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES, read_official_declaration
 from management.api.skill import skill as api
 from management.db.skill import repository
 from management.db.models import ToolInfo
 from management.services.skill import service, transfer
 
-PACKAGE = "search-web-tavily"
-TOOL = "tavily_search"
 TENANT = "fixture-tenant"
 
 
 @pytest.mark.case_id("SKILL-OFFICIAL-INSTALL-D2-001")
 @pytest.mark.stage("D2")
-def test_official_single_tool_install(monkeypatch, tmp_path):
-    archive = tmp_path / f"{PACKAGE}.zip"
-    manifest = f"---\nname: {PACKAGE}\ndescription: Fixture\nallowed-tools: [{TOOL}]\n---\nOriginal."
-    with ZipFile(archive, "w") as package:
-        package.writestr(f"{PACKAGE}/SKILL.md", manifest)
+@pytest.mark.parametrize("bundled", [None, *sorted(OFFICIAL_SINGLE_TOOL_PACKAGES)])
+def test_official_single_tool_install(monkeypatch, tmp_path, bundled):
+    package_name = bundled or "search-web-tavily"
+    archive = tmp_path / f"{package_name}.zip"
+    if bundled:
+        directory = ROOT / "deploy/docker/assets/official-skills-zip"
+        tool_name = read_official_declaration(directory, package_name)["declared_tool_name"]
+        copyfile(directory / archive.name, archive)
+    else:
+        tool_name = "tavily_search"
+        manifest = f"---\nname: {package_name}\ndescription: Fixture\nallowed-tools: [{tool_name}]\n---\nOriginal."
+        with ZipFile(archive, "w") as package:
+            package.writestr(f"{package_name}/SKILL.md", manifest)
+    with ZipFile(archive) as package:
+        bundled_files = {Path(entry.filename).relative_to(package_name).as_posix(): package.read(entry)
+                         for entry in package.infolist() if not entry.is_dir()}
+    installed_path = tmp_path / "installed" / package_name
 
     engine = create_engine(
         "sqlite://",
@@ -53,6 +67,7 @@ def test_official_single_tool_install(monkeypatch, tmp_path):
         Column("is_available", Integer),
     )
     installed = {}
+    provenance = {}
     writes = []
 
     @contextmanager
@@ -67,6 +82,7 @@ def test_official_single_tool_install(monkeypatch, tmp_path):
     def save_skill(data, tenant, **kwargs):
         assert tenant == TENANT
         installed[data["name"]] = deepcopy(data)
+        provenance.update(kwargs["official_package"])
         return deepcopy(data)
 
     monkeypatch.setattr(repository, "get_db_session", sessions)
@@ -100,8 +116,8 @@ def test_official_single_tool_install(monkeypatch, tmp_path):
     app = FastAPI()
     register_exception_handlers(app)
     app.include_router(api.router)
-    request = {"skill_names": [PACKAGE]}
-    base_tool = dict(name=TOOL, author=TENANT, source="local", delete_flag="N", is_available=1)
+    request = {"skill_names": [package_name]}
+    base_tool = dict(name=tool_name, author=TENANT, source="local", delete_flag="N", is_available=1)
 
     try:
         tools.create(engine)
@@ -117,16 +133,34 @@ def test_official_single_tool_install(monkeypatch, tmp_path):
             missing = client.post("/skills/install", json=request)
             assert missing.status_code == 400, missing.text
             assert missing.json()["details"]["reason"] == "missing_local_tool"
-            assert missing.json()["details"]["tool_name"] == TOOL
-            assert installed == {} and writes == []
+            assert missing.json()["details"]["tool_name"] == tool_name
+            assert installed == {} and provenance == {} and writes == []
+            assert not installed_path.exists()
 
             with engine.begin() as conn:
                 conn.execute(tools.insert(), {**base_tool, "tool_id": 5})
             created = client.post("/skills/install", json=request)
             assert created.status_code == 200, created.text
-            assert created.json()["installed"] == [PACKAGE]
+            assert created.json()["installed"] == [package_name]
             assert created.json()["total"] == 1
-            assert installed[PACKAGE]["tool_ids"] == [5]
+            assert installed[package_name]["tool_ids"] == [5]
+            assert provenance["name"] == package_name
+            digest = sha256()
+            installed_files = [path for path in sorted(installed_path.rglob("*")) if path.is_file()]
+            assert {path.relative_to(installed_path).as_posix() for path in installed_files} == set(bundled_files)
+            for path in installed_files:
+                file = path.relative_to(installed_path).as_posix()
+                contents = bundled_files[file]
+                assert path.read_bytes() == contents
+                digest.update(file.encode("utf-8") + b"\x00")
+                digest.update(sha256(contents).digest())
+            assert digest.hexdigest() == provenance["sha256"]
+            if bundled:
+                assert installed[package_name]["config_schemas"]
+                assert installed[package_name]["config_values"]
+                configuration = yaml.safe_load(bundled_files["config/config.yaml"])
+                assert all(value in (None, "") for field, value in configuration.items()
+                           if field == "password" or field.endswith("api_key"))
             original = deepcopy(installed)
             assert writes == ["extract"]
 
@@ -135,7 +169,9 @@ def test_official_single_tool_install(monkeypatch, tmp_path):
             ambiguous = client.post("/skills/install", json=request)
             assert ambiguous.status_code == 400, ambiguous.text
             assert ambiguous.json()["details"]["reason"] == "ambiguous_local_tool"
-            assert ambiguous.json()["details"]["tool_name"] == TOOL
+            assert ambiguous.json()["details"]["tool_name"] == tool_name
             assert installed == original and writes == ["extract"]
+            assert provenance["sha256"] == digest.hexdigest()
+            assert all((installed_path / file).read_bytes() == contents for file, contents in bundled_files.items())
     finally:
         engine.dispose()

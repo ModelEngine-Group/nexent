@@ -22,6 +22,7 @@ change:
     - Only active available Local Tool records in the destination tenant qualify, with unambiguous resolution.
     - An invalid first installation or refresh has no definition, relation or file write.
     - Tenant creation registers static Tools before installing a requested scoped official ZIP.
+    - All scoped package guides and examples use registered callable inputs, and constructor YAML matches Tool metadata without embedded credentials.
     - Shared patches preserve supplied false and zero, clear overrides on null, and redact credentials.
     - Official Skill recommendation deduplicates only a currently eligible authorized Local Tool and checks shared config readiness.
     - Unscoped official and custom upload paths preserve their existing policy.

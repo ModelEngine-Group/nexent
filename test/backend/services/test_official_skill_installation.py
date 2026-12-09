@@ -2,13 +2,18 @@
 
 """Regression coverage for trusted single-tool official ZIP installation."""
 
+import ast
 from contextlib import nullcontext
+import json
+import re
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
 import yaml
+
+from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES, read_official_declaration
 
 PACKAGE = "search-web-tavily"
 TENANT = "tenant-1"
@@ -137,3 +142,50 @@ def test_official_zip_refresh_rejects_ambiguous_dependency(official_install, ski
     manager.save_skill.assert_not_called()
     extract.assert_not_called()
     delete.assert_not_called()
+
+
+@pytest.fixture(scope="module")
+def bundled_tool_catalog():
+    from management.services.tool.discovery import get_local_tools
+
+    return {tool.name: tool for tool in get_local_tools()}
+
+
+@pytest.mark.parametrize("name", sorted(OFFICIAL_SINGLE_TOOL_PACKAGES))
+def test_official_bundle_matches_registered_tool_contract(name, bundled_tool_catalog):
+    directory = Path(__file__).resolve().parents[3] / "deploy/docker/assets/official-skills-zip"
+    declaration = read_official_declaration(directory, name)
+    assert declaration is not None
+    tool = bundled_tool_catalog[declaration["declared_tool_name"]]
+    inputs = json.loads(tool.inputs)
+    specs = {field["name"]: field for field in tool.params}
+    with ZipFile(directory / f"{name}.zip") as archive:
+        schema = yaml.safe_load(archive.read(f"{name}/config/schema.yaml"))
+        config = yaml.safe_load(archive.read(f"{name}/config/config.yaml"))
+        assert set(schema) == set(config) == set(specs)
+        for field, metadata in schema.items():
+            registered = specs[field]
+            assert metadata["type"] == registered["type"]
+            assert metadata["required"] is not registered["optional"]
+            if "default" in registered:
+                assert config[field] == registered["default"]
+            else:
+                assert config[field] in (None, "", [])
+            if "constraints" in registered:
+                assert metadata["constraints"] == registered["constraints"]
+
+        for page in ("SKILL.md", "examples.md"):
+            guide = archive.read(f"{name}/{page}").decode("utf-8")
+            assert "绑定配置" in guide
+            source = re.findall(r"<code>(.*?)</code>", guide, re.DOTALL)
+            calls = [
+                call for block in source for call in ast.walk(ast.parse(block.strip()))
+                if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == tool.name
+            ]
+            assert calls
+            for call in calls:
+                assert not call.args
+                assert {keyword.arg for keyword in call.keywords} <= set(inputs)
+                assert {field for field, spec in inputs.items() if not spec.get("nullable")} <= {
+                    keyword.arg for keyword in call.keywords
+                }
