@@ -162,15 +162,24 @@ function GroupTreeBox({
   const rootHighlighted = editMode && isOver && dragActiveId != null;
   return (
     <div
-      className={`${CARD_SURFACE} flex min-h-0 w-[400px] shrink-0 flex-col overflow-hidden transition-shadow`}
+      className={`${CARD_SURFACE} flex min-h-0 w-[400px] shrink-0 flex-col overflow-hidden transition-colors`}
       style={{
         maxHeight: ROW_MAX_HEIGHT,
+        // The ring has to wrap the whole card, header and selection footer
+        // included. An inset box-shadow sits below any child that paints its
+        // own background, and both the header (colorPrimaryBg) and the footer
+        // (colorErrorBg) do — so the ring used to disappear for those two
+        // bands and read as a broken edge. An outline is painted above the
+        // children, and outline-offset -1px keeps it on top of the card's own
+        // gray border instead of adding a second line outside it.
+        //
         // An active drop target must win over the passive edit-mode ring.
-        boxShadow: rootHighlighted
-          ? `inset 0 0 0 1px ${token.colorPrimary}`
+        outline: rootHighlighted
+          ? `1px solid ${token.colorPrimary}`
           : editMode
-            ? `inset 0 0 0 1px ${token.colorPrimaryBorder}`
+            ? `1px solid ${token.colorPrimaryBorder}`
             : undefined,
+        outlineOffset: "-1px",
       }}
     >
       <div
