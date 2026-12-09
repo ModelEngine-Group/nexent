@@ -568,8 +568,6 @@ export default function GroupMembersPanel({
         ) : (
           <div className="flex justify-end gap-2">
             <Button
-              size="small"
-              type="text"
               icon={<ListChecks className="h-4 w-4" />}
               onClick={() => setSelectMode(true)}
             >
