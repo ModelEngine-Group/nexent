@@ -56,7 +56,10 @@ def test_list_serializes_metadata_and_filters_owned_active_pins(session, convers
     for predicate in ("created_by = 'user'", "delete_flag = 'N'",
                       "workbench_pinned_at IS NOT NULL"):
         assert predicate in query
-    assert "workbench_config IS NULL AND (EXISTS" in query
+    assert (
+        "NOT (NOT (nexent.conversation_record_t.workbench_config IS NOT NULL AND "
+        "nexent.conversation_record_t.workbench_config != 'null'::jsonb) AND (EXISTS"
+    ) in query
     assert "system_key = 'nl2agent_main'" in query
     assert "CASE WHEN" in query and "THEN 'workbench' ELSE 'agent_chat' END" in query
     assert "nl2agent_main" in query and "nl2skill_main" in query

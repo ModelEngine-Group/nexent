@@ -33,7 +33,7 @@ from infrastructure.agent_output.artifacts import (
 )
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
-from infrastructure.rdb.conversation_admission_state import reject_unconfirmed_turn
+from infrastructure.rdb.conversation_admission_state import PreparedTurn, reject_unconfirmed_turn
 from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable, release_workbench_debug_grant
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
@@ -75,9 +75,8 @@ async def open_conversation(payload: CompatibilityConversationRun, actor: Servic
     return await open_staged_conversation(staged, actor)
 
 
-async def open_staged_conversation(
-    staged, actor, *, include_journal_controls=True, complete_answer=False,
-) -> Response:
+async def admit_staged_conversation(staged, actor: ServicePrincipal) -> PreparedTurn | Response:
+    """Admit and confirm a saved turn before exposing a live journal."""
     snapshot = staged.snapshot
     reference = AgentRunReference(conversation_id=snapshot.conversation_id, run_id=snapshot.run_id)
     try:
@@ -105,6 +104,17 @@ async def open_staged_conversation(
     if confirmed.reference != reference:
         raise RuntimeServiceUnavailableError("Confirmed a different conversation run")
 
+    return confirmed
+
+
+async def open_staged_conversation(
+    staged, actor, *, include_journal_controls=True, complete_answer=False,
+) -> Response:
+    confirmed = await admit_staged_conversation(staged, actor)
+    if isinstance(confirmed, Response):
+        return confirmed
+    reference = confirmed.reference
+    snapshot = staged.snapshot
     cursor = AgentResume(**reference.model_dump())
     upstream = await resume_run(cursor, actor)
 

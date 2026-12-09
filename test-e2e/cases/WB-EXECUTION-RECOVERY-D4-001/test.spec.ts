@@ -22,6 +22,14 @@ journey("WB-EXECUTION-RECOVERY-D4-001", async ({ page, contract }) => {
     { type: "parse", content: "print('SECOND-CODE')", unit_index: 2 }, metric(2, 3, 3)];
   const suffix = [{ type: "parse", content: "print('THIRD-CODE')", unit_index: 4 }, metric(3, 4, 5),
     { type: "final_answer", content: "EXECUTION-COMPLETE", unit_index: 6 }];
+  const turnMetrics = {
+    schema_version: 1, run_id: "execution-recovery", server_e2e_ms: 9250,
+    usage: {}, context: {}, compaction: {},
+  };
+  const completedMetrics = {
+    type: "turn_metrics",
+    content: { assistant_message_id: 2, turn_metrics: turnMetrics },
+  };
   const messages: Record<number, Array<Record<string, any>>> = {
     91: [{ role: "user", message_id: 1, message: "Execute three code actions" },
       { role: "assistant", message_id: 2, status: "streaming", message: [] }],
@@ -160,11 +168,14 @@ journey("WB-EXECUTION-RECOVERY-D4-001", async ({ page, contract }) => {
     await open("Execution recovery fixture");
     await expect(page.getByRole("button", { name: /^Executed code python$/i })).toHaveCount(2);
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
-    messages[91][1] = { ...messages[91][1], status: "completed", message: [...prefix, ...suffix] };
-    await page.evaluate(events => (window as any).__executionFixture.complete(events), suffix);
+    messages[91][1] = {
+      ...messages[91][1], status: "completed", message: [...prefix, ...suffix], turn_metrics: turnMetrics,
+    };
+    await page.evaluate(events => (window as any).__executionFixture.complete(events), [...suffix, completedMetrics]);
     await expect(page.getByText("EXECUTION-COMPLETE", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Executed code python$/i })).toHaveCount(3);
-    await expect(page.getByText("9.00s", { exact: true })).toBeVisible();
+    const serverTime = page.getByTestId("turn-server-time").filter({ hasText: /^9\.25s$/ });
+    await expect(serverTime).toBeVisible();
     const requests = await page.evaluate(() =>
       (window as any).__executionFixture.requests.filter(
         (request: { conversation_id: number }) => Number(request.conversation_id) === 91,
@@ -176,7 +187,7 @@ journey("WB-EXECUTION-RECOVERY-D4-001", async ({ page, contract }) => {
     expect(requests.every((r: any) => r.is_resume && r.enable_plan === false)).toBe(true);
     await page.reload();
     await expect(page.getByRole("button", { name: /^Executed code python$/i })).toHaveCount(3);
-    await expect(page.getByText("9.00s", { exact: true })).toBeVisible();
+    await expect(serverTime).toBeVisible();
   });
   await contract.step(contract.expectedIds("steps")[2], async () => {
     await open("Stopped execution fixture"); await expect(page.getByText("已停止", { exact: true })).toBeVisible();

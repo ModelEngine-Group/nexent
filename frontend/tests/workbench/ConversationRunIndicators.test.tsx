@@ -154,12 +154,17 @@ async function setup(agentChat = false) {
         expect(runtime.thread.getState().isRunning).toBe(true)
       );
     },
-    finish: async (failed = false) => {
+    finish: async (failed = false, visibility: DocumentVisibilityState = "visible") => {
       fail = failed;
-      await act(async () => finish());
-      await waitFor(() =>
-        expect(runtime.thread.getState().isRunning).toBe(false)
-      );
+      const visibilityState = vi.spyOn(document, "visibilityState", "get").mockReturnValue(visibility);
+      try {
+        await act(async () => finish());
+        await waitFor(() =>
+          expect(runtime.thread.getState().isRunning).toBe(false)
+        );
+      } finally {
+        visibilityState.mockRestore();
+      }
     },
     close: async () => {
       await act(async () => {
@@ -201,7 +206,7 @@ it.each([false, true])(
         screen.getByRole("status", { name: "chat.threadList.running" })
       ).toBeInTheDocument();
       fireEvent.click(screen.getByLabelText("Conversation input"));
-      await h.finish();
+      await h.finish(false, "hidden");
       expect(
         screen.getByTitle("chat.threadList.completed")
       ).toBeInTheDocument();
@@ -226,6 +231,7 @@ it.each([false, true])(
         screen.queryByTitle("chat.threadList.completed")
       ).not.toBeInTheDocument();
       await h.finish();
+      expect(screen.queryByTitle("chat.threadList.completed")).not.toBeInTheDocument();
       fireEvent.click(screen.getByText("History 1"));
       await waitFor(() =>
         expect(
@@ -289,7 +295,7 @@ it("clears completion on keyboard input and preserves it through a list refresh"
   const h = await setup();
   try {
     await h.start();
-    await h.finish();
+    await h.finish(false, "hidden");
     await act(async () => h.runtime.threads.reload());
     expect(screen.getByTitle("chat.threadList.completed")).toBeInTheDocument();
     fireEvent.keyDown(screen.getByLabelText("Conversation input"), {
@@ -325,14 +331,14 @@ it("maps a newly persisted conversation to the same completion and clears it on 
   try {
     await act(async () => h.runtime.threads.switchToNewThread());
     await h.start();
-    await h.finish();
+    await h.finish(false, "hidden");
     expect(h.runtime.threads.mainItem.getState().remoteId).toBe("3");
     expect(screen.getByTitle("chat.threadList.completed")).toBeInTheDocument();
     await h.start();
     expect(
       screen.queryByTitle("chat.threadList.completed")
     ).not.toBeInTheDocument();
-    await h.finish();
+    await h.finish(false, "hidden");
     expect(screen.getByTitle("chat.threadList.completed")).toBeInTheDocument();
   } finally {
     await h.close();
@@ -348,7 +354,7 @@ it("uses the server identity registry for Agent rows while the local runtime kee
     expect(
       row.querySelector('[role="status"].animate-spin')
     ).toBeInTheDocument();
-    await h.finish();
+    await h.finish(false, "hidden");
     expect(row.querySelector('span[role="status"]')).toBeInTheDocument();
     fireEvent.click(row);
     expect(row.querySelector('span[role="status"]')).not.toBeInTheDocument();

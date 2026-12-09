@@ -270,16 +270,19 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
     return ConversationSnapshot(snapshot, knowledge[0] if knowledge else None, workbench, old_workbench_version)
 
 
-async def _stage_claimed(payload, request, actor, *, northbound=False):
+async def _stage_claimed(payload, request, actor, *, northbound=False, first_job=None):
     user, tenant = actor.user_id, actor.tenant_id
     scope = conversation_claim_scope(user, tenant, payload.idempotency_key)
     try:
-        saved_user = None
+        saved_user = first_job.source if first_job is not None else None
         created = request.conversation_id is None
         if created and request.clarification_response is not None:
             raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Clarification requires an existing conversation")
         if created:
-            conversation_id = await _io("prepared-turn-sequence", store.allocate_conversation_id)
+            conversation_id = (
+                first_job.reference.conversation_id if first_job is not None
+                else await _io("prepared-turn-sequence", store.allocate_conversation_id)
+            )
             conversation, boundary = {}, 0
         else:
             conversation_id = request.conversation_id
@@ -334,7 +337,8 @@ async def _stage_claimed(payload, request, actor, *, northbound=False):
             "prepared-turn-stage", store.stage_turn, scope, reference, user, tenant, boundary, user_turn,
             initial_title=initial_title, selected_model_id=None if northbound else request.model_id,
             model_parameter_preferences=request.model_parameter_preferences,
-            **({"saved_user": saved_user, "retry_user": True} if saved_user is not None else {}),
+            **({"saved_user": saved_user, "retry_user": first_job is None} if saved_user is not None else {}),
+            **({"first_lease": first_job.lease, "first_opening_events": opening_events} if first_job is not None else {}),
         )
         return PreparedConversationIngress(
             snapshot=snapshot, created=created, opening_events=opening_events, workbench_version=snapshot.workbench_config_version,
@@ -342,10 +346,11 @@ async def _stage_claimed(payload, request, actor, *, northbound=False):
             source_user_message_index=saved_user.message_index if saved_user else None,
         )
     except Exception as exc:
-        await _io(
-            "prepared-turn-reject-claim", set_conversation_admission, scope, payload.claimed_run_id, user, tenant,
-            conversation_id=None, journal_available=False,
-        )
+        if first_job is None:
+            await _io(
+                "prepared-turn-reject-claim", set_conversation_admission, scope, payload.claimed_run_id, user, tenant,
+                conversation_id=None, journal_available=False,
+            )
         error = _preparation_error(exc)
         if error is not None:
             raise error from exc
