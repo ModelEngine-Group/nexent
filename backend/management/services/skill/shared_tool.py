@@ -2,10 +2,6 @@
 
 """Persist the shared configuration of a trusted, single-tool Skill binding."""
 
-import json
-from math import isfinite
-from urllib.parse import urlsplit
-
 from sqlalchemy import select
 
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
@@ -13,6 +9,9 @@ from contracts.errors.exceptions import AgentDraftEditError, ResourceBindingErro
 from contracts.tool import ToolInstanceInfoRequest
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
+from infrastructure.shared_tool_configuration import (
+    _public_values, _sensitive, _specs, merge_shared_values as merge_shared_values,
+)
 from management.db.agent.version import lock_agent_versions
 from management.db.models import SkillInfo, SkillInstance, SkillToolRelation, ToolInfo, ToolInstance
 from management.db.skill.repository import create_or_update_skill_by_skill_info
@@ -70,92 +69,6 @@ def _tool_instance(session, tenant_id, agent_id, tool_id, version_no=0):
     return _single_instance(session, _instances(ToolInstance, tenant_id, agent_id, version_no).where(
         ToolInstance.tool_id == tool_id,
     ))
-
-
-def _sensitive(name):
-    key = "".join(character for character in name.lower() if character.isalnum())
-    return any(marker in key for marker in ("apikey", "password", "token", "secret", "authorization", "credential"))
-
-
-def _specs(tool):
-    return {spec["name"]: spec for spec in tool.get("params") or [] if spec.get("name")}
-
-
-def _empty(value):
-    return value is None or value == [] or (isinstance(value, str) and not value.strip())
-
-
-def _valid_type(kind, value):
-    if kind == "integer":
-        return type(value) is int
-    if kind in ("number", "float"):
-        return type(value) in (int, float) and isfinite(value)
-    expected = {"string": str, "boolean": bool, "array": list, "object": dict}.get(kind)
-    return expected is None or isinstance(value, expected)
-
-
-def merge_shared_values(tool, previous, changes):
-    """Apply submitted fields and validate the resulting constructor options."""
-    from management.services.tool.configuration import _apply_param_constraints
-
-    specs = _specs(tool)
-    if changes.keys() - specs.keys():
-        raise ValidationError("Unknown Tool configuration field")
-    result = {name: value for name, value in (previous or {}).items() if name in specs}
-    for name, value in changes.items():
-        if value is None:
-            result.pop(name, None)
-        elif not (_sensitive(name) and value == "********"):
-            result[name] = value
-    for name, spec in specs.items():
-        value = result.get(name, spec.get("default"))
-        if name == "dataset_ids" and tool["name"] == "dify_search" and not _empty(value):
-            try:
-                ids = json.loads(value) if isinstance(value, str) else value
-                if not isinstance(ids, list) or not ids or not all(isinstance(item, str) and item.strip() for item in ids):
-                    raise ValueError
-            except ValueError:
-                raise ValidationError("dataset_ids must be a non-empty array of IDs") from None
-            value = json.dumps(ids)
-            if name in result:
-                result[name] = value
-        if _empty(value):
-            if not spec.get("optional", True):
-                raise ValidationError(f"Missing required Tool configuration field: {name}")
-            continue
-        if isinstance(value, str) and spec.get("type") in ("array", "object"):
-            try:
-                value = json.loads(value)
-            except ValueError:
-                raise ValidationError(f"Invalid Tool configuration field: {name}") from None
-            if name in result:
-                result[name] = value
-        if not _valid_type(spec.get("type"), value):
-            raise ValidationError(f"Invalid Tool configuration field: {name}")
-        if spec.get("enum") and value not in spec["enum"]:
-            raise ValidationError(f"Invalid Tool configuration field: {name}")
-        if spec.get("constraints"):
-            _apply_param_constraints(tool["name"], name, spec.get("type") or "", value, spec["constraints"])
-    return result
-
-
-def _public_values(tool, params):
-    values, configured = {}, []
-    for name, spec in _specs(tool).items():
-        value = (params or {}).get(name, spec.get("default"))
-        secret_url = False
-        if name.endswith("url") and isinstance(value, str):
-            try:
-                url = urlsplit(value)
-                secret_url = bool(url.username or url.password or url.query or url.fragment)
-            except ValueError:
-                secret_url = True
-        if _sensitive(name) or secret_url:
-            if not _empty(value):
-                configured.append(name)
-        elif value is not None:
-            values[name] = value
-    return values, configured
 
 
 def _lock(session, agent_id, tenant_id):

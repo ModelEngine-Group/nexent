@@ -91,7 +91,7 @@ from infrastructure.rdb.conversation_history import (
     read_northbound_input_history,
 )
 from infrastructure.rdb.model_records import get_model_by_model_id, get_resolved_model_record
-from infrastructure.workbench_plan import resolve_runtime_workbench_plan
+from infrastructure.workbench_plan import read_shared_workbench_records, resolve_runtime_workbench_plan
 
 
 async def _io(name, fn, *args, **kwargs):
@@ -209,9 +209,11 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
         root = plan.root.identity
         policy = plan.root.published_snapshot
         if workbench.knowledge_scope is not None:
+            records = read_shared_workbench_records(plan, tenant)
             knowledge = resolve_runtime_workbench_knowledge(
                 workbench.knowledge_scope, root.agent_id, root.version_no,
                 tenant_id=tenant, user_id=user, request_tool_params=request.tool_params,
+                **({"runtime_records": records} if records is not None else {}),
             )
     else:
         version = resolve_root_version(request.agent_id, tenant, request.version_no, is_debug=False)

@@ -4,7 +4,8 @@
 from contextlib import nullcontext
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from sqlalchemy import select, text, tuple_
+from contracts.errors.exceptions import ValidationError, WorkbenchError
+from sqlalchemy import and_, or_, select, text, tuple_
 from sqlalchemy.orm import aliased
 
 from infrastructure.agentos_identity import ServicePrincipal
@@ -22,11 +23,15 @@ from infrastructure.rdb.skill_execution_records import (
     SkillInstance,
     SkillToolRelation,
 )
+from infrastructure.resource_denylist import load_tool_denylist
 from infrastructure.skill_execution import merge_skill_tool_parameters
 from infrastructure.workbench_skill_execution import (
     can_view_skill,
     resolve_skill_config,
     select_workbench_skill_ids,
+    trusted_official_skill,
+    workbench_shared_tool,
+    workbench_tool_params,
 )
 
 _PUBLISHED_WORKBENCH = text("""
@@ -83,8 +88,10 @@ def resolve_workbench_skill_rows(
             "agent_id": agent_id, "version_no": agent_version, "owner": ASSET_OWNER_TENANT_ID,
         }) is None:
             return None
-        published = {}
-        for skill_id, values in session.execute(select(SkillInstance.skill_id, SkillInstance.config_values).where(
+        published, shared_bindings = {}, set()
+        for skill_id, values, shared in session.execute(select(
+            SkillInstance.skill_id, SkillInstance.config_values, SkillInstance.uses_shared_tool_config,
+        ).where(
             SkillInstance.agent_id == agent_id, SkillInstance.version_no == agent_version,
             SkillInstance.tenant_id == ASSET_OWNER_TENANT_ID, SkillInstance.enabled.is_(True),
             SkillInstance.delete_flag != "Y",
@@ -92,6 +99,8 @@ def resolve_workbench_skill_rows(
             if skill_id in published:
                 return None
             published[skill_id] = values or {}
+            if shared:
+                shared_bindings.add(skill_id)
         owners = {skill_id: actor.tenant_id for skill_id in mounts}
         owners.update(dict.fromkeys(published, ASSET_OWNER_TENANT_ID))
         if not owners:
@@ -127,16 +136,32 @@ def resolve_workbench_skill_rows(
         )):
             dependencies[skill_id].append(tool_id)
         rows = {}
+        policy = None
         for skill_id in selected:
             skill = catalog[skill_id]
+            tool_ids = sorted(dependencies[skill_id])
+            shared = workbench_shared_tool(
+                trusted_official_skill(skill.source, getattr(skill, "official_package", None)),
+                tool_ids, mounts.get(skill_id), skill_id in shared_bindings,
+            )
+            if shared:
+                if policy is None:
+                    policy = load_tool_denylist(actor.tenant_id, session=session)
+                definition = session.get(ToolInfo, shared["tool_id"])
+                if (definition is None or definition.author != owners[skill_id] or definition.delete_flag == "Y"
+                        or definition.source != "local" or definition.is_available is not True
+                        or policy.blocks_skill(names[skill_id], skill_id)
+                        or policy.blocks(definition.name, shared["tool_id"])):
+                    raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
             rows[skill_id] = {
                 "skill_id": skill_id, "name": names[skill_id], "description": skill.skill_description or "",
                 "owner_tenant_id": owners[skill_id],
-                "config": resolve_skill_config(
+                "config": {} if shared else resolve_skill_config(
                     skill.config_schemas or [], skill.config_values or {},
                     published.get(skill_id, {}), mounts.get(skill_id, {}),
                 ),
-                "tool_ids": sorted(dependencies[skill_id]),
+                "tool_ids": tool_ids,
+                **({"shared_tool": shared} if shared else {}),
             }
         return rows
 
@@ -144,7 +169,7 @@ def resolve_workbench_skill_rows(
 def read_workbench_derived_tools(
     agent_id: int, version_no: int, tenant_id: str, skills: list[dict],
 ) -> list[dict]:
-    """Rebuild tool rows contributed by verified root skills without overriding Agent instances."""
+    """Rebuild tools for verified root Skills using the pinned base for shared mounts."""
     contributions = {}
     for skill in skills:
         for tool_id in skill["tool_ids"]:
@@ -153,23 +178,52 @@ def read_workbench_derived_tools(
         return []
 
     tool, instance = ToolInfo, ToolInstance
-    explicit = select(instance.tool_instance_id).where(
+    shared_ids = {tool_id for tool_id, group in contributions.items() if any(skill.get("shared_tool") for skill in group)}
+    explicit_scope = (
         instance.tool_id == tool.tool_id, instance.agent_id == agent_id, instance.version_no == version_no,
-        instance.tenant_id == tenant_id, instance.enabled.is_(True), instance.delete_flag != "Y",
-    ).exists()
+        instance.tenant_id.in_((tenant_id, ASSET_OWNER_TENANT_ID)),
+        instance.enabled.is_(True), instance.delete_flag != "Y",
+    )
+    explicit = select(instance.tool_instance_id).where(
+        *explicit_scope, instance.tenant_id == tenant_id,
+    ).correlate(tool).exists()
+    statement = select(
+        tool.tool_id, tool.name, tool.class_name, tool.source, tool.usage, tool.origin_name, tool.params,
+        tool.description, tool.inputs, tool.output_type, tool.is_available,
+    )
+    if shared_ids:
+        statement = statement.add_columns(
+            instance.tool_instance_id, instance.params.label("mount_base_params"),
+        ).outerjoin(instance, and_(*explicit_scope)).where(or_(
+            and_(tool.tool_id.in_(shared_ids), tool.author.in_((tenant_id, ASSET_OWNER_TENANT_ID))),
+            and_(tool.author == tenant_id, ~explicit),
+        ))
+    else:
+        statement = statement.where(tool.author == tenant_id, ~explicit)
     with get_db_session() as session:
-        rows = session.execute(select(
-            tool.tool_id, tool.name, tool.class_name, tool.source, tool.usage, tool.origin_name, tool.params,
-            tool.description, tool.inputs, tool.output_type,
-        ).where(
-            tool.tool_id.in_(contributions), tool.author == tenant_id, tool.delete_flag != "Y",
-            tool.is_available.is_(True), tool.source.in_(("local", "mcp", "langchain")), ~explicit,
+        rows = session.execute(statement.where(
+            tool.tool_id.in_(contributions), tool.delete_flag != "Y",
+            tool.is_available.is_(True), tool.source.in_(("local", "mcp", "langchain")),
         ).order_by(tool.tool_id)).mappings().all()
 
     tools = []
+    active_shared = set()
     for row in rows:
         tool_id = row["tool_id"]
         contributors = contributions[tool_id]
+        if tool_id in shared_ids:
+            if tool_id in active_shared:
+                raise ValidationError("Ambiguous shared Tool binding")
+            active_shared.add(tool_id)
+            shared = [skill for skill in contributors if skill.get("shared_tool")]
+            base = (row["mount_base_params"] or {}) if row.get("tool_instance_id") is not None else None
+            values, _ = workbench_tool_params(row, base, shared)
+            tools.append({
+                **{key: value for key, value in row.items() if key != "mount_base_params"},
+                "instance_params": values, "shared_tool_mount": True,
+                "workbench_skill_ids": sorted({skill["skill_id"] for skill in shared}),
+            })
+            continue
         params = row["params"] or []
         declared = {param["name"] for param in params}
         values = merge_skill_tool_parameters(tool_id, [
@@ -181,4 +235,6 @@ def read_workbench_derived_tools(
             "params": [{**param, "default": values[param["name"]]} if param["name"] in values else param
                        for param in params],
         })
+    if active_shared != shared_ids:
+        raise ValidationError("Official Workbench Skill Tool definition is missing")
     return tools

@@ -91,3 +91,13 @@ def skill_execution_revision(tenant_id: str, agent_id: int, version_no: int,
     hashes = {name: sha256(content).hexdigest() for name, content in files.items()}
     payload = json.dumps([tenant_id, agent_id, version_no, row, hashes], sort_keys=True, separators=(",", ":"))
     return hmac.digest(key, payload.encode(), "sha256").hex()
+
+
+def model_readable_skill_files(files: dict[str, bytes], *, shared: bool) -> dict[str, bytes]:
+    """Use an empty legacy config file when a shared Tool owns the executable parameters."""
+    if not shared:
+        return files
+    return {
+        **{name: content for name, content in files.items() if name.casefold() != "config/config.yaml"},
+        "config/config.yaml": b"{}\n",
+    }

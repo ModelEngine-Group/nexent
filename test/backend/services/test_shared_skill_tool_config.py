@@ -42,7 +42,9 @@ def test_runtime_does_not_derive_tool_for_a_shared_binding():
     from infrastructure.agent_preparation_tools import merge_runtime_tool_records
 
     paired = [({"uses_shared_tool_config": True}, {"tool_ids": [7]})]
-    explicit = [{"tool_id": 7, "params": [{"name": "max_results", "default": 0}]}]
+    explicit = [{**TOOL, "tool_id": 7, "source": "local", "is_available": True,
+                 "params": [{**option, "default": "fixture"} if option["name"] == "tavily_api_key" else option
+                            for option in TOOL["params"]]}]
 
     def read_definition(_):
         pytest.fail("Shared runtime configuration must use the bound Tool")
@@ -50,3 +52,8 @@ def test_runtime_does_not_derive_tool_for_a_shared_binding():
     assert merge_runtime_tool_records(explicit, paired, read_definition) == explicit
     with pytest.raises(ValidationError, match="requires an enabled shared Tool"):
         merge_runtime_tool_records([], paired, read_definition)
+
+    with pytest.raises(ValidationError, match="shared Tool is unavailable"):
+        merge_runtime_tool_records([{**explicit[0], "is_available": False}], paired, read_definition)
+    with pytest.raises(ValidationError, match="Missing required Tool configuration"):
+        merge_runtime_tool_records([{**explicit[0], "params": TOOL["params"]}], paired, read_definition)

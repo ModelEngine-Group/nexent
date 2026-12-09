@@ -285,6 +285,8 @@ class ToolResources:
                 kwargs["authorized_skill_names"] = params["authorized_skill_names"]
             if params.get("isolated_skills_root"):
                 kwargs["isolated_skills_root"] = True
+            if params.get("shared_config_skill_names"):
+                kwargs["shared_config_skill_names"] = params["shared_config_skill_names"]
             return ReadSkillMdTool(**kwargs)
         elif class_name == "ReadSkillConfigTool":
             from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool

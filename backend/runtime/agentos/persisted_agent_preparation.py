@@ -70,7 +70,7 @@ from infrastructure.agent_portable_tools import (
 )
 from infrastructure.agent_preparation_skill_tools import build_fixed_skill_tools
 from infrastructure.agent_preparation_tools import (
-    merge_runtime_tool_records,
+    merge_workbench_tool_records,
     read_runtime_tool_records,
 )
 from infrastructure.agent_prompt_catalog import (
@@ -165,16 +165,13 @@ def compile_workbench_snapshot(
     agent_id, version = identity.agent_id, identity.version_no
     info = plan.root.published_snapshot
     skills = runtime_skill_snapshot(plan)
-    definitions = [definition for skill in skills for definition in skill["tool_definitions"]]
-    records = merge_runtime_tool_records(
-        read_agent_tools(agent_id, tenant, version_no=version),
-        ((None, skill) for skill in skills), lambda _: definitions, use_snapshot_definitions=True,
-    )
+    records = merge_workbench_tool_records(read_agent_tools(agent_id, tenant, version_no=version), skills)
     knowledge_tools = knowledge_context = None
     if config.knowledge_scope is not None:
         resolved, knowledge_tools = knowledge if knowledge is not None else resolve_runtime_workbench_knowledge(
             config.knowledge_scope, agent_id, version, tenant_id=tenant, user_id=user,
             request_tool_params=tool_params,
+            **({"runtime_records": records} if any(skill.get("shared_tool") for skill in skills) else {}),
         )
         if deny_unavailable_knowledge and any(warning["code"] == "KNOWLEDGE_SCOPE_ITEM_UNAVAILABLE" for warning in resolved.warnings):
             raise WorkbenchError("WORKBENCH_KNOWLEDGE_UNAVAILABLE")

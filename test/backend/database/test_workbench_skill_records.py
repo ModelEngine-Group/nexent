@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from contracts.errors.exceptions import WorkbenchError
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb import workbench_skill_records as records
 
@@ -25,7 +26,7 @@ def skill(skill_id, *, created_by="owner", source="custom", permission="PRIVATE"
 def session(mocker):
     db = mocker.Mock()
     db.scalar.return_value = 1
-    db.execute.side_effect = [[(1, {"format": "published"})], [(1, 15), (1, 10)]]
+    db.execute.side_effect = [[(1, {"format": "published"}, False)], [(1, 15), (1, 10)]]
     db.scalars.return_value = [skill(1)]
     mocker.patch.object(records, "get_db_session", return_value=nullcontext(db))
     mocker.patch.object(records, "tenant_membership_matches", return_value=True)
@@ -68,7 +69,7 @@ def test_invalid_membership_stops_before_platform_lookup(session, mocker):
     ("other-user", {2}, set()),
 ])
 def test_signed_ids_must_match_the_authorized_winner(session, explicit_owner, expected_ids, result_ids):
-    session.execute.side_effect = [[(1, {"format": "published"})], [(2, 20)]]
+    session.execute.side_effect = [[(1, {"format": "published"}, False)], [(2, 20)]]
     session.scalars.return_value = [skill(1), skill(2, created_by=explicit_owner)]
     rows = records.read_workbench_skill_rows(7, 3, ACTOR, {2: {}}, expected_ids)
     assert rows.keys() == result_ids
@@ -83,3 +84,28 @@ def test_signed_ids_must_match_the_authorized_winner(session, explicit_owner, ex
 def test_absent_tenant_mount_cannot_fall_back_to_platform_default(session):
     assert records.read_workbench_skill_rows(7, 3, ACTOR, {2: {}}, {1}) == {}
     assert session.execute.call_count == 1
+
+
+@pytest.mark.parametrize("denied", ["tenant", "skill", "tool", None])
+def test_tenant_official_mount_needs_an_available_authorized_dependency(session, mocker, denied):
+    from infrastructure.resource_denylist import ToolDenylist
+
+    mounted = skill(2, source="official")
+    mounted.official_package = {"name": "search-web-tavily", "sha256": "a" * 64}
+    mounted.config_values = {"tavily_api_key": "legacy-credential"}
+    session.execute.side_effect = [[], [(2, 20)]]
+    session.scalars.return_value = [mounted]
+    session.get.return_value = SimpleNamespace(
+        name="tavily_search", source="local", is_available=True, delete_flag="N",
+        author="other-tenant" if denied == "tenant" else ACTOR.tenant_id,
+    )
+    blocked = {"skill": {"skill:2"}, "tool": {"tool:20"}}.get(denied, set())
+    mocker.patch.object(records, "load_tool_denylist", return_value=ToolDenylist(frozenset(), frozenset(blocked)))
+    mounts = {2: {"max_results": 5}}
+    if denied:
+        with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE"):
+            records.resolve_workbench_skill_rows(7, 3, ACTOR, mounts)
+    else:
+        rows = records.resolve_workbench_skill_rows(7, 3, ACTOR, mounts)
+        assert rows[2]["config"] == {}
+        assert rows[2]["shared_tool"] == {"tool_id": 20, "overrides": {"max_results": 5}, "requires_binding": False}

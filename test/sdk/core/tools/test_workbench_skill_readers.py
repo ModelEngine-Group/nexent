@@ -101,3 +101,19 @@ def test_runtime_reader_and_runner_resolve_the_same_isolated_snapshot(tmp_path):
         assert archive.extractfile(script_name).read() == b"print('snapshot')"
         assert b"Snapshot body" in archive.extractfile(guide_name).read()
     assert any(call.args[0][:3] == ["chmod", "-R", "a-w"] for call in container.exec_run.call_args_list)
+
+
+def test_shared_tool_config_cannot_be_read_as_an_additional_file(tmp_path):
+    from nexent.core.tools.read_skill_md_tool import ReadSkillMdTool
+
+    skill = tmp_path / "tenant" / "official"
+    config = skill / "config"
+    config.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: official\ndescription: Fixture\n---\nGuide", encoding="utf8")
+    (config / "config.yaml").write_text("password: shared-secret-fixture", encoding="utf8")
+    reader = ReadSkillMdTool(
+        str(tmp_path), tenant_id="tenant", authorized_skill_names=["official"],
+        isolated_skills_root=True, shared_config_skill_names=["official"],
+    )
+    assert "Guide" in reader.forward("official")
+    assert "shared-secret-fixture" not in reader.forward("official", ["config/../config/config.yaml"])

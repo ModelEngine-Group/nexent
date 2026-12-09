@@ -66,11 +66,15 @@ feature:
     description: Authorized explicit Skill mounts replace same-name published defaults as complete resources before configuration,
       file capture and tool resolution. Ambiguous same-priority names and conflicting effective tool identifiers fail safely;
       snapshot materialization rejects duplicate names before writing. Removing an override restores defaults without mutating definitions.
+  - rule_id: WB-CONTROLS-RULE-009
+    description: A trusted official Skill mount updates the paired Local Tool by ID in the current Workbench run.
+      Prepared reconstruction uses the same values while leaving the stored Agent version unchanged.
   required_test_stages:
   - D1
   - D4
   source:
     requirement_ids:
+    - OFFICIAL-SKILL-TOOL-BINDING-20261208
     - WB-SKILL-PRECEDENCE-20261113
     - WB-SKILL-SUMMARY-20261113
     - WB-RESOURCE-LAZY-20261113

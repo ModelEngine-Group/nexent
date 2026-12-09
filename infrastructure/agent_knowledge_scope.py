@@ -266,7 +266,10 @@ def resolve_tree_knowledge_scope(
     read_local_names=read_local_display_names, resolve_aidp=resolve_aidp_access_snapshot,
 ) -> ResolvedKnowledgeScope:
     """Resolve an authorized scope for a detached tree of configured tools."""
+    from infrastructure.workbench_skill_execution import validate_workbench_overrides
+
     agent_tree = deepcopy(agent_tree)
+    supplied_agents = request_tool_params.agents if request_tool_params is not None else {}
     desired = scope.model_dump(mode="json")
     warnings: list[dict[str, Any]] = []
 
@@ -314,6 +317,9 @@ def resolve_tree_knowledge_scope(
         for tool in node["tools"]:
             class_name = tool.get("class_name")
             identifier = _tool_identifier(tool)
+            supplied_agent = supplied_agents.get(agent_name)
+            if supplied_agent is not None:
+                validate_workbench_overrides(tool, supplied_agent.tools.get(identifier, supplied_agent.tools.get(class_name)))
             if class_name == LOCAL_TOOL_CLASS:
                 local_capable = True
                 if scope.local.mode == "inherit":
@@ -584,11 +590,13 @@ def mount_knowledge_records(
 
 def resolve_runtime_workbench_knowledge(
     scope: ConversationKnowledgeScopeRequest, agent_id: int, version_no: int, *, tenant_id: str, user_id: str,
-    request_tool_params: ToolParamsRequest | None = None,
+    request_tool_params: ToolParamsRequest | None = None, runtime_records: list[dict] | None = None,
 ) -> tuple[ResolvedKnowledgeScope, list[dict]]:
     """Resolve Workbench knowledge against the root alone, including a catalog mount when selected."""
     root = search_agent_info_by_agent_id(agent_id, tenant_id, version_no)
-    records = mount_knowledge_records(read_runtime_tool_records(agent_id, tenant_id, version_no), scope, tenant_id)
+    if runtime_records is None:
+        runtime_records = read_runtime_tool_records(agent_id, tenant_id, version_no)
+    records = mount_knowledge_records(runtime_records, scope, tenant_id)
     resolved = resolve_tree_knowledge_scope(
         scope, tenant_id=tenant_id, user_id=user_id, request_tool_params=request_tool_params,
         agent_tree=[{"agent_name": root["name"], "tools": records}],

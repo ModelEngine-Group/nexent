@@ -7,8 +7,11 @@ from math import isfinite
 from typing import Any, Dict
 
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT, PERMISSION_PRIVATE, PERMISSION_READ
-from contracts.errors.exceptions import WorkbenchError
+from contracts.errors.exceptions import ValidationError, WorkbenchError
 from contracts.roles import has_any_role
+from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
+from infrastructure.shared_tool_configuration import merge_shared_values
+from infrastructure.skill_execution import merge_skill_tool_parameters
 
 
 def _to_group_id_set(group_ids: Any) -> set[int]:
@@ -116,3 +119,41 @@ def resolve_skill_config(schemas, defaults, published, runtime):
             if schema.get("maximum") is not None and value > schema["maximum"]:
                 raise WorkbenchError("RUNTIME_SKILL_CONFIG_INVALID")
     return values
+
+
+def trusted_official_skill(source, package):
+    return (source == "official" and isinstance(package, dict)
+            and package.get("name") in OFFICIAL_SINGLE_TOOL_PACKAGES)
+
+
+def workbench_shared_tool(trusted, tool_ids, mounted, requires_binding):
+    """Separate a trusted official mount's constructor inputs from model-readable Skill state."""
+    if not (mounted is not None or requires_binding):
+        return None
+    if not trusted and not requires_binding:
+        return None
+    if not trusted or len(tool_ids) != 1:
+        raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
+    return {"tool_id": tool_ids[0], "overrides": deepcopy(mounted or {}), "requires_binding": requires_binding}
+
+
+def workbench_tool_params(definition, instance_params, shared_skills):
+    """Apply compatible temporary fields to one authorized Tool instance or its catalog defaults."""
+    tool_id = definition["tool_id"]
+    if definition.get("source") != "local" or definition.get("is_available") is not True:
+        raise ValidationError("Official Workbench Skill requires an available Local Tool")
+    if instance_params is None and any(skill["shared_tool"]["requires_binding"] for skill in shared_skills):
+        raise ValidationError("Official Skill requires an enabled shared Tool binding")
+    changes = merge_skill_tool_parameters(tool_id, [
+        (skill["name"], skill["shared_tool"]["overrides"]) for skill in shared_skills
+    ])
+    return merge_shared_values(definition, instance_params, changes), changes
+
+
+def validate_workbench_overrides(record: dict, supplied: dict | None) -> None:
+    """Reject contradictory values provided by two temporary configuration sources."""
+    if supplied and any(
+        name in supplied and (supplied[name] != value or type(supplied[name]) is not type(value))
+        for name, value in (record.get("workbench_temporary_fields") or {}).items()
+    ):
+        raise ValidationError(f"Conflicting Workbench overrides for tool '{record.get('name')}'")

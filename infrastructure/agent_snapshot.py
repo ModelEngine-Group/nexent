@@ -41,7 +41,7 @@ from infrastructure.rdb.mcp_execution_records import (
 from infrastructure.rdb.skill_execution_records import read_bound_skills
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools
 from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID
-from infrastructure.skill_execution import capture_skill_files, skill_execution_revision, validate_skill_context
+from infrastructure.skill_execution import capture_skill_files, model_readable_skill_files, skill_execution_revision, validate_skill_context
 from infrastructure.tool_caller_identity import resolve_tool_user_context
 from nexent.core.agents.prompt.composer import EXECUTOR_CONTEXT_IDS
 
@@ -116,7 +116,8 @@ def _export_mcp_binding(tool, candidates, servers, agent, tenant_id, tool_server
 
 def _workbench_skill_row(skill):
     return {"skill_id": skill.skill_id, "name": skill.name, "description": skill.description,
-            "config": dict(skill.config_values), "tool_ids": sorted(skill.tool_ids)}
+            "config": dict(skill.config_values), "tool_ids": sorted(skill.tool_ids),
+            **({"shared_tool": dict(skill.shared_tool)} if skill.shared_tool else {})}
 
 
 def _export_skill_bindings(agent, tenant_id, context_items, workbench_skills=()):
@@ -141,6 +142,7 @@ def _export_skill_bindings(agent, tenant_id, context_items, workbench_skills=())
         raise ValueError("Ambiguous evaluation skill bindings")
     validate_skill_context(context_items, rows)
 
+    shared_names = sorted(row["name"] for row in rows if row.get("shared_tool") or row.get("uses_shared_tool_config"))
     metadata = {"agent_id": agent.agent_id, "tenant_id": tenant_id, "version_no": agent.version_no}
     for tool in tools:
         builtin = EvaluationSkillTool(tool.name)
@@ -155,6 +157,8 @@ def _export_skill_bindings(agent, tenant_id, context_items, workbench_skills=())
             expected["isolated_skills_root"] = False
         else:
             expected["config_overrides"] = configs
+        if builtin is EvaluationSkillTool.GUIDE and shared_names:
+            expected["shared_config_skill_names"] = shared_names
         if builtin in {EvaluationSkillTool.SCRIPT, EvaluationSkillTool.GUIDE} and "skill_name_to_id" in actual:
             expected["skill_name_to_id"] = skill_name_to_id if actual["skill_name_to_id"] else {}
         if (tool.class_name != builtin.class_name or tool.source != "builtin" or tool.usage != "builtin"
@@ -165,7 +169,8 @@ def _export_skill_bindings(agent, tenant_id, context_items, workbench_skills=())
         return [
             WorkbenchSkillBinding(
                 skill_id=row["skill_id"], revision=skill_execution_revision(
-                    tenant_id, agent.agent_id, agent.version_no, row, dict(skill.files),
+                    tenant_id, agent.agent_id, agent.version_no, row,
+                    model_readable_skill_files(dict(skill.files), shared=bool(row.get("shared_tool"))),
                 ),
             )
             for row, skill in zip(rows, workbench_skills)
@@ -174,7 +179,10 @@ def _export_skill_bindings(agent, tenant_id, context_items, workbench_skills=())
         SkillExecutionBinding(
             instance_id=row["instance_id"],
             revision=skill_execution_revision(
-                tenant_id, agent.agent_id, agent.version_no, row, capture_skill_files(tenant_id, row["name"]),
+                tenant_id, agent.agent_id, agent.version_no, row,
+                model_readable_skill_files(
+                    capture_skill_files(tenant_id, row["name"]), shared=bool(row.get("uses_shared_tool_config")),
+                ),
             ),
         )
         for row in rows
@@ -275,7 +283,9 @@ def _export_resource(
             row for row in read_skill_derived_local_tools(*local_scope, unresolved_local)
             if set(row["skill_instance_ids"]) <= authorized
         )
-    local_candidates.extend(row for row in mounted_tools if row["source"] == "local" and row["name"] in local_names)
+    mounted_local = [row for row in mounted_tools if row["source"] == "local" and row["name"] in local_names]
+    scoped_tool_ids = {row["tool_id"] for row in mounted_local if row.get("tool_instance_id") is not None}
+    local_candidates = [row for row in local_candidates if row["tool_id"] not in scoped_tool_ids] + mounted_local
     langchain_names = [tool.name for tool in agent.tools if tool.source == "langchain"]
     langchain_candidates = read_bound_langchain_tools(*local_scope, langchain_names) if langchain_names else []
     unresolved_langchain = sorted(set(langchain_names) - {row["name"] for row in langchain_candidates})

@@ -135,6 +135,9 @@ def local_tool_revision(tenant_id: str, agent_id: int, version_no: int, row: dic
     if "workbench_skill_ids" in row:
         identity = row["workbench_skill_ids"]
         key_scope = b"nexent/agentos/local-sdk-tool/workbench/v1"
+        if row.get("shared_tool_mount"):
+            identity = [identity, row.get("tool_instance_id")]
+            key_scope = b"nexent/agentos/local-sdk-tool/workbench/shared/v1"
     elif "skill_instance_ids" in row:
         identity = sorted(row["skill_instance_ids"])
         key_scope = b"nexent/agentos/local-sdk-tool/v2"

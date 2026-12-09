@@ -1082,6 +1082,7 @@ class SkillService(SkillArchiveOperations):
                         "tool_ids": skill.get("tool_ids", []),
                         "config_schemas": skill.get("config_schemas") or [],
                         "config_values": effective_config_values,
+                        **({"uses_shared_tool_config": True} if skill_instance.get("uses_shared_tool_config") else {}),
                     }
                     result.append(merged)
 

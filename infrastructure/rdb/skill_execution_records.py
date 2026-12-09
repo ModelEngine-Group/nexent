@@ -140,7 +140,8 @@ def read_bound_skills(agent_id: int, version_no: int, tenant_id: str) -> list[di
     with get_db_session() as session:
         return [
             {"instance_id": instance_id, "skill_id": skill_id, "name": name, "description": description,
-             "config": {} if shared else {**(defaults or {}), **(overrides or {})}}
+             "config": {} if shared else {**(defaults or {}), **(overrides or {})},
+             **({"uses_shared_tool_config": True} if shared else {})}
             for instance_id, skill_id, name, description, defaults, overrides, shared in session.execute(statement)
         ]
 
@@ -153,11 +154,12 @@ def read_tool_skill_pairs(agent_id: int, version_no: int, tenant_id: str) -> lis
 
     statement = select(
         SkillInstance.config_values, SkillInfo.skill_id, SkillInfo.skill_name, SkillInfo.config_values,
-        SkillToolRelation.tool_id,
+        SkillToolRelation.tool_id, SkillInfo.tenant_id,
     ).join(
         SkillInfo, (SkillInfo.skill_id == SkillInstance.skill_id) &
         (SkillInfo.tenant_id == SkillInstance.tenant_id) & (SkillInfo.delete_flag != "Y"),
-    ).outerjoin(SkillToolRelation, SkillToolRelation.skill_id == SkillInfo.skill_id).where(
+    ).outerjoin(SkillToolRelation, (SkillToolRelation.skill_id == SkillInfo.skill_id)
+                & (SkillToolRelation.delete_flag != "Y")).where(
         SkillInstance.agent_id == agent_id,
         SkillInstance.version_no == version_no,
         SkillInstance.tenant_id.in_((tenant_id, ASSET_OWNER_TENANT_ID)),
@@ -166,10 +168,10 @@ def read_tool_skill_pairs(agent_id: int, version_no: int, tenant_id: str) -> lis
     ).add_columns(SkillInstance.skill_instance_id, SkillInstance.uses_shared_tool_config)
     pairs = {}
     with get_db_session() as session:
-        for overrides, skill_id, name, config, tool_id, instance_id, shared in session.execute(statement):
+        for overrides, skill_id, name, config, tool_id, owner, instance_id, shared in session.execute(statement):
             _, skill = pairs.setdefault(instance_id, (
                 {"config_values": overrides, "uses_shared_tool_config": shared},
-                {"skill_id": skill_id, "name": name, "config_values": config, "tool_ids": []},
+                {"skill_id": skill_id, "name": name, "config_values": config, "tool_ids": [], "tenant_id": owner},
             ))
             if tool_id is not None:
                 skill["tool_ids"].append(tool_id)
