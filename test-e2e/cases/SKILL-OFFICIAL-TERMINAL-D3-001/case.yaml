@@ -1,0 +1,46 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: SKILL-OFFICIAL-TERMINAL-D3-001
+  feature_id: F-072
+  requirement_ids: [OFFICIAL-SKILL-TOOL-BINDING-20261208]
+  business_rule_ids: [F-072-RULE-03, F-072-RULE-04, F-072-RULE-05]
+  title: Official SSH Tool connects with the selected configuration and protects its password on both Cores
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Verify the actual Terminal Tool opens the selected SSH endpoint, initializes the shell, and sends the fixed read-only fixture request.
+  preconditions:
+  - Disposable PostgreSQL and Redis and the pinned Jiuwen runtime are available.
+  - The case owns loopback SSH protocol fixtures that recognize only the expected fixed inputs.
+  test_data:
+    profile: mock
+    package: run-shell-ssh
+    cores: [smolagents, jiuwen]
+  steps:
+  - order: 1
+    action: Install the official ZIP, save the shared SSH configuration, publish, and change the draft to another endpoint and credential.
+    expected: Both published and draft bindings exist and the Skill configuration read returns the configured password state without the password.
+  - order: 2
+    action: Invoke the official Tool in the published Agent and in Workbench with a distinct temporary endpoint and password.
+    expected: Both runs register one Tool. The selected SSH endpoint observes its own authentication, initial directory and fixed request, and the model receives the selected fixture response.
+  - order: 3
+    action: Invoke the Workbench tool with an incorrect test password.
+    expected: SSH authentication fails before a shell opens, the model receives a failure, and the persisted Tool and Skill settings remain unchanged.
+  expected_results:
+  - Both Cores send the same fixed run arguments with the selected endpoint and credential for each execution entry.
+  - Passwords remain absent from public configuration, responses, model inputs and normal logs.
+  forbidden_side_effects:
+  - No network target outside the owned loopback endpoints is contacted, no arbitrary command is executed, and no Workbench settings write back to either Agent version.
+  integration_boundary:
+  - Official ZIP installation, Management configuration and publication, signed AgentOS, both Core executors, actual Terminal SDK and real SSH transport to a controlled protocol fixture.
+  observations: [Published version, Registered Tool, Endpoint, Authentication result, Shell input, Model input, Persisted binding]
+  cleanup: [Close SSH transports and listeners, drop the owned SQL schema, and close model listeners and workers.]
+  acceptance:
+  - id: AC-TERMINAL-SSH
+    description: Both Core executors open the selected SSH endpoint using authorized published or temporary settings and preserve password boundaries.
+    steps: [1, 2, 3]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]

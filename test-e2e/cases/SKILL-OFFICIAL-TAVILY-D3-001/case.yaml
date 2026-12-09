@@ -31,14 +31,18 @@ case:
     - order: 4
       action: Execute the same Tool call over the ordinary debug route and signed AgentOS, and compare the stored binding before and after execution.
       expected: Each Core registers one Tavily Tool; the loopback provider receives one search with the expected query and configured limit.
+    - order: 5
+      action: Publish the trusted binding, change its draft limit, and call Tavily in an ordinary conversation and through a temporary same-Skill Workbench mount.
+      expected: The provider receives the published limit and the temporary limit once each. Both configured versions keep their original settings.
   expected_results:
     - Missing relationship is observable before provider execution.
     - The installed and bound package reaches the actual Tavily client in both Cores.
     - The run is read-only for the configured resource instances and provider credentials stay out of public messages.
+    - The ordinary and Workbench runs return results from their distinct effective configurations on both Cores.
   forbidden_side_effects:
     - No requests leave the owned loopback listeners, no unrelated rows are modified, and the case removes its schema, temporary files and listeners.
   integration_boundary:
-    - Real Management debug API, signed Runtime request, persisted Skill and Tool configuration, SDK factory, both Core execution paths and Tavily client.
+    - Real Management debug and publication APIs, ordinary and Workbench sessions, signed Runtime requests, persisted Skill and Tool configuration, both Core execution paths and Tavily client.
     - The external model and search provider are deterministic case-owned loopback HTTP services.
   observations: [Runnable Tool set, Exact shared binding, Sanitized Tavily wire, Public stream and persistent state]
   cleanup: [Drop the owned PostgreSQL schema, close the HTTP listeners and managed workers, and reuse pytest temporary storage cleanup.]
@@ -52,4 +56,9 @@ case:
       description: A trusted Skill binding restores the one Tool over signed preparation and reaches the controlled provider in both Cores.
       steps: [2, 3, 4]
       expected_results: [2, 3]
+      forbidden_side_effects: [1]
+    - id: AC-PUBLISHED-AND-TEMPORARY
+      description: A released Tavily binding and a temporary mount both drive the actual provider without writing draft or published configuration.
+      steps: [5]
+      expected_results: [3, 4]
       forbidden_side_effects: [1]

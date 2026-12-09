@@ -8,6 +8,7 @@ implementations:
 acceptance_bindings:
   AC-LEGACY-REGISTRATION: [test_tavily_runtime]
   AC-BOUND-EXECUTION: [test_tavily_runtime]
+  AC-PUBLISHED-AND-TEMPORARY: [test_tavily_runtime]
 preparation:
   families: []
   anchors: false

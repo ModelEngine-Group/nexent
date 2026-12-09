@@ -6,34 +6,28 @@ import json
 import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
 import pytest
 import requests
-from sqlalchemy import delete, inspect, select
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import select
 from tavily import TavilyClient
 
-from contracts.constants import environment
-from contracts.skill import SkillInstanceInfoRequest
 from contracts.tool import ToolInstanceInfoRequest
-from infrastructure.rdb.client import db_client
 from infrastructure.rdb.mcp_execution_records import ToolInfo, ToolInstance
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
-from management.db.models import AgentRelation
 from management.db.tool.repository import create_or_update_tool_by_tool_info
-from management.services.agent import core_policy
-from management.services.skill import service, shared_tool, transfer
+from management.services.skill import transfer
 from management.services.tool.discovery import get_local_tools
-from model_controls.runtime import runtime_fixture
+from model_controls.official_skill import (
+    official_skill_runtime, publish_official_agent, run_official_tool, save_official_skill,
+)
 from nexent.core.tools import tavily_search_tool
-from runtime.agentos import persisted_agent_preparation, prepared_evaluation
 
 PACKAGE = "search-web-tavily"
 TOOL = "tavily_search"
 FIXTURE_KEY = "tvly-ephemeral-fixture"
 QUERY = "controlled search query"
-ROOT = Path(__file__).resolve().parents[3]
+RESULT = "OWNED_TAVILY_RESULT"
 pytestmark = [pytest.mark.case_id("SKILL-OFFICIAL-TAVILY-D3-001"), pytest.mark.stage("D3")]
 
 
@@ -55,7 +49,7 @@ def search_provider():
             payload = json.dumps({
                 "results": [{
                     "title": "Search proof", "url": "https://fixture.invalid/",
-                    "content": "OWNED_PROVIDER_OBSERVATION", "score": 0.9,
+                    "content": f"{RESULT}_{body['max_results']}", "score": 0.9,
                 }],
                 "images": [],
             }).encode()
@@ -99,23 +93,20 @@ def run_debug_search(runtime):
     return runtime.post("/api/agent/run", is_debug=True, version_no=0)
 
 @pytest.mark.parametrize("core", ["smolagents", "jiuwen"])
-def test_tavily_runtime(monkeypatch, tmp_path, core):
-    for module in (core_policy, persisted_agent_preparation, prepared_evaluation, environment):
-        monkeypatch.setattr(module, "NEXENT_AGENT_CORE", core)
+def test_tavily_runtime(monkeypatch, tmp_path, core, record_property):
     root = tmp_path / "skills"
-    monkeypatch.setattr(environment, "CONTAINER_SKILLS_PATH", str(root))
-    monkeypatch.setattr(transfer, "OFFICIAL_SKILLS_ZIP_PATH", str(ROOT / "deploy/docker/assets/official-skills-zip"))
-    monkeypatch.setattr(service.SkillService, "_local_skills_dir", lambda self, tenant_id=None: str(root / tenant_id))
-    monkeypatch.setattr(service.SkillService, "_resolve_local_skills_dir_for_overlay", lambda self: None)
-    with search_provider() as (url, calls), requests.Session() as session, runtime_fixture(monkeypatch) as runtime:
+    with (
+        search_provider() as (url, calls),
+        requests.Session() as session,
+        official_skill_runtime(monkeypatch, root, core) as runtime,
+    ):
         session.trust_env = False
-        monkeypatch.setattr(tavily_search_tool, "TavilyClient", lambda api_key: TavilyClient(api_key=api_key, api_base_url=url, session=session))
+        monkeypatch.setattr(
+            tavily_search_tool, "TavilyClient",
+            lambda api_key: TavilyClient(api_key=api_key, api_base_url=url, session=session),
+        )
         tenant, owner, agent = runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id
-        monkeypatch.setattr(db_client, "session_maker", sessionmaker(bind=runtime.storage["engine"]))
-        monkeypatch.setattr(service, "get_db_session", runtime.storage["sessions"])
-        monkeypatch.setattr(shared_tool, "get_db_session", runtime.storage["sessions"])
         with runtime.storage["sessions"]() as db:
-            db.execute(delete(AgentRelation).where(AgentRelation.parent_agent_id == agent))
             spec = next(tool for tool in get_local_tools() if tool.name == TOOL)
             row = ToolInfo(**{key: value for key, value in spec.model_dump().items() if key in ToolInfo.__table__.columns},
                            author=tenant, is_available=True)
@@ -163,9 +154,7 @@ def test_tavily_runtime(monkeypatch, tmp_path, core):
             skill_id = row.skill_id
             relation, = db.scalars(select(SkillToolRelation).where(SkillToolRelation.skill_id == skill_id))
             assert relation.tool_id == tool_id
-        service.SkillService(tenant_id=tenant).create_or_update_skill_instance(SkillInstanceInfoRequest(
-            skill_id=skill_id, agent_id=agent, config_values={"tavily_api_key": FIXTURE_KEY, "max_results": 7, "image_filter": False},
-        ), tenant, owner)
+        save_official_skill(runtime, skill_id, {"tavily_api_key": FIXTURE_KEY, "max_results": 7, "image_filter": False})
         with runtime.storage["sessions"]() as db:
             bound, = db.scalars(select(ToolInstance).where(ToolInstance.agent_id == agent, ToolInstance.version_no == 0))
             assert bound.tool_id == tool_id and bound.enabled and bound.params["max_results"] == 7
@@ -186,5 +175,40 @@ def test_tavily_runtime(monkeypatch, tmp_path, core):
             ))
             assert installed_skill.skill_id == skill_id and installed_skill.uses_shared_tool_config
             assert installed_skill.config_values is None
-    assert not inspect(runtime.storage["engine"]).has_schema(runtime.storage["schema"])
-    assert not runtime.provider.thread.is_alive()
+
+        version = publish_official_agent(runtime)
+        save_official_skill(runtime, skill_id, {"max_results": 2})
+        temporary = {"mode": "generic_chat", "skill_mounts": [{"skill_id": skill_id, "config_values": {
+            "tavily_api_key": FIXTURE_KEY, "max_results": 3, "image_filter": False,
+        }}]}
+        for limit, request in ((7, {}), (3, {"entrypoint": "workbench", "workbench": temporary})):
+            response, executed, wire = run_official_tool(
+                runtime, TOOL, {"query": QUERY}, f"{RESULT}_{limit}", **request,
+            )
+            assert executed.agent_core == core
+            registered, = [tool for tool in executed.tools if tool.name == TOOL]
+            assert registered.params["max_results"] == limit and registered.params["image_filter"] is False
+            model_input = json.dumps(wire)
+            assert f"{RESULT}_{limit}" in model_input
+            assert all(f"{RESULT}_{other}" not in model_input for other in (2, 3, 7) if other != limit)
+            assert FIXTURE_KEY not in response.text and FIXTURE_KEY not in model_input
+            if request:
+                assert executed.origin == "SYSTEM" and '"type": "workbench_config_resolved"' in response.text
+            else:
+                assert executed.version_no == version
+
+        assert calls == [("/search", QUERY, limit, True, True) for limit in (4, 7, 7, 3)]
+        with runtime.storage["sessions"]() as db:
+            tools = db.scalars(select(ToolInstance).where(
+                ToolInstance.tool_id == tool_id, ToolInstance.agent_id == agent,
+            )).all()
+            assert len(tools) == 2 and all(row.enabled for row in tools)
+            assert {row.version_no: row.params["max_results"] for row in tools} == {0: 2, version: 7}
+            assert all(row.params["tavily_api_key"] == FIXTURE_KEY for row in tools)
+            skills = db.scalars(select(SkillInstance).where(
+                SkillInstance.skill_id == skill_id, SkillInstance.agent_id == agent,
+            )).all()
+            assert len(skills) == 2 and {row.version_no for row in skills} == {0, version}
+            assert all(row.enabled and row.uses_shared_tool_config and row.config_values is None for row in skills)
+
+        record_property("tavily_boundary", json.dumps({"core": core, "version": version, "requests": calls}))
