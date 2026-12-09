@@ -3,10 +3,11 @@ case_id: API-AUTO-FB865AC656B0B645
 implementations:
 - framework: pytest
   file: test.py
-  selector: test_super_admin_project_config_asset_persistence
+  selector: API-AUTO-FB865AC656B0B645
   profiles: [mock]
 acceptance_bindings:
   AC-05: [test_super_admin_project_config_asset_persistence]
+  AC-FILES: [test_fixed_brand_files_survive_restart_and_follow_volume_edits, test_concurrent_project_edits_preserve_independent_fields]
 preparation:
   families: []
   anchors: false

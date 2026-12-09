@@ -1,21 +1,16 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Publish complete, immutable project branding snapshots on the configured volume."""
+"""Read and update the current branding files on the project configuration volume."""
 
 import fcntl
 import hashlib
 import json
-import logging
 import os
-import re
 import shutil
-import tempfile
-import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
-from uuid import uuid4
 
 
 LOCALES = {"zh": "locales/zh/custom.json", "en": "locales/en/custom.json"}
@@ -23,19 +18,12 @@ SYSTEM_LOGO = "modelengine-logo.png"
 OPTIONAL_IMAGES = ("home-logo.png", "home-logo.jpg", "browser-tab-logo.png", "browser-tab-logo.jpg")
 ASSETS = (SYSTEM_LOGO, "modelengine-logo2.png", *OPTIONAL_IMAGES, *LOCALES.values())
 HOME_LOGO_LIMIT = 200 * 1024
-REVISION = re.compile(r"[0-9a-f]{32}")
-logger = logging.getLogger(__name__)
-
-
-class BrandingConflict(Exception):
-    """The editor no longer holds the current version."""
 
 
 @dataclass(frozen=True)
 class BrandingAsset:
-    path: Path
+    content: bytes
     media_type: str
-    revision: str
 
 
 def upload_limit(value) -> int:
@@ -46,12 +34,16 @@ def upload_limit(value) -> int:
     return min(100, max(10, int(amount))) if amount.is_integer() else 10
 
 
-def _read_locale(path: Path) -> dict:
+def _read_locale(path: Path, *, repair_from: Path | None = None) -> dict:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-    except (ValueError, UnicodeError):
-        return {}
-    return value if isinstance(value, dict) else {}
+        if isinstance(value, dict):
+            return value
+        raise ValueError("Expected a JSON object")
+    except ValueError as exc:
+        if repair_from is not None:
+            return _read_locale(repair_from)
+        raise OSError(f"Invalid project branding configuration: {path}") from exc
 
 
 def _merge_locale(original: dict, changes: dict, locale: str) -> dict:
@@ -98,8 +90,6 @@ def _write_images(directory: Path, uploads: Mapping[str, BinaryIO], remove_home:
         (directory / home_name).write_bytes(data)
         home_name += "?v=" + hashlib.sha256(data).hexdigest()[:12]
     elif remove_home:
-        for name in ("home-logo.png", "home-logo.jpg"):
-            (directory / name).unlink(missing_ok=True)
         home_name = ""
     for field, name in (("logo", "modelengine-logo2.png"), ("logo2", SYSTEM_LOGO)):
         if field in uploads:
@@ -110,128 +100,113 @@ def _write_images(directory: Path, uploads: Mapping[str, BinaryIO], remove_home:
 
 class BrandingStore:
     def __init__(self, root: Path, defaults: Path, limit: int):
+        self.root = root.resolve()
         self.defaults = defaults
         self.limit = limit
-        self.state = root / ".web-branding"
-        self.versions = self.state / "versions"
-        self.pointer = self.state / "current"
+        self.pending = self.root / ".nexent-branding-write"
 
-    @contextmanager
-    def _lock(self) -> Iterator[None]:
-        self.versions.mkdir(parents=True, exist_ok=True)
-        with (self.state / "publish.lock").open("a+b") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            yield
+    def _path(self, name: str) -> Path:
+        path = self.root / name
+        if not path.resolve().is_relative_to(self.root) or (path.exists() and not path.is_file()):
+            raise OSError(f"Invalid project branding file: {name}")
+        return path
 
-    def _current(self) -> str | None:
-        try:
-            revision = self.pointer.read_text(encoding="ascii").strip()
-        except FileNotFoundError:
-            return None
-        if not REVISION.fullmatch(revision) or not (self.versions / revision).is_dir():
-            raise OSError("Invalid project branding version")
-        return revision
+    def _source(self, name: str) -> Path:
+        path = self._path(name)
+        if path.is_file():
+            return path
+        if name in OPTIONAL_IMAGES:
+            return self._source(SYSTEM_LOGO)
+        return self.defaults / name
 
-    def _activate(self, revision: str):
-        pending = self.pointer.with_suffix(".new")
-        pending.write_text(revision, encoding="ascii")
-        os.replace(pending, self.pointer)
-
-    def _prune(self, current: str, previous: str | None):
-        # Keep the previous release and allow open pages one day to fetch pinned assets.
-        cutoff = time.time() - 86400
-        try:
-            for entry in self.versions.iterdir():
-                if (entry.name not in (current, previous) and REVISION.fullmatch(entry.name)
-                        and not entry.is_symlink() and entry.is_dir() and entry.stat().st_mtime < cutoff):
-                    shutil.rmtree(entry)
-        except OSError:
-            logger.warning("Failed to prune superseded branding snapshots", exc_info=True)
-
-    @contextmanager
-    def _stage(self, source: Path, revision: str):
-        previous = self._current()
-        with tempfile.TemporaryDirectory(dir=self.state) as temporary:
-            stage = Path(temporary)
+    def _finish_write(self) -> None:
+        # The marker exists only while fixed files are being replaced. Undo an interrupted save.
+        expected = {Path("in-progress")}
+        for area in ("new", "before"):
             for name in ASSETS:
-                if (source / name).is_file():
-                    target = stage / name
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(source / name, target)
-            yield stage
-            version = self.versions / revision
-            stage.rename(version)
-            try:
-                self._activate(revision)
-            except OSError:
-                shutil.rmtree(version)
-                raise
-            self._prune(revision, previous)
+                path = Path(area, name)
+                expected.add(path)
+                expected.update(path.parents)
+        if self.pending.is_symlink() or not self.pending.is_dir() or any(
+            entry.is_symlink() or entry.relative_to(self.pending) not in expected for entry in self.pending.rglob("*")
+        ):
+            raise OSError("Unexpected contents in the temporary branding directory")
+        if (self.pending / "in-progress").exists():
+            for name in ASSETS:
+                original = self.pending / "before" / name
+                if original.is_file():
+                    os.replace(original, self._path(name))
+                elif original.is_dir():
+                    self._path(name).unlink(missing_ok=True)
+        shutil.rmtree(self.pending)
 
-    def _has_configured_limit(self, revision: str) -> bool:
-        return (self.versions / revision / "upload-limit").read_text() == str(self.limit)
+    @contextmanager
+    def _lock(self, mode: int) -> Iterator[None]:
+        self.root.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, mode)
+            if self.pending.exists():
+                if mode == fcntl.LOCK_SH:
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                if self.pending.exists():
+                    self._finish_write()
+            yield
+        finally:
+            os.close(fd)
 
-    def _initialize_locked(self) -> str:
-        current = self._current()
-        if current and self._has_configured_limit(current):
-            return current
-        source = self.versions / current if current else self.defaults
-        revision = uuid4().hex
-        with self._stage(source, revision) as stage:
-            for name in LOCALES.values():
-                file = stage / name
-                data = _read_locale(file if file.is_file() else self.defaults / name)
-                data["FILE_UPLOAD_SIZE_LIMIT"] = self.limit
-                _write_json(file, data)
-            (stage / "upload-limit").write_text(str(self.limit))
-        return revision
-
-    def initialize(self) -> str:
-        """Use packaged defaults on first access and retain published customizations."""
-        current = self._current()
-        if current and self._has_configured_limit(current):
-            return current
-        with self._lock():
-            return self._initialize_locked()
-
-    def asset(self, name: str, revision: str | None = None) -> BrandingAsset:
+    def asset(self, name: str) -> BrandingAsset:
         if name not in ASSETS:
             raise FileNotFoundError("Unknown branding asset")
-        if revision is None:
-            revision = self.initialize()
-        if not REVISION.fullmatch(revision) or not (self.versions / revision).is_dir():
-            raise FileNotFoundError("Unknown branding version")
-        directory = self.versions / revision
-        path = directory / name
-        if not path.is_file():
-            fallback = SYSTEM_LOGO if name in OPTIONAL_IMAGES else name
-            path = directory / fallback
-            if not path.is_file():
-                path = self.defaults / fallback
-        if not path.is_file():
-            raise FileNotFoundError("Branding asset unavailable")
-        media_type = {".png": "image/png", ".jpg": "image/jpeg", ".json": "application/json; charset=utf-8"}
-        return BrandingAsset(path, media_type[path.suffix], revision)
+        with self._lock(fcntl.LOCK_SH):
+            path = self._source(name)
+            if name in LOCALES.values():
+                data = _read_locale(path)
+                data["FILE_UPLOAD_SIZE_LIMIT"] = self.limit
+                return BrandingAsset(json.dumps(data, ensure_ascii=False).encode("utf-8"),
+                                     "application/json; charset=utf-8")
+            return BrandingAsset(path.read_bytes(), "image/jpeg" if path.suffix == ".jpg" else "image/png")
 
-    def publish(self, locales: dict, uploads: Mapping[str, BinaryIO], *, remove_home=False, if_match=None) -> str:
-        with self._lock():
-            old = self._initialize_locked()
-            if if_match and if_match not in ("*", f'"{old}"'):
-                raise BrandingConflict
-            revision = uuid4().hex
-            with self._stage(self.versions / old, revision) as stage:
-                config = {}
+    def _replace_files(self, staged: Path, names: list[str]) -> None:
+        for name in names:
+            target = self._path(name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            original = self.pending / "before" / name
+            original.parent.mkdir(parents=True, exist_ok=True)
+            if target.is_file():
+                shutil.copy2(target, original)
+            else:
+                original.mkdir()  # This target did not exist before the save.
+        marker = self.pending / "in-progress"
+        marker.touch()
+        for name in names:
+            source = staged / name
+            if source.is_file():
+                os.replace(source, self._path(name))
+            else:
+                self._path(name).unlink(missing_ok=True)
+        marker.unlink()
+
+    def publish(self, locales: dict, uploads: Mapping[str, BinaryIO], *, remove_home=False) -> None:
+        with self._lock(fcntl.LOCK_EX):
+            self.pending.mkdir()
+            try:
+                staged = self.pending / "new"
+                staged.mkdir()
+                home = _write_images(staged, uploads, remove_home)
                 for locale, name in LOCALES.items():
-                    file = stage / name
-                    original = _read_locale(file if file.is_file() else self.defaults / name)
-                    config[locale] = _merge_locale(original, locales[locale], locale)
-                home = _write_images(stage, uploads, remove_home)
-                for locale, name in LOCALES.items():
+                    original = _read_locale(self._source(name), repair_from=self.defaults / name)
+                    data = _merge_locale(original, locales[locale], locale)
                     if home is not None:
-                        config[locale]["homeLogo"] = home
-                    _write_json(stage / name, config[locale])
-                (stage / "upload-limit").write_text(str(self.limit))
-            return revision
+                        data["homeLogo"] = home
+                    data["FILE_UPLOAD_SIZE_LIMIT"] = self.limit
+                    _write_json(staged / name, data)
+                names = [name for name in ASSETS if (staged / name).is_file()]
+                if home == "":
+                    names.extend(("home-logo.png", "home-logo.jpg"))
+                self._replace_files(staged, names)
+            finally:
+                self._finish_write()
 
 
 def configured_store() -> BrandingStore:

@@ -29,7 +29,7 @@ releases:
 每个 `owned_directory` 均位于本机测试目录内。创建 `.case-owner`，文件内容为 `WEB-STATIC-ENTRY-D3-001:<run_id>`。该目录需具备以下资源。
 
 - `credentials.json` 保存独占的普通账号 `user` 和超级管理员 `admin`。两者均含 `email`、`password`、`user_id`。另外提供本批次的 `api_key`，以及只针对测试桶的 `s3.key`、`s3.secret`。本地认证须签发可轮换的刷新凭证，普通账号可访问三个样本。HTTPS 使用 `tls-ca.pem` 验证入口签发者，浏览器会话再通过同一地址访问。
-- `project-config/` 挂载到该部署 Management 的品牌目录。初始化内置品牌，保留缺失的可选标签页 Logo，确保可测回退。用例在该目录制造可恢复的原子发布时间错误，结束时恢复原指针并删除自己创建的版本。
+- `project-config/` 挂载到该部署 Management 的品牌目录。使用测试独占的固定文件，保留缺失的可选标签页 Logo 以验证回退。用例临时以目录代替第二张系统 Logo 的目标文件来验证存储错误。结束时恢复原文件内容，仅删除本次创建的文件或目录。
 - `upload-temp/` 提供该部署上传临时目录的共享视图，包括入口的请求体临时目录及接收方的文件临时目录。为本次 Nginx 设置与 `upload_limit_bytes` 相符的请求体上限。可使用完整的 1100 MiB 生产上限。测试以稀疏文件发送超限 multipart 请求。MinIO 的签名 Host 和地址应与入口的历史附件代理配置一致。客户端访问 MinIO 和签名 Host 不同时，可另外指定仅供生成签名 URL 的 `s3_signing_origin`。
 - `logs/` 挂载本部署 Web、Gateway 与上游应用的访问日志。日志使用 `.log` 后缀并在测试期间写入。
 - `upstream.jsonl` 是独占部署的实际上游观测记录。对接收刷新与聊天 SSE 的上游 ASGI 应用使用仓库的 `shared.web_static_entry_probe:observed_app` 启动工厂，在应用容器内将 `WEB_STATIC_OBSERVED_APP` 指向原 ASGI 入口，将 `WEB_STATIC_PROBE_JOURNAL` 指向共享文件。原入口为工厂时设置 `WEB_STATIC_APP_FACTORY=1`。该包装器原样执行应用，仅追加刷新请求、SSE 开始和结束事件。测试验证实际有事件写入，不接受空的观测文件。

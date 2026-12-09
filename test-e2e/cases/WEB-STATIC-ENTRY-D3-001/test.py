@@ -7,7 +7,6 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import shutil
 import ssl
 import subprocess
 from tempfile import TemporaryFile
@@ -319,75 +318,72 @@ def test_file_range_signature_and_oversize_cleanup(release):
         assert storage_state(store, bucket, prefix) == before and temp_files() == temporary
 
 
-BRAND_ASSETS = ("locales/zh/custom.json", "locales/en/custom.json", "modelengine-logo.png")
+BRAND_ASSETS = ("locales/zh/custom.json", "locales/en/custom.json", "modelengine-logo.png", "modelengine-logo2.png")
 
 
-def branding_snapshot(web):
-    result = []
+def brand_digests(web):
+    result = {}
     for name in BRAND_ASSETS:
         response = current_asset(web, name)
-        tag = response.headers["etag"]
-        assert re.fullmatch(r'"[a-f0-9]{32}"', tag)
         head = web.head("/" + name)
-        assert head.status_code == 200 and head.content == b"" and head.headers["etag"] == tag
+        assert head.status_code == 200 and head.content == b""
         assert "no-store" in response.headers["cache-control"] and "no-store" in head.headers["cache-control"]
-        result.append((tag, hashlib.sha256(response.content).hexdigest()))
-    assert len({tag for tag, _ in result}) == 1
+        result[name] = hashlib.sha256(response.content).hexdigest()
     return result
 
 
-def test_public_configuration_and_atomic_branding(release):
-    root = release["directory"] / "project-config" / ".web-branding"
-    versions = root / "versions"
-    pointer = root / "current"
+def test_public_configuration_and_fixed_brand_files(release):
+    root = release["directory"] / "project-config"
+    assert root.is_dir()
+    paths = [root / name for name in BRAND_ASSETS]
+    originals = {path: path.read_bytes() if path.exists() else None for path in paths}
+    absent_directories = [root / name for name in ("locales/zh", "locales/en", "locales")
+                          if not (root / name).exists()]
     with client(release) as anonymous, browser_session(release, role="admin") as admin:
         config = anonymous.get("/api/frontend-config")
         require_status(config, 200, "Public deployment configuration")
         assert config.json() == {"shareBaseUrl": release["public_config"]["shareBaseUrl"]}
         assert "no-store" in config.headers["cache-control"]
-        initial = branding_snapshot(anonymous)
-        initial_version = initial[0][0].strip('"')
-        assert pointer.read_text().strip() == initial_version and versions.is_dir()
-        original_versions = {p.name for p in versions.iterdir()}
+        initial = brand_digests(anonymous)
         product_name = "D3-" + uuid4().hex[:12]
         data = {field: json.dumps({"productName": product_name + language})
                 for field, language in [("configZh", "-zh"), ("configEn", "-en")]}
         png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WlO8agAAAAASUVORK5CYII=")
         files = {"logo2": ("logo.png", png, "image/png")}
-        published = None
         try:
-            saved = admin.post("/api/config/project-config", data=data, files=files, headers={"If-Match": initial[0][0]})
-            require_status(saved, 200, "Save owned bilingual brand")
-            new_revision = saved.headers["etag"].strip('"')
-            assert re.fullmatch(r"[a-f0-9]{32}", new_revision) and new_revision not in original_versions
-            published = new_revision
-            changed = branding_snapshot(anonymous)
-            assert all(tag == saved.headers["etag"] for tag, _ in changed)
+            require_status(admin.post("/api/config/project-config", data=data, files=files), 200, "Save owned bilingual brand")
             for lang in ("zh", "en"):
-                rev = anonymous.get("/locales/" + lang + "/custom.json", params={"rev": published})
-                assert rev.json()["productName"] == product_name + "-" + lang
-            assert current_asset(anonymous, BRAND_ASSETS[2]).content == png
-            # The owned seed has no optional browser-tab override, so it uses the new system icon.
+                name = "locales/" + lang + "/custom.json"
+                document = current_asset(anonymous, name).json()
+                assert document["productName"] == product_name + "-" + lang
+                assert json.loads((root / name).read_text(encoding="utf-8"))["productName"] == document["productName"]
+            assert current_asset(anonymous, BRAND_ASSETS[2]).content == paths[2].read_bytes() == png
             assert current_asset(anonymous, "browser-tab-logo.jpg").content == png
-            failed_data = {k: json.dumps({"productName": "unpublished"}) for k in data}
-            failed_files = {"logo2": ("other.png", png + b"other-marker", "image/png")}
+            changed = brand_digests(anonymous)
+            failed_data = {k: json.dumps({"productName": "not saved"}) for k in data}
+            failed_files = {"logo": ("secondary.png", png), "logo2": ("other.png", png + b"marker", "image/png")}
             denied = anonymous.post("/api/config/project-config", data=failed_data, files=failed_files)
-            assert denied.status_code in (401, 403) and branding_snapshot(anonymous) == changed
-            # Make the atomic activation fail after staging. Only the case-owned volume is touched.
-            blocker = root / "current.new"
-            blocker.mkdir()
+            assert denied.status_code in (401, 403) and brand_digests(anonymous) == changed
+            # An unusable destination belongs only to this release. Restore it before checking reads.
+            target = paths[3]
+            backup = target.read_bytes() if target.is_file() else None
+            target.unlink(missing_ok=True)
+            target.mkdir()
             try:
-                failed = admin.post("/api/config/project-config", data=failed_data, files=failed_files,
-                                    headers={"If-Match": saved.headers["etag"]})
-                assert failed.status_code >= 500
+                failed = admin.post("/api/config/project-config", data=failed_data, files=failed_files)
+                assert 500 <= failed.status_code < 600
             finally:
-                blocker.rmdir()
-            assert branding_snapshot(anonymous) == changed
-            assert {p.name for p in versions.iterdir()} == original_versions | {published}
+                target.rmdir()
+                if backup is not None:
+                    target.write_bytes(backup)
+            assert brand_digests(anonymous) == changed
         finally:
-            if published:
-                restore = root / ("d3-restore-" + uuid4().hex)
-                restore.write_text(initial_version)
-                restore.replace(pointer)
-                shutil.rmtree(versions / published)
-        assert branding_snapshot(anonymous) == initial
+            for path, content in originals.items():
+                if content is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_bytes(content)
+            for path in absent_directories:
+                if path.is_dir():
+                    path.rmdir()
+        assert brand_digests(anonymous) == initial

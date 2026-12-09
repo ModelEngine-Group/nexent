@@ -21,7 +21,7 @@ feature:
   - rule_id: NEXENT-SERVICE-REPLICAS-RULE-06
     description: Data Process 多 worker 共享队列但预热只指向本实例；file/version/attempt 条件提交，取消/删除与摘要只产生唯一有效结果。
   - rule_id: NEXENT-SERVICE-REPLICAS-RULE-07
-    description: Web 正常登录和代理跨实例兼容；名称/语言/Logo 原子发布同一版本，启动只读，并发更新不半写或静默丢失。
+    description: Web 登录和代理保持跨实例兼容。名称、语言配置和 Logo 写入共享卷固定文件，启动只读，并发保存顺序执行，失败后保留原文件。
   - rule_id: NEXENT-SERVICE-REPLICAS-RULE-08
     description: Config 配置/权限/Skill 跨实例可见，配额依赖权威事务；共享卷/日志/密钥及启用的辅助服务满足副本契约，总资源不超预算。
   required_test_stages:

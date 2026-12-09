@@ -9,7 +9,7 @@ acceptance_bindings:
   AC-02: [test_localized_html_browser_links_and_errors]
   AC-03: [test_browser_and_native_session_contracts, test_incremental_stream_disconnect_and_voice]
   AC-04: [test_browser_and_native_session_contracts, test_incremental_stream_disconnect_and_voice, test_file_range_signature_and_oversize_cleanup]
-  AC-05: [test_public_configuration_and_atomic_branding]
+  AC-05: [test_public_configuration_and_fixed_brand_files]
 preparation:
   families: []
   anchors: false
@@ -21,7 +21,7 @@ notes: >-
   and ownership marker are checked before login or mutation. See profile.md for the required seeded
   users, Agent, evaluation, share, private object storage, external model barrier and voice fixture,
   actual upstream request journal and local persistent-volume views. The script creates its own native
-  and browser sessions, conversations, uploaded object and brand revision, and releases them in finally
+  and browser sessions, conversations, uploaded object and brand files, and releases them in finally
   blocks. Run all four mode/base-path variants on independent releases. The environment owner tears
   down the isolated deployment, seeded account/key and external fixtures at the end of the batch.
   No test chooses a shared or default host when configuration is missing.

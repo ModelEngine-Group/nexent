@@ -4,9 +4,9 @@ module: V5-BASELINE
 case:
   case_id: API-AUTO-FB865AC656B0B645
   feature_id: F-184
-  business_rule_ids: [F-184-RULE-01]
-  requirement_ids: [WEB-NGINX-STATIC-20261202]
-  title: 超级管理员保存品牌版本，公开资源支持持久化、缺失回退和读取损坏配置后的恢复
+  business_rule_ids: [F-184-RULE-01, F-184-RULE-03]
+  requirement_ids: [WEB-NGINX-STATIC-20261202, WEB-FIXED-BRANDING-20261209]
+  title: 超级管理员将品牌文案和 Logo 保存到项目配置卷的固定文件
   type: API-IT
   priority: P1
   status: active
@@ -19,33 +19,45 @@ case:
     assets: 两张内存 PNG、带中英文标识的表单及一个测试自行创建的损坏配置。
   steps:
   - order: 1
-    action: 读取初始资源，以匿名和普通用户身份提交修改，再核对版本。
-    expected: 拒绝请求返回 403 和既有 JSON，初始版本保持不变。
+    action: 读取品牌配置，以匿名和普通用户身份提交修改，再次读取内容。
+    expected: 返回 403 和既有错误正文，公开配置保持原值。
   - order: 2
-    action: 超级管理员携带当前 ETag 保存原 multipart 表单，从统一品牌入口读回两种语言和两个 Logo，核对旧公开地址，再用过时的 ETag 重试。
-    expected: 保存返回 200 及原有成功 JSON，两个语言文件与图片属于同一完整版本，冲突返回 412。
+    action: 管理员按既有表单保存中英文文案及两个不同的系统 Logo。通过统一 API、旧公开地址和卷内固定路径核对内容。
+    expected: 返回 200 和既有成功正文。读取的文案和图片与卷内文件一致。
   - order: 3
-    action: 对公开资源执行 GET 和 HEAD，检查内容、媒体类型、缓存控制和 HEAD 正文。
-    expected: 返回保存的内容和正确的媒体类型，使用 no-store，HEAD 正文为空。品牌资源入口拒绝写入，未知资源返回 404。
+    action: 对允许的资源执行 GET 和 HEAD，尝试读取未登记的文件和向资源地址写入。
+    expected: GET 使用正确的媒体类型和 no-store，HEAD 正文为空。未知文件返回 404，写入资源地址返回 405。
   - order: 4
-    action: 在测试独占版本内移除中文配置，确认回退后写入损坏的 JSON，再次更新并读取。检查响应、容器日志和清理结果。
-    expected: 缺失时读到内置默认值，损坏文件的更新安全返回 200，原缺失的键不会重新出现，中文配置返回空对象。
+    action: 提交无效图片，并用目录暂时阻挡测试卷内一张 Logo 的写入。故障恢复后核对全部原文件。再移除中文配置、写入损坏配置并以有效表单修复。
+    expected: 无效输入返回 400，存储故障返回 503，其余文件保持原值。缺失配置回退至内置配置，损坏配置读取返回 503，有效保存可恢复读取。
+  - order: 5
+    action: 从含既有中文配置、系统及首页 Logo 的卷启动，保留一组内容不同的预览版快照。读取两种语言及六个 Logo 地址，保存文案，重建服务，再直接修改卷中文案与系统 Logo 并读取。
+    expected: 使用卷根文件及部署的上传大小，缺失语言与图片回退到内置文案、内置图片或当前系统 Logo。读取不会写入缺失文件，重建后保存结果仍然可见，外部修改也可立即读回。
+  - order: 6
+    action: 同时提交两个分别更新首页标题和系统名称的请求。
+    expected: 两个请求都返回成功，卷内文件和后续 HTTP 读取包含两项修改。
   expected_results:
-  - 既有成功及权限错误响应协议正确，未授权或冲突保存不能替换已发布版本。
-  - 中英文与 Logo 均持久化于已发布的同一版本，GET/HEAD 返回正确的缓存与媒体类型。
-  - 配置缺失与损坏的行为可重现，测试资源可释放。
+  - 授权、成功、参数错误和存储错误响应符合既有接口，拒绝或失败的保存保留原有内容。
+  - GET 和 HEAD 读固定文件并保留原有 URL、媒体类型及缓存规则，缺失资源逐项回退。
+  - 重启沿用卷内固定文件，预览版快照保持原样。并发更新分别保留修改的字段。
   forbidden_side_effects:
-  - 在响应或访问日志中泄露测试令牌，或修改现存实例的项目配置。
+  - 读取导致品牌文件落盘，使用或修改预览版快照，或访问允许清单之外的文件。
+  - 在响应或访问日志中泄露测试令牌，或修改测试卷以外的项目配置。
   acceptance:
   - id: AC-05
-    description: 品牌授权、完整发布、版本冲突、公开读取、回退和错误恢复。
+    description: 验证权限、固定文件读写、失败恢复、公开地址和缓存协议。
     steps: [1, 2, 3, 4]
-    expected_results: [1, 2, 3]
-    forbidden_side_effects: [1]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1, 2]
+  - id: AC-FILES
+    description: 验证旧卷、缺失项回退、实例重建、卷内修改和并发保存。
+    steps: [5, 6]
+    expected_results: [2, 3]
+    forbidden_side_effects: [1, 2]
   contract:
     protocol: HTTP
-    request_expectations: [通过候选 Nginx 发起真实品牌读取与 multipart 提交，凭据由 Gateway 解析并向 Management 签名。]
-    response_expectations: [保留原 200 和 403 响应，过时写入返回 412，读取带 ETag 与 no-store，损坏文件可安全恢复。]
+    request_expectations: [通过真实 Nginx 读取品牌文件并提交 multipart 表单，Gateway 解析凭据后向 Management 转发。]
+    response_expectations: [保留保存成功及权限错误正文，文件不可读或保存失败返回 503，读取使用 no-store。]
   source:
     legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
     legacy_sheet: 02_测试用例基线

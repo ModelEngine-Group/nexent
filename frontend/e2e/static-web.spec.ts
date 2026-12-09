@@ -42,10 +42,10 @@ test("static host preserves language, query, deep links and missing asset status
   }
 });
 
-test("a freshly opened share URL renders the actual ID and one branding revision after reload", async ({
+test("a share URL keeps its ID and loads current branding after reload", async ({
   page,
 }) => {
-  const revision = "a".repeat(32);
+  let englishName = "Browser Test";
   const errors: string[] = [];
   const reads: URL[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -58,21 +58,35 @@ test("a freshly opened share URL renders the actual ID and one branding revision
   );
   await page.route("**/api/web_branding/assets/locales/*/custom.json*", (route) =>
     route.fulfill({
-      json: { productName: "Nexent Browser Test" },
-      headers: { ETag: '"' + revision + '"' },
+      json: {
+        productName: route.request().url().includes("/locales/en/")
+          ? englishName
+          : "浏览器测试",
+      },
     })
   );
   await page.route("**/api/web_branding/assets/modelengine-logo.png*", (route) =>
-    route.fulfill({ status: 404 })
+    route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64"
+      ),
+    })
   );
   const url = origin + base + "/en/share/newly-created?from=bookmark";
   await page.goto(url);
   await expect(page.getByRole("alert")).toContainText(
     "Shared fixture is no longer available"
   );
-  await expect(page).toHaveTitle("Nexent Browser Test");
+  await expect(page).toHaveTitle(englishName);
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  const logo = base + "/api/web_branding/assets/modelengine-logo.png";
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", logo);
+  englishName = "Updated Browser Test";
   await page.reload();
+  await expect(page).toHaveTitle(englishName);
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", logo);
   await expect(page.getByRole("alert")).toContainText(
     "Shared fixture is no longer available"
   );
@@ -80,20 +94,22 @@ test("a freshly opened share URL renders the actual ID and one branding revision
   expect(
     reads.filter((read) => read.pathname === base + "/api/share/newly-created")
   ).toHaveLength(2);
-  const secondary = reads.filter(
-    (read) =>
-      read.pathname === base + "/api/web_branding/assets/locales/en/custom.json" ||
-      read.pathname === base + "/api/web_branding/assets/modelengine-logo.png"
-  );
-  expect(secondary.length).toBeGreaterThanOrEqual(4);
-  for (const read of secondary)
-    expect(read.searchParams.get("rev")).toBe(revision);
+  for (const path of [
+    base + "/api/web_branding/assets/locales/zh/custom.json",
+    base + "/api/web_branding/assets/locales/en/custom.json",
+    logo,
+  ]) {
+    const requests = reads.filter((read) => read.pathname === path);
+    expect(requests.length).toBeGreaterThanOrEqual(2);
+    for (const read of requests) expect(read.search).toBe("");
+  }
 
   const other = origin + base + "/zh/share/other-record?from=history#message";
   await page.route("**/api/share/other-record", (route) =>
     route.fulfill({ status: 404, json: { detail: "Other share has expired" } })
   );
   await page.goto(other);
+  await expect(page).toHaveTitle("浏览器测试");
   await expect(page.getByRole("alert")).toContainText(
     "Other share has expired"
   );
