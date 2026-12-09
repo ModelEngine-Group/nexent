@@ -108,7 +108,15 @@ async def provider(scenario, protocol):
                 "name": "add", "arguments": '{"a":2,"b":3}' if scenario != "bad_args" else '{"a":',
             }}
             if scenario == "artifact":
-                content, calls = '<final_answer>\n<skill>\nExample <code>print(1)</code>\n</skill>\n<file path="scripts/example.py">\nprint(1)\n</file>\n<summary>\ndone\n</summary>\n</final_answer>', []
+                content = (
+                    '<final_answer>\n<skill_metadata>\n'
+                    '{"name":"bridge-fixture","description":"Controlled Skill","tags":["fixture"]}'
+                    '\n</skill_metadata>\n'
+                    '<skill>\nExample <code>print(1)</code>\n</skill>\n'
+                    '<file path="scripts/example.py">\nprint(1)\n</file>\n'
+                    '<summary>\ndone\n</summary>\n</final_answer>'
+                )
+                calls = []
             elif scenario == "cancel":
                 content, calls = "PARTIAL_BEFORE_CANCEL", []
             elif scenario == "plain":
