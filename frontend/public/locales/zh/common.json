@@ -7743,6 +7743,7 @@
   "tenantResources.groups.memberBatchMode": "批量移除",
   "tenantResources.groups.memberGroups": "所属用户组",
   "tenantResources.groups.noSubtreeMembers": "本组及下级用户组都没有成员",
-  "tenantResources.groups.subtreeNote": "共 {{count}} 人，来自「{{name}}」及其下级 {{groups}} 个用户组，同一个人只显示一行；只有直接加入本组的成员可以移除。",
+  "tenantResources.groups.subtreeMemberReadonly": "该成员来自下级用户组，请到其所在用户组移除",
+  "tenantResources.groups.memberTableTotal": "共 {{count}} 人",
   "tenantResources.groups.subtreePartialFailed": "部分下级用户组的成员没能加载，列表可能不完整。"
 }

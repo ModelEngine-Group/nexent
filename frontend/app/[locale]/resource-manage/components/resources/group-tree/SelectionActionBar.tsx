@@ -35,6 +35,18 @@ interface SelectionActionBarProps {
  * The divider is what keeps "act on the ticked rows" apart from "leave this
  * mode": without it a clear-selection icon button and a done button sit in the
  * same run as the destructive action and look like three equal peers.
+ *
+ * Button system shared by both callers — keep them in sync when editing
+ * either bar. Everything inside the capsule is `size="small"` (the capsule is
+ * a dense status strip, like the tree card header; page-level toolbars keep
+ * the default control height), and only `type` carries the hierarchy:
+ * - Selection actions: outlined buttons — `default` for non-destructive
+ *   (move), `danger` for destructive (delete / remove).
+ * - Mode controls behind the divider: `text` icon-only button for clear
+ *   selection; leaving the mode is a `primary` "Done" button with a Check
+ *   icon, the same form as the tree card header's Done, so every exit from
+ *   batch mode looks identical. The tree footer itself carries no Done —
+ *   its header already owns that single exit.
  */
 export default function SelectionActionBar({
   status,

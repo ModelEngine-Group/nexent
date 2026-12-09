@@ -7746,6 +7746,7 @@
   "tenantResources.groups.memberBatchMode": "Bulk remove",
   "tenantResources.groups.memberGroups": "Groups",
   "tenantResources.groups.noSubtreeMembers": "No members in this group or its child groups",
-  "tenantResources.groups.subtreeNote": "{{count}} people from \"{{name}}\" and the {{groups}} user groups below it, one row per person. Only members who joined this group directly can be removed.",
+  "tenantResources.groups.subtreeMemberReadonly": "This member comes from a child group. Remove them in the group they joined.",
+  "tenantResources.groups.memberTableTotal": "{{count}} members in total",
   "tenantResources.groups.subtreePartialFailed": "Some child groups failed to load, so this list may be incomplete."
 }

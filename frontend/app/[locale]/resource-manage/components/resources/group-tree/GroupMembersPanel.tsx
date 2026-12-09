@@ -75,6 +75,12 @@ const { Text } = Typography;
 /** Rows per page of the add-member picker table. */
 const ADD_MEMBERS_PAGE_SIZE = 10;
 
+/**
+ * Rows per page of the member table. The rows are aggregated on the client,
+ * so this is pure client-side pagination — no backend paging parameters.
+ */
+const MEMBERS_PAGE_SIZE = 10;
+
 /** Width of the add-member dialog; wide enough for email/name/role columns. */
 const ADD_MEMBERS_MODAL_WIDTH = 720;
 
@@ -149,6 +155,17 @@ export default function GroupMembersPanel({
     memberSelection.scope === selectionScope ? memberSelection.ids : [];
   const setSelectedMemberIds = (ids: string[]) =>
     setMemberSelection({ scope: selectionScope, ids });
+
+  // Page of the member table. Reset to 1 when the viewed group changes, using
+  // the render-phase previous-value adjustment pattern (same as GroupList's
+  // tenant reset) instead of an effect: the new subtree may be shorter, and a
+  // stale page number would open the table on a page that no longer exists.
+  const [memberPage, setMemberPage] = useState(1);
+  const [prevMemberGroupId, setPrevMemberGroupId] = useState(group.group_id);
+  if (prevMemberGroupId !== group.group_id) {
+    setPrevMemberGroupId(group.group_id);
+    setMemberPage(1);
+  }
 
   const leaveSelectMode = () => {
     setSelectMode(false);
@@ -459,7 +476,28 @@ export default function GroupMembersPanel({
                       onClick={() => handleRemove(record.user)}
                     />
                   </Tooltip>
-                ) : null,
+                ) : (
+                  // Read-only rows show a disabled icon plus the reason rather
+                  // than an empty cell that reads as a rendering glitch. The
+                  // span carries the hover: a disabled antd button swallows
+                  // mouse events, so pointer-events-none hands them to the
+                  // wrapper and the Tooltip can fire.
+                  <Tooltip
+                    title={t("tenantResources.groups.subtreeMemberReadonly")}
+                  >
+                    <span className="inline-flex cursor-not-allowed">
+                      <Button
+                        type="text"
+                        size="small"
+                        danger
+                        disabled
+                        aria-label={t("tenantResources.groups.removeMember")}
+                        icon={<UserMinus className="h-4 w-4" />}
+                        className="pointer-events-none"
+                      />
+                    </span>
+                  </Tooltip>
+                ),
             } as ColumnsType<MemberRow>[number],
           ]
         : []),
@@ -515,6 +553,14 @@ export default function GroupMembersPanel({
     [members]
   );
 
+  // Clamp the controlled page so rows removed by a batch action can never
+  // leave the table parked on a page that no longer exists.
+  const memberPageCount = Math.max(
+    1,
+    Math.ceil(memberRows.length / MEMBERS_PAGE_SIZE)
+  );
+  const currentMemberPage = Math.min(memberPage, memberPageCount);
+
   return (
     <div className="flex flex-col gap-3">
       {canManage &&
@@ -554,9 +600,12 @@ export default function GroupMembersPanel({
                     />
                   </Tooltip>
                 )}
+                {/* Same form as the tree card header's Done button (primary,
+                    small, Check icon): leaving batch mode looks identical on
+                    both surfaces, while row actions stay outlined. */}
                 <Button
                   size="small"
-                  type="text"
+                  type="primary"
                   icon={<Check className="h-3.5 w-3.5" />}
                   onClick={leaveSelectMode}
                 >
@@ -618,19 +667,37 @@ export default function GroupMembersPanel({
                 getCheckboxProps: (record) => ({
                   disabled: !directRowIds.has(record.user.id),
                 }),
+                // Explain the dead checkbox on hover instead of a permanent
+                // footnote under the table. The wrapper span carries the
+                // hover: the disabled input inside swallows mouse events, so
+                // pointer-events-none on it lets the span see the cursor and
+                // the Tooltip fire.
+                renderCell: (_checked, record, _index, originNode) =>
+                  directRowIds.has(record.user.id) ? (
+                    originNode
+                  ) : (
+                    <Tooltip
+                      title={t("tenantResources.groups.subtreeMemberReadonly")}
+                    >
+                      <span className="inline-flex cursor-not-allowed [&_input]:pointer-events-none">
+                        {originNode}
+                      </span>
+                    </Tooltip>
+                  ),
               }
             : undefined
         }
-        pagination={false}
+        pagination={{
+          current: currentMemberPage,
+          pageSize: MEMBERS_PAGE_SIZE,
+          size: "small",
+          showSizeChanger: false,
+          showTotal: (total) =>
+            t("tenantResources.groups.memberTableTotal", { count: total }),
+          onChange: (page) => setMemberPage(page),
+        }}
         locale={{ emptyText: t("tenantResources.groups.noSubtreeMembers") }}
       />
-      <Text type="secondary" className="text-xs">
-        {t("tenantResources.groups.subtreeNote", {
-          name: group.group_name,
-          groups: subtreeGroupIds.length,
-          count: subtreeLoading ? "…" : memberRows.length,
-        })}
-      </Text>
 
       <Modal
         centered
