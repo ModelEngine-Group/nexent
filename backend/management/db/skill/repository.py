@@ -7,7 +7,7 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import or_, select, update as sa_update
+from sqlalchemy import or_, select, text, update as sa_update
 from sqlalchemy.orm import defer
 
 from infrastructure.system_configuration.runtime import get_config_snapshot
@@ -579,6 +579,11 @@ def create_skill(skill_data: Dict[str, Any], tenant_id: str, *, official_package
         tenant_id: Tenant ID for the skill
     """
     with get_db_session(db_session) if db_session is not None else get_db_session() as session:
+        if official_package is not None:
+            package_name = official_package["name"]
+            lock_official_package(session, tenant_id, package_name)
+            if official_install_ids(session, tenant_id, package_name):
+                raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "This official Skill is already installed")
         _raise_if_skill_limit_reached(session, tenant_id)
 
         skill = SkillInfo(
@@ -866,7 +871,22 @@ def _require_skill_content_editable(skill: SkillInfo) -> None:
         raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Copy the official Skill before editing it")
 
 
-def find_available_local_tool_ids(tool_name: str, tenant_id: str) -> list[int]:
+def lock_official_package(session, tenant_id: str, package_name: str) -> None:
+    """Serialize operations that can create a trusted identity for one tenant package."""
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": json.dumps(["official-skill-package", tenant_id, package_name])},
+    )
+
+
+def official_install_ids(session, tenant_id: str, package_name: str) -> list[int]:
+    return list(session.scalars(select(SkillInfo.skill_id).where(
+        SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag != "Y",
+        SkillInfo.official_package["name"].astext == package_name,
+    ).order_by(SkillInfo.skill_id).limit(2)))
+
+
+def find_available_local_tool_ids(tool_name: str, tenant_id: str, *, db_session=None, lock=False) -> list[int]:
     """Return up to two eligible matches so callers can detect ambiguity."""
     statement = (
         select(ToolInfo.tool_id)
@@ -879,8 +899,8 @@ def find_available_local_tool_ids(tool_name: str, tenant_id: str) -> list[int]:
         )
         .limit(2)
     )
-    with get_db_session() as session:
-        return list(session.scalars(statement))
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
+        return list(session.scalars(statement.with_for_update(read=True) if lock else statement))
 
 
 def get_tool_ids_by_names(tool_names: List[str], tenant_id: str) -> List[int]:

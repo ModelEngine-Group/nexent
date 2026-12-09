@@ -31,6 +31,7 @@ change:
     - Draft migration retains valid explicit values and catalog defaults, falls back to valid legacy values, and reports unresolved fields without values.
     - Publication validates trusted official Skill bindings even before their draft is marked as migrated.
     - Read-only Agent viewers cannot publish through the Management route.
+    - Historical official provenance requires a reviewed record, a full archive match and the uniquely declared tenant Tool; custom and modified copies stay unverified.
     test_selectors:
     - test/backend/services/test_official_skill_installation.py
     - test/backend/app/test_agentos_workbench_tools.py
@@ -39,6 +40,7 @@ change:
     - test/sdk/core/tools/test_workbench_skill_readers.py
     - test/backend/services/test_shared_skill_tool_config.py
     - test/backend/services/test_official_skill_draft_migration.py
+    - test/backend/services/test_official_skill_provenance.py
     - test/backend/app/test_agent_app.py::test_read_only_editor_cannot_publish
     - test/backend/app/test_agent_app.py::test_publish_version_api_reports_missing_shared_tool
     - test/backend/services/test_official_skill_recommendation.py

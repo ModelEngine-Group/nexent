@@ -20,6 +20,8 @@ feature:
     description: A bound trusted Tavily Skill registers one Local Tool during Agent preparation, and Runtime rechecks the tenant and version before instantiation.
   - rule_id: F-072-RULE-06
     description: A tenant draft migration preserves effective Tool values, isolates ambiguous bindings, and restores legacy compatibility without overwriting later edits or published snapshots.
+  - rule_id: F-072-RULE-07
+    description: Operators verify historical official Skill identity against trusted archive content before repairing a tenant relation without altering published runtime dependencies.
   required_test_stages:
   - D2
   - D3

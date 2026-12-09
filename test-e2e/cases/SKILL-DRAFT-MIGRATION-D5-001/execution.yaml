@@ -8,6 +8,9 @@ implementations:
 acceptance_bindings:
   AC-DRAFT-MIGRATION: [test_migration_and_compatibility_rollback]
   AC-DRAFT-ROLLBACK: [test_migration_and_compatibility_rollback, test_failed_draft_rolls_back_and_allows_retry]
+  AC-HISTORICAL-PROVENANCE:
+  - test_historical_provenance_requires_reviewed_exact_bundle
+  - test_competing_adoptions_leave_one_official_installation
 preparation:
   families: []
   anchors: false

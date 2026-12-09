@@ -35,12 +35,19 @@ def read_official_declaration(directory, name):
         manifest = SkillLoader.parse(raw.decode("utf-8-sig"))
     except (OSError, BadZipFile, ValueError, RuntimeError):
         return None
+    tool = declared_official_tool(manifest, name)
+    if tool is None:
+        return None
+    return {"declared_tool_name": tool, "description": manifest.get("description", "")}
+
+
+def declared_official_tool(manifest, name):
     tools = manifest.get("allowed_tools")
     if manifest.get("name") != name or not isinstance(tools, list) or len(tools) != 1:
         return None
     if not isinstance(tools[0], str) or not tools[0].strip():
         return None
-    return {"declared_tool_name": tools[0].strip(), "description": manifest.get("description", "")}
+    return tools[0].strip()
 
 
 def installed_manifest_exists(directory, name):

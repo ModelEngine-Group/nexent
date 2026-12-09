@@ -2,7 +2,6 @@
 
 """Skill management service."""
 
-from hashlib import sha256
 import io
 import logging
 import os
@@ -16,6 +15,7 @@ from typing import Any, Dict, List, Optional, Union
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from contracts.constants.environment import ROOT_DIR
 from infrastructure.rdb.client import get_db_session
+from infrastructure.skill_execution import read_skill_directory, skill_bundle_digest
 from infrastructure.skill_local_config import overlay_skill_config_files
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.errors.codes import ErrorCode
@@ -810,12 +810,7 @@ class SkillService(SkillArchiveOperations):
             self._upload_zip_files(content, name, root, tenant_id=tenant_id, file_overrides=overrides,
                                    local_skills_dir=str(staging))
             installed = staging / name
-            digest = sha256()
-            for path in sorted(installed.rglob("*")):
-                if path.is_file():
-                    digest.update(path.relative_to(installed).as_posix().encode("utf-8") + b"\x00")
-                    digest.update(sha256(path.read_bytes()).digest())
-            provenance = {"name": package_name, "sha256": digest.hexdigest()}
+            provenance = {"name": package_name, "sha256": skill_bundle_digest(read_skill_directory(installed))}
             backup = staging / ".previous"
             moved = False
             try:

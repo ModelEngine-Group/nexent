@@ -31,6 +31,11 @@ def capture_skill_files(tenant_id: str, name: str) -> dict[str, bytes]:
         raise ValueError("Skill storage is not configured")
     root = Path(environment.CONTAINER_SKILLS_PATH).resolve()
     skill = root / skill_path_segment(tenant_id) / skill_path_segment(name)
+    return read_skill_directory(skill)
+
+
+def read_skill_directory(skill: Path) -> dict[str, bytes]:
+    """Read an installed or staged Skill tree with the runtime bundle limits."""
     if skill.resolve() != skill or not skill.is_dir():
         raise ValueError("Skill directory is unavailable")
     files: dict[str, bytes] = {}
@@ -54,6 +59,15 @@ def capture_skill_files(tenant_id: str, name: str) -> dict[str, bytes]:
     if "SKILL.md" not in files:
         raise ValueError("Skill guide is unavailable")
     return files
+
+
+def skill_bundle_digest(files: dict[str, bytes]) -> str:
+    """Use the same canonical file list for official installation and repair."""
+    digest = sha256()
+    for name in sorted(files, key=Path):
+        digest.update(name.encode("utf-8") + b"\x00")
+        digest.update(sha256(files[name]).digest())
+    return digest.hexdigest()
 
 
 def validate_skill_context(context_items, rows) -> None:

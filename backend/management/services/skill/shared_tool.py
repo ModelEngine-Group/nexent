@@ -205,10 +205,13 @@ def validate_publication(session, tenant_id, agent_id, skills):
     enabled = [instance for instance in skills if instance.get("enabled")]
     if not enabled:
         return
+    bound = session.scalars(select(SkillInfo).where(
+        SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag == "N",
+        SkillInfo.skill_id.in_({instance["skill_id"] for instance in enabled}),
+    ).order_by(SkillInfo.skill_id).with_for_update())
     official = {
-        skill.skill_id: skill.skill_name for skill in session.scalars(_official_skills(tenant_id).where(
-            SkillInfo.skill_id.in_({instance["skill_id"] for instance in enabled}),
-        ).order_by(SkillInfo.skill_id).with_for_update())
+        skill.skill_id: skill.skill_name for skill in bound
+        if isinstance(skill.official_package, dict) and skill.official_package.get("name")
     }
     seen = set()
     for instance in enabled:

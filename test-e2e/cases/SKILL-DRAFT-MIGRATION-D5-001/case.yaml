@@ -5,7 +5,7 @@ case:
   case_id: SKILL-DRAFT-MIGRATION-D5-001
   feature_id: F-072
   requirement_ids: [OFFICIAL-SKILL-TOOL-BINDING-20261208]
-  business_rule_ids: [F-072-RULE-06]
+  business_rule_ids: [F-072-RULE-06, F-072-RULE-07]
   title: Migrate tenant Skill drafts and restore compatibility using the latest Tool values
   type: DEPLOYMENT
   priority: P0
@@ -29,10 +29,17 @@ case:
     - order: 4
       action: Inject a failure while persisting the Skill half of a migration.
       expected: The draft keeps exactly its old Skill and Tool state.
+    - order: 5
+      action: Preview legacy Skill identities, then repair an operator-approved numbered alias against a trusted bundled ZIP.
+      expected: Only an exact bundle and matching database guide qualify. Explicit approval is required for a write. The verified alias keeps its original identity and gets one tenant Local Tool relation.
+    - order: 6
+      action: Attempt repair for a custom copy, changed file, ambiguous relation and a wrong dependency used in a published version. Run two competing adoptions in a separate tenant fixture.
+      expected: Historical and untrusted rows stay unchanged. Only one concurrent claimant can own the package, and the regular installation write also respects that identity.
   expected_results:
     - One enabled Tool instance per successful draft, with explicit values, valid defaults and legacy fallbacks applied in order. Unresolved trusted drafts remain blocked from publication.
     - A second migration or rollback does not write data, and rollback uses the current Tool without copying credentials into the Skill.
     - A database failure rolls back the complete draft operation without aborting unrelated drafts.
+    - Provenance repair produces at most one trusted identity for the tenant package and preserves the existing published runtime dependencies.
   forbidden_side_effects:
     - No credential values in operator output, no writes to published versions, unverified identities or another tenant, and no residual owned database.
   risk_type: DEPLOYMENT
@@ -55,4 +62,9 @@ case:
       description: Rollback derives safe legacy values from the latest Tool and failures leave the old draft intact.
       steps: [3, 4]
       expected_results: [2, 3]
+      forbidden_side_effects: [1]
+    - id: AC-HISTORICAL-PROVENANCE
+      description: Explicitly approved exact historical bundles acquire trusted provenance in their own tenant while uncertain and published dependencies stay intact.
+      steps: [5, 6]
+      expected_results: [4]
       forbidden_side_effects: [1]
