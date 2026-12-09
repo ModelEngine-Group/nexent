@@ -737,6 +737,25 @@ def test_tenant_limit_boundaries(monkeypatch, mock_session, current_count, shoul
         assert module.insert_config({"tenant_id": "tenant-1", "config_key": "TENANT_ID"}) is True
 
 
+def test_create_tenant_provisions_default_tag_libraries(monkeypatch, mock_session):
+    from management.db.configuration import tenant as module
+
+    session, _ = mock_session
+    manager = MagicMock()
+    manager.__enter__.return_value = session
+    monkeypatch.setattr(module, "get_db_session", lambda: manager)
+    monkeypatch.setattr(module, "_count_real_tenants", lambda _: 0)
+    monkeypatch.setattr(module, "get_config_snapshot", lambda: _system_config_snapshot(MAX_TENANT_COUNT=1))
+    monkeypatch.setattr(module, "TenantGroupInfo", lambda **kwargs: MagicMock(group_id=23))
+    monkeypatch.setattr(module, "text", lambda statement: statement)
+
+    assert create_tenant_with_default_group("tenant-new", "New tenant", "operator") == 23
+    session.execute.assert_any_call(
+        "SELECT nexent.provision_unified_tag_management(:tenant_id, :actor)",
+        {"tenant_id": "tenant-new", "actor": "operator"},
+    )
+
+
 def test_create_tenant_with_default_group_rejects_platform_tenant_limit(monkeypatch, mock_session):
     """Atomic tenant creation rejects the platform cap before adding records."""
     from management.db.configuration import tenant as module

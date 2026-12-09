@@ -21,7 +21,7 @@ change:
     - Scoped official ZIPs require a manifest naming the package and exactly one named dependency.
     - Only active available Local Tool records in the destination tenant qualify, with unambiguous resolution.
     - An invalid first installation or refresh has no definition, relation or file write.
-    - Tenant creation registers static Tools before installing a requested scoped official ZIP.
+    - Tenant creation provisions default tag libraries before registering static Tools and installing requested official ZIPs, including for a tenant with no users yet.
     - All scoped package guides and examples use registered callable inputs, and constructor YAML matches Tool metadata without embedded credentials.
     - Shared patches preserve supplied false and zero, clear overrides on null, and redact credentials.
     - Official Skill recommendation deduplicates only a currently eligible authorized Local Tool and checks shared config readiness.
@@ -58,5 +58,6 @@ change:
     - test/backend/app/test_agent_app.py::test_publish_version_api_reports_missing_shared_tool
     - test/backend/services/test_official_skill_recommendation.py
     - test/backend/services/test_tenant_service.py::TestCreateTenant::test_create_tenant_registers_tools_before_installing_official_skill
+    - test/backend/database/test_tenant_config_db.py::test_create_tenant_provisions_default_tag_libraries
     reason: Unit tests cover the validation branches and the persistence handoff. The D2 contract covers the client response and whether the route can overwrite existing state.
   notes: The Skill ownership domain applies. The test owns its HTTP app, temporary archive, and controlled repository records. The shared configuration D2 owns a schema on a separate PostgreSQL database. The Creator D3 case observes candidate changes and stale cards through the Runtime; Workbench D1 covers the shared runtime tool and Prepared binding across a controlled catalog. Existing summary, AgentOS transport and Core cases remain regressions. The official package provider matrix and deployment are separate proofs.

@@ -217,7 +217,7 @@ def create_tenant_with_default_group(
     tenant_name: str,
     created_by: Optional[str] = None,
 ) -> int:
-    """Create the tenant configuration and its default group atomically."""
+    """Create the tenant, default group and tag libraries atomically."""
     with get_db_session() as session:
         session.execute(
             text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
@@ -268,6 +268,10 @@ def create_tenant_with_default_group(
                     updated_by=created_by,
                 ),
             ]
+        )
+        session.execute(
+            text("SELECT nexent.provision_unified_tag_management(:tenant_id, :actor)"),
+            {"tenant_id": tenant_id, "actor": created_by or "system"},
         )
         return default_group.group_id
 

@@ -25,7 +25,10 @@ from management.api.agent import agent as agent_api
 from management.api.skill import skill as skill_api
 from management.api.tool import tool_config as tool_api
 from management.db.agent import repository as agent_db
-from management.db.models import AgentInfo, SkillInfo, SkillInstance, SkillToolRelation, ToolInfo, ToolInstance
+from management.db.identity import group as group_db
+from management.db.models import (
+    AgentInfo, SkillInfo, SkillInstance, SkillToolRelation, TenantGroupUser, ToolInfo, ToolInstance,
+)
 from management.db.skill import repository as skill_db
 from management.db.tool import repository as tool_db
 from management.services.agent import service as agent_service
@@ -35,7 +38,7 @@ from management.services.tool import configuration, discovery
 
 TENANT = "fixture-tenant"
 PACKAGE = "search-web-tavily"
-MODEL_TABLES = [AgentInfo, ToolInfo, ToolInstance, SkillInfo, SkillInstance, SkillToolRelation]
+MODEL_TABLES = [AgentInfo, ToolInfo, ToolInstance, SkillInfo, SkillInstance, SkillToolRelation, TenantGroupUser]
 
 
 @pytest.fixture
@@ -62,7 +65,7 @@ def app_client(monkeypatch, tmp_path):
                 with Session(engine) as session, session.begin():
                     yield session
 
-        for module in (agent_db, agent_snapshot_records, service, shared_tool, skill_db, tool_db):
+        for module in (agent_db, agent_snapshot_records, group_db, service, shared_tool, skill_db, tool_db):
             monkeypatch.setattr(module, "get_db_session", sessions)
         no_policy = lambda *args, **kwargs: None
         for module in (resource_denylist, shared_tool):

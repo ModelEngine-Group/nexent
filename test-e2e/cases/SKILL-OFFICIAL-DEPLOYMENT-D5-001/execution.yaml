@@ -9,6 +9,7 @@ acceptance_bindings:
   AC-IMAGE-UPGRADE: [test_release_image_upgrade_and_rollback]
   AC-IMAGE-ROLLBACK: [test_release_image_upgrade_and_rollback]
   AC-AUTHENTICATED-PUBLICATION: [test_release_image_upgrade_and_rollback]
+  AC-TENANT-PACKAGES: [test_release_image_upgrade_and_rollback]
 preparation:
   families: []
   anchors: false

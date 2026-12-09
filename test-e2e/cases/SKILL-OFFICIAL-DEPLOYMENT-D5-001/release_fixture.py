@@ -15,7 +15,7 @@ from sqlalchemy import select
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.skill_execution_records import read_tool_skill_pairs
 from infrastructure.system_configuration.runtime import load_system_configuration
-from management.db.models import AgentInfo, SkillInfo, SkillInstance, ToolInfo, ToolInstance
+from management.db.models import AgentInfo, SkillInfo, SkillInstance, SkillToolRelation, ToolInfo, ToolInstance, UserTenant
 
 TENANT = "upgrade-pilot"
 OTHER = "upgrade-neighbor"
@@ -92,9 +92,13 @@ def seed_publication_accounts(password):
 
 
 def publication():
+    from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
+    from management.cli.account import bootstrap_super_admin
+
     password = os.environ["OFFICIAL_REHEARSAL_ACCOUNT_PASSWORD"]
     dummy_key = os.environ["OFFICIAL_REHEARSAL_DUMMY_TOOL_KEY"]
     seed_publication_accounts(password)
+    bootstrap_super_admin("fixture-operator@example.com", password)
 
     def request(path, *, payload=None, token=None, expected=200):
         headers = {"Content-Type": "application/json"}
@@ -114,9 +118,12 @@ def publication():
             raise AssertionError(f"{path} returned {status}, expected {expected}")
         return json.loads(body)
 
-    def signin(user):
+    def signin(user, *, role="USER"):
         identity = request("/api/user/signin", payload={"email": f"{user}@example.com", "password": password})
-        assert identity["data"]["user"]["id"] == user
+        account = identity["data"]["user"]
+        assert role in account["roles"]
+        if role != "SU":
+            assert account["id"] == user
         return identity["data"]["session"]["access_token"]
 
     def publish(agent_id, token, expected=200):
@@ -127,6 +134,25 @@ def publication():
         return request("/api/tool/update", payload={
             "agent_id": agent_id, "tool_id": TOOL, "enabled": True, "params": {"max_results": max_results},
         }, token=token, expected=expected)
+
+    operator = signin("fixture-operator", role="SU")
+    tenant = request("/api/tenants", payload={
+        "tenant_name": "Official package tenant fixture", "skill_names": sorted(OFFICIAL_SINGLE_TOOL_PACKAGES),
+    }, token=operator, expected=201)["data"]
+    installed = tenant["installed_skill_names"]
+    assert set(installed) == OFFICIAL_SINGLE_TOOL_PACKAGES
+    with get_db_session() as db:
+        tenant_id = tenant["tenant_id"]
+        assert db.scalar(select(UserTenant.user_id).where(UserTenant.tenant_id == tenant_id)) is None
+        bindings = db.execute(
+            select(SkillInfo.official_package, ToolInfo.name)
+            .join(SkillToolRelation, SkillToolRelation.skill_id == SkillInfo.skill_id)
+            .join(ToolInfo, ToolInfo.tool_id == SkillToolRelation.tool_id)
+            .where(SkillInfo.tenant_id == tenant_id, ToolInfo.author == tenant_id,
+                   ToolInfo.source == "local", ToolInfo.is_available.is_(True))
+        ).all()
+        assert len(bindings) == len(installed)
+        assert {package["name"] for package, _ in bindings} == OFFICIAL_SINGLE_TOOL_PACKAGES
 
     owner, reader, non_member, outside = (signin(user) for user in (ACTOR, READER, NON_MEMBER, OUTSIDE_TENANT))
     publish(AGENT, None, 401)

@@ -28,8 +28,8 @@ case:
       action: Enable the pilot tenant and package, migrate the draft twice, and edit the paired Tool through the Management image.
       expected: One explicit binding is created, the second apply makes no changes, and the Runtime resolver picks up the authoritative Management edit.
     - order: 4
-      action: Sign in through the candidate Gateway as the owner, a member of the Agent's read-only group, a same-tenant user outside an editable Agent's group, and a user in another tenant. Exercise Tool configuration and publication, then have the owner edit the draft again.
-      expected: Requests without a session, from a read-only member, from outside the editable group or from another tenant are denied without changing either draft or creating a version. The editable group member can publish the Agent shared with that group. The owner can publish the Skill and Tool together, and subsequent draft edits keep the published executable configuration frozen.
+      action: Use the candidate Gateway to create a tenant with its default official packages before adding any members. Sign in as the draft owner, a member of the Agent's read-only group, a same-tenant user outside an editable Agent's group, and a user in another tenant. Exercise Tool configuration and publication, then have the owner edit the draft again.
+      expected: The new tenant receives all ten official packages and each has one registered tenant Tool. Requests without a session, from a read-only member, from outside the editable group or from another tenant are denied without changing either draft or creating a version. The editable group member can publish the Agent shared with that group. The owner can publish the Skill and Tool together, and subsequent draft edits keep the published executable configuration frozen.
     - order: 5
       action: Close the rollout, apply the compatibility rollback, and restart both baseline services with the same database and Skill store.
       expected: Both baseline services become ready and read the latest compatible values. Published and unrelated tenant rows are unchanged and credentials stay out of the legacy Skill configuration and operator output.
@@ -37,6 +37,7 @@ case:
     - SQL deployment readiness succeeds on baseline, candidate and restored baseline images while the upgrade ledger retains the applied migration.
     - Provenance and draft changes apply only to the reviewed installation in the pilot tenant and preserve user edits during compatibility rollback.
     - Real account and group membership determine who can update the draft and publish. The published Skill and its Tool remain usable after the draft changes and after switching back to the baseline images.
+    - Tenant creation provisions the tag libraries required by static Tool registration and persists all selected official packages before the first member joins.
   forbidden_side_effects:
     - No network traffic outside the fixture network, credential values in public responses or operator output, unauthorized writes to either draft, changes to preexisting published versions or other tenant data, or leftover owned Docker resources.
   risk_type: DEPLOYMENT
@@ -64,4 +65,9 @@ case:
       description: Gateway sessions and actual tenant and group memberships authorize publication, with frozen shared configuration retained across edits and rollback.
       steps: [4, 5]
       expected_results: [3]
+      forbidden_side_effects: [1]
+    - id: AC-TENANT-PACKAGES
+      description: A super administrator can create a tenant and install the selected official packages in the same request.
+      steps: [4]
+      expected_results: [4]
       forbidden_side_effects: [1]
