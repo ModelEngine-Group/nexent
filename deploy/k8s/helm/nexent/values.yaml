@@ -2,6 +2,7 @@
 global:
   webHttpsMode: disabled
   webBasePath: ""
+  webPublicOrigin: ""
   # Kubernetes SYSTEM execution is opt-in.
   sandboxProvider: "kubernetes"
   # Only for local verification; sandbox Pods stay on the Runtime node.

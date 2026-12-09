@@ -49,7 +49,8 @@ async def principal(query):
 
 @asynccontextmanager
 async def edge(upstream, *, base_url=ORIGIN, **settings):
-    settings = GatewaySettings(jwt_secret=KEY, signing_secret=KEY, web_scheme=httpx.URL(base_url).scheme, **settings)
+    settings.setdefault("web_scheme", httpx.URL(base_url).scheme)
+    settings = GatewaySettings(jwt_secret=KEY, signing_secret=KEY, **settings)
     app = create_gateway_app(settings=settings, transport=httpx.MockTransport(upstream), identity_lookup=principal)
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base_url) as client:
@@ -223,22 +224,36 @@ async def test_refresh_only_forwards_cookie_credential_on_matching_public_origin
         assert result.content == b""
 
 
-@pytest.mark.parametrize("scheme", ["http", "https"])
-@pytest.mark.parametrize("request_port,origin_port,expected", [
-    (30000, 30000, 200),
-    (30000, 3000, 403),
-    (3000, 30000, 403),
-    (30013, 30013, 403),
+@pytest.mark.parametrize("scheme,host,origin,expected", [
+    ("https", "portal.test", "https://portal.test", 200),
+    ("https", "portal.test:443", "https://portal.test", 200),
+    ("https", "portal.test", "https://portal.test:443", 200),
+    ("http", "portal.test:80", "http://portal.test", 200),
+    ("http", "portal.test", "http://portal.test:80", 200),
+    ("https", "[2001:db8::1]:443", "https://[2001:db8::1]", 200),
+    ("https", "PORTAL.test", "https://portal.test", 200),
+    ("http", "192.0.2.1:3000", "http://192.0.2.1:3000", 200),
+    ("http", "192.0.2.1:30000", "http://192.0.2.1:30000", 200),
+    ("https", "192.0.2.1:3000", "https://192.0.2.1:3000", 200),
+    ("https", "192.0.2.1:30000", "https://192.0.2.1:30000", 200),
+    ("https", "portal.test", "https://portal.test:8443", 403),
+    ("https", "portal.test:8443", "https://portal.test", 403),
+    ("http", "192.0.2.1:30000", "http://192.0.2.1:3000", 403),
+    ("https", "192.0.2.1:3000", "https://192.0.2.1:30000", 403),
+    ("https", "192.0.2.1:30013", "https://192.0.2.1:30013", 403),
+    ("https", "portal.test", "http://portal.test:443", 403),
+    ("https", "portal.test", "https://other.test", 403),
 ])
-async def test_browser_refresh_requires_the_same_web_entry_port(scheme, request_port, origin_port, expected):
+async def test_browser_refresh_requires_the_same_web_entry_port(scheme, host, origin, expected):
     def upstream(request):
         assert expected == 200
         assert json.loads(request.content) == {"refresh_token": "cookie-secret"}
         return httpx.Response(200, json={"data": {"session": session()}})
 
-    async with edge(upstream, base_url=f"{scheme}://192.0.2.1:{request_port}") as client:
+    # The reverse proxy preserves the public Host on its HTTP hop to Gateway.
+    async with edge(upstream, base_url="http://gateway.test:5013", web_scheme=scheme) as client:
         client.cookies.set(REFRESH, "cookie-secret")
-        response = await client.post(WEB + "refresh_token", headers={"origin": f"{scheme}://192.0.2.1:{origin_port}"})
+        response = await client.post(WEB + "refresh_token", headers={"host": host, "origin": origin})
     assert response.status_code == expected
     assert response.headers["cache-control"] == "no-store"
 

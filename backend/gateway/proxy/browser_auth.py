@@ -2,11 +2,12 @@
 """Translate the Web login contract over the existing Management identity API."""
 
 import json
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 import httpx
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from gateway.origin import DEFAULT_PORT, HttpOrigin
 from gateway.routing import filtered_headers
 from gateway.security.browser_session import OAUTH_PENDING, REFRESH, valid_cookie_token
 
@@ -54,11 +55,15 @@ def _same_origin(request, settings):
     if len(origins) != 1 or len(hosts) != 1 or (sites and sites != ["same-origin"]):
         return False
     try:
-        origin = urlsplit(origins[0])
-        # Docker and the cluster Service use 3000. Kubernetes also exposes Web on NodePort 30000.
-        return (origin.scheme == settings.web_scheme and origin.port in {3000, 30000} and origin.hostname
-                and origin.netloc.lower() == hosts[0].lower() and origin.username is None
-                and not origin.path and not origin.query and not origin.fragment)
+        origin = HttpOrigin.parse(origins[0])
+        configured = settings.web_public_origin
+        scheme = configured.scheme if configured else settings.web_scheme
+        # Web preserves the public Host, including its port when nonstandard.
+        if origin != HttpOrigin.parse(f"{scheme}://{hosts[0]}"):
+            return False
+        if configured:
+            return origin == configured
+        return origin.port in (DEFAULT_PORT[scheme], 3000, 30000)
     except ValueError:
         return False
 

@@ -195,6 +195,8 @@ bash deploy.sh \
 
 HTTPS 模式始终为认证 Cookie 设置 `Secure` 属性。HTTP 安装默认使用 `NEXENT_AUTH_COOKIE_SECURE=false`，浏览器可以通过 HTTP 登录。升级时如复用旧配置并继续使用 HTTP，请核对 `deploy/env/.env` 中的设置。
 
+反向代理应保留浏览器请求的 `Host`。Web 使用 HTTPS 时，会话续期自动支持标准端口 443。若代理终止 TLS 后通过 HTTP 转发到 Web，或浏览器使用自定义端口，请在 `deploy/env/.env` 设置 `NEXENT_WEB_PUBLIC_ORIGIN`，直接使用 Helm 时设置 `global.webPublicOrigin`。值为浏览器访问的协议、主机和可选端口，例如 `https://chat.example.com:8443`。部署前缀另由 `NEXT_PUBLIC_BASE_PATH` 配置。
+
 可在部署主机查看容器状态和 Gateway、Ops 的就绪情况。以下命令使用默认端口。
 
 ```bash

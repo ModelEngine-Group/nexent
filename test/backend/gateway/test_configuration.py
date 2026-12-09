@@ -68,6 +68,16 @@ def test_root_web_prefix_and_empty_https_mode_use_http_defaults():
     assert settings.auth_cookie_secure is True
 
 
+@pytest.mark.parametrize("origin", [
+    "portal.test", "ftp://portal.test", "https://user@portal.test",
+    "https://portal.test:65536", "https://portal.test:0", "https://portal.test:",
+    "https://portal.test/", "https://portal.test/team", "https://portal.test?", "https://portal.test#",
+])
+def test_invalid_public_origin_is_rejected_before_gateway_startup(origin):
+    with pytest.raises(ValueError):
+        load_settings({"NEXENT_WEB_PUBLIC_ORIGIN": origin})
+
+
 @pytest.mark.parametrize("prefix,message", [
     ("team/web", "normalized URL path prefix"),
     ("/team/web/", "normalized URL path prefix"),

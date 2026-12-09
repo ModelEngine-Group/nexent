@@ -1,8 +1,10 @@
 # 静态 Web D3 隔离测试配置
 
-本用例通过 Docker 的 3000 端口或 Kubernetes 的 NodePort 30000 访问真实的静态 Web、Gateway、Management、Runtime 和私有 MinIO 桶。用例同时访问原生 Gateway 做协议对照。准备独占测试部署，运行期间禁止其他任务对该部署发起流式请求或更新品牌。一个部署只运行 HTTP 或 Nginx 内置 HTTPS，自签名和自带证书使用相同的 HTTPS 模式。
+本用例通过部署的公开入口访问真实的静态 Web、Gateway、Management、Runtime 和私有 MinIO 桶。用例同时访问原生 Gateway 做协议对照。准备独占测试部署，运行期间禁止其他任务对该部署发起流式请求或更新品牌。
 
 在 `NEXENT_TEST_HOME/config/web-static-entry.yaml` 中为 `http-root`、`http-subpath`、`https-root`、`https-subpath` 四个场景分别提供配置。每个场景须有独立的 Web、Gateway 和协议配置。四组测试串行执行时可复用本批次独占的后端和数据卷，每组在退出前须恢复测试数据。以下为一个场景的结构。所有标识和地址均由本地测试环境提供。
+
+`entry` 填写客户端真实访问的地址。`https-root` 必须通过保留公开 Host 的反向代理访问标准 HTTPS 端口 443，例如 `https://web.test`，证书须覆盖该主机名。此场景先用省略端口的 Origin 和会话 Cookie 续期，再从无 Cookie 的客户端用显式带 `:443` 的 Origin 请求同一入口。其余三个场景可使用 Docker 端口 3000 或 Kubernetes NodePort 30000。若部署显式配置了公开来源，`entry` 的协议、主机和有效端口须与该来源一致。
 
 ```yaml
 releases:

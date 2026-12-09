@@ -2772,6 +2772,7 @@ deployment_render_helm_values() {
     printf 'global:\n'
     printf '  webHttpsMode: %s\n' "$(deployment_yaml_quote "${DEPLOYMENT_HTTPS_MODE:-disabled}")"
     printf '  webBasePath: %s\n' "$(deployment_yaml_quote "${NEXT_PUBLIC_BASE_PATH:-}")"
+    printf '  webPublicOrigin: %s\n' "$(deployment_yaml_quote "${NEXENT_WEB_PUBLIC_ORIGIN:-}")"
     printf '  deploymentSchemaVersion: "%s"\n' "$DEPLOYMENT_SCHEMA_VERSION"
     printf '  deploymentComponents:\n'
     deployment_render_component_values

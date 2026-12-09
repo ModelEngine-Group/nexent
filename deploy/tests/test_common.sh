@@ -219,8 +219,9 @@ unset NEXENT_SANDBOX_IMAGE NEXENT_SANDBOX_DEFAULT_LEVEL
 deployment_prepare_config --components infrastructure,application --port-policy production --image-source general --app-version latest
 deployment_apply_image_source
 PRODUCTION_HELM_VALUES="$TMP_DIR/production-generated-values.yaml"
-deployment_render_helm_values "$PRODUCTION_HELM_VALUES"
+NEXENT_WEB_PUBLIC_ORIGIN="" deployment_render_helm_values "$PRODUCTION_HELM_VALUES"
 PRODUCTION_HELM_CONTENT="$(cat "$PRODUCTION_HELM_VALUES")"
+assert_contains "$PRODUCTION_HELM_CONTENT" 'webPublicOrigin: ""' "Helm should leave the public Web origin empty by default"
 assert_contains "$PRODUCTION_HELM_CONTENT" $'services:\n    northbound:\n      type: "NodePort"\n      nodePort: 30013' "production k8s should expose northbound as NodePort"
 assert_contains "$PRODUCTION_HELM_CONTENT" $'services:\n    web:\n      type: "NodePort"' "production k8s should expose Web through NodePort"
 
@@ -235,8 +236,9 @@ PREFIXED_DOCKER_ENV="$TMP_DIR/prefixed-docker.env"
 deployment_render_docker_env "$PREFIXED_DOCKER_ENV"
 assert_contains "$(cat "$PREFIXED_DOCKER_ENV")" 'NEXENT_IMAGE_REGISTRY_PREFIX="registry.local/nexent/"' "docker env should expose registry prefix for monitoring compose images"
 PREFIXED_HELM_VALUES="$TMP_DIR/prefixed-generated-values.yaml"
-deployment_render_helm_values "$PREFIXED_HELM_VALUES"
+NEXENT_WEB_PUBLIC_ORIGIN=https://chat.example.com:8443 deployment_render_helm_values "$PREFIXED_HELM_VALUES"
 PREFIXED_HELM_CONTENT="$(cat "$PREFIXED_HELM_VALUES")"
+assert_contains "$PREFIXED_HELM_CONTENT" 'webPublicOrigin: "https://chat.example.com:8443"' "Helm should preserve the configured public Web origin"
 assert_contains "$PREFIXED_HELM_CONTENT" 'imageRegistryPrefix: "registry.local/nexent"' "helm values should record registry prefix"
 assert_contains "$PREFIXED_HELM_CONTENT" 'repository: "registry.local/nexent/nexent/nexent-management"' "helm values should use prefixed Management repositories"
 assert_contains "$(sed -n '/^nexent-mcp:$/,/^[^ ]/p' "$PREFIXED_HELM_VALUES")" 'repository: "registry.local/nexent/nexent/nexent-management"' "the MCP chart should use the prefixed Management image"

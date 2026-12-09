@@ -2,11 +2,13 @@
 """Fixed upstream selection and proxy header policy."""
 
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 
 from starlette.exceptions import HTTPException
 
 from gateway.exposure.registry import Exposure, default_registry
+from gateway.origin import parse_authority
+
 _HOP_HEADERS = {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
     "te", "trailer", "transfer-encoding", "upgrade",
@@ -37,13 +39,11 @@ def exposure_target(match: Exposure, query: bytes) -> str:
 def agent_card_public_base(connection) -> str:
     """Bind the advertised entry to the actual Host, including any external port."""
     hosts = connection.headers.getlist("host")
-    if len(hosts) != 1 or not re.fullmatch(r"(?:[A-Za-z0-9_.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?", hosts[0]):
+    if len(hosts) != 1:
         raise HTTPException(400, "Invalid Host for Agent Card")
     host = hosts[0]
     try:
-        # urlsplit validates bracketed IPv6 and its port property checks the range.
-        if urlsplit("//" + host).port == 0:
-            raise ValueError("Zero port")
+        parse_authority(host)
     except ValueError:
         raise HTTPException(400, "Invalid Host for Agent Card") from None
     if not connection.scope.get("gateway.web_card"):

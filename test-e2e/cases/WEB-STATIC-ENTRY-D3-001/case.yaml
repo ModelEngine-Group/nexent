@@ -13,11 +13,11 @@ case:
   automation: automated
   objective: 通过真实 Nginx 和 Gateway，区分静态页面请求、具备浏览器会话的 API 请求及原生 API 请求，检查前端替换后的协议行为。
   preconditions:
-  - 独立实例运行候选 Nginx、Gateway、Management、Runtime 和对象存储。分别提供根路径、构建前缀 /nexent 的真实前端包，以及可独立访问的 Gateway。浏览器只使用本轮选定协议的公开入口（Docker 3000 或 Kubernetes NodePort 30000），HTTP 与 Web 容器内 Nginx 提供的 HTTPS 样本分别运行。
+  - 独立实例运行候选 Nginx、Gateway、Management、Runtime 和对象存储。分别提供根路径、前缀 /nexent 的真实前端入口，以及可独立访问的 Gateway。https-root 场景通过保留公开 Host 的反向代理访问 HTTPS 443 端口。
   - 准备独占账号、测试 API Key、可访问的 Agent、评估和公开分享、已知内容的附件。模型与语音外部服务使用有序响应的受控服务。
   test_data:
     entries: [/, /nexent]
-    public_origins: 按隔离轮次选择 HTTP 或 HTTPS。Docker 使用主机端口 3000，Kubernetes 使用节点端口 30000。原生客户端单独使用 Gateway 地址。
+    public_origins: https-root 使用真实公开的 HTTPS 443 入口。其余三个场景使用各自的公开地址，可使用 Docker 端口 3000 或 Kubernetes NodePort 30000。原生客户端单独使用 Gateway 地址。
     locale: 有效与无效 NEXT_LOCALE、首选 en 或 zh 的 Accept-Language、二者都缺失三组条件。
     api_clients: 同一测试账号分别使用全新浏览器会话与直连 Gateway 的 SDK 或 HTTP 客户端；每条北向样例按 registry 配置匹配凭据。
     resources: 含查询参数的已有深链、一个缺失脚本、一个未知路径、一个受保护 API 和一个签名附件对象。
@@ -26,8 +26,8 @@ case:
     action: 分别从两个前缀打开带查询参数的无语言页面，变更语言 Cookie 与请求语言；直接访问并刷新包含真实 ID 的 Agent、评估和分享 URL，以及既有 agent-repository 和 aidp-knowledges 入口。请求缺失脚本和未知页面。
     expected: 有效 Cookie 优先，其次首选语言，默认 zh；已带语言的地址不循环跳转。深链读到对应业务数据，旧入口转到原目标；前缀只出现一次、查询参数保留，丢失的脚本及未知路径返回 404。
   - order: 2
-    action: 分别向 Web 和直连 Gateway 提交本地登录；检查响应、Cookie 和随后的真实业务请求。分别以同源及不同 Origin 刷新浏览器会话，再从无刷新 Cookie 的同源会话重复刷新，退出后重复访问；直连客户端用原接口和请求字段续期。
-    expected: Web 响应不向 JavaScript 暴露访问/刷新令牌，受保护 Cookie 具备 HttpOnly、匹配的 Path 与配置的 Secure 属性。有效会话获得本账号数据，跨域刷新被拒；缺刷新 Cookie 返回 204、正文为空、上游无刷新操作；退出后不能用旧浏览器会话。直连客户端仍能按原生 JSON 合约领取、使用和刷新凭据。
+    action: 分别向 Web 和直连 Gateway 提交本地登录，检查响应、Cookie 和随后的真实业务请求。分别以同源及不同 Origin 刷新浏览器会话。https-root 上先用省略端口的 Origin 和有效 Cookie 续期，再用显式带 :443 的 Origin 从无 Cookie 的客户端重复刷新。退出后重复访问，直连客户端用原接口和请求字段续期。
+    expected: Web 响应不向 JavaScript 暴露访问/刷新令牌，受保护 Cookie 具备 HttpOnly、匹配的 Path 与配置的 Secure 属性。有效会话获得本账号数据；公开来源可续期，省略或显式写出默认端口等价，异域和同主机异端口均返回 403；缺刷新 Cookie 返回 204、正文为空、上游无刷新操作；退出后不能用旧浏览器会话。直连客户端仍能按原生 JSON 合约领取、使用和刷新凭据。
   - order: 3
     action: 通过当前协议的 Web 入口 发起真实对话；外部受控服务发出首个有效事件、暂停直至客户端收到并确认，再发送结束事件。HTTP 轮次使用 ws、HTTPS 轮次使用 wss，通过同一公开主机和端口建立语音 WebSocket，双向交换带标记消息；用无效凭据重复访问受保护入口。
     expected: 客户端在结束前收到首个 SSE 事件并能继续读到终态；选定协议的 WebSocket 在同一公开端口成功升级并双向传递消息。Gateway 执行身份校验，下游按本次请求的签名身份处理；无效凭据拿不到受保护数据或有效业务连接。

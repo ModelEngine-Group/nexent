@@ -196,6 +196,8 @@ When the prefix is omitted, the wrapper prompts for it. `push-images.sh` then pr
 
 HTTPS always sets the `Secure` attribute on authentication cookies. The HTTP installation defaults to `NEXENT_AUTH_COOKIE_SECURE=false` so browsers can sign in over HTTP. If you reuse an older configuration for an HTTP deployment, check this setting in `deploy/env/.env`.
 
+Configure the reverse proxy to preserve the browser's `Host` header. When Web serves HTTPS, session refresh supports the standard port 443 by default. If the proxy terminates TLS and forwards HTTP to Web, or the browser uses a custom port, set `NEXENT_WEB_PUBLIC_ORIGIN` in `deploy/env/.env` or `global.webPublicOrigin` for a direct Helm installation. Use the scheme, host, and optional port the browser sees, for example `https://chat.example.com:8443`. Configure the deployment prefix separately with `NEXT_PUBLIC_BASE_PATH`.
+
 On the deployment host, check the container status and the readiness of Gateway and Ops. These commands use the default ports.
 
 ```bash

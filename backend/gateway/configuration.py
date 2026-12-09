@@ -6,6 +6,8 @@ import os
 import re
 from dataclasses import dataclass, field
 
+from gateway.origin import HttpOrigin
+
 
 @dataclass(frozen=True)
 class GatewaySettings:
@@ -40,6 +42,7 @@ class GatewaySettings:
     web_base_path: str = ""
     web_scheme: str = "http"
     auth_cookie_secure: bool = True
+    web_public_origin: HttpOrigin | None = None
 
     def __post_init__(self):
         if self.web_base_path and not re.fullmatch(r"(?:/[a-zA-Z0-9._~-]+)+", self.web_base_path):
@@ -97,6 +100,13 @@ def load_settings(environ=None):
     https_mode = values.get("NEXENT_HTTPS_MODE", "disabled") or "disabled"
     if https_mode not in {"disabled", "self-signed", "custom"}:
         raise ValueError("Invalid NEXENT_HTTPS_MODE")
+    origin = values.get("NEXENT_WEB_PUBLIC_ORIGIN", "")
+    try:
+        public_origin = HttpOrigin.parse(origin) if origin else None
+    except ValueError as exc:
+        raise ValueError("NEXENT_WEB_PUBLIC_ORIGIN must be an HTTP or HTTPS origin without a path") from exc
+    # The public entry may use HTTPS even when the outer proxy forwards over HTTP.
+    https_entry = https_mode != "disabled" or (public_origin is not None and public_origin.scheme == "https")
     return GatewaySettings(
         host=values.get("GATEWAY_HOST", "0.0.0.0"), port=port,
         management_url=management,
@@ -105,7 +115,8 @@ def load_settings(environ=None):
         ops_url=values.get("GATEWAY_OPS_URL", "http://localhost:5016").rstrip("/"),
         web_base_path="" if prefix == "/" else prefix,
         web_scheme="http" if https_mode == "disabled" else "https",
-        auth_cookie_secure=https_mode != "disabled" or values.get("NEXENT_AUTH_COOKIE_SECURE", "true") != "false",
+        web_public_origin=public_origin,
+        auth_cookie_secure=https_entry or values.get("NEXENT_AUTH_COOKIE_SECURE", "true") != "false",
         auth_enabled=flag == "true", jwt_secret=values.get("JWT_SECRET", ""),
         jwt_issuer=values.get("JWT_ISSUER", "nexent"),
         signing_secret=values.get("GATEWAY_SIGNING_SECRET", ""),

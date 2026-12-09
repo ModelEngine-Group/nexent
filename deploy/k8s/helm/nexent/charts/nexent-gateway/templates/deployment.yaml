@@ -69,6 +69,8 @@ spec:
                   key: NEXENT_POSTGRES_PASSWORD
             - name: NEXENT_HTTPS_MODE
               value: {{ default "disabled" .Values.global.webHttpsMode | quote }}
+            - name: NEXENT_WEB_PUBLIC_ORIGIN
+              value: {{ default "" .Values.global.webPublicOrigin | quote }}
             - name: NEXENT_AUTH_COOKIE_SECURE
               value: {{ ne (default "disabled" .Values.global.webHttpsMode) "disabled" | quote }}
             - name: NEXT_PUBLIC_BASE_PATH

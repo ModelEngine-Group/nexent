@@ -43,8 +43,11 @@ def release(request):
         config = yaml.safe_load((home / "config/web-static-entry.yaml").read_text())["releases"][request.param]
         prefix = "/nexent" if request.param.endswith("-subpath") else ""
         origin = urlsplit(config["entry"])
-        assert origin.port in {3000, 30000} and origin.path == prefix
-        assert origin.scheme == request.param.split("-", 1)[0] and not origin.username
+        assert origin.scheme == request.param.split("-", 1)[0] and origin.path == prefix
+        assert origin.hostname and origin.username is None and origin.port != 0 and not origin.netloc.endswith(":")
+        assert not origin.query and not origin.fragment
+        if request.param == "https-root":
+            assert origin.port in (None, 443), "https-root requires a public HTTPS endpoint on port 443"
         root = (home / config["owned_directory"]).resolve()
         assert root.is_relative_to(home.resolve()) and root != home.resolve()
         assert (root / ".case-owner").read_text().strip() == CASE + ":" + config["run_id"]
@@ -133,15 +136,22 @@ def test_browser_and_native_session_contracts(release):
         require_status(web.get(me), 200, "Protected browser business request")
         browser_user = web.get("/api/user/current_user_info").json()["data"]["user"]
         assert (browser_user["user_id"], browser_user["tenant_id"]) == (account["user_id"], account["tenant_id"])
-        require_status(web.post(refresh, headers={"Origin": "https://foreign.example.test"}), 403, "Foreign refresh")
-        refreshed = web.post(refresh, headers={"Origin": release["origin"], "X-Refresh-Request-Id": uuid4().hex})
+        # HTTP clients serialize a default port without the explicit :80 or :443.
+        origin = httpx.URL(release["origin"])
+        different_port = origin.copy_with(port=8444 if origin.port == 8443 else 8443)
+        for foreign in ("https://foreign.example.test", str(different_port)):
+            require_status(web.post(refresh, headers={"Origin": foreign}), 403, "Foreign refresh")
+        refreshed = web.post(refresh, headers={"Origin": str(origin), "X-Refresh-Request-Id": uuid4().hex})
         require_status(refreshed, 200, "Same-origin browser refresh")
         assert "no-store" in refreshed.headers["cache-control"] and not any(value in refreshed.text for value in tokens)
         assert set(refreshed.json()["data"]["session"]).isdisjoint({"access_token", "refresh_token"})
         refreshed_upstream = sum(row["event"] == "refresh" for row in entries(release))
         assert refreshed_upstream >= 1
         with client(release) as no_cookie:
-            empty = no_cookie.post(refresh, headers={"Origin": release["origin"]})
+            explicit_origin = str(origin)
+            if origin.port is None:
+                explicit_origin += ":443" if origin.scheme == "https" else ":80"
+            empty = no_cookie.post(refresh, headers={"Origin": explicit_origin})
             require_status(empty, 204, "Refresh without a session")
             assert not empty.content and sum(row["event"] == "refresh" for row in entries(release)) == refreshed_upstream
         login = direct.post("/api/user/signin", json={k: account[k] for k in ("email", "password")})

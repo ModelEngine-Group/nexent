@@ -9,7 +9,7 @@ import httpx
 import pytest
 from starlette.requests import Request
 
-from gateway.configuration import GatewaySettings
+from gateway.configuration import GatewaySettings, load_settings
 from gateway.proxy.browser_auth import browser_error, forward_browser_auth
 from gateway.security.browser_session import ACCESS, OAUTH_PENDING, REFRESH, SCOPE, SIGNED_OUT, BrowserSession
 
@@ -19,15 +19,15 @@ def auth_request():
     async def receive():
         return {"type": "http.request", "body": b""}
 
-    def request_for(operation, *, method="POST", headers=()):
+    def request_for(operation, *, method="POST", host=b"web.test:3000", headers=(), settings=None):
         path = "/api/user/" + operation
         request = Request({
             "type": "http", "method": method, "path": path, "query_string": b"",
-            "headers": [(b"host", b"web.test:3000"), *headers],
+            "headers": [(b"host", host), *headers],
             "gateway.exposure": SimpleNamespace(path=path),
         }, receive=receive)
         request.scope["gateway.browser_session"] = BrowserSession.from_request(
-            request, GatewaySettings(web_scheme="https", web_base_path="/team/web"),
+            request, settings or GatewaySettings(web_scheme="https", web_base_path="/team/web"),
         )
         return request
 
@@ -86,9 +86,19 @@ async def test_invalid_upstream_auth_responses_do_not_reach_browser(auth_request
     assert "location" not in response.headers and "set-cookie" not in response.headers
 
 
-async def test_invalid_public_origin_is_denied_before_refresh_is_forwarded(auth_request):
+@pytest.mark.parametrize("origin,extra_headers", [
+    (b"https://web.test:invalid", []),
+    (b"https://web.test:3000/path", []),
+    (b"https://web.test:3000?query", []),
+    (b"https://web.test:3000#fragment", []),
+    (b"https://user@web.test:3000", []),
+    (b"https://web.test:3000", [(b"origin", b"https://web.test:3000")]),
+    (b"https://web.test:3000", [(b"host", b"web.test:3000")]),
+    (b"https://web.test:3000", [(b"sec-fetch-site", b"same-origin"), (b"sec-fetch-site", b"cross-site")]),
+])
+async def test_invalid_public_origin_is_denied_before_refresh_is_forwarded(auth_request, origin, extra_headers):
     request = auth_request("refresh_token", headers=[
-        (b"origin", b"https://web.test:invalid"), (b"cookie", b"nexent_refresh_token=placeholder"),
+        (b"origin", origin), (b"cookie", b"nexent_refresh_token=placeholder"), *extra_headers,
     ])
 
     def upstream(_):
@@ -100,6 +110,41 @@ async def test_invalid_public_origin_is_denied_before_refresh_is_forwarded(auth_
     assert response.body == b""
     assert response.headers["cache-control"] == "no-store"
     assert "set-cookie" not in response.headers
+
+
+@pytest.mark.parametrize("configured,host,origin,expected", [
+    ("https://portal.test", b"portal.test:443", b"https://portal.test", 200),
+    ("https://portal.test:443", b"portal.test", b"https://portal.test:443", 200),
+    ("https://portal.test:8443", b"PORTAL.test:8443", b"https://portal.test:8443", 200),
+    ("https://portal.test:8443", b"portal.test", b"https://portal.test:8443", 403),
+    ("https://portal.test", b"portal.test:8443", b"https://portal.test:8443", 403),
+    ("https://portal.test", b"other.test", b"https://other.test", 403),
+    ("https://portal.test", b"other.test", b"https://portal.test", 403),
+    ("https://portal.test", b"portal.test", b"http://portal.test", 403),
+])
+async def test_refresh_honors_configured_public_origin(auth_request, configured, host, origin, expected):
+    # TLS terminates at the proxy while the Web container uses its default HTTP listener.
+    settings = load_settings({"NEXENT_WEB_PUBLIC_ORIGIN": configured, "NEXENT_AUTH_COOKIE_SECURE": "false"})
+    request = auth_request("refresh_token", settings=settings, host=host, headers=[
+        (b"origin", origin), (b"cookie", b"nexent_refresh_token=fixture"),
+        (b"x-forwarded-host", b"portal.test"), (b"x-forwarded-proto", b"https"),
+    ])
+
+    def upstream(forwarded):
+        assert expected == 200
+        assert json.loads(forwarded.content) == {"refresh_token": "fixture"}
+        return httpx.Response(200, json={"data": {"session": {"access_token": "renewed", "expires_in_seconds": 60}}})
+
+    response = await forward(request, upstream)
+    assert response.status_code == expected
+    if expected == 200:
+        jar = SimpleCookie()
+        for cookie in response.headers.getlist("set-cookie"):
+            jar.load(cookie)
+        assert jar[ACCESS].value == "renewed"
+        assert jar[ACCESS]["secure"]
+    else:
+        assert not response.body and "set-cookie" not in response.headers
 
 
 async def test_refresh_preserves_an_empty_management_response(auth_request):
