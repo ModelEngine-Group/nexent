@@ -6,8 +6,17 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Input, InputNumber, Select, Switch, Button } from "antd";
 import { Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { cn } from "@/lib/utils";
 
 type Kind = "string" | "number" | "boolean" | "object" | "array" | "null";
+const valueTypes: Kind[] = [
+  "string",
+  "number",
+  "boolean",
+  "object",
+  "array",
+  "null",
+];
 interface Row {
   id: number;
   key: string;
@@ -18,6 +27,11 @@ interface Row {
 let sequence = 0;
 const escapeKey = (key: string) =>
   key.replaceAll("~", "~0").replaceAll("/", "~1");
+const parameterKey = (key: string, paths: boolean) =>
+  paths && !key.startsWith("/") ? "/" + escapeKey(key) : key;
+const isNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
 function row(key: string, value: unknown = ""): Row {
   const kind: Kind =
     value === null
@@ -51,21 +65,14 @@ function parseRow(item: Row): unknown {
     return Object.fromEntries(parseRows(item.children, false));
   if (item.kind === "array") return item.children.map(parseRow);
   if (item.kind === "null") return null;
-  if (
-    item.kind === "number" &&
-    (typeof item.value !== "number" || !Number.isFinite(item.value))
-  )
+  if (item.kind === "number" && !isNumber(item.value))
     throw Error("invalid number");
   return item.value;
 }
 function parseRows(rows: Row[], paths: boolean): Array<[string, unknown]> {
   const used = new Set<string>();
   return rows.map((item) => {
-    const key = paths
-      ? item.key.startsWith("/")
-        ? item.key
-        : "/" + escapeKey(item.key)
-      : item.key;
+    const key = parameterKey(item.key, paths);
     if (!item.key.trim() || used.has(key)) throw Error("invalid key");
     used.add(key);
     return [key, parseRow(item)];
@@ -142,11 +149,7 @@ export function RequestParametersEditor({
     }
   };
   return (
-    <div
-      className="space-y-3"
-      role="group"
-      aria-label={t("modelProfile.extraParameters")}
-    >
+    <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
         {t("modelProfile.extraHelp")}
       </p>
@@ -162,136 +165,171 @@ function Rows({
   rows,
   onChange,
   disabled,
-  array = false,
+  container,
 }: {
   rows: Row[];
   onChange: (rows: Row[]) => void;
   disabled: boolean;
-  array?: boolean;
+  container?: "object" | "array";
 }) {
   const { t } = useTranslation();
+  const [newRowId, setNewRowId] = useState<number>();
+  const array = container === "array";
+  const counts = new Map<string, number>();
+  if (!array) {
+    for (const item of rows) {
+      const key = parameterKey(item.key, !container);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
   const replace = (id: number, patch: Partial<Row>) =>
     onChange(
       rows.map((item) => (item.id === id ? { ...item, ...patch } : item))
     );
   return (
-    <div className="space-y-3">
-      {rows.length > 0 && (
-        <div className="hidden gap-3 text-xs text-muted-foreground md:grid md:grid-cols-[minmax(0,1fr)_120px_minmax(0,1fr)_32px]">
-          <span>
-            {t(
-              array
-                ? "modelProfile.parameterIndex"
-                : "modelProfile.parameterName"
+    <div className="@container min-w-0 space-y-2.5">
+      {rows.map((item, index) => {
+        const invalidName =
+          !item.key.trim() ||
+          (counts.get(parameterKey(item.key, !container)) ?? 0) > 1;
+        const invalidNumber = item.kind === "number" && !isNumber(item.value);
+        const nested =
+          item.kind === "object" || item.kind === "array"
+            ? item.kind
+            : undefined;
+        const valueLabel = `${t("modelProfile.parameterValue")} ${index + 1}`;
+        return (
+          <div
+            key={item.id}
+            className={cn(
+              "min-w-0 space-y-2",
+              container
+                ? "border-t border-border/70 pt-2.5 first:border-t-0 first:pt-0"
+                : "rounded-lg border border-border bg-muted/30 p-2.5"
             )}
-          </span>
-          <span>{t("modelProfile.parameterType")}</span>
-          <span>{t("modelProfile.parameterValue")}</span>
-          <span />
-        </div>
-      )}
-      {rows.map((item, index) => (
-        <div key={item.id} className="space-y-3">
-          <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-[minmax(0,1fr)_120px_minmax(0,1fr)_32px]">
-            {array ? (
-              <span className="py-1.5 text-sm">{index + 1}</span>
-            ) : (
-              <Input
-                aria-label={`${t("modelProfile.parameterName")} ${index + 1}`}
-                placeholder={t("modelProfile.parameterName")}
-                value={item.key}
-                disabled={disabled}
-                onChange={(e) => replace(item.id, { key: e.target.value })}
-              />
-            )}
-            <Select
-              aria-label={`${t("modelProfile.parameterType")} ${index + 1}`}
-              value={item.kind}
-              disabled={disabled}
-              getPopupContainer={(trigger) => trigger.parentElement!}
-              options={(
-                [
-                  "string",
-                  "number",
-                  "boolean",
-                  "object",
-                  "array",
-                  "null",
-                ] as Kind[]
-              ).map((kind) => ({
-                value: kind,
-                label: t(`modelProfile.valueType.${kind}`),
-              }))}
-              onChange={(kind: Kind) =>
-                replace(item.id, {
-                  kind,
-                  value:
-                    kind === "number"
-                      ? 0
-                      : kind === "boolean"
-                        ? false
-                        : kind === "null"
-                          ? null
-                          : "",
-                  children: [],
-                })
-              }
-            />
-            {item.kind === "string" ? (
-              <Input
-                aria-label={`${t("modelProfile.parameterValue")} ${index + 1}`}
-                value={String(item.value)}
-                disabled={disabled}
-                onChange={(e) => replace(item.id, { value: e.target.value })}
-              />
-            ) : item.kind === "number" ? (
-              <InputNumber
-                className="!w-full"
-                aria-label={`${t("modelProfile.parameterValue")} ${index + 1}`}
-                value={typeof item.value === "number" ? item.value : null}
-                disabled={disabled}
-                onChange={(v) => replace(item.id, { value: v })}
-              />
-            ) : item.kind === "boolean" ? (
-              <div className="flex h-8 items-center">
-                <Switch
-                  aria-label={`${t("modelProfile.parameterValue")} ${index + 1}`}
-                  checked={item.value === true}
+          >
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 @min-[16rem]:grid-cols-[minmax(0,1fr)_minmax(5.25rem,7rem)_auto]">
+              {array ? (
+                <span className="col-span-2 text-xs tabular-nums text-muted-foreground @min-[16rem]:col-span-1">
+                  {t("modelProfile.parameterItem", { index: index + 1 })}
+                </span>
+              ) : (
+                <Input
+                  className="col-span-2 min-w-0 @min-[16rem]:col-span-1"
+                  aria-label={`${t("modelProfile.parameterName")} ${index + 1}`}
+                  aria-invalid={invalidName}
+                  status={invalidName ? "error" : undefined}
+                  placeholder={t("modelProfile.parameterName")}
+                  value={item.key}
+                  autoFocus={item.id === newRowId}
                   disabled={disabled}
-                  onChange={(v) => replace(item.id, { value: v })}
+                  onChange={(e) => replace(item.id, { key: e.target.value })}
                 />
-              </div>
-            ) : (
-              <span className="py-1.5 text-sm text-muted-foreground">
-                {t(`modelProfile.valueType.${item.kind}`)}
-              </span>
-            )}
-            <Button
-              aria-label={`${t("common.delete")} ${index + 1}`}
-              disabled={disabled}
-              className="!w-8 !px-0"
-              icon={<Trash2 size={14} />}
-              onClick={() => onChange(rows.filter((r) => r.id !== item.id))}
-            />
-          </div>
-          {(item.kind === "object" || item.kind === "array") && (
-            <div className="ml-3 border-l pl-4">
-              <Rows
-                rows={item.children}
+              )}
+              <Select
+                className="w-full min-w-0"
+                aria-label={`${t("modelProfile.parameterType")} ${index + 1}`}
+                value={item.kind}
+                autoFocus={array && item.id === newRowId}
                 disabled={disabled}
-                array={item.kind === "array"}
-                onChange={(children) => replace(item.id, { children })}
+                getPopupContainer={(trigger) => trigger.parentElement!}
+                options={valueTypes.map((kind) => ({
+                  value: kind,
+                  label: t(`modelProfile.valueType.${kind}`),
+                }))}
+                onChange={(kind: Kind) =>
+                  replace(item.id, {
+                    kind,
+                    value:
+                      kind === "number"
+                        ? 0
+                        : kind === "boolean"
+                          ? false
+                          : kind === "null"
+                            ? null
+                            : "",
+                    children: [],
+                  })
+                }
+              />
+              <Button
+                aria-label={`${t("common.delete")} ${index + 1}`}
+                title={t("common.delete")}
+                type="text"
+                disabled={disabled}
+                className="!w-8 !px-0 enabled:!text-muted-foreground enabled:hover:!text-destructive"
+                icon={<Trash2 size={14} />}
+                onClick={() => onChange(rows.filter((r) => r.id !== item.id))}
               />
             </div>
-          )}
-        </div>
-      ))}
+            {!nested && item.kind !== "null" && (
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {t("modelProfile.parameterValue")}
+                </span>
+                {item.kind === "string" ? (
+                  <Input
+                    className="min-w-0 flex-1"
+                    aria-label={valueLabel}
+                    value={String(item.value)}
+                    disabled={disabled}
+                    onChange={(e) =>
+                      replace(item.id, { value: e.target.value })
+                    }
+                  />
+                ) : item.kind === "number" ? (
+                  <InputNumber
+                    className="!w-full min-w-0 flex-1"
+                    aria-label={valueLabel}
+                    aria-invalid={invalidNumber}
+                    status={invalidNumber ? "error" : undefined}
+                    value={typeof item.value === "number" ? item.value : null}
+                    disabled={disabled}
+                    onChange={(v) => replace(item.id, { value: v })}
+                  />
+                ) : item.kind === "boolean" ? (
+                  <div className="flex h-8 items-center">
+                    <Switch
+                      aria-label={valueLabel}
+                      checked={item.value === true}
+                      disabled={disabled}
+                      onChange={(v) => replace(item.id, { value: v })}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            )}
+            {nested && (
+              <div className="min-w-0 border-s-2 border-border ps-2">
+                <Rows
+                  rows={item.children}
+                  disabled={disabled}
+                  container={nested}
+                  onChange={(children) => replace(item.id, { children })}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })}
       <Button
         icon={<Plus size={14} />}
+        type={container ? "text" : "dashed"}
+        className={container ? "!text-primary" : "!w-full"}
         disabled={disabled}
-        onClick={() => onChange([...rows, row("")])}
+        onClick={() => {
+          const added = row("");
+          setNewRowId(added.id);
+          onChange([...rows, added]);
+        }}
       >
-        {t("modelProfile.addParameter")}
+        {t(
+          array
+            ? "modelProfile.addArrayItem"
+            : container
+              ? "modelProfile.addObjectField"
+              : "modelProfile.addParameter"
+        )}
       </Button>
     </div>
   );

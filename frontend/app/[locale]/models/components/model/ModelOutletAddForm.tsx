@@ -14,7 +14,10 @@ import {
   thinkingDegreeKeys,
   thinkingEnabled,
 } from "@/components/model/ModelThinkingSettings";
-import { parseRequestParameters } from "@/components/model/RequestParametersEditor";
+import {
+  parseRequestParameters,
+  RequestParametersEditor,
+} from "@/components/model/RequestParametersEditor";
 import { ModelRequestSettings } from "@/components/model/ModelRequestSettings";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -947,17 +950,12 @@ export function ModelOutletAddForm({
                 </Button>
               </div>
             ) : (
-              ((preview.isError && previewCurrent) ||
-                parsedExtras === null) && (
+              preview.isError && previewCurrent && parsedExtras !== null && (
                 <Alert
                   type="error"
                   showIcon
                   description={previewDiagnostic}
-                  title={t(
-                    parsedExtras === null
-                      ? "modelProfile.extrasInvalid"
-                      : "modelProfile.previewFailed"
-                  )}
+                  title={t("modelProfile.previewFailed")}
                 />
               )
             )}
@@ -969,27 +967,25 @@ export function ModelOutletAddForm({
               />
             )}
 
-            <ModelRequestSettings
-              showConnection={!configuration}
-              headers={headers}
-              onHeadersChange={(value) => {
-                setHeaders(value);
-                setHeadersEdited(true);
-              }}
-              onHeadersValidityChange={setHeadersValid}
-              activeKey={advanced}
-              onChange={(keys) =>
-                setAdvanced(typeof keys === "string" ? [keys] : keys)
-              }
-              sslVerify={sslVerify}
-              onSslVerifyChange={setSslVerify}
-              timeout={timeout}
-              onTimeoutChange={setTimeoutValue}
-              extras={extras}
-              onExtrasChange={setExtras}
-              onValidityChange={setExtrasValid}
-              pending={save.isPending}
-            />
+            {!configuration && (
+              <ModelRequestSettings
+                headers={headers}
+                onHeadersChange={(value) => {
+                  setHeaders(value);
+                  setHeadersEdited(true);
+                }}
+                onHeadersValidityChange={setHeadersValid}
+                activeKey={advanced}
+                onChange={(keys) =>
+                  setAdvanced(typeof keys === "string" ? [keys] : keys)
+                }
+                sslVerify={sslVerify}
+                onSslVerifyChange={setSslVerify}
+                timeout={timeout}
+                onTimeoutChange={setTimeoutValue}
+                pending={save.isPending}
+              />
+            )}
           </div>
           <ModelParameterPanel
             hasModel={!!name.trim() || !!model || modelKey === "__other__"}
@@ -1157,6 +1153,14 @@ export function ModelOutletAddForm({
                   else next[key] = value;
                   setLimits(next);
                 }}
+              />
+            }
+            requestParameters={
+              <RequestParametersEditor
+                value={extras}
+                onChange={setExtras}
+                onValidityChange={setExtrasValid}
+                disabled={save.isPending}
               />
             }
           />

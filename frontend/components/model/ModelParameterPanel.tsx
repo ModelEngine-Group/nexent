@@ -5,6 +5,7 @@
 import type { ReactNode } from "react";
 import {
   BrainCircuit,
+  Braces,
   Layers,
   RotateCcw,
   SlidersHorizontal,
@@ -23,6 +24,7 @@ export function ModelParameterPanel({
   thinking,
   tools,
   capacity,
+  requestParameters,
 }: {
   source?: string;
   hasModel: boolean;
@@ -32,6 +34,7 @@ export function ModelParameterPanel({
   thinking: ReactNode;
   tools?: ReactNode;
   capacity: ReactNode;
+  requestParameters: ReactNode;
 }) {
   const { t } = useTranslation();
   return (
@@ -51,53 +54,52 @@ export function ModelParameterPanel({
           <p>{t("modelProfile.layout.emptyDescription")}</p>
         </div>
       ) : (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed bg-background px-3 py-2 text-xs">
-            <span className="min-w-0 break-words text-muted-foreground">
-              {t("modelProfile.layout.source")}{" "}
-              <span className="font-medium text-foreground">
-                {source ?? t("modelProfile.otherProfile")}
-              </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed bg-background px-3 py-2 text-xs">
+          <span className="min-w-0 break-words text-muted-foreground">
+            {t("modelProfile.layout.source")}{" "}
+            <span className="font-medium text-foreground">
+              {source ?? t("modelProfile.otherProfile")}
             </span>
-            {onReset && (
-              <Button
-                className="!h-auto !border-0 !bg-transparent !p-0 !text-xs !shadow-none"
-                icon={<RotateCcw size={12} />}
-                disabled={pending}
-                onClick={onReset}
-              >
-                {t("modelProfile.layout.reset")}
-              </Button>
-            )}
-          </div>
-          {(
-            [
-              ["samplingGroup", SlidersHorizontal, sampling],
-              ["thinkingGroup", BrainCircuit, thinking],
-              ["toolsGroup", Wrench, tools],
-              ["capacityGroup", Layers, capacity],
-            ] as const
-          )
-            .filter(([, , content]) => content != null)
-            .map(([key, Icon, content]) => (
-              <Card
-                key={key}
-                variant="outlined"
-                role="region"
-                aria-label={t(`modelProfile.${key}`)}
-                className="!mb-3 !bg-background shadow-sm [&_.ant-card-body]:!p-4"
-              >
-                <h4 className="mb-3 flex items-center gap-2 text-sm font-medium">
-                  <span className="text-primary">
-                    <Icon size={16} />
-                  </span>
-                  {t(`modelProfile.${key}`)}
-                </h4>
-                {content}
-              </Card>
-            ))}
-        </>
+          </span>
+          {onReset && (
+            <Button
+              className="!h-auto !border-0 !bg-transparent !p-0 !text-xs !shadow-none"
+              icon={<RotateCcw size={12} />}
+              disabled={pending}
+              onClick={onReset}
+            >
+              {t("modelProfile.layout.reset")}
+            </Button>
+          )}
+        </div>
       )}
+      {(
+        [
+          ["samplingGroup", SlidersHorizontal, hasModel && sampling],
+          ["thinkingGroup", BrainCircuit, hasModel && thinking],
+          ["toolsGroup", Wrench, hasModel && tools],
+          ["capacityGroup", Layers, hasModel && capacity],
+          ["extraParameters", Braces, requestParameters],
+        ] as const
+      )
+        .filter(([, , content]) => content != null && content !== false)
+        .map(([key, Icon, content]) => (
+          <Card
+            key={key}
+            variant="outlined"
+            role="region"
+            aria-label={t(`modelProfile.${key}`)}
+            className="!mb-3 !bg-background shadow-sm [&_.ant-card-body]:!p-4"
+          >
+            <h4 className="mb-3 flex items-center gap-2 text-sm font-medium">
+              <span className="text-primary">
+                <Icon size={16} />
+              </span>
+              {t(`modelProfile.${key}`)}
+            </h4>
+            {content}
+          </Card>
+        ))}
     </section>
   );
 }

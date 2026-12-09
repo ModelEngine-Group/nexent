@@ -67,20 +67,20 @@ it("retains incomplete and duplicate rows for correction and deletes only the se
   fireEvent.click(
     screen.getByRole("button", { name: "modelProfile.addParameter" })
   );
+  const added = screen.getByRole("textbox", {
+    name: "modelProfile.parameterName 2",
+  });
+  expect(added).toHaveFocus();
+  expect(added).toHaveAttribute("aria-invalid", "true");
   expect(changed).not.toHaveBeenCalled();
-  fireEvent.change(
-    screen.getByRole("textbox", { name: "modelProfile.parameterName 2" }),
-    { target: { value: "flag" } }
-  );
+  fireEvent.change(added, { target: { value: "flag" } });
   expect(screen.getByText("modelProfile.parameterRowsInvalid")).toBeVisible();
-  fireEvent.change(
-    screen.getByRole("textbox", { name: "modelProfile.parameterName 2" }),
-    { target: { value: "second" } }
-  );
+  fireEvent.change(added, { target: { value: "second" } });
   expect(JSON.parse(changed.mock.calls.at(-1)![0])).toEqual([
     { path: "/flag", value: false },
     { path: "/second", value: "" },
   ]);
+  expect(added).toHaveAttribute("aria-invalid", "false");
   fireEvent.click(screen.getByRole("button", { name: "common.delete 1" }));
   expect(JSON.parse(changed.mock.calls.at(-1)![0])).toEqual([
     { path: "/second", value: "" },

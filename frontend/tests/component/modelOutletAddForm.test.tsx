@@ -222,12 +222,16 @@ describe("LLM outlet onboarding", () => {
     setup();
     fillIdentity();
     await waitForSaveReady();
-    fireEvent.click(screen.getByText("modelProfile.advanced"));
+    const parameters = screen.getByRole("region", {
+      name: "modelProfile.modelParameters",
+    });
     fireEvent.click(
-      screen.getByRole("button", { name: "modelProfile.addParameter" })
+      within(parameters).getByRole("button", { name: "modelProfile.addParameter" })
     );
     expect(saveButton()).toBeDisabled();
-    expect(screen.getByText("modelProfile.extrasInvalid")).toBeVisible();
+    expect(
+      within(parameters).getByText("modelProfile.parameterRowsInvalid")
+    ).toBeVisible();
     expect(api.createModelOutlet).not.toHaveBeenCalled();
     fireEvent.change(
       screen.getByRole("textbox", { name: "modelProfile.parameterName 1" }),
@@ -964,8 +968,10 @@ it("UI-LAYOUT-03 keeps the parameter panel visible and restores only model overr
   expect(screen.getByRole("spinbutton", { name: "temperature" })).toBeVisible();
   // Model parameters are available without opening connection settings.
   expect(
-    screen.queryByLabelText("modelProfile.extraParameters")
-  ).not.toBeInTheDocument();
+    within(
+      screen.getByRole("region", { name: "modelProfile.modelParameters" })
+    ).getByRole("region", { name: "modelProfile.extraParameters" })
+  ).toBeVisible();
   fireEvent.change(screen.getByRole("spinbutton", { name: "temperature" }), {
     target: { value: "0.9" },
   });
