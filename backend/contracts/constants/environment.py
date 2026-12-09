@@ -209,6 +209,11 @@ MAX_EVALUATION_SET_FILE_SIZE_BYTES = MAX_EVALUATION_SET_FILE_SIZE_MB * 1024 * 10
 # When false, block ASSET_OWNER invites, registrations, and sign-in.
 ENABLE_ASSET_OWNER_ROLE = os.getenv('ENABLE_ASSET_OWNER_ROLE', 'false').lower() == 'true'
 
+# Master switch for invitation-based registration. When false, signup and
+# invitation creation are rejected and the invite-code UI is hidden; the
+# internal ADMIN_INVITE tenant bootstrap stays exempt.
+ENABLE_INVITATION = os.getenv('ENABLE_INVITATION', 'true').lower() in ('true', '1', 'yes', 'on')
+
 # W11 capacity suggestion rollout flags.
 CAPACITY_SUGGESTION_ENABLED = os.getenv('CAPACITY_SUGGESTION_ENABLED', 'true').lower() in ('true', '1', 'yes', 'on')
 CAPACITY_VISIBILITY_ENABLED = os.getenv('CAPACITY_VISIBILITY_ENABLED', 'true').lower() in ('true', '1', 'yes', 'on')

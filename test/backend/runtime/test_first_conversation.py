@@ -176,7 +176,8 @@ async def test_queued_stream_replays_and_projects_the_admitted_run(store, monkey
     read = Mock(return_value={**receipt, "status": "admitted", "opening_events": [opening]})
     monkeypatch.setattr(first_conversation, "read_submission", read)
     monkeypatch.setattr(first_conversation, "QUEUE_POLL_SECONDS", 0)
-    project = AsyncMock(return_value=True)
+    published = {"assistant_message_id": 61, "turn_metrics": {"run_id": RUN_ID, "server_e2e_ms": 2400}}
+    project = AsyncMock(return_value=published)
     monkeypatch.setattr(first_conversation, "project_conversation", project)
 
     async def events():
@@ -191,6 +192,8 @@ async def test_queued_stream_replays_and_projects_the_admitted_run(store, monkey
     assert frames[0].startswith('data: {"type": "conversation_created"')
     assert "workbench_config_resolved" in content
     assert '{"type":"text","content":"answer"}' in content
+    public_events = [json.loads(line[6:]) for line in content.splitlines() if line.startswith("data: ")]
+    assert {"type": "turn_metrics", "content": published} in public_events
     assert "agentos_terminal" in content
     read.assert_called_once_with(ACTOR, KEY)
     cursor = AgentResume(conversation_id=7, run_id=RUN_ID)

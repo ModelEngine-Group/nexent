@@ -28,7 +28,7 @@ from contracts.errors.exceptions import (
     RuntimeUpstreamError,
     ValidationError,
 )
-from backend.http.server.request_context import get_request_id
+from backend.http.server.request_context import ConversationRunRoute, get_request_id
 from gateway.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos.conversation_ingress import (
@@ -40,7 +40,7 @@ from runtime.agentos.conversation_ingress import (
 
 from runtime.agentos.first_conversation import first_submission_status, is_first_key, open_first_conversation
 
-router = APIRouter(prefix="/agent")
+router = APIRouter(prefix="/agent", route_class=ConversationRunRoute)
 
 
 @router.get("/run/submission")
@@ -101,6 +101,7 @@ async def run_conversation(
             language="en" if request.cookies.get("NEXT_LOCALE") == "en" else "zh",
             timezone=timezone if timezone and len(timezone) <= 128 else None,
             idempotency_key=idempotency_key,
+            metrics_started_ns=getattr(request.state, "metrics_started_ns", None) if not agent_request.is_debug else None,
         )
         if agent_request.is_debug:
             return await open_debug_conversation(payload, actor, request, conversation_id)

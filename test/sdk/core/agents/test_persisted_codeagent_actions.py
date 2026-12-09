@@ -9,6 +9,7 @@ from test_jiuwen_model_service import saved_profile as saved_profile
 
 from nexent.core.agents.context.action_history import render_persisted_actions
 from nexent.core.agents.context.execution_history import ExecutionHistory
+from nexent.core.model_service.turn_usage import TurnMetrics, turn_usage_scope
 
 
 def records():
@@ -220,7 +221,13 @@ def test_fix01_post_response_acceptance_saves_only_sent_execution_view(saved_pro
             model.stop_event.set()
             return result
         monkeypatch.setattr(runtime.context_manager, "_compact_execution", cancelled_compact)
-    runtime.complete_step(model=model, memory=memory, current_run_start_idx=0, response=response)
+    metrics = TurnMetrics("closed-action")
+    with turn_usage_scope(metrics, "root"):
+        runtime.complete_step(model=model, memory=memory, current_run_start_idx=0, response=response)
+    compaction = metrics.finish()["compaction"]
+    assert compaction["applied_count"] == (0 if cancel else 1)
+    if not cancel:
+        assert compaction["latest"]["before_tokens"] > compaction["latest"]["after_tokens"]
     assert history.get(key).model_view == (None if cancel else {"summary": "accepted factual summary"})
     assert history.get(key).fields == fields and history.get(key).reference == "message:42/unit-index:5"
     assert history.get(later_key).model_view is None

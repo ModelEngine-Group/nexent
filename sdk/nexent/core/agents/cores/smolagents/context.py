@@ -254,10 +254,18 @@ class ManagedContextRuntime:
                 staged.append((item, compact, record, pending_record, view))
         if cancelled():
             return
+        from nexent.core.model_service.turn_usage import root_turn_metrics
+
+        metrics = root_turn_metrics()
         for item, compact, record, pending_record, view in staged:
             manager._representation_overrides[item.id] = (manager._fingerprint(item.content), compact)
             record.summary = pending_record.summary
             record.model_view = view
+            if metrics is not None:
+                metrics.add_compaction(
+                    manager.estimate_reusable_context([item]),
+                    manager.estimate_reusable_context([compact]),
+                )
 
     def render_summary_messages(self, *, memory: AgentMemory) -> list[ChatMessage | dict[str, object]]:
         """Return display-only memory messages without compression side effects."""

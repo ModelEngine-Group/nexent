@@ -64,6 +64,7 @@ def test_runtime_starts_a_public_turn_with_identity_and_request_context(client, 
     payload, actor = dispatch.await_args.args
     assert actor == ACTOR
     assert payload.request["agent_id"] == 7
+    assert payload.metrics_started_ns > 0
     assert (payload.idempotency_key, payload.language, payload.timezone) == ("submit-once", "en", "Asia/Shanghai")
 
 
@@ -80,6 +81,7 @@ def test_first_submission_key_routes_to_the_durable_first_turn(client, mocker):
     assert response.headers["conversation_id"] == "42"
     first.assert_awaited_once()
     payload, request, actor = first.await_args.args
+    assert payload.metrics_started_ns > 0
     assert (payload.idempotency_key, request.query, request.conversation_id, actor) == (
         FIRST_KEY, "first question", None, ACTOR,
     )

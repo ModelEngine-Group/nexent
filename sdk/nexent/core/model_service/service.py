@@ -26,6 +26,7 @@ from nexent.core.model_service.errors import normalize_model_error
 from nexent.core.model_service.http_contracts import ModelTransportError
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 from nexent.core.model_service.registry import AdapterRegistry
+from nexent.core.model_service.turn_usage import register_attempt, usage_attempt
 from nexent.monitor import get_monitoring_manager
 from nexent.monitor.model_attempt import ModelAttemptSession
 from nexent.monitor.model_fact import AttemptObservation
@@ -90,7 +91,8 @@ class _Call:
     def observe_attempt(self):
         self.observation = AttemptObservation(self.request, self.profile, self.attempt)
         try:
-            yield
+            with usage_attempt(self.request.request_id, self.attempt):
+                yield
         except BaseException as error:
             self.observation.finish(error)
             raise
@@ -161,6 +163,7 @@ class _Call:
         return prepared
 
     def _dispatch_attempt(self):
+        register_attempt((self.request.request_id, self.attempt))
         self.capture.bind_observation(self.observation)
         self.observation.dispatch()
 
@@ -208,6 +211,11 @@ class _Call:
         self.capture.end()
 
     def failure(self, error):
+        response = getattr(error, "response", None)
+        observe_error_usage = getattr(self.adapter, "observe_error_usage", None)
+        if response is not None and observe_error_usage is not None:
+            with usage_attempt(self.request.request_id, self.attempt):
+                observe_error_usage(response, self.profile)
         if self.scope.cancelled:
             raise RunTerminated()
         normalized = (

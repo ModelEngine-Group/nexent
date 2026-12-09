@@ -14,6 +14,7 @@ import types
 import ast
 import re
 import zipfile
+from pathlib import Path
 
 # Python 3.14 removed the legacy AST alias still referenced by the service.
 if not hasattr(ast, "Num"):
@@ -1060,6 +1061,40 @@ class TestSkillServiceGetSkillById:
         result = service.get_skill_by_id(999, tenant_id="test-tenant")
 
         assert result is None
+
+
+class TestSkillServiceGetSkillVisibilityMetadata:
+    @pytest.mark.parametrize(
+        "metadata", [{"tenant_id": "tenant-1"}, None], ids=["found", "missing"]
+    )
+    def test_returns_metadata_for_the_bound_tenant(self, mocker, metadata):
+        lookup = mocker.patch.object(
+            skill_service.skill_db,
+            "get_skill_visibility_metadata",
+            return_value=metadata,
+            create=True,
+        )
+        service = create_test_service(tenant_id="tenant-1")
+
+        assert service.get_skill_visibility_metadata("demo") == metadata
+
+        lookup.assert_called_once_with("demo", "tenant-1")
+
+    def test_wraps_repository_errors(self, mocker):
+        cause = RuntimeError("database unavailable")
+        lookup = mocker.patch.object(
+            skill_service.skill_db,
+            "get_skill_visibility_metadata",
+            side_effect=cause,
+            create=True,
+        )
+        service = create_test_service(tenant_id="tenant-1")
+
+        with pytest.raises(SkillException, match="Failed to get skill: database unavailable") as error:
+            service.get_skill_visibility_metadata("demo")
+
+        lookup.assert_called_once_with("demo", "tenant-1")
+        assert error.value.__cause__ is cause
 
 
 class TestSkillServiceCreateSkill:
@@ -6901,6 +6936,40 @@ class TestLocalSkillPathSecurity:
                 "payload.custom",
             )
 
+    def test_file_tree_preview_probe_rejects_unconfigured_root(self, mocker, tmp_path):
+        allowed_root = tmp_path / "configured"
+        unconfigured_root = tmp_path / "other"
+        mocker.patch.object(skill_support, "CONTAINER_SKILLS_PATH", str(allowed_root))
+        probe = mocker.patch.object(skill_support, "_probe_file_preview_status")
+
+        with pytest.raises(SkillException, match="Unsafe local skills directory"):
+            skill_support._probe_skill_file_preview_statuses(
+                str(unconfigured_root), "demo", ["payload.custom"]
+            )
+
+        probe.assert_not_called()
+
+    def test_file_tree_preview_probe_rejects_resolved_path_outside_skill(self, mocker, tmp_path):
+        mocker.patch.object(skill_support, "CONTAINER_SKILLS_PATH", str(tmp_path))
+        candidate = tmp_path / "demo" / "payload.custom"
+        outside = tmp_path / "another-skill" / "payload.custom"
+        realpath = os.path.realpath
+
+        def resolve(path):
+            if Path(path).parts[-2:] == candidate.parts[-2:]:
+                return realpath(outside)
+            return realpath(path)
+
+        mocker.patch.object(
+            os.path, "realpath", side_effect=resolve,
+        )
+        probe = mocker.patch.object(skill_support, "_probe_file_preview_status")
+
+        with pytest.raises(skill_files.ForbiddenError, match="Unsafe local skill path"):
+            skill_support._probe_skill_file_preview_statuses(str(tmp_path), "demo", ["payload.custom"])
+
+        probe.assert_not_called()
+
 
 class TestSkillServicePureHelpers:
     def test_decode_text_bytes_handles_bom_variants(self):
@@ -7102,6 +7171,11 @@ class TestSkillServiceReportedCoverageGaps:
         manager.get_skill_file_tree.return_value = None
         assert service.get_skill_file_tree("demo") is None
 
+        mocker.patch.object(skill_support, "CONTAINER_SKILLS_PATH", str(tmp_path))
+        assets = tmp_path / "demo" / "assets"
+        assets.mkdir(parents=True)
+        (assets / "payload.custom").write_text("plain text", encoding="utf-8")
+        (assets / "payload.data").write_bytes(b"\x00\x01\x02\x03")
         manager.get_skill_file_tree.return_value = {
             "name": "demo",
             "type": "directory",
@@ -7110,21 +7184,24 @@ class TestSkillServiceReportedCoverageGaps:
                 {
                     "name": "assets",
                     "type": "directory",
-                    "children": [{"name": "logo.png", "type": "file"}],
+                    "children": [
+                        {"name": name, "type": "file"}
+                        for name in ("logo.png", "payload.custom", "payload.data", "missing.custom")
+                    ],
                 },
             ],
         }
-        preview = mocker.patch.object(
-            skill_service,
-            "_skill_file_preview_status",
-            side_effect=["readable", "unsupported"],
+        realpath = mocker.patch.object(
+            skill_support.os.path, "realpath", wraps=skill_support.os.path.realpath
         )
 
         tree = service.get_skill_file_tree("demo")
 
         assert tree["children"][0]["preview_status"] == "readable"
-        assert tree["children"][1]["children"][0]["preview_status"] == "unsupported"
-        assert [call.args[2] for call in preview.call_args_list] == ["README.md", "assets/logo.png"]
+        assert [node["preview_status"] for node in tree["children"][1]["children"]] == [
+            "unsupported", "readable", "unsupported", "readable",
+        ]
+        assert sum(call.args == (str(tmp_path),) for call in realpath.call_args_list) == 2
 
     def test_file_content_covers_text_binary_and_unsupported_preview(self, mocker, tmp_path):
         mocker.patch.object(skill_support, "CONTAINER_SKILLS_PATH", str(tmp_path))

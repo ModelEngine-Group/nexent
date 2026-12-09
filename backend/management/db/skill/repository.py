@@ -478,6 +478,17 @@ def list_skill_permission_summaries(tenant_id: str) -> List[Dict[str, Any]]:
         ]
 
 
+def get_skill_visibility_metadata(skill_name: str, tenant_id: str) -> Optional[Dict[str, Any]]:
+    """Return only the tenant of an active Skill in the requested scope."""
+    with get_db_session() as session:
+        row = (
+            session.query(SkillInfo.tenant_id)
+            .filter(SkillInfo.skill_name == skill_name, SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag != "Y")
+            .first()
+        )
+        return {"tenant_id": row.tenant_id} if row is not None else None
+
+
 def get_skill_by_name(skill_name: str, tenant_id: str) -> Optional[Dict[str, Any]]:
     """Get skill by name within a tenant.
 
