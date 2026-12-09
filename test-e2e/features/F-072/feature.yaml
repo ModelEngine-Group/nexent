@@ -16,7 +16,10 @@ feature:
     description: The official single-tool install flow requires one available tenant Local Tool; invalid installs and refreshes leave prior definitions, relations and files intact.
   - rule_id: F-072-RULE-04
     description: A trusted official Skill and its Local Tool share one editable Agent configuration and bind atomically.
+  - rule_id: F-072-RULE-05
+    description: A bound trusted Tavily Skill registers one Local Tool during Agent preparation, and Runtime rechecks the tenant and version before instantiation.
   required_test_stages:
   - D2
+  - D3
   source:
     notes: Migrated from V5 01_代码功能清单 without changing the functional description.

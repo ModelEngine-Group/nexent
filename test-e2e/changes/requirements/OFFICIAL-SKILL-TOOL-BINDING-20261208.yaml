@@ -12,7 +12,7 @@ change:
     retired: []
   affected_cases:
     existing: [WB-SKILL-SUMMARY-D2-001, AOS-TRANSPORT-D3-001, AGENT-CORE-GLOBAL-D3-001]
-    added: [SKILL-OFFICIAL-INSTALL-D2-001, SKILL-TOOL-CONFIG-D2-001]
+    added: [SKILL-OFFICIAL-INSTALL-D2-001, SKILL-TOOL-CONFIG-D2-001, SKILL-OFFICIAL-TAVILY-D3-001]
     modified: [NL2A-COVERAGE-D3-001, WB-SKILL-PRECEDENCE-D1-001]
     retired: []
   traditional_ut:
@@ -27,9 +27,11 @@ change:
     - Official Skill recommendation deduplicates only a currently eligible authorized Local Tool and checks shared config readiness.
     - Unscoped official and custom upload paths preserve their existing policy.
     - Official Workbench mounts merge temporary fields by Tool ID and reject missing, ambiguous or conflicting dependencies.
+    - Prepared shared-Skill revalidation selects the exact tenant, Agent and version before exposing or creating tools.
     test_selectors:
     - test/backend/services/test_official_skill_installation.py
     - test/backend/app/test_agentos_workbench_tools.py
+    - test/backend/app/test_agentos_prepared_skills.py::test_shared_tool_revalidation_uses_prepared_agent_version_and_tenant
     - test/backend/database/test_workbench_skill_records.py
     - test/sdk/core/tools/test_workbench_skill_readers.py
     - test/backend/services/test_shared_skill_tool_config.py

@@ -86,7 +86,7 @@ def materialize_skill_tools(
 
     if not workbench_refs and any(row.get("uses_shared_tool_config") for row in rows.values()):
         try:
-            read_runtime_tool_records(resource.agent_id, resource.version_no, tenant)
+            read_runtime_tool_records(resource.agent_id, tenant, version_no=resource.version_no)
         except ValidationError as exc:
             raise HTTPException(status_code=409, detail={"code": "AGENTOS_SKILL_TOOL_REVISION_MISMATCH"}) from exc
 

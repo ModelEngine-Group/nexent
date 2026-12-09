@@ -1,0 +1,19 @@
+schema_version: '1.0'
+case_id: SKILL-OFFICIAL-TAVILY-D3-001
+timeout_seconds: 180
+implementations:
+- framework: pytest
+  file: test_runtime.py
+  selector: test_tavily_runtime
+acceptance_bindings:
+  AC-LEGACY-REGISTRATION: [test_tavily_runtime]
+  AC-BOUND-EXECUTION: [test_tavily_runtime]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  Skill ownership. The case creates and drops an isolated schema on the disposable PostgreSQL
+  connection supplied by the runner. It owns the loopback model, Tavily and AgentOS listeners, workers
+  and temporary Skill directory. No shared preparation factory provisions external resources.
