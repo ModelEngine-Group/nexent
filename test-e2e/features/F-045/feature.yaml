@@ -135,6 +135,12 @@ feature:
       validate current rules before continuing a card or adding a binding, preserve existing bindings and tenant selections.
       Existing enabled bindings remain usable and configurable; removing blocked resources requires a warning confirmation.
       Global tool options are unique by name, source and MCP service, regardless of tenant description differences.
+  - rule_id: F-045-RULE-13
+    description: When a user creates or imports a Skill or adds an MCP from a specific
+      requirement, associate the authorized usable resource by ID as user-confirmed
+      coverage and refresh the card for binding without searching or checking its
+      capability again. A resource saved outside that action remains a catalog entry.
+      Other requirements retain their coverage. Explicit binding remains required.
   required_test_stages:
   - D4
   - D1
