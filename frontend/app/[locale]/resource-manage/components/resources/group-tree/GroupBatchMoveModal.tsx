@@ -125,6 +125,7 @@ export default function GroupBatchMoveModal({
 
   return (
     <Modal
+      centered
       title={t("tenantResources.groups.batchMoveTitle", {
         count: groupIds.length,
       })}
@@ -141,6 +142,9 @@ export default function GroupBatchMoveModal({
       <Text type="secondary" className="mb-3 block text-xs">
         {t("tenantResources.groups.batchMoveHint")}
       </Text>
+      <div className="mb-1 text-sm">
+        {t("tenantResources.groups.parentGroup")}
+      </div>
       <GroupTreeSelect
         groups={groups}
         value={newParentId}
@@ -169,7 +173,7 @@ export default function GroupBatchMoveModal({
           className="mt-3"
           type="warning"
           showIcon
-          message={t("tenantResources.groups.batchMoveFailedList", {
+          title={t("tenantResources.groups.batchMoveFailedList", {
             names: failures
               .slice(0, MAX_LISTED_FAILURES)
               .map((item) => `${item.name}（${item.reason}）`)

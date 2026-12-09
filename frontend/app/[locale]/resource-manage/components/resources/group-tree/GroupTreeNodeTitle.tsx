@@ -11,6 +11,7 @@ import {
   Edit,
   Folder,
   FolderPlus,
+  GripVertical,
   Trash2,
   Users,
 } from "lucide-react";
@@ -20,6 +21,12 @@ interface GroupTreeNodeTitleProps {
   group: Group;
   selected: boolean;
   canManage: boolean;
+  /**
+   * Edit mode. Checkboxes, the drag handle and drop targets only exist while
+   * this is on, so browsing the tree can never move or select a group by
+   * accident.
+   */
+  editMode: boolean;
   keyword: string;
   dragActiveId: number | null;
   onCreateChild: (group: Group) => void;
@@ -55,14 +62,18 @@ function HighlightedName({ name, keyword }: { name: string; keyword: string }) {
 /**
  * Tree node title: folder icon + name + direct member count; hover/selection
  * reveals the four management actions as icon buttons (the icon-button plus
- * tooltip pattern used by the user table). Each node is both a drag source and
- * a drop target (drop = move under this group); management is hidden for
- * non-managers.
+ * tooltip pattern used by the user table).
+ *
+ * Drag and drop are edit-mode only, and even then the drag listeners live on a
+ * dedicated grip handle rather than the whole row: pressing anywhere else on
+ * the row keeps selecting the node, so a mis-click cannot reorder the
+ * hierarchy. The row itself is the drop target (drop = move under this group).
  */
 export default function GroupTreeNodeTitle({
   group,
   selected,
   canManage,
+  editMode,
   keyword,
   dragActiveId,
   onCreateChild,
@@ -72,15 +83,16 @@ export default function GroupTreeNodeTitle({
 }: GroupTreeNodeTitleProps) {
   const { t } = useTranslation("common");
   const { token } = theme.useToken();
+  const dragEnabled = canManage && editMode;
   const {
     attributes,
     listeners,
     setNodeRef: setDragRef,
     isDragging,
-  } = useDraggable({ id: group.group_id, disabled: !canManage });
+  } = useDraggable({ id: group.group_id, disabled: !dragEnabled });
   const { setNodeRef: setDropRef, isOver } = useDroppable({
     id: group.group_id,
-    disabled: !canManage,
+    disabled: !dragEnabled,
   });
 
   const setRefs = (node: HTMLDivElement | null) => {
@@ -88,11 +100,8 @@ export default function GroupTreeNodeTitle({
     setDropRef(node);
   };
 
-  const dropHighlighted = isOver && dragActiveId !== group.group_id;
-  // Pressing an action button must not arm a drag gesture; only the row does.
-  const stopDragActivation = (event: React.PointerEvent) => {
-    event.stopPropagation();
-  };
+  const dropHighlighted =
+    dragEnabled && isOver && dragActiveId !== group.group_id;
   const action = (
     label: string,
     icon: React.ReactNode,
@@ -107,7 +116,6 @@ export default function GroupTreeNodeTitle({
         aria-label={label}
         icon={icon}
         className="!h-6 !w-6 !p-0"
-        onPointerDown={stopDragActivation}
         onClick={(event) => {
           event.stopPropagation();
           onClick();
@@ -119,11 +127,7 @@ export default function GroupTreeNodeTitle({
   return (
     <div
       ref={setRefs}
-      {...attributes}
-      {...listeners}
-      className={`group flex w-full items-center gap-2 rounded px-1 transition-colors ${
-        canManage ? "cursor-grab active:cursor-grabbing" : ""
-      }`}
+      className="group flex w-full items-center gap-2 rounded px-1 transition-colors"
       style={{
         // The DragOverlay chip follows the pointer; the source only dims.
         opacity: isDragging ? 0.4 : undefined,
@@ -134,6 +138,20 @@ export default function GroupTreeNodeTitle({
           : undefined,
       }}
     >
+      {dragEnabled && (
+        <Tooltip title={t("tenantResources.groups.dragHandle")}>
+          <span
+            {...attributes}
+            {...listeners}
+            aria-label={t("tenantResources.groups.dragHandle")}
+            className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center rounded active:cursor-grabbing"
+            style={{ color: token.colorTextTertiary }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <GripVertical className="h-3.5 w-3.5" />
+          </span>
+        </Tooltip>
+      )}
       <Folder
         className="h-4 w-4 shrink-0"
         style={{ color: token.colorTextTertiary }}

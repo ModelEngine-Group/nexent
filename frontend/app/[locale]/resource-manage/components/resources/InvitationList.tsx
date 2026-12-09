@@ -156,7 +156,7 @@ export default function InvitationList({
       ],
       capacity: invitation.capacity,
       invitation_code: invitation.invitation_code,
-      group_ids: invitation.group_ids || [],
+      group_ids: toLiveGroupIds(invitation.group_ids),
       expiry_date: invitation.expiry_date
         ? dayjs(invitation.expiry_date)
         : undefined,
@@ -200,7 +200,7 @@ export default function InvitationList({
         const updateData: UpdateInvitationRequest = {
           capacity: values.capacity,
           expiry_date: formattedExpiryDate,
-          group_ids: values.group_ids || [],
+          group_ids: toLiveGroupIds(values.group_ids),
         };
         await updateInvitation(editingInvitation.invitation_code, updateData);
         message.success(t("tenantResources.invitation.invitationUpdated"));
@@ -242,12 +242,28 @@ export default function InvitationList({
     [groups]
   );
 
+  // IDs of groups that still exist. An invitation issued before a group was
+  // deleted keeps that ID in its row, and the backend rejects the whole update
+  // with 403 when the submitted list names a group it cannot resolve. Both the
+  // form seed and the submitted payload are reduced to live IDs so editing an
+  // unrelated field (capacity, expiry) on such an invitation still succeeds.
+  const liveGroupIds = useMemo(
+    () => new Set(groups.map((group) => group.group_id)),
+    [groups]
+  );
+  const toLiveGroupIds = (groupIds?: number[] | null) =>
+    (groupIds ?? []).filter((id) => liveGroupIds.has(id));
+
   // Get group display names for invitation
   const getGroupNames = (groupIds?: number[]) => {
     if (!groupIds || groupIds.length === 0) return [];
+    // An invitation may still carry IDs of groups deleted after it was issued.
+    // Falling back to a raw "Group 28" label would surface an internal
+    // identifier as if it were a real group name, so unresolved IDs are
+    // dropped instead.
     return groupIds
-      .map((id) => groupDisplayNameMap.get(id) || `Group ${id}`)
-      .filter(Boolean);
+      .map((id) => groupDisplayNameMap.get(id))
+      .filter((name): name is string => Boolean(name));
   };
 
   const columns: ColumnsType<Invitation> = useMemo(

@@ -100,6 +100,16 @@ export default function UserList({
     () => buildDisplayNameMap(groupTreeFlat),
     [groupTreeFlat]
   );
+  // Membership rows can still carry IDs of groups deleted after the row was
+  // written. The picker drops them from its value, so the submitted selection
+  // never contains them either; keep the previous side of the diff on the same
+  // footing, otherwise the stale ID lands in `toRemove` and the membership
+  // endpoint answers 404 for a group that no longer exists, failing the whole
+  // save.
+  const liveGroupIds = useMemo(
+    () => new Set(groupTreeFlat.map((group) => group.group_id)),
+    [groupTreeFlat]
+  );
 
   // Reset page to 1 when tenantId changes
   useEffect(() => {
@@ -209,10 +219,10 @@ export default function UserList({
         const previousGroupIds = eu.group_ids ?? [];
 
         const toAdd = selectedGroupIds.filter(
-          (id) => !previousGroupIds.includes(id)
+          (id) => !previousGroupIds.includes(id) && liveGroupIds.has(id)
         );
         const toRemove = previousGroupIds.filter(
-          (id) => !selectedGroupIds.includes(id)
+          (id) => !selectedGroupIds.includes(id) && liveGroupIds.has(id)
         );
 
         await Promise.all([
@@ -301,11 +311,22 @@ export default function UserList({
           if (!groupIds || groupIds.length === 0) {
             return "-";
           }
+          // A membership row may still reference a group deleted later;
+          // showing its raw ID would leak an internal identifier instead of a
+          // name the reader can recognise, so unresolved IDs are dropped. An
+          // entirely unresolved row falls back to "-" rather than an empty cell.
+          const resolved = groupIds.flatMap((id) => {
+            const name = groupDisplayNameMap.get(id);
+            return name ? [{ id, name }] : [];
+          });
+          if (resolved.length === 0) {
+            return "-";
+          }
           return (
             <div className="flex flex-wrap gap-1">
-              {groupIds.map((id) => (
+              {resolved.map(({ id, name }) => (
                 <Tag key={id} color="geekblue">
-                  {groupDisplayNameMap.get(id) ?? `Group ${id}`}
+                  {name}
                 </Tag>
               ))}
             </div>

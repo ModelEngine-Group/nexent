@@ -17,10 +17,11 @@ import {
   message,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Plus, UserMinus } from "lucide-react";
+import { Check, ListChecks, Plus, UserMinus, X } from "lucide-react";
 import { UserIdentity } from "@/components/auth/UserIdentity";
 import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
+import SelectionActionBar from "./SelectionActionBar";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useUserList } from "@/hooks/user/useUserList";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
@@ -73,6 +74,12 @@ const ADD_MEMBERS_SEARCH_WIDTH = 320;
  *   several direct members can be unbound in one confirmation.
  * - Add: the picker keeps its multi-select, and the dialog additionally takes a
  *   list of target groups so the same users can join several groups at once.
+ *
+ * This panel owns its own selection mode rather than borrowing the tree's
+ * edit mode. A switch on the left of the page turning on checkboxes inside the
+ * right-hand table reads as an unrelated side effect; a toggle sitting next to
+ * "Add member" is self-explanatory. Leaving the mode clears the selection, so
+ * a later click can never act on rows that were ticked in an earlier session.
  */
 export default function GroupMembersPanel({
   group,
@@ -91,7 +98,26 @@ export default function GroupMembersPanel({
   const [userPage, setUserPage] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
+  const [selectMode, setSelectMode] = useState(false);
+  // The selection is scoped to the group it was made in rather than reset by
+  // an effect: keys of the previously viewed group would otherwise survive the
+  // switch, and the bar would report "N members selected" while none of them
+  // exist in the current table. Reading a stale scope yields an empty list, so
+  // the bulk remove can never act on members that are no longer displayed.
+  const [memberSelection, setMemberSelection] = useState<{
+    scope: string;
+    ids: string[];
+  }>({ scope: "", ids: [] });
+  const selectionScope = `${group.group_id}:${selectMode}`;
+  const selectedMemberIds =
+    memberSelection.scope === selectionScope ? memberSelection.ids : [];
+  const setSelectedMemberIds = (ids: string[]) =>
+    setMemberSelection({ scope: selectionScope, ids });
+
+  const leaveSelectMode = () => {
+    setSelectMode(false);
+    setMemberSelection({ scope: "", ids: [] });
+  };
 
   // Only the add-member picker needs the unpaginated tenant user list.
   const { data: userData, isLoading: usersLoading } = useUserList(
@@ -354,59 +380,95 @@ export default function GroupMembersPanel({
     [t]
   );
 
+  const hasSelection = selectedMemberIds.length > 0;
+
   return (
     <div className="flex flex-col gap-3">
       {canManage && (
         <div className="flex items-center justify-between gap-3">
-          {/* Bulk bar only exists while a selection is live, so the default
-              row keeps the single "add member" button on the right. */}
-          {selectedMemberIds.length > 0 ? (
-            <div className="flex items-center gap-2">
-              <Text type="secondary" className="text-xs">
-                {t("tenantResources.groups.selectedMemberCount", {
-                  count: selectedMemberIds.length,
-                })}
-              </Text>
-              <Button
-                danger
-                size="small"
-                icon={<UserMinus className="h-4 w-4" />}
-                loading={removing}
-                onClick={handleBatchRemove}
-              >
-                {t("tenantResources.groups.batchRemove")}
-              </Button>
-              <Button
-                size="small"
-                type="text"
-                onClick={() => setSelectedMemberIds([])}
-              >
-                {t("tenantResources.groups.clearSelection")}
-              </Button>
-            </div>
+          {/* Selection mode replaces the plain action row: while it is on, the
+              add-member button yields to the selection bar so the two never
+              compete for the same slot. */}
+          {selectMode ? (
+            <SelectionActionBar
+              className="min-w-0 flex-1"
+              active={hasSelection}
+              status={
+                hasSelection
+                  ? t("tenantResources.groups.selectedMemberCount", {
+                      count: selectedMemberIds.length,
+                    })
+                  : t("tenantResources.groups.selectMembersFirst")
+              }
+              actions={
+                hasSelection && (
+                  <Button
+                    danger
+                    size="small"
+                    icon={<UserMinus className="h-3.5 w-3.5" />}
+                    loading={removing}
+                    onClick={handleBatchRemove}
+                  >
+                    {t("tenantResources.groups.removeMember")}
+                  </Button>
+                )
+              }
+              extra={
+                <>
+                  {hasSelection && (
+                    <Tooltip title={t("tenantResources.groups.clearSelection")}>
+                      <Button
+                        size="small"
+                        type="text"
+                        aria-label={t("tenantResources.groups.clearSelection")}
+                        icon={<X className="h-3.5 w-3.5" />}
+                        onClick={() => setSelectedMemberIds([])}
+                      />
+                    </Tooltip>
+                  )}
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<Check className="h-3.5 w-3.5" />}
+                    onClick={leaveSelectMode}
+                  >
+                    {t("tenantResources.groups.exitEditMode")}
+                  </Button>
+                </>
+              }
+            />
           ) : (
-            <span />
+            <Button
+              size="small"
+              type="text"
+              icon={<ListChecks className="h-4 w-4" />}
+              onClick={() => setSelectMode(true)}
+            >
+              {t("tenantResources.groups.memberBatchMode")}
+            </Button>
           )}
-          <Button
-            type="primary"
-            icon={<Plus className="h-4 w-4" />}
-            onClick={() => {
-              setSelectedUserIds([]);
-              setTargetGroupIds([group.group_id]);
-              setUserSearch("");
-              setUserPage(1);
-              setAddOpen(true);
-            }}
-          >
-            {t("tenantResources.groups.addMember")}
-          </Button>
+          {!selectMode && (
+            <Button
+              type="primary"
+              icon={<Plus className="h-4 w-4" />}
+              onClick={() => {
+                setSelectedUserIds([]);
+                setTargetGroupIds([group.group_id]);
+                setUserSearch("");
+                setUserPage(1);
+                setAddOpen(true);
+              }}
+            >
+              {t("tenantResources.groups.addMember")}
+            </Button>
+          )}
         </div>
       )}
       {membersQuery.isError && (
         <Alert
           type="error"
           showIcon
-          message={t("tenantResources.groups.loadMembersFailed")}
+          title={t("tenantResources.groups.loadMembersFailed")}
         />
       )}
       <Table
@@ -416,7 +478,7 @@ export default function GroupMembersPanel({
         dataSource={members}
         columns={columns}
         rowSelection={
-          canManage
+          canManage && selectMode
             ? {
                 selectedRowKeys: selectedMemberIds,
                 onChange: (keys) => setSelectedMemberIds(keys as string[]),
@@ -431,6 +493,7 @@ export default function GroupMembersPanel({
       </Text>
 
       <Modal
+        centered
         title={t("tenantResources.groups.addMember")}
         open={addOpen}
         onOk={handleAdd}
@@ -439,16 +502,15 @@ export default function GroupMembersPanel({
         cancelText={t("common.cancel")}
         confirmLoading={submitting}
         okButtonProps={{
-          disabled:
-            selectedUserIds.length === 0 || targetGroupIds.length === 0,
+          disabled: selectedUserIds.length === 0 || targetGroupIds.length === 0,
         }}
         width={ADD_MEMBERS_MODAL_WIDTH}
         destroyOnHidden
       >
         <div className="mb-3 flex flex-col gap-1">
-          <Text className="text-xs">
+          <div className="mb-1 text-sm">
             {t("tenantResources.groups.targetGroups")}
-          </Text>
+          </div>
           <GroupTreeSelect
             tenantId={tenantId}
             multiple

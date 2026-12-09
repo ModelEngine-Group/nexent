@@ -13,6 +13,7 @@ import {
   Spin,
   Tabs,
   Tag,
+  Tooltip,
   Tree,
   Typography,
   message,
@@ -31,7 +32,15 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { Folder, Plus, Trash2, ArrowUpDown } from "lucide-react";
+import {
+  ArrowUpDown,
+  Check,
+  Folder,
+  ListChecks,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { hasRole } from "@/lib/roles";
 import { useGroupTree } from "@/hooks/group/useGroupTree";
@@ -48,6 +57,7 @@ import GroupMoveModal from "./group-tree/GroupMoveModal";
 import GroupDeleteModal from "./group-tree/GroupDeleteModal";
 import GroupBatchMoveModal from "./group-tree/GroupBatchMoveModal";
 import GroupBatchDeleteModal from "./group-tree/GroupBatchDeleteModal";
+import SelectionActionBar from "./group-tree/SelectionActionBar";
 import GroupMembersPanel from "./group-tree/GroupMembersPanel";
 
 const { Text, Title } = Typography;
@@ -104,47 +114,128 @@ const TOOLBAR_THEME = {
  * Tree container rendered inside DndContext so its root droppable (blank area
  * = move to top level) registers with the drag context. It doubles as the
  * fixed-width organization card of the master-detail layout.
+ *
+ * The card owns three stacked regions: a title row, the scrolling tree, and a
+ * selection footer that only exists in edit mode. Keeping the batch actions in
+ * this footer rather than in the page toolbar means entering a selection never
+ * shifts the search box or the create button.
+ *
+ * The edit-mode switch lives in this card's title row instead of the page
+ * toolbar: it governs exactly this tree, so the control sits on the object it
+ * controls. Turning it on tints the title row and rings the card in the brand
+ * color, so "the tree is editable right now" is visible at a glance rather
+ * than inferred from the presence of checkboxes.
  */
 function GroupTreeBox({
+  title,
+  count,
+  editMode,
   canManage,
+  onToggleEditMode,
+  hint,
+  emptyText,
+  footer,
   dragActiveId,
   isLoading,
   isEmpty,
   children,
 }: {
+  title: string;
+  count: number;
+  editMode: boolean;
   canManage: boolean;
+  onToggleEditMode: () => void;
+  hint: string;
+  emptyText: string;
+  footer: React.ReactNode;
   dragActiveId: number | null;
   isLoading: boolean;
   isEmpty: boolean;
   children: React.ReactNode;
 }) {
-  const { t } = useTranslation("common");
   const { token } = theme.useToken();
+  const { t } = useTranslation("common");
   const { setNodeRef, isOver } = useDroppable({
     id: ROOT_DROP_ID,
-    disabled: !canManage,
+    disabled: !editMode,
   });
-  const rootHighlighted = isOver && dragActiveId != null;
+  const rootHighlighted = editMode && isOver && dragActiveId != null;
   return (
     <div
-      ref={setNodeRef}
-      className={`${CARD_SURFACE} min-h-0 w-[400px] shrink-0 overflow-auto p-3 transition-shadow`}
+      className={`${CARD_SURFACE} flex min-h-0 w-[400px] shrink-0 flex-col overflow-hidden transition-shadow`}
       style={{
         maxHeight: ROW_MAX_HEIGHT,
+        // An active drop target must win over the passive edit-mode ring.
         boxShadow: rootHighlighted
           ? `inset 0 0 0 1px ${token.colorPrimary}`
-          : undefined,
+          : editMode
+            ? `inset 0 0 0 1px ${token.colorPrimaryBorder}`
+            : undefined,
       }}
     >
-      {isLoading ? (
-        <div className="flex h-40 items-center justify-center">
-          <Spin />
+      <div
+        className="flex shrink-0 items-center justify-between gap-2 px-3 py-2 transition-colors"
+        style={{
+          borderBottom: `1px solid ${
+            editMode ? token.colorPrimaryBorder : token.colorSplit
+          }`,
+          backgroundColor: editMode ? token.colorPrimaryBg : undefined,
+        }}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-sm font-medium text-gray-600 dark:text-gray-300">
+            {title}
+          </span>
+          <Text type="secondary" className="shrink-0 text-xs">
+            {count}
+          </Text>
         </div>
-      ) : isEmpty ? (
-        <Empty description={t("tenantResources.groups.noGroups")} />
-      ) : (
-        children
+        {canManage && (
+          <Button
+            size="small"
+            type={editMode ? "primary" : "text"}
+            icon={
+              editMode ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <ListChecks className="h-3.5 w-3.5" />
+              )
+            }
+            onClick={onToggleEditMode}
+          >
+            {editMode
+              ? t("tenantResources.groups.exitEditMode")
+              : t("tenantResources.groups.enterEditMode")}
+          </Button>
+        )}
+      </div>
+      {editMode && (
+        <div
+          className="flex shrink-0 items-start gap-1.5 px-3 py-2 text-xs leading-relaxed"
+          style={{
+            backgroundColor: token.colorFillQuaternary,
+            color: token.colorTextSecondary,
+          }}
+        >
+          <ListChecks
+            className="mt-0.5 h-3.5 w-3.5 shrink-0"
+            style={{ color: token.colorTextTertiary }}
+          />
+          <span>{hint}</span>
+        </div>
       )}
+      <div ref={setNodeRef} className="min-h-0 flex-1 overflow-auto p-3">
+        {isLoading ? (
+          <div className="flex h-40 items-center justify-center">
+            <Spin />
+          </div>
+        ) : isEmpty ? (
+          <Empty description={emptyText} />
+        ) : (
+          children
+        )}
+      </div>
+      {footer}
     </div>
   );
 }
@@ -153,6 +244,12 @@ function GroupTreeBox({
  * Group tab: organization tree on the left, selected group detail on the
  * right. Data comes from POST /groups/tree; management actions are limited to
  * ADMIN/SU (readOnly prop kept for the OPS-only host compatibility).
+ *
+ * Selection and drag-to-move are gated behind an explicit edit mode. Outside
+ * it the tree is a pure browser: no checkboxes, no drag handles, no drop
+ * targets, so a stray click or drag can never reorder or batch-delete
+ * anything. The per-node actions (create child, edit, move, delete) stay
+ * available in both modes because they are deliberate, single-target clicks.
  */
 export default function GroupList({
   tenantId,
@@ -188,6 +285,8 @@ export default function GroupList({
   const [checkedIds, setCheckedIds] = useState<number[]>([]);
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [batchMoveOpen, setBatchMoveOpen] = useState(false);
+  // Checkboxes and drag handles exist only while this is on.
+  const [editMode, setEditMode] = useState(false);
 
   const invalidateGroupData = useCallback(() => {
     // Group changes affect tree counts, flat lists and user memberships.
@@ -203,6 +302,11 @@ export default function GroupList({
     [checkedIds, byId]
   );
 
+  const exitEditMode = useCallback(() => {
+    setEditMode(false);
+    setCheckedIds([]);
+  }, []);
+
   // Reset view state when the tenant changes (SU tenant switch), using the
   // render-phase previous-value adjustment pattern instead of an effect.
   const [prevTenantId, setPrevTenantId] = useState(tenantId);
@@ -213,6 +317,7 @@ export default function GroupList({
     setExpandedKeys(null);
     setDetailTab("members");
     setCheckedIds([]);
+    setEditMode(false);
   }
 
   // Default selection: first top-level group; keep any still-existing selection.
@@ -258,6 +363,7 @@ export default function GroupList({
             group={node}
             selected={node.group_id === effectiveSelectedId}
             canManage={canManage}
+            editMode={editMode}
             keyword={keyword}
             dragActiveId={dragActiveId}
             onCreateChild={openCreateChild}
@@ -274,6 +380,7 @@ export default function GroupList({
     tree,
     effectiveSelectedId,
     canManage,
+    editMode,
     keyword,
     dragActiveId,
     openCreateChild,
@@ -319,6 +426,7 @@ export default function GroupList({
   };
   const handleDragEnd = (event: DragEndEvent) => {
     setDragActiveId(null);
+    if (!editMode) return;
     const { active, over } = event;
     if (!over || active.id === over.id) return;
     const parentGroupId = over.id === ROOT_DROP_ID ? null : Number(over.id);
@@ -401,6 +509,66 @@ export default function GroupList({
     <Empty description={t("tenantResources.groups.noGroups")} />
   );
 
+  // Selection footer of the tree card. Rendered only in edit mode so the card
+  // keeps its full height for the tree while browsing.
+  //
+  // With nothing ticked it is a single guidance line rather than "0 selected"
+  // plus two dead buttons: the bar then teaches the next step instead of
+  // announcing a state the user has not entered yet. The actions only appear
+  // once there is something to act on.
+  const checkedCount = effectiveCheckedIds.length;
+  const selectionFooter = canManage && editMode && (
+    <div
+      className="shrink-0 px-3 py-2"
+      style={{ borderTop: `1px solid ${token.colorSplit}` }}
+    >
+      <SelectionActionBar
+        active={checkedCount > 0}
+        status={
+          checkedCount === 0
+            ? t("tenantResources.groups.selectGroupsFirst")
+            : t("tenantResources.groups.selectedGroupCount", {
+                count: checkedCount,
+              })
+        }
+        actions={
+          checkedCount > 0 && (
+            <>
+              <Button
+                size="small"
+                icon={<ArrowUpDown className="h-3.5 w-3.5" />}
+                onClick={() => setBatchMoveOpen(true)}
+              >
+                {t("tenantResources.groups.move")}
+              </Button>
+              <Button
+                size="small"
+                danger
+                icon={<Trash2 className="h-3.5 w-3.5" />}
+                onClick={() => setBatchDeleteOpen(true)}
+              >
+                {t("common.delete")}
+              </Button>
+            </>
+          )
+        }
+        extra={
+          checkedCount > 0 ? (
+            <Tooltip title={t("tenantResources.groups.clearSelection")}>
+              <Button
+                size="small"
+                type="text"
+                aria-label={t("tenantResources.groups.clearSelection")}
+                icon={<X className="h-3.5 w-3.5" />}
+                onClick={() => setCheckedIds([])}
+              />
+            </Tooltip>
+          ) : null
+        }
+      />
+    </div>
+  );
+
   return (
     <div className="flex w-full flex-col">
       <div className="mb-4 flex flex-shrink-0 items-center justify-between gap-3">
@@ -411,42 +579,15 @@ export default function GroupList({
             onChange={(event) => setKeyword(event.target.value)}
             placeholder={t("tenantResources.groups.searchPlaceholder")}
           />
-          <div className="flex shrink-0 items-center gap-2">
-            {canManage && effectiveCheckedIds.length > 0 && (
-              <>
-                <Text type="secondary" className="text-xs">
-                  {t("tenantResources.groups.selectedGroupCount", {
-                    count: effectiveCheckedIds.length,
-                  })}
-                </Text>
-                <Button
-                  icon={<ArrowUpDown className="h-4 w-4" />}
-                  onClick={() => setBatchMoveOpen(true)}
-                >
-                  {t("tenantResources.groups.batchMove")}
-                </Button>
-                <Button
-                  danger
-                  icon={<Trash2 className="h-4 w-4" />}
-                  onClick={() => setBatchDeleteOpen(true)}
-                >
-                  {t("tenantResources.groups.batchDelete")}
-                </Button>
-                <Button type="text" onClick={() => setCheckedIds([])}>
-                  {t("tenantResources.groups.clearSelection")}
-                </Button>
-              </>
-            )}
-            {canManage && (
-              <Button
-                type="primary"
-                icon={<Plus className="h-4 w-4" />}
-                onClick={() => setCreateState({ open: true, parentId: null })}
-              >
-                {t("tenantResources.groups.createNew")}
-              </Button>
-            )}
-          </div>
+          {canManage && (
+            <Button
+              type="primary"
+              icon={<Plus className="h-4 w-4" />}
+              onClick={() => setCreateState({ open: true, parentId: null })}
+            >
+              {t("tenantResources.groups.createNew")}
+            </Button>
+          )}
         </ConfigProvider>
       </div>
 
@@ -461,7 +602,16 @@ export default function GroupList({
           onDragEnd={handleDragEnd}
         >
           <GroupTreeBox
+            title={t("tenantResources.groups.treeTitle")}
+            count={flat.length}
+            editMode={canManage && editMode}
             canManage={canManage}
+            onToggleEditMode={() =>
+              editMode ? exitEditMode() : setEditMode(true)
+            }
+            hint={t("tenantResources.groups.editModeHint")}
+            emptyText={t("tenantResources.groups.noGroups")}
+            footer={selectionFooter}
             dragActiveId={dragActiveId}
             isLoading={isLoading}
             isEmpty={tree.length === 0}
@@ -477,10 +627,11 @@ export default function GroupList({
               onSelect={(keys) => {
                 if (keys.length > 0) setSelectedId(Number(keys[0]));
               }}
-              // Checkboxes drive the batch actions. checkStrictly keeps
-              // parent and child independent, so checking a parent does not
-              // silently select the subtree it would cascade-delete.
-              checkable={canManage}
+              // Checkboxes drive the batch actions and only exist in edit
+              // mode. checkStrictly keeps parent and child independent, so
+              // checking a parent does not silently select the subtree it
+              // would cascade-delete.
+              checkable={canManage && editMode}
               checkStrictly
               checkedKeys={effectiveCheckedIds}
               onCheck={(keys) => {

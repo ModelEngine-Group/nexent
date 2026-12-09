@@ -107,13 +107,26 @@ export default function GroupTreeSelect({
     );
   }, [flat, disabledIds, disabledLabels]);
 
+  // IDs the picker cannot resolve to a live group. A resource may still carry
+  // IDs of groups that were deleted after the grant was written, and those
+  // groups are absent from `flat`. They must be dropped rather than rendered
+  // as a raw-number tag: a stray tag would be submitted back as if it were a
+  // real selection, and the backend rejects the whole save on an unknown group
+  // (invitation update raises 403, membership removal raises 404).
+  const knownIds = useMemo(
+    () => new Set(flat.map((group) => group.group_id)),
+    [flat]
+  );
+
   // With treeCheckStrictly the checkable value is {value,label}[]; keep the
   // external contract as plain number[] so callers stay ID-driven.
   const selectValue = multiple
-    ? ((Array.isArray(value) ? value : []) as number[]).map((id) => ({
-        value: id,
-        label: flat.find((g) => g.group_id === id)?.group_name ?? String(id),
-      }))
+    ? (Array.isArray(value) ? value : [])
+        .filter((id) => knownIds.has(id))
+        .map((id) => ({
+          value: id,
+          label: flat.find((g) => g.group_id === id)?.group_name ?? String(id),
+        }))
     : ((value as number | null | undefined) ?? undefined);
 
   const handleChange = (next: unknown) => {

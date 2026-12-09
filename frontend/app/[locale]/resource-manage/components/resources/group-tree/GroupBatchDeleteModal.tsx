@@ -4,7 +4,8 @@
 
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Modal, Typography, message } from "antd";
+import { Alert, Button, Modal, Space, Typography, message } from "antd";
+import { AlertTriangle } from "lucide-react";
 import { getDescendantIds } from "@/hooks/group/groupDisplay";
 import { batchDeleteGroups, type Group } from "@/services/groupService";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
@@ -33,6 +34,10 @@ const MAX_LISTED_NAMES = 8;
  * dialog states up front how many descendants will be taken along and how
  * many memberships will be unbound, and it never enables the button while the
  * selection is empty.
+ *
+ * The layout follows the tenant delete dialog of this page: a red title with a
+ * warning glyph and an error Alert whose bullet list enumerates the exact
+ * consequences, instead of a plain paragraph plus a one-line warning.
  */
 export default function GroupBatchDeleteModal({
   open,
@@ -92,14 +97,20 @@ export default function GroupBatchDeleteModal({
 
   return (
     <Modal
-      title={t("tenantResources.groups.batchDeleteTitle")}
+      centered
+      title={
+        <Space className="text-red-600">
+          <AlertTriangle className="h-5 w-5" />
+          <span>{t("tenantResources.groups.batchDeleteTitle")}</span>
+        </Space>
+      }
       open={open}
       onCancel={onClose}
       width={560}
       destroyOnHidden
       footer={
         <div className="flex justify-end gap-2">
-          <Button onClick={onClose}>{t("common.close")}</Button>
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button
             danger
             type="primary"
@@ -112,27 +123,36 @@ export default function GroupBatchDeleteModal({
         </div>
       }
     >
-      <Text>
-        {t("tenantResources.groups.batchDeleteConfirmBody", {
-          count: groupIds.length,
-          names: names
-            .slice(0, MAX_LISTED_NAMES)
-            .join(t("tenantResources.groups.nameSeparator")),
-          etc:
-            names.length > MAX_LISTED_NAMES
-              ? t("tenantResources.groups.etcSuffix")
-              : "",
-        })}
-      </Text>
       <Alert
-        className="mt-3"
-        type="warning"
+        type="error"
         showIcon
-        message={t("tenantResources.groups.batchDeleteCascadeWarning", {
-          descendants: descendantCount,
-          members: memberCount,
-        })}
+        title={t("common.cannotBeUndone")}
+        description={
+          <ul className="mt-2 list-disc space-y-1 pl-4">
+            <li>
+              {t("tenantResources.groups.batchDeleteConfirmBody", {
+                count: groupIds.length,
+                names: names
+                  .slice(0, MAX_LISTED_NAMES)
+                  .join(t("tenantResources.groups.nameSeparator")),
+                etc:
+                  names.length > MAX_LISTED_NAMES
+                    ? t("tenantResources.groups.etcSuffix")
+                    : "",
+              })}
+            </li>
+            <li>
+              {t("tenantResources.groups.batchDeleteCascadeWarning", {
+                descendants: descendantCount,
+                members: memberCount,
+              })}
+            </li>
+          </ul>
+        }
       />
+      <Text type="secondary" className="mt-3 block text-xs">
+        {t("tenantResources.groups.batchDeleteFootnote")}
+      </Text>
     </Modal>
   );
 }
