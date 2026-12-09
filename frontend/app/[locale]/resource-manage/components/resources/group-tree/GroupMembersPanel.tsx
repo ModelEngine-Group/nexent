@@ -369,22 +369,26 @@ export default function GroupMembersPanel({
   const columns: ColumnsType<MemberRow> = useMemo(
     () => [
       {
+        // The email is the longest value in the table and the only column
+        // without a declared width, so it absorbs whatever the others leave
+        // and wraps to two lines. Give it the largest share instead.
         title: <UserIdentityLabel emailLabelKey="common.email" />,
         key: "username",
+        width: "34%",
         render: (_: unknown, record) => record.user.username || "-",
       },
       {
         title: t("tenantResources.groups.memberName"),
         key: "cas_username",
-        width: "18%",
+        width: "10%",
         render: (_: unknown, record) => (
           <UserIdentity casUsername={record.user.cas_username} fallback="-" />
         ),
       },
       {
-        title: t("tenantResources.groups.users.role"),
+        title: t("tenantResources.users.role"),
         key: "role",
-        width: "18%",
+        width: "16%",
         render: (_: unknown, record) => (
           <div className="flex flex-wrap gap-1">
             {(record.user.roles ?? [record.user.role]).map((value) => (
@@ -398,7 +402,7 @@ export default function GroupMembersPanel({
       {
         title: t("tenantResources.groups.memberGroups"),
         key: "groups",
-        width: "32%",
+        width: "26%",
         render: (_: unknown, record) => (
           <div className="flex flex-wrap gap-1">
             {record.groupIds.map((groupId) => {
@@ -428,9 +432,16 @@ export default function GroupMembersPanel({
       ...(canManage
         ? [
             {
-              title: t("common.actions"),
+              // The header is kept on one line: this column is 72px wide, and
+              // a two-character title wraps into a stacked "操 / 作" whenever
+              // the flexible email column above it claims the spare width.
+              title: (
+                <span className="whitespace-nowrap">
+                  {t("common.actions")}
+                </span>
+              ),
               key: "actions",
-              width: 70,
+              width: 72,
               align: "right" as const,
               // Only a direct member can be unbound here: the endpoint acts on
               // this group's own membership rows, so a button next to someone
