@@ -1636,7 +1636,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
             )}
           </div>
           {showSummary && (
-            <aside className="flex min-w-0 flex-col gap-4 rounded-lg bg-white">
+            <aside className="flex min-w-0 flex-col rounded-lg bg-white">
               <Card
                 size="small"
                 variant="borderless"
@@ -1780,14 +1780,20 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                 </div>
               </Card>
               {catalogKnowledgeBase && (
-                <KnowledgeBaseAccessCard
-                  knowledgeBase={catalogKnowledgeBase}
-                  groups={groups}
-                  allGroups={groupData?.groups ?? []}
-                  onChange={
-                    isReadOnlyMode ? undefined : onCatalogKnowledgeBaseChange
-                  }
-                />
+                <>
+                  <div
+                    aria-hidden
+                    className="h-4 shrink-0 bg-[var(--navigation-surface)]"
+                  />
+                  <KnowledgeBaseAccessCard
+                    knowledgeBase={catalogKnowledgeBase}
+                    groups={groups}
+                    allGroups={groupData?.groups ?? []}
+                    onChange={
+                      isReadOnlyMode ? undefined : onCatalogKnowledgeBaseChange
+                    }
+                  />
+                </>
               )}
             </aside>
           )}
