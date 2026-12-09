@@ -576,27 +576,6 @@ async def get_agent_info_by_name_for_northbound(
         )
 
 
-def _northbound_aidp_is_multimodal(row: Dict[str, Any]) -> bool:
-    """Derive the multimodal flag from one AIDP catalog row.
-
-    AIDP exposes ``caption_enable`` either as a top-level field or inside the
-    JSON-encoded ``kms_config_str`` returned by the catalog list API. The
-    northbound endpoint no longer fetches per-KB details, so it resolves the
-    flag from the catalog row instead of relying on the detail response.
-    """
-    caption = row.get("caption_enable")
-    if caption is None:
-        raw_config = row.get("kms_config_str")
-        if isinstance(raw_config, str) and raw_config.strip():
-            try:
-                config = json.loads(raw_config)
-            except (json.JSONDecodeError, ValueError):
-                config = None
-            if isinstance(config, dict):
-                caption = config.get("caption_enable")
-    return caption in (1, "1", True)
-
-
 async def get_agent_knowledge_bases_for_northbound(
     ctx: NorthboundContext,
     agent_name: str,
@@ -706,7 +685,7 @@ async def get_agent_knowledge_bases_for_northbound(
                     or row.get("name")
                     or row["kb_id"]
                 ),
-                "is_multimodal": _northbound_aidp_is_multimodal(row),
+                "is_multimodal": bool(row.get("vlm_model")),
                 "resource_status": "ACTIVE",
             }
             for row in rows

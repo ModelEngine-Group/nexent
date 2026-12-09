@@ -1420,25 +1420,17 @@ class TestGetAgentInfoList:
                     {
                         "kb_id": "kds-1",
                         "kds_name": "Policies",
-                        "document_count": 2,
-                        "chunk_count": 12,
-                        "caption_enable": 1,
+                        "vlm_model": "Qwen3-VL-8B-Instruct",
                         "resource_status": "ACTIVE",
                     },
                     {
                         "kb_id": "kds-2",
                         "kds_name": "Manuals",
-                        "kms_config_str": '{"caption_enable": "1"}',
+                        "vlm_model": "",
                         "resource_status": "ACTIVE",
                     },
                     {
                         "kb_id": "kds-3",
-                        "resource_status": "ACTIVE",
-                    },
-                    {
-                        "kb_id": "kds-4",
-                        "kds_name": "Broken config",
-                        "kms_config_str": "not-json",
                         "resource_status": "ACTIVE",
                     },
                 ]
@@ -1476,18 +1468,12 @@ class TestGetAgentInfoList:
             {
                 "id": "kds-2",
                 "name": "Manuals",
-                "is_multimodal": True,
+                "is_multimodal": False,
                 "resource_status": "ACTIVE",
             },
             {
                 "id": "kds-3",
                 "name": "kds-3",
-                "is_multimodal": False,
-                "resource_status": "ACTIVE",
-            },
-            {
-                "id": "kds-4",
-                "name": "Broken config",
                 "is_multimodal": False,
                 "resource_status": "ACTIVE",
             },
