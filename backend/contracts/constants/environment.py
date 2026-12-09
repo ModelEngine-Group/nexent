@@ -209,6 +209,11 @@ MAX_EVALUATION_SET_FILE_SIZE_BYTES = MAX_EVALUATION_SET_FILE_SIZE_MB * 1024 * 10
 # When false, block ASSET_OWNER invites, registrations, and sign-in.
 ENABLE_ASSET_OWNER_ROLE = os.getenv('ENABLE_ASSET_OWNER_ROLE', 'false').lower() == 'true'
 
+# Master switch for invitation-based registration. When false, signup and
+# invitation creation are rejected and the invite-code UI is hidden; the
+# internal ADMIN_INVITE tenant bootstrap stays exempt.
+ENABLE_INVITATION = os.getenv('ENABLE_INVITATION', 'true').lower() in ('true', '1', 'yes', 'on')
+
 # W11 capacity suggestion rollout flags.
 CAPACITY_SUGGESTION_ENABLED = os.getenv('CAPACITY_SUGGESTION_ENABLED', 'true').lower() in ('true', '1', 'yes', 'on')
 CAPACITY_VISIBILITY_ENABLED = os.getenv('CAPACITY_VISIBILITY_ENABLED', 'true').lower() in ('true', '1', 'yes', 'on')
@@ -453,6 +458,7 @@ _TRAJECTORY_READ_DEFAULT = 'true' if _LOCAL_FILE_TELEMETRY or LOCAL_FILE_MONITOR
 TRAJECTORY_READ_ENABLED = os.getenv('TRAJECTORY_READ_ENABLED', _TRAJECTORY_READ_DEFAULT).lower() == 'true'
 TRAJECTORY_QUERY_MAX_BYTES = parse_positive_int(os.getenv('TRAJECTORY_QUERY_MAX_BYTES'), 'TRAJECTORY_QUERY_MAX_BYTES', 268435456)
 TRAJECTORY_QUERY_MAX_CANDIDATES = parse_positive_int(os.getenv('TRAJECTORY_QUERY_MAX_CANDIDATES'), 'TRAJECTORY_QUERY_MAX_CANDIDATES', 10000)
+TRAJECTORY_SUMMARY_MAX_BYTES = parse_positive_int(os.getenv('TRAJECTORY_SUMMARY_MAX_BYTES'), 'TRAJECTORY_SUMMARY_MAX_BYTES', 1024**3)
 # ZIP exchange budgets shared by temporary and saved trajectory imports.
 TRAJECTORY_EXCHANGE_MAX_ZIP_BYTES = parse_positive_int(os.getenv('TRAJECTORY_EXCHANGE_MAX_ZIP_BYTES'), 'TRAJECTORY_EXCHANGE_MAX_ZIP_BYTES', 33554432)
 TRAJECTORY_EXCHANGE_MAX_BYTES = parse_positive_int(os.getenv('TRAJECTORY_EXCHANGE_MAX_BYTES'), 'TRAJECTORY_EXCHANGE_MAX_BYTES', 134217728)

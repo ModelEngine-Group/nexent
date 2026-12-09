@@ -58,6 +58,9 @@ MESSAGE_ROLE = {'USER': 'user', 'ASSISTANT': 'assistant', 'SYSTEM': 'system'}
 DEFAULT_ZH_TITLE = '新对话'
 DEFAULT_EN_TITLE = 'New Conversation'
 
+# Trajectory cleanup
+MAX_TRAJECTORY_CLEANUP_DAYS = 365
+
 # Data Process
 # Task Status Constants
 TASK_STATUS = {'WAIT_FOR_PROCESSING': 'WAIT_FOR_PROCESSING', 'WAIT_FOR_FORWARDING': 'WAIT_FOR_FORWARDING', 'PROCESSING': 'PROCESSING', 'FORWARDING': 'FORWARDING', 'COMPLETED': 'COMPLETED', 'PROCESS_FAILED': 'PROCESS_FAILED', 'FORWARD_FAILED': 'FORWARD_FAILED'}
@@ -137,6 +140,10 @@ ASSET_OWNER_TENANT_ID = 'asset_owner_tenant_id'
 ASSET_OWNER_ATTACHMENTS_PREFIX = 'attachments/asset_owner'
 # HTTP detail key: asset owner must register via OAuth, not email/password signup.
 ASSET_OWNER_SIGNUP_USE_OAUTH_DETAIL = 'ASSET_OWNER_USE_OAUTH'
+# HTTP detail key: invitation-based registration is disabled by ENABLE_INVITATION.
+INVITATION_REGISTRATION_DISABLED_DETAIL = 'INVITATION_REGISTRATION_DISABLED'
+# Invitation code type for tenant admin bootstrap (exempt from ENABLE_INVITATION).
+ADMIN_INVITE_CODE_TYPE = 'ADMIN_INVITE'
 # Roles that can edit all resources within a tenant (permission = EDIT).
 # Keep this centralized to avoid drifting role logic across modules.
 CAN_EDIT_ALL_USER_ROLES = {'SU', 'ADMIN', 'ASSET_OWNER'}

@@ -13,7 +13,7 @@ export function UserMessageEditComposer() {
   return (
     <ComposerPrimitive.Root
       aria-label={t("chat.thread.edit")}
-      className="mx-auto flex w-full max-w-(--thread-max-width) flex-col gap-3 rounded-2xl border-0 bg-[#f3f3f3] p-4 dark:bg-muted"
+      className="mx-auto flex w-full max-w-(--thread-max-width) flex-col gap-3 rounded-[20px] border border-[var(--color-border-separator)] bg-card p-3 shadow-sm sm:p-4"
       onKeyDown={(event) => {
         if (event.defaultPrevented) return;
         if (event.key === "Escape" && !event.nativeEvent.isComposing) {
@@ -31,16 +31,15 @@ export function UserMessageEditComposer() {
       />
       <div className="flex items-center justify-end gap-2">
         <ComposerPrimitive.Cancel asChild>
-          <Button htmlType="button" className="!rounded-full !bg-background">
+          <Button
+            htmlType="button"
+            className="border-[var(--color-border-separator)]! bg-white! hover:border-[var(--color-border)]!"
+          >
             {t("common.cancel")}
           </Button>
         </ComposerPrimitive.Cancel>
         <ComposerPrimitive.Send asChild>
-          <Button
-            htmlType="button"
-            type="primary"
-            className="!rounded-full !bg-foreground !text-background"
-          >
+          <Button htmlType="button" type="primary">
             {t("chat.composer.send")}
           </Button>
         </ComposerPrimitive.Send>

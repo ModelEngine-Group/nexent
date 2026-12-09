@@ -11,6 +11,8 @@ from infrastructure.trace.trajectory_reader import TEXT_REFERENCE_BYTES, Text
 from nexent.monitor.agent_version import valid_agent_version
 
 from .code_nodes import simplify_code_nodes
+from infrastructure.trace.trajectory_bodies import body_locations
+
 from .primitives import finite_number
 
 BODY_FIELDS = {
@@ -166,6 +168,7 @@ def build_nodes(
     complete=True,
     check=lambda **_: None,
     defer_previews=False,
+    archived_bodies=False,
 ):
     spans, fragments, aliases = {}, {}, {}
     capture_gap = False
@@ -174,6 +177,12 @@ def build_nodes(
             for scope in resource.get("scopeSpans", []):
                 for span in scope.get("spans", []):
                     retained = 0
+                    if archived_bodies:
+                        locations = body_locations(span)
+                        retained += len(locations) * TEXT_REFERENCE_BYTES
+                        for item in span.get("attributes", []):
+                            if item["key"] in locations:
+                                item["value"]["stringValue"] = locations[item["key"]]
                     if defer_previews:
                         # These requests are owned by the archive parser. Preserve the full
                         # digest and coordinates so duplicate checks and body reads stay exact.

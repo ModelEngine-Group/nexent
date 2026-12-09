@@ -2,6 +2,7 @@
 """Lifecycle, row serialization and publication are isolated from live PG."""
 
 from contextlib import contextmanager
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
@@ -64,7 +65,7 @@ def test_cleanup_publishes_expired_pg_only_after_durable_manifest(tmp_path, iden
         assert meta["runs"][0]["capture_state"] == "expired"
 
     store.expire_callback = Mock(side_effect=expire)
-    store.cleanup(identity, force_reason="conversation_deleted")
+    store.cleanup(identity, before_days=1, now=store.clock() + timedelta(days=2))
     store.expire_callback.assert_called_once()
     assert not (tmp_path / "t/u/7/123" / f"{run}.otlp.jsonl").exists()
 
@@ -187,7 +188,7 @@ def test_out_of_order_file_registration_keeps_highest_turn_latest(tmp_path, iden
 
 
 def test_pending_notifications_are_coalesced_and_repaired_by_the_projection_worker(
-    mocker, identity
+    identity,
 ):
     from ops.services.trajectory.statistics import SummaryWorker
 
@@ -196,10 +197,11 @@ def test_pending_notifications_are_coalesced_and_repaired_by_the_projection_work
     repository = Mock()
     worker = SummaryWorker(store, repository)
     worker.projector = Mock()
-    worker.notify(identity)
-    worker.notify(identity)
+    run = str(uuid4())
+    worker.notify(identity, run)
+    worker.notify(identity, run)
     worker.tick()
-    worker.projector.sync.assert_called_once_with(identity, worker.check)
+    worker.projector.sync.assert_called_once_with(identity, worker.check, trajectory_id=run)
     assert worker._pending == {}
     repository.placeholders.assert_called_once()
     repository.compact.assert_called_once()
@@ -259,7 +261,8 @@ def test_statistics_publication_is_atomic_and_preserves_newer_source_revision(mo
     assert session.execute.call_count == previous + 2
 
 
-def test_delayed_parser_cannot_republish_after_file_cleanup(tmp_path, identity, mocker):
+@pytest.mark.parametrize("targeted", [False, True])
+def test_delayed_parser_cannot_republish_after_file_cleanup(tmp_path, identity, mocker, targeted):
     from ops.services.trajectory.projection import Projector
 
     store = TrajectoryFileStore(tmp_path, authorize=lambda _: None)
@@ -268,7 +271,7 @@ def test_delayed_parser_cannot_republish_after_file_cleanup(tmp_path, identity, 
         writer.finish("completed")
 
     def parsed(*args, **kwargs):
-        store.cleanup(identity, force_reason="conversation_deleted")
+        store.cleanup(identity, before_days=1, now=store.clock() + timedelta(days=2))
         return (
             [{"id": "root", "kind": "agent", "duration_ms": 100}],
             "root",
@@ -279,8 +282,30 @@ def test_delayed_parser_cannot_republish_after_file_cleanup(tmp_path, identity, 
         "ops.services.trajectory.projection.build_nodes", side_effect=parsed
     )
     repository = Mock()
-    Projector(store, repository).sync(identity)
+    Projector(store, repository).sync(identity, trajectory_id=run if targeted else None)
     assert repository.sync.call_args.args[1]["status"] == "expired"
+
+
+def test_projection_keeps_summary_when_run_disappears_without_cleanup_marker(tmp_path, identity, mocker):
+    from ops.services.trajectory.projection import Projector
+
+    store = TrajectoryFileStore(tmp_path, authorize=lambda _: None)
+    run_id = str(uuid4())
+    with store.start(identity, run_id, str(uuid4()), core_type="smolagents") as writer:
+        writer.finish("completed")
+
+    def missing_on_recheck(*args, **kwargs):
+        with store._session(identity) as directory:
+            meta = directory.read_json("meta.json")
+            meta["runs"] = []
+            store._save_manifest(directory, meta)
+        return [], None, {"complete": False}
+
+    mocker.patch("ops.services.trajectory.projection.build_nodes", side_effect=missing_on_recheck)
+    repository = Mock()
+    Projector(store, repository).sync(identity, trajectory_id=run_id)
+    repository.sync.assert_not_called()
+    assert all(run_id not in call.args[1] for call in repository.expire.call_args_list)
 
 
 def test_corrupt_archives_are_projected_explicitly_without_stalling_other_runs(
@@ -368,7 +393,7 @@ def test_pruned_latest_expired_fact_is_backfilled_without_fabricated_metrics(
     run = str(uuid4())
     with store.start(identity, run, str(uuid4()), core_type="smolagents") as writer:
         writer.finish("completed")
-    store.cleanup(identity, force_reason="conversation_deleted")
+    store.cleanup(identity, before_days=1, now=store.clock() + timedelta(days=2))
     with store._session(identity) as directory:
         meta = directory.read_json("meta.json")
         meta["runs"] = []

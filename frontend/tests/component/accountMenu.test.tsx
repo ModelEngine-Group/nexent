@@ -30,6 +30,7 @@ const state = vi.hoisted(() => ({
   version: "v2.6.0",
   monitoring: null as string | null,
   language: "zh",
+  invitation: true,
   changeLanguage: vi.fn(),
   login: vi.fn(),
   register: vi.fn(),
@@ -64,7 +65,10 @@ vi.mock("@/components/providers/AuthenticationProvider", () => ({
   }),
 }));
 vi.mock("@/components/providers/deploymentProvider", () => ({
-  useDeployment: () => ({ appVersion: state.version }),
+  useDeployment: () => ({
+    appVersion: state.version,
+    enableInvitation: state.invitation,
+  }),
 }));
 vi.mock("@/stores/global", () => ({
   useGlobalConfigStore: () => ({ config: { aboutConfig: state.about } }),
@@ -94,6 +98,7 @@ beforeEach(() => {
   state.version = "v2.6.0";
   state.monitoring = null;
   state.language = "zh";
+  state.invitation = true;
 });
 
 async function openMenu() {
@@ -213,6 +218,16 @@ test.each(["login", "register"])(
     ).toHaveBeenCalledOnce();
   }
 );
+
+test("anonymous menu hides the register entry when invitation registration is disabled", async () => {
+  state.user = null;
+  state.invitation = false;
+  render(<AvatarDropdown rail />);
+  await openMenu();
+  expect(screen.getByText("auth.notLoggedIn")).toBeVisible();
+  expect(screen.getByText("auth.login")).toBeVisible();
+  expect(screen.queryByText("auth.register")).toBeNull();
+});
 
 test("anonymous rail aligns the status beside the icon when expanded and can reopen login", async () => {
   state.user = null;

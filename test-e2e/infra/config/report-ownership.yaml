@@ -164,6 +164,7 @@ feature_overrides:
   CAS-USER-DISPLAY: user_permissions
   CHAT-AGENT-DISCOVERY: runtime
   CHAT-CLARIFICATION-HISTORY: runtime
+  CHAT-TURN-METRICS: runtime
   CHAT-MODEL-CONTROLS: model
   CHAT-SIDEBAR: runtime
   CHAT-TRAJECTORY: observability

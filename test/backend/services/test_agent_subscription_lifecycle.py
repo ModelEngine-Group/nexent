@@ -3,6 +3,7 @@
 """Ensure the signed Runtime producer and the public subscriber have separate lifetimes."""
 
 import asyncio
+import json
 from concurrent.futures import Future
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -58,8 +59,10 @@ async def test_headers_only_client_leaves_worker_to_finish_and_replay(payload, r
     response = await resume.resume_run(AgentResume(**reference.model_dump()), ACTOR)
     output = "".join([event async for event in response.body_iterator])
     assert f"id: {RUN_ID}:1" in output and '"content":"answer"' in output
-    assert f"id: {RUN_ID}:2" in output and '"status": "completed"' in output
-    assert response.headers[resume.REPLAY_COUNT_HEADER] == "1"
+    metrics_frame = next(frame for frame in output.split("\n\n") if frame.startswith(f"id: {RUN_ID}:2\n"))
+    assert json.loads(metrics_frame.split("\ndata: ", 1)[1])["type"] == "turn_metrics_pending"
+    assert f"id: {RUN_ID}:3" in output and '"status": "completed"' in output
+    assert response.headers[resume.REPLAY_COUNT_HEADER] == "2"
 
 
 @pytest.mark.asyncio

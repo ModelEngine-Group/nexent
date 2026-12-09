@@ -93,8 +93,10 @@ def _emit_uncertainty_reserve_warning(agent_run_info: AgentRunInfo) -> None:
 def execute_adapter(info, *, run_scope=None):
     """Apply Core-neutral identity before constructing any Core resources."""
     from nexent.core.agents.contracts.identity import run_identity_scope
+    from nexent.core.model_service.turn_usage import turn_usage_scope
 
-    with run_identity_scope(getattr(info, "run_role", "root")):
+    role = getattr(info, "run_role", "root")
+    with run_identity_scope(role), turn_usage_scope(getattr(info, "turn_metrics", None), role):
         return _execute_adapter(info, run_scope=run_scope)
 
 

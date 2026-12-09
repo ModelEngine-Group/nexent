@@ -102,6 +102,7 @@ def test_contracts_use_business_files_and_two_shared_subdirectories():
         "tag",
         "tool",
         "trajectory",
+            "turn_metrics",
         "voice",
     }
 

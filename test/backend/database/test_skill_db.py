@@ -1232,6 +1232,40 @@ class TestListSkillPermissionSummaries:
         }]
 
 
+@pytest.mark.parametrize("tenant_id", ["tenant1", None])
+def test_get_skill_visibility_metadata_selects_only_tenant(mocker, mock_session, tenant_id):
+    from sqlalchemy import column
+
+    from management.db.skill import repository
+
+    session, query = mock_session
+    model = types.SimpleNamespace(
+        skill_name=column("skill_name"),
+        tenant_id=column("tenant_id"),
+        delete_flag=column("delete_flag"),
+    )
+    mocker.patch.object(repository, "SkillInfo", model)
+    mocker.patch.object(
+        repository, "get_db_session", return_value=MagicMock(__enter__=MagicMock(return_value=session))
+    )
+    tool_ids = mocker.patch.object(repository, "_get_tool_ids")
+    query.filter.return_value.first.return_value = (
+        types.SimpleNamespace(tenant_id=tenant_id) if tenant_id is not None else None
+    )
+
+    assert repository.get_skill_visibility_metadata("demo", "tenant1") == (
+        {"tenant_id": "tenant1"} if tenant_id is not None else None
+    )
+    session.query.assert_called_once_with(model.tenant_id)
+    predicates = query.filter.call_args.args
+    assert [str(predicate.compile(compile_kwargs={"literal_binds": True})) for predicate in predicates] == [
+        "skill_name = 'demo'",
+        "tenant_id = 'tenant1'",
+        "delete_flag != 'Y'",
+    ]
+    tool_ids.assert_not_called()
+
+
 # ===== get_skill_by_name Tests =====
 
 class TestGetSkillByName:

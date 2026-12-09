@@ -8,6 +8,7 @@ import en from "../../public/locales/en/common.json";
 import type { ModelParameterRule } from "../../types/modelProfile";
 import {
   ModelThinkingSettings,
+  thinkingDegreePrefill,
   thinkingEnabled,
 } from "../../components/model/ModelThinkingSettings";
 const locale = vi.hoisted(() => ({ value: "zh" }));
@@ -42,6 +43,21 @@ it("starts custom thinking off and hides both degree inputs", () => {
   expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("switch"));
   expect(toggle).toHaveBeenCalledWith(true);
+});
+
+it("uses automatic effort when declared and honors an explicit default", () => {
+  const rule: ModelParameterRule = {
+    key: "reasoning_effort",
+    schema: { type: "string", enum: ["auto", "low", "high"] },
+    ui_group: "reasoning",
+    visible: true,
+    editable: true,
+    required: false,
+    allowed_scopes: ["conversation"],
+  };
+
+  expect(thinkingDegreePrefill(rule, "effort")).toBe("auto");
+  expect(thinkingDegreePrefill({ ...rule, default_value: "high" }, "effort")).toBe("high");
 });
 
 it("prefills the declared budget and respects its domain", () => {

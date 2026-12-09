@@ -6,8 +6,13 @@ from copy import deepcopy
 from typing import Any, Dict, Iterable, List, Optional
 
 from nexent.core.agents.contracts.config import AgentConfig
-from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_NAME
-from nexent.core.ext_components.aidp.retrieval_config import CONFIG_KEYS, prepare_config
+from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_CLASS, AIDP_SEARCH_TOOL_NAME
+from nexent.core.ext_components.aidp.retrieval_config import (
+    CONFIG_KEYS,
+    active_channels,
+    normalize_method,
+    prepare_config,
+)
 
 from management.services.agent.preparation.tools import _get_agent_tool_overrides
 from management.services.agent.resource_resolver import _resolve_runtime_tool_records
@@ -145,6 +150,13 @@ def _knowledge_sources(agent_tree: List[Dict[str, Any]]) -> Dict[str, bool]:
     return {"local": LOCAL_TOOL_CLASS in classes, "aidp": AIDP_TOOL_CLASS in classes}
 
 
+def _tool_scalar_default(tool: Dict[str, Any], param_name: str) -> Any:
+    for param in tool.get("params") or []:
+        if param.get("name") == param_name:
+            return param.get("default")
+    return None
+
+
 def get_agent_knowledge_sources(agent_id: int, tenant_id: str, version_no: int) -> Dict[str, bool]:
     """Project configured retrieval tools without resolving knowledge catalogs or access."""
     return _knowledge_sources(_walk_agent_tree(agent_id, tenant_id, version_no))
@@ -174,6 +186,14 @@ def get_agent_knowledge_capabilities(
         if tool.get("class_name") == AIDP_TOOL_CLASS
         for kds_id in _tool_default(tool, AIDP_RANGE_PARAM)
     ))
+    aidp_search_methods = [
+        normalize_method(
+            str(_tool_scalar_default(tool, "search_method") or "hybrid_search")
+        )
+        for node in agent_tree
+        for tool in node["tools"]
+        if tool.get("class_name") == AIDP_TOOL_CLASS
+    ]
     if user_id:
         local_default_indices = ElasticSearchService.filter_accessible_indices(
             local_default_indices,
@@ -218,6 +238,10 @@ def get_agent_knowledge_capabilities(
         "aidp": {
             "enabled": configured_sources["aidp"],
             "max_select": AIDP_MAX_SELECT,
+            "graph_search_enabled": any(
+                "graph_search" in active_channels(method)
+                for method in aidp_search_methods
+            ),
             "default_summary": "Follow each agent's default configuration",
             "default_knowledge_ids": aidp_default_ids,
             "default_range_values": aidp_default_ids,

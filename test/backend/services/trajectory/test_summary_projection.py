@@ -62,6 +62,124 @@ def test_projection_rejects_model_overflow():
 
 
 @pytest.mark.parametrize(
+    ("budget_bytes", "archive_bytes", "within_budget"),
+    [
+        pytest.param(1024**3, 97_829_960, True, id="reported-archive"),
+        pytest.param(1024**3, 1024**3 // 3, True, id="largest-accepted-archive"),
+        pytest.param(1024**3, 1024**3 // 3 + 1, False, id="first-oversized-archive"),
+        pytest.param(256 * 1024**2, 97_829_960, False, id="lower-configured-budget"),
+    ],
+)
+def test_projection_applies_summary_byte_budget(
+    tmp_path, mocker, budget_bytes, archive_bytes, within_budget
+):
+    from ops.services.trajectory.primitives import QueryError
+    from ops.services.trajectory.projection import Projector
+
+    store = TrajectoryFileStore(tmp_path / "traces", authorize=lambda _: None)
+    identity = CaptureIdentity("t", "u", "1", "7")
+    run_id = str(uuid4())
+    with store.start(identity, run_id, str(uuid4()), core_type="jiuwen") as writer:
+        writer.finish("completed")
+    with store._session(identity) as directory:
+        meta = directory.read_json("meta.json")
+        meta["runs"][0]["confirmed_bytes"] = archive_bytes
+        store._save_manifest(directory, meta)
+
+    # Simulate a large file while exercising the real budget checks in Archive and Projector.
+    mocker.patch("contracts.constants.environment.TRAJECTORY_SUMMARY_MAX_BYTES", budget_bytes)
+    mocker.patch("ops.services.trajectory.archive.Archive._verify")
+    model = span("model", "root", "LLM", **{"llm.token_count.total": "5"})
+    mocker.patch(
+        "ops.services.trajectory.projection.JSONReader.requests",
+        return_value=iter(request(span("root"), model)),
+    )
+    repository = Mock()
+    projector = Projector(store, repository)
+
+    if within_budget:
+        projector.sync(identity)
+        repository.sync.assert_called_once()
+        owner, result = repository.sync.call_args.args
+        assert owner == identity
+        assert result["trajectory_id"] == run_id
+        assert result["status"] == "success"
+        assert result["total_tokens"] == 5
+    else:
+        with pytest.raises(QueryError, match="query_budget_exceeded"):
+            projector.sync(identity)
+        repository.sync.assert_not_called()
+
+
+def test_targeted_projection_bypasses_oversized_earlier_run(tmp_path, mocker):
+    from ops.services.trajectory.primitives import QueryError
+    from ops.services.trajectory.projection import Projector
+
+    identity = CaptureIdentity("t", "u", "1", "7")
+    store = TrajectoryFileStore(tmp_path, authorize=lambda _: None)
+    old, target = str(uuid4()), str(uuid4())
+    for run_id in (old, target):
+        with store.start(identity, run_id, str(uuid4()), core_type="jiuwen") as writer:
+            writer.finish("completed")
+    with store._session(identity) as directory:
+        meta = directory.read_json("meta.json")
+        store._run(meta, old)["confirmed_bytes"] = 8193
+        store._save_manifest(directory, meta)
+    mocker.patch("contracts.constants.environment.TRAJECTORY_SUMMARY_MAX_BYTES", 8192)
+    mocker.patch(
+        "ops.services.trajectory.projection.JSONReader.requests",
+        return_value=iter(request(span("root"))),
+    )
+    repository = Mock()
+    projector = Projector(store, repository)
+
+    with pytest.raises(QueryError, match="query_budget_exceeded"):
+        projector.sync(identity)
+    repository.sync.assert_not_called()
+    projector.sync(identity, trajectory_id=target)
+    repository.sync.assert_called_once()
+    assert repository.sync.call_args.args[1]["trajectory_id"] == target
+
+
+def test_targeted_projection_ignores_unknown_or_unpublished_execution(tmp_path):
+    from ops.services.trajectory.projection import Projector
+
+    identity = CaptureIdentity("t", "u", "1", None)
+    store = TrajectoryFileStore(tmp_path, authorize=lambda _: None)
+    repository = Mock()
+    projector = Projector(store, repository)
+    pending = str(uuid4())
+    with store.start(identity, pending, str(uuid4()), core_type="jiuwen"):
+        assert projector.sync(identity, trajectory_id=pending) == []
+        assert projector.sync(identity, trajectory_id=str(uuid4())) == []
+    assert repository.mock_calls == []
+
+
+def test_scan_does_not_publish_metrics_from_an_unpublished_snapshot(tmp_path, mocker):
+    from ops.services.trajectory.projection import Projector
+
+    identity = CaptureIdentity("t", "u", "1", None)
+    store = TrajectoryFileStore(tmp_path, authorize=lambda _: None)
+    repository = Mock()
+    projector = Projector(store, repository)
+    run_id = str(uuid4())
+    model = span("model", "root", "LLM", **{"llm.token_count.total": "5"})
+    mocker.patch(
+        "ops.services.trajectory.projection.JSONReader.requests",
+        return_value=iter(request(span("root"), model)),
+    )
+    with store.start(identity, run_id, str(uuid4()), core_type="jiuwen") as writer:
+        repository.expire.side_effect = lambda *_: writer.finish("completed")
+        projector.sync(identity)
+    repository.sync.assert_not_called()
+
+    repository.expire.side_effect = None
+    projector.sync(identity, trajectory_id=run_id)
+    values = repository.sync.call_args.args[1]
+    assert values["status"] == "success" and values["total_tokens"] == 5
+
+
+@pytest.mark.parametrize(
     ("capture_gap", "expected_status"), [(False, "success"), (True, "partial")]
 )
 def test_projection_retains_metrics_for_large_jiuwen_archive(

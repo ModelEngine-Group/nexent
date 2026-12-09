@@ -13,10 +13,11 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql.dml import Insert, Update
 
-from contracts.errors.exceptions import AppException
 from contracts.agent import AgentRequest
-from contracts.conversation import MessageSource, decode_activity_cursor, encode_activity_cursor
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from contracts.conversation import MessageSource, decode_activity_cursor, encode_activity_cursor
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import AppException
 from infrastructure.rdb import conversation_message_write
 from management.db.conversation import repository as db
 
@@ -59,9 +60,15 @@ def test_ordered_pair_keeps_automation_provenance_and_shared_transaction(session
 
 
 def test_ordinary_quota_excludes_automation_and_rejects_before_inserting(session):
-    with pytest.raises(AppException, match="maximum 100 turns") as error:
+    with pytest.raises(AppException) as error:
         db.create_conversation_message(message(message_source="AUTOMATION"), "owner")
-    assert error.value.details["current_count"] == 100
+    assert error.value.error_code == ErrorCode.TENANT_RESOURCE_EXCEEDED
+    assert error.value.details == {
+        "resource": "conversation_turns",
+        "scope": "conversation",
+        "limit": 100,
+        "current_count": 100,
+    }
     query = session.scalar.call_args.args[0]
     sql = str(query.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
     assert "message_source = 'CHAT'" in sql
@@ -205,12 +212,15 @@ def test_activity_page_uses_time_and_id_boundary_and_last_visible_cursor(session
         assert f"tenant_id = '{ASSET_OWNER_TENANT_ID}'" in literal_sql
         assert "agent_origin = 'SYSTEM'" in literal_sql
         assert "version_no = 0" in literal_sql
-        standalone_filter = "workbench_config IS NULL"
-        assert (standalone_filter in literal_sql) == (conversation_type == "workbench")
+        config_filter = (
+            "nexent.conversation_record_t.workbench_config IS NOT NULL AND "
+            "nexent.conversation_record_t.workbench_config != 'null'::jsonb"
+        )
         if conversation_type == "workbench":
+            assert f"NOT (NOT ({config_filter}) AND (EXISTS" in literal_sql
             assert "system_key = 'nl2agent_main'" in literal_sql
         if conversation_type == "agent_chat":
-            assert re.search(r"NOT \([\w.]*workbench_config IS NOT NULL OR \(EXISTS", sql)
+            assert f"NOT ({config_filter} OR (EXISTS" in literal_sql
 
 
 def test_exhausted_activity_cursor_retains_scope_counts_without_another_cursor(session):
