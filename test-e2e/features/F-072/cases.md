@@ -7,4 +7,5 @@
 - D2 [SKILL-OFFICIAL-INSTALL-D2-001](../../cases/SKILL-OFFICIAL-INSTALL-D2-001/case.yaml) · active
 - D2 [SKILL-TOOL-CONFIG-D2-001](../../cases/SKILL-TOOL-CONFIG-D2-001/case.yaml) · active
 - D3 [SKILL-OFFICIAL-TAVILY-D3-001](../../cases/SKILL-OFFICIAL-TAVILY-D3-001/case.yaml) · active
+- D3 [SKILL-OFFICIAL-WEB-SEARCH-D3-001](../../cases/SKILL-OFFICIAL-WEB-SEARCH-D3-001/case.yaml) · active
 - D5 [SKILL-DRAFT-MIGRATION-D5-001](../../cases/SKILL-DRAFT-MIGRATION-D5-001/case.yaml) · active

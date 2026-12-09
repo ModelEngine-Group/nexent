@@ -17,7 +17,7 @@ feature:
   - rule_id: F-072-RULE-04
     description: A trusted official Skill and its Local Tool share one editable Agent configuration and bind atomically.
   - rule_id: F-072-RULE-05
-    description: A bound trusted Tavily Skill registers one Local Tool during Agent preparation, and Runtime rechecks the tenant and version before instantiation.
+    description: A bound trusted single-tool Skill registers exactly one Local Tool during Agent preparation. Runtime rechecks the tenant and selected version and applies the linked Tool configuration before calling the provider.
   - rule_id: F-072-RULE-06
     description: A tenant draft migration preserves effective Tool values, isolates ambiguous bindings, and restores legacy compatibility without overwriting later edits or published snapshots.
   - rule_id: F-072-RULE-07
