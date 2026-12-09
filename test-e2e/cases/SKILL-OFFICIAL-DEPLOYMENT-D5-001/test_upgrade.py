@@ -37,7 +37,8 @@ def docker(*args, expected=0, timeout=45):
 def release(revision_root, phase, record_property):
     images = {}
     revisions = set()
-    for role in SERVICES:
+    roles = (*SERVICES, "gateway") if phase == "candidate" else SERVICES
+    for role in roles:
         key = f"NEXENT_OFFICIAL_{phase.upper()}_{role.upper()}_IMAGE"
         reference = os.getenv(key)
         if not reference:
@@ -73,6 +74,7 @@ class Deployment:
         self.containers = {}
         self.password = "fixture-db-" + uuid4().hex
         self.dummy_key = "fixture-tool-" + uuid4().hex
+        self.account_password = "Fixture-local-account-" + uuid4().hex
 
     def start(self, role, *args):
         name = f"{self.network}-{role}"
@@ -84,14 +86,15 @@ class Deployment:
         docker("rm", "--force", "--volumes", self.containers[role])
         del self.containers[role]
 
-    def env(self, scope):
+    def env(self, scope, *, authenticated=False):
         values = {
             "POSTGRES_HOST": "postgres", "POSTGRES_USER": "root", "POSTGRES_DB": "nexent",
             "NEXENT_POSTGRES_PASSWORD": self.password, "REDIS_URL": "redis://redis:6379/0",
             "MINIO_ENDPOINT": "http://minio:9000", "MINIO_ACCESS_KEY": "fixture",
             "MINIO_SECRET_KEY": self.password, "RUNTIME_SERVICE_URL": "http://runtime:5014",
             "ELASTICSEARCH_HOST": "http://elasticsearch:9200", "ELASTICSEARCH_API_KEY": "",
-            "JWT_SECRET": self.password, "GATEWAY_AUTH_ENABLED": "false", "LANGFUSE_ENABLED": "false",
+            "JWT_SECRET": self.password, "GATEWAY_AUTH_ENABLED": str(authenticated).lower(),
+            "JWT_ISSUER": "nexent", "LANGFUSE_ENABLED": "false",
             "SKILLS_PATH": "/fixture/skills", "OFFICIAL_SKILLS_ZIP_PATH": "/fixture/official",
             "OFFICIAL_SKILL_SHARED_WRITE_SCOPE": scope, "OFFICIAL_SKILL_RECOMMENDATION_SCOPE": "",
         }
@@ -104,10 +107,10 @@ class Deployment:
             "--entrypoint", "/opt/nexent/scripts/run-sql-migrations.sh", images["runtime"], "--migrate",
         ).stdout
 
-    def start_services(self, images, bundle, historical, scope=""):
+    def start_services(self, images, bundle, historical, scope="", *, authenticated=False):
         for role, (module, _) in SERVICES.items():
             self.start(
-                role, *self.env(scope), "--env", "NEXENT_SQL_STARTUP_MODE=wait",
+                role, *self.env(scope, authenticated=authenticated), "--env", "NEXENT_SQL_STARTUP_MODE=wait",
                 *mount(bundle / "sql", "/opt/nexent/sql"),
                 *mount(bundle / "docker/assets/official-skills-zip", "/fixture/official"),
                 *mount(historical / "docker/assets/official-skills-zip", "/fixture/historical"),
@@ -117,6 +120,14 @@ class Deployment:
             )
         for role, (_, port) in SERVICES.items():
             self.wait_ready(role, port)
+        if authenticated:
+            self.start(
+                "gateway", *self.env(scope, authenticated=True),
+                "--env", "GATEWAY_MANAGEMENT_URL=http://management:5010",
+                "--env", "GATEWAY_RUNTIME_URL=http://runtime:5014",
+                "--entrypoint", "python", images["gateway"], "-m", "backend.http.gateway_service",
+            )
+            self.wait_ready("gateway", 5013)
 
     def wait_ready(self, role, port):
         name = self.containers[role]
@@ -136,6 +147,8 @@ class Deployment:
         pytest.fail(f"{role} readiness failed: {logs.stderr[-3000:].replace(self.password, '[redacted]')}")
 
     def stop_services(self):
+        if "gateway" in self.containers:
+            self.stop("gateway")
         for role in SERVICES:
             self.stop(role)
 
@@ -144,9 +157,12 @@ class Deployment:
                       "-U", "root", "-d", "nexent", "-c", statement).stdout.strip()
 
     def service_json(self, role, args, *, expected=0, seed=False):
-        flags = ["--env", f"OFFICIAL_REHEARSAL_DUMMY_TOOL_KEY={self.dummy_key}"] if seed else []
+        flags = [
+            "--env", f"OFFICIAL_REHEARSAL_DUMMY_TOOL_KEY={self.dummy_key}",
+            "--env", f"OFFICIAL_REHEARSAL_ACCOUNT_PASSWORD={self.account_password}",
+        ] if seed else []
         result = docker("exec", *flags, self.containers[role], "python", *args, expected=None)
-        if any(value in result.stdout + result.stderr for value in (self.dummy_key, self.password)):
+        if any(value in result.stdout + result.stderr for value in (self.dummy_key, self.password, self.account_password)):
             pytest.fail(f"{role} command disclosed a fixture credential", pytrace=False)
         if result.returncode != expected:
             pytest.fail(
@@ -162,7 +178,7 @@ class Deployment:
             *flags,
         ], expected=expected)["rows"]
 
-    def resolved_tools(self, agent_id):
+    def resolved_tools(self, agent_id, version=0):
         return self.service_json("runtime", ["-c", """
 import json
 import sys
@@ -173,9 +189,9 @@ print(json.dumps([
     {"name": record["name"], "max_results": next(
         (param.get("default") for param in record.get("params") or [] if param["name"] == "max_results"), None
     )}
-    for record in read_runtime_tool_records(int(sys.argv[1]), sys.argv[2])
+    for record in read_runtime_tool_records(int(sys.argv[1]), sys.argv[2], version_no=int(sys.argv[3]))
 ]))
-""", str(agent_id), TENANT])
+""", str(agent_id), TENANT, str(version)])
 
 
 @pytest.fixture
@@ -197,13 +213,14 @@ def deployment(tmp_path):
         assert not docker("ps", "--all", "--filter", f"name={network}", "--format", "{{.ID}}").stdout.strip()
 
 
-def unchanged_rows(deployment):
+def protected_rows(deployment, latest_version):
     """Compare protected rows without storing their contents in a test receipt."""
+    version_or_neighbor = f"version_no BETWEEN 1 AND {latest_version} OR tenant_id = 'upgrade-neighbor'"
     return tuple(deployment.sql(f"SELECT md5(row_to_json(r)::text) FROM nexent.{table} r "
                                 f"WHERE {restriction} ORDER BY md5(row_to_json(r)::text)")
                  for table, restriction in (
-                     ("ag_skill_instance_t", "version_no > 0 OR tenant_id = 'upgrade-neighbor'"),
-                     ("ag_tool_instance_t", "version_no > 0 OR tenant_id = 'upgrade-neighbor'"),
+                     ("ag_skill_instance_t", version_or_neighbor),
+                     ("ag_tool_instance_t", version_or_neighbor),
                      ("ag_skill_info_t", "tenant_id = 'upgrade-neighbor' OR source = 'custom'"),
                  ))
 
@@ -235,7 +252,7 @@ def test_release_image_upgrade_and_rollback(deployment, tmp_path, record_testsui
     assert deployment.sql(shared_columns) == "2"
     assert f"skip {MIGRATION}" in deployment.migrate_sql(candidate, new)
     assert deployment.sql(migration_status) == applied
-    protected = unchanged_rows(deployment)
+    protected = protected_rows(deployment, 2)
     assert all(protected)
     assert deployment.sql(shared) == "f"
     deployment.start_services(candidate, new, old)
@@ -252,17 +269,26 @@ def test_release_image_upgrade_and_rollback(deployment, tmp_path, record_testsui
     assert deployment.sql(shared) == "f"
     deployment.stop_services()
 
-    deployment.start_services(candidate, new, old, scope=SCOPE)
+    deployment.start_services(candidate, new, old, scope=SCOPE, authenticated=True)
     pending, = deployment.cli()
     assert pending["status"] == "would_migrate"
     migrated, = deployment.cli(*apply)
     assert migrated["status"] == "migrated" and deployment.sql(shared) == "t"
     repeated, = deployment.cli(*apply)
     assert repeated["status"] == "already_shared"
-    edit = deployment.service_json("management", [fixture, "edit"])
-    assert edit["tool_instance"]["params"]["max_results"] == 9
-    expected_tools = [{"name": "tavily_search", "max_results": 9}]
-    assert deployment.resolved_tools(agent_id) == expected_tools
+    published = deployment.service_json("management", [fixture, "publish"], seed=True)
+    assert published == {"version": 3, "group_version": 1}
+    version = published["version"]
+    frozen_tools = [{"name": "tavily_search", "max_results": 9}]
+    current_tools = [{"name": "tavily_search", "max_results": 11}]
+    assert deployment.resolved_tools(agent_id, version) == frozen_tools
+    assert deployment.resolved_tools(agent_id) == current_tools
+    assert deployment.sql(
+        "SELECT count(*) FROM nexent.ag_skill_instance_t "
+        f"WHERE agent_id={agent_id} AND version_no={version} AND uses_shared_tool_config "
+        "AND NOT COALESCE(config_values::jsonb ? 'tavily_api_key', false)"
+    ) == "1"
+    published_rows = protected_rows(deployment, version)
     deployment.stop_services()
 
     deployment.start_services(candidate, new, old)
@@ -273,10 +299,12 @@ def test_release_image_upgrade_and_rollback(deployment, tmp_path, record_testsui
     deployment.start_services(baseline, old, old)
     recovered = deployment.service_json("management", [fixture, "read"])
     assert recovered == {
-        "values": {"max_results": 9, "image_filter": False}, "legacy_contains_key": False,
-        "tool_ids": [seeded["tool_id"]], "tool_values": {"max_results": 9, "image_filter": False},
+        "values": {"max_results": 11, "image_filter": False}, "legacy_contains_key": False,
+        "tool_ids": [seeded["tool_id"]], "tool_values": {"max_results": 11, "image_filter": False},
         "has_tool_key": True, "files": legacy["files"],
     }
-    assert deployment.resolved_tools(agent_id) == expected_tools
-    assert unchanged_rows(deployment) == protected
+    assert deployment.resolved_tools(agent_id) == current_tools
+    assert deployment.resolved_tools(agent_id, version) == frozen_tools
+    assert protected_rows(deployment, 2) == protected
+    assert protected_rows(deployment, version) == published_rows
     assert deployment.sql(migration_status) == applied

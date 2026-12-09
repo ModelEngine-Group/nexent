@@ -31,6 +31,7 @@ change:
     - Draft migration retains valid explicit values and catalog defaults, falls back to valid legacy values, and reports unresolved fields without values.
     - Publication validates trusted official Skill bindings even before their draft is marked as migrated.
     - Read-only Agent viewers cannot publish through the Management route.
+    - The Agent's group must include a non-owner without an administrator role before the group edit setting grants mutation and publication.
     - Historical official provenance requires a reviewed record, a full archive match and the uniquely declared tenant Tool; custom and modified copies stay unverified.
     - Workbench mount credentials are sealed to their execution scope and masked in public configuration projections.
     - First-turn Workbench queue recovery restores credentials only for the reserved conversation scope.
@@ -53,6 +54,7 @@ change:
     - frontend/tests/workbench/SharedSkillSelection.test.ts
     - frontend/tests/workbench/SkillMountListApi.test.ts
     - test/backend/app/test_agent_app.py::test_read_only_editor_cannot_publish
+    - test/backend/services/test_agent_draft_permission_service.py
     - test/backend/app/test_agent_app.py::test_publish_version_api_reports_missing_shared_tool
     - test/backend/services/test_official_skill_recommendation.py
     - test/backend/services/test_tenant_service.py::TestCreateTenant::test_create_tenant_registers_tools_before_installing_official_skill

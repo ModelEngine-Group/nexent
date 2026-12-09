@@ -88,3 +88,23 @@ def test_require_agent_draft_edit_rejects_invalid_records(
         )
 
     assert exc_info.value.code == expected_code
+
+
+@pytest.mark.parametrize("group_ids", [(8,), (12,)])
+def test_require_agent_draft_edit_checks_membership_for_group_edit(mocker, group_ids):
+    draft = {
+        "version_no": 0, "delete_flag": "N", "created_by": "other-user",
+        "tenant_id": "tenant-a", "group_ids": "8", "ingroup_permission": "EDIT",
+    }
+    mocker.patch("management.services.agent.authorization.query_agent_records_for_nl2agent", return_value=[draft])
+    mocker.patch("management.services.agent.authorization.get_user_role_by_tenant", return_value=("USER",))
+    groups = mocker.patch("infrastructure.agent_debug_access.query_group_ids_by_user_in_tenant", return_value=group_ids)
+    arguments = {"agent_id": 42, "tenant_id": "tenant-a", "user_id": "user-a"}
+
+    if 8 in group_ids:
+        assert require_agent_draft_edit(**arguments) is draft
+    else:
+        with pytest.raises(AgentDraftEditError) as exc_info:
+            require_agent_draft_edit(**arguments)
+        assert exc_info.value.code == "agent_read_only"
+    groups.assert_called_once_with("user-a", "tenant-a")

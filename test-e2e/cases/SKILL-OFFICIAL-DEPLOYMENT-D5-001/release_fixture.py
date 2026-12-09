@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 import sys
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from sqlalchemy import select
 
@@ -21,7 +23,11 @@ PACKAGE = "search-web-tavily"
 TOOL = 70001
 AGENT = 71001
 NEIGHBOR = 71002
+GROUP_AGENT = 71003
 ACTOR = "fixture-owner"
+READER = "fixture-reader"
+NON_MEMBER = "fixture-non-member"
+OUTSIDE_TENANT = "fixture-outside-tenant"
 
 
 def seed():
@@ -61,18 +67,92 @@ def seed():
     print(json.dumps({"agent_id": AGENT, "skill_id": skills[(TENANT, alias)], "tool_id": TOOL}))
 
 
-def edit():
-    from contracts.tool import ToolInstanceInfoRequest
-    from management.services.skill.shared_tool import save_scoped_tool
+def seed_publication_accounts(password):
+    from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser
+    from management.db.identity.account import create_account
+    from management.db.identity.user_tenant import insert_user_tenant
+    from management.utils.account_passwords import hash_password
 
-    result = save_scoped_tool(
-        ToolInstanceInfoRequest(tool_id=TOOL, agent_id=AGENT, enabled=True, params={"max_results": 9}),
-        TENANT, ACTOR,
-    )
-    assert result["config_source"] == "tool"
-    assert result["tool_instance"]["params"] == {"max_results": 9, "image_filter": False}
-    assert "tavily_api_key" in result["configured_fields"]
-    print(json.dumps(result))
+    encoded = hash_password(password)
+    with get_db_session() as db:
+        for user in (ACTOR, READER, NON_MEMBER, OUTSIDE_TENANT):
+            email = f"{user}@example.com"
+            create_account(email, encoded, user_id=user, db_session=db)
+            insert_user_tenant(user, OTHER if user == OUTSIDE_TENANT else TENANT,
+                               user_email=email, db_session=db)
+        group = TenantGroupInfo(tenant_id=TENANT, group_name="Publication fixture group")
+        db.add(group)
+        db.flush()
+        db.add(TenantGroupUser(group_id=group.group_id, user_id=READER))
+        agent = db.get(AgentInfo, (AGENT, 0))
+        agent.group_ids = str(group.group_id)
+        agent.ingroup_permission = "READ_ONLY"
+        db.add(AgentInfo(agent_id=GROUP_AGENT, tenant_id=TENANT, version_no=0, created_by=ACTOR,
+                         group_ids=str(group.group_id), ingroup_permission="EDIT"))
+
+
+def publication():
+    password = os.environ["OFFICIAL_REHEARSAL_ACCOUNT_PASSWORD"]
+    dummy_key = os.environ["OFFICIAL_REHEARSAL_DUMMY_TOOL_KEY"]
+    seed_publication_accounts(password)
+
+    def request(path, *, payload=None, token=None, expected=200):
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        data = json.dumps(payload).encode() if payload is not None else None
+        try:
+            response = urlopen(Request(f"http://gateway:5013{path}", data=data, headers=headers), timeout=10)
+        except HTTPError as error:
+            response = error
+        with response:
+            status = response.status
+            body = response.read().decode()
+        if any(value in body for value in (password, dummy_key)):
+            raise AssertionError(f"{path} disclosed a fixture credential")
+        if status != expected:
+            raise AssertionError(f"{path} returned {status}, expected {expected}")
+        return json.loads(body)
+
+    def signin(user):
+        identity = request("/api/user/signin", payload={"email": f"{user}@example.com", "password": password})
+        assert identity["data"]["user"]["id"] == user
+        return identity["data"]["session"]["access_token"]
+
+    def publish(agent_id, token, expected=200):
+        return request(f"/api/agent/{agent_id}/publish", payload={"version_name": "Credential-safe snapshot"},
+                       token=token, expected=expected)
+
+    def edit(agent_id, token, max_results, expected=200):
+        return request("/api/tool/update", payload={
+            "agent_id": agent_id, "tool_id": TOOL, "enabled": True, "params": {"max_results": max_results},
+        }, token=token, expected=expected)
+
+    owner, reader, non_member, outside = (signin(user) for user in (ACTOR, READER, NON_MEMBER, OUTSIDE_TENANT))
+    publish(AGENT, None, 401)
+    for agent_id, token, status, code in (
+        (AGENT, reader, 403, "agent_read_only"),
+        (AGENT, outside, 404, "agent_not_found"),
+        (GROUP_AGENT, non_member, 403, "agent_read_only"),
+    ):
+        assert publish(agent_id, token, status)["message"]["code"] == code
+        assert edit(agent_id, token, 25, status)["message"]["code"] == code
+    with get_db_session() as db:
+        assert db.get(AgentInfo, (AGENT, 0)).current_version_no is None
+        assert db.get(AgentInfo, (GROUP_AGENT, 0)).current_version_no is None
+        (tool,), = db.execute(select(ToolInstance).where(
+            ToolInstance.agent_id == AGENT, ToolInstance.version_no == 0, ToolInstance.tenant_id == TENANT,
+        ))
+        assert tool.params["max_results"] == 2
+
+    group_version = publish(GROUP_AGENT, reader)["version_no"]
+    edited = edit(AGENT, owner, 9)
+    assert edited["config_source"] == "tool"
+    assert edited["tool_instance"]["params"] == {"max_results": 9, "image_filter": False}
+    assert "tavily_api_key" in edited["configured_fields"]
+    version = publish(AGENT, owner)["version_no"]
+    assert edit(AGENT, owner, 11)["tool_instance"]["params"]["max_results"] == 11
+    print(json.dumps({"version": version, "group_version": group_version}))
 
 
 def read():
@@ -99,4 +179,4 @@ def read():
 
 if __name__ == "__main__":
     load_system_configuration()
-    {"seed": seed, "edit": edit, "read": read}[sys.argv[1]]()
+    {"seed": seed, "publish": publication, "read": read}[sys.argv[1]]()
