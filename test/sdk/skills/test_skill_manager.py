@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
 Unit tests for nexent.skills.skill_manager module.
 """
@@ -740,6 +742,7 @@ description: Tree test
             # Create nested structure
             nested_dir = os.path.join(skill_dir, "data", "configs")
             os.makedirs(nested_dir)
+            os.makedirs(os.path.join(nested_dir, "empty"))
             with open(os.path.join(nested_dir, "config.json"), "w") as f:
                 f.write('{"key": "value"}')
 
@@ -756,6 +759,12 @@ description: Tree test
                 return None
 
             data_node = find_child(result, "data")
+            assert result["children"][0] == {"name": "SKILL.md", "type": "file"}
+            configs = find_child(data_node, "configs")
+            assert configs["children"] == [
+                {"name": "config.json", "type": "file"},
+                {"name": "empty", "type": "directory", "children": []},
+            ]
             assert data_node is not None
             assert data_node["type"] == "directory"
 
