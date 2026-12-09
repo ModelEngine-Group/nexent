@@ -2208,7 +2208,12 @@ def test_clear_agent_new_mark_api_exception(mocker, mock_auth_header):
 # ---------------------------------------------------------------------------
 
 
-def test_publish_version_api_success(mocker, mock_auth_header):
+@pytest.fixture
+def editable_publication(mocker):
+    return mocker.patch("management.api.agent.agent.require_agent_draft_edit")
+
+
+def test_publish_version_api_success(mocker, mock_auth_header, editable_publication):
     """Test publish_version_api success case."""
     mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_publish_version = mocker.patch("management.api.agent.agent.publish_version_impl")
@@ -2230,6 +2235,7 @@ def test_publish_version_api_success(mocker, mock_auth_header):
     )
 
     assert response.status_code == 200
+    editable_publication.assert_called_once_with(agent_id=123, tenant_id="test_tenant_id", user_id="test_user_id")
     mock_publish_version.assert_called_once_with(
         agent_id=123,
         tenant_id="test_tenant_id",
@@ -2240,6 +2246,7 @@ def test_publish_version_api_success(mocker, mock_auth_header):
     assert response.json()["success"] is True
 
 
+@pytest.mark.usefixtures("editable_publication")
 def test_publish_version_api_ignores_publish_as_a2a_request_field(mocker, mock_auth_header):
     """Test publish_version_api does not accept publish_as_a2a as an API option."""
     mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
@@ -2263,6 +2270,7 @@ def test_publish_version_api_ignores_publish_as_a2a_request_field(mocker, mock_a
     assert "publish_as_a2a" not in kwargs
 
 
+@pytest.mark.usefixtures("editable_publication")
 def test_publish_version_api_bad_request(mocker, mock_auth_header):
     """Test publish_version_api with ValueError."""
     mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
@@ -2281,6 +2289,34 @@ def test_publish_version_api_bad_request(mocker, mock_auth_header):
     assert response.json()["detail"] == "Agent not found"
 
 
+def test_read_only_editor_cannot_publish(mocker, mock_auth_header, editable_publication):
+    from contracts.errors.exceptions import AgentDraftEditError
+
+    mocker.patch("management.api.agent.agent.get_current_user_id", return_value=("viewer", "test_tenant_id"))
+    save = mocker.patch("management.api.agent.agent.publish_version_impl")
+    editable_publication.side_effect = AgentDraftEditError("agent_read_only")
+
+    response = config_client.post("/agent/123/publish", json={"version_name": "V1"}, headers=mock_auth_header)
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == {"code": "agent_read_only"}
+    save.assert_not_called()
+
+
+def test_publish_version_api_reports_missing_shared_tool(mocker, mock_auth_header, editable_publication):
+    from contracts.errors.exceptions import ResourceBindingError
+
+    mocker.patch("management.api.agent.agent.get_current_user_id", return_value=("owner", "test_tenant_id"))
+    mocker.patch("management.api.agent.agent.publish_version_impl",
+                 side_effect=ResourceBindingError("official_skill_requires_tool"))
+
+    response = config_client.post("/agent/123/publish", json={"version_name": "V1"}, headers=mock_auth_header)
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == {"code": "official_skill_requires_tool"}
+
+
+@pytest.mark.usefixtures("editable_publication")
 def test_publish_version_api_exception(mocker, mock_auth_header):
     """Test publish_version_api with general exception."""
     mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
@@ -3227,6 +3263,7 @@ def test_import_agent_api_emits_audit_entry_without_payload(mocker, mock_auth_he
     assert "Test description" not in messages[0]
 
 
+@pytest.mark.usefixtures("editable_publication")
 def test_publish_version_api_emits_audit_entry(mocker, mock_auth_header, caplog):
     """Successful publish records agent_id and version name."""
     import logging

@@ -146,7 +146,7 @@ def read_bound_skills(agent_id: int, version_no: int, tenant_id: str) -> list[di
         ]
 
 
-def read_tool_skill_pairs(agent_id: int, version_no: int, tenant_id: str) -> list[tuple[dict, dict]]:
+def read_tool_skill_pairs(agent_id: int, version_no: int, tenant_id: str, *, db_session=None) -> list[tuple[dict, dict]]:
     """Load skill tool dependencies from enabled tenant or platform-bound skill instances."""
     from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 
@@ -167,7 +167,7 @@ def read_tool_skill_pairs(agent_id: int, version_no: int, tenant_id: str) -> lis
         SkillInstance.delete_flag != "Y",
     ).add_columns(SkillInstance.skill_instance_id, SkillInstance.uses_shared_tool_config)
     pairs = {}
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         for overrides, skill_id, name, config, tool_id, owner, instance_id, shared in session.execute(statement):
             _, skill = pairs.setdefault(instance_id, (
                 {"config_values": overrides, "uses_shared_tool_config": shared},

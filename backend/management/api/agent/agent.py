@@ -46,6 +46,7 @@ from management.services.agent.service import (
     check_skill_conflicts_impl,
 )
 from management.services.agent.prompt_generation import generate_guardrail_rules_impl
+from management.services.agent.authorization import require_agent_draft_edit
 from management.services.agent.policy import prepare_import_retrieval_params
 from management.services.knowledge_base.scope import get_agent_knowledge_capabilities
 from management.services.agent.workbench import (
@@ -755,6 +756,10 @@ async def publish_version_api(
     """
     try:
         user_id, tenant_id = get_current_user_id(authorization)
+        await run_blocking(
+            "agent-publish-authorize", require_agent_draft_edit,
+            agent_id=agent_id, tenant_id=tenant_id, user_id=user_id, owner="management",
+        )
         result = publish_version_impl(
             agent_id=agent_id,
             tenant_id=tenant_id,
@@ -770,6 +775,13 @@ async def publish_version_api(
             details={"agent_id": agent_id, "version_name": request.version_name},
         )
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
+    except AgentDraftEditError as exc:
+        status = HTTPStatus.FORBIDDEN if exc.code in {"agent_read_only", "agent_deleted"} else HTTPStatus.NOT_FOUND
+        raise HTTPException(status_code=status, detail={"code": exc.code}) from exc
+    except ResourceBindingError as exc:
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": exc.code}) from exc
+    except ValidationError as exc:
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": "invalid_tool_configuration"}) from exc
     except ValueError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
     except Exception as e:

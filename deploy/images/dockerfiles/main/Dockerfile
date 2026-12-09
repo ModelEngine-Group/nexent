@@ -123,6 +123,7 @@ RUN chmod +x /opt/nexent/scripts/run-sql-migrations.sh
 
 COPY backend/__init__.py /opt/backend/
 COPY backend/management /opt/backend/management
+COPY backend/scripts/migrate_official_skill_drafts.py /opt/backend/scripts/
 COPY backend/contracts /opt/backend/contracts
 COPY backend/configs /opt/backend/configs
 COPY backend/permissions /opt/backend/permissions

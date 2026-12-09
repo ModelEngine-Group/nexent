@@ -202,10 +202,26 @@ def redact_exported_tools(tenant_id, tools):
 
 
 def validate_publication(session, tenant_id, agent_id, skills):
-    for instance in skills:
-        if not instance.get("enabled") or not instance.get("uses_shared_tool_config"):
+    enabled = [instance for instance in skills if instance.get("enabled")]
+    if not enabled:
+        return
+    official = {
+        skill.skill_id: skill.skill_name for skill in session.scalars(_official_skills(tenant_id).where(
+            SkillInfo.skill_id.in_({instance["skill_id"] for instance in enabled}),
+        ).order_by(SkillInfo.skill_id).with_for_update())
+    }
+    seen = set()
+    for instance in enabled:
+        skill_id = instance["skill_id"]
+        if skill_id not in official and not instance.get("uses_shared_tool_config"):
             continue
-        tool = _dependency(session, tenant_id, instance["skill_id"])
+        if skill_id not in official:
+            raise ResourceBindingError("official_skill_dependency_unavailable")
+        if skill_id in seen:
+            raise ResourceBindingError("duplicate_resource_binding")
+        seen.add(skill_id)
+        require_skill_allowed(tenant_id, official[skill_id], skill_id, session=session)
+        tool = _dependency(session, tenant_id, skill_id)
         linked = _tool_instance(session, tenant_id, agent_id, tool["tool_id"])
         if linked is None or not linked.enabled:
             raise ResourceBindingError("official_skill_requires_tool")

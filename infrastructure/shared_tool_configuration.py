@@ -125,6 +125,34 @@ def _valid_type(kind, value):
     return expected is None or isinstance(value, expected)
 
 
+def normalize_tool_value(tool, name, spec, value):
+    """Validate and normalize one constructor value using its catalog declaration."""
+    if name == "dataset_ids" and tool["name"] == "dify_search" and not _empty(value):
+        try:
+            ids = json.loads(value) if isinstance(value, str) else value
+            if not isinstance(ids, list) or not ids or not all(isinstance(item, str) and item.strip() for item in ids):
+                raise ValueError
+        except ValueError:
+            raise ValidationError("dataset_ids must be a non-empty array of IDs") from None
+        value = json.dumps(ids)
+    if _empty(value):
+        if not spec.get("optional", True):
+            raise ValidationError(f"Missing required Tool configuration field: {name}")
+        return value
+    if isinstance(value, str) and spec.get("type") in ("array", "object"):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            raise ValidationError(f"Invalid Tool configuration field: {name}") from None
+    if not _valid_type(spec.get("type"), value):
+        raise ValidationError(f"Invalid Tool configuration field: {name}")
+    if spec.get("enum") and value not in spec["enum"]:
+        raise ValidationError(f"Invalid Tool configuration field: {name}")
+    if spec.get("constraints"):
+        _apply_param_constraints(tool["name"], name, spec.get("type") or "", value, spec["constraints"])
+    return value
+
+
 def merge_shared_values(tool, previous, changes):
     """Apply submitted fields and validate the resulting constructor options."""
     specs = _specs(tool)
@@ -137,34 +165,9 @@ def merge_shared_values(tool, previous, changes):
         elif not (_sensitive(name) and value == "********"):
             result[name] = value
     for name, spec in specs.items():
-        value = result.get(name, spec.get("default"))
-        if name == "dataset_ids" and tool["name"] == "dify_search" and not _empty(value):
-            try:
-                ids = json.loads(value) if isinstance(value, str) else value
-                if not isinstance(ids, list) or not ids or not all(isinstance(item, str) and item.strip() for item in ids):
-                    raise ValueError
-            except ValueError:
-                raise ValidationError("dataset_ids must be a non-empty array of IDs") from None
-            value = json.dumps(ids)
-            if name in result:
-                result[name] = value
-        if _empty(value):
-            if not spec.get("optional", True):
-                raise ValidationError(f"Missing required Tool configuration field: {name}")
-            continue
-        if isinstance(value, str) and spec.get("type") in ("array", "object"):
-            try:
-                value = json.loads(value)
-            except ValueError:
-                raise ValidationError(f"Invalid Tool configuration field: {name}") from None
-            if name in result:
-                result[name] = value
-        if not _valid_type(spec.get("type"), value):
-            raise ValidationError(f"Invalid Tool configuration field: {name}")
-        if spec.get("enum") and value not in spec["enum"]:
-            raise ValidationError(f"Invalid Tool configuration field: {name}")
-        if spec.get("constraints"):
-            _apply_param_constraints(tool["name"], name, spec.get("type") or "", value, spec["constraints"])
+        value = normalize_tool_value(tool, name, spec, result.get(name, spec.get("default")))
+        if name in result:
+            result[name] = value
     return result
 
 

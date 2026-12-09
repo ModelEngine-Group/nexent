@@ -12,7 +12,7 @@ change:
     retired: []
   affected_cases:
     existing: [WB-SKILL-SUMMARY-D2-001, AOS-TRANSPORT-D3-001, AGENT-CORE-GLOBAL-D3-001]
-    added: [SKILL-OFFICIAL-INSTALL-D2-001, SKILL-TOOL-CONFIG-D2-001, SKILL-OFFICIAL-TAVILY-D3-001]
+    added: [SKILL-OFFICIAL-INSTALL-D2-001, SKILL-TOOL-CONFIG-D2-001, SKILL-OFFICIAL-TAVILY-D3-001, SKILL-DRAFT-MIGRATION-D5-001]
     modified: [NL2A-COVERAGE-D3-001, WB-SKILL-PRECEDENCE-D1-001]
     retired: []
   traditional_ut:
@@ -28,6 +28,9 @@ change:
     - Unscoped official and custom upload paths preserve their existing policy.
     - Official Workbench mounts merge temporary fields by Tool ID and reject missing, ambiguous or conflicting dependencies.
     - Prepared shared-Skill revalidation selects the exact tenant, Agent and version before exposing or creating tools.
+    - Draft migration retains valid explicit values and catalog defaults, falls back to valid legacy values, and reports unresolved fields without values.
+    - Publication validates trusted official Skill bindings even before their draft is marked as migrated.
+    - Read-only Agent viewers cannot publish through the Management route.
     test_selectors:
     - test/backend/services/test_official_skill_installation.py
     - test/backend/app/test_agentos_workbench_tools.py
@@ -35,6 +38,9 @@ change:
     - test/backend/database/test_workbench_skill_records.py
     - test/sdk/core/tools/test_workbench_skill_readers.py
     - test/backend/services/test_shared_skill_tool_config.py
+    - test/backend/services/test_official_skill_draft_migration.py
+    - test/backend/app/test_agent_app.py::test_read_only_editor_cannot_publish
+    - test/backend/app/test_agent_app.py::test_publish_version_api_reports_missing_shared_tool
     - test/backend/services/test_official_skill_recommendation.py
     - test/backend/services/test_tenant_service.py::TestCreateTenant::test_create_tenant_registers_tools_before_installing_official_skill
     reason: Unit tests cover the validation branches and the persistence handoff. The D2 contract covers the client response and whether the route can overwrite existing state.

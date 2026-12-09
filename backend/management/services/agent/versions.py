@@ -147,6 +147,14 @@ def publish_version_impl(
         if agent_draft.get("name"):
             validate_agent_name(agent_draft["name"])
 
+        skills_draft = skill_db_module.query_skill_instances_by_agent_id(
+            agent_id=agent_id, tenant_id=tenant_id, version_no=0, db_session=session,
+        )
+        if skills_draft:
+            from management.services.skill.shared_tool import validate_publication
+
+            validate_publication(session, tenant_id, agent_id, skills_draft)
+
         # Calculate new version number
         new_version_no = get_next_version_no(agent_id, tenant_id, db_session=session)
 
@@ -178,19 +186,6 @@ def publish_version_impl(
             rel_snapshot['updated_by'] = user_id
             _remove_audit_fields_for_insert(rel_snapshot)
             insert_relation_snapshot(rel_snapshot, db_session=session)
-
-        # Get skill instances from draft (version_no=0)
-        skills_draft = skill_db_module.query_skill_instances_by_agent_id(
-            agent_id=agent_id,
-            tenant_id=tenant_id,
-            version_no=0,
-            db_session=session,
-        )
-
-        if any(skill.get("uses_shared_tool_config") for skill in skills_draft):
-            from management.services.skill.shared_tool import validate_publication
-
-            validate_publication(session, tenant_id, agent_id, skills_draft)
 
         # Insert skill instance snapshots
         for skill in skills_draft:
