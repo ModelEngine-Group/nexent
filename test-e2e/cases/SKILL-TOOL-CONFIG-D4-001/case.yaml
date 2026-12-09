@@ -11,7 +11,7 @@ case:
   priority: P0
   status: active
   automation: automated
-  objective: Verify alternate edits, live readback and retry in the two configuration dialogs.
+  objective: Verify alternate edits, live readback, retries and automatic Tool binding from Skill selection.
   preconditions:
   - Local Agent editor is reachable with an owned browser fixture for an already bound official Tavily Skill and its Tool.
   test_data:
@@ -28,16 +28,23 @@ case:
       action: Edit the Skill again, then reject and retry a Tool update before reloading the editor.
       expected: The rejected Tool edit retains input without mutating the shared configuration. Retry succeeds and both dialogs show the committed fields on reopen.
     - order: 4
+      action: Open a fresh draft, configure and select the official Skill, then retry after a rejected selection save.
+      expected: The drawer stays open after rejection. A successful retry selects the Skill and shows its automatically bound Tool without a reload or separate Tool write.
+    - order: 5
+      action: Edit the selected Skill in the selection drawer and change a different shared field from another client before confirmation.
+      expected: The selection request includes only the field edited in the drawer and the Tool shows both persisted changes.
+    - order: 6
       action: Reload as a read-only Agent viewer.
       expected: Both configuration controls and publication are disabled.
   expected_results:
     - Numeric zero, boolean false and later saved values round-trip between the dialogs.
     - A failed save preserves the user's input and supports retry. A concurrent edit to a different field stays intact.
     - The read-only editor prevents an attempt to configure either resource or publish.
+    - First selection creates both draft bindings after a successful save, and editing through the drawer preserves a concurrent change and an unchanged masked credential.
   forbidden_side_effects:
-    - No synthetic credential reaches a browser field, editable request or unrelated Agent write. No external provider or real tenant data is used.
+    - No stored credential is echoed in a browser field or returned in an unchanged configuration request. Only first-time selection sends the credential entered by the fixture. No external provider or real tenant data is used.
   actor: Agent draft editor, then a read-only viewer
-  journey: [Save through Skill, Save through Tool, Retry and restore, Open read-only editor]
+  journey: [Save through Skill, Save through Tool, Retry and restore, Select and bind from drawer, Edit from drawer, Open read-only editor]
   final_business_result: [The Agent has one shared configuration visible from both controls and only editors can change it.]
   failure_evidence: [Fixed Playwright assertions, request field names and the controlled draft record.]
   acceptance:
@@ -48,6 +55,11 @@ case:
       forbidden_side_effects: [1]
     - id: AC-READ-ONLY
       description: Read-only viewers cannot activate the configuration or publication controls.
-      steps: [4]
+      steps: [6]
       expected_results: [3]
+      forbidden_side_effects: [1]
+    - id: AC-SKILL-SELECTION
+      description: First Skill selection displays the automatically bound Tool, and the drawer sends field-level edits with retry.
+      steps: [4, 5]
+      expected_results: [4]
       forbidden_side_effects: [1]

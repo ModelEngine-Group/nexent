@@ -1517,6 +1517,7 @@ export const fetchSkills = async (
       content: skill.content || "",
       config_schemas: skill.config_schemas ?? null,
       config_values: skill.config_values ?? null,
+      config_source: skill.config_source === "tool" ? "tool" as const : undefined,
       tool_ids: Array.isArray(skill.tool_ids) ? skill.tool_ids.map(Number) : [],
       group_ids: Array.isArray(skill.group_ids)
         ? skill.group_ids.map(Number)

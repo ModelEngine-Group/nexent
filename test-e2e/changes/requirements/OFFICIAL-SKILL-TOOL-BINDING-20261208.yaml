@@ -34,6 +34,7 @@ change:
     - Historical official provenance requires a reviewed record, a full archive match and the uniquely declared tenant Tool; custom and modified copies stay unverified.
     - Workbench mount credentials are sealed to their execution scope and masked in public configuration projections.
     - The shared Tool editor computes its patch against the values loaded into its own dialog and waits for the save response.
+    - The Skill selection drawer sends edited shared fields, preserves legacy Skill configuration and reads back the linked Tool before updating the editor.
     test_selectors:
     - test/backend/services/test_official_skill_installation.py
     - test/backend/app/test_agentos_workbench_tools.py
@@ -46,6 +47,8 @@ change:
     - test/backend/services/test_workbench_mount_credentials.py
     - test/backend/services/test_workbench_debug_runtime_grant.py::test_debug_grant_seals_credentials_until_membership_is_confirmed
     - frontend/tests/workbench/SharedToolConfigPatch.test.ts
+    - frontend/tests/workbench/SharedSkillSelection.test.ts
+    - frontend/tests/workbench/SkillMountListApi.test.ts
     - test/backend/app/test_agent_app.py::test_read_only_editor_cannot_publish
     - test/backend/app/test_agent_app.py::test_publish_version_api_reports_missing_shared_tool
     - test/backend/services/test_official_skill_recommendation.py

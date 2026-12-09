@@ -3,11 +3,12 @@ case_id: SKILL-TOOL-CONFIG-D2-001
 implementations:
 - framework: pytest
   file: test.py
-  selector: test_trusted_skill_and_tool_share_a_transactional_binding
+  selector: test_
 acceptance_bindings:
   AC-01: [test_trusted_skill_and_tool_share_a_transactional_binding]
   AC-02: [test_trusted_skill_and_tool_share_a_transactional_binding]
   AC-03: [test_trusted_skill_and_tool_share_a_transactional_binding]
+  AC-04: [test_bulk_skill_selection_auto_binds_and_merges_shared_fields]
 preparation:
   families: []
   anchors: false

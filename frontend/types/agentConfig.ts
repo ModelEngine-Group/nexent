@@ -354,6 +354,8 @@ export interface SkillParam {
   depends_on?: string;
 }
 
+export type SharedSkillConfigEdits = Record<number, Record<string, unknown>>;
+
 // ========== Data Interfaces ==========
 
 export interface AgentConfigDataResponse {

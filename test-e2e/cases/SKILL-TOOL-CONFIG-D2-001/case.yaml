@@ -30,16 +30,20 @@ case:
   - order: 4
     action: Disable the Tool before and after unbinding the official Skill.
     expected: A live Skill prevents disabling the Tool. Removing the Skill alone preserves the Tool.
+  - order: 5
+    action: From a fresh draft, reject an incomplete bulk selection, inject a second-write failure, retry and send a one-field selection edit after another Tool update.
+    expected: The failed selection leaves no bindings. Retrying creates one shared pair, and subsequent selection requests preserve all omitted Tool fields.
   expected_results:
   - Package provenance persists under the installed name and changes on refresh.
   - Pairing and field edits are transactional with consistent two-entry readback.
   - Unbinding order protects the active dependency.
+  - Bulk Skill selection creates one linked Tool instance and preserves concurrent different-field edits and the stored credential.
   forbidden_side_effects:
   - No credential response, half binding, duplicate row, or overwritten unverified Skill.
   contract:
     protocol: HTTP JSON
     method: GET and POST
-    endpoint: /skills/install, /skills/instance, /skills/instance/update, /tool/search, /tool/update
+    endpoint: /skills/install, /skills/instance, /skills/instance/update, /tool/search, /tool/update, /agent/update
     request_expectations: [Scoped fixture draft with trusted and unverified Skill records.]
     response_expectations: ["Structured install, read, save and dependency failure results."]
   acceptance:
@@ -57,3 +61,8 @@ case:
     description: A live Skill prevents Tool disable while Skill unbinding preserves Tool config.
     steps: [4]
     expected_results: [3]
+  - id: AC-04
+    description: Bulk Agent selection auto-binds atomically and merges only supplied shared fields.
+    steps: [5]
+    expected_results: [4]
+    forbidden_side_effects: [1]

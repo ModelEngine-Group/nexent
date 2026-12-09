@@ -13,18 +13,22 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
   const editor = await installEditor(page);
   let permission = "EDIT";
   let rejectTool = false;
+  let rejectSelection = false;
+  let selected = true;
+  let hasCredential = true;
   let saved = { max_results: 5, image_filter: true };
   const updates: { entry: string; fields: Record<string, unknown> }[] = [];
-  const configuredFields = ["tavily_api_key"];
+  const selectionAttempts: Record<string, unknown>[] = [];
+  const configuredFields = () => hasCredential ? ["tavily_api_key"] : [];
   const schemas = () => [
-    { name: "tavily_api_key", type: "string", required: true, sensitive: true, configured: true },
+    { name: "tavily_api_key", type: "string", required: true, sensitive: true, configured: hasCredential },
     { name: "max_results", type: "number", required: false, value: saved.max_results },
     { name: "image_filter", type: "boolean", required: false, value: saved.image_filter },
   ];
   const skill = () => ({
     skill_id: skillId, name: skillName, source: "official", permission,
     description: "Tavily fixture Skill", config_schemas: schemas(), config_values: saved,
-    config_source: "tool", configured_fields: configuredFields, tool_id: toolId, enabled: true,
+    config_source: "tool", configured_fields: configuredFields(), tool_id: toolId, enabled: selected,
   });
   const tool = () => ({
     tool_id: toolId, name: toolName, source: "local", params: schemas().map((field) => ({
@@ -42,10 +46,10 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
       status, contentType: "application/json", body: JSON.stringify(body),
     });
     if (endpoint === "/agent/search_info") {
-      return json({ ...editor.draft, permission, skills: [skill()], tools: [tool()] });
+      return json({ ...editor.draft, permission, skills: selected ? [skill()] : [], tools: selected ? [tool()] : [] });
     }
     if (endpoint === "/skills") return json([skill()]);
-    if (endpoint === "/skills/instance/list") return json([skill()]);
+    if (endpoint === "/skills/instance/list") return json(selected ? [skill()] : []);
     if (endpoint === "/tool/list") return json([tool()]);
     if (endpoint === "/skills/instance") {
       expect(searchParams.get("agent_id")).toBe("42");
@@ -54,7 +58,23 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
     }
     if (endpoint === "/tool/search") {
       expect(request.postDataJSON()).toMatchObject({ tool_id: toolId, agent_id: 42 });
-      return json({ config_source: "tool", configured_fields: configuredFields, params: saved, enabled: true });
+      return json({ config_source: "tool", configured_fields: configuredFields(), params: saved, enabled: true });
+    }
+    if (endpoint === "/agent/update") {
+      const body = request.postDataJSON();
+      expect(body).toEqual({ agent_id: 42, enabled_skill_ids: [skillId], skill_instances: [
+        { skill_id: skillId, enabled: true, config_values: expect.any(Object) },
+      ] });
+      const { tavily_api_key: credential, ...fields } = body.skill_instances[0].config_values;
+      selectionAttempts.push({ ...(credential ? { credentialSupplied: true } : {}), ...fields });
+      if (rejectSelection) {
+        rejectSelection = false;
+        return json({ detail: "Controlled selection rejection" }, 409);
+      }
+      hasCredential ||= Boolean(credential);
+      saved = { ...saved, ...fields };
+      selected = true;
+      return json({ agent_id: 42 });
     }
     if (endpoint === "/skills/instance/update" || endpoint === "/tool/update") {
       const body = request.postDataJSON();
@@ -69,7 +89,7 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
       saved = { ...saved, ...fields };
       return entry === "tool" ? json({
         tool_instance: { tool_id: toolId, agent_id: 42, enabled: true, params: saved },
-        config_source: "tool", configured_fields: configuredFields,
+        config_source: "tool", configured_fields: configuredFields(),
       }) : json({ instance: skill() });
     }
     return route.fallback();
@@ -98,6 +118,11 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
     await expect(limit).toBeVisible();
   };
   const assertMasked = () => expect(dialog.locator('input[type="password"]')).toHaveValue("");
+  const drawer = page.getByRole("dialog", { name: label("resourcePicker.addSkill") });
+  const drawerConfig = page.locator('[data-config-variant="skill"]');
+  const openDrawer = () => page.getByTestId("agent-skill-add-entry").click();
+  const confirmSelection = () => drawer.getByRole("button", { name: label("resourcePicker.confirm"), exact: true }).click();
+  const saveDrawerConfig = () => drawerConfig.getByRole("button", { name: label("common.save"), exact: true }).click();
   const steps = contract.expectedIds("steps");
   const assertions = contract.expectedIds("assertions");
 
@@ -152,6 +177,46 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
     await close();
   });
   await contract.step(steps[3], async () => {
+    selected = false;
+    hasCredential = false;
+    saved = { max_results: 5, image_filter: true };
+    await page.reload();
+    await openDrawer();
+    await drawer.getByRole("option", { name: skillName, exact: true }).click();
+    await drawerConfig.locator('input[type="password"]').fill("fixture-local-only");
+    await drawerConfig.getByRole("spinbutton").fill("2");
+    await saveDrawerConfig();
+    await expect(drawerConfig).toHaveCount(0);
+    rejectSelection = true;
+    await confirmSelection();
+    await expect(drawer.getByText("Controlled selection rejection", { exact: true })).toBeVisible();
+    expect(selected).toBe(false);
+    expect(saved).toEqual({ max_results: 5, image_filter: true });
+    await confirmSelection();
+    await expect(drawer).toHaveCount(0);
+    await expect(skillButton).toBeEnabled();
+    await openTool();
+    await expect(limit).toHaveValue("2");
+    await assertMasked();
+    await close();
+  });
+  await contract.step(steps[4], async () => {
+    await openDrawer();
+    await drawer.getByRole("button", { name: label("skillPool.configure"), exact: true }).click();
+    await expect(drawerConfig.getByRole("spinbutton")).toHaveValue("2");
+    await expect(drawerConfig.locator('input[type="password"]')).toHaveValue("");
+    await drawerConfig.getByRole("switch").click();
+    await saveDrawerConfig();
+    await expect(drawerConfig).toHaveCount(0);
+    saved = { ...saved, max_results: 9 };
+    await confirmSelection();
+    await expect(drawer).toHaveCount(0);
+    await openTool();
+    await expect(limit).toHaveValue("9");
+    await expect(images).toHaveAttribute("aria-checked", "false");
+    await close();
+  });
+  await contract.step(steps[5], async () => {
     permission = "READ_ONLY";
     await page.reload();
     await expect(skillButton).toBeDisabled();
@@ -161,7 +226,6 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
     })).toBeDisabled();
   });
   await contract.assertion(assertions[0], async () => {
-    expect(saved).toEqual({ max_results: 11, image_filter: false });
     expect(updates.map(({ entry }) => entry)).toEqual(["skill", "tool", "skill", "tool", "tool"]);
   });
   await contract.assertion(assertions[1], async () => {
@@ -173,5 +237,13 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
   await contract.assertion(assertions[2], async () => {
     expect(editor.updates).toEqual([]);
     expect(editor.unexpectedWrites).toEqual([]);
+  });
+  await contract.assertion(assertions[3], async () => {
+    expect(saved).toEqual({ max_results: 9, image_filter: false });
+    expect(selectionAttempts).toEqual([
+      { credentialSupplied: true, max_results: 2 },
+      { credentialSupplied: true, max_results: 2 },
+      { image_filter: false },
+    ]);
   });
 });

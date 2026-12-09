@@ -2,6 +2,9 @@
 
 """Focused unit checks of shared constructor options."""
 
+from contextlib import nullcontext
+from unittest.mock import Mock
+
 import pytest
 
 
@@ -35,6 +38,38 @@ def test_shared_patch_validates_the_resulting_configuration(invalid):
 
     with pytest.raises(ValidationError):
         merge_shared_values(TOOL, {"tavily_api_key": "fixture"}, invalid)
+
+
+@pytest.mark.parametrize("enabled, expected_fields, expected_tools", [
+    (True, {"max_results": 0, "image_filter": False}, {7}),
+    (False, None, set()),
+])
+def test_bulk_shared_selection_uses_the_draft_identity(monkeypatch, enabled, expected_fields, expected_tools):
+    from contracts.agent import AgentSkillInstanceRequest
+    from management.services.skill import shared_tool
+
+    session = Mock()
+    session.scalars.side_effect = [[], [71]]
+    monkeypatch.setattr(shared_tool, "get_db_session", lambda: nullcontext(session))
+    lock = Mock()
+    monkeypatch.setattr(shared_tool, "_lock", lock)
+    monkeypatch.setattr(shared_tool, "_dependency", lambda *_: {"tool_id": 7})
+    save = Mock()
+    monkeypatch.setattr(shared_tool, "save_skill_binding", save)
+
+    request = AgentSkillInstanceRequest(
+        skill_id=71, enabled=enabled, config_values={"max_results": 0, "image_filter": False},
+    )
+    assert shared_tool.apply_bulk_shared_bindings(42, "tenant", "editor", [request], None, None) == (
+        {71}, expected_tools,
+    )
+    lock.assert_called_once_with(session, 42, "tenant")
+    binding, tenant_id, user_id = save.call_args.args
+    assert (tenant_id, user_id) == ("tenant", "editor")
+    assert save.call_args.kwargs == {"db_session": session}
+    assert binding.model_dump() == {
+        "agent_id": 42, "skill_id": 71, "version_no": 0, "enabled": enabled, "config_values": expected_fields,
+    }
 
 
 def test_runtime_does_not_derive_tool_for_a_shared_binding():

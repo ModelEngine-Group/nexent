@@ -10,7 +10,7 @@ import {
   updateAgentInfo,
   updateToolConfig,
 } from "@/services/agentConfigService";
-import type { Agent, Skill, Tool } from "@/types/agentConfig";
+import type { Agent, SharedSkillConfigEdits, Skill, Tool } from "@/types/agentConfig";
 import {
   AIDP_NON_PERSISTED_PARAM_NAMES,
   isAidpManagedKnowledgeTool,
@@ -64,6 +64,11 @@ export interface AgentSaveTask {
     resolve: () => void;
     reject: (error: unknown) => void;
   };
+  skillSelection?: {
+    configEdits: SharedSkillConfigEdits;
+    resolve: (synced: boolean) => void;
+    reject: (error: unknown) => void;
+  };
 }
 
 export interface PersistedResourceBindings {
@@ -115,6 +120,7 @@ interface AgentStoreState {
   reconcileUnavailableModels: (patch: AgentDraftPatch) => void;
   updateTools: (tools: Tool[]) => void;
   updateSkills: (skills: AgentDraft["skills"]) => void;
+  saveSkillSelection: (skills: Skill[], configEdits?: SharedSkillConfigEdits) => Promise<boolean>;
   updateSubAgentIds: (ids: number[]) => void;
   updateSubAgentRelations: (
     relations: AgentDraft["sub_agent_relations"]
@@ -295,11 +301,17 @@ const applyQueuedPatches = (
   queue: AgentSaveTask[]
 ): AgentDraft | null =>
   queue.reduce(
-    (draft, task) => mergeDraft(draft, task.patch),
+    (draft, task) => task.collaborators || task.skillSelection
+      ? draft
+      : mergeDraft(draft, task.patch),
     savedAgent ? cloneDraft(savedAgent) : null
   );
 
-const toAgentPayload = (agentId: number, patch: AgentDraftPatch) => ({
+const toAgentPayload = (
+  agentId: number,
+  patch: AgentDraftPatch,
+  configEdits?: SharedSkillConfigEdits
+) => ({
   agent_id: agentId,
   ...(patch.name !== undefined ? { name: patch.name } : {}),
   ...(patch.display_name !== undefined
@@ -365,7 +377,9 @@ const toAgentPayload = (agentId: number, patch: AgentDraftPatch) => ({
           .map((skill) => ({
             skill_id: Number(skill.skill_id),
             enabled: true,
-            config_values: skill.config_values ?? {},
+            config_values: skill.config_source === "tool"
+              ? configEdits?.[Number(skill.skill_id)] ?? {}
+              : skill.config_values ?? {},
           }))
           .filter((skill) => Number.isFinite(skill.skill_id)),
       }
@@ -512,7 +526,7 @@ async function processSaveQueue(): Promise<void> {
                 ),
                 expected_related_agents: task.collaborators.expected,
               }
-            : toAgentPayload(task.agentId, task.patch)
+            : toAgentPayload(task.agentId, task.patch, task.skillSelection?.configEdits)
         );
         if (!result.success) {
           throw result.error ?? new Error(result.message);
@@ -528,23 +542,41 @@ async function processSaveQueue(): Promise<void> {
           );
         }
 
+        const readBackSkills = task.skillSelection && task.patch.skills?.some(
+          (skill) => skill.config_source === "tool"
+        );
+        const refreshed = readBackSkills ? await searchAgentInfo(task.agentId, undefined, 0) : undefined;
+        const bindings = refreshed?.success && Number(refreshed.data?.id) === task.agentId
+          ? { skills: refreshed.data?.skills, tools: refreshed.data?.tools }
+          : undefined;
+
         const currentState = useAgentStore.getState();
         if (currentState.agentId !== task.agentId || saveQueue[0] !== task) {
           return;
         }
 
         saveQueue = saveQueue.slice(1);
-        useAgentStore.setState((state) => ({
-          ...(task.collaborators
-            ? { editedAgent: mergeDraft(state.editedAgent, task.patch) }
-            : {}),
-          savedAgent: mergeDraft(state.savedAgent, task.patch),
-          lastSavedAt: Date.now(),
-          lastSaveFailed:
-            drainHadFailure || saveQueue.length > 0
-              ? state.lastSaveFailed
-              : false,
-        }));
+        useAgentStore.setState((state) => {
+          const savedAgent = mergeDraft(state.savedAgent, { ...task.patch, ...bindings });
+          return {
+            ...(task.skillSelection
+              ? { editedAgent: mergeDraft(applyQueuedPatches(savedAgent, saveQueue), pendingDraftPatch) }
+              : task.collaborators
+                ? { editedAgent: mergeDraft(state.editedAgent, task.patch) }
+                : {}),
+            savedAgent,
+            lastSavedAt: Date.now(),
+            lastSaveFailed:
+              drainHadFailure || saveQueue.length > 0
+                ? state.lastSaveFailed
+                : false,
+          };
+        });
+        if (task.skillSelection) {
+          void queryClient.invalidateQueries({ queryKey: ["agentSkillInstances", task.agentId] });
+          if (readBackSkills) void queryClient.invalidateQueries({ queryKey: ["toolInfo"] });
+          task.skillSelection.resolve(!readBackSkills || Boolean(bindings));
+        }
         task.collaborators?.resolve();
       } catch (error) {
         const currentState = useAgentStore.getState();
@@ -570,7 +602,7 @@ async function processSaveQueue(): Promise<void> {
           editedAgent: mergeDraft(
             applyQueuedPatches(
               state.savedAgent,
-              saveQueue.filter((entry) => !entry.collaborators)
+              saveQueue
             ),
             pendingDraftPatch
           ),
@@ -578,6 +610,7 @@ async function processSaveQueue(): Promise<void> {
           saveError:
             error instanceof Error ? error : "Failed to save agent changes",
         }));
+        task.skillSelection?.reject(error);
       }
     }
   } finally {
@@ -644,7 +677,7 @@ export const useAgentStore = create<AgentStoreState>((set) => {
     initialize: (agent) => {
       clearPendingDraftSave();
       saveQueue.forEach((task) =>
-        task.collaborators?.reject(new Error("Agent changed"))
+        (task.collaborators ?? task.skillSelection)?.reject(new Error("Agent changed"))
       );
       saveQueue = [];
       const agentId = Number(agent.id);
@@ -725,6 +758,21 @@ export const useAgentStore = create<AgentStoreState>((set) => {
     },
     updateTools: (tools) => enqueue({ tools }),
     updateSkills: (skills) => enqueue({ skills }),
+    saveSkillSelection: (skills, configEdits = {}) => {
+      const { agentId, isReadOnly, flushDraft } = useAgentStore.getState();
+      if (agentId === null || isReadOnly) {
+        return Promise.reject(new Error("Agent cannot be edited"));
+      }
+      flushDraft();
+      return new Promise((resolve, reject) => {
+        saveQueue = [...saveQueue, {
+          agentId,
+          patch: { skills: cloneDraft(skills) },
+          skillSelection: { configEdits: cloneDraft(configEdits), resolve, reject },
+        }];
+        void processSaveQueue();
+      });
+    },
     updateSubAgentIds: (sub_agent_id_list) => enqueue({ sub_agent_id_list }),
     updateSubAgentRelations: (sub_agent_relations) =>
       enqueue({ sub_agent_relations }),
@@ -826,7 +874,7 @@ export const useAgentStore = create<AgentStoreState>((set) => {
     reset: () => {
       clearPendingDraftSave();
       saveQueue.forEach((task) =>
-        task.collaborators?.reject(new Error("Agent changed"))
+        (task.collaborators ?? task.skillSelection)?.reject(new Error("Agent changed"))
       );
       saveQueue = [];
       failedAutoReconciliationSignatures.clear();

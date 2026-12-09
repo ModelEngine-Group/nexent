@@ -456,8 +456,9 @@ export default function SkillConfigModal({
       const value =
         skillRequiresKbSelection && param.name === kbParamName ? selectedKbIds : param.value;
       if (skill.config_source !== "tool") return { ...param, value };
-      const original = skill.config_values?.[param.name] ??
-        initialParams?.find((field) => field.name === param.name)?.value;
+      const original = skill.config_values && Object.hasOwn(skill.config_values, param.name)
+        ? skill.config_values[param.name]
+        : initialParams.find((field) => field.name === param.name)?.value;
       return {
         ...param,
         value,

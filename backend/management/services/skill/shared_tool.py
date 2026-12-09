@@ -263,7 +263,12 @@ def apply_bulk_shared_bindings(agent_id, tenant_id, user_id, requested_skills, e
                 required_tools.add(_dependency(session, tenant_id, skill_id)["tool_id"])
             if replacing_skills:
                 save_skill_binding(
-                    item or SkillInstanceInfoRequest(agent_id=agent_id, skill_id=skill_id, enabled=enabled),
+                    SkillInstanceInfoRequest(
+                        agent_id=agent_id,
+                        skill_id=skill_id,
+                        enabled=enabled,
+                        config_values=item.config_values if item is not None and enabled else None,
+                    ),
                     tenant_id, user_id, db_session=session,
                 )
         handled_tools = set(required_tools)

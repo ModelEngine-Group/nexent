@@ -19,12 +19,15 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend"), str(ROOT / "sdk")]
 
 from backend.http.server.exception_handlers import register_exception_handlers
+from infrastructure.rdb import agent_snapshot_records
+from management.api.agent import agent as agent_api
 from management.api.skill import skill as skill_api
 from management.api.tool import tool_config as tool_api
 from management.db.agent import repository as agent_db
 from management.db.models import AgentInfo, SkillInfo, SkillInstance, SkillToolRelation, ToolInfo, ToolInstance
 from management.db.skill import repository as skill_db
 from management.db.tool import repository as tool_db
+from management.services.agent import service as agent_service
 from management.services.configuration import resource_denylist
 from management.services.skill import service, shared_tool, transfer
 from management.services.tool import configuration, discovery
@@ -57,15 +60,21 @@ def app_client(monkeypatch, tmp_path):
                 with Session(engine) as session, session.begin():
                     yield session
 
-        for module in (agent_db, service, shared_tool, skill_db, tool_db):
+        for module in (agent_db, agent_snapshot_records, service, shared_tool, skill_db, tool_db):
             monkeypatch.setattr(module, "get_db_session", sessions)
         no_policy = lambda *args, **kwargs: None
         for module in (resource_denylist, shared_tool):
             monkeypatch.setattr(module, "require_skill_allowed", no_policy)
             monkeypatch.setattr(module, "require_tool_allowed", no_policy)
-        for module in (skill_api, tool_api):
+        for module in (agent_api, skill_api, tool_api):
             monkeypatch.setattr(module, "get_current_user_id", lambda _: ("editor", TENANT))
             monkeypatch.setattr(module, "record_security_event", no_policy)
+        monkeypatch.setattr(agent_service, "get_user_tenant_by_user_id", lambda _: {})
+        monkeypatch.setattr(agent_service, "resolve_agent_list_permission", lambda **_: "EDIT")
+        monkeypatch.setattr(agent_service, "update_agent", no_policy)
+        monkeypatch.setattr(resource_denylist, "load_tool_denylist", lambda *_: resource_denylist.ToolDenylist(
+            frozenset(), frozenset(),
+        ))
         monkeypatch.setattr(skill_api, "require_agent_draft_edit", no_policy)
         monkeypatch.setattr(configuration, "require_agent_draft_edit", no_policy)
         monkeypatch.setattr(service, "get_config_snapshot", lambda: {"MAX_SKILL_UPLOAD_SIZE_MB": 1, "MAX_SKILLS_PER_TENANT": 30})
@@ -92,6 +101,7 @@ def app_client(monkeypatch, tmp_path):
 
         app = FastAPI()
         register_exception_handlers(app)
+        app.include_router(agent_api.agent_config_router)
         app.include_router(skill_api.router)
         app.include_router(tool_api.router)
         monkeypatch.setattr(tool_api, "search_tool_info_impl", discovery.search_tool_info_impl)
@@ -193,3 +203,45 @@ def test_trusted_skill_and_tool_share_a_transactional_binding(app_client, monkey
     _ok(client.post("/skills/instance/update", json={**skill_request, "enabled": False}))
     assert _ok(client.post("/tool/search", json=tool_request))["enabled"]
     _ok(client.post("/tool/update", json={**tool_request, "enabled": False, "params": {}}))
+
+
+@pytest.mark.case_id("SKILL-TOOL-CONFIG-D2-001")
+@pytest.mark.stage("D2")
+def test_bulk_skill_selection_auto_binds_and_merges_shared_fields(app_client, monkeypatch):
+    client, sessions, _, _ = app_client
+    assert _ok(client.post("/skills/install", json={"skill_names": [PACKAGE]}))["installed"] == [f"{PACKAGE}_1"]
+    with sessions() as session:
+        skill_id = session.scalar(select(SkillInfo.skill_id).where(SkillInfo.skill_name == f"{PACKAGE}_1"))
+
+    def select_skill(fields):
+        return client.post("/agent/update", json={
+            "agent_id": 1, "enabled_skill_ids": [skill_id],
+            "skill_instances": [{"skill_id": skill_id, "enabled": True, "config_values": fields}],
+        })
+
+    def reject_skill_write(*args, **kwargs):
+        raise RuntimeError("Injected selection write failure")
+
+    _ok(select_skill({}), 400)
+    with monkeypatch.context() as context:
+        context.setattr(shared_tool, "create_or_update_skill_by_skill_info", reject_skill_write)
+        _ok(select_skill({"tavily_api_key": "fixture-selection-key", "max_results": 0}), 500)
+    with sessions() as session:
+        assert session.scalars(select(SkillInstance)).all() == []
+        assert session.scalars(select(ToolInstance)).all() == []
+
+    _ok(select_skill({"tavily_api_key": "fixture-selection-key", "max_results": 0}))
+    tool_request = {"tool_id": 70, "agent_id": 1, "enabled": True}
+    _ok(client.post("/tool/update", json={**tool_request, "params": {"max_results": 7}}))
+    _ok(select_skill({"image_filter": False}))
+    _ok(select_skill({}))
+    skill = _ok(client.get("/skills/instance", params={"agent_id": 1, "skill_id": skill_id}))
+    tool = _ok(client.post("/tool/search", json=tool_request))
+    assert skill["config_values"] == tool["params"] == {"max_results": 7, "image_filter": False}
+    assert skill["configured_fields"] == tool["configured_fields"] == ["tavily_api_key"]
+    with sessions() as session:
+        skill_instance = session.scalars(select(SkillInstance)).one()
+        tool_instance = session.scalars(select(ToolInstance)).one()
+        assert skill_instance.enabled and skill_instance.uses_shared_tool_config
+        assert skill_instance.config_values is None
+        assert tool_instance.enabled and tool_instance.params["tavily_api_key"] == "fixture-selection-key"
