@@ -23,7 +23,6 @@ from management.services.permission.identity.groups import (
     batch_delete_groups, batch_move_groups, remove_group_members
 )
 from management.services.permission.identity.tenants import get_tenant_info
-from management.services.permission.identity.session import get_current_user_id
 from permissions.models import CurrentUser
 from permissions.tenant_scope import resolve_tenant_scope
 
@@ -190,7 +189,9 @@ async def batch_move_groups_endpoint(
         logger.warning(f"Unauthorized batch group move attempt: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
     except Exception as exc:
-        logger.error(f"Unexpected error during batch group move: {str(exc)}")
+        # The service leaves anything that is not a rejection of one group to
+        # this handler, so the traceback is what identifies the real cause.
+        logger.error(f"Unexpected error during batch group move: {str(exc)}", exc_info=True)
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to move groups")
 
 

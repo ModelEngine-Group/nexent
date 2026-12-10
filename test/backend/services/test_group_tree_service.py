@@ -268,38 +268,35 @@ def test_create_group_hierarchy_rejections_propagate(mock_get_user, mock_add_gro
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Rename scoped to siblings
+# Rename: the sibling check belongs to modify_group, inside the tenant lock
 # ──────────────────────────────────────────────────────────────────────────────
 
 @patch(f'{SERVICE}.modify_group')
-@patch(f'{SERVICE}.check_sibling_name_exists')
 @patch(f'{SERVICE}.query_groups')
 @patch(f'{SERVICE}.get_user_tenant_by_user_id')
-def test_update_group_same_parent_duplicate_rejected(mock_get_user, mock_query, mock_check, mock_modify, admin_user):
+def test_update_group_same_parent_duplicate_rejected(mock_get_user, mock_query, mock_modify, admin_user):
+    """The rejection comes from the locked check in modify_group and reaches the caller unchanged."""
     mock_get_user.return_value = admin_user
     mock_query.return_value = {"group_id": 12, "tenant_id": "t1", "parent_group_id": 5}
-    mock_check.return_value = True
+    mock_modify.side_effect = ValidationError("Group name 'Dup' already exists under this parent")
 
     with pytest.raises(ValidationError, match="already exists under this parent"):
         update_group(12, {"group_name": "Dup"}, "admin-1")
 
-    mock_check.assert_called_once_with("t1", "Dup", 5, exclude_group_id=12)
-    mock_modify.assert_not_called()
+    mock_modify.assert_called_once_with(group_id=12, updates={"group_name": "Dup"}, updated_by="admin-1")
 
 
 @patch(f'{SERVICE}.modify_group')
-@patch(f'{SERVICE}.check_sibling_name_exists')
 @patch(f'{SERVICE}.query_groups')
 @patch(f'{SERVICE}.get_user_tenant_by_user_id')
-def test_update_group_name_under_different_parent_allowed(mock_get_user, mock_query, mock_check, mock_modify, admin_user):
-    """The check is scoped to the group's own parent, so other parents' names do not block."""
+def test_update_group_name_under_different_parent_allowed(mock_get_user, mock_query, mock_modify, admin_user):
+    """A name that no sibling under the group's own parent uses is written."""
     mock_get_user.return_value = admin_user
     mock_query.return_value = {"group_id": 12, "tenant_id": "t1", "parent_group_id": 5}
-    mock_check.return_value = False
     mock_modify.return_value = True
 
     assert update_group(12, {"group_name": "Nursing"}, "admin-1") is True
-    mock_check.assert_called_once_with("t1", "Nursing", 5, exclude_group_id=12)
+    mock_modify.assert_called_once_with(group_id=12, updates={"group_name": "Nursing"}, updated_by="admin-1")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

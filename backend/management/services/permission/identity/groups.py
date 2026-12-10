@@ -23,9 +23,7 @@ from management.db.configuration.tenant import (
 from management.db.identity.group import (
     add_group,
     add_user_to_group,
-    check_sibling_name_exists,
     check_user_in_group,
-    count_group_users,
     count_users_by_group_ids,
     modify_group,
     move_group_subtree,
@@ -471,17 +469,9 @@ def update_group(group_id: int, updates: Dict[str, Any], user_id: str) -> bool:
         raise NotFoundException(f"Group {group_id} not found")
     _require_group_in_tenant(group, user_info)
 
-    tenant_id = group.get("tenant_id")
-
-    # Check sibling name uniqueness under the group's current parent (when
-    # updating group_name); modify_group re-checks inside the tenant lock.
-    if "group_name" in updates and updates["group_name"]:
-        if check_sibling_name_exists(
-            tenant_id, updates["group_name"], group.get("parent_group_id"), exclude_group_id=group_id
-        ):
-            raise ValidationError(f"Group name '{updates['group_name']}' already exists under this parent")
-
-    # Update group
+    # Sibling name uniqueness is checked by modify_group inside the tenant
+    # lock, the only place where the answer cannot be outdated by a concurrent
+    # rename before the update is written.
     success = modify_group(
         group_id=group_id,
         updates=updates,
@@ -677,6 +667,9 @@ def batch_move_groups(group_ids: List[int], new_parent_id: Optional[int], user_i
             or foreign parent group
         UnauthorizedError: When user doesn't have permission
         ValidationError: When no group ID is supplied
+
+    Any other error raised while moving one group, such as a database failure,
+    propagates: it is not recorded as a rejection of that group.
     """
     if not group_ids:
         raise ValidationError("group_ids is required for batch moving")
@@ -713,7 +706,11 @@ def batch_move_groups(group_ids: List[int], new_parent_id: Optional[int], user_i
         try:
             updated_count = move_group_subtree(group_id=group_id, new_parent_id=new_parent_id, updated_by=user_id)
             moved.append({"group_id": group_id, "updated_count": updated_count})
-        except Exception as exc:
+        except (NotFoundException, ValidationError) as exc:
+            # Only a rejected group is reported here. Any other failure, such
+            # as a database error, is not a verdict on this one group: the
+            # same condition would reject or corrupt the groups still to be
+            # moved, so it is left to the API layer to answer with an error.
             logger.warning(f"Batch move skipped group {group_id}: {str(exc)}")
             failed.append({"group_id": group_id, "reason": str(exc)})
 
@@ -940,27 +937,6 @@ def get_group_users(group_id: int, *, tenant_id: str | None = None) -> List[Dict
                 })
 
     return enrich_cas_usernames(filtered_users, {"cas_username": "id"})
-
-
-def get_group_user_count(group_id: int) -> int:
-    """
-    Get user count in a group.
-
-    Args:
-        group_id (int): Group ID
-
-    Returns:
-        int: Number of users in the group
-
-    Raises:
-        NotFoundException: When group not found
-    """
-    # Check if group exists
-    group = query_groups(group_id)
-    if not group:
-        raise NotFoundException(f"Group {group_id} not found")
-
-    return count_group_users(group_id)
 
 
 def add_user_to_groups(user_id: str, group_ids: List[int], current_user_id: str) -> List[Dict[str, Any]]:

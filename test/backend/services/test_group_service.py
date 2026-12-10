@@ -38,7 +38,6 @@ from management.services.permission.identity.groups import (
     add_user_to_single_group,
     remove_user_from_single_group,
     get_group_users,
-    get_group_user_count,
     add_user_to_groups,
     update_group_members,
     batch_delete_groups,
@@ -259,7 +258,7 @@ def test_get_groups_by_tenant_empty_list(mock_query_groups_by_tenant, mock_count
     assert result["total"] == 0
     assert len(result["groups"]) == 0
     mock_query_groups_by_tenant.assert_called_once_with("test_tenant", 1, 10, "created_at", "desc")
-    # count_group_users should not be called when there are no groups
+    # No member count is read when there are no groups
     assert mock_count_users.call_count == 0
 
 
@@ -382,14 +381,12 @@ def test_create_group_user_not_found(mock_get_user):
 
 
 @patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.check_sibling_name_exists')
 @patch('management.services.permission.identity.groups.query_groups')
 @patch('management.services.permission.identity.groups.modify_group')
-def test_update_group_success(mock_modify_group, mock_query_groups, mock_check_name, mock_get_user, mock_user_info, mock_group_info):
-    """Test updating group successfully; rename check is scoped to the group's parent"""
+def test_update_group_success(mock_modify_group, mock_query_groups, mock_get_user, mock_user_info, mock_group_info):
+    """Test updating group successfully; the rename is written by modify_group"""
     mock_get_user.return_value = mock_user_info
     mock_query_groups.return_value = mock_group_info
-    mock_check_name.return_value = False  # Name doesn't exist under this parent
     mock_modify_group.return_value = True
 
     result = update_group(
@@ -403,12 +400,6 @@ def test_update_group_success(mock_modify_group, mock_query_groups, mock_check_n
         group_id=123,
         updates={"group_name": "Updated Group"},
         updated_by="test_user"
-    )
-    mock_check_name.assert_called_once_with(
-        mock_group_info["tenant_id"],
-        "Updated Group",
-        mock_group_info["parent_group_id"],
-        exclude_group_id=123
     )
 
 
@@ -456,25 +447,26 @@ def test_update_group_unauthorized_role(mock_get_user, mock_user_info):
 
 @patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
 @patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.check_sibling_name_exists')
-def test_update_group_duplicate_name(mock_check_name, mock_query_groups, mock_get_user, mock_user_info, mock_group_info):
-    """Test updating group with a sibling duplicate name under the same parent"""
+@patch('management.services.permission.identity.groups.modify_group')
+def test_update_group_duplicate_name(mock_modify_group, mock_query_groups, mock_get_user, mock_user_info, mock_group_info):
+    """A sibling duplicate name is rejected by the one check that runs inside the tenant lock
+
+    modify_group owns that check. The service must not repeat it beforehand
+    without the lock, where a concurrent rename could invalidate the answer.
+    """
     mock_get_user.return_value = mock_user_info
     mock_query_groups.return_value = mock_group_info
-    mock_check_name.return_value = True  # Simulate name already exists under this parent
+    mock_modify_group.side_effect = ValidationError("Group name 'Test Group' already exists under this parent")
 
-    with pytest.raises(ValidationError, match="Group name 'Test Group' already exists"):
+    with pytest.raises(ValidationError, match="already exists under this parent"):
         update_group(
             group_id=123,
             updates={"group_name": "Test Group"},  # Trying to rename to existing sibling name
             user_id="test_user"
         )
 
-    mock_check_name.assert_called_once_with(
-        mock_group_info["tenant_id"],
-        "Test Group",
-        mock_group_info["parent_group_id"],
-        exclude_group_id=123
+    mock_modify_group.assert_called_once_with(
+        group_id=123, updates={"group_name": "Test Group"}, updated_by="test_user"
     )
 
 
@@ -644,28 +636,6 @@ def test_get_group_users_success(mock_query_users, mock_query_groups, mock_get_u
     mock_query_users.assert_called_once_with(123)
     # get_user_tenant_by_user_id should be called for each user
     assert mock_get_user.call_count == 2
-
-
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.count_group_users')
-def test_get_group_user_count_success(mock_count_users, mock_query_groups, mock_group_info):
-    """Test getting group user count successfully"""
-    mock_query_groups.return_value = mock_group_info
-    mock_count_users.return_value = 5
-
-    result = get_group_user_count(123)
-
-    assert result == 5
-    mock_count_users.assert_called_once_with(123)
-
-
-@patch('management.services.permission.identity.groups.query_groups')
-def test_get_group_user_count_group_not_found(mock_query_groups):
-    """Test getting user count for non-existent group"""
-    mock_query_groups.return_value = None
-
-    with pytest.raises(NotFoundException, match="Group 123 not found"):
-        get_group_user_count(123)
 
 
 @patch('management.services.permission.identity.groups.add_user_to_single_group')
@@ -1013,11 +983,11 @@ def test_batch_delete_groups_never_checks_children_or_members(mock_remove_subtre
     }
 
     with patch('management.services.permission.identity.groups.remove_empty_group') as mock_guarded_delete, \
-         patch('management.services.permission.identity.groups.count_group_users') as mock_users:
+         patch('management.services.permission.identity.groups.get_group_users') as mock_members:
         batch_delete_groups(group_ids=[1], user_id="test_user")
 
     mock_guarded_delete.assert_not_called()
-    mock_users.assert_not_called()
+    mock_members.assert_not_called()
 
 
 def test_batch_delete_groups_requires_ids():

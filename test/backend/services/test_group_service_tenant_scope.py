@@ -121,10 +121,9 @@ def fake_sessions():
 
 @pytest.mark.parametrize("write, db_function, db_result", SINGLE_WRITES)
 @pytest.mark.parametrize("record", ADMIN_RECORDS)
-@patch(f"{SERVICE}.check_sibling_name_exists", return_value=False)
 @patch(f"{SERVICE}.query_groups")
 @patch(f"{SERVICE}.get_user_tenant_by_user_id")
-def test_admin_write_on_a_foreign_group_is_rejected(mock_get_user, mock_query, mock_sibling_check,
+def test_admin_write_on_a_foreign_group_is_rejected(mock_get_user, mock_query,
                                                     record, write, db_function, db_result):
     """An ADMIN may not rename, delete or move a group of another tenant."""
     mock_get_user.return_value = record
@@ -141,10 +140,9 @@ def test_admin_write_on_a_foreign_group_is_rejected(mock_get_user, mock_query, m
 
 
 @pytest.mark.parametrize("write, db_function, db_result", SINGLE_WRITES)
-@patch(f"{SERVICE}.check_sibling_name_exists", return_value=False)
 @patch(f"{SERVICE}.query_groups")
 @patch(f"{SERVICE}.get_user_tenant_by_user_id")
-def test_admin_write_on_an_own_group_proceeds(mock_get_user, mock_query, mock_sibling_check,
+def test_admin_write_on_an_own_group_proceeds(mock_get_user, mock_query,
                                               admin, write, db_function, db_result):
     """The tenant check is a boundary, not a blanket block: the caller's own group passes."""
     mock_get_user.return_value = admin
@@ -157,10 +155,9 @@ def test_admin_write_on_an_own_group_proceeds(mock_get_user, mock_query, mock_si
 
 
 @pytest.mark.parametrize("write, db_function, db_result", SINGLE_WRITES)
-@patch(f"{SERVICE}.check_sibling_name_exists", return_value=False)
 @patch(f"{SERVICE}.query_groups")
 @patch(f"{SERVICE}.get_user_tenant_by_user_id")
-def test_su_write_reaches_a_foreign_group(mock_get_user, mock_query, mock_sibling_check,
+def test_su_write_reaches_a_foreign_group(mock_get_user, mock_query,
                                           super_admin, write, db_function, db_result):
     """SU is the platform administrator and may act on the group of any tenant."""
     mock_get_user.return_value = super_admin
@@ -173,10 +170,9 @@ def test_su_write_reaches_a_foreign_group(mock_get_user, mock_query, mock_siblin
 
 
 @pytest.mark.parametrize("write, db_function, db_result", SINGLE_WRITES)
-@patch(f"{SERVICE}.check_sibling_name_exists", return_value=False)
 @patch(f"{SERVICE}.query_groups")
 @patch(f"{SERVICE}.get_user_tenant_by_user_id")
-def test_admin_without_a_tenant_cannot_write_any_group(mock_get_user, mock_query, mock_sibling_check,
+def test_admin_without_a_tenant_cannot_write_any_group(mock_get_user, mock_query,
                                                        write, db_function, db_result):
     """A caller record without a tenant matches no group, so the check fails closed."""
     mock_get_user.return_value = {"user_id": "admin-a", "tenant_id": None, "user_role": "ADMIN"}
