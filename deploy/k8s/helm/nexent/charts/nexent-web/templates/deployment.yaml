@@ -1,6 +1,8 @@
-{{- $global := default dict .Values.global -}}
-{{- $sharedStorage := default dict $global.sharedStorage -}}
-{{- $projectConfigStorage := default dict $sharedStorage.projectConfig -}}
+{{- $mode := default "disabled" .Values.global.webHttpsMode -}}
+{{- if not (has $mode (list "disabled" "custom" "self-signed")) }}{{ fail "Invalid global.webHttpsMode" }}{{ end -}}
+{{- $tls := ne $mode "disabled" -}}
+{{- $sharedStorage := default dict .Values.global.sharedStorage -}}
+{{- $logsStorage := default dict $sharedStorage.logs -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,7 +15,7 @@ metadata:
 spec:
   replicas: {{ ternary 0 .Values.replicaCount (default false .Values.global.businessPaused) }}
   strategy:
-{{ toYaml .Values.strategy | indent 4 }}
+    type: Recreate
   selector:
     matchLabels:
       app: nexent-web
@@ -23,6 +25,7 @@ spec:
         app: nexent-web
       annotations:
         checksum/nexent-env: {{ dig "rolloutChecksums" "env" "" .Values.global | quote }}
+        checksum/web-tls: {{ toJson .Values.tls | sha256sum | quote }}
         checksum/nexent-web-image: {{ dig "rolloutChecksums" "webImage" "" .Values.global | quote }}
     spec:
       containers:
@@ -31,47 +34,53 @@ spec:
           imagePullPolicy: {{ .Values.images.web.pullPolicy }}
           ports:
             - containerPort: 3000
-              name: http
-          envFrom:
-            - configMapRef:
-                name: nexent-config
+              name: web
           env:
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             - name: TZ
               valueFrom:
                 configMapKeyRef:
                   name: nexent-config
                   key: TZ
-            - name: HOSTNAME
-              value: "0.0.0.0"
-            - name: HTTP_BACKEND
-              value: "http://nexent-gateway:5013"
-            - name: WS_BACKEND
-              value: "ws://nexent-gateway:5013"
-            - name: RUNTIME_HTTP_BACKEND
-              value: "http://nexent-gateway:5013"
-            - name: MINIO_ENDPOINT
-              value: "http://nexent-minio:9000"
-            - name: DEPLOYMENT_VERSION
-              value: {{ .Values.global.deploymentVersion | quote }}
-            - name: NEXENT_AUTH_COOKIE_SECURE
-              value: {{ .Values.config.authCookieSecure | quote }}
+            - name: NEXENT_HTTPS_MODE
+              value: {{ $mode | quote }}
+            - name: NEXT_PUBLIC_BASE_PATH
+              value: {{ default "" .Values.global.webBasePath | quote }}
             - name: SHARE_BASE_URL
               value: {{ .Values.config.shareBaseUrl | quote }}
+            - name: NEXT_PUBLIC_SHARE_BASE_URL
+              value: {{ .Values.config.nextPublicShareBaseUrl | quote }}
+            {{- range list "LOG_ROTATION_INTERVAL" "LOG_MAX_BYTES" "LOG_BACKUP_COUNT" }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: nexent-env
+                  key: {{ . }}
+                  optional: true
+            {{- end }}
             - name: PROXY_TIMEOUT_MS
               value: {{ .Values.config.proxyTimeoutMs | quote }}
-            - name: PROXY_WS_TIMEOUT_MS
-              value: {{ .Values.config.proxyWsTimeoutMs | quote }}
             - name: SSE_PROXY_TIMEOUT_MS
               value: {{ .Values.config.sseProxyTimeoutMs | quote }}
-            - name: MODEL_ENGINE_ENABLED
-              value: {{ .Values.config.modelEngine.enabled | quote }}
-            - name: PROJECT_CONFIG_DIR
-              value: "/mnt/nexent-data/project-config"
-            - name: FILE_UPLOAD_SIZE_LIMIT
-              value: {{ .Values.config.fileUploadSizeLimit | quote }}
           volumeMounts:
-            - name: nexent-project-config
-              mountPath: /mnt/nexent-data/project-config
+            - name: nexent-logs
+              mountPath: /mnt/nexent-data/logs/web
+              subPathExpr: web/$(POD_UID)
+            - name: nexent-logs
+              mountPath: /mnt/nexent-data/logs/web-history
+              subPath: web
+              readOnly: true
+            - name: nexent-web-routes
+              mountPath: /etc/nexent-web/routes.d
+              readOnly: true
+{{- if $tls }}
+            - name: tls
+              mountPath: /etc/nginx/ssl
+              readOnly: true
+{{- end }}
           resources:
             requests:
               memory: {{ .Values.resources.web.requests.memory }}
@@ -81,25 +90,37 @@ spec:
               cpu: {{ .Values.resources.web.limits.cpu }}
           startupProbe:
             httpGet:
-              path: /
+              path: /healthz
               port: 3000
+              scheme: {{ ternary "HTTPS" "HTTP" $tls }}
             initialDelaySeconds: {{ .Values.probes.startup.initialDelaySeconds }}
             periodSeconds: {{ .Values.probes.startup.periodSeconds }}
             timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
             failureThreshold: {{ .Values.probes.startup.failureThreshold }}
           livenessProbe:
             httpGet:
-              path: /
+              path: /healthz
               port: 3000
+              scheme: {{ ternary "HTTPS" "HTTP" $tls }}
             initialDelaySeconds: 10
             periodSeconds: 10
           readinessProbe:
             httpGet:
-              path: /
+              path: /healthz
               port: 3000
+              scheme: {{ ternary "HTTPS" "HTTP" $tls }}
             initialDelaySeconds: 5
             periodSeconds: 5
       volumes:
-        - name: nexent-project-config
+        - name: nexent-logs
           persistentVolumeClaim:
-            claimName: {{ default "nexent-project-config" $projectConfigStorage.existingClaim }}
+            claimName: {{ default "nexent-logs" $logsStorage.existingClaim }}
+        - name: nexent-web-routes
+          configMap:
+            name: nexent-web-routes
+            optional: true
+{{- if $tls }}
+        - name: tls
+          secret:
+            secretName: nexent-web-tls
+{{- end }}

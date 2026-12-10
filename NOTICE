@@ -22,7 +22,7 @@ license, copyright notices, and attribution requirements.
 | Model Context Protocol Python SDK | MIT License | https://github.com/modelcontextprotocol/python-sdk |
 | openJiuwen | Apache License 2.0 | https://gitcode.com/openJiuwen/agent-core |
 | OpenAI Python library | Apache License 2.0 | https://github.com/openai/openai-python |
-| Next.js | MIT License | https://github.com/vercel/next.js |
+| Vite | MIT License | https://github.com/vitejs/vite |
 | React | MIT License | https://github.com/facebook/react |
 | Ant Design | MIT License | https://github.com/ant-design/ant-design |
 | assistant-ui | MIT License | https://github.com/assistant-ui/assistant-ui |
@@ -33,7 +33,7 @@ license, copyright notices, and attribution requirements.
 This list is not exhaustive. The dependency declarations in
 `backend/pyproject.toml`, `sdk/pyproject.toml`, `frontend/package.json`, and
 `doc/package.json` identify the current direct dependencies. Where lockfiles
-are present, including `backend/uv.lock` and `frontend/pnpm-lock.yaml`, they
+are present, including `backend/uv.lock` and `frontend/package-lock.json`, they
 also record the dependency graph resolved for a particular build.
 
 Distributors must preserve all notices and license texts required by those

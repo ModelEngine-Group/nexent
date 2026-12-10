@@ -1,0 +1,6 @@
+{{- $gateway := index .Values "nexent-gateway" -}}
+{{- if and $gateway.enabled $gateway.deploymentRenderedByParent -}}
+{{- $web := index .Values "nexent-web" | default dict -}}
+{{- $config := $web.config | default dict -}}
+{{ include "nexent-gateway.deployment" (dict "Values" $gateway "authCookieSecure" $config.authCookieSecure) }}
+{{- end -}}

@@ -485,15 +485,6 @@ render_infrastructure_runtime_values() {
   printf '{}\n' > "$output_file"
 }
 
-effective_northbound_api_server() {
-  local gateway_url="http://nexent-gateway:5013/api"
-  local configured="${NORTHBOUND_API_SERVER:-$gateway_url}"
-  case "$configured" in
-    http://nexent-northbound:5013/api) printf '%s' "$gateway_url" ;;
-    *) printf '%s' "$configured" ;;
-  esac
-}
-
 render_k8s_runtime_config_values() {
   local output_file="$1"
   local file
@@ -528,9 +519,6 @@ render_k8s_runtime_config_values() {
     printf '      port: %s\n' "$(yaml_quote "${POSTGRES_PORT:-5432}")"
     printf '      db: %s\n' "$(yaml_quote "${POSTGRES_DB:-nexent}")"
     printf '      user: %s\n' "$(yaml_quote "${POSTGRES_USER:-root}")"
-    # Web does not load the backend env Secret; keep its Northbound proxy URL.
-    echo "    services:"
-    printf '      northboundServer: %s\n' "$(yaml_quote "$(effective_northbound_api_server)")"
     # These inputs also supply defaults for runtime state and worker concurrency.
     echo "    redis:"
     printf '      url: %s\n' "$(yaml_quote "$(env_or_default REDIS_URL "redis://nexent-redis:6379/0")")"
@@ -540,6 +528,9 @@ render_k8s_runtime_config_values() {
     echo "  config:"
     printf '    authCookieSecure: %s\n' "$(yaml_quote "${NEXENT_AUTH_COOKIE_SECURE:-true}")"
     printf '    shareBaseUrl: %s\n' "$(yaml_quote "${SHARE_BASE_URL:-}")"
+    printf '    nextPublicShareBaseUrl: %s\n' "$(yaml_quote "${NEXT_PUBLIC_SHARE_BASE_URL:-}")"
+    echo "nexent-config:"
+    echo "  config:"
     printf '    fileUploadSizeLimit: %s\n' "$(yaml_quote "$(env_or_default FILE_UPLOAD_SIZE_LIMIT "10")")"
 
   } > "$output_file"
@@ -718,7 +709,7 @@ update_values_yaml() {
 
   deployment_apply_image_source
   deployment_prepare_monitoring_env k8s || exit 1
-  deployment_https_prepare || exit 1
+  deployment_https_prepare k8s || exit 1
   deployment_render_helm_values "$GENERATED_VALUES"
   deployment_render_helm_values "$INFRASTRUCTURE_GENERATED_VALUES"
   render_k8s_runtime_config_values "$GENERATED_RUNTIME_VALUES"
@@ -1438,6 +1429,10 @@ generate_auth_secret() {
 
 # Pull MCP Docker image to local host (best-effort)
 pull_mcp_image() {
+    # Locally imported Kubernetes images may exist only in containerd.
+    if [ "${NEXENT_DEPLOYMENT_OFFLINE:-false}" = true ] && [ -z "${DEPLOYMENT_IMAGE_REGISTRY_PREFIX:-}" ]; then
+        return 0
+    fi
     echo "=========================================="
     echo "  MCP Image Pull"
     echo "=========================================="
@@ -1482,6 +1477,10 @@ pull_mcp_image() {
 
 # Pull sandbox Docker image to local host (best-effort)
 pull_sandbox_image() {
+    # Locally imported Kubernetes images may exist only in containerd.
+    if [ "${NEXENT_DEPLOYMENT_OFFLINE:-false}" = true ] && [ -z "${DEPLOYMENT_IMAGE_REGISTRY_PREFIX:-}" ]; then
+        return 0
+    fi
     echo "=========================================="
     echo "  Sandbox Image Pull"
     echo "=========================================="
@@ -1529,14 +1528,21 @@ render_runtime_secret_values() {
     local monitoring_env_data="      {}"
     local monitoring_env_file
 
-    root_env_data="$(k8s_env_file_data "$ROOT_ENV_FILE" 6)" || return 1
+    local web_scheme=http
+    if [ "${DEPLOYMENT_HTTPS_MODE:-disabled}" != disabled ]; then
+        web_scheme=https
+    fi
+    local web_prefix="${NEXT_PUBLIC_BASE_PATH:-}"
+    local web_callback_base="${web_scheme}://localhost:30000${web_prefix%/}"
+    root_env_data="$(OAUTH_CALLBACK_BASE_URL="$web_callback_base" CAS_CALLBACK_BASE_URL="$web_callback_base" \
+        k8s_env_file_data "$ROOT_ENV_FILE" 6)" || return 1
     monitoring_env_file="$(deployment_monitoring_env_file)"
     if [ -f "$monitoring_env_file" ]; then
         monitoring_env_data="$(k8s_env_file_data "$monitoring_env_file" 6)" || return 1
     fi
 
     env_checksum="$(deployment_env_values_checksum)"
-    env_checksum="$(deployment_sha256_string "${env_checksum}|root=${root_env_data}|monitoring=${monitoring_env_data}|northbound=$(effective_northbound_api_server)|sandboxMode=${DEPLOYMENT_SANDBOX_MODE:-lightweight}|mcp=${NEXENT_MCP_DOCKER_IMAGE:-}|sandbox=${NEXENT_SANDBOX_IMAGE:-}")"
+    env_checksum="$(deployment_sha256_string "${env_checksum}|root=${root_env_data}|monitoring=${monitoring_env_data}|sandboxMode=${DEPLOYMENT_SANDBOX_MODE:-lightweight}|mcp=${NEXENT_MCP_DOCKER_IMAGE:-}|sandbox=${NEXENT_SANDBOX_IMAGE:-}")"
     sql_checksum="$(sql_files_checksum)"
 
     {
@@ -1801,9 +1807,9 @@ apply() {
     pull_sandbox_image
 
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-        deployment_log "部署完成。应用地址：http://localhost:30000"
+        deployment_log "请使用选定的协议，通过节点 IP 的 30000 端口访问 nexent-web。"
     else
-        deployment_log "Deployment completed. Application URL: http://localhost:30000"
+        deployment_log "Access nexent-web on port 30000 of a cluster node using the selected protocol."
     fi
     if [ "$ENABLE_OPENSSH" = "true" ]; then
         if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then

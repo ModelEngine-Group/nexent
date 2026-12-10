@@ -169,6 +169,10 @@ echo "$OFFLINE_HELP" | grep -q -- '--include-sandbox-full BOOL' || fail "offline
 echo "$OFFLINE_HELP" | grep -q -- '--package-name NAME' || fail "offline package help should document --package-name"
 
 SANDBOX_DRY_RUN="$(DEPLOYMENT_LANG=en bash "$PROJECT_ROOT/deploy/offline/build_offline_package.sh" --version v2.2.0 --platform amd64 --components infrastructure,application --image-source general --target docker --dry-run)"
+echo "$SANDBOX_DRY_RUN" | grep -Fxq 'nexent/nexent-web:v2.2.0' || fail "the application package should include its Web image"
+if echo "$SANDBOX_DRY_RUN" | grep -Eq '(^|/)nginx:'; then
+  fail "the application package should use the Web image for TLS"
+fi
 echo "$SANDBOX_DRY_RUN" | grep -q 'Include Sandbox image: true' || fail "offline dry-run should show that the Sandbox image is enabled by default"
 echo "$SANDBOX_DRY_RUN" | grep -q 'nexent/nexent-sandbox:v2.2.0' || fail "offline packages should include the Sandbox image by default"
 ! echo "$SANDBOX_DRY_RUN" | grep -q 'nexent/nexent-sandbox-full:v2.2.0' || fail "offline packages should exclude the full Sandbox image by default"
@@ -418,7 +422,7 @@ push_log="$TMP_DIR/push-images.log"
 : > "$push_log"
 PATH="$BIN_DIR:$PATH" \
   FAKE_DOCKER_LOG="$push_log" \
-  FAKE_DOCKER_LOCAL_IMAGES="nexent/nexent-management:latest,nexent/nexent-runtime:latest,nexent/nexent-ops:latest,nexent/nexent-gateway:latest,nexent/nexent-web:latest,nexent/nexent-mcp:latest,nexent/nexent-sandbox:latest,docker.elastic.co/elasticsearch/elasticsearch:8.17.4,postgres:15-alpine,redis:alpine,nexent/minio:RELEASE.2023-12-20T01-00-02Z,nginx:alpine" \
+  FAKE_DOCKER_LOCAL_IMAGES="nexent/nexent-management:latest,nexent/nexent-runtime:latest,nexent/nexent-ops:latest,nexent/nexent-gateway:latest,nexent/nexent-web:latest,nexent/nexent-mcp:latest,nexent/nexent-sandbox:latest,docker.elastic.co/elasticsearch/elasticsearch:8.17.4,postgres:15-alpine,redis:alpine,nexent/minio:RELEASE.2023-12-20T01-00-02Z,nginx:stable-alpine" \
   REGISTRY_PASSWORD=secret \
   bash "$latest_package_dir/push-images.sh" \
     --image-registry-prefix https://registry.local/nexent/ \
@@ -434,7 +438,7 @@ grep -q '^push registry.local/nexent/nexent/minio:RELEASE.2023-12-20T01-00-02Z$'
 : > "$push_log"
 PATH="$BIN_DIR:$PATH" \
   FAKE_DOCKER_LOG="$push_log" \
-  FAKE_DOCKER_LOCAL_IMAGES="nexent/nexent-management:latest,nexent/nexent-runtime:latest,nexent/nexent-ops:latest,nexent/nexent-gateway:latest,nexent/nexent-web:latest,nexent/nexent-mcp:latest,nexent/nexent-sandbox:latest,docker.elastic.co/elasticsearch/elasticsearch:8.17.4,postgres:15-alpine,redis:alpine,nexent/minio:RELEASE.2023-12-20T01-00-02Z,nginx:alpine" \
+  FAKE_DOCKER_LOCAL_IMAGES="nexent/nexent-management:latest,nexent/nexent-runtime:latest,nexent/nexent-ops:latest,nexent/nexent-gateway:latest,nexent/nexent-web:latest,nexent/nexent-mcp:latest,nexent/nexent-sandbox:latest,docker.elastic.co/elasticsearch/elasticsearch:8.17.4,postgres:15-alpine,redis:alpine,nexent/minio:RELEASE.2023-12-20T01-00-02Z,nginx:stable-alpine" \
   REGISTRY_PASSWORD=secret \
   bash "$latest_package_dir/push-images.sh" \
     --load-images \

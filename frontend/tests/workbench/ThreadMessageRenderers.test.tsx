@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
+import { renderWithRouter as render } from "../renderWithRouter";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   ThreadMessageRenderProvider,

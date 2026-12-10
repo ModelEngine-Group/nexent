@@ -1,3 +1,6 @@
+{{- define "nexent-gateway.deployment" -}}
+{{- $cookieSecure := ne (toString .authCookieSecure) "false" -}}
+{{- $httpsMode := default "disabled" .Values.global.webHttpsMode -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -67,6 +70,14 @@ spec:
                 secretKeyRef:
                   name: nexent-secrets
                   key: NEXENT_POSTGRES_PASSWORD
+            - name: NEXENT_HTTPS_MODE
+              value: {{ $httpsMode | quote }}
+            - name: NEXENT_WEB_PUBLIC_ORIGIN
+              value: {{ default "" .Values.global.webPublicOrigin | quote }}
+            - name: NEXENT_AUTH_COOKIE_SECURE
+              value: {{ or $cookieSecure (ne $httpsMode "disabled") | quote }}
+            - name: NEXT_PUBLIC_BASE_PATH
+              value: {{ default "" .Values.global.webBasePath | quote }}
             - name: GATEWAY_PORT
               value: "5013"
             - name: GATEWAY_AUTH_ENABLED
@@ -128,3 +139,8 @@ spec:
             limits:
               memory: {{ .Values.resources.backend.limits.memory }}
               cpu: {{ .Values.resources.backend.limits.cpu }}
+{{- end -}}
+
+{{- if not .Values.deploymentRenderedByParent -}}
+{{ include "nexent-gateway.deployment" (dict "Values" .Values "authCookieSecure" (default "false" .Values.config.authCookieSecure)) }}
+{{- end -}}

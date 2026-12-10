@@ -68,7 +68,7 @@ def test_k8s_password_rotation_uses_shared_postgres_checksum():
     def function(text, name):
         return re.search(r"^" + name + r"\(\) \{.*?^\}", text, re.M | re.S).group()
     script = "\n".join([function(source, "env_or_default"), function(source, "yaml_quote"),
-                          function(common, "deployment_sha256_string"), function(source, "effective_northbound_api_server"),
+                          function(common, "deployment_sha256_string"),
                           function(source, "render_runtime_secret_values")])
     script += """
 k8s_env_file_data() { printf '      {}'; }
@@ -94,7 +94,7 @@ render_runtime_secret_values
     legacy = render("existing-secret", "http://nexent-northbound:5013/api")
     custom = render("existing-secret", "https://gateway.example.test/api")
     assert first["global"]["rolloutChecksums"]["env"] == legacy["global"]["rolloutChecksums"]["env"]
-    assert first["global"]["rolloutChecksums"]["env"] != custom["global"]["rolloutChecksums"]["env"]
+    assert first["global"]["rolloutChecksums"]["env"] == custom["global"]["rolloutChecksums"]["env"]
 
 
 
@@ -102,7 +102,7 @@ def test_k8s_runtime_renderer_passes_existing_postgres_values(tmp_path):
     source = (ROOT / "deploy/k8s/deploy.sh").read_text(encoding="utf-8")
     def function(name):
         return re.search(r"^" + name + r"\(\) \{.*?^\}", source, re.M | re.S).group()
-    script = "\n".join(function(name) for name in ("yaml_quote", "env_or_default", "effective_northbound_api_server", "render_k8s_runtime_config_values"))
+    script = "\n".join(function(name) for name in ("yaml_quote", "env_or_default", "render_k8s_runtime_config_values"))
     script += '\nrender_k8s_runtime_config_values "$FIXTURE_OUTPUT"'
     (tmp_path / "sql/migrations").mkdir(parents=True)
     init_file = tmp_path / "sql/init.sql"
@@ -116,7 +116,7 @@ def test_k8s_runtime_renderer_passes_existing_postgres_values(tmp_path):
     assert result.returncode == 0, result.stderr
     config = yaml.safe_load(output.read_text(encoding="utf-8"))["nexent-common"]["config"]
     assert config["postgres"] == dict(host="existing-db", port="5544", db="existing", user="existing-user")
-    assert set(config) == {"timezone", "postgres", "services", "redis", "dataProcess"}
+    assert set(config) == {"timezone", "postgres", "redis", "dataProcess"}
 
 
 @pytest.mark.parametrize(("file_key", "chart_key", "expected"), [
