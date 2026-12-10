@@ -169,10 +169,11 @@ it("UI-SESSION-15 uses shared steppers, persists native values and resets by del
     11,
     42,
     {
-      parameter_values: { temperature: 0.31, top_p: 0.72 },
+      parameter_values: { top_p: 0.72 },
       delete_parameters: [],
     }
   );
+  expect(saved.parameter_values.temperature).toBe(0.31);
   const panel = await screen.findByRole("region", { name: advancedName });
   fireEvent.keyDown(panel, { key: "Escape" });
   expect(await openAdvanced()).toHaveValue("0.31");
@@ -187,7 +188,7 @@ it("UI-SESSION-15 uses shared steppers, persists native values and resets by del
     expect(saved.parameter_values).toEqual({ enable_thinking: true, top_p: 0.72 })
   );
   expect(api.patchConversationModelPreferences).toHaveBeenLastCalledWith(
-    11, 42, { parameter_values: { top_p: 0.72 }, delete_parameters: ["temperature"] }
+    11, 42, { parameter_values: {}, delete_parameters: ["temperature"] }
   );
   await waitFor(() => expect(clearSampling("Top P")).toBeEnabled());
   fireEvent.click(clearSampling("Top P"));
@@ -320,11 +321,13 @@ it("SU-AC-03 keeps sampling inputs mounted while saved preferences refresh", asy
   await changeSampling(temperatureName, "0.31");
   await waitFor(() => expect(release).toBeDefined());
   expect(screen.getByRole("spinbutton", { name: "Top P" })).toBe(topP);
-  expect(topP).toBeDisabled();
+  expect(topP).toBeEnabled();
+  await changeSampling("Top P", "0.72");
+  await waitFor(() => expect(saved.parameter_values.top_p).toBe(0.72));
   await act(async () => {
     release!(structuredClone(saved));
   });
-  await changeSampling("Top P", "0.72");
+  expect(screen.getByRole("spinbutton", { name: "Top P" })).toBe(topP);
   await waitFor(() =>
     expect(saved.parameter_values).toEqual({ temperature: 0.31, top_p: 0.72 })
   );
