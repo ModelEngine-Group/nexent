@@ -66,10 +66,13 @@ def test_custom_glm_sends_only_the_effective_thinking_control(preset, disabled_a
     else:
         changed = LegacyInvocationOptions(turned_off).resolve(profile)
     off = serialized_request(changed)
-    for key in ("enable_thinking", "reasoning_effort", "thinking_budget", "reasoning_budget_tokens"):
+    assert off.get("enable_thinking") is (False if preset in {"enable_thinking", "profile_default"} else None)
+    for key in ("reasoning_effort", "thinking_budget", "reasoning_budget_tokens"):
         assert key not in off
-    assert off["thinking"] == {"vendor_option": 0}
-    assert off["chat_template_kwargs"] == {"keep": False}
+    assert off["thinking"] == ({"vendor_option": 0, "type": "disabled"} if preset == "thinking_type"
+                               else {"vendor_option": 0})
+    assert off["chat_template_kwargs"] == ({"keep": False, "enable_thinking": False} if preset == "chat_template"
+                                            else {"keep": False})
     assert off["temperature"] == 0
 
 
@@ -77,10 +80,10 @@ def test_custom_glm_sends_only_the_effective_thinking_control(preset, disabled_a
 @pytest.mark.parametrize("enabled", [False, True])
 def test_ac009_custom_model_can_configure_unknown_shutdown_support(model, enabled):
     profile = make(model, parameter_values={"enable_thinking": enabled})
-    assert connectivity_request(profile)[3].get("enable_thinking") is (True if enabled else None)
+    assert connectivity_request(profile)[3]["enable_thinking"] is enabled
     changed = service.apply_outlet_patch(profile, ModelOutletPatchRequest(
         expected_revision=1, parameter_values={"enable_thinking": not enabled}))
-    assert connectivity_request(changed)[3].get("enable_thinking") is (None if enabled else True)
+    assert connectivity_request(changed)[3]["enable_thinking"] is not enabled
 
 
 @pytest.mark.parametrize("model", ["glm-5.3", "glm-5.3-flash", "qwen3.8-2.4t-a95b", "MiniMax-M2.7"])
@@ -112,7 +115,7 @@ def test_ac009_legacy_outlet_and_conversation_share_the_same_compatible_binding(
                     LegacyInvocationOptions({"enable_thinking": False}).resolve(legacy),
                     service.apply_outlet_patch(legacy, ModelOutletPatchRequest(
                         expected_revision=1, parameter_values={"enable_thinking": False}))]:
-        assert "enable_thinking" not in connectivity_request(updated)[3]
+        assert connectivity_request(updated)[3]["enable_thinking"] is False
     assert legacy.model_dump() == original
 
 
@@ -132,10 +135,10 @@ def test_legacy_manual_thinking_parameter_survives_fallback_completion(path, val
     assert normalized.extra_api_parameters == legacy.extra_api_parameters
     assert not any(r["key"] == "enable_thinking" for r in normalized.parameter_rules)
     assert ensure_outlet_parameter_rules(normalized) == normalized
-    assert connectivity_request(normalized)[3].get("enable_thinking") == (None if wire_value is False else wire_value)
+    assert connectivity_request(normalized)[3]["enable_thinking"] == wire_value
     edited = service.apply_outlet_patch(legacy, ModelOutletPatchRequest(
         expected_revision=1, parameter_values={"temperature": 0.4}))
-    assert connectivity_request(edited)[3].get("enable_thinking") == (None if wire_value is False else wire_value)
+    assert connectivity_request(edited)[3]["enable_thinking"] == wire_value
     assert legacy.model_dump() == original
 
 
@@ -167,7 +170,7 @@ def test_new_preview_and_reselection_preserve_manual_thinking_path(path, value, 
     preview = service.preview_model_profile(request, "tenant")
     assert not any(r["key"] == "enable_thinking" for r in preview["field_specs"])
     assert profile.extra_api_parameters == extras
-    assert connectivity_request(profile)[3].get("enable_thinking") == (None if wire_value is False else wire_value)
+    assert connectivity_request(profile)[3]["enable_thinking"] == wire_value
     changed = service.apply_outlet_patch(profile, ModelOutletPatchRequest(
         expected_revision=1, profile_selection={
             "catalog_revision": preview["catalog_revision"],
@@ -176,7 +179,7 @@ def test_new_preview_and_reselection_preserve_manual_thinking_path(path, value, 
             "provider_profile": None,
         }))
     assert changed.extra_api_parameters == extras
-    assert connectivity_request(changed)[3].get("enable_thinking") == (None if wire_value is False else wire_value)
+    assert connectivity_request(changed)[3]["enable_thinking"] == wire_value
 
 
 def test_manual_parameters_cannot_override_declared_sampling_paths():
@@ -221,7 +224,7 @@ def test_ac011_provider_preferences_record_the_documented_hybrid_override(model)
                    parameter_values={"enable_thinking": False})
     assert profile.provider_key == "alibaba-cn"
     assert profile.capabilities.reasoning.can_disable is True
-    assert "enable_thinking" not in connectivity_request(profile)[3]
+    assert connectivity_request(profile)[3]["enable_thinking"] is False
 
 @pytest.mark.parametrize("restriction", ["fixed", "readonly"])
 def test_ac010_existing_toggle_constraints_survive_compatible_completion(restriction):

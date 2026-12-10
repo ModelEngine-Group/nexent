@@ -368,7 +368,7 @@ def test_stream_uses_snapshot_detached_at_context_entry(setup):
         request.messages[0].content_parts[0]["text"] = "changed"
         assert list(events)[-1].type == "message_completed"
     body = json.loads(sender.calls[0].body_bytes)
-    assert "enable_thinking" not in body
+    assert body["enable_thinking"] is False
     assert body["messages"][0]["content"] == "hello"
     assert not limiter._entries
 

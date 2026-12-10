@@ -257,12 +257,24 @@ def test_no_auth_selection_uses_none_credential_kind():
     assert profile.connection.credential_ref.kind == profile.connection_rules.credential_kind == "none"
 
 
-@pytest.mark.parametrize("path", ["/model", "/enable_thinking", "/headers/custom", "/api_key"])
+@pytest.mark.parametrize("path", ["/model", "/headers/custom", "/api_key"])
 def test_preview_extra_parameters_cannot_override_control_or_auth_fields(path):
     from management.services.model.profiles import build_outlet_draft
 
     with pytest.raises(ModelOutletValidationError):
         build_outlet_draft(draft_request(extra_api_parameters=[{"path": path, "value": "controlled-value"}]), "tenant")
+
+
+def test_custom_thinking_field_cannot_override_bound_switch():
+    from management.services.model.profiles import build_outlet_draft
+    from nexent.core.model_service.profiles.protocol_parameters import connectivity_request
+
+    extras = [{"path": "/enable_thinking", "value": True}]
+    profile, _ = build_outlet_draft(
+        draft_request(parameter_values={"enable_thinking": False}, extra_api_parameters=extras), "tenant"
+    )
+    assert profile.extra_api_parameters == extras
+    assert connectivity_request(profile)[3]["enable_thinking"] is False
 
 
 def test_custom_extra_parameter_is_preserved_without_capability_claim():

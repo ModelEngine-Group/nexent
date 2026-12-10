@@ -16,7 +16,7 @@ from nexent.core.model_service.profiles.parameter_bindings import validate_param
 from nexent.core.model_service.profiles.parameter_rules import compile_parameter_rules, validate_saved_parameter_values
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError, validate_sampling_parameters
 from nexent.core.model_service.profiles.request_parameters import (
-    THINKING_API_PATHS, THINKING_SWITCH_PATHS, _set, _tokens, apply_extra_api_parameters,
+    THINKING_API_PATHS, THINKING_DEGREE_PATHS, THINKING_SWITCH_PATHS, _set, _tokens, apply_extra_api_parameters,
 )
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 from nexent.core.models.message_utils import merge_system_messages
@@ -257,9 +257,9 @@ class OpenAIChatAdapter:
             toggle = values.get("enable_thinking")
             has_toggle = "enable_thinking" in bindings or type(toggle) is bool
             can_disable = profile.capabilities.reasoning.can_disable is not False
-            thinking_off = can_disable and (
-                toggle is False or (not has_toggle and values.get("reasoning_effort") == "none")
-            )
+            effort_off = not has_toggle and values.get("reasoning_effort") == "none"
+            thinking_off = can_disable and (toggle is False or effort_off)
+            off_key = "reasoning_effort" if effort_off else "enable_thinking"
             omitted = {"max_tokens", "max_completion_tokens", "max_output_tokens"}
             if request.purpose == "history_summary":
                 omitted.update({"tools", "tool_choice", "parallel_tool_calls", "functions", "function_call"})
@@ -268,8 +268,9 @@ class OpenAIChatAdapter:
             for key, binding in bindings.items():
                 if key in omitted or binding["path"].split("/")[1] in omitted:
                     continue
-                if key in _THINKING_KEYS and (thinking_off or values.get(key) is None or
-                                              (key == "enable_thinking" and toggle is False)):
+                if key in _THINKING_KEYS and (values.get(key) is None or (thinking_off and key != off_key)):
+                    continue
+                if key == "enable_thinking" and toggle is False and not can_disable:
                     continue
                 if key in {"temperature", "top_p"} and (
                     getattr(profile.capabilities.sampling, key).status == "unsupported"
@@ -287,12 +288,11 @@ class OpenAIChatAdapter:
             if not has_toggle and not thinking_off and can_disable:
                 # Manual legacy switches matter only when no canonical switch controls this request.
                 switches = _legacy_thinking_switches(body)
+                paths = THINKING_SWITCH_PATHS if len(switches) > 1 else ()
                 if any(value is False or (isinstance(value, str) and value.lower() in {"false", "disabled"})
                        for value in switches.values()):
-                    paths = (*THINKING_API_PATHS, *(binding["path"] for key, binding in bindings.items()
-                                                   if key in _THINKING_KEYS))
-                else:
-                    paths = THINKING_SWITCH_PATHS if len(switches) > 1 else ()
+                    paths = (*paths, *THINKING_DEGREE_PATHS, *(binding["path"] for key, binding in bindings.items()
+                                                              if key in _THINKING_KEYS))
                 for path in paths:
                     _remove_wire_path(body, _tokens(path))
             for parameter in omitted:

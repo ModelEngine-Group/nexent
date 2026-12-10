@@ -22,8 +22,8 @@ def binding(ref="thinking_toggle_v1", version=1):
 
 
 
-@pytest.mark.parametrize("value", [True, False])
-def test_saved_rule_executes_same_registered_transform_in_request(openai_profile, value):
+@pytest.mark.parametrize("value,expected", [(True, "enabled"), (False, "disabled")])
+def test_saved_rule_executes_same_registered_transform_in_request(openai_profile, value, expected):
     data = openai_profile.model_dump()
     refs = model_service_references()
     for key in ("auth", "code_converter", "native_converter"):
@@ -44,10 +44,7 @@ def test_saved_rule_executes_same_registered_transform_in_request(openai_profile
     request = ModelRequest(request_id="test", outlet_id=12, config_revision=restored.config_revision,
         messages=[ModelMessage(semantic_role="user_input", content_parts=[{"type": "text", "text": "Hello"}])])
     prepared = OpenAIChatAdapter().prepare_http_request(request, restored)
-    if value:
-        assert prepared.json_body["thinking"] == {"type": "enabled"}
-    else:
-        assert "thinking" not in prepared.json_body
+    assert prepared.json_body["thinking"]["type"] == expected
     assert restored.parameter_values["enable_thinking"] is value
     assert restored == profile
 
