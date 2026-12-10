@@ -766,14 +766,11 @@ it("refreshes stale profile revisions without discarding a batch draft's configu
       </App>
     </QueryClientProvider>
   );
-  await screen.findByText("modelProfile.catalogChanged");
-  expect(screen.getByRole("alert")).not.toHaveClass("ant-alert");
-  expect(
-    screen.queryByText("modelProfile.catalogChangedDetail")
-  ).not.toBeInTheDocument();
-  fireEvent.click(
-    screen.getByRole("button", { name: "modelProfile.refreshCatalog" })
-  );
+  const warning = (await screen.findByText("modelProfile.catalogChanged")).closest(
+    '[data-slot="model-outlet-feedback"]'
+  ) as HTMLElement;
+  expect(warning).toContainElement(screen.getByText("modelProfile.catalogChangedDetail"));
+  fireEvent.click(within(warning).getByRole("button", { name: "modelProfile.refreshCatalog" }));
   const apply = screen.getByRole("button", { name: "common.save" });
   await waitFor(() => expect(apply).toBeEnabled(), { timeout: 7000 });
   fireEvent.click(apply);
@@ -826,7 +823,10 @@ it("keeps real preview errors visible without a business revalidation button", a
   );
   setup();
   fillIdentity("deepseek-v4-pro");
-  await screen.findByText("modelProfile.previewFailed");
+  const error = await screen.findByText("modelProfile.previewFailed");
+  expect(error.closest('[data-slot="model-outlet-feedback"]')).toContainElement(
+    screen.getByText("modelProfile.validation.previewConnection")
+  );
   expect(saveButton()).toBeDisabled();
   expect(
     screen.queryByRole("button", { name: "modelProfile.retryPreview" })
@@ -835,6 +835,37 @@ it("keeps real preview errors visible without a business revalidation button", a
     "deepseek-v4-pro"
   );
 }, 15000);
+
+it("points to the invalid URL and missing model ID, then clears both when corrected", async () => {
+  setup();
+  const endpoint = screen.getByLabelText("modelProfile.endpoint");
+  const modelId = screen.getByLabelText("modelProfile.requestModel");
+  fireEvent.change(endpoint, { target: { value: "tt" } });
+  fireEvent.blur(modelId);
+
+  expect(endpoint).toHaveAccessibleDescription("modelProfile.validation.baseUrl");
+  expect(modelId).toHaveAccessibleDescription("modelProfile.validation.modelIdRequired");
+  expect(saveButton()).toBeDisabled();
+  expect(screen.queryByText("modelProfile.previewFailed")).not.toBeInTheDocument();
+
+  fireEvent.change(modelId, { target: { value: "custom-model" } });
+  fireEvent.change(endpoint, { target: { value: "https://models.invalid:abc/v1" } });
+  expect(endpoint).toHaveAccessibleDescription("modelProfile.validation.baseUrl");
+  fireEvent.change(endpoint, {
+    target: { value: "https://models.invalid/v1#fragment" },
+  });
+  expect(endpoint).toHaveAccessibleDescription("modelProfile.validation.baseUrlFragment");
+  fireEvent.change(endpoint, {
+    target: { value: "https://user@models.invalid/v1" },
+  });
+  expect(endpoint).toHaveAccessibleDescription("modelProfile.validation.baseUrlCredentials");
+  expect(modelId).not.toHaveAttribute("aria-describedby");
+  expect(api.previewModelProfile).not.toHaveBeenCalled();
+
+  fillIdentity();
+  await waitForSaveReady();
+  expect(endpoint).not.toHaveAttribute("aria-describedby");
+});
 
 it("shows experience defaults in the draft before the user makes an explicit change", async () => {
   api.previewModelProfile.mockImplementation(async (draft) => ({
@@ -1507,10 +1538,10 @@ it.each([
   ["PARAMETER_UNKNOWN", "unknown"],
   ["PARAMETER_VALUE_INVALID", "value"],
   ["FIXED_PARAMETER", "fixed"],
-  ["PARAMETER_DEPENDENCY", "dependency"],
-  ["UNRECOGNIZED_RULE", "source"],
+  ["PARAMETER_DEPENDENCY", "thinkingDependency"],
+  ["UNRECOGNIZED_RULE", "previewDetails"],
 ])(
-  "AEU-04 explains configuration conflict %s with localized labels or a source marker",
+  "AEU-04 explains configuration conflict %s near the setting or save controls",
   async (category, message) => {
     api.previewModelProfile.mockRejectedValue(
       new ApiError("MODEL_OUTLET_INVALID", "invalid", {
@@ -1520,12 +1551,12 @@ it.each([
     );
     setup();
     fillIdentity();
-    await screen.findByText(`modelProfile.validation.${message}`);
-    if (message === "source") {
-      expect(translate).toHaveBeenCalledWith("modelProfile.validation.source", {
-        detail: `${category} · /reasoning_effort`,
-      });
+    const error = await screen.findByText(`modelProfile.validation.${message}`);
+    if (message === "previewDetails") {
+      expect(error.closest('[data-slot="model-outlet-feedback"]')).toBeInTheDocument();
+      expect(screen.queryByText(/UNRECOGNIZED_RULE/)).not.toBeInTheDocument();
     } else {
+      expect(screen.getByRole("region", { name: "modelProfile.thinkingGroup" })).toContainElement(error);
       expect(translate).toHaveBeenCalledWith(
         `modelProfile.validation.${message}`,
         {

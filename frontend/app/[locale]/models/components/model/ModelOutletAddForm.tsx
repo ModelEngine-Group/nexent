@@ -19,7 +19,7 @@ import {
   RequestParametersEditor,
 } from "@/components/model/RequestParametersEditor";
 import { ModelRequestSettings } from "@/components/model/ModelRequestSettings";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Alert, App, Button, Form, Input, Modal, Select, Switch, Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
@@ -67,6 +67,48 @@ const otherProfileLimits = {
   output_limit: 8192,
 };
 
+const previewValidationKeys: Record<string, string> = {
+  PARAMETER_UNKNOWN: "unknown",
+  PARAMETER_VALUE_INVALID: "value",
+  PARAMETER_VALUE_REQUIRED: "required",
+  FIXED_PARAMETER: "fixed",
+  PARAMETER_NOT_EDITABLE: "fixed",
+  PARAMETER_DEPENDENCY: "dependency",
+  PARAMETER_LIMIT_EXCEEDED: "outputLimit",
+  PARAMETER_UPDATE_CONFLICT: "updateConflict",
+  MODEL_PROFILE_CAPABILITY_LOCKED: "toolsLocked",
+  THINKING_FORMAT_UNKNOWN: "thinkingFormat",
+  THINKING_MODE_UNKNOWN: "thinkingMode",
+  MODEL_HTTP_AUTH_CONFLICT: "headerAuthConflict",
+  MODEL_HTTP_HEADERS_INVALID: "headers",
+  PARAMETER_JSON_INVALID: "parameterJson",
+  API_PATH_CONFLICT: "parameterConflict",
+  API_PATH_INVALID: "parameterPath",
+  EXTRA_API_PARAMETER_INVALID: "parameterEntry",
+  EXTRA_API_PARAMETERS_LIMIT: "parameterLimit",
+  RESERVED_API_PATH: "parameterReserved",
+  PROFILE_SELECTION_REQUIRED: "chooseProfile",
+  PROFILE_CONFLICT: "profileConflict",
+  MODEL_PROFILE_NOT_FOUND: "profileMissing",
+  PROVIDER_PROFILE_NOT_FOUND: "profileMissing",
+  MODEL_OUTLET_NOT_FOUND: "outletMissing",
+};
+
+function baseUrlIssue(value: string) {
+  if (value.length > 500) return "baseUrlLength";
+  if (!value) return undefined;
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(value)?.[1];
+  if (!authority) return "baseUrl";
+  try {
+    const url = new URL(value);
+    if (authority.includes("@")) return "baseUrlCredentials";
+    if (url.hash) return "baseUrlFragment";
+    return url.hostname ? undefined : "baseUrl";
+  } catch {
+    return "baseUrl";
+  }
+}
+
 interface ModelOutletAddFormProps {
   editing?: ModelOutletResponse;
   reviewMigration?: boolean;
@@ -91,6 +133,7 @@ export function ModelOutletAddForm({
   typeControl,
 }: ModelOutletAddFormProps) {
   const { t } = useTranslation();
+  const fieldId = useId();
   const { message } = App.useApp();
   const initial = useMemo<ModelProfileDraftRequest | undefined>(() => {
     if (!editing) return configuration?.draft;
@@ -135,6 +178,8 @@ export function ModelOutletAddForm({
   const [headersEdited, setHeadersEdited] = useState(false);
   const [baseUrl, setBaseUrl] = useState(initial?.provider_info.base_url ?? "");
   const [name, setName] = useState(initial?.request_model_id ?? "");
+  const [urlTouched, setUrlTouched] = useState(false);
+  const [nameTouched, setNameTouched] = useState(false);
   const [displayName, setDisplayName] = useState(initial?.display_name ?? "");
   const [apiKey, setApiKey] = useState(
     editing?.has_credential ? "********" : ""
@@ -432,6 +477,8 @@ export function ModelOutletAddForm({
     retry: false,
     enabled:
       !refreshingCatalog &&
+      !baseUrlIssue(debounced.provider_info.base_url) &&
+      debounced.request_model_id.length <= 100 &&
       (!!editing ||
         !!debounced.request_model_id ||
         !!debounced.model_profile) &&
@@ -479,41 +526,102 @@ export function ModelOutletAddForm({
     : editing && !selectionChanged
       ? initial?.provider_profile?.key
       : draft.provider_profile?.key;
+  const settledDraft = JSON.stringify(debounced) === JSON.stringify(draft);
+  const previewError =
+    settledDraft && parsedExtras !== null ? preview.error : null;
+  const apiError = previewError instanceof ApiError ? previewError : undefined;
+  const errorCode = apiError ? String(apiError.code) : "";
+  const previewUnavailable =
+    !apiError || errorCode === "request_failed" || Number(errorCode) >= 500;
   const previewConflict =
-    previewCurrent &&
-    preview.error instanceof ApiError &&
-    (String(preview.error.code) === "409" ||
-      preview.error.code === "MODEL_OUTLET_VERSION_CONFLICT");
-  const previewDetails =
-    preview.error instanceof ApiError ? preview.error.details : undefined;
-  const validationMessages: Record<string, string> = {
-    PARAMETER_UNKNOWN: "unknown",
-    PARAMETER_VALUE_INVALID: "value",
-    PARAMETER_VALUE_REQUIRED: "value",
-    FIXED_PARAMETER: "fixed",
-    PARAMETER_NOT_EDITABLE: "fixed",
-    PARAMETER_DEPENDENCY: "dependency",
-  };
+    errorCode === "409" || errorCode === "MODEL_OUTLET_VERSION_CONFLICT";
+  const errorDetails = apiError?.details;
   const category =
-    typeof previewDetails?.category === "string" ? previewDetails.category : "";
-  const invalidField =
-    typeof previewDetails?.field === "string" ? previewDetails.field : "";
-  const parameterName = invalidField.split("/").filter(Boolean).at(-1) ?? "";
-  const previewDiagnostic = category
-    ? validationMessages[category]
-      ? t(`modelProfile.validation.${validationMessages[category]}`, {
-          field: t(`modelProfile.parameterLabel.${parameterName}`, {
-            defaultValue: parameterName,
-          }),
-        })
-      : t("modelProfile.validation.source", {
-          detail: [category, invalidField].filter(Boolean).join(" · "),
-        })
+    typeof errorDetails?.category === "string"
+      ? errorDetails.category
+      : errorCode === "404" && editing ? "MODEL_OUTLET_NOT_FOUND" : errorCode;
+  const path = typeof errorDetails?.field === "string" ? errorDetails.field : "";
+  const parameterName = path.split("/").filter(Boolean).at(-1) ?? "";
+  const thinkingDependency =
+    category === "PARAMETER_DEPENDENCY" &&
+    thinkingDegreeKeys.includes(parameterName);
+  const diagnosticKey = thinkingDependency
+    ? "thinkingDependency"
+    : Object.hasOwn(previewValidationKeys, category)
+      ? previewValidationKeys[category]
+      : undefined;
+  const previewDiagnostic = diagnosticKey
+    ? t(`modelProfile.validation.${diagnosticKey}`, {
+        field: t(`modelProfile.parameterLabel.${parameterName}`, {
+          defaultValue: parameterName || t("modelProfile.validation.parameter"),
+        }),
+      })
     : undefined;
+  let issueSection: string | undefined;
+  if (diagnosticKey) {
+    if (["chooseProfile", "profileMissing", "profileConflict"].includes(diagnosticKey)) {
+      issueSection = "profile";
+    } else if (["headers", "headerAuthConflict"].includes(diagnosticKey) && !configuration) {
+      issueSection = "headers";
+    } else if (hasModel) {
+      if (diagnosticKey.startsWith("parameter")) issueSection = "request";
+      else if (
+        diagnosticKey === "outputLimit" ||
+        ["combined_window", "input_limit", "output_limit", "max_output_tokens"].includes(
+          parameterName
+        )
+      ) {
+        issueSection = "capacity";
+      } else if (diagnosticKey === "toolsLocked") issueSection = "tools";
+      else if (
+        thinkingDegreeKeys.includes(parameterName) ||
+        ["enable_thinking", "thinking_control", "thinking_mode"].includes(parameterName) ||
+        ["thinkingFormat", "thinkingMode"].includes(diagnosticKey)
+      ) {
+        issueSection = "thinking";
+      } else if (
+        ["temperature", "top_p", "top_k"].includes(parameterName) ||
+        view?.field_specs.some(
+          (rule) => rule.key === parameterName && rule.ui_group !== "reasoning"
+        )
+      ) {
+        issueSection = "sampling";
+      }
+    }
+  }
+  const urlIssue =
+    baseUrlIssue(draft.provider_info.base_url) ||
+    (urlTouched && !draft.provider_info.base_url ? "baseUrlRequired" : undefined);
+  const modelIdRequired =
+    !draft.request_model_id &&
+    (nameTouched || (!!draft.provider_info.base_url && !!selectedModelKey));
+  const nameIssue =
+    draft.request_model_id.length > 100
+      ? "modelIdLength"
+      : modelIdRequired ? "modelIdRequired" : undefined;
+  const fieldFeedback = (field: string, error?: string) =>
+    error
+      ? {
+          validateStatus: "error" as const,
+          help: (
+            <span id={`${fieldId}-${field}`} role="alert">
+              {error}
+            </span>
+          ),
+        }
+      : {};
+  const sectionFeedback = (section: string) =>
+    issueSection === section && (
+      <p role="alert" className="mt-2 break-words text-xs text-destructive">
+        {previewDiagnostic}
+      </p>
+    );
   const sampling = outletSamplingValues(values, view?.parameter_values);
   const samplingRules = outletSamplingRules(view?.field_specs ?? []);
   const ready =
     !invalidKey &&
+    !urlIssue &&
+    !nameIssue &&
     !switchingProfile &&
     headersValid &&
     samplingComplete(sampling, samplingRules) &&
@@ -527,7 +635,7 @@ export function ModelOutletAddForm({
     !!draft.request_model_id &&
     !!draft.provider_info.base_url.trim() &&
     !!preview.data &&
-    JSON.stringify(debounced) === JSON.stringify(draft) &&
+    settledDraft &&
     !refreshingCatalog &&
     !preview.isFetching &&
     !preview.isError &&
@@ -890,11 +998,21 @@ export function ModelOutletAddForm({
                 )}
               </Form.Item>
             </div>
-            <Form.Item required label={t("modelConfig.addDialog.baseUrl")}>
+            <Form.Item
+              required
+              label={t("modelConfig.addDialog.baseUrl")}
+              {...fieldFeedback(
+                "url",
+                urlIssue && t(`modelProfile.validation.${urlIssue}`)
+              )}
+            >
               <Input
                 aria-label={t("modelProfile.endpoint")}
+                aria-invalid={!!urlIssue}
+                aria-describedby={urlIssue ? `${fieldId}-url` : undefined}
                 value={baseUrl}
                 disabled={!!configuration || save.isPending}
+                onBlur={() => setUrlTouched(true)}
                 onChange={(event) => setBaseUrl(event.target.value)}
               />
             </Form.Item>
@@ -903,9 +1021,15 @@ export function ModelOutletAddForm({
               extra={
                 editing?.has_credential ? t("modelProfile.keepKey") : undefined
               }
+              {...fieldFeedback(
+                "key",
+                invalidKey ? t("modelProfile.replaceWholeKey") : undefined
+              )}
             >
               <Input.Password
                 aria-label={t("modelProfile.apiKey")}
+                aria-invalid={invalidKey}
+                aria-describedby={invalidKey ? `${fieldId}-key` : undefined}
                 autoComplete="new-password"
                 value={apiKey}
                 disabled={!!configuration || save.isPending}
@@ -945,6 +1069,10 @@ export function ModelOutletAddForm({
             </Form.Item>
             <Form.Item
               required
+              {...fieldFeedback(
+                "model",
+                nameIssue && t(`modelProfile.validation.${nameIssue}`)
+              )}
               label={
                 <span>
                   {t("modelProfile.modelId")}{" "}
@@ -956,8 +1084,11 @@ export function ModelOutletAddForm({
             >
               <Input
                 aria-label={t("modelProfile.requestModel")}
+                aria-invalid={!!nameIssue}
+                aria-describedby={nameIssue ? `${fieldId}-model` : undefined}
                 value={name}
                 disabled={!!configuration || save.isPending}
+                onBlur={() => setNameTouched(true)}
                 onChange={(event) => {
                   setName(event.target.value);
                   if (editing) setSelectionChanged(true);
@@ -1012,6 +1143,7 @@ export function ModelOutletAddForm({
                 }}
                 onChange={changeModelProfile}
               />
+              {sectionFeedback("profile")}
             </Form.Item>
             <Form.Item label={t("modelConfig.addDialog.displayName")}>
               <Input
@@ -1021,45 +1153,6 @@ export function ModelOutletAddForm({
                 onChange={(event) => setDisplayName(event.target.value)}
               />
             </Form.Item>
-            {preview.isFetching && (
-              <p role="status">{t("modelProfile.previewLoading")}</p>
-            )}
-            {previewConflict && parsedExtras !== null ? (
-              <div
-                role="alert"
-                className="mb-3 flex flex-wrap items-center gap-x-2 text-xs text-amber-700"
-              >
-                <span title={t("modelProfile.catalogChangedDetail")}>
-                  {t("modelProfile.catalogChanged")}
-                </span>
-                <Button
-                  type="link"
-                  size="small"
-                  className="!h-auto !p-0 !text-xs"
-                  loading={refreshingCatalog}
-                  onClick={refreshCatalog}
-                >
-                  {t("modelProfile.refreshCatalog")}
-                </Button>
-              </div>
-            ) : (
-              preview.isError && previewCurrent && parsedExtras !== null && (
-                <Alert
-                  type="error"
-                  showIcon
-                  description={previewDiagnostic}
-                  title={t("modelProfile.previewFailed")}
-                />
-              )
-            )}
-            {(providers.isError || models.isError) && (
-              <Alert
-                type="warning"
-                showIcon
-                title={t("modelProfile.catalogFailed")}
-              />
-            )}
-
             {!configuration && (
               <ModelRequestSettings
                 headers={headers}
@@ -1079,6 +1172,7 @@ export function ModelOutletAddForm({
                 pending={save.isPending}
               />
             )}
+            {sectionFeedback("headers")}
           </div>
           <ModelParameterPanel
             hasModel={hasModel}
@@ -1108,6 +1202,9 @@ export function ModelOutletAddForm({
                       rule.ui_group !== "reasoning"
                   )
                   .map(field)}
+                {issueSection === "sampling" && (
+                  <div className="col-span-2">{sectionFeedback("sampling")}</div>
+                )}
               </div>
             }
             thinking={
@@ -1124,7 +1221,7 @@ export function ModelOutletAddForm({
                   prefillReady={
                     !!preview.data &&
                     !preview.isFetching &&
-                    JSON.stringify(debounced) === JSON.stringify(draft)
+                    settledDraft
                   }
                   rules={view?.field_specs ?? []}
                   values={values}
@@ -1211,6 +1308,7 @@ export function ModelOutletAddForm({
                       </Form.Item>
                     </details>
                   )}
+                {sectionFeedback("thinking")}
               </div>
             }
             tools={
@@ -1246,40 +1344,87 @@ export function ModelOutletAddForm({
                     />
                   </span>
                 </Tooltip>
+                {sectionFeedback("tools")}
               </Form.Item>
             }
             capacity={
-              <ModelCapacityFields
-                contextWindow={
-                  draft.context_limits?.combined_window ??
-                  (
-                    view?.capabilities?.context as
-                      { combined_window?: number } | undefined
-                  )?.combined_window
-                }
-                outputLimit={
-                  draft.context_limits?.output_limit ?? inheritedOutputLimit ?? null
-                }
-                onChange={(key, value) => {
-                  const next = { ...limits };
-                  if (value === null) delete next[key];
-                  else next[key] = value;
-                  setLimits(next);
-                }}
-              />
+              <>
+                <ModelCapacityFields
+                  contextWindow={
+                    draft.context_limits?.combined_window ??
+                    (
+                      view?.capabilities?.context as
+                        { combined_window?: number } | undefined
+                    )?.combined_window
+                  }
+                  outputLimit={
+                    draft.context_limits?.output_limit ?? inheritedOutputLimit ?? null
+                  }
+                  onChange={(key, value) => {
+                    const next = { ...limits };
+                    if (value === null) delete next[key];
+                    else next[key] = value;
+                    setLimits(next);
+                  }}
+                />
+                {sectionFeedback("capacity")}
+              </>
             }
             requestParameters={
-              <RequestParametersEditor
-                key={profileSwitchCount}
-                value={extras}
-                onChange={setExtras}
-                onValidityChange={setExtrasValid}
-                disabled={save.isPending}
-              />
+              <>
+                <RequestParametersEditor
+                  key={profileSwitchCount}
+                  value={extras}
+                  onChange={setExtras}
+                  onValidityChange={setExtrasValid}
+                  disabled={save.isPending}
+                />
+                {sectionFeedback("request")}
+              </>
             }
           />
         </div>
       </ModelOutletForm>
+      <div
+        data-slot="model-outlet-feedback"
+        className="shrink-0 space-y-2 border-t px-6 py-2 empty:hidden"
+      >
+        {previewConflict ? (
+          <Alert
+            type="warning"
+            showIcon
+            title={t("modelProfile.catalogChanged")}
+            description={t("modelProfile.catalogChangedDetail")}
+            action={
+              <Button
+                size="small"
+                loading={refreshingCatalog}
+                onClick={refreshCatalog}
+              >
+                {t("modelProfile.refreshCatalog")}
+              </Button>
+            }
+          />
+        ) : previewError && !issueSection ? (
+          <Alert
+            type="error"
+            showIcon
+            title={t("modelProfile.previewFailed")}
+            description={previewDiagnostic ?? t(
+              previewUnavailable
+                ? "modelProfile.validation.previewConnection"
+                : "modelProfile.validation.previewDetails"
+            )}
+          />
+        ) : preview.isFetching && !urlIssue && !nameIssue ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            {t("modelProfile.previewLoading")}
+          </p>
+        ) : null}
+        {(providers.isError || models.isError) && (
+          <Alert type="warning" showIcon title={t("modelProfile.catalogFailed")} />
+        )}
+      </div>
       <div className="flex shrink-0 items-center justify-between gap-3 border-t px-6 py-4">
         <div className="flex flex-wrap items-center gap-3">
           {!configuration && (
