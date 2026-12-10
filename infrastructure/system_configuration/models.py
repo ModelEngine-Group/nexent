@@ -33,9 +33,3 @@ class SystemConfiguration(TableBase):
         nullable=False,
         comment="Validated configuration value",
     )
-    env_import_migrated = Column(
-        String(1),
-        nullable=False,
-        server_default="N",
-        comment="Whether the upgrade environment import already evaluated this key, N or Y",
-    )

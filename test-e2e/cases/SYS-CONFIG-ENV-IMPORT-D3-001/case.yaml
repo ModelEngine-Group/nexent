@@ -6,97 +6,93 @@ case:
   feature_id: SYSTEM-CONFIGURATION
   requirement_ids: [SYSTEM-CONFIGURATION-ENV-IMPORT-20261209]
   business_rule_ids: [SYS-CONFIG-RULE-03, SYS-CONFIG-RULE-07, SYS-CONFIG-RULE-08]
-  title: Upgrade imports environment-changed managed values exactly once
+  title: Upgrade imports environment-changed managed values exactly once before the SQL seed
   type: INTEGRATION
   priority: P0
   status: active
   automation: automated
-  objective: Prove the one-time upgrade import against a real PostgreSQL table and the real launcher, including page-value precedence, per-key idempotency, next-batch scope and startup that never blocks.
+  objective: Prove the one-time upgrade import against a real PostgreSQL table and the real launcher, including the batch key list, page-value precedence, timestamp idempotency, fresh-install table creation and startup that never blocks.
   preconditions: [An isolated PostgreSQL database is available with owned cleanup.]
   test_data:
-    environment: Managed environment values deliberately differ from SQL seed values, and one key is already changed in the database.
-    scenarios: [environment import, page value precedence, repeat startup, next batch key, invalid value per-key skip, retired and non-scalar keys, untouched environment, idempotent migration, startup command, legacy boolean spelling, audit fields, blank definition, empty updater, stalled database, unreachable database, launcher order]
+    environment: Managed environment values deliberately differ from the built-in defaults, and one key is already changed in the database.
+    scenarios: [environment import, default fallback, page value precedence, repeat startup, later batch key, invalid value fallback, retired and non-scalar keys, fresh install, table shape parity, untouched environment, concurrency, seed after import, startup command, legacy boolean spelling, audit fields, rollback, launcher order]
   steps:
   - order: 1
-    action: Apply the owning configuration migrations and the marker migration, then set managed environment values, including a blank and a whitespace-only definition, and run the import.
-    expected: Explicitly set keys whose stored value still equals the catalog default are written and marked migrated; unset, blank and whitespace-only keys keep the SQL default, are marked migrated and never reject the batch.
+    action: Restore untouched SQL seed rows, set managed environment values including a blank and a whitespace-only definition, and run the import.
+    expected: Explicitly set keys are written with the environment value; unset, blank and whitespace-only keys are written with the built-in default and never reject the batch.
   - order: 2
-    action: Change one key in the database as the page would, save it through the ops repository and restore the default, repeat with the operator id system, age neither timestamp while switching the updater to an operator and then to an empty string, and give a page-owned key an invalid environment value, then run the import.
-    expected: The stored page value is kept in every case, including a restored default, an operator id of system and an operator-owned row whose timestamps still match; an empty updater is still a seeded row and is imported; the page-owned key is never read so its invalid value cannot reject the batch, and each key is still marked migrated.
+    action: Change one key through the ops repository and restore the default, repeat with the operator id system, switch the updater to an operator and then to an empty string without ageing the timestamps, and give a page-owned key an invalid environment value, then run the import.
+    expected: The stored page value is kept in every case, including a restored default, an operator id of system and an operator-owned row whose timestamps still match; an empty updater is still a seeded row and is imported; the page-owned key is never read, so its invalid value produces no warning.
   - order: 3
-    action: Run the import again after the operator edits the environment value for an already migrated key, and repeat with a migrated row that still carries the seed actor, equal timestamps and the catalog default.
-    expected: The migrated key is not evaluated again, its environment variable is not read and the stored value is unchanged; the marker alone blocks the import even when every other seed sign still holds, while other unmigrated keys in the same batch are still imported.
+    action: Inspect the timestamps after an import, run the import again after the operator edits the environment value, and save a page value between two imports.
+    expected: Every imported row has update_time later than create_time with the system actor, the second run writes nothing, create_time is never changed, and neither a later environment edit nor a page value is overwritten.
   - order: 4
-    action: Insert a new managed key the way a later migration would, without naming the marker column, then run the import with the first batch already migrated and one first-batch key changed in the page.
-    expected: The new row stays unmigrated, the next upgrade start imports its environment value, already migrated first-batch keys are neither re-read nor overwritten, and an invalid environment value on a migrated key never rejects the new batch.
+    action: Remove a managed key from the table the way an older image would leave it, then run the import with the first batch already imported and one first-batch key changed in the page, once with and once without an environment value for the missing key.
+    expected: The missing key is inserted from the environment value or the built-in default, already imported first-batch keys are neither re-read nor overwritten, and the page value survives.
   - order: 5
-    action: Set an invalid environment value next to a valid one, repeat with NaN, infinity, a decimal for an integer key and a negative integer, then set only invalid values, and run the import.
-    expected: Only the invalid key is skipped; it keeps the SQL default and is still marked migrated, every other key is imported normally, and a wholly invalid batch still completes with every key evaluated and no value written.
+    action: Set an invalid environment value next to a valid one, repeat with NaN, infinity and a decimal for an integer key, then set only invalid values, and run the import.
+    expected: Only the invalid key falls back to the built-in default, every other key is imported normally, a wholly invalid batch still completes with the defaults, and the warning names the key without echoing the raw value.
   - order: 6
-    action: Run the import while the table also holds the retired key, a managed key soft-deleted by a later migration and the non-scalar resource denylist key.
-    expected: None of these keys is imported, no active row is restored, the soft-deleted managed row keeps its value and marker, and the non-scalar value keeps its structure.
+    action: Run the import while the table also holds the retired key, a soft-deleted managed key, the non-scalar resource denylist key and an active scalar key outside the catalog.
+    expected: None of these keys is imported, no active row is restored for a soft-deleted key, the non-scalar value keeps its structure and the out-of-catalog key keeps its value.
   - order: 7
-    action: Reapply the migrations and inspect the operator environment definitions.
-    expected: Table shape is unchanged, existing rows stay unmigrated and the environment definitions are neither rewritten nor removed.
+    action: Drop the configuration table, run the import on the empty schema with and without environment values, then apply the owning configuration migrations and compare the table shape with a SQL-created table.
+    expected: The import creates the table itself, writes the defaults or the environment values, the later seed leaves them alone, the retired key is seeded and soft-deleted by its own migration, the final columns and constraints match the SQL-created table exactly, and the environment definitions are neither rewritten nor removed.
   - order: 8
-    action: Run two imports concurrently against the same unmigrated keys.
-    expected: Exactly one run writes and marks the keys migrated; the other observes the marker and writes nothing.
+    action: Run two imports concurrently against the same untouched keys.
+    expected: Exactly one run writes the whole batch and the other writes nothing.
   - order: 9
-    action: Save a value through the ops repository, then soft-delete a retired key and rerun the import.
-    expected: The ops save leaves the marker unchanged, and the soft-deleted key is neither restored nor marked migrated.
+    action: Reapply the owning configuration migrations after an import, repeat them twice, and save a page value between two imports.
+    expected: The seed never resets an imported or page-saved value and never creates a duplicate active key.
   - order: 10
-    action: Insert an active scalar key the running catalog does not manage, then run the import.
-    expected: The managed keys are still imported, and the out-of-catalog key keeps its value and stays unmigrated.
-  - order: 11
-    action: Import a decimal timeout and a boolean, then load the snapshot through the shared repository.
+    action: Import a decimal timeout, a boolean and an integer, then load the snapshot through the shared repository.
     expected: Consumers read the imported decimal, number and boolean values without an environment fallback.
+  - order: 11
+    action: Run the startup import command against the real database with valid values, with one invalid value next to a valid one, against a database frozen by a slow write, and against an unreachable database whose password must stay private.
+    expected: The command commits the imported values; an invalid value only warns about its own key and still imports the rest; a database failure exits successfully and leaves the rows untouched; a frozen database is abandoned well before the shared statement timeout with a successful exit; an unreachable database is retried before giving up and the failure log never prints the connection password.
   - order: 12
-    action: Run the startup import command against the real database with valid values including a legacy boolean spelling, with one invalid value next to a valid one, against a database frozen by a slow write, and against an unreachable database whose password must stay private.
-    expected: The command commits the imported values and marks the keys migrated; an invalid value only warns about its own key and still imports the rest; a database failure exits successfully, leaves every key unmigrated and lets the service start; a frozen database is abandoned well before the shared statement timeout with a successful exit, and the failure log never prints the connection password.
-  - order: 13
     action: Set the boolean key to true, TRUE and the legacy spellings 1, 0, yes, on, maybe and FALSE next to a valid integer key, then run the import.
     expected: Only case-insensitive true imports as true, every other spelling imports as false exactly as the environment read did before the upgrade, and the batch is never rejected.
+  - order: 13
+    action: Inspect the audit fields of one imported key and one page-owned key after the import.
+    expected: The imported key claims the system creator and updater with an unchanged creation time, and the page-owned key keeps its operator and value.
   - order: 14
-    action: Age the audit fields of one imported key and one skipped key, then run the import.
-    expected: Only the imported key claims the system updater; the skipped key keeps the operator that saved it, and both keep the creator and creation time unchanged.
+    action: Make the database reject the update of the second key in the batch, then run the startup import command.
+    expected: The whole batch is rolled back, the first key keeps its default and its equal timestamps, and the command still exits successfully.
   - order: 15
-    action: Make the database reject the update of one key, then separately make only a real value write fail while a marker-only write would succeed, and run the startup import command.
-    expected: The whole batch is rolled back in both cases, no key keeps an imported value or a migrated marker, and the command still exits successfully.
-  - order: 16
-    action: Run the real startup launcher in migrate mode with the real interpreter and the real import command, once against the migrated database and once against an unreachable database, with only the migration call and the service stubbed.
-    expected: The launcher reaches the real command, the imported value is committed before the service starts, and an unreachable database still hands over to the service with a successful exit and no further write.
+    action: Run the real startup launcher in migrate mode with the real interpreter and the real import command, and repeat with an import command that exits non-zero, with only the migration call and the service stubbed.
+    expected: The launcher reaches the real command before the SQL runner, the imported value is committed before the service starts, and a failing import still runs the migrations and hands over to the service with a successful exit.
   expected_results:
-  - Environment values already changed by the operator are imported without page re-entry, and a blank definition counts as unset.
-  - A value already changed in the page is never overwritten by the environment, including a restored default, an operator id of system and an operator-owned row with untouched timestamps, while an empty updater is still seeded, and a page-owned key's invalid environment value never rejects the batch.
-  - Each key is migrated at most once, the marker alone is enough to block a re-import, and later environment edits are ignored.
-  - Keys added by later migrations stay unmigrated and enter the scope on the next upgrade, while already migrated keys are never re-evaluated or even read from the environment.
-  - An invalid environment value skips only its own key, which keeps the SQL default and is still marked migrated, while the rest of the batch is imported.
-  - Retired, soft-deleted and non-scalar keys are not imported and keep their existing source.
-  - The marker migration is idempotent and never changes the table shape or environment definitions.
-  - Racing imports serialize on the shared writer lock and migrate each key once.
-  - Only the import writes the marker column, and retired keys keep their marker and stay inactive.
-  - A key outside the running catalog neither fails the batch nor gets marked migrated.
+  - Environment values already changed by the operator are imported without page re-entry, and an unset or blank definition falls back to the built-in default.
+  - A value already changed in the page is never overwritten by the environment, including a restored default, an operator id of system and an operator-owned row with untouched timestamps, while an empty updater is still seeded.
+  - The update_time gap alone makes each key import at most once, and later environment edits are ignored.
+  - A key the table does not hold yet is inserted from the environment or the default, while already imported keys are never re-evaluated.
+  - An invalid environment value falls back to the built-in default for its own key only, and the rest of the batch is imported.
+  - Retired, soft-deleted, non-scalar and out-of-catalog keys are not imported and keep their existing source.
+  - On a fresh install the import creates the table with the migration's exact shape and its values survive the later seed; environment definitions stay untouched.
+  - Racing imports serialize on the shared writer lock and write each key once.
+  - The SQL seed and repeated migrations never reset an imported or page-saved value.
   - Imported decimal, number and boolean values are readable through the shared consumer repository.
-  - The startup command commits imported values, warns per skipped key, and a failed, frozen or unreachable database still exits successfully with every key unmigrated so startup continues, without logging connection secrets.
+  - The startup command commits imported values, warns per invalid key, owns the database readiness probe, and a failed, frozen or unreachable database still exits successfully without logging connection secrets.
   - Boolean spellings other than case-insensitive true import as false and never reject the batch.
-  - Only an imported key claims the system updater; a marker-only key keeps its operator and both keep their creation audit.
-  - A database failure during the writes rolls the whole batch back, including the markers, and still lets the service start.
-  - The real launcher reaches the real import command, commits before the service starts and tolerates an unreachable database.
+  - An imported key claims the system actor with an unchanged creation time, and a page-owned key keeps its operator.
+  - A database failure during the writes rolls the whole batch back and still lets the service start.
+  - The real launcher runs the import before the SQL runner and still starts the service when the import fails.
   forbidden_side_effects:
-  - No environment fallback at runtime, no partial batch write, no restored retired key, no rewritten environment or Secret definition and no unowned resource left behind.
+  - No environment fallback at runtime, no partial batch write, no restored retired key, no rewritten environment or Secret definition, no extra column or table and no unowned resource left behind.
   integration_boundary:
   - Real PostgreSQL protocol through the shared system configuration table and the shared import module
   - Real startup launcher and startup command process against that database
-  observations: [Database rows, marker column, audit fields, imported values, launcher call order, command exit codes and cleanup receipts]
+  observations: [Database rows, create_time and update_time gap, audit fields, imported values, table shape, launcher call order, command exit codes and cleanup receipts]
   cleanup:
-  - Restore managed values and markers, remove test-owned keys, injected triggers and stub launchers, terminate the backend an abandoned deadline left behind, and close the owned database pool.
+  - Restore managed values and timestamps, remove test-owned keys, injected triggers and stub launchers, recreate the table after the fresh-install cases, terminate the backend an abandoned deadline left behind, and close the owned database pool.
   execution:
     profiles:
     - name: mock
       required_services: []
   acceptance:
   - id: AC-01
-    description: Upgrade imports environment-changed managed values over SQL defaults.
+    description: Upgrade imports environment-changed managed values over SQL defaults and falls back to the built-in default for unset or blank definitions.
     steps: [1]
     expected_results: [1]
     forbidden_side_effects: [1]
@@ -106,67 +102,67 @@ case:
     expected_results: [2]
     forbidden_side_effects: [1]
   - id: AC-03
-    description: Each key is migrated at most once and later environment edits are ignored.
+    description: The update_time gap makes each key import at most once and later environment edits are ignored.
     steps: [3]
     expected_results: [3]
     forbidden_side_effects: [1]
   - id: AC-04
-    description: Keys added by later migrations stay unmigrated, enter the next upgrade scope and leave the first batch untouched.
+    description: A key the table does not hold yet is inserted from the environment or the default without touching the first batch.
     steps: [4]
     expected_results: [4]
     forbidden_side_effects: [1]
   - id: AC-05
-    description: An invalid environment value skips only its own key and never holds back the batch.
+    description: An invalid environment value falls back to the built-in default for its own key only.
     steps: [5]
     expected_results: [5]
     forbidden_side_effects: [1]
   - id: AC-06
-    description: Retired, non-scalar and out-of-catalog keys are not imported and never fail the batch.
-    steps: [6, 10]
-    expected_results: [6, 10]
+    description: Retired, soft-deleted, non-scalar and out-of-catalog keys are not imported and never fail the batch.
+    steps: [6]
+    expected_results: [6]
     forbidden_side_effects: [1]
   - id: AC-07
-    description: The marker migration is idempotent and leaves environment definitions untouched.
+    description: A fresh install creates the table with the migration's exact shape, keeps the imported values through the seed and leaves environment definitions untouched.
     steps: [7]
     expected_results: [7]
     forbidden_side_effects: [1]
   - id: AC-08
-    description: Racing startup imports migrate each key exactly once.
+    description: Racing startup imports write each key exactly once.
     steps: [8]
     expected_results: [8]
     forbidden_side_effects: [1]
   - id: AC-09
-    description: Only the import marks a key migrated, and a soft-deleted key is never restored.
+    description: The SQL seed and repeated migrations after the import never reset imported or page-saved values.
     steps: [9]
     expected_results: [9]
     forbidden_side_effects: [1]
   - id: AC-10
     description: Consumers read the imported values, including decimal timeouts, from the database.
+    steps: [10]
+    expected_results: [10]
+    forbidden_side_effects: [1]
+  - id: AC-11
+    description: The startup command commits the import, owns the readiness probe, and a failed, frozen or unreachable database never blocks startup or leaks connection secrets.
     steps: [11]
     expected_results: [11]
     forbidden_side_effects: [1]
-  - id: AC-11
-    description: The startup command commits the import, warns per skipped key, and a failed, frozen or unreachable database never blocks startup or leaks connection secrets.
+  - id: AC-12
+    description: Boolean values follow the historical environment semantics and never reject the batch.
     steps: [12]
     expected_results: [12]
     forbidden_side_effects: [1]
-  - id: AC-12
-    description: Boolean values follow the historical environment semantics and never reject the batch.
+  - id: AC-13
+    description: An imported key keeps the shared audit fields correct and a page-owned key keeps its operator.
     steps: [13]
     expected_results: [13]
     forbidden_side_effects: [1]
-  - id: AC-13
-    description: Every evaluated key keeps the shared audit fields correct.
+  - id: AC-14
+    description: A database failure during the writes rolls back the whole batch without blocking startup.
     steps: [14]
     expected_results: [14]
     forbidden_side_effects: [1]
-  - id: AC-14
-    description: A database failure during the writes rolls back the whole batch without blocking startup.
+  - id: AC-15
+    description: The real launcher runs the import before the SQL runner and still starts the service when the import fails.
     steps: [15]
     expected_results: [15]
-    forbidden_side_effects: [1]
-  - id: AC-15
-    description: The real launcher reaches the real import command and still starts the service when the database is unreachable.
-    steps: [16]
-    expected_results: [16]
     forbidden_side_effects: [1]

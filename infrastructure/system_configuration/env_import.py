@@ -1,28 +1,91 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """One-time upgrade import of managed values that the environment already changed."""
 
+import json
 import logging
 import os
-from collections.abc import Iterable
 
 from infrastructure.system_configuration.catalog import (
     DEFAULT_CATALOG,
     ConfigurationValidationError,
     ConfigValue,
 )
-from infrastructure.system_configuration.models import (
-    RESOURCE_DENYLIST_KEY,
-    SystemConfiguration,
-)
 from infrastructure.system_configuration.repository import CONFIGURATION_LOCK_NAME
-from sqlalchemy import func, select, text, update
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
-MIGRATED = "Y"
-UNMIGRATED = "N"
 SEED_ACTOR = "system"
+
+# Managed keys already moved from the environment to the configuration page.
+# Append the keys of every new batch here. A key imported once is never read
+# again, because its row is no longer an untouched seed row.
+ENV_IMPORT_KEYS = (
+    "MAX_TENANT_COUNT",
+    "MAX_USERS_PER_TENANT",
+    "MAX_GROUPS_PER_TENANT",
+    "MAX_ADMINS_PER_TENANT",
+    "MAX_KNOWLEDGE_BASES_PER_TENANT",
+    "MAX_KNOWLEDGE_BASES_PER_USER",
+    "MAX_PRIVILEGED_KNOWLEDGE_BASES_PER_USER",
+    "MAX_KNOWLEDGE_FILE_SIZE_MB",
+    "MAX_CONVERSATION_TURNS",
+    "MAX_CONVERSATIONS_PER_USER",
+    "MAX_MCP_SERVICES_PER_TENANT",
+    "MCP_REQUEST_TIMEOUT_SECONDS",
+    "MAX_EVALUATION_SET_FILE_SIZE_MB",
+    "RUNTIME_MCP_TOOL_TIMEOUT_SECONDS",
+    "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS",
+    "LLM_INCLUDE_LOGPROBS",
+    "MAX_SKILLS_PER_TENANT",
+    "MAX_SKILL_UPLOAD_SIZE_MB",
+)
+
+CREATE_SCHEMA_SQL = "CREATE SCHEMA IF NOT EXISTS nexent"
+
+# The import runs before the SQL migrations, so on a fresh install it owns the
+# table. This DDL is copied verbatim from the historical seed migration; the
+# later CREATE TABLE IF NOT EXISTS and WHERE NOT EXISTS seed then do nothing.
+CREATE_TABLE_SQL = """CREATE TABLE IF NOT EXISTS nexent.sys_configuration_t (
+    configuration_id SERIAL PRIMARY KEY,
+    configuration_key VARCHAR(100) NOT NULL,
+    configuration_value JSONB NOT NULL,
+    created_by VARCHAR(100) NOT NULL,
+    create_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_by VARCHAR(100) NOT NULL,
+    update_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    delete_flag VARCHAR(1) NOT NULL DEFAULT 'N',
+    CONSTRAINT ck_sys_configuration_scalar
+        CHECK (jsonb_typeof(configuration_value) IN ('number', 'boolean')),
+    CONSTRAINT ck_sys_configuration_delete_flag
+        CHECK (delete_flag IN ('N', 'Y'))
+)
+"""
+
+STORED_ROWS_SQL = (
+    "SELECT configuration_key, updated_by, create_time, update_time, delete_flag "
+    "FROM nexent.sys_configuration_t "
+    "WHERE configuration_key = ANY(:keys)"
+)
+
+# transaction_timestamp() is frozen at the start of the transaction while
+# clock_timestamp() is the real time of the write, so an imported row always
+# ends up with update_time later than create_time and is never imported twice.
+INSERT_ROW_SQL = (
+    "INSERT INTO nexent.sys_configuration_t "
+    "(configuration_key, configuration_value, created_by, updated_by, delete_flag, "
+    "create_time, update_time) "
+    "VALUES (:key, CAST(:value AS jsonb), 'system', 'system', 'N', "
+    "transaction_timestamp(), clock_timestamp())"
+)
+
+UPDATE_ROW_SQL = (
+    "UPDATE nexent.sys_configuration_t "
+    "SET configuration_value = CAST(:value AS jsonb), "
+    "updated_by = 'system', update_time = clock_timestamp() "
+    "WHERE configuration_key = :key AND delete_flag = 'N'"
+)
 
 
 def _parse_environment_value(key: str, raw_value: str) -> ConfigValue:
@@ -43,85 +106,63 @@ def _parse_environment_value(key: str, raw_value: str) -> ConfigValue:
     return DEFAULT_CATALOG.validate_value(key, parsed)
 
 
-def collect_environment_changes(keys: Iterable[str]) -> dict[str, ConfigValue]:
-    """Read the explicitly set values of the keys that are in scope.
+def environment_value(key: str) -> ConfigValue:
+    """Return the value the environment set, or the built-in default.
 
-    Only in-scope keys may be read, so a migrated key or a key this table does
-    not hold can never be judged against a stale environment value. An invalid
-    value skips its own key and never holds back the rest of the batch.
+    An unset, blank or invalid value falls back to the default. An invalid value
+    is reported for its own key only, without echoing the raw environment value.
     """
-    changes = {}
-    for key in keys:
-        raw_value = os.environ.get(key)
-        if raw_value is None or not raw_value.strip():
-            continue
+    raw_value = os.environ.get(key)
+    if raw_value is not None and raw_value.strip():
         try:
-            changes[key] = _parse_environment_value(key, raw_value)
+            return _parse_environment_value(key, raw_value)
         except ConfigurationValidationError as error:
             logger.warning(
-                "Skipping the environment import of %s: %s; the stored value stays "
-                "in effect and this key is now owned by the system configuration page",
+                "Ignoring the environment value of %s: %s; the built-in default is used",
                 key,
                 error,
             )
-    return changes
+    return DEFAULT_CATALOG.defaults[key]
 
 
 def import_environment_values(session: Session) -> dict[str, ConfigValue]:
-    """Evaluate each unmigrated managed key once and mark it migrated.
+    """Write every not-yet-imported managed key once, before the SQL seed runs.
 
-    A stored value is replaced only while it still equals the catalog default.
-    Keys already migrated, keys unset in the environment, keys already changed
-    in the page and keys whose environment value is invalid keep their stored
-    value and are only marked migrated. Returns the values this run wrote.
+    A key is written only while its active row is still an untouched seed row,
+    or while it has no row at all. A row the page already saved keeps its value,
+    and a retired key is never brought back. Returns the values this run wrote.
     """
     # Share the writer lock with save_changes so racing starts cannot both
-    # read an unmigrated key and write it twice.
+    # read an untouched key and write it twice.
     session.execute(
         text("SELECT pg_advisory_xact_lock(hashtext(:lock_name))"),
         {"lock_name": CONFIGURATION_LOCK_NAME},
     )
-    stored = session.scalars(
-        select(SystemConfiguration).where(
-            SystemConfiguration.delete_flag == "N",
-            SystemConfiguration.configuration_key != RESOURCE_DENYLIST_KEY,
-            SystemConfiguration.env_import_migrated == UNMIGRATED,
+    session.execute(text(CREATE_SCHEMA_SQL))
+    session.execute(text(CREATE_TABLE_SQL))
+    rows = session.execute(text(STORED_ROWS_SQL), {"keys": list(ENV_IMPORT_KEYS)}).all()
+    active = {row.configuration_key: row for row in rows if row.delete_flag == "N"}
+    known = {row.configuration_key for row in rows}
+
+    written = {}
+    for key in ENV_IMPORT_KEYS:
+        row = active.get(key)
+        if row is None:
+            if key in known:
+                continue
+            statement = INSERT_ROW_SQL
+        elif (row.updated_by or SEED_ACTOR) != SEED_ACTOR or (
+            row.update_time != row.create_time
+        ):
+            continue
+        else:
+            statement = UPDATE_ROW_SQL
+        value = environment_value(key)
+        session.execute(text(statement), {"key": key, "value": json.dumps(value)})
+        written[key] = value
+
+    if written:
+        logger.info(
+            "Imported %d system configuration values before the SQL seed", len(written)
         )
-    ).all()
-    # Only the intersection with the catalog is in scope. A key this image does
-    # not manage belongs to another change and must neither fail nor be marked.
-    stored = [
-        row for row in stored if row.configuration_key in DEFAULT_CATALOG.defaults
-    ]
-    if not stored:
-        return {}
-
-    current = {row.configuration_key: row.configuration_value for row in stored}
-    # Only a row the page never saved may be overwritten. The SQL seed writes
-    # 'system' and leaves both timestamps equal; any page save bumps update_time,
-    # even when the operator id happens to be 'system' or the value is restored.
-    candidates = [
-        row.configuration_key
-        for row in stored
-        if (row.updated_by or SEED_ACTOR) == SEED_ACTOR
-        and row.update_time == row.create_time
-        and row.configuration_value == DEFAULT_CATALOG.defaults[row.configuration_key]
-    ]
-    changes = collect_environment_changes(candidates)
-    DEFAULT_CATALOG.build_snapshot({**DEFAULT_CATALOG.defaults, **current, **changes})
-
-    for row in stored:
-        values = {"env_import_migrated": MIGRATED}
-        if row.configuration_key in changes:
-            values["configuration_value"] = changes[row.configuration_key]
-            values["updated_by"] = SEED_ACTOR
-            values["update_time"] = func.now()
-        session.execute(
-            update(SystemConfiguration)
-            .where(SystemConfiguration.configuration_id == row.configuration_id)
-            .values(**values)
-        )
-
-    if changes:
-        logger.info("Imported %d system configuration values from the environment", len(changes))
-    return changes
+    return written

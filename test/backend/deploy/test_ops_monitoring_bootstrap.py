@@ -20,7 +20,7 @@ def launch(tmp_path, mode, enabled=None, *, ops_entry=False, missing_ops_helper=
             f'#!/usr/bin/env bash\nprintf "{kind}:%s\\n" "$1" >> "$BOOTSTRAP_LOG"\nexit "${{FAIL_{kind.upper()}:-0}}"\n',
             encoding="utf-8",
         )
-    # The upgrade import runs after migrations in migrate mode, so the launcher
+    # The upgrade import runs before migrations in migrate mode, so the launcher
     # needs a python stand-in that records the call instead of importing.
     python_stub = tmp_path / "python"
     python_stub.write_text(
@@ -47,13 +47,13 @@ IMPORT_CALL = "import:-m backend.management.cli.import_env_system_config"
 
 
 @pytest.mark.parametrize("mode,enabled,expected", [
-    ("migrate", None, ["main:--migrate", IMPORT_CALL, "APP"]),
+    ("migrate", None, [IMPORT_CALL, "main:--migrate", "APP"]),
     ("wait", None, ["main:--wait", "APP"]),
     ("off", None, ["APP"]),
     ("off", "", ["APP"]),
     ("off", "TRUE", ["APP"]),
     ("off", "false", ["APP"]),
-    ("migrate", "false", ["main:--migrate", IMPORT_CALL, "APP"]),
+    ("migrate", "false", [IMPORT_CALL, "main:--migrate", "APP"]),
     ("wait", "false", ["main:--wait", "APP"]),
 ])
 def test_generic_launcher_only_runs_business_sql(tmp_path, mode, enabled, expected):
@@ -79,18 +79,19 @@ def test_migration_failure_prevents_application_launch(tmp_path, ops_entry, fail
     assert "APP" not in calls
 
 
-def test_migration_failure_prevents_environment_import(tmp_path):
-    """A failed migration must not let the import read an uninitialized table."""
+def test_migration_failure_still_blocks_the_application_after_the_import(tmp_path):
+    """The import runs first, but a failed migration must still stop the launch."""
     result, calls = launch(tmp_path, "migrate", FAIL_MAIN="17")
     assert result.returncode != 0
-    assert not any(call.startswith("import:") for call in calls)
+    assert calls == [IMPORT_CALL, "main:--migrate"]
 
 
 def test_import_failure_does_not_block_application_launch(tmp_path):
     """A failed import must never stop the management service from starting."""
     result, calls = launch(tmp_path, "migrate", FAIL_IMPORT="23")
     assert result.returncode == 0, result.stderr
-    assert calls == ["main:--migrate", IMPORT_CALL, "APP"]
+    assert calls == [IMPORT_CALL, "main:--migrate", "APP"]
+    assert "environment import failed" in result.stderr
 
 
 def test_invalid_startup_mode_does_not_run_any_migration(tmp_path):
@@ -101,7 +102,7 @@ def test_invalid_startup_mode_does_not_run_any_migration(tmp_path):
 
 @pytest.mark.parametrize("mode,expected", [
     ("off", ["APP"]),
-    ("migrate", ["main:--migrate", IMPORT_CALL, "APP"]),
+    ("migrate", [IMPORT_CALL, "main:--migrate", "APP"]),
     ("wait", ["main:--wait", "APP"]),
 ])
 def test_generic_launcher_needs_no_ops_helper_when_monitoring_is_enabled(tmp_path, mode, expected):

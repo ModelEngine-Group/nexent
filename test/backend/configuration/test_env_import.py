@@ -8,10 +8,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
+from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+from infrastructure.system_configuration.env_import import ENV_IMPORT_KEYS
+from infrastructure.system_configuration.models import RESOURCE_DENYLIST_KEY
 
 
-class _ScalarResult:
+class _Result:
     def __init__(self, rows):
         self._rows = rows
 
@@ -20,56 +22,69 @@ class _ScalarResult:
 
 
 class _Session:
-    """Stand in for a session whose query already filters migrated and retired rows."""
+    """Stand in for a session that answers the stored-row query from a fixture."""
 
     def __init__(self, rows):
         self.rows = rows
-        self.statements = []
         self.executions = []
 
-    def scalars(self, _statement):
-        from infrastructure.system_configuration.models import RESOURCE_DENYLIST_KEY
-
-        selected = [
-            row
-            for row in self.rows
-            if row.env_import_migrated == "N"
-            and row.configuration_key != RESOURCE_DENYLIST_KEY
-        ]
-        return _ScalarResult(selected)
-
     def execute(self, statement, parameters=None):
-        self.statements.append(str(statement))
-        self.executions.append(
-            (str(statement), parameters if parameters is not None else statement.compile().params)
-        )
+        sql = str(statement)
+        self.executions.append((sql, parameters))
+        if sql.startswith("SELECT configuration_key"):
+            selected = set(parameters["keys"])
+            return _Result(
+                [row for row in self.rows if row.configuration_key in selected]
+            )
+        return _Result([])
+
+    @property
+    def statements(self):
+        return [sql for sql, _ in self.executions]
+
+    @property
+    def writes(self):
+        return [
+            (sql, parameters)
+            for sql, parameters in self.executions
+            if sql.startswith(("INSERT", "UPDATE"))
+        ]
 
 
 SEED_TIME = datetime(2026, 1, 1)
+LATER_TIME = SEED_TIME + timedelta(seconds=1)
 
 
-def _rows(values=None, migrated=(), page_saved=()):
-    """Build stored rows; ``page_saved`` keys carry an operator and a later update."""
-    return [
-        SimpleNamespace(
-            configuration_id=index + 1,
-            configuration_key=key,
-            configuration_value=value,
-            env_import_migrated="Y" if key in migrated else "N",
-            updated_by="ops-user" if key in page_saved else "system",
-            create_time=SEED_TIME,
-            update_time=SEED_TIME + timedelta(seconds=1) if key in page_saved else SEED_TIME,
-        )
-        for index, (key, value) in enumerate((values or EXPECTED_DEFAULTS).items())
-    ]
+def _row(key, *, actor="system", touched=False, delete_flag="N"):
+    return SimpleNamespace(
+        configuration_key=key,
+        updated_by=actor,
+        create_time=SEED_TIME,
+        update_time=LATER_TIME if touched else SEED_TIME,
+        delete_flag=delete_flag,
+    )
+
+
+def _rows(*, page_saved=(), imported=(), retired=(), missing=(), anonymous=()):
+    """Build stored rows; touched rows carry a later update time."""
+    rows = []
+    for key in ENV_IMPORT_KEYS:
+        if key in missing:
+            continue
+        if key in retired:
+            rows.append(_row(key, delete_flag="Y"))
+            continue
+        actor = "ops-user" if key in page_saved else None if key in anonymous else "system"
+        rows.append(_row(key, actor=actor, touched=key in page_saved or key in imported))
+    return rows
 
 
 @contextmanager
 def _environment(values):
     """Expose only the managed keys the scenario declares."""
-    previous = {key: os.environ.get(key) for key in EXPECTED_DEFAULTS}
+    previous = {key: os.environ.get(key) for key in ENV_IMPORT_KEYS}
     try:
-        for key in EXPECTED_DEFAULTS:
+        for key in ENV_IMPORT_KEYS:
             os.environ.pop(key, None)
         os.environ.update(values)
         yield
@@ -88,15 +103,7 @@ def _import(session, environment):
         return import_environment_values(session)
 
 
-def _updates(session):
-    return [
-        parameters
-        for statement, parameters in session.executions
-        if statement.startswith("UPDATE")
-    ]
-
-
-def test_import_takes_the_shared_writer_lock_before_reading():
+def test_import_takes_the_shared_writer_lock_before_touching_the_table():
     from infrastructure.system_configuration.repository import CONFIGURATION_LOCK_NAME
 
     session = _Session(_rows())
@@ -107,181 +114,231 @@ def test_import_takes_the_shared_writer_lock_before_reading():
     assert session.executions[0][1] == {"lock_name": CONFIGURATION_LOCK_NAME}
 
 
-def test_every_evaluated_key_is_marked_and_only_changed_values_are_written():
+def test_import_creates_the_schema_and_table_before_reading_rows():
     session = _Session(_rows())
 
-    _import(session, {"MAX_TENANT_COUNT": "500"})
+    _import(session, {})
 
-    updates = _updates(session)
-    assert len(updates) == len(EXPECTED_DEFAULTS)
-    assert all(parameters["env_import_migrated"] == "Y" for parameters in updates)
-    written = [parameters for parameters in updates if "configuration_value" in parameters]
-    assert len(written) == 1
-    assert written[0]["configuration_value"] == 500
-
-
-def test_environment_value_is_imported_while_stored_value_is_the_default():
-    session = _Session(_rows())
-
-    written = _import(session, {"MAX_TENANT_COUNT": "500"})
-
-    assert written == {"MAX_TENANT_COUNT": 500}
-    assert len(session.statements) == len(EXPECTED_DEFAULTS) + 1
-
-
-def test_page_value_wins_over_environment_value():
-    stored = {**EXPECTED_DEFAULTS, "MAX_TENANT_COUNT": 300}
-    session = _Session(_rows(stored))
-
-    written = _import(session, {"MAX_TENANT_COUNT": "500"})
-
-    assert written == {}
-    assert len(session.statements) == len(EXPECTED_DEFAULTS) + 1
-
-
-def test_page_save_restoring_the_default_still_wins_over_the_environment():
-    session = _Session(_rows(page_saved={"MAX_TENANT_COUNT"}))
-
-    written = _import(session, {"MAX_TENANT_COUNT": "500"})
-
-    assert written == {}
-    # The key is still evaluated and marked, only the write is refused.
-    assert len(session.statements) == len(EXPECTED_DEFAULTS) + 1
-
-
-def test_row_without_an_updater_is_treated_as_seeded():
-    rows = _rows()
-    for row in rows:
-        row.updated_by = None
-    session = _Session(rows)
-
-    assert _import(session, {"MAX_TENANT_COUNT": "500"}) == {"MAX_TENANT_COUNT": 500}
-
-
-def test_page_save_by_an_operator_named_system_still_wins():
-    rows = _rows()
-    for row in rows:
-        if row.configuration_key == "MAX_TENANT_COUNT":
-            row.updated_by = "system"
-            row.update_time = SEED_TIME + timedelta(seconds=1)
-    session = _Session(rows)
-
-    assert _import(session, {"MAX_TENANT_COUNT": "500"}) == {}
-
-
-def test_page_owned_key_with_an_invalid_environment_value_does_not_block_the_batch():
-    session = _Session(_rows(page_saved={"MAX_GROUPS_PER_TENANT"}))
-
-    written = _import(
-        session, {"MAX_GROUPS_PER_TENANT": "not-an-integer", "MAX_TENANT_COUNT": "500"}
+    assert session.statements[1] == "CREATE SCHEMA IF NOT EXISTS nexent"
+    assert session.statements[2].startswith(
+        "CREATE TABLE IF NOT EXISTS nexent.sys_configuration_t"
     )
-
-    assert written == {"MAX_TENANT_COUNT": 500}
-
-
-def test_skipped_keys_keep_the_operator_that_saved_them():
-    session = _Session(_rows(page_saved={"MAX_TENANT_COUNT"}))
-
-    _import(session, {"MAX_TENANT_COUNT": "500", "MAX_USERS_PER_TENANT": "20000"})
-
-    updates = [
-        parameters
-        for statement, parameters in session.executions
-        if statement.startswith("UPDATE")
-    ]
-    assert all("updated_by" not in parameters or parameters["updated_by"] == "system" for parameters in updates)
-    assert len([parameters for parameters in updates if "updated_by" in parameters]) == 1
+    assert session.statements[3].startswith("SELECT configuration_key")
 
 
-def test_unset_keys_keep_the_database_value_and_are_marked_migrated():
+def test_fresh_install_writes_every_managed_key_with_the_defaults():
+    session = _Session([])
+
+    written = _import(session, {})
+
+    assert written == dict(DEFAULT_CATALOG.defaults)
+    assert len(session.writes) == len(ENV_IMPORT_KEYS)
+    assert all(sql.startswith("INSERT") for sql, _ in session.writes)
+
+
+def test_fresh_install_prefers_the_environment_over_the_defaults():
+    session = _Session([])
+
+    written = _import(session, {"MAX_TENANT_COUNT": "500", "LLM_INCLUDE_LOGPROBS": "true"})
+
+    assert written["MAX_TENANT_COUNT"] == 500
+    assert written["LLM_INCLUDE_LOGPROBS"] is True
+    assert written["MAX_USERS_PER_TENANT"] == DEFAULT_CATALOG.defaults["MAX_USERS_PER_TENANT"]
+
+
+def test_environment_value_replaces_the_default_on_an_untouched_seed_row():
+    session = _Session(_rows())
+
+    written = _import(session, {"MAX_TENANT_COUNT": "500"})
+
+    assert written["MAX_TENANT_COUNT"] == 500
+    assert len(session.writes) == len(ENV_IMPORT_KEYS)
+    assert all(sql.startswith("UPDATE") for sql, _ in session.writes)
+
+
+def test_unset_key_is_written_with_the_catalog_default():
     session = _Session(_rows())
 
     written = _import(session, {})
 
-    assert written == {}
-    assert len(session.statements) == len(EXPECTED_DEFAULTS) + 1
+    assert written == dict(DEFAULT_CATALOG.defaults)
 
 
-def test_already_migrated_keys_are_not_evaluated_again():
-    session = _Session(_rows(migrated=set(EXPECTED_DEFAULTS)))
+def test_page_saved_row_is_never_written():
+    session = _Session(_rows(page_saved={"MAX_TENANT_COUNT"}))
+
+    written = _import(session, {"MAX_TENANT_COUNT": "500"})
+
+    assert "MAX_TENANT_COUNT" not in written
+    assert len(session.writes) == len(ENV_IMPORT_KEYS) - 1
+
+
+def test_page_save_by_an_operator_named_system_still_wins():
+    rows = [
+        _row(key, touched=key == "MAX_TENANT_COUNT")
+        for key in ENV_IMPORT_KEYS
+    ]
+    session = _Session(rows)
+
+    written = _import(session, {"MAX_TENANT_COUNT": "500"})
+
+    assert "MAX_TENANT_COUNT" not in written
+
+
+def test_row_without_an_updater_is_treated_as_seeded():
+    session = _Session(_rows(anonymous={"MAX_TENANT_COUNT"}))
+
+    written = _import(session, {"MAX_TENANT_COUNT": "500"})
+
+    assert written["MAX_TENANT_COUNT"] == 500
+
+
+def test_operator_owned_row_with_untouched_timestamps_is_not_written():
+    rows = [
+        _row(key, actor="ops-user" if key == "MAX_TENANT_COUNT" else "system")
+        for key in ENV_IMPORT_KEYS
+    ]
+    session = _Session(rows)
+
+    written = _import(session, {"MAX_TENANT_COUNT": "500"})
+
+    assert "MAX_TENANT_COUNT" not in written
+
+
+def test_already_imported_row_is_not_written_again():
+    session = _Session(_rows(imported={"MAX_TENANT_COUNT"}))
+
+    written = _import(session, {"MAX_TENANT_COUNT": "500"})
+
+    assert "MAX_TENANT_COUNT" not in written
+
+
+def test_a_second_run_after_a_full_import_writes_nothing():
+    session = _Session(_rows(imported=set(ENV_IMPORT_KEYS)))
 
     written = _import(session, {"MAX_TENANT_COUNT": "500"})
 
     assert written == {}
-    # Only the lock was taken; no migrated key was written or re-read.
-    assert len(session.statements) == 1
+    assert session.writes == []
 
 
-def test_next_batch_keys_enter_the_scope_when_unmigrated():
-    stored = {**EXPECTED_DEFAULTS, "MAX_TENANT_COUNT": 100}
-    session = _Session(_rows(stored, migrated=set(EXPECTED_DEFAULTS) - {"MAX_TENANT_COUNT"}))
+def test_owned_row_environment_value_is_never_parsed(caplog):
+    session = _Session(_rows(imported=set(ENV_IMPORT_KEYS)))
+
+    with caplog.at_level("WARNING"):
+        _import(session, {"MAX_TENANT_COUNT": "not-an-integer"})
+
+    assert caplog.text == ""
+
+
+def test_retired_key_is_not_brought_back():
+    session = _Session(_rows(retired={"MAX_TENANT_COUNT"}))
 
     written = _import(session, {"MAX_TENANT_COUNT": "500"})
 
-    assert written == {"MAX_TENANT_COUNT": 500}
-    assert len(session.statements) == 2
+    assert "MAX_TENANT_COUNT" not in written
+    assert len(session.writes) == len(ENV_IMPORT_KEYS) - 1
 
 
-def test_invalid_environment_value_skips_only_its_own_key():
+def test_soft_deleted_row_does_not_block_its_active_seed_row():
+    rows = _rows() + [_row("MAX_TENANT_COUNT", delete_flag="Y")]
+    session = _Session(rows)
+
+    written = _import(session, {"MAX_TENANT_COUNT": "500"})
+
+    assert written["MAX_TENANT_COUNT"] == 500
+    assert all(sql.startswith("UPDATE") for sql, _ in session.writes)
+
+
+def test_only_the_batch_list_is_selected():
+    session = _Session(_rows())
+
+    _import(session, {})
+
+    assert session.executions[3][1] == {"keys": list(ENV_IMPORT_KEYS)}
+
+
+def test_batch_list_matches_the_managed_catalog():
+    assert set(ENV_IMPORT_KEYS) == set(DEFAULT_CATALOG.defaults)
+    assert len(ENV_IMPORT_KEYS) == len(set(ENV_IMPORT_KEYS))
+
+
+def test_batch_list_excludes_retired_and_non_scalar_keys():
+    assert "MAX_SUPER_ADMIN_COUNT" not in ENV_IMPORT_KEYS
+    assert RESOURCE_DENYLIST_KEY not in ENV_IMPORT_KEYS
+
+
+def test_new_batch_key_is_inserted_when_the_table_has_no_row():
+    session = _Session(_rows(missing={"MAX_SKILL_UPLOAD_SIZE_MB"}))
+
+    written = _import(session, {"MAX_SKILL_UPLOAD_SIZE_MB": "25"})
+
+    assert written["MAX_SKILL_UPLOAD_SIZE_MB"] == 25
+    inserts = [sql for sql, _ in session.writes if sql.startswith("INSERT")]
+    assert len(inserts) == 1
+
+
+def test_invalid_environment_value_falls_back_to_the_default():
+    session = _Session(_rows())
+
+    written = _import(session, {"MAX_TENANT_COUNT": "0", "MAX_USERS_PER_TENANT": "20"})
+
+    assert written["MAX_TENANT_COUNT"] == DEFAULT_CATALOG.defaults["MAX_TENANT_COUNT"]
+    assert written["MAX_USERS_PER_TENANT"] == 20
+
+
+def test_non_numeric_value_falls_back_to_the_default():
     session = _Session(_rows())
 
     written = _import(
-        session, {"MAX_TENANT_COUNT": "500", "MAX_CONVERSATION_TURNS": "0"}
+        session, {"MCP_REQUEST_TIMEOUT_SECONDS": "not-a-number", "MAX_TENANT_COUNT": "500"}
     )
 
-    assert written == {"MAX_TENANT_COUNT": 500}
-    updates = _updates(session)
-    # The skipped key is still evaluated, so it is marked and never retried.
-    assert len(updates) == len(EXPECTED_DEFAULTS)
-    assert all(parameters["env_import_migrated"] == "Y" for parameters in updates)
-    assert len([item for item in updates if "configuration_value" in item]) == 1
+    assert written["MCP_REQUEST_TIMEOUT_SECONDS"] == 10
+    assert written["MAX_TENANT_COUNT"] == 500
 
 
-def test_non_numeric_value_skips_only_its_own_key():
+@pytest.mark.parametrize("raw_value", ["nan", "inf", "-inf"])
+def test_non_finite_values_fall_back_to_the_default(raw_value):
     session = _Session(_rows())
 
-    written = _import(
-        session,
-        {"MCP_REQUEST_TIMEOUT_SECONDS": "not-a-number", "MAX_TENANT_COUNT": "500"},
-    )
+    written = _import(session, {"MCP_REQUEST_TIMEOUT_SECONDS": raw_value})
 
-    assert written == {"MAX_TENANT_COUNT": 500}
+    assert written["MCP_REQUEST_TIMEOUT_SECONDS"] == DEFAULT_CATALOG.defaults[
+        "MCP_REQUEST_TIMEOUT_SECONDS"
+    ]
 
 
-def test_a_wholly_invalid_environment_still_marks_every_key_migrated():
+def test_decimal_value_for_an_integer_key_falls_back_to_the_default():
     session = _Session(_rows())
 
-    written = _import(
-        session, {"MAX_TENANT_COUNT": "bad", "MCP_REQUEST_TIMEOUT_SECONDS": "nan"}
-    )
+    written = _import(session, {"MAX_TENANT_COUNT": "1.5", "MAX_USERS_PER_TENANT": "20"})
 
-    assert written == {}
-    updates = _updates(session)
-    assert len(updates) == len(EXPECTED_DEFAULTS)
-    assert all(parameters["env_import_migrated"] == "Y" for parameters in updates)
-    assert all("configuration_value" not in parameters for parameters in updates)
+    assert written["MAX_TENANT_COUNT"] == DEFAULT_CATALOG.defaults["MAX_TENANT_COUNT"]
+    assert written["MAX_USERS_PER_TENANT"] == 20
 
 
 def test_invalid_value_warning_names_the_key_without_the_raw_value(caplog):
     session = _Session(_rows())
 
     with caplog.at_level("WARNING"):
-        written = _import(session, {"MAX_TENANT_COUNT": "secret-looking-value"})
+        _import(session, {"MAX_TENANT_COUNT": "secret-looking-value"})
 
-    assert written == {}
     assert "MAX_TENANT_COUNT" in caplog.text
     assert "secret-looking-value" not in caplog.text
 
 
-def test_boolean_and_number_kinds_are_parsed_from_the_environment():
+def test_blank_environment_value_is_unset_and_not_reported_as_invalid(caplog):
     session = _Session(_rows())
 
-    written = _import(
-        session,
-        {"LLM_INCLUDE_LOGPROBS": "TRUE", "MCP_REQUEST_TIMEOUT_SECONDS": "2.5"},
-    )
+    with caplog.at_level("WARNING"):
+        written = _import(
+            session, {"MAX_TENANT_COUNT": "   ", "LLM_INCLUDE_LOGPROBS": ""}
+        )
 
-    assert written == {"LLM_INCLUDE_LOGPROBS": True, "MCP_REQUEST_TIMEOUT_SECONDS": 2.5}
+    assert written["MAX_TENANT_COUNT"] == DEFAULT_CATALOG.defaults["MAX_TENANT_COUNT"]
+    assert written["LLM_INCLUDE_LOGPROBS"] is False
+    assert caplog.text == ""
 
 
 @pytest.mark.parametrize(
@@ -300,116 +357,80 @@ def test_boolean_and_number_kinds_are_parsed_from_the_environment():
     ],
 )
 def test_boolean_follows_the_historical_environment_semantics(raw_value, expected):
-    from infrastructure.system_configuration.env_import import collect_environment_changes
+    from infrastructure.system_configuration.env_import import environment_value
 
     with _environment({"LLM_INCLUDE_LOGPROBS": raw_value}):
-        assert collect_environment_changes(["LLM_INCLUDE_LOGPROBS"]) == {
-            "LLM_INCLUDE_LOGPROBS": expected
-        }
+        assert environment_value("LLM_INCLUDE_LOGPROBS") is expected
 
 
-def test_legacy_boolean_spelling_does_not_reject_the_batch():
+def test_number_kind_accepts_decimals():
     session = _Session(_rows())
 
-    written = _import(session, {"LLM_INCLUDE_LOGPROBS": "1", "MAX_TENANT_COUNT": "500"})
+    written = _import(session, {"MCP_REQUEST_TIMEOUT_SECONDS": "2.5"})
 
-    assert written == {"LLM_INCLUDE_LOGPROBS": False, "MAX_TENANT_COUNT": 500}
-    assert len(session.statements) == len(EXPECTED_DEFAULTS) + 1
-
-
-def test_boolean_page_value_wins_over_a_legacy_environment_spelling():
-    stored = {**EXPECTED_DEFAULTS, "LLM_INCLUDE_LOGPROBS": True}
-    session = _Session(_rows(stored))
-
-    written = _import(session, {"LLM_INCLUDE_LOGPROBS": "1"})
-
-    assert written == {}
-
-
-def test_blank_environment_value_is_treated_as_unset():
-    session = _Session(_rows())
-
-    written = _import(
-        session, {"MAX_TENANT_COUNT": "   ", "LLM_INCLUDE_LOGPROBS": ""}
-    )
-
-    # A blank boolean is unset, not an explicit false.
-    assert written == {}
+    assert written["MCP_REQUEST_TIMEOUT_SECONDS"] == 2.5
 
 
 def test_unmanaged_environment_variables_are_ignored():
-    from infrastructure.system_configuration.env_import import collect_environment_changes
-
-    os.environ["MAX_SUPER_ADMIN_COUNT"] = "7"
-    try:
-        changes = collect_environment_changes(EXPECTED_DEFAULTS)
-    finally:
-        os.environ.pop("MAX_SUPER_ADMIN_COUNT", None)
-
-    assert "MAX_SUPER_ADMIN_COUNT" not in changes
-
-
-def test_migrated_key_with_an_invalid_environment_value_does_not_block_a_new_key():
-    session = _Session(_rows(migrated=set(EXPECTED_DEFAULTS) - {"MAX_SKILLS_PER_TENANT"}))
-
-    written = _import(
-        session, {"MAX_TENANT_COUNT": "bad", "MAX_SKILLS_PER_TENANT": "2500"}
-    )
-
-    assert written == {"MAX_SKILLS_PER_TENANT": 2500}
-
-
-def test_catalog_key_missing_from_the_table_is_never_parsed():
-    rows = [row for row in _rows() if row.configuration_key != "MAX_SKILL_UPLOAD_SIZE_MB"]
-    session = _Session(rows)
-
-    written = _import(
-        session, {"MAX_SKILL_UPLOAD_SIZE_MB": "bad", "MAX_TENANT_COUNT": "500"}
-    )
-
-    assert written == {"MAX_TENANT_COUNT": 500}
-
-
-def test_table_key_outside_the_catalog_is_neither_written_nor_marked():
-    unmanaged = SimpleNamespace(
-        configuration_id=999,
-        configuration_key="FUTURE_BATCH_KEY",
-        configuration_value=5,
-        env_import_migrated="N",
-        updated_by="system",
-    )
-    session = _Session(_rows() + [unmanaged])
-
-    written = _import(session, {"MAX_TENANT_COUNT": "500"})
-
-    assert written == {"MAX_TENANT_COUNT": 500}
-    # The lock plus one statement per managed key; the unmanaged row is untouched.
-    assert len(session.statements) == len(EXPECTED_DEFAULTS) + 1
-
-
-def test_non_finite_numbers_skip_only_their_own_key():
-    for raw_value in ("nan", "inf", "-inf"):
-        session = _Session(_rows())
-
-        written = _import(
-            session,
-            {"MCP_REQUEST_TIMEOUT_SECONDS": raw_value, "MAX_TENANT_COUNT": "500"},
-        )
-
-        assert written == {"MAX_TENANT_COUNT": 500}
-
-
-def test_decimal_value_for_an_integer_key_skips_only_that_key():
     session = _Session(_rows())
 
-    written = _import(session, {"MAX_TENANT_COUNT": "1.5", "MAX_USERS_PER_TENANT": "20"})
+    written = _import(session, {"MAX_SUPER_ADMIN_COUNT": "7"})
 
-    assert written == {"MAX_USERS_PER_TENANT": 20}
+    assert "MAX_SUPER_ADMIN_COUNT" not in written
 
 
-def test_import_does_not_write_when_nothing_is_unmigrated():
-    session = _Session([])
+def test_values_are_written_as_json_scalars():
+    session = _Session(_rows())
+
+    _import(
+        session,
+        {"LLM_INCLUDE_LOGPROBS": "true", "MCP_REQUEST_TIMEOUT_SECONDS": "2.5"},
+    )
+
+    parameters = {item["key"]: item["value"] for _, item in session.writes}
+    assert parameters["LLM_INCLUDE_LOGPROBS"] == "true"
+    assert parameters["MCP_REQUEST_TIMEOUT_SECONDS"] == "2.5"
+    assert parameters["MAX_TENANT_COUNT"] == "100"
+
+
+def test_insert_uses_a_transaction_create_time_and_a_clock_update_time():
+    from infrastructure.system_configuration.env_import import INSERT_ROW_SQL
+
+    assert "transaction_timestamp()" in INSERT_ROW_SQL
+    assert "clock_timestamp()" in INSERT_ROW_SQL
+    assert "'system', 'system', 'N'" in INSERT_ROW_SQL
+
+
+def test_update_bumps_only_the_update_time():
+    from infrastructure.system_configuration.env_import import UPDATE_ROW_SQL
+
+    assert "update_time = clock_timestamp()" in UPDATE_ROW_SQL
+    assert "create_time" not in UPDATE_ROW_SQL
+    assert "delete_flag = 'N'" in UPDATE_ROW_SQL
+
+
+def test_no_write_statement_when_every_row_is_owned_by_the_page():
+    session = _Session(_rows(page_saved=set(ENV_IMPORT_KEYS)))
 
     assert _import(session, {"MAX_TENANT_COUNT": "500"}) == {}
-    # Only the lock was taken; nothing was written.
-    assert len(session.statements) == 1
+    assert session.writes == []
+
+
+def test_environment_value_returns_the_default_for_an_unset_key():
+    from infrastructure.system_configuration.env_import import environment_value
+
+    with _environment({}):
+        assert environment_value("MAX_TENANT_COUNT") == 100
+
+
+def test_a_write_failure_propagates_so_the_transaction_rolls_back():
+    class _FailingSession(_Session):
+        def execute(self, statement, parameters=None):
+            if str(statement).startswith("UPDATE"):
+                raise RuntimeError("write failed")
+            return super().execute(statement, parameters)
+
+    session = _FailingSession(_rows())
+
+    with pytest.raises(RuntimeError, match="write failed"):
+        _import(session, {"MAX_TENANT_COUNT": "500"})
