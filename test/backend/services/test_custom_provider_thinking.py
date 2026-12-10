@@ -76,6 +76,22 @@ def test_custom_glm_sends_only_the_effective_thinking_control(preset, disabled_a
     assert off["temperature"] == 0
 
 
+@pytest.mark.parametrize("preset", ["enable_thinking", "thinking_type"])
+def test_unset_bound_toggle_preserves_legacy_thinking_off(preset):
+    profile = make("glm-5.2", thinking_control=preset, extra_api_parameters=[
+        {"path": "/thinking/type", "value": "disabled"},
+        {"path": "/thinking_budget", "value": 300},
+        {"path": "/temperature_override", "value": 0},
+    ])
+    assert any(rule["key"] == "enable_thinking" and rule.get("api_binding") for rule in profile.parameter_rules)
+    assert "enable_thinking" not in profile.parameter_values
+
+    body = serialized_request(profile)
+    assert body["thinking"] == {"type": "disabled"}
+    assert {"enable_thinking", "thinking_budget"}.isdisjoint(body)
+    assert body["temperature_override"] == 0
+
+
 @pytest.mark.parametrize("model", ["qwen3.7-plus", "qwen3.7-max", "qwen3.8-flash", "qwen3.8-max", "glm-5.2", "MiniMax-M3", "kimi-k3"])
 @pytest.mark.parametrize("enabled", [False, True])
 def test_ac009_custom_model_can_configure_unknown_shutdown_support(model, enabled):

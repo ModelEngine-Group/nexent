@@ -255,11 +255,14 @@ class OpenAIChatAdapter:
             bindings = validate_parameter_bindings(rules, parameter_transform_references())
             values = profile.parameter_values
             toggle = values.get("enable_thinking")
-            has_toggle = "enable_thinking" in bindings or type(toggle) is bool
+            has_toggle = "enable_thinking" in bindings and type(toggle) is bool
             can_disable = profile.capabilities.reasoning.can_disable is not False
-            effort_off = not has_toggle and values.get("reasoning_effort") == "none"
-            thinking_off = can_disable and (toggle is False or effort_off)
+            effort_off = (
+                not has_toggle and "reasoning_effort" in bindings and values.get("reasoning_effort") == "none"
+            )
+            thinking_off = can_disable and ((has_toggle and toggle is False) or effort_off)
             off_key = "reasoning_effort" if effort_off else "enable_thinking"
+            allow_legacy_switch = can_disable and not has_toggle and not thinking_off
             omitted = {"max_tokens", "max_completion_tokens", "max_output_tokens"}
             if request.purpose == "history_summary":
                 omitted.update({"tools", "tool_choice", "parallel_tool_calls", "functions", "function_call"})
@@ -282,17 +285,21 @@ class OpenAIChatAdapter:
                          binding["path"])
             body = apply_extra_api_parameters(
                 body, [entry for entry in profile.extra_api_parameters if entry["path"].split("/")[1] not in omitted],
-                parameter_paths=[binding["path"] for binding in bindings.values()],
-                ignored_thinking_paths=THINKING_API_PATHS if has_toggle or thinking_off or not can_disable else (),
+                # An unset binding has no wire value to supersede a legacy switch at that path.
+                parameter_paths=[
+                    binding["path"] for key, binding in bindings.items()
+                    if not (allow_legacy_switch and key == "enable_thinking" and binding["path"] in THINKING_SWITCH_PATHS)
+                ],
+                ignored_thinking_paths=() if allow_legacy_switch else THINKING_API_PATHS,
             )
-            if not has_toggle and not thinking_off and can_disable:
+            if allow_legacy_switch:
                 # Manual legacy switches matter only when no canonical switch controls this request.
                 switches = _legacy_thinking_switches(body)
                 paths = THINKING_SWITCH_PATHS if len(switches) > 1 else ()
                 if any(value is False or (isinstance(value, str) and value.lower() in {"false", "disabled"})
                        for value in switches.values()):
                     paths = (*paths, *THINKING_DEGREE_PATHS, *(binding["path"] for key, binding in bindings.items()
-                                                              if key in _THINKING_KEYS))
+                                                              if key in _THINKING_KEYS and key != "enable_thinking"))
                 for path in paths:
                     _remove_wire_path(body, _tokens(path))
             for parameter in omitted:
