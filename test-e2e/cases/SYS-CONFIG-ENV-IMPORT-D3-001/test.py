@@ -246,15 +246,18 @@ def test_unset_keys_are_written_with_the_catalog_default(engine):
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
-def test_blank_environment_value_is_treated_as_unset(engine):
+def test_blank_environment_value_is_treated_as_unset(engine, caplog):
     _reset(engine)
 
-    written = _run_import(
-        engine, {"MAX_TENANT_COUNT": "   ", "LLM_INCLUDE_LOGPROBS": ""}
-    )
+    with caplog.at_level("WARNING"):
+        written = _run_import(
+            engine, {"MAX_TENANT_COUNT": "   ", "LLM_INCLUDE_LOGPROBS": ""}
+        )
 
     assert written["MAX_TENANT_COUNT"] == DEFAULT_CATALOG.defaults["MAX_TENANT_COUNT"]
     assert written["LLM_INCLUDE_LOGPROBS"] is False
+    # A blank definition is unset, not a malformed value, so it must stay silent.
+    assert caplog.text == ""
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
