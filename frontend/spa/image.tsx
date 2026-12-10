@@ -9,7 +9,6 @@ export default function Image({
   ...props
 }: ImgHTMLAttributes<HTMLImageElement>) {
   return (
-    // eslint-disable-next-line @next/next/no-img-element -- The static host serves the original public image.
     <img
       {...props}
       alt={alt}

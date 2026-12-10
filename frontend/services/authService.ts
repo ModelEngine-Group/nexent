@@ -3,7 +3,7 @@
  * Authentication service
  *
  * After HttpOnly cookie migration:
- * - Tokens are managed by server.js via HttpOnly cookies (Set-Cookie on login/refresh)
+ * - Tokens are managed by Gateway via HttpOnly cookies (Set-Cookie on login/refresh)
  * - Frontend only stores user display info in localStorage
  * - expires_at is readable from a non-HttpOnly cookie
  */
@@ -169,7 +169,7 @@ export const authService = {
       // Save user display info to localStorage
       saveUserToStorage(user);
 
-      // Tokens are already set as HttpOnly cookies by server.js.
+      // Tokens are already set as HttpOnly cookies by Gateway.
       // Build session from the expires_at returned in the (sanitized) response.
       const session: Session = {
         expires_at: data.data.session.expires_at,
@@ -310,7 +310,7 @@ export const authService = {
       }
       const casLogoutUrl = data?.data?.cas_logout_url;
 
-      // server.js clears HttpOnly cookies; clear local user info
+      // Gateway clears the session cookies. Remove local user info as well.
       removeSessionFromStorage();
       if (casLogoutUrl && typeof window !== "undefined") {
         window.location.href = casLogoutUrl;

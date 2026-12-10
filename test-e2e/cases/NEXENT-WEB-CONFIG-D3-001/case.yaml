@@ -26,7 +26,7 @@ case:
   steps:
   - order: 1
     action: 在已有中英文文案与 Logo 的卷上启动 A/B，交错读取不同 locale 的配置和 Logo。
-    expected: 模块加载/build-config 不重写 custom.json；已有品牌内容保持原样，缺失文件不会因读取而写入。
+    expected: Web 启动时保留现有 custom.json；已有品牌内容保持原样，缺失文件不会因读取而写入。
   - order: 2
     action: 经 A 保存新的文案与 Logo，随后经 B 和稳定 Service 读取各个固定文件，再重启 B。
     expected: 保存成功后两入口读到卷中新的名称和图片，服务重启后仍能读到相同内容。

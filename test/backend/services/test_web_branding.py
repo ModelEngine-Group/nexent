@@ -90,6 +90,19 @@ def test_save_writes_both_locales_and_uploaded_images_in_place(store, tmp_path):
     assert not (tmp_path / ".web-branding").exists()
 
 
+def test_legacy_and_cleared_titles_survive_locale_updates(store):
+    store.publish({"zh": {"productName": "", "tabTitle": "  旧首页  ", "unknown": "ignored"},
+                   "en": {"homeTitle": "A" * 100}}, {})
+    zh = config(store, ZH)
+    assert zh["homeTitle"] == "旧首页" and zh["productName"] == ""
+    assert "unknown" not in zh
+    assert config(store, EN)["homeTitle"] == "A" * 100
+
+    store.publish({"zh": {"homeTitle": "", "tabTitle": "Ignored"}, "en": {}}, {})
+    assert config(store, ZH)["homeTitle"] == ""
+    assert config(store, EN)["homeTitle"] == "A" * 100
+
+
 def test_validation_happens_before_existing_assets_are_changed(store, tmp_path):
     boundary_image = PNG.ljust(200 * 1024, b"x")
     store.publish({"zh": {}, "en": {}}, {"homeLogo": io.BytesIO(boundary_image)})
@@ -98,6 +111,9 @@ def test_validation_happens_before_existing_assets_are_changed(store, tmp_path):
     assert before[-1] == boundary_image
     for changes, image in [
         ({"homeTitle": "New"}, b"not an image"),
+        ({"homeTitle": "New"}, b""),
+        ({"homeTitle": 123}, PNG),
+        ({"homeTitle": "A" * 51}, PNG),
         ({"productName": "A" * 21}, PNG),
         ({"homeTitle": "New"}, boundary_image + b"x"),
     ]:

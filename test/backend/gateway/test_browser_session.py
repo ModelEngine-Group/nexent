@@ -67,7 +67,8 @@ async def test_login_creates_scoped_cookies_and_native_json_is_unchanged(prefix)
         assert verify_identity(req.headers[IDENTITY_HEADER], "management", "POST", req.url.path,
                                req.url.query, key=KEY) is None
         return httpx.Response(200, stream=httpx.ByteStream(json.dumps(payload).encode()),
-                              headers=[("content-type", "application/json"), ("set-cookie", "aux=one"),
+                              headers=[("content-type", "application/json"), ("transfer-encoding", "chunked"),
+                                       ("set-cookie", "aux=one"),
                                        ("set-cookie", "aux2=two")])
 
     async with edge(upstream, web_base_path=prefix) as client:
@@ -82,6 +83,7 @@ async def test_login_creates_scoped_cookies_and_native_json_is_unchanged(prefix)
                              "session": {key: original[key] for key in ("expires_at", "expires_in_seconds")}}}
     assert original["access_token"] not in result.text and original["refresh_token"] not in result.text
     assert int(result.headers["content-length"]) == len(result.content)
+    assert "transfer-encoding" not in result.headers
     jar = cookies(result)
     scope = jar[SCOPE].value
     assert len(scope) == 32 and not scope.startswith("cas-")

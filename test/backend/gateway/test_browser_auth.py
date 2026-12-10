@@ -143,6 +143,8 @@ async def test_refresh_honors_configured_public_origin(auth_request, configured,
             jar.load(cookie)
         assert jar[ACCESS].value == "renewed"
         assert jar[ACCESS]["secure"]
+        assert jar[REFRESH].value == "" and jar[REFRESH]["max-age"] == "0"
+        assert jar[REFRESH]["httponly"] and jar[REFRESH]["secure"]
     else:
         assert not response.body and "set-cookie" not in response.headers
 

@@ -1554,7 +1554,7 @@ export default function UserManageComp() {
   );
 }
 
-<style jsx global>{`
+<style>{`
   .tenant-resource-tabs .ant-tabs-content {
     width: 100%;
     max-width: 100%;

@@ -33,8 +33,7 @@ const fetch = fetchWithAuth;
 
 export const CONVERSATION_PAGE_SIZE = 20;
 
-// This helper function now ALWAYS connects through the current host and port.
-// This relies on our custom `server.js` to handle the proxying in all environments.
+// The browser uses the same public host and port for HTTP and WebSocket connections.
 const getWebSocketUrl = (endpoint: string): string => {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const wsUrl = `${protocol}//${window.location.host}${endpoint}`;

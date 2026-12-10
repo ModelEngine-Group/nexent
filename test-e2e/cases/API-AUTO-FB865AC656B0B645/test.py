@@ -8,49 +8,21 @@ import json
 import os
 from pathlib import Path
 import secrets
-import socket
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import threading
 import time
 
-import httpx
 import jwt
 import pytest
-import uvicorn
 
-from shared.asset_registry import AssetDependencyError
+from shared.candidate_web import candidate_web, docker_host, serve
 from shared.config import repo_root
 
 CASE = "API-AUTO-FB865AC656B0B645"
 BRANDING = "api/web_branding/assets/"
 pytestmark = [pytest.mark.case_id(CASE), pytest.mark.stage("D2")]
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
-
-
-def docker(*args):
-    return subprocess.run(["docker", *args], capture_output=True, text=True, check=True, timeout=45).stdout.strip()
-
-
-@contextmanager
-def serve(app, bind="127.0.0.1"):
-    with socket.socket() as sock:
-        sock.bind((bind, 0))
-        server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning"))
-        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-        thread.start()
-        try:
-            deadline = time.monotonic() + 15
-            while not server.started:
-                if not thread.is_alive() or time.monotonic() > deadline:
-                    raise RuntimeError("Branding fixture HTTP server failed its startup check")
-                time.sleep(0.05)
-            yield sock.getsockname()[1]
-        finally:
-            server.should_exit = True
-            thread.join(10)
-            assert not thread.is_alive()
 
 
 @contextmanager
@@ -61,17 +33,7 @@ def running_web(monkeypatch, tmp_path):
     from gateway.configuration import GatewaySettings
     from management.api.configuration import web_branding
 
-    image = os.environ.get("NEXENT_STATIC_WEB_IMAGE", "nexent/nexent-web:latest")
-    try:
-        image_id = docker("image", "inspect", "--format", "{{.Id}}", image)
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise AssetDependencyError("image", "NEXENT_STATIC_WEB_IMAGE", CASE,
-                                   detail="Build the candidate Web image on the local Docker daemon.") from exc
-    # A native Linux Docker daemon can reach its bridge address; desktop VMs provide host DNS.
-    bind_address, container_host = "127.0.0.1", "host.docker.internal"
-    if sys.platform.startswith("linux") and "Docker Desktop" not in docker("info", "--format", "{{.OperatingSystem}}"):
-        bind_address = container_host = docker("network", "inspect", "bridge", "--format",
-                                              "{{(index .IPAM.Config 0).Gateway}}")
+    bind_address, container_host = docker_host()
     prefix = os.environ.get("NEXENT_STATIC_WEB_BASE_PATH", "").rstrip("/")
     secret = secrets.token_hex(32)
     monkeypatch.setattr(environment, "GATEWAY_AUTH_ENABLED", True)
@@ -99,42 +61,8 @@ def running_web(monkeypatch, tmp_path):
                                    management_url=f"http://127.0.0.1:{management_port}", web_base_path=prefix)
         edge = create_gateway_app(settings=settings, identity_lookup=identity_lookup)
         with serve(edge, bind_address) as gateway_port:
-            # Forward the fixed Gateway port on container loopback to the case-owned HTTP server.
-            relay = tmp_path / "test-gateway.conf"
-            relay.write_text(
-                "server {\n"
-                "    listen 127.0.0.1:5013;\n"
-                "    access_log off;\n"
-                "    location / {\n"
-                "        proxy_set_header Host $http_host;\n"
-                f"        proxy_pass http://{container_host}:{gateway_port};\n"
-                "    }\n"
-                "}\n",
-                encoding="utf-8",
-            )
-            container = docker("create", "--publish", "127.0.0.1::3000", "--env", "NEXENT_HTTPS_MODE=disabled",
-                               "--env", f"NEXT_PUBLIC_BASE_PATH={prefix}",
-                               "--add-host", "nexent-gateway:127.0.0.1", "--add-host", "nexent-minio:127.0.0.1",
-                               "--volume", f"{relay}:/etc/nginx/conf.d/test-gateway.conf:ro", image_id)
-            try:
-                docker("start", container)
-                address = docker("port", container, "3000/tcp")
-                assert address.startswith("127.0.0.1:")
-                with httpx.Client(base_url=f"http://{address}{prefix}/", trust_env=False, timeout=15) as client:
-                    deadline = time.monotonic() + 20
-                    while True:
-                        try:
-                            ready = client.get(BRANDING + "locales/zh/custom.json")
-                            if ready.status_code == 200 and ready.headers["content-type"].startswith("application/json"):
-                                break
-                        except httpx.TransportError:
-                            pass
-                        if time.monotonic() >= deadline:
-                            raise RuntimeError("Candidate Web image did not serve the isolated Management configuration")
-                        time.sleep(0.1)
-                    yield client, credential, container
-            finally:
-                docker("rm", "-f", container)
+            with candidate_web(CASE, tmp_path, container_host, gateway_port, prefix) as (client, container):
+                yield client, credential, container
 
 
 @pytest.fixture

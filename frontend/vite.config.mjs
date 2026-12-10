@@ -5,8 +5,9 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import { BASE_PATH, buildPublicFrontendConfig } from "./base-path.mjs";
-import { prepareNorthboundProxyRequest } from "./dev-server-options.mjs";
+import { spaAliases } from "./spa/aliases.mjs";
 import { preparePdfAssets } from "./scripts/prepare-pdf-assets.mjs";
+import { createViteProxy } from "./scripts/vite-proxy.mjs";
 import {
   collectPages,
   nginxMaps,
@@ -19,31 +20,9 @@ const pages = collectPages(root);
 const patterns = pagePatterns(pages, BASE_PATH);
 const localized = new RegExp(patterns.localized);
 const unlocalized = new RegExp(patterns.unlocalized);
-const stripBase = (url) => url.slice(BASE_PATH.length) || "/";
 const gateway = process.env.HTTP_BACKEND || "http://localhost:5013";
 const minio = process.env.MINIO_ENDPOINT || "http://localhost:9010";
-const prefix = BASE_PATH.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const branding =
-  "(?:/(?:modelengine-logo2?\\.png|(?:browser-tab-logo|home-logo)\\.(?:jpg|png))|/locales/(?:zh|en)/custom\\.json)";
-const proxy = {
-  ["^" + prefix + branding + "(?:[?]|$)"]: {
-    target: gateway,
-    rewrite: (url) => "/api/web_branding/assets" + stripBase(url),
-  },
-  ["^" + prefix + "/(?:api/)?nb/"]: {
-    target: gateway,
-    // Vite runs this hook before forwarding, with access to the incoming socket.
-    bypass(req) {
-      prepareNorthboundProxyRequest(req, BASE_PATH);
-    },
-  },
-  ["^" + prefix + "/api/"]: {
-    target: gateway,
-    ws: true,
-    rewrite: (url) => "/_web" + stripBase(url),
-  },
-  ["^" + prefix + "/[^/]+/attachments/"]: { target: minio, rewrite: stripBase },
-};
+const proxy = createViteProxy(BASE_PATH, gateway, minio);
 
 function requestMiddleware(req, res, next, previewIndex) {
   const { pathname, search } = new URL(req.url || "/", "http://localhost");
@@ -96,10 +75,7 @@ export default defineConfig(({ command }) => ({
   ),
   resolve: {
     alias: [
-      ...["navigation", "image", "link", "dynamic"].map((name) => ({
-        find: "next/" + name,
-        replacement: root + "spa/" + name,
-      })),
+      ...spaAliases,
       { find: "canvas", replacement: root + "lib/empty-canvas.js" },
       { find: "@/app", replacement: root + "app/[locale]" },
       { find: "@", replacement: root.replace(/\/$/, "") },

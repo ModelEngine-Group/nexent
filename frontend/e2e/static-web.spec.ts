@@ -5,6 +5,20 @@ import { expect, test } from "@playwright/test";
 const origin = process.env.NEXENT_E2E_BASE_URL || "http://127.0.0.1:3000";
 const base = (process.env.NEXT_PUBLIC_BASE_PATH || "").replace(/\/$/, "");
 
+test.describe("before the SPA starts", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("the static entry has a blank title and a transparent icon", async ({
+    page,
+  }) => {
+    await page.goto(origin + base + "/zh");
+    await expect(page).toHaveTitle("");
+    const icons = page.locator('head link[rel~="icon"]');
+    await expect(icons).toHaveCount(1);
+    await expect(icons).toHaveAttribute("href", /^data:image\/svg\+xml,/);
+  });
+});
+
 test("static host preserves language, query, deep links and missing asset status", async ({
   request,
 }) => {
@@ -81,6 +95,11 @@ test("a share URL keeps its ID and loads current branding after reload", async (
   );
   await expect(page).toHaveTitle(englishName);
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.locator("head title")).toHaveCount(1);
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute(
+    "content",
+    "A powerful AI agent platform for intelligent conversations and automation"
+  );
   const logo = base + "/api/web_branding/assets/modelengine-logo.png";
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", logo);
   englishName = "Updated Browser Test";
@@ -110,6 +129,10 @@ test("a share URL keeps its ID and loads current branding after reload", async (
   );
   await page.goto(other);
   await expect(page).toHaveTitle("浏览器测试");
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute(
+    "content",
+    "一个强大的 AI 智能体平台，支持智能对话与流程自动化"
+  );
   await expect(page.getByRole("alert")).toContainText(
     "Other share has expired"
   );

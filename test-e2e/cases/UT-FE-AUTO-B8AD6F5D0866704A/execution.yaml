@@ -1,7 +1,10 @@
 schema_version: '1.0'
 case_id: UT-FE-AUTO-B8AD6F5D0866704A
 implementations:
-- framework: vitest
-  file: test.test.tsx
+- framework: pytest
+  file: test.py
   selector: UT-FE-AUTO-B8AD6F5D0866704A
-notes: V5 source binding migrated; runtime parity is not yet certified.
+acceptance_bindings:
+  AC-LIMIT: [test_served_limits_and_read_only_defaults]
+  AC-PERSIST: [test_save_both_locales_and_repair_corrupt_file, test_missing_project_and_packaged_locale]
+notes: Preserves the locale configuration Case ID across the move from the retired frontend initializer to Management.

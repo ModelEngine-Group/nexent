@@ -583,24 +583,15 @@ Redis channel：
 
 现状：
 
-- `frontend/server.js` 将 `/api/agent/run`、`/api/agent/stop`、`/api/conversation/`、`/api/share/`、`/api/memory/`、`/api/file/storage` 等代理到 runtime。
-- `/api/voice/` WebSocket upgrade 代理到 runtime。
-- 其他 `/api` 代理到 config。
-- `nexent-web` 不挂载共享 PVC，主要状态来自浏览器 cookie、后端服务和对象存储。
+- Nginx 提供 Vite 构建的静态页面，将浏览器 API 和语音 WebSocket 转给 Gateway。Gateway 校验会话，并按登记的路由选择 Management、Runtime 或 Ops。
+- Web 不保存会话。访问日志、错误日志和轮转日志使用部署配置的日志卷。
 
-第一阶段改造：
+多副本部署的第一阶段改造包括以下工作。
 
-- 为 `nexent-web` Deployment 增加最小 RollingUpdate 策略。
-- 确认 Node proxy 对 SSE 不 buffer。
-- 增加代理超时配置，避免长时间 agent run 被 web 层中断。
-- Web Pod 重启或滚动更新导致 SSE 断开时，前端应能重新连接；恢复语义由 runtime Redis stream/DB 兜底。
-- Web 不保存关键服务端状态，不要求 sticky session。
-
-建议配置：
-
-- `PROXY_TIMEOUT_MS`
-- `PROXY_WS_TIMEOUT_MS`
-- `SSE_PROXY_TIMEOUT_MS`
+- 为 `nexent-web` Deployment 配置 RollingUpdate 策略。
+- Nginx 关闭代理响应缓冲，流式接口可逐段返回。根据上游最长空闲时间设置 `PROXY_TIMEOUT_MS` 和 `SSE_PROXY_TIMEOUT_MS`。
+- Web Pod 重启导致 SSE 断开后，验证客户端能重新连接，并通过 Runtime 的 Redis 流或数据库恢复会话。
+- 验证浏览器在不同 Web 副本间切换后仍能使用原会话，无需启用粘性会话。
 
 Ingress：
 
