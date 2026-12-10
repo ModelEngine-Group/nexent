@@ -312,6 +312,13 @@ class JiuwenAdapter(AgentCoreAdapter):
             error=diagnostic, parent_call_id=parent_call_id,
         )
         if self.context_bridge is not None:
+            if (provider_id and parent_call_id is None and diagnostic is None
+                    and isinstance(result, str) and len(result) > 2400
+                    and "read_execution_output" in self.business_tools):
+                key = self.execution_history.register(self.owner_id, {"OUTPUT": result})
+                self.context_bridge.recoverable_tool_results[provider_id] = key
+                self.events.output(ProcessType.EXECUTION_RESULT, json.dumps({"execution_key": key}),
+                                   tool_call_id=call_id)
             self.context_bridge.completed_tool(
                 name, result, call_id, provider_call_id=provider_id, parent_call_id=parent_call_id,
             )
@@ -548,6 +555,7 @@ class JiuwenAdapter(AgentCoreAdapter):
                                                   message_format="openai_chat_completions")
         self.context_bridge.context_manager.config.execution_history = self.execution_history
         model.prepare_messages = self._prepare_model_messages
+        model.context_recovery = self.context_bridge
         model.prefix = []
         create_agent = create_collaboration_host if collaborators or self.native_parallel else create_deep_agent
         self.native_agent = create_agent(
@@ -1123,6 +1131,7 @@ class JiuwenAdapter(AgentCoreAdapter):
             self.mcp = JiuwenMCPCollection(
                 authorized_tools=mcp_tools, observe=self._observe_tool, manager=self.manager,
                 emit_result=self._resource_result, user_context=info.user_context,
+                observer=info.observer,
                 server_parameters=info.mcp_host, cancellation_scope=self.scope,
                 tool_timeout_seconds=info.mcp_tool_timeout_seconds,
                 close_timeout_seconds=info.mcp_close_timeout_seconds,

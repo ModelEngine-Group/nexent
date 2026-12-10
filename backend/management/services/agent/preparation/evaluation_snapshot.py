@@ -328,7 +328,11 @@ def _prepare_conversation_history(history, user_id, tenant_id) -> PreparedConver
                 attachments = None
         refs = _export_attachments(attachments if isinstance(attachments, list) else None)
         turns.append({key: value for key, value in turn.items() if key != "attachments"} | {"attachment_refs": refs})
-    snapshot = PreparedConversationHistory(history_summary=checkpoint, conversation_turns=turns)
+    snapshot = PreparedConversationHistory(
+        history_summary=checkpoint, conversation_turns=turns,
+        display_previous_summary=history.get("display_previous_summary"),
+        pending_history_summary_message_id=history.get("pending_history_summary_message_id"),
+    )
     urls = {ref.url for turn in snapshot.conversation_turns for ref in turn.attachment_refs}
     validate_attachment_references(list(urls), user_id, tenant_id)
     return snapshot

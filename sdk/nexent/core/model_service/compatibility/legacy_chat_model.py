@@ -287,8 +287,18 @@ class LegacyChatModel(Model):
         ):
             raise TypeError("Legacy context_rebuild must be a synchronous callback")
         request, profile = self._request(messages, options, tools)
+        active_request = request
+        recovery = getattr(self, "_agent_recovery", None) if self._agent_context is not None else None
 
         def rebuild_request(_error):
+            nonlocal active_request
+            if context_rebuild is None:
+                replacement = recovery.rebuild(request, _error, lambda rendered: self._request(
+                    rendered, options, tools, profile=profile,
+                )[0].messages)
+                rebuild_request.recovery_deadline = recovery.cutoff
+                active_request = replacement
+                return replacement
             rebuilt = context_rebuild()
             rebuilt_messages = getattr(rebuilt, "messages", rebuilt)
             if not isinstance(rebuilt_messages, list):
@@ -297,6 +307,7 @@ class LegacyChatModel(Model):
             replacement, _ = self._request(rebuilt_messages, options, tools, profile=profile)
             return replacement.model_copy(update={"request_id": request.request_id})
 
+        rebuild_request.bounded_agent_recovery = recovery is not None and context_rebuild is None
         self.last_attempt_id = request.request_id
         self.last_attempt_number = None
         self.last_retry_count = 0
@@ -309,7 +320,7 @@ class LegacyChatModel(Model):
         try:
             with self.service.stream(
                 request, profile, scope=self.cancellation_scope, empty_response_policy=empty_response_policy,
-                request_rebuild=rebuild_request if context_rebuild is not None else None,
+                request_rebuild=rebuild_request if context_rebuild is not None or recovery is not None else None,
                 **({"agent_context": self._agent_context} if self._agent_context is not None else {}),
             ) as events:
                 for event in events:
@@ -323,6 +334,15 @@ class LegacyChatModel(Model):
                         self._reset_response(profile)
                         if not suppress_stream:
                             self.observer.begin_model_attempt(request.request_id, event.attempt)
+                    if (event.type == "message_completed" and recovery is not None
+                            and options.response_format is None):
+                        continuation = self._continue_text(active_request, profile, event.message,
+                                                           recovery, options, tools)
+                        if continuation is not None:
+                            message, suffix = continuation
+                            event = event.model_copy(update={"message": message, "finish_reason": message.finish_reason})
+                            if not suppress_stream:
+                                self.observer.add_model_new_token(suffix)
                     self._observe_event(event, profile)
                     if event.type == "error":
                         raise self._terminal(event.error)
@@ -342,8 +362,53 @@ class LegacyChatModel(Model):
         except ModelServiceError as error:
             raise self._terminal(error.error) from None
         finally:
+            if not completed and recovery is not None:
+                recovery.clear()
             if not completed and attempt_number is not None and not suppress_stream:
                 self.observer.rollback_model_attempt(request.request_id, attempt_number)
+
+    def _continue_text(self, request, profile, message, recovery, options, tools):
+        from nexent.core.agents.context.continuation import continuation_request, merge_continuation, window_exhausted
+
+        prefix = recovery.continuation_prefix(message)
+        if prefix is None:
+            return None
+        continuation = continuation_request(request, prefix)
+        spent = recovery.request_id is not None
+
+        def rebuild(error):
+            replacement = recovery.rebuild(continuation, error, lambda rendered: self._request(
+                rendered, options, tools, profile=profile,
+            )[0].messages)
+            rebuild.recovery_deadline = recovery.cutoff
+            return replacement
+
+        rebuild.bounded_agent_recovery = True
+        try:
+            explicit = window_exhausted(message, continuation)
+            callback = None if spent else rebuild
+            if explicit is not None:
+                if callback is None:
+                    return None
+                candidate = rebuild(explicit)
+                if self.service.request_wire_size(candidate, profile) >= self.service.request_wire_size(
+                    continuation, profile,
+                ):
+                    recovery.clear()
+                    return None
+                continuation, callback = candidate, None
+            tail = self.service.invoke(continuation, profile, request_rebuild=callback,
+                                       scope=self.cancellation_scope, deadline=recovery.cutoff,
+                                       agent_context=self._agent_context)
+        except ModelServiceError:
+            recovery.clear()
+            return None
+        merged = merge_continuation(message, prefix, tail)
+        if merged is None:
+            recovery.clear()
+        elif spent:
+            merged[0]._agent_input = message._agent_input
+        return merged
 
     def generate(
         self, messages, stop_sequences=None, response_format=None, tools_to_call_from=None,
