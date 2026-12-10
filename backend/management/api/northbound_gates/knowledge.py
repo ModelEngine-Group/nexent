@@ -29,10 +29,6 @@ from ext_components.aidp.services.aidp_permission_service import require_permiss
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse, Response
-from management.api.northbound_gates.errors import (
-    northbound_aidp_error_response,
-    northbound_error_response,
-)
 from management.services.permission.identity.dependency import unified_identity
 from management.utils.request_context import get_request_id
 from starlette.concurrency import run_in_threadpool
@@ -40,6 +36,19 @@ from starlette.concurrency import run_in_threadpool
 logger = logging.getLogger(__name__)
 
 nb_knowledge_router = APIRouter(prefix="/nb/v1/knowledge-bases", tags=["northbound-gates"])
+
+
+def _image_fetch_failure_response(request: Request) -> JSONResponse:
+    """Project an AIDP image fetch failure into the northbound error body."""
+    return JSONResponse(
+        status_code=502,
+        content={
+            "code": "AIDP_UPSTREAM_ERROR",
+            "message": "Failed to fetch the image from AIDP",
+            "status": 502,
+            "requestId": get_request_id(request),
+        },
+    )
 
 
 @nb_knowledge_router.get("/{kb_id}/images/{image_id}/download")
@@ -83,10 +92,10 @@ async def nb_download_knowledge_base_image(
             tenant_id=ctx.tenant_id,
             required="READ",
         )
-    except AidpKbNotFoundError:
-        return northbound_error_response(NotFoundException("AIDP knowledge base not found"), request)
-    except AidpKbPermissionDeniedError:
-        return northbound_error_response(ForbiddenError("No read permission for this AIDP knowledge base"), request)
+    except AidpKbNotFoundError as exc:
+        raise NotFoundException("AIDP knowledge base not found") from exc
+    except AidpKbPermissionDeniedError as exc:
+        raise ForbiddenError("No read permission for this AIDP knowledge base") from exc
 
     try:
         content = await run_in_threadpool(
@@ -108,25 +117,17 @@ async def nb_download_knowledge_base_image(
             upstream_status,
             upstream_code,
         )
-        return northbound_aidp_error_response(
-            exc,
-            request,
-            not_found_message="Image not found in the AIDP knowledge base",
-            failure_message="Failed to fetch the image from AIDP",
-        )
-    except Exception as exc:
+        if upstream_status == 404:
+            raise NotFoundException("Image not found in the AIDP knowledge base") from exc
+        return _image_fetch_failure_response(request)
+    except Exception:
         logger.exception(
             "Northbound AIDP image download failed: kb_id=%s image_id=%s user_id=%s",
             kb_id,
             image_id,
             ctx.user_id,
         )
-        return northbound_aidp_error_response(
-            exc,
-            request,
-            not_found_message="Image not found in the AIDP knowledge base",
-            failure_message="Failed to fetch the image from AIDP",
-        )
+        return _image_fetch_failure_response(request)
 
     return Response(
         content=content,

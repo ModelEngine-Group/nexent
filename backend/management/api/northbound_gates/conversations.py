@@ -16,12 +16,12 @@ same three-field body.
 from typing import Annotated, Callable
 
 from fastapi import APIRouter, Depends, Path as PathParam, Request
+from fastapi.responses import JSONResponse
 
 from contracts.authentication import AuthenticatedIdentity
 from contracts.conversation import BatchDeleteConversationRequest
 from contracts.errors.exceptions import ValidationError
 from contracts.northbound_exposure import nb_exposed
-from management.api.northbound_gates.errors import northbound_error_response
 from management.services.permission.identity.dependency import unified_identity
 from management.services.permission.identity.gate_policies import (
     audit_hook,
@@ -32,12 +32,35 @@ from management.services.conversation.service import (
     delete_conversation_service,
     delete_conversations_batch_service,
 )
+from management.utils.domain_errors import domain_error_body
+from management.utils.request_context import get_request_id
 
 nb_conversation_router = APIRouter(prefix="/nb/v1/conversations", tags=["northbound-gates"])
 
 # Partner-contract bound for one batch request; the shared internal model
 # stays unbounded so the internal route contract is preserved.
 NB_BATCH_DELETE_MAX_IDS = 100
+
+
+def _error_response(exc: Exception, request) -> JSONResponse:
+    """Translate a domain exception into the three-field northbound error body.
+
+    Kept as a small local helper (automations.py imports it) so gates can
+    translate inline; the status/code mapping itself lives in the shared
+    registry, single source of truth for both entry points.
+    """
+    body = domain_error_body(exc, get_request_id(request))
+    if body is not None:
+        return JSONResponse(status_code=body["status"], content=body)
+    return JSONResponse(
+        status_code=500,
+        content={
+            "code": "INTERNAL_ERROR",
+            "message": "Internal server error",
+            "status": 500,
+            "requestId": get_request_id(request),
+        },
+    )
 
 
 @nb_conversation_router.delete("/{conversation_id}")
@@ -55,7 +78,7 @@ async def nb_delete_conversation(
         await delete_conversation_service(conversation_id, ctx.user_id, ctx.tenant_id)
     except Exception as exc:
         audit(audit_outcome(exc), target)
-        return northbound_error_response(exc, request)
+        return _error_response(exc, request)
     audit("success", target)
     return envelope(True)
 
@@ -77,6 +100,6 @@ async def nb_delete_conversations_batch(
         result = await delete_conversations_batch_service(request.conversation_ids, ctx.user_id, ctx.tenant_id)
     except Exception as exc:
         audit(audit_outcome(exc), target)
-        return northbound_error_response(exc, raw_request)
+        return _error_response(exc, raw_request)
     audit("success", target)
     return envelope(result)

@@ -12,8 +12,9 @@ from ext_components.aidp.consts.aidp_exceptions import (
     AidpKbNotFoundError,
     AidpKbPermissionDeniedError,
 )
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+from backend.http.server.app_factory import create_app
 from management.api.northbound_gates import knowledge as gate
 from management.services.permission.identity import dependency as dep
 
@@ -25,7 +26,7 @@ PNG_BYTES = b"\x89PNG\r\n\x1a\nimage-bytes"
 
 @pytest.fixture()
 def gate_client(monkeypatch):
-    app = FastAPI()
+    app = create_app(title="nb-image-gate", enable_monitoring=False)
     app.include_router(gate.nb_knowledge_router)
     app.dependency_overrides[dep.unified_identity] = lambda: IDENTITY
 
@@ -43,7 +44,7 @@ def gate_client(monkeypatch):
     monkeypatch.setattr(gate, "get_aidp_image_impl", get_image)
     monkeypatch.setattr(gate, "AIDP_SERVER_URL", "https://aidp.internal")
     monkeypatch.setattr(gate, "AIDP_API_KEY", "aidp-secret")
-    return TestClient(app), calls
+    return TestClient(app, raise_server_exceptions=False), calls
 
 
 def test_returns_png_bytes_with_read_permission(gate_client):
@@ -163,20 +164,6 @@ def test_app_exception_non_404_maps_to_502_without_leaking_details(gate_client, 
     assert response.status_code == 502
     assert response.json()["code"] == "AIDP_UPSTREAM_ERROR"
     assert "upstream detail" not in response.text
-
-
-def test_error_response_falls_back_to_internal_error():
-    from starlette.requests import Request
-
-    from management.api.northbound_gates.errors import northbound_error_response
-
-    request = Request({"type": "http", "method": "GET", "path": "/x", "headers": []})
-    response = northbound_error_response(RuntimeError("unexpected"), request)
-
-    assert response.status_code == 500
-    body = response.body.decode()
-    assert '"code":"INTERNAL_ERROR"' in body.replace(" ", "")
-    assert '"requestId"' in body.replace(" ", "")
 
 
 def test_router_is_exposed_as_knowledge_image_download():

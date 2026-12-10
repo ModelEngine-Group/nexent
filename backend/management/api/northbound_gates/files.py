@@ -20,17 +20,18 @@ stream cannot and should not be wrapped in JSON (§5.4).
 from typing import Callable, Optional
 
 from fastapi import APIRouter, Depends, Path as PathParam, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from contracts.authentication import AuthenticatedIdentity
 from contracts.northbound_exposure import nb_exposed
 from contracts.errors.exceptions import ForbiddenError, NotFoundException
-from management.api.northbound_gates.errors import northbound_error_response
 from management.services.permission.identity.dependency import unified_identity
 from management.services.permission.identity.gate_policies import (
     northbound_envelope_factory,
 )
+from management.utils.domain_errors import domain_error_body
+from management.utils.request_context import get_request_id
 
 nb_file_router = APIRouter(prefix="/nb/v1/file", tags=["northbound-gates"])
 
@@ -67,6 +68,22 @@ def _partner_file_access(object_name: str, user_id: str, tenant_id: str) -> bool
     return check_file_access(object_name, user_id, tenant_id)
 
 
+def _error_response(exc: Exception, request) -> JSONResponse:
+    """Translate a domain exception into the three-field northbound error body."""
+    body = domain_error_body(exc, get_request_id(request))
+    if body is not None:
+        return JSONResponse(status_code=body["status"], content=body)
+    return JSONResponse(
+        status_code=500,
+        content={
+            "code": "INTERNAL_ERROR",
+            "message": "Internal server error",
+            "status": 500,
+            "requestId": get_request_id(request),
+        },
+    )
+
+
 @nb_file_router.get("/download/{object_name:path}")
 @nb_exposed("file.download")
 async def nb_get_storage_file(
@@ -96,7 +113,7 @@ async def nb_get_storage_file(
     from management.api.file.http import _build_object_etag, build_content_disposition_header
 
     if not _partner_file_access(object_name, ctx.user_id, ctx.tenant_id):
-        return northbound_error_response(
+        return _error_response(
             ForbiddenError("You don't have permission to access this file"), request
         )
 
@@ -104,7 +121,7 @@ async def nb_get_storage_file(
         try:
             file_stream, content_type = await get_file_stream_raw_impl(object_name=object_name)
         except Exception as exc:
-            return northbound_error_response(exc, request)
+            return _error_response(exc, request)
         download_filename = filename
         if not download_filename:
             download_filename = object_name.split("/")[-1] if "/" in object_name else object_name
@@ -140,11 +157,11 @@ async def nb_get_storage_file(
     from management.db.file.attachment import get_file_size_from_minio_strict
 
     if await run_in_threadpool(get_file_size_from_minio_strict, object_name) is None:
-        return northbound_error_response(NotFoundException("Storage object does not exist"), request)
+        return _error_response(NotFoundException("Storage object does not exist"), request)
     try:
         # Partner direct links need the external signing authority; internal
         # proxy consumers keep the default internal authority (same-origin).
         result = await get_file_url_impl(object_name=object_name, expires=expires, external=True)
     except Exception as exc:
-        return northbound_error_response(exc, request)
+        return _error_response(exc, request)
     return envelope(result)
