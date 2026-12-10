@@ -2,6 +2,7 @@
 
 "use client";
 
+import { useRef, useState } from "react";
 import { Check, RotateCcw } from "lucide-react";
 import { Form, Input, InputNumber, Select, Switch, Button, ConfigProvider } from "antd";
 import { useTranslation } from "react-i18next";
@@ -49,6 +50,19 @@ export function ModelParameterField({
   const value = Object.hasOwn(values, rule.key)
     ? values[rule.key]
     : fallbackValues[rule.key];
+  const [budgetDraft, setBudgetDraft] = useState<number | null>();
+  const pendingBudget = useRef<number | null | undefined>(undefined);
+  const commitBudget = () => {
+    const next = pendingBudget.current;
+    if (next === undefined) return;
+    pendingBudget.current = undefined;
+    setBudgetDraft(undefined);
+    if (next !== null) {
+      if (next !== value) onChange(rule.key, next);
+    } else if (Object.hasOwn(values, rule.key)) {
+      onReset(rule.key);
+    }
+  };
   const samplingField = isSamplingField(rule.key) ? rule.key : undefined;
   const optionalSampling =
     scope === "outlet" &&
@@ -195,7 +209,11 @@ export function ModelParameterField({
         }
         suffix={budget && scope === "outlet" ? "Tokens" : undefined}
         aria-label={label ?? rule.key}
-        value={typeof value === "number" ? value : null}
+        value={
+          compactBudget && budgetDraft !== undefined
+            ? budgetDraft
+            : typeof value === "number" ? value : null
+        }
         placeholder={compactBudget ? t("modelProfile.thinkingModeOption.default") : undefined}
         allowClear={showClear && clearControl}
         disabled={disabled}
@@ -213,10 +231,19 @@ export function ModelParameterField({
           types.includes("integer") && !types.includes("number") ? 0 : undefined
         }
         onChange={(next) => {
-          if (next !== null || (!budget && types.includes("null")))
+          if (compactBudget) {
+            pendingBudget.current = next;
+            setBudgetDraft(next);
+          } else if (next !== null || (!budget && types.includes("null")))
             onChange(rule.key, next);
           else onReset(rule.key);
         }}
+        onStep={compactBudget ? commitBudget : undefined}
+        onClear={compactBudget ? commitBudget : undefined}
+        onPressEnter={compactBudget ? (event) => {
+          event.preventDefault();
+          commitBudget();
+        } : undefined}
       />
     );
   else if (rule.schema.type === "object" || rule.schema.type === "array")
@@ -290,7 +317,12 @@ export function ModelParameterField({
         {inModelSelector ? (
           <div className={cn("flex min-w-0 justify-end", inlineClear ? "w-full" : "col-start-2 row-start-1")}>
             {compactBudget ? (
-              <div className="flex min-w-0 items-center gap-1.5">
+              <div
+                className="flex min-w-0 items-center gap-1.5"
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) commitBudget();
+                }}
+              >
                 <ConfigProvider theme={{ components: { InputNumber: { handleVisible: true } } }}>
                   {control}
                 </ConfigProvider>
