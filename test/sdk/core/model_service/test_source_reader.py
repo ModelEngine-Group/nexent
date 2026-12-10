@@ -96,3 +96,48 @@ def test_only_nexent_authored_provider_toml_is_packaged():
     expected = {source["path"] for source in manifest["local_sources"]}
     assert actual == expected == {"providers/tokenpony/provider.toml"}
     assert not list((ROOT / "models").rglob("*.toml"))
+
+
+@pytest.mark.parametrize("change,category", [
+    ("invalid manifest", "SOURCE_MANIFEST_INVALID"),
+    ("unreadable TOML", "SOURCE_TOML_INVALID"),
+    ("missing evidence", "SOURCE_COMPATIBILITY_INVALID"),
+    ("orphan override", "SOURCE_COMPATIBILITY_ORPHAN"),
+    ("local path mismatch", "SOURCE_KIND_PATH_MISMATCH"),
+    ("escaping provider path", "SOURCE_PATH_OUTSIDE_ROOT"),
+    ("duplicated provider", "SOURCE_DUPLICATE"),
+    ("local digest mismatch", "SOURCE_DIGEST_MISMATCH"),
+    ("wrong JSON root", "SOURCE_JSON_INVALID"),
+])
+def test_catalog_rejects_inconsistent_manifest_and_local_data(catalog_copy, change, category):
+    root = catalog_copy
+    manifest = root / "manifest.toml"
+    compatibility = root / "compatibility.toml"
+    provider = root / "providers/tokenpony/provider.toml"
+    if change == "invalid manifest":
+        manifest.write_text(manifest.read_text().replace("schema_version = 2", "schema_version = 999"))
+    elif change == "unreadable TOML":
+        compatibility.write_text("[private-content")
+    elif change == "missing evidence":
+        compatibility.write_text("\n".join(
+            line for line in compatibility.read_text().splitlines() if not line.startswith("evidence =")
+        ))
+    elif change == "orphan override":
+        compatibility.write_text(compatibility.read_text() +
+                                 '\n[[entries]]\nkind = "model"\nkey = "test/missing-model"\n')
+    elif change == "local path mismatch":
+        manifest.write_text(manifest.read_text().replace("providers/tokenpony/provider.toml", "../provider.toml"))
+    elif change == "escaping provider path":
+        external = root.parent / "provider.toml"
+        provider.rename(external)
+        provider.symlink_to(external)
+    elif change == "duplicated provider":
+        entry = manifest.read_text().split("[[local_sources]]", 1)[1]
+        manifest.write_text(manifest.read_text() + "\n[[local_sources]]" + entry)
+    elif change == "local digest mismatch":
+        provider.write_text(provider.read_text() + "\n# Local modification\n")
+    elif change == "wrong JSON root":
+        _replace_json(root, b'{"models":[],"providers":{}}')
+    with pytest.raises(SourceReadError, match=category) as error:
+        read_inventory(root)
+    assert "private-content" not in str(error.value)
