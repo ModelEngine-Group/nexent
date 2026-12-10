@@ -251,6 +251,7 @@ def create_tenant_with_default_group(
         )
         session.add(default_group)
         session.flush()
+        default_group.group_path = f"/{default_group.group_id}/"
         session.add_all(
             [
                 TenantConfig(

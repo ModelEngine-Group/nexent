@@ -12,6 +12,7 @@ from contracts.roles import has_any_role, primary_role, roles_from_record
 from management.db.conversation.repository import soft_delete_all_conversations_by_user
 from management.db.identity.account import delete_account
 from management.db.identity.group import (
+    query_group_ids_by_users,
     query_groups_by_users,
     remove_user_from_all_groups,
 )
@@ -70,9 +71,12 @@ def get_users(tenant_id: str, page: Optional[int] = 1, page_size: Optional[int] 
     else:
         result = get_users_by_tenant_id(tenant_id, page, page_size, sort_by, sort_order)
 
-    # Batch fetch group names for all users in a single query
+    # Batch fetch group names and IDs for all users in one query each.
+    # group_ids lets consumers resolve memberships unambiguously when group
+    # names repeat under different parents; group_names stays for compatibility.
     tenant_user_ids = [r["user_id"] for r in result["users"]]
     user_group_map = query_groups_by_users(tenant_user_ids)
+    user_group_id_map = query_group_ids_by_users(tenant_user_ids)
 
     users = [
         {
@@ -82,6 +86,7 @@ def get_users(tenant_id: str, page: Optional[int] = 1, page_size: Optional[int] 
             "roles": list(roles_from_record(r)),
             "tenant_id": r["tenant_id"],
             "group_names": user_group_map.get(r["user_id"], []),
+            "group_ids": user_group_id_map.get(r["user_id"], []),
         }
         for r in result["users"]
     ]

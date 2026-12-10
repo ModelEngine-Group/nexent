@@ -15,6 +15,7 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.knowledge_search_records import attach_knowledge_grants
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.db.knowledge_base.repository import get_knowledge_metadata_by_index_names, get_knowledge_record
+from management.services.permission.identity.group_tree import path_ids
 from permissions.dac import ResourceAccessControl as ResourceAccessControl, resolve_knowledge_permissions
 from permissions.grants import GrantAction, ResourceType
 
@@ -113,16 +114,34 @@ def list_knowledge_grants(index_name, user_id, tenant_id, *, page=None, page_siz
     group_ids = [grant.group_id for grant in grants]
 
     groups = {}
+    group_names = {}
     if group_ids:
         with get_db_session() as session:
-            groups = dict(session.execute(select(TenantGroupInfo.group_id, TenantGroupInfo.group_name).where(
-                TenantGroupInfo.tenant_id == record["tenant_id"],
-                TenantGroupInfo.delete_flag == "N",
-                TenantGroupInfo.group_id.in_(group_ids),
-            )).all())
+            active_groups = select(TenantGroupInfo.group_id, TenantGroupInfo.group_name).where(
+                TenantGroupInfo.tenant_id == record["tenant_id"], TenantGroupInfo.delete_flag == "N",
+            )
+            groups = {
+                group_id: (name, path_ids(path))
+                for group_id, name, path in session.execute(
+                    active_groups.add_columns(TenantGroupInfo.group_path).where(TenantGroupInfo.group_id.in_(group_ids))
+                )
+            }
+            group_names = {group_id: name for group_id, (name, _) in groups.items()}
+            ancestor_ids = {node for _, path in groups.values() for node in path} - group_names.keys()
+            if ancestor_ids:
+                group_names.update(
+                    (group_id, name) for group_id, name in session.execute(
+                        active_groups.where(TenantGroupInfo.group_id.in_(ancestor_ids))
+                    )
+                )
     items = [
-        {"group_id": grant.group_id, "group_name": groups[grant.group_id],
-         "group_path": groups[grant.group_id], "action": grant.action}
+        {
+            "group_id": grant.group_id,
+            "group_name": groups[grant.group_id][0],
+            "group_path": " / ".join(group_names[node] for node in groups[grant.group_id][1] if node in group_names)
+            or groups[grant.group_id][0],
+            "action": grant.action,
+        }
         for grant in grants if grant.group_id in groups
     ]
     result = {

@@ -19,6 +19,15 @@ const fixtures = vi.hoisted(() => ({
   updateUser: vi.fn(),
   updateGroup: vi.fn(),
   updateMembers: vi.fn(),
+  addUserToGroups: vi.fn(async () => []),
+  getGroupGrants: vi.fn(async () => [
+    {
+      resource_type: "kb",
+      resource_id: "handbook",
+      resource_name: "Handbook",
+      action: "view",
+    },
+  ]),
   refetch: vi.fn(),
   authRefetch: vi.fn(async () => undefined),
   viewerId: "viewer",
@@ -29,6 +38,7 @@ const fixtures = vi.hoisted(() => ({
       cas_username: "同名用户",
       role: "USER",
       group_names: [],
+      group_ids: [],
     },
     {
       id: "b",
@@ -36,12 +46,17 @@ const fixtures = vi.hoisted(() => ({
       cas_username: "同名用户",
       role: "USER",
       group_names: [],
+      group_ids: [],
     },
   ],
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => ({
-    user: { id: fixtures.viewerId, authProvider: fixtures.provider },
+    user: {
+      id: fixtures.viewerId,
+      authProvider: fixtures.provider,
+      roles: ["ADMIN"],
+    },
     refetch: fixtures.authRefetch,
   }),
 }));
@@ -78,6 +93,26 @@ vi.mock("@/hooks/group/useGroupList", () => ({
     refetch: fixtures.refetch,
   }),
 }));
+vi.mock("@/hooks/group/useGroupTree", () => {
+  const group = {
+    group_id: 7,
+    group_name: "Team",
+    group_description: "Description",
+    user_count: 1,
+    parent_group_id: null,
+    group_path: "/7/",
+  };
+  const flat = [group];
+  const value = {
+    flat,
+    tree: [{ ...group, children: [] }],
+    byId: new Map([[group.group_id, group]]),
+    data: flat,
+    isLoading: false,
+    refetch: vi.fn(),
+  };
+  return { useGroupTree: () => value };
+});
 vi.mock("@/hooks/user/useApiKeyList", () => ({
   useApiKeyList: () => ({
     data: {
@@ -116,14 +151,20 @@ vi.mock("@/services/userService", () => ({
   })),
   deleteUser: vi.fn(),
 }));
-vi.mock("@/services/groupService", () => ({
+vi.mock("@/services/groupService", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/groupService")>()),
   createGroup: vi.fn(),
   updateGroup: fixtures.updateGroup,
   deleteGroup: vi.fn(),
-  addUserToGroup: vi.fn(),
+  addUserToGroups: fixtures.addUserToGroups,
   removeUserFromGroup: vi.fn(),
   getGroupMembers: vi.fn(async () => [fixtures.users[0]]),
   updateGroupMembers: fixtures.updateMembers,
+  moveGroup: vi.fn(),
+}));
+vi.mock("@/services/resourceGrantService", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/resourceGrantService")>()),
+  getGroupGrants: fixtures.getGroupGrants,
 }));
 beforeEach(() => {
   fixtures.provider = "cas";
@@ -141,10 +182,16 @@ describe("resource identity operations", () => {
   it("keeps user search and rows visible in read-only mode", () => {
     render(<UserList tenantId="tenant" readOnly />);
 
-    expect(screen.getByPlaceholderText("tenantResources.users.searchUsernameOrEmail")).toBeVisible();
+    expect(
+      screen.getByPlaceholderText("tenantResources.users.searchUsernameOrEmail")
+    ).toBeVisible();
     expect(screen.getAllByText("同名用户")).toHaveLength(2);
-    expect(screen.queryByRole("button", { name: "tenantResources.users.editUser" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "tenantResources.users.deleteUser" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "tenantResources.users.editUser" })
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "tenantResources.users.deleteUser" })
+    ).toBeNull();
   });
 
   it("keeps the editor open and does not refresh identity when saving roles fails", async () => {
@@ -253,25 +300,55 @@ describe("resource identity operations", () => {
   );
   it("renders CAS member options while preserving IDs and email filtering", async () => {
     groupView();
+    // The tree selects the first top-level group; the members tab lists its
+    // direct members with CAS display names.
+    expect((await screen.findAllByText("Team")).length).toBeGreaterThan(0);
+    expect(await screen.findByText("同名用户")).toBeInTheDocument();
     fireEvent.click(
-      within(screen.getAllByRole("row")[1]).getAllByRole("button")[1]
+      screen.getByRole("button", { name: "tenantResources.groups.addMember" })
     );
     const dialog = await screen.findByRole("dialog");
-    expect(await within(dialog).findByText("同名用户")).toBeInTheDocument();
-    const selector = within(dialog).getByRole("combobox");
-    fireEvent.mouseDown(selector);
-    fireEvent.change(selector, { target: { value: "b@test" } });
-    const options = await screen.findAllByText("同名用户");
-    fireEvent.click(options[options.length - 1]);
+    fireEvent.change(
+      within(dialog).getByPlaceholderText(
+        "tenantResources.groups.searchEmailOrName"
+      ),
+      { target: { value: "b@test" } }
+    );
+    const option = await within(dialog).findByRole("row", { name: /b@test/ });
+    expect(within(option).getByText("同名用户")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("row", { name: /a@test/ })).toBeNull();
+    fireEvent.click(within(option).getByRole("checkbox"));
     fireEvent.click(
       within(dialog).getByRole("button", { name: "common.confirm" })
     );
     await waitFor(() =>
-      expect(fixtures.updateMembers).toHaveBeenCalledWith(7, ["a", "b"])
+      expect(fixtures.addUserToGroups).toHaveBeenCalledWith("b", [7])
     );
-    expect(fixtures.updateGroup).toHaveBeenCalledWith(7, {
-      group_name: "Team",
-      group_description: "Description",
+  });
+  it("lists direct grants in the selected group's grant tab", async () => {
+    groupView();
+    const tab = await screen.findByRole("tab", {
+      name: "tenantResources.groups.grantTab",
     });
+    expect(fixtures.getGroupGrants).not.toHaveBeenCalled();
+    fireEvent.click(tab);
+    expect(await screen.findByText("Handbook")).toBeInTheDocument();
+    expect(fixtures.getGroupGrants).toHaveBeenCalledWith("tenant", 7);
+  });
+  it("edits name and description from the tree node without touching members", async () => {
+    groupView();
+    expect((await screen.findAllByText("Team")).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "common.edit" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "common.confirm" })
+    );
+    await waitFor(() =>
+      expect(fixtures.updateGroup).toHaveBeenCalledWith(7, {
+        group_name: "Team",
+        group_description: "Description",
+      })
+    );
+    expect(fixtures.updateMembers).not.toHaveBeenCalled();
   });
 });

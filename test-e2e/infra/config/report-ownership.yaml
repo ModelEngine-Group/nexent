@@ -155,6 +155,9 @@ feature_overrides:
   SDK-MODEL-TRANSPORT: model
   AUTH-MULTI-ROLE: user_permissions
   GRANT-SDK: user_permissions
+  GROUP-TREE-API: user_permissions
+  GROUP-TREE-UI: user_permissions
+  GROUP-PICKER: user_permissions
   AGENT-EDITOR-WORKFLOWS: agent_config
   AGENT-COLLABORATOR-VERSIONS: agent_config
   AGENT-LIST-VIEWS: agent_repository

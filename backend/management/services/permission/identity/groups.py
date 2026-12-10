@@ -13,7 +13,8 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
     ValidationError,
 )
-from contracts.roles import has_any_role, roles_from_record
+from contracts.roles import GROUP_MANAGE_ROLES, has_any_role, roles_from_record
+from infrastructure.rdb.client import get_db_session
 from management.db.configuration.tenant import (
     get_single_config_info,
     insert_config,
@@ -22,20 +23,24 @@ from management.db.configuration.tenant import (
 from management.db.identity.group import (
     add_group,
     add_user_to_group,
-    check_group_name_exists,
+    check_sibling_name_exists,
     check_user_in_group,
+    count_active_children,
     count_group_users,
     count_users_by_group_ids,
     modify_group,
+    move_group_subtree,
     query_group_ids_by_user,
+    query_group_tree,
     query_group_users,
     query_groups,
     query_groups_by_tenant,
     query_groups_by_user,
     remove_group,
+    remove_group_subtrees,
     remove_user_from_group,
 )
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.user_tenant import get_user_tenant_by_user_id, get_user_tenant_in_tenant
 from management.services.permission.identity import tenants as tenant_service
 from management.services.permission.identity.display import enrich_cas_usernames
 
@@ -116,6 +121,8 @@ def get_groups_by_tenant(tenant_id: str, page: Optional[int] = 1, page_size: Opt
             "group_id": group.get("group_id"),
             "group_name": group.get("group_name"),
             "group_description": group.get("group_description"),
+            "parent_group_id": group.get("parent_group_id"),
+            "group_path": group.get("group_path"),
             "user_count": user_count
         })
 
@@ -123,6 +130,36 @@ def get_groups_by_tenant(tenant_id: str, page: Optional[int] = 1, page_size: Opt
         "groups": filtered_groups,
         "total": result["total"]
     }
+
+
+def get_group_tree(tenant_id: str) -> List[Dict[str, Any]]:
+    """
+    Get the full group tree of a tenant as a flat list ordered by creation time.
+
+    Each item carries parent_group_id and group_path so the caller can assemble
+    the tree; user_count is the number of direct members, fetched in one batch.
+
+    Args:
+        tenant_id (str): Tenant ID
+
+    Returns:
+        List[Dict[str, Any]]: Flat group rows with group_id, group_name,
+        group_description, parent_group_id, group_path and user_count
+    """
+    rows = query_group_tree(tenant_id)
+    group_ids = [row["group_id"] for row in rows if row.get("group_id")]
+    counts = count_users_by_group_ids(group_ids) if group_ids else {}
+    return [
+        {
+            "group_id": row.get("group_id"),
+            "group_name": row.get("group_name"),
+            "group_description": row.get("group_description"),
+            "parent_group_id": row.get("parent_group_id"),
+            "group_path": row.get("group_path"),
+            "user_count": counts.get(row.get("group_id"), 0),
+        }
+        for row in rows
+    ]
 
 
 def get_tenant_default_group_id(tenant_id: str) -> Optional[int]:
@@ -212,23 +249,33 @@ def set_tenant_default_group_id(tenant_id: str, group_id: int, updated_by: Optio
 
 
 def create_group(tenant_id: str, group_name: str, group_description: Optional[str] = None,
-               user_id: str = None) -> Dict[str, Any]:
+               user_id: str = None, parent_group_id: Optional[int] = None,
+               user_ids: Optional[List[str]] = None) -> Dict[str, Any]:
     """
-    Create a new group.
+    Create a new group, optionally under a parent and with initial members.
+
+    Group creation and initial member binding share one transaction: any
+    failure rolls back the whole creation. Hierarchy checks (parent existence
+    and tenant, sibling name uniqueness, level cap, tenant group limit) run
+    inside add_group under the tenant advisory lock.
 
     Args:
         tenant_id (str): Tenant ID
         group_name (str): Group name
         group_description (Optional[str]): Group description
         user_id (str): Current user ID
+        parent_group_id (Optional[int]): Parent group ID; None creates a top-level group
+        user_ids (Optional[List[str]]): Users to join the new group; all must belong to the tenant
 
     Returns:
-        Dict[str, Any]: Created group information
+        Dict[str, Any]: Created group information including parent_group_id and group_path
 
     Raises:
-        NotFoundException: When user not found
+        NotFoundException: When user or parent group not found
         UnauthorizedError: When user doesn't have permission
-        ValidationError: When group name already exists in the tenant
+        ValidationError: When a member is cross-tenant, a sibling name duplicates,
+            or the hierarchy would exceed the level limit
+        TenantResourceLimitError: When the tenant group limit is reached
     """
     # Check user permission
     if user_id:
@@ -237,27 +284,42 @@ def create_group(tenant_id: str, group_name: str, group_description: Optional[st
             raise NotFoundException(f"User {user_id} not found")
 
         user_role = roles_from_record(user_info)
-        if not has_any_role(user_role, {'SU','ADMIN'}):
+        if not has_any_role(user_role, GROUP_MANAGE_ROLES):
             raise UnauthorizedError(f"User role {user_role} not authorized to create groups")
 
-    # Check if group name already exists in the tenant
-    if check_group_name_exists(tenant_id, group_name):
-        raise ValidationError(f"Group name '{group_name}' already exists in this tenant")
+    # Validate initial members before opening the write transaction so an
+    # invalid member list never creates a group.
+    for member_id in user_ids or []:
+        if not get_user_tenant_in_tenant(member_id, tenant_id):
+            raise ValidationError(f"User {member_id} does not belong to tenant {tenant_id}")
 
-    # Create group
-    group_id = add_group(
-        tenant_id=tenant_id,
-        group_name=group_name,
-        group_description=group_description,
-        created_by=user_id
-    )
+    # Create the group and bind initial members in one caller-owned transaction.
+    with get_db_session() as session:
+        group_id = add_group(
+            tenant_id=tenant_id,
+            group_name=group_name,
+            group_description=group_description,
+            created_by=user_id,
+            parent_group_id=parent_group_id,
+            db_session=session,
+        )
+        for member_id in user_ids or []:
+            add_user_to_group(
+                group_id=group_id,
+                user_id=member_id,
+                created_by=user_id,
+                db_session=session,
+            )
 
+    created = query_groups(group_id) or {}
     logger.info(f"Created group {group_name} for tenant {tenant_id} by user {user_id}")
 
     return {
         "group_id": group_id,
         "group_name": group_name,
-        "group_description": group_description
+        "group_description": group_description,
+        "parent_group_id": created.get("parent_group_id"),
+        "group_path": created.get("group_path"),
     }
 
 
@@ -276,7 +338,7 @@ def update_group(group_id: int, updates: Dict[str, Any], user_id: str) -> bool:
     Raises:
         NotFoundException: When user or group not found
         UnauthorizedError: When user doesn't have permission
-        ValidationError: When group name already exists in the tenant
+        ValidationError: When group name already exists under the same parent
     """
     # Check user permission
     user_info = get_user_tenant_by_user_id(user_id)
@@ -284,7 +346,7 @@ def update_group(group_id: int, updates: Dict[str, Any], user_id: str) -> bool:
         raise NotFoundException(f"User {user_id} not found")
 
     user_role = roles_from_record(user_info)
-    if not has_any_role(user_role, {'SU','ADMIN'}):
+    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
         raise UnauthorizedError(f"User role {user_role} not authorized to update groups")
 
     # Check if group exists
@@ -294,10 +356,13 @@ def update_group(group_id: int, updates: Dict[str, Any], user_id: str) -> bool:
 
     tenant_id = group.get("tenant_id")
 
-    # Check if new group name already exists in the tenant (when updating group_name)
+    # Check sibling name uniqueness under the group's current parent (when
+    # updating group_name); modify_group re-checks inside the tenant lock.
     if "group_name" in updates and updates["group_name"]:
-        if check_group_name_exists(tenant_id, updates["group_name"], exclude_group_id=group_id):
-            raise ValidationError(f"Group name '{updates['group_name']}' already exists in this tenant")
+        if check_sibling_name_exists(
+            tenant_id, updates["group_name"], group.get("parent_group_id"), exclude_group_id=group_id
+        ):
+            raise ValidationError(f"Group name '{updates['group_name']}' already exists under this parent")
 
     # Update group
     success = modify_group(
@@ -314,7 +379,10 @@ def update_group(group_id: int, updates: Dict[str, Any], user_id: str) -> bool:
 
 def delete_group(group_id: int, user_id: str) -> bool:
     """
-    Delete group.
+    Delete group after checking it has no active children and no members.
+
+    Structured rejections carry a .payload dict on the ValidationError so the
+    API layer can return a machine-readable reason for frontend localization.
 
     Args:
         group_id (int): Group ID
@@ -326,6 +394,8 @@ def delete_group(group_id: int, user_id: str) -> bool:
     Raises:
         NotFoundException: When user or group not found
         UnauthorizedError: When user doesn't have permission
+        ValidationError: With payload reason HAS_CHILDREN or HAS_MEMBERS when
+            the group still has active child groups or members
     """
     # Check user permission
     user_info = get_user_tenant_by_user_id(user_id)
@@ -333,7 +403,7 @@ def delete_group(group_id: int, user_id: str) -> bool:
         raise NotFoundException(f"User {user_id} not found")
 
     user_role = roles_from_record(user_info)
-    if not has_any_role(user_role, {'SU','ADMIN'}):
+    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
         raise UnauthorizedError(f"User role {user_role} not authorized to delete groups")
 
     # Check if group exists
@@ -342,6 +412,28 @@ def delete_group(group_id: int, user_id: str) -> bool:
         raise NotFoundException(f"Group {group_id} not found")
     if not has_any_role(user_role, {"SU"}) and group.get("tenant_id") != user_info.get("tenant_id"):
         raise UnauthorizedError("Cannot delete a group outside your tenant")
+
+    # Reject deletion while active child groups exist.
+    if count_active_children(group_id) > 0:
+        message = "Delete or move child groups first"
+        error = ValidationError(message)
+        error.payload = {"reason": "HAS_CHILDREN", "message": message}
+        raise error
+
+    # Reject deletion while members remain; list up to five display names.
+    member_count = count_group_users(group_id)
+    if member_count > 0:
+        members = get_group_users(group_id)
+        member_names = [member.get("username") or member.get("id") for member in members[:5]]
+        message = f"Group still has {member_count} members: {', '.join(member_names)}. Remove them first"
+        error = ValidationError(message)
+        error.payload = {
+            "reason": "HAS_MEMBERS",
+            "member_count": member_count,
+            "member_names": member_names,
+            "message": message,
+        }
+        raise error
 
     # Delete group
     success = remove_group(
@@ -353,6 +445,186 @@ def delete_group(group_id: int, user_id: str) -> bool:
         logger.info(f"Deleted group {group_id} by user {user_id}")
 
     return success
+
+
+def move_group(group_id: int, new_parent_id: Optional[int], user_id: str) -> Dict[str, Any]:
+    """
+    Move a group under a new parent (None moves it to top level).
+
+    All hierarchy checks run inside move_group_subtree under the tenant lock.
+    Memberships, roles and resource grants are never touched: hierarchy is
+    organizational only and permissions do not propagate along it.
+
+    Args:
+        group_id (int): Group to move
+        new_parent_id (Optional[int]): New parent group ID; None moves to top level
+        user_id (str): Current user ID
+
+    Returns:
+        Dict[str, Any]: group_id, parent_group_id, group_path and updated_count
+
+    Raises:
+        NotFoundException: When user, group or new parent not found
+        UnauthorizedError: When user doesn't have permission
+        ValidationError: On cross-tenant parent, cycle, sibling name duplicate,
+            or a move that would exceed the level limit
+    """
+    # Check user permission
+    user_info = get_user_tenant_by_user_id(user_id)
+    if not user_info:
+        raise NotFoundException(f"User {user_id} not found")
+
+    user_role = roles_from_record(user_info)
+    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+        raise UnauthorizedError(f"User role {user_role} not authorized to move groups")
+
+    updated_count = move_group_subtree(group_id=group_id, new_parent_id=new_parent_id, updated_by=user_id)
+    group = query_groups(group_id) or {}
+
+    logger.info(f"Moved group {group_id} under parent {new_parent_id} by user {user_id}")
+
+    return {
+        "group_id": group_id,
+        "parent_group_id": new_parent_id,
+        "group_path": group.get("group_path"),
+        "updated_count": updated_count,
+    }
+
+
+def batch_delete_groups(group_ids: List[int], user_id: str) -> Dict[str, Any]:
+    """
+    Delete several groups at once, cascading into their whole active subtrees.
+
+    The single-group delete_group refuses a group that still has children or
+    members so ordinary deletes never silently drop data. A batch delete is an
+    explicit cascade request, so this function removes the requested roots plus
+    every active descendant and unbinds all their memberships in one
+    transaction. The caller receives the full list of removed groups and the
+    number of unbound memberships so the UI can state exactly what happened.
+
+    Args:
+        group_ids (List[int]): Root group IDs to delete
+        user_id (str): Current user ID
+
+    Returns:
+        Dict[str, Any]: deleted_group_ids, deleted_count, unbound_member_count
+            and the requested_count that was asked for
+
+    Raises:
+        NotFoundException: When the user or none of the requested groups exists
+        UnauthorizedError: When user doesn't have permission
+        ValidationError: When no group ID is supplied
+    """
+    if not group_ids:
+        raise ValidationError("group_ids is required for batch deletion")
+
+    # Check user permission
+    user_info = get_user_tenant_by_user_id(user_id)
+    if not user_info:
+        raise NotFoundException(f"User {user_id} not found")
+
+    user_role = roles_from_record(user_info)
+    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+        raise UnauthorizedError(f"User role {user_role} not authorized to delete groups")
+
+    result = remove_group_subtrees(group_ids=group_ids, updated_by=user_id)
+
+    logger.info(
+        f"Batch deleted {result['deleted_count']} groups "
+        f"(requested {len(group_ids)}, unbound {result['unbound_member_count']} memberships) by user {user_id}"
+    )
+
+    return {**result, "requested_count": len(group_ids)}
+
+
+def batch_move_groups(group_ids: List[int], new_parent_id: Optional[int], user_id: str) -> Dict[str, Any]:
+    """
+    Move several groups under one new parent, each keeping its own subtree.
+
+    Groups are moved one at a time through move_group_subtree so every existing
+    hierarchy rule still applies (same tenant, no cycle, sibling name
+    uniqueness, MAX_GROUP_LEVEL). A group whose move is rejected is reported as
+    a failure and the remaining groups still move, because a batch selection is
+    not an atomic unit: reporting "nothing moved" after the first collision
+    would be worse than moving what is valid and naming what is not.
+
+    Redundant roots are dropped first: when both an ancestor and its descendant
+    are selected, moving the ancestor already carries the descendant along, and
+    moving the descendant afterwards would relocate it out of the subtree it was
+    just moved with.
+
+    Args:
+        group_ids (List[int]): Group IDs to move
+        new_parent_id (Optional[int]): New parent group ID; None moves to top level
+        user_id (str): Current user ID
+
+    Returns:
+        Dict[str, Any]: moved (list of per-group results), failed (list of
+            group_id plus reason), moved_count and failed_count
+
+    Raises:
+        NotFoundException: When the user does not exist
+        UnauthorizedError: When user doesn't have permission
+        ValidationError: When no group ID is supplied
+    """
+    if not group_ids:
+        raise ValidationError("group_ids is required for batch moving")
+
+    # Check user permission
+    user_info = get_user_tenant_by_user_id(user_id)
+    if not user_info:
+        raise NotFoundException(f"User {user_id} not found")
+
+    user_role = roles_from_record(user_info)
+    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+        raise UnauthorizedError(f"User role {user_role} not authorized to move groups")
+
+    requested = query_groups(list(dict.fromkeys(group_ids)))
+    requested_rows = requested if isinstance(requested, list) else []
+    roots = _topmost_groups(requested_rows)
+
+    moved: List[Dict[str, Any]] = []
+    failed: List[Dict[str, Any]] = []
+    for group in roots:
+        group_id = group["group_id"]
+        try:
+            updated_count = move_group_subtree(group_id=group_id, new_parent_id=new_parent_id, updated_by=user_id)
+            moved.append({"group_id": group_id, "updated_count": updated_count})
+        except Exception as exc:
+            logger.warning(f"Batch move skipped group {group_id}: {str(exc)}")
+            failed.append({"group_id": group_id, "reason": str(exc)})
+
+    logger.info(
+        f"Batch moved {len(moved)} groups under parent {new_parent_id} "
+        f"({len(failed)} failed) by user {user_id}"
+    )
+
+    return {
+        "moved": moved,
+        "failed": failed,
+        "moved_count": len(moved),
+        "failed_count": len(failed),
+    }
+
+
+def _topmost_groups(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Keep only the rows that have no other requested row among their ancestors.
+
+    Paths are canonical ("/1/5/12/"), so a requested group whose path starts
+    with another requested group's path is already carried by that ancestor's
+    subtree move.
+    """
+    paths = {row.get("group_path") or f"/{row['group_id']}/" for row in rows}
+    return [
+        row
+        for row in rows
+        if not any(
+            other != (row.get("group_path") or f"/{row['group_id']}/")
+            and (row.get("group_path") or f"/{row['group_id']}/").startswith(other)
+            for other in paths
+        )
+    ]
 
 
 def add_user_to_single_group(group_id: int, user_id: str, current_user_id: str) -> Dict[str, Any]:
@@ -428,7 +700,7 @@ def remove_user_from_single_group(group_id: int, user_id: str, current_user_id: 
         raise UnauthorizedError(f"User {current_user_id} not found")
 
     user_role = roles_from_record(user_info)
-    if not has_any_role(user_role, {'SU','ADMIN'}):
+    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
         raise UnauthorizedError(f"User role {user_role} not authorized to manage group memberships")
 
     # Check if group exists

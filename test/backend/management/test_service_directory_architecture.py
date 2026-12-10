@@ -222,6 +222,7 @@ MIGRATED_MODULES = {
     'permission/identity/display.py',
     'permission/identity/gate_policies.py',
     'permission/identity/gateway_lookup.py',
+    'permission/identity/group_tree.py',
     'permission/identity/groups.py',
     'permission/identity/invitations.py',
     'permission/identity/local_session.py',

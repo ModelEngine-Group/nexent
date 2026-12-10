@@ -918,6 +918,10 @@ export const API_ENDPOINTS = {
     detail: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
     update: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
     delete: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
+    move: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/parent`,
+    batchDelete: `${API_BASE_URL}/groups/batch/delete`,
+    batchMove: `${API_BASE_URL}/groups/batch/parent`,
+    batchAddMembers: `${API_BASE_URL}/groups/members/batch`,
     // Group members
     members: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/members`,
     addMember: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/members`,
@@ -971,7 +975,10 @@ export class ApiError extends Error {
   constructor(
     public code: string | number,
     message: string,
-    public details?: Record<string, unknown> | null
+    public details?: Record<string, unknown> | null,
+    // Raw parsed error body, kept for endpoints with structured rejection
+    // payloads (e.g. group delete HAS_CHILDREN / HAS_MEMBERS).
+    public payload?: Record<string, unknown> | null
   ) {
     super(message);
     this.name = "ApiError";
@@ -1002,10 +1009,12 @@ export const fetchWithErrorHandling = async (
       let errorCode = response.status;
       let errorMessage = `Request failed: ${response.status}`;
       let errorDetails: Record<string, unknown> | null | undefined;
+      let errorPayload: Record<string, unknown> | null | undefined;
       const errorText = await response.text();
 
       try {
         const errorData = JSON.parse(errorText);
+        errorPayload = errorData;
         const errorDetail =
           errorData?.detail && typeof errorData.detail === "object"
             ? errorData.detail
@@ -1096,7 +1105,7 @@ export const fetchWithErrorHandling = async (
         );
       }
 
-      throw new ApiError(errorCode, errorMessage, errorDetails);
+      throw new ApiError(errorCode, errorMessage, errorDetails, errorPayload);
     }
 
     return response;

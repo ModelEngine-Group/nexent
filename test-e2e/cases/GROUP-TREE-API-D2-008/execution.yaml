@@ -1,0 +1,20 @@
+schema_version: '1.0'
+case_id: GROUP-TREE-API-D2-008
+implementations:
+- framework: pytest
+  file: test_authorization.py
+  selector: test_non_admin_write_rejected
+timeout_seconds: 180
+acceptance_bindings:
+  AC-01: [test_non_admin_write_rejected]
+  AC-02: [test_admin_write_and_user_read]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained. UUID-named disposable groups are created through the real API and released in
+  reverse order via the real delete endpoint plus a scoped soft-delete sweep. The SU manager role is
+  covered by the GROUP_MANAGE_ROLES constant and the role-gate UT (test_group_tree_service.py
+  test_non_admin_write_operations_rejected). Blocked because the deployed stack/PostgreSQL is
+  unavailable and the 021 hierarchy migration is missing.

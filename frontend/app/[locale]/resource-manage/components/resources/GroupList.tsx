@@ -2,44 +2,265 @@
 
 "use client";
 
-import { UserIdentity } from "@/components/auth/UserIdentity";
-import { GroupResourceGrants } from "@/components/common/resource-grant/GroupResourceGrants";
-import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
-
-import React, { useMemo, useState, useEffect } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  Table,
   Button,
-  Modal,
-  Form,
+  ConfigProvider,
+  Empty,
   Input,
-  message,
-  Select,
-  Tooltip,
+  Spin,
   Tabs,
+  Tag,
+  Tooltip,
+  Tree,
+  Typography,
+  message,
+  theme,
 } from "antd";
-import { Edit, Trash2 } from "lucide-react";
-import { ColumnsType } from "antd/es/table";
-import { useGroupList } from "@/hooks/group/useGroupList";
-import { useUserList } from "@/hooks/user/useUserList";
-import { useConfirmModal } from "@/hooks/useConfirmModal";
+import type { DataNode } from "antd/es/tree";
 import {
-  createGroup,
-  updateGroup,
-  deleteGroup,
-  addUserToGroup,
-  removeUserFromGroup,
-  getGroupMembers,
-  updateGroupMembers,
-  type Group,
-  type CreateGroupRequest,
-  type UpdateGroupRequest,
-} from "@/services/groupService";
-import { type User } from "@/services/userService";
-import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  pointerWithin,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type CollisionDetection,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import {
+  ArrowUpDown,
+  Check,
+  Folder,
+  ListChecks,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { GroupResourceGrants } from "@/components/common/resource-grant/GroupResourceGrants";
+import { hasRole } from "@/lib/roles";
+import { useGroupTree } from "@/hooks/group/useGroupTree";
+import {
+  getFullNamePath,
+  getGroupLevel,
+  type GroupTreeNode,
+} from "@/hooks/group/groupDisplay";
+import { moveGroup, type Group } from "@/services/groupService";
+import GroupTreeNodeTitle from "./group-tree/GroupTreeNodeTitle";
+import GroupCreateDrawer from "./group-tree/GroupCreateDrawer";
+import GroupEditModal from "./group-tree/GroupEditModal";
+import GroupMoveModal from "./group-tree/GroupMoveModal";
+import GroupDeleteModal from "./group-tree/GroupDeleteModal";
+import GroupBatchMoveModal from "./group-tree/GroupBatchMoveModal";
+import GroupBatchDeleteModal from "./group-tree/GroupBatchDeleteModal";
+import SelectionActionBar from "./group-tree/SelectionActionBar";
+import GroupMembersPanel from "./group-tree/GroupMembersPanel";
 
+const { Text, Title } = Typography;
+
+/** Droppable id of the tree container blank area: drop here = top level. */
+const ROOT_DROP_ID = "group-tree-root";
+
+/** Card surface shared with the tenant resource panels of this page. */
+const CARD_SURFACE =
+  "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md shadow-sm";
+
+/**
+ * Height budget of the master-detail row, measured against the viewport.
+ *
+ * The organization tree must scroll inside its own card, so the row needs a
+ * definite height. antd 6 ships no height on `.ant-tabs-body` or
+ * `.ant-tabs-content`, so the `h-full` chain down to this row collapses to
+ * auto and the card would grow with the tree instead of scrolling. Capping the
+ * row with a viewport value keeps the scroll area independent of the tab
+ * internals, matching how the sibling panels on this page size their tables
+ * (`scroll={{ y: "calc(100vh - ...)" }}`) and how TenantList caps its list.
+ */
+const ROW_MAX_HEIGHT = "calc(100vh - 360px)";
+
+/**
+ * Control height shared by the toolbar search box and the create button.
+ *
+ * The brand theme sets Input to 28px while Button inherits the 32px global
+ * control height, so a search box next to a button ends up 4px shorter and the
+ * button looks pushed up. Both sides are raised to the same value here so the
+ * row aligns without touching the tokens used by the rest of the product.
+ *
+ * The value is deliberately above the bare 32px minimum: antd derives
+ * `paddingBlock = (controlHeight - lineHeight) / 2`, so at 32px only ~5px is
+ * left above and below the 14px text and the box still reads as cramped. 36px
+ * gives the placeholder room to breathe.
+ */
+const TOOLBAR_CONTROL_HEIGHT = 36;
+
+/**
+ * Theme override for the toolbar row.
+ *
+ * Both Input and Button are raised together; overriding only Input would
+ * re-introduce the height mismatch this constant exists to remove.
+ */
+const TOOLBAR_THEME = {
+  components: {
+    Input: { controlHeight: TOOLBAR_CONTROL_HEIGHT },
+    Button: { controlHeight: TOOLBAR_CONTROL_HEIGHT },
+  },
+};
+
+/**
+ * Tree container rendered inside DndContext so its root droppable (blank area
+ * = move to top level) registers with the drag context. It doubles as the
+ * fixed-width organization card of the master-detail layout.
+ *
+ * The card owns three stacked regions: a title row, the scrolling tree, and a
+ * selection footer that only exists in edit mode. Keeping the batch actions in
+ * this footer rather than in the page toolbar means entering a selection never
+ * shifts the search box or the create button.
+ *
+ * The edit-mode switch lives in this card's title row instead of the page
+ * toolbar: it governs exactly this tree, so the control sits on the object it
+ * controls. Turning it on tints the title row and rings the card in the brand
+ * color, so "the tree is editable right now" is visible at a glance rather
+ * than inferred from the presence of checkboxes.
+ */
+function GroupTreeBox({
+  title,
+  count,
+  editMode,
+  canManage,
+  onToggleEditMode,
+  hint,
+  emptyText,
+  footer,
+  dragActiveId,
+  isLoading,
+  isEmpty,
+  children,
+}: {
+  title: string;
+  count: number;
+  editMode: boolean;
+  canManage: boolean;
+  onToggleEditMode: () => void;
+  hint: string;
+  emptyText: string;
+  footer: React.ReactNode;
+  dragActiveId: number | null;
+  isLoading: boolean;
+  isEmpty: boolean;
+  children: React.ReactNode;
+}) {
+  const { token } = theme.useToken();
+  const { t } = useTranslation("common");
+  const { setNodeRef, isOver } = useDroppable({
+    id: ROOT_DROP_ID,
+    disabled: !editMode,
+  });
+  const rootHighlighted = editMode && isOver && dragActiveId != null;
+  return (
+    <div
+      className={`${CARD_SURFACE} flex min-h-0 w-[400px] shrink-0 flex-col overflow-hidden transition-colors`}
+      style={{
+        maxHeight: ROW_MAX_HEIGHT,
+        // The ring has to wrap the whole card, header and selection footer
+        // included. An inset box-shadow sits below any child that paints its
+        // own background, and both the header (colorPrimaryBg) and the footer
+        // (colorErrorBg) do — so the ring used to disappear for those two
+        // bands and read as a broken edge. An outline is painted above the
+        // children, and outline-offset -1px keeps it on top of the card's own
+        // gray border instead of adding a second line outside it.
+        //
+        // An active drop target must win over the passive edit-mode ring.
+        outline: rootHighlighted
+          ? `1px solid ${token.colorPrimary}`
+          : editMode
+            ? `1px solid ${token.colorPrimaryBorder}`
+            : undefined,
+        outlineOffset: "-1px",
+      }}
+    >
+      <div
+        className="flex shrink-0 items-center justify-between gap-2 px-3 py-2 transition-colors"
+        style={{
+          borderBottom: `1px solid ${
+            editMode ? token.colorPrimaryBorder : token.colorSplit
+          }`,
+          backgroundColor: editMode ? token.colorPrimaryBg : undefined,
+        }}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-sm font-medium text-gray-600 dark:text-gray-300">
+            {title}
+          </span>
+          <Text type="secondary" className="shrink-0 text-xs">
+            {count}
+          </Text>
+        </div>
+        {canManage && (
+          <Button
+            size="small"
+            type={editMode ? "primary" : "text"}
+            icon={
+              editMode ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <ListChecks className="h-3.5 w-3.5" />
+              )
+            }
+            onClick={onToggleEditMode}
+          >
+            {editMode
+              ? t("tenantResources.groups.exitEditMode")
+              : t("tenantResources.groups.enterEditMode")}
+          </Button>
+        )}
+      </div>
+      {editMode && (
+        <div
+          className="flex shrink-0 items-start gap-1.5 px-3 py-2 text-xs leading-relaxed"
+          style={{
+            backgroundColor: token.colorFillQuaternary,
+            color: token.colorTextSecondary,
+          }}
+        >
+          <ListChecks
+            className="mt-0.5 h-3.5 w-3.5 shrink-0"
+            style={{ color: token.colorTextTertiary }}
+          />
+          <span>{hint}</span>
+        </div>
+      )}
+      <div ref={setNodeRef} className="min-h-0 flex-1 overflow-auto p-3">
+        {isLoading ? (
+          <div className="flex h-40 items-center justify-center">
+            <Spin />
+          </div>
+        ) : isEmpty ? (
+          <Empty description={emptyText} />
+        ) : (
+          children
+        )}
+      </div>
+      {footer}
+    </div>
+  );
+}
+
+/**
+ * Group tab: organization tree on the left, selected group detail on the
+ * right. Data comes from POST /groups/tree; management actions are limited to
+ * ADMIN/SU (readOnly prop kept for the OPS-only host compatibility).
+ *
+ * Selection and drag-to-move are gated behind an explicit edit mode. Outside
+ * it the tree is a pure browser: no checkboxes, no drag handles, no drop
+ * targets, so a stray click or drag can never reorder or batch-delete
+ * anything. The per-node actions (create child, edit, move, delete) stay
+ * available in both modes because they are deliberate, single-target clicks.
+ */
 export default function GroupList({
   tenantId,
   readOnly = false,
@@ -47,496 +268,492 @@ export default function GroupList({
   tenantId: string | null;
   readOnly?: boolean;
 }) {
-  const { confirm } = useConfirmModal();
   const { t } = useTranslation("common");
-  const displayName = useUserDisplayName();
+  const { token } = theme.useToken();
+  const { user } = useAuthorizationContext();
   const queryClient = useQueryClient();
+  const canManage = !readOnly && hasRole(user, "ADMIN", "SU");
 
-  // Pagination state
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const { flat, tree, byId, isLoading, refetch } = useGroupTree(tenantId);
+
   const [keyword, setKeyword] = useState("");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  // null means "default: fully expanded"; an array is user-controlled state.
+  const [expandedKeys, setExpandedKeys] = useState<React.Key[] | null>(null);
+  const [detailTab, setDetailTab] = useState("members");
+  const [createState, setCreateState] = useState<{
+    open: boolean;
+    parentId: number | null;
+  }>({ open: false, parentId: null });
+  const [editGroup, setEditGroup] = useState<Group | null>(null);
+  const [moveTarget, setMoveTarget] = useState<Group | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Group | null>(null);
+  const [dragActiveId, setDragActiveId] = useState<number | null>(null);
+  // Batch selection of tree nodes. Kept as the checked roots only: the batch
+  // endpoints cascade into subtrees themselves, so sending the full checked
+  // set would only repeat ids that are already implied.
+  const [checkedIds, setCheckedIds] = useState<number[]>([]);
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [batchMoveOpen, setBatchMoveOpen] = useState(false);
+  // Checkboxes and drag handles exist only while this is on.
+  const [editMode, setEditMode] = useState(false);
 
-  const { data, isLoading, refetch } = useGroupList(
-    tenantId,
-    page,
-    pageSize,
-    keyword
-  );
-  // Only the member editor needs the unpaginated tenant user list.
-  const { data: userData, refetch: refetchUsers } = useUserList(
-    readOnly ? null : tenantId
+  const invalidateGroupData = useCallback(() => {
+    // Group changes affect tree counts, flat lists and user memberships.
+    queryClient.invalidateQueries({ queryKey: ["group-tree"] });
+    queryClient.invalidateQueries({ queryKey: ["groups"] });
+    queryClient.invalidateQueries({ queryKey: ["users"] });
+  }, [queryClient]);
+
+  // Drop checked ids that no longer exist so the bulk bar never offers a
+  // batch against a group another action already removed.
+  const effectiveCheckedIds = useMemo(
+    () => checkedIds.filter((id) => byId.has(id)),
+    [checkedIds, byId]
   );
 
-  // Reset page to 1 when tenantId changes
-  useEffect(() => {
-    setPage(1);
+  const exitEditMode = useCallback(() => {
+    setEditMode(false);
+    setCheckedIds([]);
+  }, []);
+
+  // Reset view state when the tenant changes (SU tenant switch), using the
+  // render-phase previous-value adjustment pattern instead of an effect.
+  const [prevTenantId, setPrevTenantId] = useState(tenantId);
+  if (prevTenantId !== tenantId) {
+    setPrevTenantId(tenantId);
     setKeyword("");
-  }, [tenantId]);
+    setSelectedId(null);
+    setExpandedKeys(null);
+    setDetailTab("members");
+    setCheckedIds([]);
+    setEditMode(false);
+  }
 
-  const groups = data?.groups || [];
-  const total = data?.total || 0;
-  const allUsers = userData?.users || [];
-  const [editingGroup, setEditingGroup] = useState<Group | null>(null);
-  const [modalVisible, setModalVisible] = useState(false);
-  const [userListModalVisible, setUserListModalVisible] = useState(false);
-  const [groupTab, setGroupTab] = useState("members");
-  const [selectedGroupForUsers, setSelectedGroupForUsers] =
-    useState<Group | null>(null);
-  const [groupUsers, setGroupUsers] = useState<User[]>([]);
-  const [availableUsers, setAvailableUsers] = useState<User[]>([]);
-  const [editFormInitialValues, setEditFormInitialValues] = useState<{
-    name: string;
-    description: string;
-    members: string[];
-  } | null>(null);
+  // Default selection: first top-level group; keep any still-existing selection.
+  const effectiveSelectedId =
+    selectedId != null && byId.has(selectedId)
+      ? selectedId
+      : (tree[0]?.group_id ?? null);
 
-  const [form] = Form.useForm();
-  const [editGroupForm] = Form.useForm();
-
-  const openCreate = () => {
-    setEditingGroup(null);
-    form.resetFields();
-    setModalVisible(true);
-  };
-
-  const openEdit = async (g: Group) => {
-    try {
-      const members = await getGroupMembers(g.group_id);
-      setGroupUsers(members);
-      const memberIds = new Set(members.map((u) => u.id));
-      setAvailableUsers(allUsers.filter((u) => !memberIds.has(u.id)));
-
-      const formValues = {
-        name: g.group_name || "",
-        description: (g.group_description || "").toString(),
-        members: members.map((u) => u.id),
-      };
-      setEditFormInitialValues(formValues);
-      setEditingGroup(g);
-      editGroupForm.resetFields();
-      editGroupForm.setFieldsValue(formValues);
-    } catch (error) {
-      message.error(t("tenantResources.groups.loadMembersFailed"));
-      setGroupUsers([]);
-      setAvailableUsers(allUsers);
-      const formValues = {
-        name: g.group_name || "",
-        description: (g.group_description || "").toString(),
-        members: [],
-      };
-      setEditFormInitialValues(formValues);
-      setEditingGroup(g);
-      editGroupForm.resetFields();
-      editGroupForm.setFieldsValue(formValues);
-    }
-
-    setModalVisible(true);
-  };
-
-  const openUserList = async (g: Group) => {
-    setSelectedGroupForUsers(g);
-    setGroupTab("members");
-    try {
-      const members = await getGroupMembers(g.group_id);
-      setGroupUsers(members);
-    } catch (error) {
-      message.error(t("tenantResources.groups.loadUsersFailed"));
-      setGroupUsers([]);
-    }
-    setUserListModalVisible(true);
-  };
-
-  const handleDelete = async (id: number) => {
-    try {
-      await deleteGroup(id);
-      message.success(t("tenantResources.groups.deleted"));
-      // Group deletion also changes each affected user's group_names.
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["groups"] }),
-        queryClient.invalidateQueries({ queryKey: ["users"] }),
-        queryClient.invalidateQueries({
-          queryKey: ["resource-grant-group-tree"],
-        }),
-        queryClient.invalidateQueries({ queryKey: ["grants-by-group"] }),
-        queryClient.invalidateQueries({ queryKey: ["resource-grant"] }),
-      ]);
-    } catch (err: any) {
-      const limitMessage = getTenantResourceLimitMessage(err, t);
-      if (limitMessage) {
-        message.error(limitMessage);
-      } else if (err?.message) {
-        message.error(err.message);
-      } else {
-        message.error(t("tenantResources.groups.deleteFailed"));
+  // Search hits auto-expand all their ancestors (derived, no effect needed).
+  const allKeys = useMemo(() => flat.map((g) => g.group_id), [flat]);
+  const searchAncestorKeys = useMemo(() => {
+    const trimmed = keyword.trim().toLowerCase();
+    if (!trimmed) return [];
+    const ancestorKeys = new Set<React.Key>();
+    for (const group of flat) {
+      if (!group.group_name.toLowerCase().includes(trimmed)) continue;
+      const guard = new Set<number>();
+      let parentId = group.parent_group_id;
+      while (parentId != null && !guard.has(parentId)) {
+        guard.add(parentId);
+        ancestorKeys.add(parentId);
+        parentId = byId.get(parentId)?.parent_group_id ?? null;
       }
     }
-  };
+    return Array.from(ancestorKeys);
+  }, [keyword, flat, byId]);
+  const effectiveExpandedKeys = useMemo(() => {
+    const base = expandedKeys ?? allKeys;
+    if (searchAncestorKeys.length === 0) return base;
+    return Array.from(new Set([...base, ...searchAncestorKeys]));
+  }, [expandedKeys, allKeys, searchAncestorKeys]);
 
-  const handleSubmit = async () => {
-    try {
-      const values = await form.validateFields();
-      if (!tenantId)
-        throw new Error(t("tenantResources.groups.noTenantSelected"));
+  const openCreateChild = useCallback((group: Group) => {
+    setCreateState({ open: true, parentId: group.group_id });
+  }, []);
 
-      if (editingGroup) {
-        const updateData: UpdateGroupRequest = {
-          group_name: values.name,
-          group_description: values.description,
-        };
-        await updateGroup(editingGroup.group_id, updateData);
-        message.success(t("tenantResources.groups.updated"));
-      } else {
-        const createData: CreateGroupRequest = {
-          group_name: values.name,
-          group_description: values.description,
-        };
-        await createGroup(tenantId, createData);
-        message.success(t("tenantResources.groups.created"));
-      }
-      setModalVisible(false);
-      // Invalidate all group queries to ensure all components get updated data
-      queryClient.invalidateQueries({ queryKey: ["groups"] });
-    } catch (err: any) {
-      const errorMessage = err?.response?.data?.message || err?.message || "";
-      const limitMessage = getTenantResourceLimitMessage(err, t);
-      const nameConflictMatch =
-        errorMessage.match(/Group with name '(.*)' already exists/i) ||
-        errorMessage.match(/Group name '(.*)' already exists/i);
-
-      if (nameConflictMatch && nameConflictMatch[1]) {
-        message.error(t("tenantResources.groups.duplicateName"));
-      } else if (limitMessage) {
-        message.error(limitMessage);
-      } else {
-        message.error(errorMessage || t("common.unknownError"));
-      }
-    }
-  };
-
-  const handleEditGroupSubmit = async () => {
-    try {
-      if (!editingGroup) return;
-
-      await editGroupForm.validateFields();
-      const values = editGroupForm.getFieldsValue(true);
-
-      const updateData: UpdateGroupRequest = {
-        group_name: values.name,
-        group_description: values.description,
-      };
-      await updateGroup(editingGroup.group_id, updateData);
-
-      const newMemberIds = (values.members as string[]) || [];
-      await updateGroupMembers(editingGroup.group_id, newMemberIds);
-
-      message.success(t("tenantResources.groups.updated"));
-      setModalVisible(false);
-
-      // Invalidate all group queries to ensure all components get updated data
-      queryClient.invalidateQueries({ queryKey: ["groups"] });
-      // Refresh user list in case user roles/status changed
-      await refetchUsers();
-    } catch (err: any) {
-      const errorMessage = err?.response?.data?.message || err?.message || "";
-      const limitMessage = getTenantResourceLimitMessage(err, t);
-      const nameConflictMatch =
-        errorMessage.match(/Group with name '(.*)' already exists/i) ||
-        errorMessage.match(/Group name '(.*)' already exists/i);
-
-      if (nameConflictMatch && nameConflictMatch[1]) {
-        message.error(t("tenantResources.groups.duplicateName"));
-      } else if (limitMessage) {
-        message.error(limitMessage);
-      } else if (errorMessage) {
-        message.error(errorMessage);
-      } else {
-        message.error(t("tenantResources.groups.updateFailed"));
-      }
-    }
-  };
-
-  const columns: ColumnsType<Group> = useMemo(
-    () => [
-      {
-        title: t("tenantResources.groups.name"),
-        dataIndex: "group_name",
-        key: "group_name",
-      },
-      {
-        title: t("common.description"),
-        dataIndex: "group_description",
-        key: "group_description",
-        render: (description: string) =>
-          description ? (
-            description
-          ) : (
-            <span className="text-gray-400">
-              {t("tenantResources.groups.noDescription")}
-            </span>
-          ),
-      },
-      {
-        title: t("tenantResources.groups.members"),
-        dataIndex: "user_count",
-        key: "user_count",
-        render: (count: number, record: Group) => (
-          <Button
-            type="link"
-            size="small"
-            onClick={() => openUserList(record)}
-            style={{ padding: 0 }}
-          >
-            {count || 0}
-          </Button>
+  const treeData = useMemo(() => {
+    const convert = (nodes: GroupTreeNode[]): DataNode[] =>
+      nodes.map((node) => ({
+        key: node.group_id,
+        title: (
+          <GroupTreeNodeTitle
+            group={node}
+            selected={node.group_id === effectiveSelectedId}
+            canManage={canManage}
+            editMode={editMode}
+            keyword={keyword}
+            dragActiveId={dragActiveId}
+            onCreateChild={openCreateChild}
+            onEdit={setEditGroup}
+            onMove={setMoveTarget}
+            onDelete={setDeleteTarget}
+          />
         ),
-      },
-      {
-        title: t("common.actions"),
-        key: "actions",
-        render: (_, record) => (
-          <div className="flex items-center space-x-2">
-            <Tooltip title={t("tenantResources.groups.editGroup")}>
-              <Button
-                type="text"
-                icon={<Edit className="h-4 w-4" />}
-                onClick={() => openEdit(record)}
-                size="small"
-              />
-            </Tooltip>
-            <Tooltip title={t("tenantResources.groups.deleteGroup")}>
-              <Button
-                type="text"
-                danger
-                icon={<Trash2 className="h-4 w-4" />}
-                size="small"
-                onClick={() =>
-                  confirm({
-                    title: t("tenantResources.groups.confirmDelete", {
-                      name: record.group_name,
-                    }),
-                    content: "",
-                    okText: t("common.confirm"),
-                    cancelText: t("common.cancel"),
-                    onOk: () => handleDelete(record.group_id),
-                  })
-                }
-              />
-            </Tooltip>
-          </div>
-        ),
-      },
-    ],
-    [t]
+        children: convert(node.children),
+        isLeaf: node.children.length === 0,
+      }));
+    return convert(tree);
+  }, [
+    tree,
+    effectiveSelectedId,
+    canManage,
+    editMode,
+    keyword,
+    dragActiveId,
+    openCreateChild,
+  ]);
+
+  // Drag to move: nodes are drop targets; the container blank area is the
+  // root drop target (top level). Node hits win over the container.
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } })
   );
-  const visibleColumns = readOnly
-    ? columns.filter((column) => column.key !== "actions")
-    : columns;
-
-  const handlePageChange = (newPage: number, newPageSize: number) => {
-    setPage(newPage);
-    if (newPageSize !== pageSize) {
-      setPageSize(newPageSize);
-      setPage(1);
-    }
+  const collisionDetection: CollisionDetection = (args) => {
+    const hits = pointerWithin(args);
+    const nodeHits = hits.filter((hit) => hit.id !== ROOT_DROP_ID);
+    return nodeHits.length > 0 ? nodeHits : hits;
   };
+  const moveMutation = useMutation({
+    mutationFn: ({
+      groupId,
+      parentGroupId,
+    }: {
+      groupId: number;
+      parentGroupId: number | null;
+    }) => moveGroup(groupId, parentGroupId),
+    onSuccess: (_data, variables) => {
+      message.success(t("tenantResources.groups.moved"));
+      // Keep the moved node selected after the move.
+      setSelectedId(variables.groupId);
+      invalidateGroupData();
+    },
+    onError: (error) => {
+      message.error(
+        error instanceof Error
+          ? error.message
+          : t("tenantResources.groups.moveFailed")
+      );
+      // Refetch restores the original position after a rejected move.
+      refetch();
+    },
+  });
+
+  const handleDragStart = (event: DragStartEvent) => {
+    setDragActiveId(Number(event.active.id));
+  };
+  const handleDragEnd = (event: DragEndEvent) => {
+    setDragActiveId(null);
+    if (!editMode) return;
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const parentGroupId = over.id === ROOT_DROP_ID ? null : Number(over.id);
+    moveMutation.mutate({ groupId: Number(active.id), parentGroupId });
+  };
+
+  const selectedGroup =
+    effectiveSelectedId != null ? byId.get(effectiveSelectedId) : undefined;
+  const childCount = useMemo(
+    () =>
+      effectiveSelectedId != null
+        ? flat.filter((g) => g.parent_group_id === effectiveSelectedId).length
+        : 0,
+    [flat, effectiveSelectedId]
+  );
+
+  const detailPane = selectedGroup ? (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center gap-2">
+        <Title level={5} className="!m-0">
+          {selectedGroup.group_name}
+        </Title>
+        <Tag color="geekblue">
+          {t("tenantResources.groups.levelTag", {
+            level: getGroupLevel(selectedGroup, byId),
+          })}
+        </Tag>
+      </div>
+      <div className="mt-2 mb-3 flex flex-wrap gap-x-6 gap-y-1 text-xs">
+        <Text type="secondary">
+          {t("tenantResources.groups.locationLabel")}:{" "}
+          <Text>{getFullNamePath(selectedGroup, byId)}</Text>
+        </Text>
+        <Text type="secondary">
+          {t("tenantResources.groups.directMembersLabel")}:{" "}
+          <Text>
+            {t("tenantResources.groups.memberCount", {
+              count: selectedGroup.user_count ?? 0,
+            })}
+          </Text>
+        </Text>
+        <Text type="secondary">
+          {t("tenantResources.groups.childGroupsLabel")}:{" "}
+          <Text>
+            {t("tenantResources.groups.childCount", { count: childCount })}
+          </Text>
+        </Text>
+      </div>
+      <Tabs
+        activeKey={detailTab}
+        onChange={setDetailTab}
+        items={[
+          {
+            key: "members",
+            label: t("tenantResources.groups.memberTab"),
+            children: (
+              <GroupMembersPanel
+                group={selectedGroup}
+                tenantId={tenantId}
+                canManage={canManage}
+                flatGroups={flat}
+                onSelectGroup={setSelectedId}
+                onChanged={invalidateGroupData}
+              />
+            ),
+          },
+          {
+            key: "grants",
+            label: t("tenantResources.groups.grantTab"),
+            children: tenantId && (
+              <GroupResourceGrants
+                tenantId={tenantId}
+                groupId={selectedGroup.group_id}
+              />
+            ),
+          },
+        ]}
+      />
+    </div>
+  ) : (
+    <Empty description={t("tenantResources.groups.noGroups")} />
+  );
+
+  // Selection footer of the tree card. Rendered only in edit mode so the card
+  // keeps its full height for the tree while browsing.
+  //
+  // With nothing ticked it is a single guidance line rather than "0 selected"
+  // plus two dead buttons: the bar then teaches the next step instead of
+  // announcing a state the user has not entered yet. The actions only appear
+  // once there is something to act on.
+  const checkedCount = effectiveCheckedIds.length;
+  const selectionFooter = canManage && editMode && (
+    <div
+      className="shrink-0 px-3 py-2"
+      style={{ borderTop: `1px solid ${token.colorSplit}` }}
+    >
+      <SelectionActionBar
+        active={checkedCount > 0}
+        status={
+          checkedCount === 0
+            ? t("tenantResources.groups.selectGroupsFirst")
+            : t("tenantResources.groups.selectedGroupCount", {
+                count: checkedCount,
+              })
+        }
+        actions={
+          checkedCount > 0 && (
+            <>
+              <Button
+                size="small"
+                icon={<ArrowUpDown className="h-3.5 w-3.5" />}
+                onClick={() => setBatchMoveOpen(true)}
+              >
+                {t("tenantResources.groups.move")}
+              </Button>
+              <Button
+                size="small"
+                danger
+                icon={<Trash2 className="h-3.5 w-3.5" />}
+                onClick={() => setBatchDeleteOpen(true)}
+              >
+                {t("common.delete")}
+              </Button>
+            </>
+          )
+        }
+        extra={
+          checkedCount > 0 ? (
+            <Tooltip title={t("tenantResources.groups.clearSelection")}>
+              <Button
+                size="small"
+                type="text"
+                aria-label={t("tenantResources.groups.clearSelection")}
+                icon={<X className="h-3.5 w-3.5" />}
+                onClick={() => setCheckedIds([])}
+              />
+            </Tooltip>
+          ) : null
+        }
+      />
+    </div>
+  );
 
   return (
-    <div className="h-full w-full flex flex-col overflow-auto">
-      <div className="flex items-center justify-between mb-4 flex-shrink-0 gap-6">
-        <Input.Search
-          allowClear
-          value={keyword}
-          onChange={(event) => {
-            setPage(1);
-            setKeyword(event.target.value);
-          }}
-          placeholder={t("tenantResources.groups.searchPlaceholder")}
-          className="w-48"
-        />
-        <div className="ml-4">
-          {!readOnly && (
-            <Button type="primary" onClick={openCreate}>
-              + {t("tenantResources.groups.createGroup")}
+    <div className="flex w-full flex-col">
+      <div className="mb-4 flex flex-shrink-0 items-center justify-between gap-3">
+        <ConfigProvider theme={TOOLBAR_THEME}>
+          <Input.Search
+            allowClear
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+            placeholder={t("tenantResources.groups.searchPlaceholder")}
+          />
+          {canManage && (
+            <Button
+              type="primary"
+              icon={<Plus className="h-4 w-4" />}
+              onClick={() => setCreateState({ open: true, parentId: null })}
+            >
+              {t("tenantResources.groups.createNew")}
             </Button>
+          )}
+        </ConfigProvider>
+      </div>
+
+      <div
+        className="flex min-h-0 flex-1 gap-6"
+        style={{ maxHeight: ROW_MAX_HEIGHT }}
+      >
+        <DndContext
+          sensors={sensors}
+          collisionDetection={collisionDetection}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+        >
+          <GroupTreeBox
+            title={t("tenantResources.groups.treeTitle")}
+            count={flat.length}
+            editMode={canManage && editMode}
+            canManage={canManage}
+            onToggleEditMode={() =>
+              editMode ? exitEditMode() : setEditMode(true)
+            }
+            hint={t("tenantResources.groups.editModeHint")}
+            emptyText={t("tenantResources.groups.noGroups")}
+            footer={selectionFooter}
+            dragActiveId={dragActiveId}
+            isLoading={isLoading}
+            isEmpty={tree.length === 0}
+          >
+            <Tree
+              blockNode
+              treeData={treeData}
+              selectedKeys={
+                effectiveSelectedId != null ? [effectiveSelectedId] : []
+              }
+              expandedKeys={effectiveExpandedKeys}
+              onExpand={(keys) => setExpandedKeys(keys as React.Key[])}
+              onSelect={(keys) => {
+                if (keys.length > 0) setSelectedId(Number(keys[0]));
+              }}
+              // Checkboxes drive the batch actions and only exist in edit
+              // mode. checkStrictly keeps parent and child independent, so
+              // checking a parent does not silently select the subtree it
+              // would cascade-delete.
+              checkable={canManage && editMode}
+              checkStrictly
+              checkedKeys={effectiveCheckedIds}
+              onCheck={(keys) => {
+                const list = Array.isArray(keys) ? keys : keys.checked;
+                setCheckedIds(list.map(Number));
+              }}
+            />
+          </GroupTreeBox>
+          <DragOverlay>
+            {dragActiveId != null && (
+              <div
+                className="flex max-w-[280px] items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm shadow-lg dark:border-gray-700 dark:bg-gray-800"
+                style={{ borderColor: token.colorPrimaryBorder }}
+              >
+                <Folder
+                  className="h-4 w-4 shrink-0"
+                  style={{ color: token.colorPrimary }}
+                />
+                <span className="truncate">
+                  {byId.get(dragActiveId)?.group_name}
+                </span>
+              </div>
+            )}
+          </DragOverlay>
+        </DndContext>
+
+        <div
+          className={`${CARD_SURFACE} flex min-h-0 min-w-0 flex-1 flex-col overflow-auto p-4`}
+          style={{ maxHeight: ROW_MAX_HEIGHT }}
+        >
+          {isLoading ? (
+            <div className="flex h-40 items-center justify-center">
+              <Spin />
+            </div>
+          ) : (
+            detailPane
           )}
         </div>
       </div>
 
-      <Table
-        dataSource={groups}
-        columns={visibleColumns}
-        rowKey={(r) => String(r.group_id)}
-        loading={isLoading}
-        pagination={{
-          current: page,
-          pageSize: pageSize,
-          total,
-          onChange: handlePageChange,
-        }}
-        scroll={{ x: true }}
-        className="flex-1"
-      />
-
-      {/* Create/Edit Group Modal */}
-      <Modal
-        title={
-          editingGroup
-            ? t("tenantResources.groups.editGroup")
-            : t("tenantResources.groups.createGroup")
+      <GroupCreateDrawer
+        key={
+          createState.open
+            ? `create-${createState.parentId ?? "root"}`
+            : "create-closed"
         }
-        open={modalVisible}
-        onOk={editingGroup ? handleEditGroupSubmit : handleSubmit}
-        onCancel={() => {
-          setModalVisible(false);
-          editGroupForm.resetFields();
+        open={createState.open}
+        tenantId={tenantId}
+        parentGroupId={createState.parentId}
+        groups={flat}
+        onClose={() => setCreateState({ open: false, parentId: null })}
+        onCreated={(created) => {
+          invalidateGroupData();
+          setSelectedId(created.group_id);
         }}
-        okText={t("common.confirm")}
-        cancelText={t("common.cancel")}
-        width={editingGroup ? 600 : 400}
-      >
-        {/* Edit mode form - always mounted to keep form instance connected */}
-        <div hidden={!editingGroup}>
-          <Form
-            key={editingGroup?.group_id ?? "edit"}
-            layout="vertical"
-            form={editGroupForm}
-          >
-            <Form.Item
-              name="name"
-              label={t("tenantResources.tenants.name")}
-              rules={[{ required: true }]}
-            >
-              <Input placeholder={t("tenantResources.tenants.name")} />
-            </Form.Item>
-            <Form.Item name="description" label={t("common.description")}>
-              <Input.TextArea placeholder={t("common.description")} rows={3} />
-            </Form.Item>
-            <Form.Item
-              name="members"
-              label={t("tenantResources.groups.members")}
-            >
-              <Select
-                mode="multiple"
-                showSearch={{ optionFilterProp: "label" }}
-                placeholder={t("tenantResources.groups.selectUsers")}
-                options={allUsers.map((user) => ({
-                  label: user.username,
-                  title: displayName(user.cas_username, user.username),
-                  value: user.id,
-                  cas_username: user.cas_username,
-                }))}
-                optionRender={(option) => (
-                  <UserIdentity
-                    casUsername={option.data.cas_username}
-                    fallback={String(option.data.label || "")}
-                  />
-                )}
-                labelRender={({ value, label }) => (
-                  <UserIdentity
-                    casUsername={
-                      allUsers.find((user) => user.id === value)?.cas_username
-                    }
-                    fallback={String(label || "")}
-                  />
-                )}
-                onChange={(value) => {
-                  const selectedUsers = allUsers.filter((u) =>
-                    value.includes(u.id)
-                  );
-                  setGroupUsers(selectedUsers);
-                  const memberIds = new Set(selectedUsers.map((u) => u.id));
-                  setAvailableUsers(
-                    allUsers.filter((u) => !memberIds.has(u.id))
-                  );
-                }}
-              />
-            </Form.Item>
-          </Form>
-        </div>
-        {/* Create mode form - always mounted to keep form instance connected */}
-        <div hidden={!!editingGroup}>
-          <Form layout="vertical" form={form}>
-            <Form.Item
-              name="name"
-              label={t("tenantResources.groups.name")}
-              rules={[{ required: true }]}
-            >
-              <Input placeholder={t("tenantResources.groups.enterName")} />
-            </Form.Item>
-            <Form.Item name="description" label={t("common.description")}>
-              <Input.TextArea placeholder={t("common.description")} rows={3} />
-            </Form.Item>
-          </Form>
-        </div>
-      </Modal>
-
-      {/* User List Modal */}
-      <Modal
-        title={`${t("tenantResources.groups.members")} - ${selectedGroupForUsers?.group_name}`}
-        open={userListModalVisible}
-        onCancel={() => setUserListModalVisible(false)}
-        footer={null}
-        width={640}
-      >
-        <Tabs
-          activeKey={groupTab}
-          onChange={setGroupTab}
-          items={[
-            {
-              key: "members",
-              label: t("tenantResources.groups.members"),
-              children: (
-                <div>
-                  <p style={{ marginBottom: 16 }}>
-                    {t("tenantResources.groups.totalMembers")}:{" "}
-                    {groupUsers.length}
-                  </p>
-                  {groupUsers.length > 0 ? (
-                    <div style={{ maxHeight: 300, overflowY: "auto" }}>
-                      {groupUsers.map((user) => (
-                        <div
-                          key={user.id}
-                          style={{
-                            padding: "8px 12px",
-                            border: "1px solid #d9d9d9",
-                            borderRadius: 4,
-                            marginBottom: 8,
-                            backgroundColor: "#fafafa",
-                          }}
-                        >
-                          <UserIdentity
-                            casUsername={user.cas_username}
-                            fallback={user.username}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p style={{ color: "#999", fontStyle: "italic" }}>
-                      {t("tenantResources.groups.noMembers")}
-                    </p>
-                  )}
-                </div>
-              ),
-            },
-            {
-              key: "grants",
-              label: t("resourceGrant.groupTab"),
-              children:
-                userListModalVisible &&
-                groupTab === "grants" &&
-                tenantId &&
-                selectedGroupForUsers ? (
-                  <GroupResourceGrants
-                    tenantId={tenantId}
-                    groupId={selectedGroupForUsers.group_id}
-                  />
-                ) : null,
-            },
-          ]}
-        />
-      </Modal>
+      />
+      <GroupEditModal
+        group={editGroup}
+        onClose={() => setEditGroup(null)}
+        onUpdated={invalidateGroupData}
+      />
+      <GroupMoveModal
+        key={`move-${moveTarget?.group_id ?? "closed"}`}
+        group={moveTarget}
+        groups={flat}
+        onClose={() => setMoveTarget(null)}
+        onMoved={(groupId) => {
+          setSelectedId(groupId);
+          invalidateGroupData();
+        }}
+      />
+      <GroupDeleteModal
+        key={`delete-${deleteTarget?.group_id ?? "closed"}`}
+        group={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onDeleted={(parentId) => {
+          // Select the deleted group's parent, else the first remaining
+          // top-level group (exclude the deleted one from the stale tree).
+          const fallback =
+            tree.find((node) => node.group_id !== deleteTarget?.group_id)
+              ?.group_id ?? null;
+          setSelectedId(parentId ?? fallback);
+          invalidateGroupData();
+        }}
+      />
+      <GroupBatchDeleteModal
+        key={batchDeleteOpen ? "batch-delete-open" : "batch-delete-closed"}
+        open={batchDeleteOpen}
+        groupIds={effectiveCheckedIds}
+        groups={flat}
+        onClose={() => setBatchDeleteOpen(false)}
+        onDeleted={() => {
+          setBatchDeleteOpen(false);
+          setCheckedIds([]);
+          // The detail pane may have been showing a group that just went away;
+          // the effective selection falls back to the first remaining root.
+          setSelectedId(null);
+          invalidateGroupData();
+        }}
+      />
+      <GroupBatchMoveModal
+        key={batchMoveOpen ? "batch-move-open" : "batch-move-closed"}
+        open={batchMoveOpen}
+        groupIds={effectiveCheckedIds}
+        groups={flat}
+        onClose={() => {
+          setBatchMoveOpen(false);
+          setCheckedIds([]);
+        }}
+        onChanged={invalidateGroupData}
+      />
     </div>
   );
 }

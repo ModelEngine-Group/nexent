@@ -16,11 +16,11 @@ case:
   test_data: {profile: mock, actors: [creator, group member, unrelated tenant member]}
   steps:
   - order: 1
-    action: Create a knowledge record with group grants and read it through Management and Runtime, including paginated HTTP grant reads and direct group grant lookup.
-    expected: Creator and authorized member can read, grant totals describe the whole resource, and group lookup returns resource names only within the allowed tenant.
+    action: Create a knowledge record with group grants and read it through Management and Runtime, including the tenant tree, paginated grant reads, and direct group grant lookup.
+    expected: Creator and authorized member can read, grant totals describe the whole resource, nested groups include their full name path, and group lookup returns resource names only within the allowed tenant.
   - order: 2
     action: Reject a replacement using a foreign group, clear grants, then save a new grant and delete its group and resource.
-    expected: The rejected transaction preserves metadata and grants, clearing makes the knowledge base personal, and group and resource deletion remove scoped grant records.
+    expected: The rejected transaction preserves metadata and grants, clearing makes the knowledge base personal, and single-group, subtree, and resource deletion remove their scoped grant records.
   expected_results:
   - Shared and personal access agree between Management and Runtime.
   - Resource and grant changes commit or roll back together.

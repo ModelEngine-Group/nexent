@@ -86,7 +86,7 @@ const response = {
     tenantId: "tenant",
     groupIds: [],
     permissions: ["kb.capacity:read", "kb.capacity:manage"],
-    accessibleRoutes: ["/resource-manage"],
+    accessiblePages: ["/resource-manage"],
   },
 };
 

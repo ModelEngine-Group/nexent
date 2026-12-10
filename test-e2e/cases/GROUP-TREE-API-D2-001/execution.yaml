@@ -1,0 +1,19 @@
+schema_version: '1.0'
+case_id: GROUP-TREE-API-D2-001
+implementations:
+- framework: pytest
+  file: test_tree.py
+  selector: test_tree_returns_full_tenant_set
+timeout_seconds: 180
+acceptance_bindings:
+  AC-01: [test_tree_returns_full_tenant_set]
+  AC-02: [test_tree_role_and_tenant_scope]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained. The script creates UUID-named disposable groups through the real management
+  API and releases them in reverse order via the real delete endpoint plus a scoped soft-delete
+  safety sweep; no shared factory, anchor or special asset is needed. Blocked because the deployed
+  stack/PostgreSQL is unavailable and the 021 migration adding parent_group_id/group_path is missing.
