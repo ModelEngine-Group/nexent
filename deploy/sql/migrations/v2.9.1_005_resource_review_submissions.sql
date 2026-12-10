@@ -46,7 +46,7 @@ COMMENT ON COLUMN nexent.ag_resource_review_t.update_time IS 'Last update time';
 COMMENT ON COLUMN nexent.ag_resource_review_t.delete_flag IS 'Soft deletion marker N or Y';
 
 SET LOCAL nexent.import_legacy_reviews = 'on';
-\ir v2.9.0_017_review_preflight.sql
+\ir v2.9.1_004_review_preflight.sql
 
 -- Preserve notification IDs and receivers, including their read flags.
 UPDATE nexent.notification_t n

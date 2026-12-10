@@ -22,8 +22,8 @@ case:
     environment: 专用一次性PostgreSQL测试库；旧schema来自基线准备资产，目标schema由正式迁移入口按版本发现，不硬编码SQL路径。
   steps:
   - order: 1
-    action: 准备三类型旧待审、已上架、驳回和历史Skill，执行正式版本迁移
-    expected: 仅待审迁入审核表，content/update_time/实际提交人映射正确，旧待办关联新审核 ID；已上架和驳回不补造历史，Skill来源列保留。
+    action: 准备三类型旧待审、已上架、驳回和待清理的失效 Skill 条目，执行只读预检与正式版本迁移
+    expected: 有效待审记录迁入审核表，content/update_time/实际提交人映射正确，旧待办关联新审核 ID；已上架和驳回不补造历史，Skill 来源列保留；失效 Skill 条目经预检保持原状，随后由清理迁移软删除且不导入审核表。
   - order: 2
     action: 重复执行迁移并核对结构与记录数量
     expected: 同一历史待审只导入一次；正式脚本不增删旧18列，原仓库内容与ID保留。
@@ -34,7 +34,7 @@ case:
     action: 核对旧写入者适配、停写备份和前向恢复限制
     expected: 未适配客户端不切新读；不直接退回只读仓库的旧服务，保留审核数据与备份。
   expected_results: &id001
-  - 仅待审迁入审核表，content/update_time/实际提交人映射正确，旧待办关联新审核 ID；已上架和驳回不补造历史，Skill来源列保留。
+  - 有效待审记录迁入审核表，content/update_time/实际提交人映射正确，旧待办关联新审核 ID；已上架和驳回不补造历史，Skill 来源列保留；失效 Skill 条目经预检保持原状，随后由清理迁移软删除且不导入审核表。
   - 同一历史待审只导入一次；正式脚本不增删旧18列，原仓库内容与ID保留。
   - 异常中止并整体回滚，不出现先删列后丢申请，版本不得记成功。
   - 未适配客户端不切新读；不直接退回只读仓库的旧服务，保留审核数据与备份。
@@ -57,7 +57,7 @@ case:
     timeout_seconds: 300
   acceptance:
   - id: AC-01
-    description: 仅待审迁入审核表，content/update_time/实际提交人映射正确，旧待办关联新审核 ID；已上架和驳回不补造历史，Skill来源列保留。
+    description: 有效待审记录迁入审核表，content/update_time/实际提交人映射正确，旧待办关联新审核 ID；已上架和驳回不补造历史，Skill 来源列保留；失效 Skill 条目经预检保持原状，随后由清理迁移软删除且不导入审核表。
     steps:
     - 1
     expected_results:

@@ -124,7 +124,7 @@ if [ -n "$legacy_action" ]; then source "$SCRIPT_DIR/legacy.sh"; run_recovery; e
 log_stage preflight "Inspecting target account coverage (mode=$mode target=$database)."
 get_target
 if [ "${review_preflight:-false}" = true ]; then
-  preflight "$SCRIPT_DIR/../../migrations/v2.9.0_017_review_preflight.sql" read-only >/dev/null ||
+  preflight "$SCRIPT_DIR/../../migrations/v2.9.1_004_review_preflight.sql" read-only >/dev/null ||
     fail "Repository review preflight failed; see the affected listing above"
 fi
 state="$(preflight "$SCRIPT_DIR/inspect_accounts.sql" 2>/dev/null | tail -n 1)" || fail "Cannot inspect target database; check readiness and credentials"

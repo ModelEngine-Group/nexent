@@ -6,6 +6,7 @@ DO $review_upgrade$
 DECLARE
     importing boolean := coalesce(current_setting('nexent.import_legacy_reviews', true), '') = 'on';
     imported boolean := false;
+    skill_retirement_applied boolean := false;
     candidate record;
     submitter text;
     archive_size integer;
@@ -15,13 +16,19 @@ BEGIN
         SELECT EXISTS (
             SELECT 1 FROM nexent.schema_migrations WHERE status IN ('applied','baselined')
             AND migration_id IN ('v2.8.0_004_resource_review_submissions.sql',
-                                 'v2.9.0_018_resource_review_submissions.sql')
+                                 'v2.9.0_018_resource_review_submissions.sql',
+                                 'v2.9.1_005_resource_review_submissions.sql')
         ) INTO imported;
+        SELECT EXISTS (
+            SELECT 1 FROM nexent.schema_migrations WHERE status IN ('applied','baselined')
+            AND migration_id = 'v2.9.0_020_retire_obsolete_skill_listings.sql'
+        ) INTO skill_retirement_applied;
     END IF;
     IF imported THEN
         -- Only the old branch migration needs correction. Preserve settled decisions.
         IF EXISTS (SELECT 1 FROM nexent.schema_migrations
-                   WHERE migration_id='v2.9.0_018_resource_review_submissions.sql'
+                   WHERE migration_id IN ('v2.9.0_018_resource_review_submissions.sql',
+                                          'v2.9.1_005_resource_review_submissions.sql')
                      AND status IN ('applied','baselined')) THEN RETURN; END IF;
         FOR candidate IN
             SELECT r.*,r.resource_snapshot->'payload' AS payload
@@ -74,6 +81,11 @@ BEGIN
             FROM nexent.ag_skill_repository_t r LEFT JOIN nexent.ag_skill_info_t s
               ON (s.tenant_id,s.skill_id) = (r.publisher_tenant_id,r.skill_id) AND s.delete_flag <> 'Y'
             WHERE r.status='pending_review' AND r.delete_flag <> 'Y'
+              -- Before retirement runs, defer only the rows that it will retire.
+              AND (importing OR skill_retirement_applied OR r.delete_flag <> 'N' OR EXISTS (
+                  SELECT 1 FROM nexent.ag_skill_info_t active_skill
+                  WHERE active_skill.skill_id = r.skill_id AND active_skill.delete_flag = 'N'
+              ))
             UNION ALL
             SELECT 'mcp',r.tenant_id,r.market_id,r.source_mcp_id,NULL,r.user_id,
                    s.mcp_id IS NOT NULL,to_jsonb(r),r.update_time

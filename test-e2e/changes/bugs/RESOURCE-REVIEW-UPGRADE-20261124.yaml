@@ -5,8 +5,8 @@ change:
   bug_id: RESOURCE-REVIEW-UPGRADE-20261124
   title: Preserve pending submissions during repository review upgrades
   description: Append review migrations after the deployed baseline, validate legacy submissions before rollout and relink pending notifications.
-  observed_behavior: Backdated migrations replay unrelated scripts and attribute legacy submissions to source creators.
-  expected_behavior: Preserve submitter scope and pending notification identity on both develop and previously migrated branch databases.
+  observed_behavior: Backdated review migrations can replay unrelated scripts or run before Skill listing retirement; earlier review imports attributed legacy submissions to source creators.
+  expected_behavior: Preserve submitter scope and pending notification identity on develop and previously migrated branch databases, and let pending Skill retirement run before importing valid reviews.
   escaped_stage: D5
   coverage_gap:
     type: missing_assertion
