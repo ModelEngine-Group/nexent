@@ -792,7 +792,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
           }
         />
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-1 pb-4">
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-4 pt-1">
         {error || tagError ? (
           <div
             role="alert"
@@ -855,7 +855,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                   aria-label={kb.name}
                   role={isBatchMode ? undefined : "button"}
                   tabIndex={isBatchMode ? undefined : 0}
-                  className={`group min-w-0 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-border-focus)] ${!isBatchMode || batchSelectable ? "cursor-pointer" : ""}`}
+                  className={`group min-w-0 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-border-focus)] ${!isBatchMode || batchSelectable ? "cursor-pointer" : ""}`}
                   onClick={() => {
                     if (!isBatchMode) handleKnowledgeBaseSelect(kb);
                     else if (batchSelectable)
