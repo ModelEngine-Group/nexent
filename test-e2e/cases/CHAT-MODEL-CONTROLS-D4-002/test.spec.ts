@@ -146,9 +146,9 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
       }
     });
 
-    for (const [locale, shortChoice, choice, fallback, clearLabel, advanced, tempLabel, topPRange] of [
-      ["zh", "低", "极高", "默认", "清除", "高级设置", "温度", "0–1，不可为 0"],
-      ["en", "Low", "Extra high", "Default", "Clear", "Advanced settings", "Temperature", "0–1, excluding 0"],
+    for (const [locale, shortChoice, choice, fallback, clearLabel, effortLabel, advanced, tempLabel, topPRange] of [
+      ["zh", "低", "极高", "默认", "清除", "思考强度", "高级设置", "温度", "0–1，不可为 0"],
+      ["en", "Low", "Extra high", "Default", "Clear", "Thinking intensity", "Advanced settings", "Temperature", "0–1, excluding 0"],
     ] as const) {
       await page.goto(`${root}/${locale}/workbench`);
       await expect(input(page)).toBeVisible();
@@ -166,6 +166,13 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
       const popup = page.locator("[data-model-effort-popup]");
       await expect(select).toBeVisible();
       expect((await menu.boundingBox())!.width).toBeCloseTo(compactWidth, 0);
+      const label = menu.getByText(effortLabel, { exact: true });
+      await expectReadableLabel(menu, effortLabel);
+      expect(await label.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getClientRects().length;
+      })).toBe(1);
       await select.click();
       await popup.getByText(shortChoice, { exact: true }).click();
       await expectReadableLabel(select, shortChoice);
@@ -254,24 +261,33 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
     const budget = menu.getByRole("spinbutton", { name: "思考预算", exact: true });
     await expect(budget).toHaveValue("");
     expect((await menu.boundingBox())!.width).toBeCloseTo(budgetMenuWidth, 0);
-    await expect(menu.getByText("Tokens", { exact: true })).toBeVisible();
+    const unit = menu.getByText("Tokens", { exact: true });
+    await expect(unit).toBeVisible();
+    const budgetLabel = menu.getByText("思考预算", { exact: true });
+    expect(await budgetLabel.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getClientRects().length;
+    })).toBe(1);
+    const budgetControl = budget.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' ant-input-number ')][1]");
+    const actions = budgetControl.locator(".ant-input-number-actions");
+    await expect(actions).toBeVisible();
+    await expect(actions).toHaveCSS("opacity", "1");
+    expect((await actions.boundingBox())!.width).toBeGreaterThan(20);
+    expect((await budgetControl.boundingBox())!.width).toBeLessThanOrEqual(96);
+    const numberBox = (await budgetControl.boundingBox())!;
+    expect((await unit.boundingBox())!.x).toBeGreaterThan(numberBox.x + numberBox.width);
+    await expect(budget).toHaveCSS("text-align", "right");
     await expect(budget).toHaveAttribute("placeholder", "默认");
     await expect(menu.getByText(/可填 1024–8192 Tokens/)).toHaveCount(0);
     await budget.fill("3072");
     await budget.press("Tab");
     await expect(budget).toHaveValue("3072");
+    expect(await budget.evaluate((input) => input.scrollWidth <= input.clientWidth)).toBe(true);
     await expect(trigger(page)).toContainText("3072 Tokens");
-    await budget.focus();
-    await expect.poll(() => budget.evaluate((input: HTMLInputElement) => {
-      const control = input.closest(".ant-input-number")!;
-      const actions = control.querySelector(".ant-input-number-actions")!.getBoundingClientRect();
-      const unit = control.querySelector(".ant-input-number-suffix")!.getBoundingClientRect();
-      return actions.width > 20 && unit.right <= actions.left && input.scrollWidth <= input.clientWidth;
-    })).toBe(true);
     await expectWithinViewport(menu, viewport.width, viewport.height);
     expect((await menu.boundingBox())!.width).toBeLessThanOrEqual(320);
-    const clearBudget = budget.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' ant-input-number ')][1]")
-      .getByRole("button", { name: "清除" });
+    const clearBudget = budgetControl.getByRole("button", { name: "清除" });
     await budget.hover();
     await clearBudget.click();
     await expect(budget).toHaveValue("");

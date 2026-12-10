@@ -319,7 +319,7 @@ function ModelSelectorContent({
       sideOffset={sideOffset}
       collisionPadding={collisionPadding}
       className={cn(
-        "z-[1100] bg-popover/95 w-max min-w-[min(14rem,calc(100vw-24px))] max-w-[min(20rem,calc(100vw-24px))] overflow-hidden rounded-xl p-0 shadow-lg backdrop-blur-sm",
+        "z-[1100] bg-popover/95 w-max min-w-[min(14rem,calc(100vw-24px))] max-w-[min(20rem,calc(100vw-24px))] overflow-hidden rounded-xl p-0 shadow-lg backdrop-blur-sm [&:lang(en)]:min-w-[min(16rem,calc(100vw-24px))]",
         className
       )}
       {...props}

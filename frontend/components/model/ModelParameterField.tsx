@@ -3,7 +3,7 @@
 "use client";
 
 import { Check, RotateCcw } from "lucide-react";
-import { Form, Input, InputNumber, Select, Switch, Button } from "antd";
+import { Form, Input, InputNumber, Select, Switch, Button, ConfigProvider } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { SamplingInput } from "./SamplingInput";
@@ -44,6 +44,7 @@ export function ModelParameterField({
   const effort = rule.key === "reasoning_effort";
   const budget = rule.key === "reasoning_budget_tokens";
   const thinkingDegree = effort || budget;
+  const compactBudget = inModelSelector && budget;
   const resetOnLeft = inModelSelector || (thinkingDegree && scope === "conversation");
   const value = Object.hasOwn(values, rule.key)
     ? values[rule.key]
@@ -176,13 +177,12 @@ export function ModelParameterField({
   else if (types.some((type) => type === "number" || type === "integer"))
     control = (
       <InputNumber
-        className={inModelSelector && budget ? "!w-full [&_input]:text-right" : "!w-full"}
-        suffix={
-          budget && (inModelSelector || scope === "outlet") ? "Tokens" : undefined
-        }
+        className={compactBudget ? "!w-24 !min-w-0 shrink" : "!w-full"}
+        styles={compactBudget ? { input: { textAlign: "right" } } : undefined}
+        suffix={budget && scope === "outlet" ? "Tokens" : undefined}
         aria-label={label ?? rule.key}
         value={typeof value === "number" ? value : null}
-        placeholder={inModelSelector && budget ? t("modelProfile.thinkingModeOption.default") : undefined}
+        placeholder={compactBudget ? t("modelProfile.thinkingModeOption.default") : undefined}
         allowClear={showClear && clearControl}
         disabled={disabled}
         min={
@@ -275,7 +275,14 @@ export function ModelParameterField({
         {resetOnLeft && reset}
         {inModelSelector ? (
           <div className={cn("flex min-w-0 justify-end", inlineClear ? "w-full" : "col-start-2 row-start-1")}>
-            {control}
+            {compactBudget ? (
+              <div className="flex min-w-0 items-center gap-1.5">
+                <ConfigProvider theme={{ components: { InputNumber: { handleVisible: true } } }}>
+                  {control}
+                </ConfigProvider>
+                <span className="shrink-0 text-xs text-muted-foreground">Tokens</span>
+              </div>
+            ) : control}
           </div>
         ) : control}
         {!resetOnLeft && reset}
