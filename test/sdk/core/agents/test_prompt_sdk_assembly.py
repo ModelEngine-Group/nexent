@@ -3,6 +3,7 @@
 """D1 cases for SDK-owned main-Agent prompt assembly."""
 
 from threading import Event
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,10 +12,11 @@ from nexent.core.agents.context.models import normalize_context_inputs
 from nexent.core.agents.contracts.config import AgentConfig, AgentVerificationConfig
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
 from nexent.core.agents.cores.smolagents.prompt import (
-    assemble_portable_prompt, with_builtin_tool_protocols, with_collaboration_examples,
+    assemble_portable_prompt, with_builtin_tool_protocols, with_collaboration_tools,
 )
 from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
 from nexent.core.agents.prompt.policies import with_automation_tool_policy
+from nexent.core.agents.resources.subagents import SubAgentDefinition
 from nexent.core.prompts import load_prompt
 from nexent.core.tools.create_scheduled_task_tool import CreateScheduledTaskProposalTool
 from nexent.core.tools.parallel_executor import ParallelExecutorTool
@@ -248,15 +250,24 @@ def test_smolagents_executes_portable_stage_configuration(mocker, role, language
 
 
 @pytest.mark.parametrize("language", ["en", "zh"])
-def test_smolagents_renders_examples_only_with_authorized_collaboration_items(language):
+@pytest.mark.parametrize("include_worker", [True, False])
+def test_smolagents_renders_the_registered_collaboration_contract(language, include_worker):
     composer = AgentPromptComposer(AgentPromptBundle.from_resource(role="manager", language=language, portable=True))
     shared = composer.compose_context_inputs(
-        language=language, worker_agents={"worker": {"description": "Internal review"}},
-        external_a2a_agents={"remote": {"name": "remote", "description": "Remote review"}},
+        language=language, worker_agents={
+            "worker": {"description": "Internal review"}, "stale": {"description": "Stale worker"},
+        },
+        external_a2a_agents={"remote": {"name": "old_remote", "description": "Remote review"}},
         tools={"search": {"name": "search", "description": "Search"}},
     )
-    decorated = with_collaboration_examples(shared, language)
-    code_examples = load_prompt(language, "core/smolagents")["resource_examples"]
+    worker = SubAgentDefinition("review_worker", "Internal review")
+    remote = SimpleNamespace(
+        name="a2a_agent_42", display_name="Remote reviewer", output_type="string",
+        inputs={**worker.inputs, "additional_args": {"type": "object", "nullable": True}},
+    )
+    decorated = with_collaboration_tools(
+        shared, language, {"worker": worker} if include_worker else {}, {"remote": remote}, include_example=True,
+    )
     renderer = ContextItemRenderer()
 
     def rendered_text(items):
@@ -266,14 +277,14 @@ def test_smolagents_renders_examples_only_with_authorized_collaboration_items(la
         )
 
     before, after = rendered_text(shared), rendered_text(decorated)
-    assert all(example not in before and after.count(example) == 1 for example in code_examples.values())
-    for original, actual in zip(shared, decorated, strict=True):
-        if original.type.value in code_examples:
-            assert "usage_guidance" not in original.metadata
-            assert actual.metadata["usage_guidance"] == code_examples[original.type.value]
-            assert actual.content == original.content
-        else:
-            assert actual is original
+    assert "Task to execute." not in before
+    assert after.count("Task to execute.") == (2 if include_worker else 1)
+    assert "a2a_agent_42 (Remote reviewer)" in after
+    assert "old_remote" not in after and "Stale worker" not in after and "additional_args" not in after
+    assert after.count("result = ") == 1
+    example_name = worker.name if include_worker else remote.name
+    assert f"result = {example_name}(task=" in after
+    assert "call_example" not in next(item for item in shared if item.id == "worker_agent:worker").content
 
 
 @pytest.mark.parametrize(("mode", "templates"), [

@@ -89,13 +89,9 @@ builtin_tools:
     在代码动作中用元组列表调用 parallel_executor。每个元组包含一个已授权的工具或智能体对象及其关键字参数，也可在第三项指定结果键。调用结构示例为 `parallel_executor(tasks=[(tool_a, args_a), (tool_b, args_b)])`。用已授权对象和真实参数替换占位符，同一次调用使用相同的元组结构。
 
 resource_examples:
-  worker_agent: |-
+  subagent: |-
+    子智能体调用示例。请从已列出的子智能体中选择合适的对象，并将示例任务替换为它实际需要完成的任务。
     <code>
-    result = worker_name(task="核对代码逻辑")
-    print(result)
-    </code>
-  external_agent: |-
-    <code>
-    result = agent_name(task="查询北京天气")
+    result = {{ name }}({{ argument }}="核对代码逻辑")
     print(result)
     </code>

@@ -89,13 +89,9 @@ builtin_tools:
     In a code action, call parallel_executor with a list of tuples. Each tuple contains an authorized tool or Agent callable and its keyword arguments, with an optional result key as the third element. For example, the call shape is `parallel_executor(tasks=[(tool_a, args_a), (tool_b, args_b)])`. Replace the placeholders with authorized callables and their actual arguments. Use the same tuple format throughout one call.
 
 resource_examples:
-  worker_agent: |-
+  subagent: |-
+    Example sub-agent call. Select the appropriate listed sub-agent and replace the example task with its assignment.
     <code>
-    result = worker_name(task="Review the code logic")
-    print(result)
-    </code>
-  external_agent: |-
-    <code>
-    result = agent_name(task="Check the weather in Beijing")
+    result = {{ name }}({{ argument }}="Review the code logic")
     print(result)
     </code>

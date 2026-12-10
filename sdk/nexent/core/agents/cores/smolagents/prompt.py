@@ -89,17 +89,34 @@ def skill_creator_stage_templates():
     }
 
 
-def with_collaboration_examples(items, language):
-    """Attach executable call examples only to authorized CodeAgent collaboration items."""
-    collaboration_types = {ContextItemType.WORKER_AGENT, ContextItemType.EXTERNAL_AGENT}
-    if not any(item.type in collaboration_types for item in items):
-        return items
-    examples = load_prompt(language, "core/smolagents")["resource_examples"]
-    return [
-        item.model_copy(update={"metadata": {**item.metadata, "usage_guidance": examples[item.type.value]}})
-        if item.type.value in examples else item
-        for item in items
-    ]
+def with_collaboration_tools(items, language, workers, external_agents, *, include_example):
+    """Describe registered collaborators using their wire names and required inputs."""
+    projected = []
+    for item in items:
+        if item.type == ContextItemType.WORKER_AGENT:
+            tool = workers.get(item.content.get("name"))
+        elif item.type == ContextItemType.EXTERNAL_AGENT:
+            tool = external_agents.get(str(item.content.get("agent_id", "")))
+        else:
+            projected.append(item)
+            continue
+        if tool is None:
+            continue
+        inputs = {name: schema for name, schema in tool.inputs.items() if not schema.get("nullable")}
+        content = {
+            **item.content, "name": tool.name, "inputs": inputs, "output_type": tool.output_type,
+        }
+        if item.type == ContextItemType.EXTERNAL_AGENT:
+            content.update(invocation_name=tool.name, display_name=tool.display_name)
+        content.pop("call_example", None)
+        if include_example and len(inputs) == 1:
+            (argument, schema), = inputs.items()
+            if schema.get("type") == "string":
+                example = load_prompt(language, "core/smolagents")["resource_examples"]["subagent"]
+                content["call_example"] = render_prompt_text(example, {"name": tool.name, "argument": argument})
+                include_example = False
+        projected.append(item.model_copy(update={"content": content}))
+    return projected
 
 
 def with_builtin_tool_protocols(items, language, tools):

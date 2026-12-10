@@ -54,15 +54,14 @@ def test_ut_sdk_fps_031_one_complete_code_block_per_step(language):
     assert ("多个代码块将被视为同一个代码块" if language == "zh" else "multiple code blocks are treated as one code block") in meta.lower()
 
 
-@pytest.mark.parametrize("field", ["description", "description_zh"])
-def test_ut_sdk_fps_032_parallel_example_is_code_not_escaped_prose(field):
+@pytest.mark.parametrize(("language", "field"), [("en", "description"), ("zh", "description_zh")])
+def test_ut_sdk_fps_032_parallel_example_is_owned_by_the_code_protocol(language, field):
     text = _tool_text("parallel_executor.py", "ParallelExecutorTool", field)
-    assert "<code>\n" in text and "\n</code>" in text
-    assert "\\\"" not in text
-    assert "import" not in text.lower()
-    sample = text.split("<code>\n", 1)[1].split("\n</code>", 1)[0]
-    ast.parse(sample)
-    assert sample.count("knowledge_base_search") == 2
+    assert "<code>" not in text and "parallel_executor(" not in text
+    guidance = _prompt(language, "core/smolagents.yaml")["builtin_tools"]["parallel_executor"]
+    [sample] = re.findall(r"`(parallel_executor\(.*?\))`", guidance)
+    assert ast.parse(sample, mode="eval").body.func.id == "parallel_executor"
+    assert "knowledge_base_search" not in sample
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])
@@ -73,7 +72,7 @@ def test_ut_sdk_fps_033_fixed_tool_call_examples_are_structured(language):
     assert re.search(r"<code>\s*tool_name\(", role["code_norms"])
     assert re.search(r"<code>\s*ask_user\(", policy)
     assert "<code>" not in _prompt(language, "agent/context_sections.yaml")["worker_agents"]["guidance"]
-    assert "<code>" in _prompt(language, "core/smolagents.yaml")["resource_examples"]["worker_agent"]
+    assert "<code>" in _prompt(language, "core/smolagents.yaml")["resource_examples"]["subagent"]
     assert re.search(r"<code>\s*results = parallel_executor\(", examples)
     assert re.search(r"<code>\s*assistant_name\(", examples)
 
