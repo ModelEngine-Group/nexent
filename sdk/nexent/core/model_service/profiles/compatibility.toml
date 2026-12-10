@@ -1,0 +1,299 @@
+# Nexent compatibility values carried over from the previous qualified profile inventory.
+# Retire each override when its changed capability or endpoint is qualified.
+revision = "nexent_catalog_compatibility_v1"
+evidence = "Previous Nexent model profile inventory; models.dev authored source e69e1844210e5cfe7c7e7f68d57328bc7451a51c."
+
+[[entries]]
+kind = "model"
+key = "alibaba/qwen3.5-27b"
+values = {"modalities" = {"input" = ["text", "image", "video", "audio"], "output" = ["text"]}, "structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "alibaba/qwen3.5-35b-a3b"
+values = {"modalities" = {"input" = ["text", "image", "video", "audio"], "output" = ["text"]}, "structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "alibaba/qwen3.5-397b-a17b"
+values = {"modalities" = {"input" = ["text", "image", "video", "audio"], "output" = ["text"]}, "structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "alibaba/qwen3.5-flash"
+values = {"family" = "qwen", "structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "alibaba/qwen3.5-plus"
+values = {"attachment" = false, "family" = "qwen"}
+
+[[entries]]
+kind = "model"
+key = "alibaba/qwen3.8-27b"
+values = {"limit" = {"context" = 262144, "output" = 32768}, "structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "alibaba/qwen3.8-2.4t-a95b"
+values = {"structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "alibaba/qwen3.8-flash"
+omit = ["temperature"]
+values = {"family" = "qwen", "structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "alibaba/qwen3.8-max"
+values = {"family" = "qwen"}
+
+[[entries]]
+kind = "model"
+key = "alibaba/qwen3-coder-next"
+values = {"family" = "qwen", "structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "zhipuai/glm-5.1"
+values = {"limit" = {"context" = 200000, "output" = 131072}, "structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "zhipuai/glm-5.2"
+values = {"structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "zhipuai/glm-5.3"
+values = {"structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "zhipuai/glm-5.3-flash"
+values = {"structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "deepseek/deepseek-v4-flash"
+values = {"structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "deepseek/deepseek-v4-pro"
+values = {"family" = "deepseek-thinking", "structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "deepseek/deepseek-v4-flash-0731"
+values = {"structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "deepseek/deepseek-v4-pro-0813"
+values = {"family" = "deepseek-thinking", "structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "deepseek/deepseek-v4.1-flash"
+values = {"structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "minimax/MiniMax-M2.7"
+values = {"family" = "minimax"}
+
+[[entries]]
+kind = "model"
+key = "minimax/MiniMax-M3"
+values = {"family" = "minimax", "limit" = {"context" = 1048576, "output" = 512000}}
+
+[[entries]]
+kind = "provider_model"
+key = "alibaba-cn/qwen3.5-397b-a17b"
+omit = ["structured_output"]
+values = {"attachment" = false}
+
+[[entries]]
+kind = "provider_model"
+key = "alibaba-cn/qwen3.5-flash"
+values = {"family" = "qwen"}
+
+[[entries]]
+kind = "provider_model"
+key = "alibaba-cn/qwen3.5-plus"
+values = {"family" = "qwen"}
+
+[[entries]]
+kind = "provider_model"
+key = "alibaba-cn/qwen3.8-flash"
+omit = ["temperature"]
+values = {"family" = "qwen"}
+
+[[entries]]
+kind = "provider_model"
+key = "alibaba-cn/qwen3.8-max"
+values = {"family" = "qwen"}
+
+[[entries]]
+kind = "provider_model"
+key = "alibaba-cn/glm-5.1"
+values = {"limit" = {"context" = 202752, "output" = 128000}}
+
+[[entries]]
+kind = "provider_model"
+key = "alibaba-cn/glm-5.2"
+values = {"reasoning_options" = []}
+
+[[entries]]
+kind = "provider_model"
+key = "alibaba-cn/deepseek-v4-flash"
+local_entry = true
+values = {"attachment" = false, "canonical_model_id" = "deepseek/deepseek-v4-flash", "family" = "deepseek-flash", "interleaved" = {"field" = "reasoning_content"}, "limit" = {"context" = 1000000, "output" = 384000}, "modalities" = {"input" = ["text"], "output" = ["text"]}, "name" = "DeepSeek V4 Flash", "open_weights" = true, "reasoning" = true, "reasoning_options" = [{"type" = "toggle"}, {"type" = "effort", "values" = ["high", "max"]}], "structured_output" = true, "temperature" = true, "tool_call" = true}
+
+[[entries]]
+kind = "provider_model"
+key = "alibaba-cn/deepseek-v4-pro"
+values = {"family" = "deepseek-thinking"}
+
+[[entries]]
+kind = "provider_model"
+key = "alibaba-cn/MiniMax/MiniMax-M2.7"
+omit = ["interleaved"]
+values = {"family" = "minimax", "temperature" = true}
+
+[[entries]]
+kind = "provider_model"
+key = "volcengine/deepseek-v4-flash-ga-260731"
+values = {"limit" = {"context" = 1000000, "output" = 384000}, "reasoning_options" = [{"type" = "toggle"}, {"type" = "effort", "values" = ["minimal", "low", "medium", "high"]}]}
+
+[[entries]]
+kind = "provider_model"
+key = "volcengine/deepseek-v4-pro-ga-260813"
+values = {"family" = "deepseek-thinking", "limit" = {"context" = 1000000, "output" = 384000}, "reasoning_options" = [{"type" = "toggle"}, {"type" = "effort", "values" = ["minimal", "low", "medium", "high"]}]}
+
+[[entries]]
+kind = "provider_model"
+key = "volcengine/glm-5-2-260617"
+values = {"limit" = {"context" = 1000000, "output" = 131072}, "reasoning_options" = [{"type" = "toggle"}, {"type" = "effort", "values" = ["minimal", "low", "medium", "high"]}]}
+
+[[entries]]
+kind = "provider_model"
+key = "volcengine/glm-5-3-flash-260828"
+values = {"limit" = {"context" = 1000000, "output" = 131072}}
+
+[[entries]]
+kind = "provider_model"
+key = "volcengine-coding-plan/deepseek-v4-flash"
+values = {"canonical_model_id" = "deepseek/deepseek-v4-flash"}
+
+[[entries]]
+kind = "provider_model"
+key = "volcengine-coding-plan/deepseek-v4-pro"
+values = {"canonical_model_id" = "deepseek/deepseek-v4-pro", "family" = "deepseek-thinking"}
+
+[[entries]]
+kind = "provider_model"
+key = "volcengine-coding-plan/glm-5.3-flash"
+values = {"modalities" = {"input" = ["text", "image", "video", "pdf"], "output" = ["text"]}}
+
+[[entries]]
+kind = "provider_model"
+key = "volcengine-coding-plan/minimax-m3"
+local_entry = true
+values = {"attachment" = true, "canonical_model_id" = "minimax/MiniMax-M3", "family" = "minimax", "interleaved" = {"field" = "reasoning_content"}, "limit" = {"context" = 1048576, "output" = 512000}, "modalities" = {"input" = ["text", "image", "video"], "output" = ["text"]}, "name" = "MiniMax-M3", "open_weights" = true, "reasoning" = true, "reasoning_options" = [{"type" = "toggle"}], "temperature" = true, "tool_call" = true}
+
+[[entries]]
+kind = "model"
+key = "alibaba/qwen3.7-max"
+values = {"family" = "qwen", "limit" = {"context" = 1000000, "output" = 65536}}
+
+[[entries]]
+kind = "model"
+key = "alibaba/qwen3.7-plus"
+values = {"family" = "qwen", "limit" = {"context" = 1000000, "output" = 64000}}
+
+[[entries]]
+kind = "model"
+key = "bytedance-seed/seed-2.1-pro"
+values = {"family" = "seed", "limit" = {"context" = 256000, "output" = 256000}, "structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "moonshotai/kimi-k3"
+values = {"family" = "kimi-k3", "limit" = {"context" = 1048576, "output" = 131072}, "structured_output" = true}
+
+[[entries]]
+kind = "model"
+key = "zhipuai/glm-5"
+values = {"limit" = {"context" = 204800, "output" = 131072}}
+
+[[entries]]
+kind = "provider_model"
+key = "alibaba-cn/glm-5"
+values = {"open_weights" = false}
+
+[[entries]]
+kind = "provider_model"
+key = "alibaba-cn/kimi-k3"
+values = {"family" = "kimi-k3", "reasoning_options" = [{"type" = "effort", "values" = ["low", "high", "max"]}]}
+
+[[entries]]
+kind = "provider_model"
+key = "alibaba-cn/qwen3.7-max"
+omit = ["structured_output"]
+values = {"family" = "qwen", "limit" = {"context" = 1000000, "output" = 65536}}
+
+[[entries]]
+kind = "provider_model"
+key = "alibaba-cn/qwen3.7-plus"
+omit = ["structured_output"]
+values = {"family" = "qwen", "limit" = {"context" = 1000000, "output" = 64000}}
+
+[[entries]]
+kind = "provider_model"
+key = "deepseek/deepseek-flash"
+values = {"canonical_model_id" = "deepseek/deepseek-v4.1-flash", "limit" = {"context" = 1000000, "output" = 393216}}
+
+[[entries]]
+kind = "provider_model"
+key = "deepseek/deepseek-v4-flash"
+values = {"canonical_model_id" = "deepseek/deepseek-v4.1-flash", "limit" = {"context" = 1000000, "output" = 393216}}
+
+[[entries]]
+kind = "provider_model"
+key = "deepseek/deepseek-v4-pro"
+values = {"family" = "deepseek-thinking", "limit" = {"context" = 1000000, "output" = 393216}}
+
+[[entries]]
+kind = "provider_model"
+key = "siliconflow-cn/Pro/zai-org/GLM-5.1"
+local_entry = true
+values = {"attachment" = false, "family" = "glm", "interleaved" = {"field" = "reasoning_content"}, "limit" = {"context" = 205000, "output" = 205000}, "modalities" = {"input" = ["text"], "output" = ["text"]}, "name" = "Pro/zai-org/GLM-5.1", "open_weights" = true, "reasoning" = true, "reasoning_options" = [], "structured_output" = true, "temperature" = true, "tool_call" = true}
+
+[[entries]]
+kind = "provider_model"
+key = "siliconflow-cn/Pro/zai-org/GLM-5"
+local_entry = true
+values = {"attachment" = false, "family" = "glm", "interleaved" = {"field" = "reasoning_content"}, "limit" = {"context" = 205000, "output" = 205000}, "modalities" = {"input" = ["text"], "output" = ["text"]}, "name" = "Pro/zai-org/GLM-5", "open_weights" = true, "reasoning" = true, "reasoning_options" = [{"type" = "toggle"}], "structured_output" = true, "temperature" = true, "tool_call" = true}
+
+[[entries]]
+kind = "provider_model"
+key = "siliconflow-cn/deepseek-ai/DeepSeek-V4-Flash"
+values = {"reasoning_options" = [{"type" = "budget_tokens", "min" = 128, "max" = 32768}]}
+
+[[entries]]
+kind = "provider_model"
+key = "siliconflow-cn/deepseek-ai/DeepSeek-V4-Pro"
+values = {"family" = "deepseek-thinking", "reasoning_options" = []}
+
+[[entries]]
+kind = "provider_model"
+key = "volcengine-coding-plan/kimi-k3"
+values = {"family" = "kimi-k3", "reasoning_options" = [{"type" = "toggle"}, {"type" = "effort", "values" = ["low", "high", "max"]}]}
+
+[[entries]]
+kind = "provider_model"
+key = "volcengine/doubao-seed-2-1-pro-260628"
+values = {"family" = "seed", "limit" = {"context" = 256000, "output" = 256000}, "modalities" = {"input" = ["text", "image", "video"], "output" = ["text"]}, "reasoning_options" = [{"type" = "effort", "values" = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]}]}

@@ -31,10 +31,7 @@ RUN --mount=type=cache,id=nexent-main-apt-cache-${TARGETARCH},target=/var/cache/
         curl tzdata
 
 FROM base AS litellm-models
-ARG MODELS_DEV_CATALOG_URL=https://models.dev/catalog.json
 
-# Bundle reasoning capabilities independently of application code changes.
-RUN curl -fsSL --proto '=https' -o /models_dev_catalog.json "$MODELS_DEV_CATALOG_URL"
 
 # Bundle the LiteLLM catalog for offline capacity lookup.
 RUN curl -fsSL --proto '=https' -o /litellm_models.json \
@@ -66,7 +63,7 @@ RUN --mount=type=cache,id=nexent-main-uv-${TARGETARCH},target=/root/.cache/uv,sh
 # Layer 1: reinstall the sdk with its performance extra (non-editable)
 COPY sdk /opt/sdk
 RUN --mount=type=cache,id=nexent-main-uv-${TARGETARCH},target=/root/.cache/uv,sharing=locked \
-    uv pip install --link-mode copy "/opt/sdk[performance]" $(test -n "$MIRROR" && echo "-i $MIRROR")
+    uv pip install --refresh-package nexent --link-mode copy "/opt/sdk[performance]" $(test -n "$MIRROR" && echo "-i $MIRROR")
 
 FROM base AS backend-common
 
@@ -81,7 +78,6 @@ COPY --from=litellm-models /litellm_models.json /opt/nexent/litellm_models.json
 COPY infrastructure /opt/infrastructure
 COPY backend/http/rotating_file_handler.py /opt/backend/http/
 ENV PYTHONPATH=/opt:/opt/backend
-COPY --from=litellm-models /models_dev_catalog.json /opt/backend/configs/models_dev_catalog.json
 COPY VERSION /opt/nexent/VERSION
 RUN /opt/backend/.venv/bin/python -B -c "from nexent.core.model_service.profiles.resolver import load_profile_catalog; load_profile_catalog()"
 COPY deploy/common/run-sql-migrations.sh deploy/common/start-backend.sh /opt/nexent/scripts/

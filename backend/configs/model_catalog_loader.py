@@ -20,8 +20,9 @@ import threading
 from typing import Any, Dict, Iterable, List, Optional
 from urllib.parse import urlsplit, urlunsplit
 
-from contracts.constants.environment import MODEL_CATALOG_JSON_PATH, MODELS_DEV_CATALOG_JSON_PATH
+from contracts.constants.environment import MODEL_CATALOG_JSON_PATH
 from contracts.model import ModelCatalogProfile, ModelCatalogProviderInfo
+from nexent.core.model_service.profiles._models_dev.reader import SourceReadError, load_catalog_json
 
 
 logger = logging.getLogger("model_catalog")
@@ -42,7 +43,6 @@ _catalog_cache: Optional[Dict[str, Any]] = None
 # catalog.  A missing downloaded file intentionally falls back to the legacy
 # resolver; an existing file is authoritative for matched providers. Unknown
 # gateway URLs may use declared native-model controls without native adapters.
-_models_dev_cache: Optional[Dict[str, Any]] = None
 
 
 # =============================================================================
@@ -89,24 +89,13 @@ def _safe_load_json(path: str) -> Dict[str, Any]:
     return data
 
 
-def _load_models_dev_catalog(force_reload: bool = False) -> Optional[Dict[str, Any]]:
-    """Load the build-time models.dev snapshot, returning None when unavailable."""
-    global _models_dev_cache
-    if _models_dev_cache is not None and not force_reload:
-        return _models_dev_cache
-    if not MODELS_DEV_CATALOG_JSON_PATH or not os.path.isfile(MODELS_DEV_CATALOG_JSON_PATH):
-        return None
+def _load_models_dev_catalog() -> Optional[Dict[str, Any]]:
+    """Look up published capabilities in the SDK's packaged snapshot."""
     try:
-        with open(MODELS_DEV_CATALOG_JSON_PATH, "r", encoding="utf-8") as fp:
-            data = json.load(fp)
-    except (OSError, json.JSONDecodeError) as exc:
-        logger.warning("Failed to load models.dev catalog: %s", exc)
+        return load_catalog_json()
+    except SourceReadError as exc:
+        logger.warning("Failed to load the packaged models.dev catalog: %s", exc.category)
         return None
-    if not isinstance(data, dict) or not isinstance(data.get("providers"), dict):
-        logger.warning("Ignoring malformed models.dev catalog: providers must be a mapping")
-        return None
-    _models_dev_cache = data
-    return data
 
 
 def _normalize_provider_models(

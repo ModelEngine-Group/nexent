@@ -25,6 +25,13 @@ import pytest
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def without_official_catalog(monkeypatch):
+    from configs import model_catalog_loader
+
+    monkeypatch.setattr(model_catalog_loader, "_load_models_dev_catalog", lambda: None)
+
+
 class TestModelCatalogLoaderSmoke:
     """Minimal smoke-level tests that don't require a full venv sync."""
 
@@ -99,7 +106,7 @@ class TestModelCatalogLoaderSmoke:
             assert profile.reasoning_capability.levels == levels
             assert profile.reasoning_capability.default in levels
 
-    def test_major_vendor_reasoning_presets_declare_wire_formats(self):
+    def test_major_vendor_reasoning_presets_declare_wire_formats(self, without_official_catalog):
         from configs.model_catalog_loader import get_model_profile
 
         expected = {
@@ -133,7 +140,7 @@ class TestModelCatalogLoaderSmoke:
             "high": 16384,
         }
 
-    def test_historical_and_new_model_ids_use_conservative_reasoning_fallbacks(self):
+    def test_historical_and_new_model_ids_use_conservative_reasoning_fallbacks(self, without_official_catalog):
         from configs.model_catalog_loader import resolve_reasoning_capability
 
         historical = resolve_reasoning_capability(
@@ -185,7 +192,7 @@ class TestModelCatalogLoaderSmoke:
         ],
     )
     def test_unknown_vendor_model_ids_use_family_fallbacks(
-        self, model_name, provider_hint, expected_wire_format
+        self, model_name, provider_hint, expected_wire_format, without_official_catalog
     ):
         from configs.model_catalog_loader import resolve_reasoning_capability
 
@@ -206,7 +213,7 @@ class TestModelCatalogLoaderSmoke:
             ("mistral-large-next", "mistral"),
         ],
     )
-    def test_model_id_inference_recognizes_known_vendors(self, model_name, expected_provider):
+    def test_model_id_inference_recognizes_known_vendors(self, model_name, expected_provider, without_official_catalog):
         from configs.model_catalog_loader import resolve_reasoning_capability
 
         capability = resolve_reasoning_capability(model_name)
@@ -445,9 +452,7 @@ class TestModelsDevReasoningResolution:
         import configs.model_catalog_loader as loader
 
         path = self._write_catalog(tmp_path)
-        with mock.patch.object(loader, "MODELS_DEV_CATALOG_JSON_PATH", str(path)), mock.patch.object(
-            loader, "_models_dev_cache", None
-        ):
+        with mock.patch.object(loader, "load_catalog_json", return_value=json.loads(path.read_text())):
             deepseek = loader.resolve_reasoning_capability(
                 "deepseek-v4-pro", "https://api.deepseek.com/", "OpenAI-API-Compatible"
             )
@@ -480,9 +485,7 @@ class TestModelsDevReasoningResolution:
         import configs.model_catalog_loader as loader
 
         path = self._write_catalog(tmp_path)
-        with mock.patch.object(loader, "MODELS_DEV_CATALOG_JSON_PATH", str(path)), mock.patch.object(
-            loader, "_models_dev_cache", None
-        ):
+        with mock.patch.object(loader, "load_catalog_json", return_value=json.loads(path.read_text())):
             capability = loader.resolve_reasoning_capability(
                 "deepseek-v4-pro", "https://api.deepseek.com/v1/", "OpenAI-API-Compatible"
             )
@@ -584,20 +587,18 @@ class TestModelsDevReasoningResolution:
             catalog, "target", None, "unknown-provider"
         ) is None
 
-    def test_models_dev_catalog_loader_handles_invalid_snapshots(self, tmp_path: Path):
+    def test_backend_and_sdk_use_same_catalog(self):
+        import configs.model_catalog_loader as loader
+        from nexent.core.model_service.profiles._models_dev.reader import load_catalog_json
+
+        assert loader._load_models_dev_catalog() is load_catalog_json()
+
+    def test_models_dev_catalog_loader_handles_invalid_snapshots(self):
         import configs.model_catalog_loader as loader
 
-        invalid_json = tmp_path / "invalid-models-dev.json"
-        invalid_json.write_text("{", encoding="utf-8")
-        with mock.patch.object(loader, "MODELS_DEV_CATALOG_JSON_PATH", str(invalid_json)), \
-                mock.patch.object(loader, "_models_dev_cache", None):
-            assert loader._load_models_dev_catalog(force_reload=True) is None
-
-        malformed = tmp_path / "malformed-models-dev.json"
-        malformed.write_text(json.dumps({"providers": []}), encoding="utf-8")
-        with mock.patch.object(loader, "MODELS_DEV_CATALOG_JSON_PATH", str(malformed)), \
-                mock.patch.object(loader, "_models_dev_cache", None):
-            assert loader._load_models_dev_catalog(force_reload=True) is None
+        with mock.patch.object(loader, "load_catalog_json",
+                               side_effect=loader.SourceReadError("SOURCE_JSON_INVALID", "catalog.json")):
+            assert loader._load_models_dev_catalog() is None
 
     def test_catalog_profile_reasoning_overlay_keeps_profile_when_unmatched(self):
         import configs.model_catalog_loader as loader
@@ -623,9 +624,7 @@ class TestModelsDevReasoningResolution:
         import configs.model_catalog_loader as loader
 
         path = self._write_catalog(tmp_path)
-        with mock.patch.object(loader, "MODELS_DEV_CATALOG_JSON_PATH", str(path)), mock.patch.object(
-            loader, "_models_dev_cache", None
-        ):
+        with mock.patch.object(loader, "load_catalog_json", return_value=json.loads(path.read_text())):
             capability = loader.resolve_reasoning_capability(
                 "deepseek-reasoner", "https://api.deepseek.com", "OpenAI-API-Compatible"
             )
@@ -679,9 +678,8 @@ class TestModelsDevReasoningResolution:
         dev_path.write_text(json.dumps(models_dev_catalog), encoding="utf-8")
 
         with mock.patch.object(loader, "MODEL_CATALOG_JSON_PATH", str(static_path)), \
-                mock.patch.object(loader, "MODELS_DEV_CATALOG_JSON_PATH", str(dev_path)), \
-                mock.patch.object(loader, "_catalog_cache", None), \
-                mock.patch.object(loader, "_models_dev_cache", None):
+                mock.patch.object(loader, "load_catalog_json", return_value=json.loads(dev_path.read_text())), \
+                mock.patch.object(loader, "_catalog_cache", None):
             profile = loader.get_model_profile("zhipu", "glm-5.3")
 
         assert profile is not None

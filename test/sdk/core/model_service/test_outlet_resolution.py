@@ -157,4 +157,4 @@ def test_composed_defaults_are_applied_only_once_and_budget_zero_survives(catalo
     assert snapshot.parameter_values == {"enable_thinking": True, "reasoning_budget_tokens": 0}
     assert snapshot.provenance.interpretation_versions.source_mapping.ref == "models_dev_source_v1"
     assert all("#" in source.source_path for source in snapshot.provenance.field_sources)
-    assert snapshot.provenance.atomic_refs.model.file_path.startswith("models/")
+    assert snapshot.provenance.atomic_refs.model.file_path == "catalog.json"

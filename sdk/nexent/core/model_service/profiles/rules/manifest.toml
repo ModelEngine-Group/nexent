@@ -191,3 +191,19 @@ content_sha256 = "a62ce65a392ca63aec4ac818f53412ff937f5be05e5fe678ca3d814d8b65d7
 [[rules]]
 path = "rules/models/bytedance-seed/seed-2.1-pro.toml"
 content_sha256 = "eb92135966bd17f4ec3c58ebde446bec59363d8830b30e91c98173e74bb4c987"
+
+[[rules]]
+path = "rules/providers/alibaba-cn/models/qwen4-max.toml"
+content_sha256 = "db81bae66110b806dfbca9a2adcbfe2f8fb960827cff06ba7bff8407b660de83"
+
+[[rules]]
+path = "rules/providers/volcengine-coding-plan/models/glm-5.4.toml"
+content_sha256 = "567c97fd83f15f590b24a4fa2cef2ba50b026138519cec169805d5b8ccafce13"
+
+[[rules]]
+path = "rules/providers/zai-coding-plan/models/glm-5.4.toml"
+content_sha256 = "d7795c97f6c4244220e5716f2ffea8e835f16044dbf7b6d4a41dd023ecbaa6c5"
+
+[[rules]]
+path = "rules/providers/zhipuai-coding-plan/models/glm-5.4.toml"
+content_sha256 = "1d0cc2769949ad36e99263f2db2a355f3fe8921c4df2cf873074d12fac3ce144"

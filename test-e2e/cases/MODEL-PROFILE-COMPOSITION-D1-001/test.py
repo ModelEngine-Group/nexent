@@ -102,7 +102,7 @@ def test_complete_supplemented_policy_and_source_trace(no_external_access):
         len(catalog.models),
         len(catalog.providers),
         len(catalog.provider_models),
-    ) == (26, 6, 35)
+    ) == (28, 8, 39)
     assert policy.provider_key == "alibaba-cn"
     assert policy.model_profile_key == "alibaba/qwen3.5-plus"
     assert policy.request_model_id == "qwen3.5-plus"
@@ -125,10 +125,7 @@ def test_complete_supplemented_policy_and_source_trace(no_external_access):
     hosted = catalog.provider_models["alibaba-cn/qwen3.5-plus"]
     origin = hosted.source.field_origins["/capabilities/context/combined_window"]
     assert origin.mapping.source.source_path == "limit.context"
-    assert (
-        origin.mapping.source.file_path
-        == "providers/alibaba-cn/models/qwen3.5-plus.toml"
-    )
+    assert origin.mapping.source.file_path == "catalog.json"
     assert hosted.source.source_refs
     assert all(
         ref.catalog_revision == hosted.source.source_refs[0].catalog_revision
@@ -319,5 +316,7 @@ def test_explicit_shutdown_preferences_do_not_mutate_source_inventory(no_externa
         assert catalog.models[key].capabilities["reasoning"]["can_disable"] is None
     import tomllib
     manifest = tomllib.loads((ROOT / "manifest.toml").read_text())
-    for entry in manifest["sources"]:
+    snapshot_digest = hashlib.sha256((ROOT / "catalog.json").read_bytes()).hexdigest()
+    assert snapshot_digest == manifest["upstream_sha256"]
+    for entry in manifest["local_sources"]:
         assert hashlib.sha256((ROOT / entry["path"]).read_bytes()).hexdigest() == entry["content_sha256"]

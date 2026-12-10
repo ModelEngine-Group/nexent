@@ -36,7 +36,7 @@ def test_configuration_import_without_inherited_python_paths(directory, module):
 
 @pytest.mark.parametrize("variable,filename", [
     ("MODEL_CATALOG_JSON_PATH", "model_catalog.json"),
-    ("MODELS_DEV_CATALOG_JSON_PATH", "models_dev_catalog.json"),
+    ("MODELS_DEV_CATALOG_JSON_PATH", None),
     ("MODEL_REASONING_WIRE_PROFILES_PATH", None),
 ])
 def test_environment_catalog_defaults_need_no_legacy_const_directory(tmp_path, variable, filename):

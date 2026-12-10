@@ -291,7 +291,6 @@ fi
 
 docker exec "$prefix-mcp" sh -ec '
   test -s /opt/backend/configs/model_catalog.json
-  test -s /opt/backend/configs/models_dev_catalog.json
   test -s /opt/nexent/litellm_models.json
   test -f /opt/backend/tool_collection/langchain/compute_tool.py
   python -c "from nexent.core.model_service.profiles.resolver import load_profile_catalog; load_profile_catalog()"

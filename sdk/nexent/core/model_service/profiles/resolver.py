@@ -10,7 +10,6 @@ from typing import Mapping
 
 from pydantic import ValidationError
 
-from nexent.core.model_service.profiles._models_dev.inheritance import EffectiveSourceModel, resolve_source_model
 from nexent.core.model_service.profiles._models_dev.mapping import (
     MappedFieldOrigin,
     map_source_fields,
@@ -30,8 +29,7 @@ from nexent.core.model_service.profiles.contracts import (
 )
 
 
-PARSER_REF = "models_dev_source_catalog_v3"
-SUPPORTED_UPSTREAM_REVISION = "e69e1844210e5cfe7c7e7f68d57328bc7451a51c"
+PARSER_REF = "models_dev_json_catalog_v1"
 
 
 @dataclass(frozen=True)
@@ -196,7 +194,7 @@ def _entry(
     }
     if document.kind == "provider":
         capabilities = {}
-    dependencies = source.dependencies if isinstance(source, EffectiveSourceModel) else (document,)
+    dependencies = (document,)
     if document.kind == "provider_model":
         provider_key = document.key.split("/", 1)[0]
         if provider_key not in providers:
@@ -205,7 +203,7 @@ def _entry(
     profile_parts = dict(version_parts)
     refs = []
     for dependency in dependencies:
-        profile_parts[dependency.file_path] = dependency.content_sha256
+        profile_parts[dependency.kind + "/" + dependency.key] = dependency.content_sha256
         refs.append(
             AtomicProfileReference(
                 key=dependency.key,
@@ -214,11 +212,17 @@ def _entry(
                 content_sha256=dependency.content_sha256,
             )
         )
+    if document.compatibility_sha256:
+        profile_parts["compatibility.toml"] = document.compatibility_sha256
+        refs.append(AtomicProfileReference(
+            key="compatibility/" + document.key, catalog_revision=revision, file_path="compatibility.toml",
+            content_sha256=document.compatibility_sha256,
+        ))
     metadata = dict(tree.get("reference_metadata", {}))
     if document.origin == "nexent":
         origin = {"kind": document.origin, "revision": document.source_revision, "url": document.source_url}
         metadata["source_origin"] = origin
-        profile_parts.update({"origin_" + key: value for key, value in origin.items()})
+        profile_parts.update({"origin_" + key: value for key, value in origin.items() if value is not None})
     return SourceCatalogEntry(
         document.kind,
         document.key,
@@ -236,11 +240,6 @@ def load_source_catalog(root: Path | None = None) -> SourceCatalog:
     """Convert the submission-checked immutable source catalog without repeating source validation."""
     root = (root if root is not None else Path(__file__).parent).resolve()
     inventory = read_inventory(root)
-    if inventory.upstream_revision != SUPPORTED_UPSTREAM_REVISION:
-        error = SourceReadError("SOURCE_SCHEMA_UNSUPPORTED", "manifest.toml", "manifest")
-        error.source_path = "upstream_revision"
-        error.rule_id = PARSER_REF
-        raise error
     registry = SOURCE_MAPPING
     version_parts = {
         "parser_ref": PARSER_REF,
@@ -259,10 +258,7 @@ def load_source_catalog(root: Path | None = None) -> SourceCatalog:
     providers = {document.key: document for document in inventory.documents if document.kind == "provider"}
     entries = {"model": {}, "provider": {}, "provider_model": {}}
     for document in inventory.documents:
-        source = document
-        if document.kind != "provider":
-            source = resolve_source_model(document, inventory.documents)
-        entries[document.kind][document.key] = _entry(document, source, registry, providers, revision, version_parts)
+        entries[document.kind][document.key] = _entry(document, document, registry, providers, revision, version_parts)
     return SourceCatalog(
         revision,
         inventory.upstream_revision,
