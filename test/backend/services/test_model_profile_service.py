@@ -286,6 +286,43 @@ def test_custom_extra_parameter_is_preserved_without_capability_claim():
     assert "custom_option" not in profile.parameter_values
 
 
+@pytest.mark.parametrize("source,target,values", [
+    ("glm-5.3", "glm-5.2", {"reasoning_effort": "high"}),
+    ("glm-5.2", "glm-5.3", {"enable_thinking": False}),
+])
+def test_switch_model_profile_adopts_new_defaults(source, target, values):
+    from contracts.model import ModelOutletPatchRequest
+    from management.services.model import profiles
+
+    catalog = profiles.get_model_profile_catalog()
+    provider = {"base_url": "https://custom.invalid/v1"}
+    old, _ = profiles.build_outlet_draft(draft_request(
+        request_model_id=source, provider_info=provider, parameter_values=values,
+        context_limits={"combined_window": 32768, "input_limit": 16000, "output_limit": 8192},
+        context_configuration={"output_reserve_tokens": 2048},
+        extra_api_parameters=[{"path": "/vendor_option", "value": True}],
+    ), "tenant")
+    atom = catalog.models[f"zhipuai/{target}"]
+    selection = {"key": atom.key, "revision": atom.revision}
+    expected, _ = profiles.build_outlet_draft(draft_request(
+        request_model_id=source, provider_info=provider, model_profile=selection,
+    ), "tenant")
+
+    result = profiles.apply_outlet_patch(old, ModelOutletPatchRequest(
+        expected_revision=old.config_revision, profile_selection={
+            "catalog_revision": catalog.revision, "model_profile": selection,
+        },
+    ))
+    assert result.parameter_values == expected.parameter_values
+    assert result.capabilities.context == expected.capabilities.context
+    assert result.context_configuration == expected.context_configuration
+    assert result.extra_api_parameters == []
+    assert result.connection == old.connection
+    assert result.identity.request_model_id == old.identity.request_model_id
+    assert result.identity.display_name == old.identity.display_name
+    assert result.model_profile_key == atom.key
+
+
 def test_unknown_sampling_preserves_legacy_calls_and_explicit_top_p_controls():
     from management.services.conversation.model_preferences import merge_model_preferences
     from management.services.model.profiles import build_outlet_draft

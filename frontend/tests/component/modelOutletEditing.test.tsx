@@ -17,6 +17,7 @@ const api = vi.hoisted(() => ({
   getModelOutlet: vi.fn(),
   listModelProfiles: vi.fn(),
   listProviderProfiles: vi.fn(),
+  previewModelProfile: vi.fn(),
   previewModelOutletPatch: vi.fn(),
   updateModelOutlet: vi.fn(),
   validateModelOutlet: vi.fn(),
@@ -809,6 +810,52 @@ it("AC-RF1 invalidates a successful check when reselecting the same upgraded pro
     },
   });
   expect(api.updateModelOutlet.mock.calls[0][1].connect_status).toBeUndefined();
+});
+
+it.each([false, true])("switches model profiles from catalog defaults, custom=%s", async (custom) => {
+  const original = { key: "zhipuai/glm-5.3", name: "GLM-5.3", revision: "current" };
+  const next = { key: "zhipuai/glm-5.2", name: "GLM-5.2", revision: "next" };
+  const saved = await api.getModelOutlet();
+  saved.profile.provenance = { atomic_refs: { model: original } };
+  saved.profile.parameter_values = custom ? { reasoning_effort: "high" } : {};
+  saved.profile.context_configuration.output_reserve_tokens = null;
+  api.getModelOutlet.mockResolvedValue(saved);
+  api.listModelProfiles.mockResolvedValue({ catalog_revision: "catalog", items: [original, next] });
+  api.previewModelProfile.mockResolvedValue({
+    parameter_values: {},
+    capabilities: saved.profile.capabilities,
+  });
+  setup(<ModelOutletEditDialog modelId={42} onClose={vi.fn()} onSuccess={vi.fn()} />);
+  await screen.findByRole("button", { name: "common.save" });
+  await waitForEditSaveReady();
+  const switchProfile = async () => {
+    fireEvent.mouseDown(screen.getByLabelText("modelProfile.modelProfile"));
+    fireEvent.click(await screen.findByText(next.name, { selector: ".ant-select-item-option-content" }));
+  };
+  const nextPatch = () => api.previewModelOutletPatch.mock.calls.find(
+    ([, patch]) => patch.profile_selection?.model_profile?.key === next.key
+  )?.[1];
+  await switchProfile();
+  if (custom) {
+    const title = await screen.findByText("modelProfile.switchProfileTitle");
+    const confirm = title.closest<HTMLElement>(".ant-modal")!;
+    fireEvent.click(within(confirm).getByRole("button", { name: "common.cancel" }));
+    await waitFor(() => expect(confirm).not.toBeVisible());
+    expect(nextPatch()).toBeUndefined();
+    await switchProfile();
+    fireEvent.click(await screen.findByRole("button", { name: "modelProfile.switchProfileConfirm" }));
+  }
+  await waitFor(() => expect(nextPatch()).toMatchObject({
+    reset_parameters: true,
+    parameter_values: {},
+    context_limits: {},
+    extra_api_parameters: [],
+    connection: { base_url: "https://models.invalid/v1" },
+  }));
+  await waitFor(() => {
+    const title = screen.queryByText("modelProfile.switchProfileTitle");
+    if (title) expect(title).not.toBeVisible();
+  });
 });
 
 it.each([100000, 250000])(

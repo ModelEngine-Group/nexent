@@ -21,7 +21,7 @@ import {
 import { ModelRequestSettings } from "@/components/model/ModelRequestSettings";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Alert, App, Button, Form, Input, Select, Switch, Tooltip } from "antd";
+import { Alert, App, Button, Form, Input, Modal, Select, Switch, Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { ShieldCheck } from "lucide-react";
@@ -128,6 +128,8 @@ export function ModelOutletAddForm({
   }, [editing, configuration?.draft]);
   const [selectionChanged, setSelectionChanged] = useState(false);
   const [resetParameters, setResetParameters] = useState(false);
+  const [switchingProfile, setSwitchingProfile] = useState(false);
+  const [pendingProfile, setPendingProfile] = useState<{ key: string | undefined } | null>(null);
   const [keyEdited, setKeyEdited] = useState(false);
   const [keyVisible, setKeyVisible] = useState(false);
   const [headersEdited, setHeadersEdited] = useState(false);
@@ -178,13 +180,14 @@ export function ModelOutletAddForm({
   );
   const [headersValid, setHeadersValid] = useState(true);
   const [extrasValid, setExtrasValid] = useState(true);
+  const [profileSwitchCount, setProfileSwitchCount] = useState(0);
   const [extras, setExtras] = useState(
     JSON.stringify(initial?.extra_api_parameters ?? [], null, 2)
   );
-  const [reserve] = useState<number | null>(
+  const [reserve, setReserve] = useState<number | null>(
     initial?.context_configuration?.output_reserve_tokens ?? null
   );
-  const [tokenizer] = useState(
+  const [tokenizer, setTokenizer] = useState(
     initial?.context_configuration?.tokenizer_family ?? ""
   );
   const [limits, setLimits] = useState<
@@ -511,6 +514,7 @@ export function ModelOutletAddForm({
   const samplingRules = outletSamplingRules(view?.field_specs ?? []);
   const ready =
     !invalidKey &&
+    !switchingProfile &&
     headersValid &&
     samplingComplete(sampling, samplingRules) &&
     (providerKey === "__custom__" ||
@@ -722,29 +726,76 @@ export function ModelOutletAddForm({
     view?.capabilities.context,
     limits.combined_window
   );
-  const changeModelProfile = (key: string | undefined) => {
+  const applyProfile = (key: string | undefined) => {
     setModelKey(key);
     setSelectionChanged(true);
+    setResetParameters(!!editing);
+    setValues({});
+    setLimits({});
+    setNativeTools(undefined);
     setThinkingControl("profile_default");
     setThinkingMode(undefined);
-    if (isOther && key !== "__other__") {
-      if (editing) setResetParameters(true);
-      setValues((previous) => {
-        const next = { ...previous };
-        delete next.enable_thinking;
-        thinkingDegreeKeys.forEach((field) => delete next[field]);
-        return next;
-      });
-      setNativeTools(undefined);
+    setExtras("[]");
+    setExtrasValid(true);
+    setProfileSwitchCount((count) => count + 1);
+    setReserve(null);
+    setTokenizer("");
+    if (key === "__other__") setAdvanced(["advanced"]);
+  };
+
+  const changeModelProfile = async (key: string | undefined) => {
+    const nextKey = key ?? suggestModelProfile(name, models.data?.items ?? [])?.key;
+    if (nextKey === selectedModelKey) {
+      setModelKey(key);
+      setSelectionChanged(true);
+      return;
     }
-    if (key === "__other__") {
-      setAdvanced(["advanced"]);
-      if (!isOther) {
-        if (editing) setResetParameters(true);
-        setValues({});
-        setLimits({});
-        setNativeTools(undefined);
+    let hasCustomParameters =
+      parsedExtras === null || parsedExtras.length > 0 ||
+      reserve !== null || !!tokenizer ||
+      thinkingControl !== "profile_default" ||
+      (thinkingMode !== undefined && thinkingMode !== "default") ||
+      (canEditNativeTools && nativeTools === true);
+
+    if (!hasCustomParameters && (Object.keys(values).length || Object.keys(limits).length)) {
+      const savedRefs = !selectionChanged ? editing?.profile.provenance?.atomic_refs : undefined;
+      const originalRevisionChanged =
+        (savedRefs?.model && savedRefs.model.revision !== draft.model_profile?.revision) ||
+        (savedRefs?.provider && savedRefs.provider.revision !== draft.provider_profile?.revision);
+      setSwitchingProfile(true);
+      try {
+        const baseline = originalRevisionChanged ? undefined : await previewModelProfile({
+          ...draft,
+          selection_mode: editing ? "manual" : draft.selection_mode,
+          request_model_id: draft.request_model_id || model?.name || "custom",
+          parameter_values: {},
+          context_limits: isOther ? otherProfileLimits : undefined,
+          context_configuration: undefined,
+          thinking_control: "profile_default",
+          thinking_mode: undefined,
+          native_tool_call_supported: canEditNativeTools ? false : undefined,
+          extra_api_parameters: [],
+          http_headers: {},
+        });
+        const defaultContext = baseline?.capabilities.context as typeof limits | undefined;
+        hasCustomParameters = !baseline || Object.entries(values).some(
+          ([name, value]) =>
+            JSON.stringify(value ?? null) !== JSON.stringify(baseline.parameter_values[name] ?? null)
+        ) || (Object.keys(limits) as Array<keyof typeof limits>).some(
+          (name) => (limits[name] ?? null) !== (defaultContext?.[name] ?? null)
+        );
+      } catch {
+        // When the original defaults cannot be checked, confirm before discarding saved values.
+        hasCustomParameters = true;
+      } finally {
+        setSwitchingProfile(false);
       }
+    }
+
+    if (hasCustomParameters) {
+      setPendingProfile({ key });
+    } else {
+      applyProfile(key);
     }
   };
   const field = (rule: ModelParameterRule) => (
@@ -762,7 +813,7 @@ export function ModelOutletAddForm({
     <div className="flex min-h-0 flex-1 flex-col">
       <ModelOutletForm
         layout="vertical"
-        disabled={save.isPending}
+        disabled={save.isPending || switchingProfile}
         className="min-h-0 flex-1 overflow-y-auto [&_.ant-form-item]:!mb-4 [&_.ant-form-item-label]:!pb-1"
       >
         <div className="grid min-h-0 grid-cols-1 lg:grid-cols-2">
@@ -1219,6 +1270,7 @@ export function ModelOutletAddForm({
             }
             requestParameters={
               <RequestParametersEditor
+                key={profileSwitchCount}
                 value={extras}
                 onChange={setExtras}
                 onValidityChange={setExtrasValid}
@@ -1268,7 +1320,7 @@ export function ModelOutletAddForm({
           </Button>
           <Button
             type="primary"
-            disabled={!ready && !reviewOnly}
+            disabled={switchingProfile || (!ready && !reviewOnly)}
             className="disabled:opacity-50"
             loading={save.isPending}
             onClick={() => save.mutate(currentCheckResult?.connect_status)}
@@ -1285,6 +1337,20 @@ export function ModelOutletAddForm({
           </Button>
         </div>
       </div>
+      <Modal
+        open={pendingProfile !== null}
+        getContainer={false}
+        title={t("modelProfile.switchProfileTitle")}
+        okText={t("modelProfile.switchProfileConfirm")}
+        cancelText={t("common.cancel")}
+        onOk={() => {
+          if (pendingProfile) applyProfile(pendingProfile.key);
+          setPendingProfile(null);
+        }}
+        onCancel={() => setPendingProfile(null)}
+      >
+        {t("modelProfile.switchProfileDescription")}
+      </Modal>
     </div>
   );
 }

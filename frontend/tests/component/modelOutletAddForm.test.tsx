@@ -475,6 +475,7 @@ it("uses the new profile's thinking and tool settings after leaving Other", asyn
   });
 
   await selectProfile(glm.name);
+  fireEvent.click(await screen.findByRole("button", { name: "modelProfile.switchProfileConfirm" }));
   await waitForSaveReady();
   expect(thinking()).toBeChecked();
   expect(thinking()).toBeDisabled();
@@ -483,7 +484,7 @@ it("uses the new profile's thinking and tool settings after leaving Other", asyn
   fireEvent.click(saveButton());
   await waitFor(() => expect(api.createModelOutlet).toHaveBeenCalledOnce());
   const saved = api.createModelOutlet.mock.calls[0][0];
-  expect(saved.parameter_values).toEqual({ temperature: 0.5 });
+  expect(saved.parameter_values).toEqual({});
   expect(saved.thinking_control).toBe("profile_default");
   expect(saved.native_tool_call_supported).toBeUndefined();
 }, 30000);
