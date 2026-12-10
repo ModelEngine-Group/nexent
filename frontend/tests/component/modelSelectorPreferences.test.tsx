@@ -8,6 +8,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { readModelDraft } from "../../lib/conversationModelDrafts";
@@ -176,24 +177,25 @@ it("UI-SESSION-15 uses shared steppers, persists native values and resets by del
   fireEvent.keyDown(panel, { key: "Escape" });
   expect(await openAdvanced()).toHaveValue("0.31");
   expect(screen.getByRole("spinbutton", { name: "Top P" })).toHaveValue("0.72");
+  const clearSampling = (name: string) => {
+    const input = screen.getByRole("spinbutton", { name });
+    return within(input.closest<HTMLElement>(".ant-input-number")!)
+      .getByRole("button", { name: "modelProfile.clearParameter" });
+  };
+  fireEvent.click(clearSampling(temperatureName));
   await waitFor(() =>
-    expect(
-      screen.getByRole("button", { name: "workbench.controls.restore" })
-    ).toBeEnabled()
+    expect(saved.parameter_values).toEqual({ enable_thinking: true, top_p: 0.72 })
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "workbench.controls.restore" })
+  expect(api.patchConversationModelPreferences).toHaveBeenLastCalledWith(
+    11, 42, { parameter_values: { top_p: 0.72 }, delete_parameters: ["temperature"] }
   );
+  await waitFor(() => expect(clearSampling("Top P")).toBeEnabled());
+  fireEvent.click(clearSampling("Top P"));
   await waitFor(() =>
     expect(saved.parameter_values).toEqual({ enable_thinking: true })
   );
   expect(api.patchConversationModelPreferences).toHaveBeenLastCalledWith(
-    11,
-    42,
-    {
-      parameter_values: {},
-      delete_parameters: ["temperature", "top_p"],
-    }
+    11, 42, { parameter_values: {}, delete_parameters: ["top_p"] }
   );
 });
 it("UI-SESSION-15 edits unsent conversation drafts without creating server preferences", async () => {
@@ -249,7 +251,7 @@ it("UI-SESSION-15 resets an effort by deletion and clears inactive reasoning whe
   });
   setup(11);
   const reset = await screen.findByRole("button", {
-    name: "modelProfile.useInheritedDefault",
+    name: "modelProfile.clearParameter",
   });
   fireEvent.click(reset);
   await waitFor(() =>
@@ -348,7 +350,7 @@ it("AC-002 restores service-default effort without inventing a creation default"
   saved.parameter_values = { reasoning_effort: "high" };
   setup(11, undefined, { showEffort: true });
   const reset = await screen.findByRole("button", {
-    name: "modelProfile.useInheritedDefault",
+    name: "modelProfile.clearParameter",
   });
   await waitFor(() => expect(reset).toBeEnabled());
   fireEvent.click(reset);
@@ -364,7 +366,7 @@ it("AC-002 restores service-default effort without inventing a creation default"
     screen.getAllByText("modelProfile.thinkingModeOption.default")
   ).toHaveLength(2);
   expect(
-    screen.queryByRole("button", { name: "modelProfile.useInheritedDefault" })
+    screen.queryByRole("button", { name: "modelProfile.clearParameter" })
   ).not.toBeInTheDocument();
   expect(api.patchConversationModelPreferences).toHaveBeenCalledTimes(1);
 });
@@ -384,7 +386,7 @@ it("flags historical Top P zero and deletes the override on clear", async () => 
     expect(saved.parameter_values).toEqual({ temperature: 0 })
   );
   fireEvent.click(
-    screen.getByRole("button", { name: "workbench.controls.restore" })
+    screen.getByRole("button", { name: "modelProfile.clearParameter" })
   );
   await waitFor(() => expect(saved.parameter_values).toEqual({}));
   await waitFor(() =>
@@ -429,10 +431,10 @@ it("TD-02 switches effort none on and off using only the canonical effort parame
     expect(saved.parameter_values).toEqual({ reasoning_effort: "none" })
   );
   expect(
-    screen.getByRole("button", { name: "modelProfile.useInheritedDefault" })
+    screen.getByRole("button", { name: "modelProfile.clearParameter" })
   ).toBeEnabled();
   fireEvent.click(
-    screen.getByRole("button", { name: "modelProfile.useInheritedDefault" })
+    screen.getByRole("button", { name: "modelProfile.clearParameter" })
   );
   await waitFor(() => expect(saved.parameter_values).toEqual({}));
   expect(

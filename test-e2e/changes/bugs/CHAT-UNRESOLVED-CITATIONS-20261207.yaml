@@ -1,0 +1,34 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-UNRESOLVED-CITATIONS-20261207
+  change_type: bugfix
+  bug_id: CHAT-UNRESOLVED-CITATIONS-20261207
+  title: Hide answer citations without matching message sources
+  description: Resolve citation visibility from actual message sources, preserving valid and delayed citations without relying on model prompts.
+  observed_behavior: Missing sources produce permanently loading citations; comma-grouped model markers can leak into answer text.
+  expected_behavior: Hide unresolved markers, reveal late matching sources, preserve valid citation selection and numeric aliases, and parse the reported comma-grouped form outside fenced code.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: MarkdownRendering accepts markers with its source resolver stubbed to undefined; the existing citation component Case covers only known-source clicks.
+  feature_contract_changed: true
+  affected_features:
+    existing: [F-065]
+    added: []
+    modified: [F-115]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [UT-FE-AUTO-A1A182D995AD0FC8]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Hide missing and cross-tool citations without removing surrounding answer text.
+    - Resolve late sources and preserve numeric legacy aliases and ordinary Markdown.
+    - Parse comma-grouped markers while retaining fenced code literally.
+    test_selectors:
+    - frontend/tests/workbench/MarkdownRendering.test.tsx
+    reason: Frontend-only rendering; no Python change. Reuse the existing formal D1 source-selection Case, with no new D1 or additional service/runtime boundary.
+  notes: Design is ../nexent-doc/docs/Developing/chat-citation-resolution/design.md. Tests own DOM and in-memory runtime/source fixtures and release them between tests; no external assets or persistent writes. Existing D2 source authorization is unchanged; no D2-D5 acceptance is claimed.

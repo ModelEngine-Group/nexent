@@ -121,7 +121,7 @@ def test_stale_or_inconsistent_selection_fails(catalog, mutation, category):
     {"tenant_id": ""},
     {"connection": None},
     {"extra_api_parameters": [{"path": "/model", "value": "private-value"}], "protected_paths": ["/model"]},
-    {"extra_api_parameters": [{"path": "/enable_thinking", "value": "private-value"}]},
+    {"extra_api_parameters": [{"path": "/messages/0/content", "value": "private-value"}]},
 ])
 def test_invalid_or_unavailable_snapshot_is_safely_rejected(catalog, changes):
     with pytest.raises(OutletResolutionError) as failure:

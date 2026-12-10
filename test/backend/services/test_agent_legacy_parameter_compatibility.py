@@ -56,7 +56,7 @@ def test_legacy_auto_inherits_instead_of_becoming_an_explicit_provider_value(eff
 
 @pytest.mark.parametrize("entry", [
     {"parameter_values": {"reasoning_effort": "auto"}},
-    {"parameter_values": {}, "custom_overrides": {"enable_thinking": False}},
+    {"parameter_values": {}, "custom_overrides": {"messages": []}},
     {"extra_params": {"reasoning_effort": "unsupported"}},
     {"extra_params": {"__custom__": {"messages": [], "api_key": "fixture-only"}}},
 ])
