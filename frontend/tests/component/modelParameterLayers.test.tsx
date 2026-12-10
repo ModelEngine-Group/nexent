@@ -196,7 +196,7 @@ it("reads current Agent parameters and writes current format without copying def
   ).toEqual({ parameter_values: {} });
 });
 
-it("Agent thinking hides degree while off and prefills half the output limit on enable", async () => {
+it("Agent thinking hides degree while off and leaves the budget empty on enable", async () => {
   const apply = vi.fn();
   api.getModelOutlet.mockResolvedValue({
     config_revision: 1,
@@ -232,11 +232,11 @@ it("Agent thinking hides degree while off and prefills half the output limit on 
     await screen.findByRole("spinbutton", {
       name: "modelProfile.thinkingDegree",
     })
-  ).toHaveValue("512");
+  ).toHaveValue("");
   fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
   await waitFor(() =>
     expect(apply).toHaveBeenCalledWith({
-      parameter_values: { enable_thinking: true, reasoning_budget_tokens: 512 },
+      parameter_values: { enable_thinking: true },
     })
   );
 });
@@ -276,16 +276,14 @@ it.each([
   {
     key: "reasoning_effort",
     schema: { type: "string", enum: ["low", "medium", "high"] },
-    expected: "low",
   },
   {
     key: "reasoning_budget_tokens",
     schema: { type: "integer", minimum: 1 },
-    expected: 512,
   },
 ])(
-  "session enabling thinking prefills $key through the shared policy",
-  async ({ key, schema, expected }) => {
+  "session enabling thinking omits an unset $key",
+  async ({ key, schema }) => {
     api.getConversationModelPreferences.mockResolvedValue({
 
       parameter_values: {},
@@ -311,7 +309,7 @@ it.each([
         42,
         {
 
-          parameter_values: { enable_thinking: true, [key]: expected },
+          parameter_values: { enable_thinking: true },
           delete_parameters: [],
         }
       )
@@ -430,12 +428,9 @@ it("AC-002 displays service default for an unset reasoning budget without saving
     </>
   );
   const budget = await screen.findByRole("spinbutton", {
-    name: "reasoning_budget_tokens",
+    name: "modelProfile.thinkingBudget",
   });
-  expect(budget).toHaveAttribute(
-    "placeholder",
-    "modelProfile.thinkingModeOption.default"
-  );
+  expect(screen.getByText(/modelProfile.thinkingBudgetRange/)).toBeVisible();
   expect(budget).toHaveValue("");
   expect(
     screen.getByText("modelProfile.thinkingModeOption.default")
