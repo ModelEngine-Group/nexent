@@ -72,7 +72,10 @@ export function ModelParameterField({
       <Select
         className={
           inModelSelector
-            ? "!w-auto min-w-0 max-w-full [&_.ant-select-content]:justify-end [&_.ant-select-placeholder]:text-right [&.ant-select-disabled]:!bg-transparent"
+            ? cn(
+                "!w-auto max-w-full [&_.ant-select-content]:justify-end [&_.ant-select-placeholder]:text-right [&.ant-select-disabled]:!bg-transparent",
+                effort ? "min-w-16" : "min-w-0"
+              )
             : undefined
         }
         variant={inModelSelector ? "borderless" : "outlined"}
@@ -91,7 +94,8 @@ export function ModelParameterField({
           inModelSelector
             ? {
                 root: { paddingInline: 4 },
-                content: { marginInlineEnd: 2 },
+                content: { marginInlineEnd: 4 },
+                clear: { insetInlineEnd: 4 },
                 popup: {
                   root: {
                     zIndex: 1200,

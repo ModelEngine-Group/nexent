@@ -146,9 +146,9 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
       }
     });
 
-    for (const [locale, choice, fallback, clearLabel, advanced, tempLabel, topPRange] of [
-      ["zh", "极高", "默认", "清除", "高级设置", "温度", "0–1，不可为 0"],
-      ["en", "Extra high", "Default", "Clear", "Advanced settings", "Temperature", "0–1, excluding 0"],
+    for (const [locale, shortChoice, choice, fallback, clearLabel, advanced, tempLabel, topPRange] of [
+      ["zh", "低", "极高", "默认", "清除", "高级设置", "温度", "0–1，不可为 0"],
+      ["en", "Low", "Extra high", "Default", "Clear", "Advanced settings", "Temperature", "0–1, excluding 0"],
     ] as const) {
       await page.goto(`${root}/${locale}/workbench`);
       await expect(input(page)).toBeVisible();
@@ -164,13 +164,28 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
       if ((await toggle.getAttribute("aria-checked")) !== "true") await toggle.click();
       const select = menu.locator(".ant-select");
       const popup = page.locator("[data-model-effort-popup]");
+      await expect(select).toBeVisible();
+      expect((await menu.boundingBox())!.width).toBeCloseTo(compactWidth, 0);
+      await select.click();
+      await popup.getByText(shortChoice, { exact: true }).click();
+      await expectReadableLabel(select, shortChoice);
+      const clearEffort = select.getByRole("button", { name: clearLabel });
+      await select.hover();
+      await expect.poll(async () => {
+        const clear = (await clearEffort.boundingBox())!;
+        const textRight = await select.getByText(shortChoice, { exact: true }).evaluate((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          return range.getBoundingClientRect().right;
+        });
+        return clear.x - textRight;
+      }).toBeGreaterThanOrEqual(2);
       await select.click();
       await expectReadableLabel(popup, choice);
       await popup.getByText(choice, { exact: true }).click();
       await expectReadableLabel(select, choice);
       await expect.poll(async () => (await select.boundingBox())?.width ?? Infinity).toBeLessThanOrEqual(128);
       await expect(trigger(page)).toContainText(choice);
-      const clearEffort = select.getByRole("button", { name: clearLabel });
       const selectRight = (await select.boundingBox())!;
       await select.hover();
       await clearEffort.click();
@@ -234,9 +249,11 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
     await chooseModel(page, "Budget B");
     await openControls(page);
     const menu = settings(page);
+    const budgetMenuWidth = (await menu.boundingBox())!.width;
     await menu.getByRole("switch").click();
     const budget = menu.getByRole("spinbutton", { name: "思考预算", exact: true });
     await expect(budget).toHaveValue("");
+    expect((await menu.boundingBox())!.width).toBeCloseTo(budgetMenuWidth, 0);
     await expect(menu.getByText("Tokens", { exact: true })).toBeVisible();
     await expect(budget).toHaveAttribute("placeholder", "默认");
     await expect(menu.getByText(/可填 1024–8192 Tokens/)).toHaveCount(0);

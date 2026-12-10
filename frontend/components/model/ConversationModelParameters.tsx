@@ -282,7 +282,7 @@ export function ConversationModelParameters({
             layout="horizontal"
             colon={false}
             className={cn(
-              "py-1 [&_.ant-form-item]:!mb-0 [&_.ant-form-item-row]:!flex-nowrap [&_.ant-form-item-row]:!items-center [&_.ant-form-item-row]:justify-between [&_.ant-form-item-row]:gap-2 [&_.ant-form-item-label]:!min-w-0 [&_.ant-form-item-label]:!flex-[0_1_auto] [&_.ant-form-item-label]:!pb-0 [&_.ant-form-item-label]:!text-left [&_.ant-form-item-label>label]:!h-auto [&_.ant-form-item-label>label]:whitespace-normal [&_.ant-form-item-control]:!min-w-0",
+              "py-1 [contain:inline-size] [&_.ant-form-item]:!mb-0 [&_.ant-form-item-row]:!flex-nowrap [&_.ant-form-item-row]:!items-center [&_.ant-form-item-row]:justify-between [&_.ant-form-item-row]:gap-2 [&_.ant-form-item-label]:!min-w-0 [&_.ant-form-item-label]:!flex-[0_1_auto] [&_.ant-form-item-label]:!pb-0 [&_.ant-form-item-label]:!text-left [&_.ant-form-item-label>label]:!h-auto [&_.ant-form-item-label>label]:whitespace-normal [&_.ant-form-item-control]:!min-w-0",
               degree.key === "reasoning_budget_tokens"
                 ? "[&_.ant-form-item-control]:!w-[12.5rem] [&_.ant-form-item-control]:!flex-[0_1_12.5rem]"
                 : "[&_.ant-form-item-control]:!w-40 [&_.ant-form-item-control]:!flex-[0_1_10rem]"
