@@ -250,7 +250,15 @@ def create_tenant_with_default_group(
             updated_by=created_by,
         )
         session.add(default_group)
-        session.flush()
+        session.flush()  # To get the ID
+        # The path is built from the group's own ID, so it can only be written
+        # after the flush above has assigned that ID. This is the same second
+        # step add_group performs for every other group: the default group is
+        # top-level, so its canonical path is its own ID between two slashes.
+        # Without it, a child created below skips the default group's ID in its
+        # path, and no subtree query can find that child any more.
+        default_group.group_path = f"/{default_group.group_id}/"
+        session.flush()  # Persist the computed path
         session.add_all(
             [
                 TenantConfig(
