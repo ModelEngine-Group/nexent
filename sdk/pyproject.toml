@@ -103,7 +103,7 @@ namespaces = true
 
 [tool.setuptools.package-data]
 "nexent.core.model_service.profiles" = ["**/*.toml", "LICENSE", "README.md"]
-"nexent.core.prompts" = ["zh/*/*.yaml", "en/*/*.yaml"]
+"nexent.core.prompts" = ["zh/*/*.yaml", "en/*/*.yaml", "zh/cores/*/*.yaml", "en/cores/*/*.yaml"]
 "nexent.assets" = ["*.png", "*.jpg", "*.gif", "*.webp"]
 
 [tool.ruff]
