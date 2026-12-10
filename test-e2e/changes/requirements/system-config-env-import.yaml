@@ -1,0 +1,53 @@
+{
+  "schema_version": "1.0",
+  "change": {
+    "change_id": "SYSTEM-CONFIGURATION-ENV-IMPORT-CHANGE-20261209",
+    "change_type": "requirement",
+    "requirement_id": "SYSTEM-CONFIGURATION-ENV-IMPORT-20261209",
+    "title": "Import environment-changed managed values during upgrade",
+    "description": "Add a one-time upgrade import that writes explicitly set managed environment values into the system configuration table, with page-value precedence, a per-key marker column and automatic scope for keys added by later migrations.",
+    "affected_features": {
+      "added": [],
+      "modified": ["SYSTEM-CONFIGURATION"],
+      "retired": [],
+      "existing": []
+    },
+    "affected_cases": {
+      "existing": [],
+      "added": ["SYS-CONFIG-ENV-IMPORT-D3-001"],
+      "modified": [],
+      "retired": []
+    },
+    "traditional_ut": {
+      "decision": "add",
+      "behaviors": [
+        "Explicitly set environment values are imported only while the stored value equals the catalog default",
+        "A value already changed in the page is never overwritten by the environment",
+        "A page save that restored the default still wins over the environment because the row records its operator",
+        "Only a never-updated seed row is importable, so an operator id of system cannot forge the seed",
+        "An empty updater is still a seeded row, while an operator-owned row with untouched timestamps is not",
+        "A skipped key keeps the operator that saved it instead of claiming the system actor",
+        "The import command runs under a wall-clock deadline and leaves immediately when it expires",
+        "A blank or whitespace-only environment definition counts as unset and never rejects the batch",
+        "The launcher runs the import after the SQL migrations and still starts the service when the import fails",
+        "Each key is migrated at most once and later environment edits are ignored",
+        "Only in-scope keys are read from the environment, so a stale invalid value on a migrated or absent key never rejects the batch",
+        "Unset keys keep the database value and are still marked migrated",
+        "An invalid environment value skips only its own key, which keeps the stored value and is still marked migrated",
+        "A skipped invalid value is logged by key without echoing the raw environment value",
+        "The catalog validates a single managed value with the same rules as a whole snapshot",
+        "Boolean, integer and number kinds are parsed from the environment and unmanaged variables are ignored",
+        "Boolean values follow the historical environment semantics: only case-insensitive true is true and a legacy spelling never rejects the batch",
+        "The marker migration only adds one unmigrated column and stays idempotent"
+      ],
+      "reason": "Existing configuration UT do not cover the upgrade import, the marker column or page-value precedence; no duplicate D1 is added.",
+      "test_selectors": [
+        "test/backend/configuration/test_catalog.py",
+        "test/backend/configuration/test_env_import.py",
+        "test/backend/configuration/test_env_import_command.py",
+        "test/backend/configuration/test_migration.py",
+        "test/backend/deploy/test_ops_monitoring_bootstrap.py"
+      ]
+    }
+  }
+}

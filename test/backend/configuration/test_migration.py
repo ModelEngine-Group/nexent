@@ -108,3 +108,40 @@ def test_model_matches_migration_shape():
     assert not index.unique
     assert [column.name for column in index.columns] == ["configuration_key"]
     assert "delete_flag = 'N'" in str(index.dialect_options["postgresql"]["where"])
+
+
+MARKER_MIGRATION = "v2.9.1_001_system_configuration_env_import_marker.sql"
+
+
+def _marker_migration() -> str:
+    return (ROOT / "deploy/sql/migrations" / MARKER_MIGRATION).read_text(encoding="utf-8")
+
+
+def test_marker_migration_only_adds_one_unmigrated_column_to_the_existing_table():
+    sql = _marker_migration()
+
+    assert "ALTER TABLE nexent.sys_configuration_t" in sql
+    assert "ADD COLUMN IF NOT EXISTS env_import_migrated" in sql
+    assert "NOT NULL DEFAULT 'N'" in sql
+    assert "CREATE TABLE" not in sql
+    assert "INSERT INTO" not in sql
+    assert "configuration_value" not in sql
+
+
+def test_marker_migration_constrains_values_and_is_repeatable():
+    sql = _marker_migration()
+
+    assert "env_import_migrated IN ('N', 'Y')" in sql
+    assert "COMMENT ON COLUMN nexent.sys_configuration_t.env_import_migrated" in sql
+    assert "pg_constraint" in sql
+    assert "IF NOT EXISTS" in sql
+
+
+def test_model_exposes_the_marker_column_with_an_unmigrated_default():
+    from infrastructure.system_configuration.models import SystemConfiguration
+
+    column = SystemConfiguration.__table__.c.env_import_migrated
+
+    assert column.nullable is False
+    assert column.server_default.arg == "N"
+    assert column.comment

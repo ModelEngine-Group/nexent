@@ -20,9 +20,19 @@ def launch(tmp_path, mode, enabled=None, *, ops_entry=False, missing_ops_helper=
             f'#!/usr/bin/env bash\nprintf "{kind}:%s\\n" "$1" >> "$BOOTSTRAP_LOG"\nexit "${{FAIL_{kind.upper()}:-0}}"\n',
             encoding="utf-8",
         )
+    # The upgrade import runs after migrations in migrate mode, so the launcher
+    # needs a python stand-in that records the call instead of importing.
+    python_stub = tmp_path / "python"
+    python_stub.write_text(
+        '#!/usr/bin/env bash\nprintf "import:%s\\n" "$*" >> "$BOOTSTRAP_LOG"\n'
+        'exit "${FAIL_IMPORT:-0}"\n',
+        encoding="utf-8",
+    )
+    python_stub.chmod(0o755)
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("OPS_", "NEXENT_SQL_", "FAIL_")) and key != "UMASK"}
-    env.update(NEXENT_SQL_STARTUP_MODE=mode, BOOTSTRAP_LOG=str(tmp_path / "calls"), **failures)
+    env.update(NEXENT_SQL_STARTUP_MODE=mode, BOOTSTRAP_LOG=str(tmp_path / "calls"),
+               PATH=f"{tmp_path}{os.pathsep}{env.get('PATH', '')}", **failures)
     if enabled is not None:
         env["OPS_MONITORING_ENABLED"] = enabled
     bash = shutil.which("bash")
@@ -33,14 +43,17 @@ def launch(tmp_path, mode, enabled=None, *, ops_entry=False, missing_ops_helper=
     return result, log.read_text().splitlines() if log.exists() else []
 
 
+IMPORT_CALL = "import:-m backend.management.cli.import_env_system_config"
+
+
 @pytest.mark.parametrize("mode,enabled,expected", [
-    ("migrate", None, ["main:--migrate", "APP"]),
+    ("migrate", None, ["main:--migrate", IMPORT_CALL, "APP"]),
     ("wait", None, ["main:--wait", "APP"]),
     ("off", None, ["APP"]),
     ("off", "", ["APP"]),
     ("off", "TRUE", ["APP"]),
     ("off", "false", ["APP"]),
-    ("migrate", "false", ["main:--migrate", "APP"]),
+    ("migrate", "false", ["main:--migrate", IMPORT_CALL, "APP"]),
     ("wait", "false", ["main:--wait", "APP"]),
 ])
 def test_generic_launcher_only_runs_business_sql(tmp_path, mode, enabled, expected):
@@ -66,6 +79,20 @@ def test_migration_failure_prevents_application_launch(tmp_path, ops_entry, fail
     assert "APP" not in calls
 
 
+def test_migration_failure_prevents_environment_import(tmp_path):
+    """A failed migration must not let the import read an uninitialized table."""
+    result, calls = launch(tmp_path, "migrate", FAIL_MAIN="17")
+    assert result.returncode != 0
+    assert not any(call.startswith("import:") for call in calls)
+
+
+def test_import_failure_does_not_block_application_launch(tmp_path):
+    """A failed import must never stop the management service from starting."""
+    result, calls = launch(tmp_path, "migrate", FAIL_IMPORT="23")
+    assert result.returncode == 0, result.stderr
+    assert calls == ["main:--migrate", IMPORT_CALL, "APP"]
+
+
 def test_invalid_startup_mode_does_not_run_any_migration(tmp_path):
     result, calls = launch(tmp_path, "invalid")
     assert result.returncode != 0
@@ -74,7 +101,7 @@ def test_invalid_startup_mode_does_not_run_any_migration(tmp_path):
 
 @pytest.mark.parametrize("mode,expected", [
     ("off", ["APP"]),
-    ("migrate", ["main:--migrate", "APP"]),
+    ("migrate", ["main:--migrate", IMPORT_CALL, "APP"]),
     ("wait", ["main:--wait", "APP"]),
 ])
 def test_generic_launcher_needs_no_ops_helper_when_monitoring_is_enabled(tmp_path, mode, expected):
