@@ -90,7 +90,7 @@ def test_time_follows_request_and_precedes_workspace(language, marker):
 @pytest.mark.parametrize("language", ["en", "zh"])
 @pytest.mark.parametrize("role", ["agent_worker", "agent_manager"])
 def test_updated_execution_and_code_rules(language, role):
-    code = package.load_prompt(language, "core/smolagents")
+    code = package.load_prompt(language, "cores/smolagents/chat")
     sections = code["system_sections"]
     if role == "agent_worker":
         sections.update(code["worker_sections"])

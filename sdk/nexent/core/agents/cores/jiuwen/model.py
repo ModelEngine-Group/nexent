@@ -73,7 +73,7 @@ class JiuwenServiceModel(Model):
         self.prompt_language = prompt_language
         self.protocol_instruction = ""
         if self.text_protocol:
-            self.protocol_instruction = load_prompt(prompt_language, "core/jiuwen")["text"]
+            self.protocol_instruction = load_prompt(prompt_language, "cores/jiuwen/chat")["text"]
         self.converter = ResourceConverterRegistry().resolve(self.profile.bindings.native_converter)
         self.prepare_messages = prepare_messages
         self._agent_context = None
@@ -387,7 +387,7 @@ class JiuwenServiceModel(Model):
         elif category == WORKBENCH_CONFIRMATION_REQUIRED:
             guidance = self.clarification.workbench_repair_instruction()
         elif category == "JIUWEN_INVALID_CLARIFICATION" and error.diagnostic_code == "clarification_text_has_choices":
-            guidance = load_prompt(self.prompt_language, "core/jiuwen")["clarification_text_repair"]
+            guidance = load_prompt(self.prompt_language, "cores/jiuwen/chat")["clarification_text_repair"]
         else:
             guidance = "Regenerate this model step with a complete answer or a complete authorized call matching its schema."
         current.insert(0, {"role": "system", "content": (

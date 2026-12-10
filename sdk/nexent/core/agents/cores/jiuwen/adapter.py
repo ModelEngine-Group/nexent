@@ -819,7 +819,7 @@ class JiuwenAdapter(AgentCoreAdapter):
         from nexent.core.tools.create_scheduled_task_tool import CreateScheduledTaskProposalTool
 
         language = "zh" if getattr(self.run_info.observer, "lang", "en") == "zh" else "en"
-        execution = load_prompt(language, "core/jiuwen") if config.response_mode == "chat" else None
+        execution = load_prompt(language, "cores/jiuwen/chat") if config.response_mode == "chat" else None
         automation = None
         tool_name = CreateScheduledTaskProposalTool.name
         if (execution is not None and tool_name in self.visible_tool_names
@@ -1116,7 +1116,7 @@ class JiuwenAdapter(AgentCoreAdapter):
             return scheduler.forward(prepared, timeout=timeout, max_workers=max_workers)
 
         language = "zh" if self.run_info.observer.lang == "zh" else "en"
-        guidance = load_prompt(language, "core/jiuwen")["parallel_executor"]
+        guidance = load_prompt(language, "cores/jiuwen/chat")["parallel_executor"]
         card = self._tool_card(name="parallel_executor", description=guidance["description"],
                         input_params={"type": "object", "properties": {"tasks": {
                             "type": "array", "maxItems": 16, "description": guidance["tasks"],
@@ -1139,7 +1139,7 @@ class JiuwenAdapter(AgentCoreAdapter):
             raise self.mcp.terminal_error
         if self.native_parallel and self._parallel_prompt_tools and self.run_info.parallel_child_mode != "read_only":
             language = "zh" if self.run_info.observer.lang == "zh" else "en"
-            execution = load_prompt(language, "core/jiuwen")
+            execution = load_prompt(language, "cores/jiuwen/chat")
             parallel_prompt = execution["parallel"]
             if self._parallel_skill_name:
                 parallel_prompt += "\n" + render_prompt_text(

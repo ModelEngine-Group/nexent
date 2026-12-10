@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Read SDK-owned prompt resources by their language and purpose."""
 
 import re
@@ -9,6 +11,13 @@ import yaml
 
 
 _RESOURCE_SEGMENT = re.compile(r"[a-z][a-z0-9_]*\Z")
+_LEGACY_CORE_PATHS = {
+    "core/artifact": ("cores/shared/artifact",),
+    "core/code_clarification": ("cores/shared/code_clarification",),
+    "core/jiuwen": ("cores/jiuwen/chat",),
+    "core/smolagents": ("cores/smolagents/chat",),
+    "core/nl2agent": ("cores/jiuwen/nl2agent", "cores/shared/nl2agent", "cores/smolagents/nl2agent"),
+}
 
 
 def load_prompt(language: str, relative_path: str) -> dict[str, Any]:
@@ -22,7 +31,15 @@ def load_prompt(language: str, relative_path: str) -> dict[str, Any]:
     if not all(_RESOURCE_SEGMENT.fullmatch(segment) for segment in segments):
         raise ValueError("Prompt path must be a safe relative YAML path")
 
-    resource_name = f"{language}/{'/'.join(segments)}.yaml"
+    paths = _LEGACY_CORE_PATHS.get(path_without_suffix)
+    if paths is None:
+        return _read_prompt(language, path_without_suffix)
+    # Keep existing SDK resource coordinates usable without packaging duplicate templates.
+    return {key: value for path in paths for key, value in _read_prompt(language, path).items()}
+
+
+def _read_prompt(language: str, path: str) -> dict[str, Any]:
+    resource_name = f"{language}/{path}.yaml"
     resource = files(__package__).joinpath(resource_name)
     with resource.open("r", encoding="utf-8") as stream:
         prompt = yaml.safe_load(stream)

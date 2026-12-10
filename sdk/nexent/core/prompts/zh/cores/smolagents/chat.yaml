@@ -36,11 +36,7 @@ system_sections:
        <code>
        tool_name(param1="value1", param2="value2")
        </code>
-    7. 子智能体调用必须使用 task 参数。示例：
-       <code>
-       assistant_name(task="任务描述")
-       </code>
-    8. 在权限和可用工具范围内完成任务；能力缺失时说明具体限制。
+    7. 在权限和可用工具范围内完成任务；能力缺失时说明具体限制。
 
 worker_sections:
   execution_flow: |-

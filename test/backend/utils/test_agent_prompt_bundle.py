@@ -153,8 +153,8 @@ def test_ut_be_cftp_002_production_prompts_use_only_the_final_tag_contract():
     """UT-BE-cftp-002: model-facing completion prompts contain no final-answer tool call."""
     template_dir = Path(__file__).parents[3] / "sdk" / "nexent" / "core" / "prompts"
     prompt_paths = [
-        *template_dir.glob("*/core/smolagents.yaml"),
-        *template_dir.glob("*/core/nl2agent.yaml"),
+        *template_dir.glob("*/cores/smolagents/chat.yaml"),
+        *template_dir.glob("*/cores/smolagents/nl2agent.yaml"),
         *template_dir.glob("*/meta/nl2skill_*.yaml"),
         *template_dir.glob("*/meta/generate_prompt.yaml"),
     ]
@@ -168,9 +168,13 @@ def test_ut_be_cftp_002_production_prompts_use_only_the_final_tag_contract():
         assert "final_answer(" not in content, path
     for language in ("en", "zh"):
         business = load_prompt(language, "meta/nl2agent")["system_prompt"]
-        protocol = load_prompt(language, "core/nl2agent")
-        assert "<final_answer>" in protocol["smolagents_final"]
-        for content in (business, protocol["native"], protocol["native_examples"], protocol["jiuwen_final"]):
+        smolagents = load_prompt(language, "cores/smolagents/nl2agent")
+        jiuwen = load_prompt(language, "cores/jiuwen/nl2agent")
+        shared = load_prompt(language, "cores/shared/nl2agent")
+        assert "<final_answer>" in smolagents["smolagents_final"]
+        assert "<code>" in shared["text_examples"]
+        assert all("<code>" not in content for content in jiuwen.values())
+        for content in (business, *jiuwen.values(), *shared.values()):
             assert "<final_answer>" not in content
 
 

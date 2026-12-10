@@ -10,7 +10,7 @@ from ...prompt.policies import automation_tool_policy_item, with_automation_tool
 
 
 def _protocol(language, role):
-    resource = load_prompt(language, "core/smolagents")
+    resource = load_prompt(language, "cores/smolagents/chat")
     sections = resource["system_sections"]
     if role == "managed":
         sections.update(resource["worker_sections"])
@@ -112,7 +112,7 @@ def with_collaboration_tools(items, language, workers, external_agents, *, inclu
         if include_example and len(inputs) == 1:
             (argument, schema), = inputs.items()
             if schema.get("type") == "string":
-                example = load_prompt(language, "core/smolagents")["resource_examples"]["subagent"]
+                example = load_prompt(language, "cores/smolagents/chat")["resource_examples"]["subagent"]
                 content["call_example"] = render_prompt_text(example, {"name": tool.name, "argument": argument})
                 include_example = False
         projected.append(item.model_copy(update={"content": content}))
@@ -121,7 +121,7 @@ def with_collaboration_tools(items, language, workers, external_agents, *, inclu
 
 def with_builtin_tool_protocols(items, language, tools):
     """Attach CodeAgent instructions for the visible built-in tools."""
-    protocols = load_prompt(language, "core/smolagents")["builtin_tools"]
+    protocols = load_prompt(language, "cores/smolagents/chat")["builtin_tools"]
     if not any(item.type == ContextItemType.SYSTEM for item in items):
         # Direct SDK callers get their system prompt from CodeAgent's tool list.
         for tool in tools:

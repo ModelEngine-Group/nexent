@@ -43,8 +43,8 @@ def test_ut_sdk_fps_030_clarification_keeps_only_no_repeat_rule(language, old_cl
 
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_ut_sdk_fps_031_one_complete_code_block_per_step(language):
-    role = _prompt(language, "core/smolagents.yaml")["system_sections"]
-    worker = {**role, **_prompt(language, "core/smolagents.yaml")["worker_sections"]}
+    role = _prompt(language, "cores/smolagents/chat.yaml")["system_sections"]
+    worker = {**role, **_prompt(language, "cores/smolagents/chat.yaml")["worker_sections"]}
     meta = _prompt(language, "meta/generate_prompt.yaml")["FEW_SHOTS_SYSTEM_PROMPT"]
     for sections in (role, worker):
         text = sections["execution_flow"] + sections["code_norms"]
@@ -58,7 +58,7 @@ def test_ut_sdk_fps_031_one_complete_code_block_per_step(language):
 def test_ut_sdk_fps_032_parallel_example_is_owned_by_the_code_protocol(language, field):
     text = _tool_text("parallel_executor.py", "ParallelExecutorTool", field)
     assert "<code>" not in text and "parallel_executor(" not in text
-    guidance = _prompt(language, "core/smolagents.yaml")["builtin_tools"]["parallel_executor"]
+    guidance = _prompt(language, "cores/smolagents/chat.yaml")["builtin_tools"]["parallel_executor"]
     [sample] = re.findall(r"`(parallel_executor\(.*?\))`", guidance)
     assert ast.parse(sample, mode="eval").body.func.id == "parallel_executor"
     assert "knowledge_base_search" not in sample
@@ -66,13 +66,14 @@ def test_ut_sdk_fps_032_parallel_example_is_owned_by_the_code_protocol(language,
 
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_ut_sdk_fps_033_fixed_tool_call_examples_are_structured(language):
-    role = _prompt(language, "core/smolagents.yaml")["system_sections"]
-    policy = _prompt(language, "core/code_clarification.yaml")["call"]
+    role = _prompt(language, "cores/smolagents/chat.yaml")["system_sections"]
+    policy = _prompt(language, "cores/shared/code_clarification.yaml")["call"]
     examples = _prompt(language, "meta/generate_prompt.yaml")["FEW_SHOTS_SYSTEM_PROMPT"]
     assert re.search(r"<code>\s*tool_name\(", role["code_norms"])
+    assert not re.search(r"\b(?:agent_name|assistant_name)\s*\(\s*task\s*=", role["code_norms"])
     assert re.search(r"<code>\s*ask_user\(", policy)
     assert "<code>" not in _prompt(language, "agent/context_sections.yaml")["worker_agents"]["guidance"]
-    assert "<code>" in _prompt(language, "core/smolagents.yaml")["resource_examples"]["subagent"]
+    assert "<code>" in _prompt(language, "cores/smolagents/chat.yaml")["resource_examples"]["subagent"]
     assert re.search(r"<code>\s*results = parallel_executor\(", examples)
     assert re.search(r"<code>\s*assistant_name\(", examples)
 

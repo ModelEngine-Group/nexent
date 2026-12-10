@@ -90,7 +90,7 @@ def assert_done(events):
 
 
 def assert_prompt(request, language):
-    termination = load_prompt(language, "core/artifact")["termination"]
+    termination = load_prompt(language, "cores/shared/artifact")["termination"]
     system = "\n".join(
         message["content"] if isinstance(message["content"], str)
         else "\n".join(part.get("text", "") for part in message["content"])

@@ -11,8 +11,8 @@ from nexent.core.prompts import load_prompt
 
 EXECUTION_TOOL = "nexent_execute_block"
 NATIVE_EXECUTION_TOOL = "nexent_execute_python"
-NATIVE_PROTOCOL_INSTRUCTION = load_prompt("en", "core/jiuwen")["native"]
-PROTOCOL_INSTRUCTION = load_prompt("en", "core/jiuwen")["text"]
+NATIVE_PROTOCOL_INSTRUCTION = load_prompt("en", "cores/jiuwen/chat")["native"]
+PROTOCOL_INSTRUCTION = load_prompt("en", "cores/jiuwen/chat")["text"]
 
 
 class JiuwenProtocolError(ValueError):

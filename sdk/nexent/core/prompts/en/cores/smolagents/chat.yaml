@@ -36,11 +36,7 @@ system_sections:
        <code>
        tool_name(param1="value1", param2="value2")
        </code>
-    7. Call agents with the task parameter. Example:
-       <code>
-       agent_name(task="task description")
-       </code>
-    8. Complete the task within current permissions and available tools; when a required capability is unavailable, state the specific limitation.
+    7. Complete the task within current permissions and available tools; when a required capability is unavailable, state the specific limitation.
 
 worker_sections:
   execution_flow: |-

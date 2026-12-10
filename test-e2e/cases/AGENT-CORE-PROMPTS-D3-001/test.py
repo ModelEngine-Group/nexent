@@ -128,7 +128,7 @@ def public_answer(output):
 def test_published_revision_runs_on_both_cores_without_writes(monkeypatch, published, language, manager):
     shared = load_prompt(language, "agent/common_system")["system_sections"]
     role_instruction = load_prompt(language, "agent/agent_manager")["manager_agent"]["orchestration"]
-    jiuwen = load_prompt(language, "core/jiuwen")
+    jiuwen = load_prompt(language, "cores/jiuwen/chat")
     for core, mode in MODES:
         state, output = asyncio.run(run_published(monkeypatch, published, core, mode, language, manager))
         assert state["tool_calls"] == [(2, 3)], output
@@ -141,7 +141,7 @@ def test_published_revision_runs_on_both_cores_without_writes(monkeypatch, publi
         assert "create_scheduled_task_proposal" not in system
         assert (role_instruction in system) is manager
         if mode == "code":
-            final_guidance = load_prompt(language, "core/smolagents")["system_sections"]["final_answer_guidance"]
+            final_guidance = load_prompt(language, "cores/smolagents/chat")["system_sections"]["final_answer_guidance"]
             assert system.count(final_guidance) == 1
         else:
             assert system.count(jiuwen[mode]) == 1
@@ -172,8 +172,8 @@ def test_unregistered_native_tool_is_not_executed(monkeypatch, published):
 ])
 def test_scheduled_proposal_matches_the_model_protocol(monkeypatch, published, language, request_text, question):
     shared = load_prompt(language, "agent/automation_tool_policy")["policy"]
-    jiuwen = load_prompt(language, "core/jiuwen")
-    smolagents = load_prompt(language, "core/smolagents")["builtin_tools"]
+    jiuwen = load_prompt(language, "cores/jiuwen/chat")
+    smolagents = load_prompt(language, "cores/smolagents/chat")["builtin_tools"]
     for core, mode in MODES:
         state, output = asyncio.run(run_published(
             monkeypatch, published, core, mode, language, True, proposal=(request_text, question),

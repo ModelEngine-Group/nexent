@@ -116,7 +116,7 @@ class AgentPromptComposer:
 
         clarification = clarification_policy("ask_user", self.bundle.language)
         questions = policy["questions_description"]
-        linear = load_prompt(self.bundle.language, "core/code_clarification")["linear_execution_policy"]
+        linear = load_prompt(self.bundle.language, "cores/shared/code_clarification")["linear_execution_policy"]
         instructions = clarification if preserves_executor else f"{clarification}\n{linear}"
         return HumanInteractionPrompts(
             instructions=instructions,

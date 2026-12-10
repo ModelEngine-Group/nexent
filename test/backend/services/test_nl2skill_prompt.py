@@ -46,7 +46,7 @@ def test_skill_creator_uses_only_localized_system_context(mocker, language, targ
         for part in message["content"]
     ]
 
-    protocol = load_prompt(language, "core/artifact")["termination"]
+    protocol = load_prompt(language, "cores/shared/artifact")["termination"]
     assert protocol.count("<final_answer>") == protocol.count("</final_answer>") == 1
     assert "\n".join(system_texts).count(protocol) == 1
     assert "\n".join(system_texts).count(prompt) == 1
@@ -164,6 +164,6 @@ def test_skill_termination_is_only_injected_for_platform_creator(mocker, core, p
             item.content["text"] for item in agent.context_runtime.items if item.type.value == "system"
         )
 
-    protocol = load_prompt("zh", "core/artifact")["termination"]
+    protocol = load_prompt("zh", "cores/shared/artifact")["termination"]
     assert system_text.count(protocol) == int(platform_owned)
     assert system_text.count("Keep literal {{expression}}.") == 1

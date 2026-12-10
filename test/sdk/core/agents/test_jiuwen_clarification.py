@@ -313,7 +313,7 @@ async def test_invalid_form_gets_one_retry_with_the_relevant_guidance(
     assert service.ainvoke.await_count == 2
     request = service.ainvoke.await_args.args[0]
     repair = request.messages[0].content_parts[0]["text"]
-    guidance = load_prompt(language, "core/jiuwen")["clarification_text_repair"]
+    guidance = load_prompt(language, "cores/jiuwen/chat")["clarification_text_repair"]
     if incompatible_choice_fields:
         assert guidance in repair
     else:
@@ -339,4 +339,4 @@ async def test_text_outlet_receives_localized_code_instructions(saved_profile, l
     request = service.ainvoke.await_args.args[0]
     instruction = request.messages[0]
     assert instruction.semantic_role == "application_instruction"
-    assert instruction.content_parts[0]["text"] == load_prompt(language, "core/jiuwen")["text"]
+    assert instruction.content_parts[0]["text"] == load_prompt(language, "cores/jiuwen/chat")["text"]

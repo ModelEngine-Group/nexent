@@ -27,14 +27,14 @@ def child_information_policy(language="en"):
 def clarification_policy(tool_name: str, language: str = "en") -> str:
     """Describe the selected terminal form name without registering a Python tool."""
     policy = load_prompt(language, "agent/human_interaction")["clarification_policy"]
-    call = load_prompt(language, "core/code_clarification")["call"]
+    call = load_prompt(language, "cores/shared/code_clarification")["call"]
     return f"{policy}\n{call}".replace("ask_user", tool_name)
 
 
 def native_clarification_policy(tool_name: str, language: str = "en") -> str:
     """Share clarification decisions with Jiuwen's native terminal call."""
     policy = load_prompt(language, "agent/human_interaction")["clarification_policy"]
-    call = load_prompt(language, "core/jiuwen")["clarification"]
+    call = load_prompt(language, "cores/jiuwen/chat")["clarification"]
     return f"{policy}\n{call}".replace("ask_user", tool_name)
 
 

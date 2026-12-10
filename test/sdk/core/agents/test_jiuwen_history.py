@@ -184,7 +184,7 @@ async def test_jiuwen_parallel_skill_instructions_follow_the_run_permissions(sav
     adapter.context_bridge = SimpleNamespace(prepare_messages=prepare)
     adapter._parallel_skill_name = "run_skill_script"
     adapter._parallel_prompt_tools.add("run_skill_script")
-    policy = load_prompt("zh", "core/jiuwen")
+    policy = load_prompt("zh", "cores/jiuwen/chat")
     initial = adapter._compile_context()
     messages = [SystemMessage(content=initial), UserMessage(content="Use the available scripts")]
     tools = [{"name": "read_skill_md" if read_only else "run_skill_script"}]

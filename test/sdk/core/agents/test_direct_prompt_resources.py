@@ -126,7 +126,10 @@ def test_ut_sdk_fps_010_meta_and_agent_paths_replace_old_layout():
     """UT-SDK-FPS-010: renamed resources are unique and the old folders vanish."""
     expected = {
         "meta/generate_greeting", "meta/generate_prompt", "meta/optimize_prompt",
-        "meta/nl2agent", "core/nl2agent", "meta/nl2skill",
+        "meta/nl2agent", "meta/nl2skill",
+        "cores/jiuwen/chat", "cores/smolagents/chat",
+        "cores/jiuwen/nl2agent", "cores/smolagents/nl2agent", "cores/shared/nl2agent",
+        "cores/shared/artifact", "cores/shared/code_clarification",
         "agent/generate_chat_title", "agent/agent_worker", "agent/agent_manager",
     }
     from nexent.core.prompts import load_prompt
@@ -134,10 +137,30 @@ def test_ut_sdk_fps_010_meta_and_agent_paths_replace_old_layout():
     for language in ("zh", "en"):
         assert not (PROMPTS / language / "generation").exists()
         assert not (PROMPTS / language / "skill").exists()
+        assert not (PROMPTS / language / "core").exists()
         for path in expected:
             assert load_prompt(language, path) == yaml.safe_load(
                 (PROMPTS / language / f"{path}.yaml").read_text(encoding="utf-8")
             )
+
+
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_legacy_core_coordinates_read_the_reorganized_resources(language):
+    from nexent.core.prompts import load_prompt
+
+    for legacy, current in (
+        ("artifact", "shared/artifact"),
+        ("code_clarification", "shared/code_clarification"),
+        ("jiuwen", "jiuwen/chat"),
+        ("smolagents", "smolagents/chat"),
+    ):
+        assert load_prompt(language, f"core/{legacy}.yaml") == load_prompt(language, f"cores/{current}")
+    previous = load_prompt(language, "core/nl2agent")
+    assert previous == {
+        **load_prompt(language, "cores/jiuwen/nl2agent"),
+        **load_prompt(language, "cores/smolagents/nl2agent"),
+        **load_prompt(language, "cores/shared/nl2agent"),
+    }
 
 
 def test_ut_sdk_fps_011_languages_have_matching_paths_fields_and_jinja_variables():

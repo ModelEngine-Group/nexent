@@ -20,7 +20,7 @@ def nl2skill_protocol(items: Iterable[ContextItemInput], language: str) -> Conte
     return ContextItemInput(
         id="system:nl2skill_protocol",
         type=ContextItemType.SYSTEM,
-        content={"text": load_prompt("zh" if language == "zh" else "en", "core/artifact")["termination"]},
+        content={"text": load_prompt("zh" if language == "zh" else "en", "cores/shared/artifact")["termination"]},
         source=("core:artifact",),
         priority=100,
         metadata={"authority": "platform", "layout_order": 0},

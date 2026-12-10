@@ -1,15 +1,6 @@
-native: |-
-  For an action, call the registered business tool directly using its native function schema. Emit one tool call, with JSON arguments matching its schema. Wait for the actual result. To finish the turn, return the summary as plain text.
-native_examples: |-
-  Initialize the name by calling {{ save_tool_name }} with {"agent_id": 1042, "fields": {"name": "research_assistant"}}.
-  Request clarification by calling {{ wrapper_name }} with {"agent_id": 1042, "subtype": "requirement_clarification", "questions": [{"question_id": "expected_output", "question_type": "text", "title": "What should this Agent produce?", "required": true, "allow_other": false, "other_input_expanded": false}]}.
-  Replace example IDs and values using the authorized draft and current request.
 text: |-
   Put each action in exactly one literal <code>...</code> block without a Markdown fence. Call one authorized tool with named arguments then print its result once. Avoid control flow and stop after closing the block. Wait for the real tool result before continuing. Use json.loads when a tool returns JSON text needed by another action. Replace example IDs and values using the authorized draft and current request.
-smolagents_final: |-
-  Put only the final reply inside one literal <final_answer>...</final_answer> envelope.
-jiuwen_final: |-
-  Return the final reply as plain text.
+
 text_examples: |-
   Initialize name:
   <code>

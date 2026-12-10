@@ -33,7 +33,7 @@ def test_ut_sdk_fps_025_role_resource_factory_and_override(language, role, porta
     resource = "agent/agent_manager" if role == "manager" else "agent/agent_worker"
     expected = {**load_prompt(language, "agent/common_system"), **load_prompt(language, resource)}
     if not portable:
-        code = load_prompt(language, "core/smolagents")
+        code = load_prompt(language, "cores/smolagents/chat")
         expected["system_sections"].update(load_prompt(language, "agent/execution_environment"))
         expected["system_sections"].update(code["system_sections"])
         if role == "managed":
@@ -207,7 +207,7 @@ def test_role_override_rejects_protocol_sections_from_the_wrong_bundle(portable)
         template["system_sections"]["execution_flow"] = "Core-specific instruction"
         expected = "system_sections are incomplete"
     else:
-        code = load_prompt(language, "core/smolagents")
+        code = load_prompt(language, "cores/smolagents/chat")
         template["system_sections"].update(load_prompt(language, "agent/execution_environment"))
         template["system_sections"].update(code["system_sections"])
         template["final_answer"] = {"post_messages": "{{task}}"}
@@ -236,7 +236,7 @@ def test_smolagents_executes_portable_stage_configuration(mocker, role, language
     mocker.patch.object(resources, "create_model")
     agent = resources.create_single_agent(config)
     sections = {item.id: item.content["text"] for item in agent.context_runtime.items}
-    expected = load_prompt(language, "core/smolagents")
+    expected = load_prompt(language, "cores/smolagents/chat")
 
     assert agent.prompt_templates["final_answer"] == expected["final_answer"]
     assert agent.prompt_templates["managed_agent"] == {
