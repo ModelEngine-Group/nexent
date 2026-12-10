@@ -68,7 +68,7 @@ def test_explicit_local_storage_renders_matching_static_pvs_and_claims():
 ])
 @pytest.mark.parametrize("https", [False, True], ids=["http", "https"])
 def test_web_mounts_the_shared_log_claim(storage_mode, claim_name, https):
-    settings = [f"global.sharedStorage.mode={storage_mode}", "nexent-runtime.replicaCount=1",
+    settings = [f"global.sharedStorage.mode={storage_mode}", "nexent-web.replicaCount=2", "nexent-runtime.replicaCount=1",
                 "global.sandboxSingleNodeDevelopment=true"]
     if storage_mode == "existing":
         settings.append(f"global.sharedStorage.logs.existingClaim={claim_name}")
@@ -80,11 +80,21 @@ def test_web_mounts_the_shared_log_claim(storage_mode, claim_name, https):
                       and doc["metadata"]["name"] == "nexent-web")
     pod = deployment["spec"]["template"]["spec"]
     web, = pod["containers"]
-    mounts = {mount["name"]: mount for mount in web.get("volumeMounts", [])}
+    assert deployment["spec"]["replicas"] == 2
+    assert deployment["spec"]["strategy"] == {"type": "Recreate"}
+    uid_env, = (entry for entry in web["env"] if entry["name"] == "POD_UID")
+    assert uid_env["valueFrom"]["fieldRef"]["fieldPath"] == "metadata.uid"
+    log_mounts = [mount for mount in web["volumeMounts"] if mount["name"] == "nexent-logs"]
+    assert len(log_mounts) == 2
+    active, = (mount for mount in log_mounts if not mount.get("readOnly"))
+    history, = (mount for mount in log_mounts if mount.get("readOnly"))
+    assert active["mountPath"] == "/mnt/nexent-data/logs/web"
+    assert active["subPathExpr"] == "web/$(POD_UID)"
+    assert history["mountPath"] == "/mnt/nexent-data/logs/web-history"
+    assert history["subPath"] == "web"
     volumes = {volume["name"]: volume for volume in pod.get("volumes", [])}
-    assert mounts["nexent-logs"] == {"name": "nexent-logs", "mountPath": "/mnt/nexent-data/logs"}
     assert volumes["nexent-logs"]["persistentVolumeClaim"] == {"claimName": claim_name}
-    assert ("tls" in mounts) == ("tls" in volumes) == https
+    assert any(mount["name"] == "tls" for mount in web["volumeMounts"]) == ("tls" in volumes) == https
 
 
 @pytest.mark.parametrize("mode,claim_name", [

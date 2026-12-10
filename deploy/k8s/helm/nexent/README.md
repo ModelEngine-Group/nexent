@@ -114,9 +114,11 @@ When `--persistence-mode local` is used, Nexent renders static PVs with `hostPat
 
 Config, Runtime, and MCP share the `nexent-ssh-keys` PVC at `/opt/ssh-keys`, mounted read-only. Their init containers and the bootstrap Job use the same mount. In local mode the host directory defaults to `/var/lib/nexent-data/nexent-ssh-keys`. In `existing` mode, provision a shared filesystem PVC and set `global.sharedStorage.sshKeys.existingClaim` or use `--existing-claim-prefix` with the deployment script.
 
-Config, Runtime, and Northbound use `/health/live` startup probes, while Web probes `/`, before their liveness and readiness probes become active. Each service waits 30 seconds before its first startup check; the following probe budget is five minutes (`periodSeconds: 5`, `failureThreshold: 60`) so cold starts and Python imports do not trigger a premature liveness restart. Operators can override each delay independently, for example with `--set nexent-runtime.probes.startup.initialDelaySeconds=60`.
+Config, Runtime, and Northbound use `/health/live` startup probes, while Web probes `/healthz` on port 3000 using its configured protocol. Each service waits 30 seconds before its first startup check; the following probe budget is five minutes (`periodSeconds: 5`, `failureThreshold: 60`) so cold starts and Python imports do not trigger a premature liveness restart. Operators can override each delay independently, for example with `--set nexent-runtime.probes.startup.initialDelaySeconds=60`.
 
-Config and Data Process remain single-replica workloads. Runtime also defaults to one replica and retains the Kubernetes `Recreate` strategy. Web keeps its existing scaling controls, but project-configuration write consistency is supported only for the default single replica.
+Config and Data Process remain single-replica workloads. Runtime defaults to one replica and uses `Recreate`.
+
+Set `nexent-web.replicaCount` to run multiple Web Pods with the same image and configuration (default `1`). Web uses `Recreate` for Pod template updates. Schedule downtime until the new Pods are ready. During a protocol or image change, the Service serves one protocol and one version of the bundled assets at a time. Each Pod rotates its own files under `web/<Pod UID>/` on the logs PVC. Cross-node replicas require a filesystem that supports concurrent writes from those nodes. See the [Kubernetes log paths](../../../../doc/docs/en/quick-start/kubernetes-installation.md#view-logs).
 
 ### Kubernetes SYSTEM Sandbox
 

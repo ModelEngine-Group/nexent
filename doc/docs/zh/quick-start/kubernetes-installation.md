@@ -284,6 +284,12 @@ kubectl -n nexent get deployment nexent-runtime
 
 已初始化且正常运行的应用，如果本次仅调整副本数，可在同一命令中添加 `--direct-upgrade`。该方式跳过整体暂停和初始化 Job。首次安装、已暂停的应用、需要重新初始化系统智能体或包含不兼容数据库变更的升级，请使用常规部署流程。
 
+### 部署多个 Web 副本
+
+在 Helm values 中将 `nexent-web.replicaCount` 设为所需数量，默认为 1。各副本运行相同镜像，使用相同协议和路径前缀。直接通过 Helm 调整副本数时，只要 Pod 模板未变，已有副本可继续服务。常规部署脚本会先暂停业务。
+
+Web 使用 `Recreate` 更新 Pod 模板。请预留维护窗口，从旧 Pod 停止到新 Pod 就绪，Web 入口不可用，已有 SSE 和 WebSocket 连接会断开。每个副本的日志位置见[查看日志](#查看日志)。
+
 ### 使用 Kubernetes SYSTEM 沙箱
 
 Runtime 的副本数和沙箱的运行方式可以分别配置。默认沙箱提供方为 `docker`。如果希望使用集群 Pod 执行智能体的 SYSTEM 沙箱任务，需要先确认目标集群的 CNI 能实际阻断 NetworkPolicy 禁止的连接，并确保集群节点能获取沙箱镜像。
@@ -556,7 +562,9 @@ kubectl describe pod <pod-name> -n nexent
 
 ### 查看日志
 
-用 `kubectl logs` 查看 Web 访问日志和错误日志。Web 容器在 `/mnt/nexent-data/logs/web/` 下保存 `nexent_web.log`、`nexent_web_error.log` 和 `nexent_web_crond.log`。crond 诊断和轮转任务输出只写入 `nexent_web_crond.log`。各文件在容器内独立轮转。Web Pod 默认挂载 `nexent-logs` PVC，替换 Pod 后仍可通过同一日志卷读取已有日志和归档。本地存储模式的数据保存在所在节点。
+用 `kubectl logs` 查看 Web 访问日志和错误输出。每个 Web Pod 在 `/mnt/nexent-data/logs/web/` 下保存 `nexent_web.log`、`nexent_web_error.log` 和 `nexent_web_crond.log`。crond 诊断和轮转任务输出写入 crond 日志。三个文件在日志 PVC（默认 `nexent-logs`）上对应 `web/<Pod UID>/` 目录，由该 Pod 独立轮转。
+
+Pod 替换后，可在任一 Web Pod 的只读目录 `/mnt/nexent-data/logs/web-history/<旧 Pod UID>/` 查看旧日志和归档。旧版本直接写在 `web/` 下的日志可在此只读挂载的根目录查看。已删除 Pod 的目录由运维按保留期限清理。跨节点部署需要支持多节点读写的 RWX 存储，本地存储模式仅适用于单节点。
 
 Web 访问日志以本地时间开头（`YYYY/MM/DD HH:MM:SS`），随后是相对于站点根目录的请求路径。路径中的分享令牌和邀请码使用占位符，例如 `/api/share/{share_token}/assets/123/download`。会话 ID、资产 ID、附件名及其他普通路径值保留原样，包括返回 304 的静态文件和返回 404 的未知路径。日志省略查询参数。错误日志也以相同格式记录返回 4xx 或 5xx 的请求。
 

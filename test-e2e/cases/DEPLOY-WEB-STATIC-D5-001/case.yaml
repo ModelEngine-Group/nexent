@@ -48,11 +48,14 @@ case:
   - order: 9
     action: 在根路径和子路径启动挂载空路由目录的候选镜像，配置隔离上游并校验重载。请求新增路径和与内置 API 重叠的路径，再写入重复 location 并校验。
     expected: 空目录时内置路径可用。新增路径可代理到上游并保留查询参数，重叠规则按 Nginx 优先级命中。重复 location 校验失败，已加载规则继续提供服务。
+  - order: 10
+    action: 在独占的 Helm 测试集群中将 Web 扩至两个就绪副本，直接向每个 Pod 发送带不同标记的请求。让两个 Pod 同时轮转访问、错误和 crond 日志，再次发送请求。恢复原副本数，并在第一次协议切换后从新 Pod 读取已退出 Pod 的日志。镜像样本按同一 Helm 模板挂载临时目录，同时轮转，并检查升级前保存在历史目录根部的日志。
+    expected: 每个 Pod 的活动文件、归档及轮转状态保存在本 Pod 的 UID 目录。归档含该 Pod 的旧请求，新的访问和错误日志继续记录本 Pod 的请求。两个 Pod 可从只读历史目录读取对方的归档，新 Pod 可按旧 UID 找到替换前的记录，升级前的日志在历史目录根部仍可读取。
   expected_results:
   - 当前离线包可在无 Nexent 实例的环境下完成安装和重复部署。Docker 安装与协议切换期间未发生公共镜像拉取。
   - Docker 的 3000 和 Kubernetes 的 NodePort 30000 均转发到容器的 3000，探针使用选定协议，同源会话可刷新。
   - 两种证书来源均由 Web Nginx 处理，切换先释放原协议，错误证书拒绝启动，更正后可正常提供 HTTPS。
-  - Helm 的 Web Pod 替换后可在访问日志或轮转归档中找到替换前记录的请求。
+  - 两个 Helm Web 副本独立记录和轮转日志，替换后的 Pod 可从只读历史目录按旧 UID 找到替换前记录的请求。
   - HTTP 和 HTTPS 均保存独立的错误日志和归档，替换容器后仍可读取。
   - 根路径和子路径产生一致的脱敏路径字段。
   - HTTP 错误记录保留对应的脱敏路径及状态码。
@@ -76,8 +79,8 @@ case:
     expected_results: [1]
     forbidden_side_effects: [1]
   - id: AC-07
-    description: 验证 Helm 的 Web 访问日志在 HTTP 切换到 HTTPS 并替换 Pod 后仍可读取。
-    steps: [3]
+    description: 验证两个 Helm Web Pod 独立写入和轮转日志，HTTP 切换到 HTTPS 后新 Pod 可按旧 UID 读取原访问日志。
+    steps: [3, 10]
     expected_results: [4]
     forbidden_side_effects: [1]
   - id: AC-08

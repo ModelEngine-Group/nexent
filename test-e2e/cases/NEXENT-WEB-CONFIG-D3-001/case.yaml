@@ -16,8 +16,8 @@ case:
   automation: automated
   objective: 证明真实 Web HTTP、Management 与共享品牌文件与登录代理跨实例一致；无新增页面交互。
   preconditions:
-  - 产品和本 Case 固定脚本/执行绑定尚未实现，当前阻塞；实施后仅使用本次拥有的独立实例和专属 DB/Redis 数据域。
-  - Web A/B 使用相同构建产物/Secret、真实共享项目配置卷、Config/Runtime 稳定地址；普通 JWT 会话，不运行 CAS/OAuth 旅程。
+  - 需要测试独占的两个 Web 实例、稳定 Service、Management 和专属 DB/Redis 数据域。
+  - Web A/B 使用相同构建产物和配置，经 Gateway 访问同一 Management，由 Management 挂载真实项目配置卷。使用普通 JWT 会话。
   - 可指定访问 A/B，另行验证稳定 Service；测试凭据与连接参数在机器本地配置，输出脱敏。
   test_data:
     assets: 两组可区分的中英文名称及图片，记录文件校验和。两个并发保存请求分别更新名称和标题。
@@ -69,7 +69,7 @@ case:
   - design-only
   source:
     spec_path: nexent-doc/docs/Developing/runtime-replica-scaling/proposal.md
-    blocked_reason: 产品、固定脚本、执行绑定与隔离准备/清理能力尚未实现。
+    blocked_reason: Management 已实现固定品牌文件的保存。本用例仍缺双 Web 的固定脚本、执行绑定和隔离环境的准备与清理，跨实例品牌读写、登录和流式代理尚未完成集成验收。
     primary_domain: system
     preparation_plan: 测试独占 A/B 实例、DB/Redis 键域与本次身份/对象；受控协议仅替代外部提供者；记录资源 owner 和前置检查。
     cleanup_plan: finally 停止本次运行/worker/连接，按本次标识回收数据/实例；核对无锁/预约/对象遗留，不清空外部 PVC/共享 Redis。

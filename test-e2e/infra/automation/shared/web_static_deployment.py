@@ -320,17 +320,38 @@ class Release:
                             "jsonpath={.items[*].metadata.uid}").stdout.split()
         return uid
 
+    def check_two_web_replicas(self, verify_logs):
+        workload = "deployment/nexent-web"
+        original = self.resource("deployment", "nexent-web")["spec"]["replicas"]
+
+        def ready_pods(count):
+            pods = json.loads(self.kubectl("get", "pods", "-l", "app=nexent-web", "-o", "json").stdout)["items"]
+            if len(pods) == count and all(any(condition["type"] == "Ready" and condition["status"] == "True"
+                                              for condition in pod["status"].get("conditions", [])) for pod in pods):
+                return {pod["metadata"]["name"]: pod["metadata"]["uid"] for pod in pods}
+
+        def execute(pod, *args):
+            return self.kubectl("exec", pod, "-c", "nexent-web", "--", *args).stdout
+
+        try:
+            self.kubectl("scale", workload, "--replicas=2")
+            verify_logs(eventually(lambda: ready_pods(2)), execute)
+        finally:
+            self.kubectl("scale", workload, f"--replicas={original}")
+            eventually(lambda: ready_pods(original))
+        self.record("web-replica-log-rotation", replicas=2, restored_replicas=original)
+
     def latest_web_health_head_entry(self):
         return self.kubectl("exec", "deployment/nexent-web", "-c", "nexent-web", "--",
                             "awk", '$3 == "/healthz" && $4 == "HEAD" && $5 == 200 { entry = $0 } END { print entry }',
                             WEB_ACCESS_LOG).stdout.strip()
 
-    def assert_web_request_retained(self, log_entry):
+    def assert_web_request_retained(self, uid, log_entry):
         self.kubectl("exec", "deployment/nexent-web", "-c", "nexent-web", "--", "sh", "-ec",
                      'for file in "$1" "$1".[0-9]*; do '
                      'if [ -f "$file" ] && grep -Fxq -- "$2" "$file"; then exit 0; fi; '
                      'done; exit 1',
-                     "sh", WEB_ACCESS_LOG, log_entry)
+                     "sh", f"/mnt/nexent-data/logs/web-history/{uid}/nexent_web.log", log_entry)
 
     def origin(self, scheme):
         port = 30000 if self.kubernetes else 3000
@@ -496,7 +517,7 @@ def wrong_kubernetes_certificates(release, client, origin):
         assert_one_protocol(client, origin)
 
 
-def deployment_trial(variant, profile, evidence):
+def deployment_trial(variant, profile, evidence, verify_replica_logs):
     if not profile.get("enabled") or variant not in profile.get("labs", {}):
         raise missing(f"Enable and configure the dedicated {variant} offline VM snapshot")
     lab = profile["labs"][variant]
@@ -556,6 +577,7 @@ def deployment_trial(variant, profile, evidence):
         release.inspect_web("http", origin, "disabled")
         samples = []
         if release.kubernetes:
+            release.check_two_web_replicas(verify_replica_logs)
             old_web_uid = release.web_pod_uid()
             assert client.head(origin + "/healthz").is_success
             health_log_entry = eventually(release.latest_web_health_head_entry, seconds=10)
@@ -568,7 +590,7 @@ def deployment_trial(variant, profile, evidence):
             release.inspect_web(scheme, target, mode)
             if release.kubernetes and mode == "self-signed":
                 assert release.web_pod_uid() != old_web_uid
-                release.assert_web_request_retained(health_log_entry)
+                release.assert_web_request_retained(old_web_uid, health_log_entry)
                 record("web-access-log-retained", web_pod_replaced=True)
             origin = target
         if release.kubernetes:

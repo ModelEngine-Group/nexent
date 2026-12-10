@@ -284,6 +284,12 @@ To change the replica count on an existing installation, keep its storage settin
 
 For a healthy, initialized application where only the replica count is changing, you can add `--direct-upgrade` to the same command to skip the application-wide pause and bootstrap Job. Use the standard deployment flow for a first installation, a paused application, reinitialization of system agents, or an upgrade with incompatible database changes.
 
+### Deploy Multiple Web Replicas
+
+Set `nexent-web.replicaCount` in Helm values (default `1`). All replicas use the same image, protocol, and path prefix. Scaling directly with Helm keeps existing Pods serving when the Pod template stays the same. The standard deployment script pauses the application first.
+
+Web uses `Recreate` when its Pod template changes. Schedule a maintenance window. The Web entry point is unavailable between termination of the old Pods and readiness of the new ones, and active SSE and WebSocket connections close. For per-Pod log paths, see [View Logs](#view-logs).
+
 ### Use Kubernetes SYSTEM Sandboxes
 
 The Runtime replica count and sandbox provider are independent settings. The default provider is `docker`. To use Kubernetes Pods for SYSTEM sandbox tasks, first verify that the cluster CNI blocks traffic denied by NetworkPolicy and that the nodes can pull the sandbox image.
@@ -556,7 +562,9 @@ kubectl describe pod <pod-name> -n nexent
 
 ### View Logs
 
-Use `kubectl logs` to read Web access and error logs. The Web container stores `nexent_web.log`, `nexent_web_error.log`, and `nexent_web_crond.log` under `/mnt/nexent-data/logs/web/`. Scheduler diagnostics and rotation task output are available only in `nexent_web_crond.log`. Each file rotates independently inside the container. Web Pods mount the `nexent-logs` PVC by default. Replacement Pods can read the existing logs and archives from the same volume. Local storage keeps the files on the node.
+Use `kubectl logs` to read Web access and error output. Inside each Web Pod, `/mnt/nexent-data/logs/web/` contains `nexent_web.log`, `nexent_web_error.log`, and `nexent_web_crond.log`. Scheduler diagnostics and rotation task output go to the crond file. On the logs PVC (default `nexent-logs`), each Pod writes and rotates these files under `web/<Pod UID>/`.
+
+After a Pod is replaced, read its logs and archives from `/mnt/nexent-data/logs/web-history/<old Pod UID>/` in any Web Pod. Logs from deployments that wrote directly under `web/` appear at the root of this read-only mount. Operators manage retention for directories of deleted Pods. Cross-node replicas require shared RWX storage. Local storage is for single-node deployments.
 
 The Web access log starts with local time in `YYYY/MM/DD HH:MM:SS` format, followed by the request path relative to the site. Share tokens and invitation codes in paths are replaced with placeholders, such as `/api/share/{share_token}/assets/123/download`. Conversation IDs, asset IDs, and attachment names are recorded as requested, as are static files that return HTTP 304 and unknown paths that return 404. The log omits query parameters. The error log also records HTTP 4xx and 5xx requests in the same format.
 

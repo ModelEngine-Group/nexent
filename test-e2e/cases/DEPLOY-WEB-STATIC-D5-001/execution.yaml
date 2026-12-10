@@ -8,7 +8,7 @@ timeout_seconds: 7200
 acceptance_bindings:
   AC-01: [test_candidate_image_listener_and_certificate, test_offline_fresh_deployment]
   AC-06: [test_offline_fresh_deployment]
-  AC-07: [test_offline_fresh_deployment]
+  AC-07: [test_candidate_image_replica_log_mounts, 'test_offline_fresh_deployment[helm]']
   AC-08: [test_candidate_image_persists_error_log]
   AC-09: [test_candidate_image_listener_and_certificate]
   AC-10: [test_candidate_image_persists_crond_log]
@@ -18,4 +18,4 @@ preparation:
   anchors: false
   special_assets: false
   d4_groups: []
-notes: The image tests use the already loaded candidate and own their containers and temporary bind directories. The custom route test also owns and releases the network and fixture upstream. The full deployment samples clone owned offline test machines, install the current package, sign in, repeat the deployment and switch protocols on Docker port 3000 or Kubernetes NodePort 30000. The Helm sample checks log retention after Web Pod replacement during the first switch. Invalid certificate fixtures are repaired before verifying cleanup. The machine-local profile selects the package, isolated testbed and credentials. A missing fixture blocks that sample.
+notes: The image tests use the already loaded candidate and own their containers and temporary bind directories. The custom route test also owns and releases the network and fixture upstream. The full deployment samples clone owned offline test machines, install the current package, sign in, repeat the deployment and switch protocols on Docker port 3000 or Kubernetes NodePort 30000. The Helm sample temporarily scales its own Web Deployment to two replicas for per-Pod log rotation, restores its replica count, and checks the previous Pod's logs through the read-only history mount after the first protocol switch. Invalid certificate fixtures are repaired before verifying cleanup. The machine-local profile selects the package, isolated testbed and credentials. A missing fixture blocks that sample.

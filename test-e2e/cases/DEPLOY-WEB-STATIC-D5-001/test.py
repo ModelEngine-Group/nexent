@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Exercise the static Web image and install both Compose variants and a real Helm release."""
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -446,6 +447,125 @@ def test_candidate_image_persists_crond_log(tmp_path):
     })
 
 
+def assert_independent_web_logs(pods, exec_web):
+    """Exercise the image's rotation configuration on two live replicas of one release."""
+    assert len(pods) == len(set(pods.values())) == 2
+    directory = "/mnt/nexent-data/logs/web"
+    history = "/mnt/nexent-data/logs/web-history"
+    markers = {pod: f"/assets/d5-{uuid4().hex}.js" for pod in pods}
+
+    def request(pod, path):
+        status = exec_web(pod, "curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}",
+                          "http://127.0.0.1:3000" + path)
+        assert status == "404"
+
+    def logged(pod, filename, path):
+        return f" {path} GET 404 " in exec_web(pod, "cat", filename)
+
+    for pod, uid in pods.items():
+        assert exec_web(pod, "printenv", "POD_UID").strip() == uid
+        mount_opts = exec_web(pod, "awk", "-v", f"path={history}", "$5 == path {print $6}", "/proc/self/mountinfo")
+        assert "ro" in mount_opts.strip().split(",")
+        request(pod, markers[pod])
+
+    def rotate(pod):
+        for suffix in ("", "_error", "_crond"):
+            exec_web(pod, "logrotate", "--force", "--wait-for-state-lock", "--state",
+                     f"{directory}/.logrotate{suffix}.status", f"/run/nexent-web/logrotate{suffix}.conf")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(rotate, pods))
+
+    for pod in pods:
+        peer = next(other for other in pods if other != pod)
+        peer_view = f"{history}/{pods[pod]}"
+        for suffix in ("", "_error", "_crond"):
+            filename = f"nexent_web{suffix}.log"
+            state = f".logrotate{suffix}.status"
+            assert filename in exec_web(peer, "cat", f"{peer_view}/{state}")
+            archive = exec_web(peer, "cat", f"{peer_view}/{filename}.1")
+            if suffix == "_crond":
+                assert "crond:" in archive
+            else:
+                assert markers[pod] in archive and markers[peer] not in archive
+
+    for pod in pods:
+        path = markers[pod] + ".after"
+
+        def reopened():
+            request(pod, path)
+            return all(logged(pod, f"{directory}/nexent_web{suffix}.log", path) for suffix in ("", "_error"))
+
+        eventually(reopened, seconds=10)
+    for pod in pods:
+        peer = next(other for other in pods if other != pod)
+        for suffix in ("", "_error"):
+            assert not logged(pod, f"{directory}/nexent_web{suffix}.log", markers[peer] + ".after")
+
+
+def test_candidate_image_replica_log_mounts(tmp_path):
+    """Use the rendered Helm mounts with two independent Nginx processes on a test-owned volume."""
+    image = os.environ.get("NEXENT_WEB_D5_IMAGE", "").strip()
+    if not image or not shutil.which("docker") or not shutil.which("helm"):
+        raise AssetDependencyError("deployment", "web_static_image", CASE_ID,
+                                   detail="Provide Helm, Docker and the loaded candidate NEXENT_WEB_D5_IMAGE")
+    image_id = run("docker", "image", "inspect", image, "--format", "{{.Id}}").strip()
+    chart = Path(__file__).resolve().parents[3] / "deploy/k8s/helm/nexent"
+    manifest = run("helm", "template", "web-test", chart, "--set", "nexent-web.replicaCount=2",
+                   "--set", "nexent-common.secrets.jwtSecret=test-fixture", "--show-only",
+                   "charts/nexent-web/templates/deployment.yaml")
+    spec = yaml.safe_load(manifest)["spec"]
+    web = next(item for item in spec["template"]["spec"]["containers"] if item["name"] == "nexent-web")
+    uid_field = next(item for item in web["env"] if item["name"] == "POD_UID")
+    assert uid_field["valueFrom"]["fieldRef"]["fieldPath"] == "metadata.uid"
+    assert spec["replicas"] == 2
+    label = "nexent.d5=web-replicas-" + uuid4().hex
+    pods = {}
+
+    def execute(pod, *args):
+        return run("docker", "exec", pod, *args)
+
+    def start(volume):
+        uid = str(uuid4())
+        args = ["docker", "create", "--network", "none", "--label", label, "-e", "POD_UID=" + uid,
+                "--add-host", "nexent-gateway:127.0.0.1", "--add-host", "nexent-minio:127.0.0.1"]
+        for mount in web["volumeMounts"]:
+            if mount["name"] == "nexent-logs":
+                path = mount.get("subPathExpr", mount.get("subPath", "")).replace("$(POD_UID)", uid)
+                source = (volume / path).resolve()
+                assert source.is_relative_to(volume)
+                source.mkdir(parents=True, exist_ok=True)
+                args.extend(["-v", f"{source}:{mount['mountPath']}" + (":ro" if mount.get("readOnly") else "")])
+        pod = run(*args, image_id).strip()
+        pods[pod] = uid
+        run("docker", "start", pod)
+        execute(pod, "curl", "-fsS", "--retry", "5", "--retry-connrefused", "http://127.0.0.1:3000/healthz")
+        return pod
+
+    with TemporaryDirectory(dir=tmp_path) as directory:
+        volume = Path(directory).resolve()
+        (volume / "web").mkdir()
+        legacy = volume / "web/nexent_web.log"
+        legacy.write_text("previous flat Web log\n")
+        try:
+            first, second = start(volume), start(volume)
+            assert_independent_web_logs(pods, execute)
+            archive = "/mnt/nexent-data/logs/web-history/" + pods[first] + "/nexent_web.log.1"
+            recorded = execute(second, "cat", archive)
+            run("docker", "rm", "-f", first, second)
+            pods.clear()
+            replacement = start(volume)
+            assert execute(replacement, "cat", archive) == recorded
+            assert execute(replacement, "cat", "/mnt/nexent-data/logs/web-history/nexent_web.log") == "previous flat Web log\n"
+        finally:
+            if pods:
+                run("docker", "rm", "-f", *pods)
+            assert not run("docker", "ps", "-aq", "--filter", "label=" + label).strip()
+    assert not volume.exists()
+    write_case_evidence("web-replica-log-mounts", {"image_id": image_id, "concurrent_writers": 2,
+                        "historical_archive_retained": True, "legacy_log_retained": True, "cleanup_verified": True})
+
+
 @pytest.mark.parametrize("variant", ["development", "production", "helm"])
 def test_offline_fresh_deployment(variant):
     profile_file = test_root() / "config/web-static-d5.yaml"
@@ -453,4 +573,4 @@ def test_offline_fresh_deployment(variant):
         raise AssetDependencyError("deployment", "web_static_lab", CASE_ID,
                                    detail="Provide the dedicated offline lab described in this Case's lab.example.yaml")
     profile = yaml.safe_load(profile_file.read_text())
-    deployment_trial(variant, profile, write_case_evidence)
+    deployment_trial(variant, profile, write_case_evidence, assert_independent_web_logs)

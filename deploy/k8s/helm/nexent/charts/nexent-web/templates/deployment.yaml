@@ -36,6 +36,10 @@ spec:
             - containerPort: 3000
               name: web
           env:
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             - name: TZ
               valueFrom:
                 configMapKeyRef:
@@ -63,7 +67,12 @@ spec:
               value: {{ .Values.config.sseProxyTimeoutMs | quote }}
           volumeMounts:
             - name: nexent-logs
-              mountPath: /mnt/nexent-data/logs
+              mountPath: /mnt/nexent-data/logs/web
+              subPathExpr: web/$(POD_UID)
+            - name: nexent-logs
+              mountPath: /mnt/nexent-data/logs/web-history
+              subPath: web
+              readOnly: true
             - name: nexent-web-routes
               mountPath: /etc/nexent-web/routes.d
               readOnly: true
