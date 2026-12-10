@@ -3,7 +3,10 @@
 """Smolagents system sections and CodeAgent stage templates."""
 
 from ....prompts import load_prompt, render_prompt_text
+from ....tools.create_scheduled_task_tool import CreateScheduledTaskProposalTool
+from ....tools.parallel_executor import ParallelExecutorTool
 from ...context.models import ContextItemInput, ContextItemType
+from ...prompt.policies import automation_tool_policy_item, with_automation_tool_policy
 
 
 def _protocol(language, role):
@@ -97,3 +100,30 @@ def with_collaboration_examples(items, language):
         if item.type.value in examples else item
         for item in items
     ]
+
+
+def with_builtin_tool_protocols(items, language, tools):
+    """Attach CodeAgent instructions for the visible built-in tools."""
+    protocols = load_prompt(language, "core/smolagents")["builtin_tools"]
+    if not any(item.type == ContextItemType.SYSTEM for item in items):
+        # Direct SDK callers get their system prompt from CodeAgent's tool list.
+        for tool in tools:
+            if isinstance(tool, CreateScheduledTaskProposalTool):
+                policy = automation_tool_policy_item(language, protocols["automation_proposal"])
+                tool.description += "\n\n" + policy.content["text"]
+            elif isinstance(tool, ParallelExecutorTool):
+                tool.description += "\n\n" + protocols["parallel_executor"]
+        return items
+
+    automation = protocols["automation_proposal"] if any(
+        isinstance(tool, CreateScheduledTaskProposalTool) for tool in tools
+    ) else None
+    projected = with_automation_tool_policy(items, language, automation)
+    if any(isinstance(tool, ParallelExecutorTool) for tool in tools):
+        projected.append(ContextItemInput(
+            id="system:parallel_executor_protocol", type=ContextItemType.SYSTEM,
+            content={"text": protocols["parallel_executor"]},
+            source=("runtime:parallel_executor_protocol",), priority=60,
+            metadata={"authority": "platform", "layout_order": 35},
+        ))
+    return projected

@@ -7,6 +7,7 @@ implementations:
 acceptance_bindings:
   AC-01: [test_published_revision_runs_on_both_cores_without_writes]
   AC-02: [test_unregistered_native_tool_is_not_executed]
+  AC-03: [test_scheduled_proposal_matches_the_model_protocol]
 preparation:
   families: []
   anchors: false

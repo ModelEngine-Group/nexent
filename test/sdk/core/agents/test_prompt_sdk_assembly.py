@@ -10,9 +10,14 @@ from nexent.core.agents.context import ContextItemRenderer
 from nexent.core.agents.context.models import normalize_context_inputs
 from nexent.core.agents.contracts.config import AgentConfig, AgentVerificationConfig
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
-from nexent.core.agents.cores.smolagents.prompt import assemble_portable_prompt, with_collaboration_examples
+from nexent.core.agents.cores.smolagents.prompt import (
+    assemble_portable_prompt, with_builtin_tool_protocols, with_collaboration_examples,
+)
 from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
+from nexent.core.agents.prompt.policies import with_automation_tool_policy
 from nexent.core.prompts import load_prompt
+from nexent.core.tools.create_scheduled_task_tool import CreateScheduledTaskProposalTool
+from nexent.core.tools.parallel_executor import ParallelExecutorTool
 from nexent.core.utils.observer import MessageObserver
 
 
@@ -61,6 +66,35 @@ def test_ut_sdk_fps_026_tool_policies_follow_explicit_flags(language):
         language, "agent/automation_tool_policy",
     )["policy"]
     assert by_id["system:memory_tool_policy"].metadata["authority"] == "platform"
+
+
+@pytest.mark.parametrize("execution", [None, "Call the native proposal tool alone."])
+def test_old_automation_policy_is_replaced_only_if_the_tool_is_visible(execution):
+    composer = AgentPromptComposer(AgentPromptBundle.from_resource(role="manager", language="en"))
+    items = composer.compose_context_inputs(language="en", enable_automation_tool_policy=True)
+    old = next(item for item in items if item.id == "system:automation_tool_policy")
+    legacy = old.model_copy(update={"content": {"text": "<code>print(legacy_proposal)</code>"}})
+
+    projected = with_automation_tool_policy([legacy], "en", execution)
+
+    assert legacy.content["text"] == "<code>print(legacy_proposal)</code>"
+    if execution is None:
+        assert projected == []
+    else:
+        [current] = projected
+        assert current.id == old.id
+        assert current.content["text"] == f'{old.content["text"]}\n\n{execution}'
+
+
+def test_smolagents_builtin_guidance_preserves_the_default_system_prompt():
+    proposal = CreateScheduledTaskProposalTool(create_proposal=None)
+    parallel = ParallelExecutorTool()
+
+    assert with_builtin_tool_protocols([], "en", [proposal, parallel]) == []
+    assert "Remind me to check email" in proposal.description
+    assert "parallel_executor(tasks=[(" in parallel.description
+    assert "<code>" not in CreateScheduledTaskProposalTool.description
+    assert "parallel_executor(tasks=[(" not in ParallelExecutorTool.description
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])

@@ -20,6 +20,7 @@ change:
     behaviors:
     - Assemble bilingual shared and role-specific context without ordinary Core syntax before choosing an adapter.
     - Preserve legacy explicit template callers and complete the current Core protocol using actual runtime resources.
+    - Assemble scheduled proposal guidance and parallel tool descriptions only for the visible built-ins and current execution protocol.
     - Keep the optimized NL2Agent protocol and saved definitions intact.
     - Keep localized Skill metadata, body, file and summary examples in the shared creator prompt, and assemble one outer termination protocol for each Core.
     - Preserve attempt rollback, clarification, targeted edits and precise Skill history projection.
@@ -32,6 +33,7 @@ change:
     - test/backend/services/test_nl2skill_history_protocol.py
     - test/sdk/core/agents/test_agent_prompt_composer.py
     - test/sdk/core/agents/test_prompt_sdk_assembly.py
+    - test/sdk/core/agents/test_user_context_resources.py
     - test/sdk/core/agents/test_jiuwen_history.py
     - test/sdk/core/agents/test_jiuwen_output.py
     - test/sdk/core/agents/test_jiuwen_adapter_wiring.py

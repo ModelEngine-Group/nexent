@@ -9,6 +9,18 @@ text: |-
   This outlet uses the controlled text execution protocol, not native function calls. Only complete <code>...</code> blocks request Python execution with the listed authorized tools. For each action step emit one complete, non-nested <code>...</code> block with only Python inside. Never put code tags inside a code block, repeat opening tags, or wrap executable tags in Markdown fences. Ordinary prose and fenced Python examples are not executable. After execution, use the returned observation to continue or answer. Do not combine an executable block with a final_answer envelope. When finished, answer in ordinary text without code tags or a final_answer envelope.
 parallel: |-
   For independent tools or delegations, emit their individual native tool calls in the same response. Separate steps that consume a previous result or change the same file, object, or remote resource. Run direct Python in its own step.
+automation_proposal_native: |-
+  Send one native tool call to create_scheduled_task_proposal with the user's scheduling request as the string argument request_text. Wait for its result, then show the returned confirmation question verbatim as ordinary Markdown.
+automation_proposal_text: |-
+  Use one controlled execution block for the proposal call and its print, then wait for the observation. For example:
+  <code>
+  result = create_scheduled_task_proposal(request_text="Remind me to check email every day at 9 AM")
+  print(result)
+  </code>
+  Replace the example request with the user's current scheduling request. Show the observed confirmation question verbatim as ordinary text.
+parallel_executor:
+  description: Execute independent authorized resources concurrently. Execute dependent actions separately.
+  tasks: Each task is an object with the authorized tool_name, an arguments object, and an optional result_key. Either supply a result key for every task or omit all result keys.
 parallel_skill: |-
   Independent {{tool_name}} calls may also share a response. Each script sees the shared run workspace. Give concurrent writers different output paths, and use separate steps for calls that write the same path or depend on a previous output.
 read_only: |-

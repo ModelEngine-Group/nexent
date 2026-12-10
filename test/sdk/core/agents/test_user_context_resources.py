@@ -104,7 +104,5 @@ def test_updated_execution_and_code_rules(language, role):
     workspace = package.load_prompt(language, "agent/execution_environment")["sandbox_workspace_guidance"]
     assert "skill-creator" not in workspace
     policy = package.load_prompt(language, "agent/automation_tool_policy")["policy"]
-    assert "`final_answer`" not in policy
-    assert "<final_answer>...</final_answer>" in policy
-    assert "<code>" in policy and "</code>" in policy
-    assert "result = create_scheduled_task_proposal(request_text=" in policy
+    assert "create_scheduled_task_proposal" in policy and "request_text" in policy
+    assert not any(token in policy for token in ("<final_answer>", "<code>", "print("))

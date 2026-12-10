@@ -9,6 +9,18 @@ text: |-
   当前模型出口使用受控文本执行协议。每个执行动作使用一对完整且不嵌套的 <code>...</code>，其中只写 Python，且只调用列出的已授权工具。不要在执行块中再写代码标签，也不要在执行标签外加 Markdown 围栏。普通正文和 Python 展示示例不会执行。执行后依据实际观察继续任务或回答。可执行块应独占本次动作。完成任务时直接输出最终回答。
 parallel: |-
   将相互独立且可并行的工具调用或委派作为多个独立的原生工具调用放在同一响应中。依赖前序结果或修改同一文件、对象、远端资源的操作须分步调用。直接执行 Python 应单独成步。
+automation_proposal_native: |-
+  单独发起一次 create_scheduled_task_proposal 原生工具调用，将用户的定时请求作为字符串参数 request_text。等待实际结果，再使用普通 Markdown 原样展示工具返回的确认提问。
+automation_proposal_text: |-
+  在一个受控执行块中调用提案工具并打印结果，然后等待实际观察。示例：
+  <code>
+  result = create_scheduled_task_proposal(request_text="每天上午九点提醒我查看邮件")
+  print(result)
+  </code>
+  将示例文本替换为用户本轮的定时请求。用普通正文原样展示观察中返回的确认提问。
+parallel_executor:
+  description: 并行执行已授权且相互独立的资源调用，有依赖的操作须分步执行。
+  tasks: 每个任务为一个对象，包含已授权的 tool_name、参数对象 arguments 和可选的 result_key。结果键须全部提供或全部省略。
 parallel_skill: |-
   独立的 {{tool_name}} 调用可以放在同一响应中。各脚本使用同一本次运行工作区。并行写入应使用不同输出路径，写入同一路径或依赖前序产物时须分步。
 read_only: |-

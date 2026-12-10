@@ -815,9 +815,18 @@ class JiuwenAdapter(AgentCoreAdapter):
             for history in _get_authorized_history(self.run_info) or ()
         )
         from nexent.core.agents.cores.jiuwen.protocol import NATIVE_PROTOCOL_INSTRUCTION
-        from nexent.core.agents.prompt.policies import business_system_instructions
+        from nexent.core.agents.prompt.policies import business_system_instructions, with_automation_tool_policy
+        from nexent.core.tools.create_scheduled_task_tool import CreateScheduledTaskProposalTool
 
         language = "zh" if getattr(self.run_info.observer, "lang", "en") == "zh" else "en"
+        execution = load_prompt(language, "core/jiuwen") if config.response_mode == "chat" else None
+        automation = None
+        tool_name = CreateScheduledTaskProposalTool.name
+        if (execution is not None and tool_name in self.visible_tool_names
+                and isinstance(self.business_tools.get(tool_name), CreateScheduledTaskProposalTool)):
+            key = "automation_proposal_text" if self.text_protocol else "automation_proposal_native"
+            automation = execution[key]
+        items = with_automation_tool_policy(items, language, automation)
         shared = business_system_instructions(
             config.instructions or config.description, items, language,
             is_subagent=not root_clarification_allowed(self.run_info),
@@ -826,8 +835,7 @@ class JiuwenAdapter(AgentCoreAdapter):
         self._nl2agent_native = creator is not None and not self.text_protocol
         protocol = ""
         if not (self.text_protocol or self.artifact_output or creator is not None):
-            if config.response_mode == "chat":
-                execution = load_prompt(language, "core/jiuwen")
+            if execution is not None:
                 if self.run_info.parallel_child_mode == "read_only":
                     protocol = execution["read_only"]
                 else:
@@ -1107,8 +1115,11 @@ class JiuwenAdapter(AgentCoreAdapter):
                 prepared.append(item)
             return scheduler.forward(prepared, timeout=timeout, max_workers=max_workers)
 
-        card = self._tool_card(name="parallel_executor", description="Execute independent authorized resources concurrently.",
-                        input_params={"type": "object", "properties": {"tasks": {"type": "array", "maxItems": 16,
+        language = "zh" if self.run_info.observer.lang == "zh" else "en"
+        guidance = load_prompt(language, "core/jiuwen")["parallel_executor"]
+        card = self._tool_card(name="parallel_executor", description=guidance["description"],
+                        input_params={"type": "object", "properties": {"tasks": {
+                            "type": "array", "maxItems": 16, "description": guidance["tasks"],
                             "items": {"type": "object", "properties": {"tool_name": {"type": "string"},
                                 "arguments": {"type": "object"}, "result_key": {"type": "string"}},
                                 "required": ["tool_name"], "additionalProperties": False}},

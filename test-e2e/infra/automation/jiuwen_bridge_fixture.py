@@ -80,7 +80,7 @@ def profile_for(url, protocol):
 
 
 @asynccontextmanager
-async def provider(scenario, protocol):
+async def provider(scenario, protocol, *, scheduled_proposal=None):
     """Real local HTTP/SSE, single event loop, no external credentials or threads."""
     state = {"requests": [], "server_errors": [], "first_fragment_no_tool": None, "tool_calls": []}
 
@@ -147,6 +147,21 @@ async def provider(scenario, protocol):
             elif scenario == "portable_unauthorized":
                 call["function"]["name"] = "unapproved_tool"
                 content, calls = "", [call]
+            if scheduled_proposal is not None:
+                request, question = scheduled_proposal
+                if first and protocol == "native":
+                    call["function"].update(
+                        name="create_scheduled_task_proposal",
+                        arguments=json.dumps({"request_text": request}, ensure_ascii=False),
+                    )
+                    content, calls = "", [call]
+                elif first:
+                    content = (
+                        f"<code>\nresult = create_scheduled_task_proposal(request_text={request!r})\n"
+                        "print(result)\n</code>"
+                    )
+                else:
+                    content = f"<final_answer>{question}</final_answer>" if protocol == "code" else question
             if scenario == "creator" and first:
                 code = 'print(\'<nl2a>{"subtype":"requirement_clarification","agent_id":42,"questions":[]}</nl2a>\')'
                 content = "" if protocol == "native" else "<code>" + code + "</code>"

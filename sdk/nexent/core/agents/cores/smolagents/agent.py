@@ -298,7 +298,8 @@ class NexentAgent(AgentResources):
             from nexent.core.agents.cores.nl2agent_prompt import nl2agent_protocol
             from nexent.core.agents.cores.nl2skill_prompt import nl2skill_protocol
             from nexent.core.agents.cores.smolagents.prompt import (
-                assemble_portable_prompt, skill_creator_stage_templates, with_collaboration_examples,
+                assemble_portable_prompt, skill_creator_stage_templates, with_builtin_tool_protocols,
+                with_collaboration_examples,
             )
 
             context_items = apply_model_visible_tool_schemas_to_context_items(
@@ -369,6 +370,11 @@ class NexentAgent(AgentResources):
                     ProcessType.OTHER,
                     json.dumps({"event": "prompt_tool_registry", **dict(effective_prompt_tools.audit)}),
                 )
+            if agent_config.response_mode == "chat":
+                visible_tools = tool_list if effective_prompt_tools is None else [
+                    tool for tool in tool_list if tool.name in visible_names
+                ]
+                context_items = with_builtin_tool_protocols(context_items, prompt_language, visible_tools)
             context_runtime = ManagedContextRuntime(
                 context_manager,
                 items=(with_common_behavior(context_items, language,

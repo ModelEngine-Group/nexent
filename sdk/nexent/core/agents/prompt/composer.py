@@ -11,7 +11,7 @@ from ...prompts import load_prompt
 from ..context.models import ContextItemInput, ContextItemType
 from .bundle import AgentPromptBundle, _thaw
 from .knowledge import render_knowledge_base_summaries, render_knowledge_scope_resources
-from .policies import with_common_behavior
+from .policies import automation_tool_policy_item, with_common_behavior
 
 
 EXECUTOR_CONTEXT_IDS = frozenset({"system:sandbox_workspace_guidance", "system:restricted_python_execution"})
@@ -248,8 +248,7 @@ class AgentPromptComposer:
             inputs.append(self.memory_tool_policy_item(language))
 
         if enable_automation_tool_policy:
-            policy = load_prompt(language, "agent/automation_tool_policy")["policy"]
-            add_system("automation_tool_policy", policy, 95, 34, "platform")
+            inputs.append(automation_tool_policy_item(language))
 
         if knowledge_scope is not None:
             policy = load_prompt(language, "agent/knowledge_scope")["policy"]

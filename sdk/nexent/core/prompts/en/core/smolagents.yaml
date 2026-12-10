@@ -77,6 +77,17 @@ final_answer:
     ## Current Task
     {{task}}
 
+builtin_tools:
+  automation_proposal: |-
+    For a scheduling request, put the proposal call and its print in one executable block, then wait for the observation. For example:
+    <code>
+    result = create_scheduled_task_proposal(request_text="Remind me to check email every day at 9 AM")
+    print(result)
+    </code>
+    Replace the example request with the user's current scheduling request. Put the observed confirmation question in the <final_answer>...</final_answer> envelope.
+  parallel_executor: |-
+    In a code action, call parallel_executor with a list of tuples. Each tuple contains an authorized tool or Agent callable and its keyword arguments, with an optional result key as the third element. For example, the call shape is `parallel_executor(tasks=[(tool_a, args_a), (tool_b, args_b)])`. Replace the placeholders with authorized callables and their actual arguments. Use the same tuple format throughout one call.
+
 resource_examples:
   worker_agent: |-
     <code>
