@@ -4,7 +4,7 @@
 
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
@@ -238,12 +238,39 @@ export default function GroupMembersPanel({
     () => new Set(members.map((member) => member.id)),
     [members]
   );
+  // Members of the one target group, when exactly one is picked. The viewed
+  // group's request is reused when it is that target; another target shares
+  // the "group-members" cache entry of the subtree requests above.
+  const soleTargetId = targetGroupIds.length === 1 ? targetGroupIds[0] : null;
+  const soleTargetIsViewedGroup = soleTargetId === group.group_id;
+  const soleTargetMembersQuery = useQuery({
+    queryKey: ["group-members", soleTargetId],
+    queryFn: () => getGroupMembers(soleTargetId!),
+    enabled: soleTargetId !== null && !soleTargetIsViewedGroup,
+  });
+  const soleTargetMemberIds = useMemo(() => {
+    // No target picked: the dialog cannot be submitted then, so the list keeps
+    // hiding the viewed group's own members until a target is chosen.
+    if (soleTargetId === null) return memberIds;
+    if (soleTargetIsViewedGroup) return memberIds;
+    // Until the target's members are known, hiding the viewed group's members
+    // would hide the wrong people and offer the ones already in the target.
+    // Hide nobody and let the list settle when the request answers.
+    const targetMembers = soleTargetMembersQuery.data;
+    if (!targetMembers) return new Set<string>();
+    return new Set(targetMembers.map((member) => member.id));
+  }, [
+    soleTargetId,
+    soleTargetIsViewedGroup,
+    soleTargetMembersQuery.data,
+    memberIds,
+  ]);
   // While every target group already contains a user, that user is already
   // fully covered and is hidden. As soon as one extra group is picked the
   // filter must relax to "not in every target", otherwise the users this
   // dialog exists to move would disappear the moment a second group is added.
   const fullyCoveredIds = useMemo(() => {
-    if (targetGroupIds.length <= 1) return memberIds;
+    if (targetGroupIds.length <= 1) return soleTargetMemberIds;
     const covered = new Set<string>();
     for (const user of allUsers) {
       const userGroups = new Set(user.group_ids ?? []);
@@ -252,7 +279,7 @@ export default function GroupMembersPanel({
       }
     }
     return covered;
-  }, [allUsers, memberIds, targetGroupIds]);
+  }, [allUsers, soleTargetMemberIds, targetGroupIds]);
   const availableUsers = useMemo(
     () => allUsers.filter((user) => !fullyCoveredIds.has(user.id)),
     [allUsers, fullyCoveredIds]

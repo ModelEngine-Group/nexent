@@ -20,6 +20,7 @@ const fixtures = vi.hoisted(() => ({
   updateGroup: vi.fn(),
   updateMembers: vi.fn(),
   addUser: vi.fn(),
+  addUsers: vi.fn(),
   refetch: vi.fn(),
   authRefetch: vi.fn(async () => undefined),
   viewerId: "viewer",
@@ -149,6 +150,9 @@ vi.mock("@/services/groupService", async (importOriginal) => ({
   updateGroup: fixtures.updateGroup,
   deleteGroup: vi.fn(),
   addUserToGroup: fixtures.addUser,
+  // GroupMembersPanel adds a user to several groups in one call and receives
+  // one result row per group; UserList still uses the single-group function.
+  addUserToGroups: fixtures.addUsers,
   removeUserFromGroup: vi.fn(),
   getGroupMembers: vi.fn(async () => [fixtures.users[0]]),
   updateGroupMembers: fixtures.updateMembers,
@@ -158,6 +162,15 @@ beforeEach(() => {
   fixtures.provider = "cas";
   fixtures.viewerId = "viewer";
   vi.clearAllMocks();
+  fixtures.addUsers.mockImplementation(
+    async (userId: string, groupIds: number[]) =>
+      groupIds.map((groupId) => ({
+        group_id: groupId,
+        user_id: userId,
+        group_user_id: 1,
+        already_member: false,
+      }))
+  );
 });
 function groupView() {
   return render(
@@ -296,15 +309,31 @@ describe("resource identity operations", () => {
       screen.getByRole("button", { name: "tenantResources.groups.addMember" })
     );
     const dialog = await screen.findByRole("dialog");
-    const selector = within(dialog).getByRole("combobox");
-    fireEvent.mouseDown(selector);
-    fireEvent.change(selector, { target: { value: "b@test" } });
-    const options = await screen.findAllByText("同名用户");
-    fireEvent.click(options[options.length - 1]);
+    // The dialog opens with the viewed group as its only target, so that
+    // group's own member is already covered and hidden; only the other
+    // same-named user is offered.
+    expect(within(dialog).queryByText("a@test")).toBeNull();
+    expect(within(dialog).getByText("b@test")).toBeInTheDocument();
+    // The picker filters by email.
+    const search = within(dialog).getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "nobody@test" } });
+    expect(within(dialog).queryByText("b@test")).toBeNull();
+    fireEvent.change(search, { target: { value: "b@test" } });
+    expect(within(dialog).getByText("b@test")).toBeInTheDocument();
+    // The picker is a table, so a row is chosen with its checkbox rather than
+    // by clicking the CAS display name.
+    fireEvent.click(
+      within(dialog).getByRole("checkbox", { name: "Select row" })
+    );
     fireEvent.click(
       within(dialog).getByRole("button", { name: "common.confirm" })
     );
-    await waitFor(() => expect(fixtures.addUser).toHaveBeenCalledWith(7, "b"));
+    await waitFor(() =>
+      expect(fixtures.addUsers).toHaveBeenCalledWith("b", [7])
+    );
+    // One request for the user and every target group, not one per group.
+    expect(fixtures.addUsers).toHaveBeenCalledTimes(1);
+    expect(fixtures.addUser).not.toHaveBeenCalled();
   });
   it("edits name and description from the tree node without touching members", async () => {
     groupView();

@@ -17,11 +17,13 @@ const { Text } = Typography;
 interface GroupTreeDataNode {
   key: number;
   value: number;
-  title: string;
+  /** Option content in the dropdown: the plain name, plus its reason when disabled. */
+  title: React.ReactNode;
+  /** Plain group name; the dropdown search matches against it. */
   name: string;
+  /** Disambiguated name, used as the label of a selected value in multi-select mode. */
   displayName: string;
   disabled: boolean;
-  disabledLabel?: string;
   children: GroupTreeDataNode[];
 }
 
@@ -45,6 +47,22 @@ export interface GroupTreeSelectProps {
   style?: React.CSSProperties;
 }
 
+function renderOptionTitle(
+  name: string,
+  disabledReason?: string
+): React.ReactNode {
+  // Enabled options stay single-line; a disabled one carries its reason underneath.
+  if (!disabledReason) return <span>{name}</span>;
+  return (
+    <div className="flex flex-col py-0.5">
+      <span>{name}</span>
+      <Text type="secondary" className="text-xs">
+        {disabledReason}
+      </Text>
+    </div>
+  );
+}
+
 function toDataNodes(
   nodes: GroupTreeNode[],
   displayNames: Map<number, string>,
@@ -54,11 +72,10 @@ function toDataNodes(
   return nodes.map((node) => ({
     key: node.group_id,
     value: node.group_id,
-    title: node.group_name,
+    title: renderOptionTitle(node.group_name, disabledLabels[node.group_id]),
     name: node.group_name,
     displayName: displayNames.get(node.group_id) ?? node.group_name,
     disabled: disabledIds.has(node.group_id),
-    disabledLabel: disabledLabels[node.group_id],
     children: toDataNodes(
       node.children,
       displayNames,
@@ -72,10 +89,14 @@ function toDataNodes(
  * Shared group tree dropdown (antd TreeSelect).
  *
  * Options render as a plain indented tree: the hierarchy already conveys where
- * a group sits, so the full name path is not repeated under each option nor in
- * the selected value. A disabled option still shows its reason text, and
- * multi-select tags keep the tenant-wide disambiguated display name so
- * same-named groups stay distinguishable once flattened into tags.
+ * a group sits, so the full name path is not repeated under each option. A
+ * disabled option still shows its reason text. Multi-select tags are
+ * flattened, so they carry the tenant-wide disambiguated display name instead
+ * and same-named groups stay distinguishable.
+ *
+ * The option content lives in each node's `title` rather than in
+ * `treeTitleRender`: the tree-select also uses `treeTitleRender` to label a
+ * selected value, which would put the plain name back on every tag.
  * The component only reads data; business writes stay with the caller.
  */
 export default function GroupTreeSelect({
@@ -97,15 +118,20 @@ export default function GroupTreeSelect({
   });
   const flat = groups ?? internal.flat;
 
-  const treeData = useMemo(() => {
-    const displayNames = buildDisplayNameMap(flat);
-    return toDataNodes(
-      buildGroupTree(flat),
-      displayNames,
-      new Set(disabledIds ?? []),
-      disabledLabels ?? {}
-    );
-  }, [flat, disabledIds, disabledLabels]);
+  // Disambiguated names are computed once: every node carries its own, and
+  // the selected tags read from the same map.
+  const displayNames = useMemo(() => buildDisplayNameMap(flat), [flat]);
+
+  const treeData = useMemo(
+    () =>
+      toDataNodes(
+        buildGroupTree(flat),
+        displayNames,
+        new Set(disabledIds ?? []),
+        disabledLabels ?? {}
+      ),
+    [flat, displayNames, disabledIds, disabledLabels]
+  );
 
   // IDs the picker cannot resolve to a live group. A resource may still carry
   // IDs of groups that were deleted after the grant was written, and those
@@ -119,13 +145,15 @@ export default function GroupTreeSelect({
   );
 
   // With treeCheckStrictly the checkable value is {value,label}[]; keep the
-  // external contract as plain number[] so callers stay ID-driven.
+  // external contract as plain number[] so callers stay ID-driven. The tag
+  // label is the disambiguated name: two same-named groups would otherwise be
+  // indistinguishable once flattened into tags.
   const selectValue = multiple
     ? (Array.isArray(value) ? value : [])
         .filter((id) => knownIds.has(id))
         .map((id) => ({
           value: id,
-          label: flat.find((g) => g.group_id === id)?.group_name ?? String(id),
+          label: displayNames.get(id) ?? String(id),
         }))
     : ((value as number | null | undefined) ?? undefined);
 
@@ -156,20 +184,9 @@ export default function GroupTreeSelect({
       treeCheckStrictly={multiple}
       treeDefaultExpandAll
       showSearch={{ treeNodeFilterProp: "name" }}
-      treeNodeLabelProp="displayName"
-      treeTitleRender={(node) => {
-        const data = node as unknown as GroupTreeDataNode;
-        // Disabled options carry the reason; enabled ones stay single-line.
-        if (!data.disabledLabel) return <span>{data.name}</span>;
-        return (
-          <div className="flex flex-col py-0.5">
-            <span>{data.name}</span>
-            <Text type="secondary" className="text-xs">
-              {data.disabledLabel}
-            </Text>
-          </div>
-        );
-      }}
+      // A multi-select tag is read without the tree around it, so it takes the
+      // disambiguated name; a single selection stays the plain name.
+      treeNodeLabelProp={multiple ? "displayName" : "name"}
       placeholder={placeholder}
       allowClear={allowClear}
       disabled={disabled}

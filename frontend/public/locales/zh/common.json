@@ -3250,6 +3250,7 @@
   "tenantResources.invitation.status.RUN_OUT": "已用尽",
   "tenantResources.invitation.status.DISABLE": "已停用",
   "tenantResources.invitation.loadDefaultGroupFailed": "无法加载默认用户组，您可以手动选择用户组。",
+  "tenantResources.invitation.loadGroupsFailed": "无法加载用户组，该邀请码已限定的用户组保持不变。",
   "common.noTenantSelected": "未选择租户",
   "market.comingSoon.title": "智能体市场即将推出",
   "market.comingSoon.description": "从我们的市场中发现并安装预构建的AI智能体。通过使用社区创建的解决方案节省时间。",

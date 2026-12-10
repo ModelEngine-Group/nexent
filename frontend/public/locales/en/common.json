@@ -3361,6 +3361,7 @@
   "tenantResources.invitation.status.RUN_OUT": "Run Out",
   "tenantResources.invitation.status.DISABLE": "Disabled",
   "tenantResources.invitation.loadDefaultGroupFailed": "Unable to load default group. You can manually select groups.",
+  "tenantResources.invitation.loadGroupsFailed": "Could not load the groups. The groups already set on this invitation are kept unchanged.",
   "common.noTenantSelected": "No tenant selected",
   "market.comingSoon.title": "Agent Market Coming Soon",
   "market.comingSoon.description": "Discover and install pre-built AI Agents from our marketplace. Save time by leveraging community-created solutions.",
