@@ -329,7 +329,10 @@ export const InstalledResourceBindingCard: FC<{
     canonicalTool?: Tool
   ) => {
     const ref = candidateRef(item);
-    if (item.resource.candidate.resource_type === "skill" && !versioned) {
+    if (
+      item.resource.candidate.resource_type === "skill" &&
+      (!versioned || (item.bindingStatus !== "bound" && item.draftParams.length))
+    ) {
       setConfiguringRef(ref);
       return;
     }
@@ -1128,6 +1131,21 @@ export const InstalledResourceBindingCard: FC<{
                             <p className="mt-1 text-muted-foreground">
                               {item.resource.candidate.description}
                             </p>
+                            {item.resource.candidate.resource_type === "skill" &&
+                            item.resource.has_config &&
+                            item.bindingStatus !== "bound" ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="mt-2 h-7 text-xs"
+                                aria-label={`${t("nl2agent.resourceBinding.configure", "Configure")} ${item.resource.candidate.name}`}
+                                disabled={isInteractionLocked}
+                                onClick={() => void openResourceConfig(item)}
+                              >
+                                {t("nl2agent.resourceBinding.configure", "Configure")}
+                              </Button>
+                            ) : null}
                           </div>
                         ) : (
                           renderResource(item, id, resource.retrieval_score)

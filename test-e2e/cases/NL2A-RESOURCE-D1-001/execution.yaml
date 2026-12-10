@@ -5,6 +5,8 @@ implementations:
   file: test.test.tsx
   selector: NL2A-RESOURCE-D1-001
 acceptance_bindings:
+  AC-08:
+  - NL2A-RESOURCE-D1-001 > configures the recommended Exa Skill before binding and preserves the draft
   AC-07:
   - NL2A-RESOURCE-D1-001 > preselects a single new Skill or MCP tool when a coverage card refreshes
   - NL2A-RESOURCE-D1-001 > leaves multiple new MCP tools unchecked and retains explicit choices

@@ -133,15 +133,23 @@ vi.mock("@/app/agents/components/capability/tool/ToolConfigModal", () => ({
   ),
 }));
 vi.mock("@/app/agents/components/capability/skill/SkillConfigModal", () => ({
-  default: ({ initialParams }: any) => (
-    <div role="dialog">
+  default: ({ initialParams, onSave, onCancel }: any) => (
+    <form role="dialog" onSubmit={(event) => {
+      event.preventDefault();
+      const values = new FormData(event.currentTarget);
+      onSave(initialParams.map((param: any) => ({ ...param, value: values.get(param.name) })));
+      onCancel();
+    }}>
       <span>Skill configuration</span>
       {initialParams.map((param: any) => (
-        <span key={param.name}>
-          {param.name}: {param.value}
-        </span>
+        <label key={param.name}>
+          <span>{param.name}: {param.value}</span>
+          <input aria-label={param.name} name={param.name} defaultValue={param.value ?? ""} />
+        </label>
       ))}
-    </div>
+      <button type="submit">Save skill configuration</button>
+      <button type="button" onClick={onCancel}>Cancel skill configuration</button>
+    </form>
   ),
 }));
 vi.mock("@/components/resource-picker/KnowledgeDrawer", () => ({
@@ -262,6 +270,57 @@ describe("NL2A-RESOURCE-D1-001", () => {
       })),
       installable_resources: [],
     }],
+  });
+
+  it("configures the recommended Exa Skill before binding and preserves the draft", async () => {
+    const exa = {
+      ...resource("search-web-exa", 89, "skill"),
+      has_config: true,
+      configuration_revision: "exa-schema-v1",
+      form_kind: "SKILL_CONFIG" as const,
+    };
+    const recommendation = { ...coverageCard([exa]), purpose: "recommend" as const };
+    mock.fetchSkillById.mockResolvedValue({
+      success: true,
+      data: { config_schemas: [{ name: "exa_api_key", type: "string", required: true }] },
+    });
+    mock.fetchSkillInstances.mockResolvedValue({ success: true, data: [] });
+    const view = render(<InstalledResourceBindingCard
+      key="recommend" payload={recommendation} unifiedPayload={recommendation}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Configure search-web-exa" }));
+    let dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("textbox", { name: "exa_api_key" })).toHaveValue("");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "exa_api_key" }), {
+      target: { value: "fixture-exa-key" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save skill configuration" }));
+    expect(mock.saveSkillInstance).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "nl2agent.coverage.use" }));
+    const transition = mock.append.mock.calls[0][0];
+    expect(transition.metadata.custom.nl2agentCardAction.action).toBe("use_recommendation");
+    expect(transition.metadata.custom.nl2agentCardAction.result).toEqual({
+      card_id: recommendation.card_id, state_version: recommendation.state_version,
+    });
+    transition.runConfig.custom.onRunStarted();
+
+    const binding: Nl2aUnifiedResourcesPayload = {
+      ...recommendation, purpose: "bind", card_id: "binding-card",
+      previous_card_id: recommendation.card_id, state_version: 3,
+    };
+    view.rerender(<InstalledResourceBindingCard key="bind" payload={binding} unifiedPayload={binding} />);
+    fireEvent.click(screen.getByRole("button", { name: "Configure search-web-exa" }));
+    dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("textbox", { name: "exa_api_key" })).toHaveValue("fixture-exa-key");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel skill configuration" }));
+    expect(mock.fetchSkillById).toHaveBeenCalledTimes(1);
+    expect(mock.saveSkillInstance).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /^Bind selected/ }));
+    await waitFor(() => expect(mock.saveSkillInstance).toHaveBeenCalledExactlyOnceWith(
+      89, 42, true, 0, { exa_api_key: "fixture-exa-key" },
+    ));
   });
 
   it("preselects a single new Skill or MCP tool when a coverage card refreshes", () => {

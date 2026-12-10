@@ -24,7 +24,9 @@ feature:
       remain capability checks. Recommendations use the authorized available-resource
       catalog without knowledge-provider queries; knowledge scope is loaded and checked
       during configuration and binding, and saved configuration readiness is checked
-      before dependent prompt generation.
+      before dependent prompt generation. Configurable Skills expose their form on
+      the recommendation card; draft values carry over to the binding card when the
+      resource and parameter schema stay the same.
   - rule_id: F-045-RULE-03
     description: NL2Agent exposes the unified instruction field as prompt in model
       tools, context and results; uses prompt throughout backend, SDK and frontend
