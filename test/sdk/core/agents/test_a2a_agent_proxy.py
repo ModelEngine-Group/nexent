@@ -645,7 +645,7 @@ class TestExternalA2AAgentProxy:
         proxy = ExternalA2AAgentProxy(self._make_info(protocol_type=PROTOCOL_JSONRPC))
         body = proxy._build_request_body(PROTOCOL_JSONRPC, "test query")
         assert body["jsonrpc"] == "2.0"
-        assert body["method"] == "SendMessage"
+        assert body["method"] == "SendStreamingMessage"
         assert "params" in body
         assert body["params"]["message"]["parts"][0]["text"] == "test query"
 
@@ -1782,7 +1782,6 @@ class TestExternalA2AAgentWrapper:
         wrapper = ExternalA2AAgentWrapper(self._make_info())
         assert wrapper.name == "WrapperAgent"
         assert wrapper.description == "External A2A agent: WrapperAgent"
-        assert wrapper._proxy is None
         assert wrapper.get_runtime_metadata() == {}
 
     def test_invalid_display_name_uses_shared_alias_without_changing_card(self):

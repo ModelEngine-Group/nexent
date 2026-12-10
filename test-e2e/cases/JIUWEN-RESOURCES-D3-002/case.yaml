@@ -73,11 +73,12 @@ case:
       paired, and all owned resources are reclaimed. A timed-out child leaves other calls able to complete.
       Parent cancellation stops all three active programs, publishes no file and releases their Kernel leases.
   - order: 7
-    action: Exercise native AgentCard dispatch and Jiuwen A2A over JSON-RPC and HTTP+JSON. Stream remote artifact
-      fragments, then exercise a failed terminal state, a partial stream timeout and parent cancellation.
+    action: Exercise native AgentCard dispatch and Smolagents delegation over JSON-RPC and HTTP+JSON. Stream remote
+      artifact fragments, then exercise a failed Jiuwen terminal state, a partial stream timeout and parent cancellation.
     expected: Authorized local and remote calls use unique native sessions. Remote endpoints receive trusted identity
-      and bound authentication. Live and restored child cards contain one completed answer. Failed or interrupted
-      calls expose the existing error or stopped state, and known active remote tasks receive a cancellation request.
+      and bound authentication. Live and restored child cards receive scoped answer previews in order and confirm
+      one complete answer. Failed or interrupted calls retain unconfirmed previews and the existing error or stopped
+      state, and known active remote tasks receive a cancellation request.
   - order: 8
     action: In one native model response, invoke the same authorized Skill twice and an authorized workspace script.
       Use distinct output filenames and require all three Docker processes to reach the same workspace barrier.
@@ -109,7 +110,8 @@ case:
     tool/result pairs, child invocation IDs, and final answer.
   - Native Python children execute concurrently in distinct Kernel leases and the same parent workspace, which is reclaimed by the parent.
   - Native AgentCards are removed when their owner ends. Both A2A transports use the received terminal state, and
-    no failed partial response, native event envelope, spoofed identity or duplicate remote message is exposed.
+    no partial response is confirmed as a successful result after failure. Native event envelopes, spoofed identity
+    and duplicate remote messages are not exposed.
   - Parallel Skill scripts preserve provider call IDs and reuse one Skill package and the parent run workspace.
     Each result event contains the exact text sent to the model, including the failure and stdout when a script fails.
     A Python workflow shows one result per script in both live and restored output.
