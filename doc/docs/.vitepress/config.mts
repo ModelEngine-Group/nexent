@@ -550,6 +550,10 @@ export default defineConfig({
                 "link": "/zh/user-guide/home-page"
               },
               {
+                "text": "邀请码使用指南",
+                "link": "/zh/user-guide/invitation-code"
+              },
+              {
                 "text": "工作台",
                 "link": "/zh/user-guide/workbench"
               },
