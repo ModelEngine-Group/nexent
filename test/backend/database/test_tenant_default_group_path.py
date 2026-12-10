@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""A tenant's default group is created with the canonical path of a top-level group."""
+"""A tenant's default group is created by add_group with the canonical path of a top-level group."""
 
 import importlib.machinery
 import sys
@@ -117,7 +117,6 @@ def db(monkeypatch):
 
     monkeypatch.setattr(tenant_db, "get_db_session", _owned_session)
     monkeypatch.setattr(tenant_db, "TenantConfig", _ConfigRow)
-    monkeypatch.setattr(tenant_db, "TenantGroupInfo", _GroupRow)
     monkeypatch.setattr(tenant_db, "get_config_snapshot", lambda: {"MAX_TENANT_COUNT": 5})
     # add_group borrows the same session instead of opening one of its own.
     monkeypatch.setattr(group_db, "get_db_session", lambda db_session=None: nullcontext(db_session))
@@ -143,7 +142,7 @@ def test_default_group_is_created_with_the_path_of_a_top_level_group(db):
 
 
 def test_tenant_still_points_at_its_default_group(db):
-    """Writing the path leaves the rest of the tenant creation as it was."""
+    """Creating the group through add_group leaves the rest of the tenant creation as it was."""
     group_id = tenant_db.create_tenant_with_default_group(TENANT, "Tenant 9", "admin-1")
 
     configs = {row.config_key: row.config_value for row in db.configs}
@@ -155,20 +154,37 @@ def test_tenant_still_points_at_its_default_group(db):
     assert {row.created_by for row in db.rows} == {"admin-1"}
 
 
-def test_default_group_gets_the_same_path_add_group_gives_a_top_level_group(db):
-    """Both places that insert a group write the same path for a group without a parent.
+def test_default_group_is_created_through_add_group_on_the_tenant_session(db, monkeypatch):
+    """Tenant creation hands its default group to add_group on the session it has already opened.
 
-    The default group is written by tenant creation and every other group by
-    add_group. Two writers of one column can drift apart, so the two paths are
-    compared here instead of trusting each to follow the same convention.
+    add_group is the only writer of group rows, so the default group cannot
+    drift from the other groups. It has to borrow the transaction of tenant
+    creation: a transaction of its own would commit the group separately from
+    the tenant, and a failure between the two would leave one of them behind.
     """
-    tenant_db.create_tenant_with_default_group(TENANT, "Tenant 9", "admin-1")
-    default_group = db.groups[0]
+    delegated = MagicMock(wraps=group_db.add_group)
+    monkeypatch.setattr(tenant_db, "add_group", delegated)
+    # Asked without a session, add_group opens a transaction of its own.
+    own_session = _Session()
+    requested_sessions = []
 
-    # Issue the same ID twice, so the two paths are comparable as they are.
-    db.next_group_id = FIRST_GROUP_ID
-    group_db.add_group(tenant_id=TENANT, group_name="Plain", created_by="admin-1", db_session=db)
-    plain_group = db.groups[1]
+    def _borrow_or_open(db_session=None):
+        requested_sessions.append(db_session)
+        return nullcontext(own_session if db_session is None else db_session)
 
-    assert plain_group.group_id == default_group.group_id
-    assert default_group.group_path == plain_group.group_path == f"/{FIRST_GROUP_ID}/"
+    monkeypatch.setattr(group_db, "get_db_session", _borrow_or_open)
+
+    group_id = tenant_db.create_tenant_with_default_group(TENANT, "Tenant 9", "admin-1")
+
+    delegated.assert_called_once_with(
+        tenant_id=TENANT,
+        group_name="Default Group",
+        group_description="Default group created automatically for new tenant",
+        created_by="admin-1",
+        db_session=db,
+    )
+    # The group module borrowed the session of tenant creation and opened none of its own.
+    assert requested_sessions == [db]
+    # One group row, on that session, with the path add_group gives a top-level group.
+    assert [(row.group_id, row.group_path) for row in db.groups] == [(FIRST_GROUP_ID, f"/{FIRST_GROUP_ID}/")]
+    assert group_id == FIRST_GROUP_ID
