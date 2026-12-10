@@ -538,6 +538,8 @@ render_k8s_runtime_config_values() {
     printf '      partProcessorCount: %s\n' "$(yaml_quote "$(env_or_default DP_PART_PROCESSOR_COUNT "3")")"
     echo "nexent-web:"
     echo "  config:"
+    printf '    authCookieSecure: %s\n' "$(yaml_quote "${NEXENT_AUTH_COOKIE_SECURE:-true}")"
+    printf '    shareBaseUrl: %s\n' "$(yaml_quote "${SHARE_BASE_URL:-}")"
     printf '    fileUploadSizeLimit: %s\n' "$(yaml_quote "$(env_or_default FILE_UPLOAD_SIZE_LIMIT "10")")"
 
   } > "$output_file"

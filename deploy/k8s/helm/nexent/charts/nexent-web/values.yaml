@@ -29,6 +29,8 @@ probes:
     failureThreshold: 60
 
 config:
+  authCookieSecure: "true"
+  shareBaseUrl: ""
   proxyTimeoutMs: "600000"
   proxyWsTimeoutMs: "600000"
   sseProxyTimeoutMs: "600000"

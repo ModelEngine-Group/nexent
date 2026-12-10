@@ -53,6 +53,10 @@ spec:
               value: "http://nexent-minio:9000"
             - name: DEPLOYMENT_VERSION
               value: {{ .Values.global.deploymentVersion | quote }}
+            - name: NEXENT_AUTH_COOKIE_SECURE
+              value: {{ .Values.config.authCookieSecure | quote }}
+            - name: SHARE_BASE_URL
+              value: {{ .Values.config.shareBaseUrl | quote }}
             - name: PROXY_TIMEOUT_MS
               value: {{ .Values.config.proxyTimeoutMs | quote }}
             - name: PROXY_WS_TIMEOUT_MS
