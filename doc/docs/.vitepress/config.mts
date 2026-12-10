@@ -111,6 +111,10 @@ export default defineConfig({
                 "link": "/en/user-guide/home-page"
               },
               {
+                "text": "Invitation Code Guide",
+                "link": "/en/user-guide/invitation-code"
+              },
+              {
                 "text": "Workbench",
                 "link": "/en/user-guide/workbench"
               },
@@ -548,6 +552,10 @@ export default defineConfig({
               {
                 "text": "首页",
                 "link": "/zh/user-guide/home-page"
+              },
+              {
+                "text": "邀请码使用指南",
+                "link": "/zh/user-guide/invitation-code"
               },
               {
                 "text": "工作台",

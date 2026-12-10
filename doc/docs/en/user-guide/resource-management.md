@@ -284,6 +284,8 @@ Filters only narrow resources the current account can already view. They do not 
 
 Nexent platform uses an invitation code mechanism to control new user registration, ensuring platform security and controllability.
 
+See the [Invitation Code Guide](./invitation-code.md) for first-time setup, code creation, and registration.
+
 ### 5.1 Generating Invitation Codes
 
 - Super Administrators can go to "Tenant Resources" → "Select Tenant" → "Invitation Code"
