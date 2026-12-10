@@ -3099,10 +3099,13 @@ deployment_https_materialize_custom_cert() {
 }
 
 deployment_https_prepare() {
+  local target="${1:-docker}"
   case "$DEPLOYMENT_HTTPS_MODE" in
     disabled)
       deployment_update_env_var_file "$(deployment_env_dir)/.env" "NEXENT_HTTPS_MODE" disabled
-      deployment_update_env_var_file "$(deployment_env_dir)/.env" "NEXENT_AUTH_COOKIE_SECURE" false
+      if [ "$target" = docker ]; then
+        deployment_update_env_var_file "$(deployment_env_dir)/.env" "NEXENT_AUTH_COOKIE_SECURE" false
+      fi
       return 0
       ;;
     self-signed)
@@ -3117,7 +3120,9 @@ deployment_https_prepare() {
   esac
   if [ "$DEPLOYMENT_HTTPS_MODE" != "disabled" ]; then
     deployment_update_env_var_file "$(deployment_env_dir)/.env" "NEXENT_HTTPS_MODE" "$DEPLOYMENT_HTTPS_MODE"
-    deployment_update_env_var_file "$(deployment_env_dir)/.env" "NEXENT_AUTH_COOKIE_SECURE" true
+    if [ "$target" = docker ]; then
+      deployment_update_env_var_file "$(deployment_env_dir)/.env" "NEXENT_AUTH_COOKIE_SECURE" true
+    fi
     [ -n "${DEPLOYMENT_HTTPS_SAN_RESOLVED:-}" ] && deployment_update_env_var_file "$(deployment_env_dir)/.env" "NEXENT_HTTPS_SAN" "$DEPLOYMENT_HTTPS_SAN_RESOLVED"
     # Persist the passphrase so subsequent non-interactive runs can decrypt
     # the same custom key without prompting again.

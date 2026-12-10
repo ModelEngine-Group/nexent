@@ -885,7 +885,8 @@ def test_web_chart_declares_delayed_startup_probe() -> None:
 
 @pytest.mark.parametrize("mode,scheme", [("disabled", "HTTP"), ("self-signed", "HTTPS"), ("custom", "HTTPS")])
 def test_web_exposes_one_port_and_matching_probes(chart_dirs, mode, scheme):
-    args = [*_application_dynamic_args(), "--set", f"global.webHttpsMode={mode}", "--set", "global.webBasePath=/team/web"]
+    args = [*_application_dynamic_args(), "--set", f"global.webHttpsMode={mode}",
+            "--set", "global.webBasePath=/team/web", "--set-string", "nexent-web.config.authCookieSecure=false"]
     if scheme == "HTTPS":
         args.extend(["--set", "nexent-web.tls.cert=test-cert,nexent-web.tls.key=test-key"])
     rendered = _template(chart_dirs["application"], "nexent", args)

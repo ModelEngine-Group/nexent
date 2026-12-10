@@ -526,6 +526,7 @@ render_k8s_runtime_config_values() {
     printf '      partProcessorCount: %s\n' "$(yaml_quote "$(env_or_default DP_PART_PROCESSOR_COUNT "3")")"
     echo "nexent-web:"
     echo "  config:"
+    printf '    authCookieSecure: %s\n' "$(yaml_quote "${NEXENT_AUTH_COOKIE_SECURE:-true}")"
     printf '    shareBaseUrl: %s\n' "$(yaml_quote "${SHARE_BASE_URL:-}")"
     printf '    nextPublicShareBaseUrl: %s\n' "$(yaml_quote "${NEXT_PUBLIC_SHARE_BASE_URL:-}")"
     echo "nexent-config:"
@@ -708,7 +709,7 @@ update_values_yaml() {
 
   deployment_apply_image_source
   deployment_prepare_monitoring_env k8s || exit 1
-  deployment_https_prepare || exit 1
+  deployment_https_prepare k8s || exit 1
   deployment_render_helm_values "$GENERATED_VALUES"
   deployment_render_helm_values "$INFRASTRUCTURE_GENERATED_VALUES"
   render_k8s_runtime_config_values "$GENERATED_RUNTIME_VALUES"

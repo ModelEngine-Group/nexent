@@ -22,6 +22,56 @@ from services.nl2agent_state_service import ResourceScope, ResourceStateError
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("confirmed", "extra_fields"), [
+    (True, {}),
+    (False, {}),
+    (True, {"selected_resource_refs": []}),
+    (True, {"requirements": [{"requirement_id": "weather", "query": "Find weather"}]}),
+])
+async def test_user_confirmed_refresh_accepts_only_the_card_identity(monkeypatch, confirmed, extra_fields):
+    scope = ResourceScope("tenant", "user", 1, "4", "next")
+    requirement = {
+        "query": "Find weather", "accepted": ["skill:9"],
+        "installed": [{"candidate_ref": "skill:9", "user_confirmed": confirmed}],
+    }
+    state = {
+        "conversation_id": "4", "run_id": "previous", "version": 2, "purpose": "generate",
+        "card": {"id": "card", "subtype": "requirement_resources"}, "requirements": {"weather": requirement},
+    }
+    monkeypatch.setattr(shared_flow, "read_resource_state", AsyncMock(return_value=state))
+
+    async def update(_scope, change):
+        updated = change(state)
+        state.update(updated)
+        return state
+
+    monkeypatch.setattr(shared_flow, "update_resource_state", update)
+    next_card = {"card": {"subtype": "requirement_resources"}}
+    continuation = AsyncMock(return_value=next_card)
+    recheck = AsyncMock()
+    action = "refresh_user_confirmed_coverage"
+    payload = ResourceCardAction(card_id="card", state_version=2, **extra_fields)
+
+    async def refresh():
+        return await shared_flow.apply_card_action(
+            scope, "requirement_resources", action, payload, authorized_batch=AsyncMock(),
+            repository_rechecks=recheck, bound_refs=AsyncMock(), continue_requirements=continuation,
+        )
+
+    if confirmed and not extra_fields:
+        assert await refresh() == next_card
+        assert state["version"] == 3 and state["previous_card_id"] == "card"
+        assert state["requirements"] == {"weather": requirement}
+        continuation.assert_awaited_once_with(scope, state, action)
+    else:
+        with pytest.raises(ResourceStateError, match="invalid_resource_action"):
+            await refresh()
+        assert state["version"] == 2
+        continuation.assert_not_awaited()
+    recheck.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_coverage_card_distinguishes_existing_and_uninstalled_repository_mcps(monkeypatch):
     # This fixture isolates installation-status rendering; source authorization
     # is covered with complete resource declarations in its dedicated suite.

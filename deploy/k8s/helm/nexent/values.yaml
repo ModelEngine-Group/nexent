@@ -137,6 +137,8 @@ nexent-mcp:
 nexent-gateway:
   enabled: true
   replicaCount: 1
+  # The application chart supplies the Web cookie setting to the Gateway Deployment.
+  deploymentRenderedByParent: true
 nexent-web:
   enabled: true
   replicaCount: 1

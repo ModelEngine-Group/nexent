@@ -5,6 +5,7 @@ import type { ClarificationResponse } from "@/types/clarification";
 import { API_ENDPOINTS, ApiError, fetchWithErrorHandling } from "./api";
 
 import { chatConfig } from "@/const/chatConfig";
+import { getConversationResourceLimitMessage } from "@/const/errorMessageI18n";
 import type {
   ApiMessageAnnotation,
   ConversationListResponse,
@@ -1591,6 +1592,15 @@ export const conversationService = {
 
       return response.body.getReader();
     } catch (error: any) {
+      if (error instanceof ApiError) {
+        const limitMessage = getConversationResourceLimitMessage(
+          error,
+          translate
+        );
+        if (limitMessage) {
+          throw new ApiError(error.code, limitMessage, error.details);
+        }
+      }
       if (
         error instanceof ApiError &&
         error.code === "analysis_model_not_available"

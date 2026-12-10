@@ -1291,6 +1291,18 @@ assert_contains "$(cat "$HTTPS_HELM_VALUES")" $'  tls:\n    cert: |' "Web must r
 assert_not_contains "$(cat "$HTTPS_HELM_VALUES")" 'nexent-nginx:' "Web must own the TLS listener"
 assert_contains "$(cat "$HTTPS_HELM_VALUES")" "BEGIN CERTIFICATE" "helm values should embed the certificate content"
 
+# Preparing Kubernetes TLS must preserve the operator's cookie policy for later deployments.
+(
+  DEPLOYMENT_ROOT_ENV="$HTTPS_TEST_DIR/.env"
+  printf 'NEXENT_AUTH_COOKIE_SECURE=false\n' > "$DEPLOYMENT_ROOT_ENV"
+  deployment_https_prepare k8s
+  assert_eq false "$(deployment_get_env_var_file "$DEPLOYMENT_ROOT_ENV" NEXENT_AUTH_COOKIE_SECURE)" "Kubernetes HTTPS must preserve the configured HTTP cookie setting"
+  DEPLOYMENT_HTTPS_MODE=disabled
+  deployment_update_env_var_file "$DEPLOYMENT_ROOT_ENV" NEXENT_AUTH_COOKIE_SECURE true
+  deployment_https_prepare k8s
+  assert_eq true "$(deployment_get_env_var_file "$DEPLOYMENT_ROOT_ENV" NEXENT_AUTH_COOKIE_SECURE)" "Kubernetes HTTP must preserve Secure cookies behind a TLS proxy"
+)
+
 # Reset to disabled for the summary path
 deployment_prepare_config --components infrastructure,application --port-policy production --app-version latest
 assert_eq "disabled" "$DEPLOYMENT_HTTPS_MODE" "HTTPS mode should reset to disabled after re-prepare"
