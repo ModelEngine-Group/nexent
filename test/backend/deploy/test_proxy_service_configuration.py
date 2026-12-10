@@ -3,6 +3,7 @@
 """Regression tests for indexing and Northbound proxy configuration."""
 
 import os
+import shutil
 import subprocess
 
 import pytest
@@ -28,11 +29,7 @@ def run_bash(script, env):
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize(
-    "configured,expected",
-    [("", GATEWAY_URL), ("http://nexent-northbound:5013/api", GATEWAY_URL), (REMOTE_URL, REMOTE_URL)],
-)
-def test_k8s_renders_the_effective_web_northbound_url(tmp_path, configured, expected):
+def render_k8s_runtime_values(tmp_path, env):
     generated_values = tmp_path / "runtime-values.yaml"
     script = "\n".join(
         shell_function("k8s", name)
@@ -49,9 +46,59 @@ DEPLOY_ROOT="$PWD/deploy"
 SQL_INIT_FILE="$DEPLOY_ROOT/sql/init.sql"
 render_k8s_runtime_config_values "$FIXTURE_VALUES"
 '''
-    run_bash(script, {"NORTHBOUND_API_SERVER": configured, "FIXTURE_VALUES": generated_values.as_posix()})
+    run_bash(script, {**env, "FIXTURE_VALUES": generated_values.as_posix()})
+    return generated_values
+
+
+@pytest.mark.parametrize(
+    "configured,expected",
+    [("", GATEWAY_URL), ("http://nexent-northbound:5013/api", GATEWAY_URL), (REMOTE_URL, REMOTE_URL)],
+)
+def test_k8s_renders_the_effective_web_northbound_url(tmp_path, configured, expected):
+    generated_values = render_k8s_runtime_values(tmp_path, {"NORTHBOUND_API_SERVER": configured})
     config = yaml.safe_load(generated_values.read_text(encoding="utf-8"))["nexent-common"]["config"]
     assert config["services"]["northboundServer"] == expected
+
+
+@pytest.mark.parametrize(
+    "cookie_setting,share_url,expected_cookie",
+    [
+        (None, None, "true"),
+        ("", "", "true"),
+        ("false", "https://share.example.test/nexent", "false"),
+    ],
+)
+def test_k8s_web_receives_cookie_and_share_settings(tmp_path, monkeypatch, cookie_setting, share_url, expected_cookie):
+    helm = shutil.which("helm")
+    if not helm:
+        pytest.skip("Helm is required to render the Web Deployment")
+
+    for name, value in {"NEXENT_AUTH_COOKIE_SECURE": cookie_setting, "SHARE_BASE_URL": share_url}.items():
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+
+    generated_values = render_k8s_runtime_values(tmp_path, {})
+
+    result = subprocess.run(
+        [
+            helm, "template", "nexent", "deploy/k8s/helm/nexent", "-f", str(generated_values),
+            "--set-string", "nexent-common.secrets.jwtSecret=test-only",
+            "--show-only", "charts/nexent-web/templates/deployment.yaml",
+        ],
+        cwd=REPO,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    web = yaml.safe_load(result.stdout)["spec"]["template"]["spec"]["containers"][0]
+    env = {entry["name"]: entry.get("value") for entry in web["env"]}
+    assert env["NEXENT_AUTH_COOKIE_SECURE"] == expected_cookie
+    assert env["SHARE_BASE_URL"] == (share_url or "")
+    assert all("secretRef" not in source for source in web["envFrom"])
 
 
 @pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml"])
