@@ -136,6 +136,39 @@ it("keeps prior rounds on a transient next-page failure and cancels pending read
   expect(signal.aborted).toBe(true);
 });
 
+it("keeps a failed round with no captured nodes before a successful retry", async () => {
+  api.snapshot.mockResolvedValueOnce({
+    snapshot_id: "early-failure",
+    conversation_id: record.conversation_id,
+    trajectory_id: "run-1",
+    root_node_id: null,
+    nodes: [],
+    context_nodes: [],
+    next_cursor: null,
+    coverage: { complete: false },
+    scope: {
+      kind: "execution",
+      complete: true,
+      aggregates: "execution_subtree",
+    },
+  });
+  render(<TrajectoryDrawer row={record} onClose={vi.fn()} />, { wrapper });
+  await userEvent.click(
+    await screen.findByRole("button", { name: "trajectory.loadMore" })
+  );
+  const retry = await screen.findByRole("treeitem", { name: /run-2/ });
+  const emptyRound = screen
+    .getByText("trajectory.noCapturedNodes")
+    .closest("[data-round]");
+  expect(emptyRound).toHaveAttribute("data-round", "1");
+  expect(emptyRound).toHaveTextContent("trajectory.error");
+  expect(
+    emptyRound!.compareDocumentPosition(retry) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  expect(screen.getAllByRole("treeitem")).toEqual([retry]);
+});
+
 it("keeps earlier readable rounds available when the latest execution was cleaned up", async () => {
   render(
     <TrajectoryDrawer

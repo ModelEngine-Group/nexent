@@ -7553,6 +7553,7 @@
   "trajectory.currentExecution": "当前执行",
   "trajectory.loadedRange": "已加载范围",
   "trajectory.noNodes": "没有匹配节点",
+  "trajectory.noCapturedNodes": "本轮未记录调用节点",
   "trajectory.previousSegment": "上一段",
   "trajectory.nextSegment": "下一段",
   "trajectory.inputTokens": "输入 Token",

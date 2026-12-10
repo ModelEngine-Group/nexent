@@ -6,7 +6,7 @@ import json
 import logging
 from concurrent.futures import Future
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Callable
 
@@ -18,7 +18,7 @@ from starlette.responses import JSONResponse
 
 from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, AgentOperation, AgentRunReference, PreparedAgentRun
 from contracts.constants.environment import (
-    NEXENT_RECOVERY_MODE, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS, RUNTIME_CANCEL_POLL_INTERVAL_SECONDS,
+    NEXENT_AGENT_CORE, NEXENT_RECOVERY_MODE, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS, RUNTIME_CANCEL_POLL_INTERVAL_SECONDS,
 )
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import (
@@ -31,6 +31,7 @@ from nexent.core.concurrency import ManagedTaskSpec, ThreadCapacityExceeded, Thr
 from nexent.core.agents.context.execution_history import ExecutionHistory
 from nexent.core.agents.context.native_history import decode_history_event
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context
+from nexent.monitor.run_timing import RunTiming
 from runtime.adapters.nexent.runner import DeferredAgentRun, agent_run
 from runtime.agentos.prepared_automation import request_automation_proposal
 from runtime.agentos.prepared_evaluation import (
@@ -40,6 +41,7 @@ from runtime.agentos.history_sources import discover_summary_sources
 from runtime.executions import AgentRunConcurrencyExceededError, agent_run_manager
 from runtime.sandbox_runtime import OwnedSandboxRun, release_agentos_sandbox, reserve_agentos_sandbox
 from runtime.thread_management import agent_stream_producer_tasks, runtime_thread_manager
+from runtime.trajectory import record_preparation_failure
 
 logger = logging.getLogger(__name__)
 
@@ -174,7 +176,33 @@ async def _append_event(journal, sequence, kind, payload):
 
 async def _run_snapshot(payload, actor, identity, journal, slot=None):
     options = {"settle_on_cancel": True} if NEXENT_RECOVERY_MODE == "fixed_replicas" else {}
-    info = await load_prepared_run(payload, actor, prepare_run_snapshot, **options)
+    metadata = AgentRunMetadata(
+        user_id=actor.user_id, tenant_id=actor.tenant_id, conversation_id=identity.conversation_id,
+        agent_id=payload.resource.agent_id, query=payload.input.trace_query, language=payload.language,
+        is_debug=False, memory_enabled=bool(payload.memory_enabled), history_count=len(payload.input.history),
+        minio_files_count=len(payload.input.attachment_refs),
+        extra_metadata={"agentos_run_id": identity.run_id},
+    )
+    timing = RunTiming(run_id=identity.run_id)
+    timing.start()
+    info = None
+    try:
+        info = await load_prepared_run(payload, actor, prepare_run_snapshot, **options)
+        return await _run_loaded_snapshot(info, payload, actor, identity, journal, slot, metadata)
+    except Exception as exc:
+        # Once submitted, the SDK worker owns its root, including its own setup failures.
+        if not payload.automation_proposal_only and (info is None or info.thread_future is None):
+            timing.finish()
+            code = exc.detail.get("code") if isinstance(exc, HTTPException) and isinstance(exc.detail, dict) else None
+            failed_metadata = replace(
+                metadata, agent_name=payload.resource.name, agent_version_no=payload.resource.version_no,
+                extra_metadata={**metadata.extra_metadata, "core_type": NEXENT_AGENT_CORE},
+            )
+            await record_preparation_failure(failed_metadata, timing, "runtime", code)
+        raise
+
+
+async def _run_loaded_snapshot(info, payload, actor, identity, journal, slot, metadata):
     from nexent.core.model_service.turn_usage import TurnMetrics
 
     metrics = None if payload.automation_proposal_only else TurnMetrics(identity.run_id)
@@ -208,12 +236,6 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
         if not await _control_io("agentos-prepared-running", mark_running, identity, versions):
             status = "stopped"
             return status
-        metadata = AgentRunMetadata(
-            user_id=actor.user_id, tenant_id=actor.tenant_id, conversation_id=identity.conversation_id,
-            agent_id=payload.resource.agent_id, query=payload.input.trace_query, language=payload.language,
-            is_debug=False, memory_enabled=bool(payload.memory_enabled), history_count=len(payload.input.history),
-            minio_files_count=len(payload.input.attachment_refs), extra_metadata={"agentos_run_id": identity.run_id},
-        )
         checkpoint = payload.historical_context.history_summary if payload.historical_context is not None else None
         history = ExecutionHistory(read_conversation_result=partial(
             _read_execution_result, actor.user_id, actor.tenant_id, identity.conversation_id,

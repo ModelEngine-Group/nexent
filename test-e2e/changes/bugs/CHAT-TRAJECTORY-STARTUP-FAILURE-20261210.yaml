@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-STARTUP-FAILURE-20261210
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-STARTUP-FAILURE-20261210
+  title: 会话在运行准备阶段失败时保留本轮轨迹
+  description: 在已确认归属的首轮任务和已接收运行中记录工作线程启动前的准备失败，历史空快照保留真实轮次及状态。
+  observed_behavior: 准备异常可以终止运行并向聊天返回错误，但没有创建轨迹根节点。历史快照未含节点时详情还会跳过其轮次。
+  expected_behavior: 在原会话冷读本轮唯一的失败根节点和安全失败阶段，正常启动的工作线程沿用原根节点。历史情况依据实际清单和快照展示。
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: 原首轮故障 UT 验证回执，SDK 阶段 UT 从成功交给工作线程的准备记录开始验证。已有 D3 从实际执行智能体开始，未证明准备失败能发布到文件并由 Ops 读取。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [CHAT-TRAJECTORY-STARTUP-FAILURE-D3-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 验证首轮、已接收运行的失败归属及一次采集边界，保留原异常、取消及成功行为。
+    - 验证历史快照没有节点时仍可见该轮及已知状态，缺少归档时不推断原因。
+    reason: 入口、错误传递和显示状态由单元测试覆盖。D3 使用实际采集、文件发布和快照读取，以验证跨组件可见性。
+    test_selectors:
+    - test/backend/runtime/test_preparation_failure_trajectory.py
+    - test/backend/runtime/test_first_conversation.py
+    - test/backend/services/trajectory/test_nodes.py
+    - frontend/tests/component/trajectoryConversation.test.tsx
+    - frontend/tests/component/trajectoryDisplay.test.tsx
+  notes: 可观测性域负责。D3 使用独占临时轨迹目录和本地 OTel 处理器，控制数据库与准备依赖，无需共用资源工厂。用例结束时关闭处理器并释放临时目录。

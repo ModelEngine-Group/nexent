@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: CHAT-TRAJECTORY-STARTUP-FAILURE-D3-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_preparation_failures_publish_separate_readable_turns
+acceptance_bindings:
+  AC-01: [test_preparation_failures_publish_separate_readable_turns]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  Observability owns this self-contained case. The fixture controls admission persistence, the preparation fault
+  and catalog authorization. It owns a local OTel processor, a managed writer, control workers and a temporary
+  archive. Fresh Ops and storage instances read the published files. Teardown shuts down the provider, drains
+  the workers, checks their active count and removes the archive. No remote service or shared asset is required.

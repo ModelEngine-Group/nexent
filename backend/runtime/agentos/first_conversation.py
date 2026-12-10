@@ -14,6 +14,7 @@ from starlette.responses import StreamingResponse
 from contracts.agent import AgentRequest
 from contracts.agentos import MAX_REQUEST_BYTES, AgentResume
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE, SAFE_AGENT_STREAM_ERROR_MESSAGE
+from contracts.constants.environment import NEXENT_AGENT_CORE
 from infrastructure.agent_knowledge_scope import resolve_root_version
 from infrastructure.agent_output.agentos_events import present_public_resume
 from infrastructure.rdb.agent_admission import AdmissionRequestConflict, AdmissionScopeError
@@ -23,11 +24,13 @@ from infrastructure.rdb.first_conversation_submission import (
 from infrastructure.rdb.workbench_skill_records import read_published_workbench_main
 from nexent.core.concurrency import run_blocking
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
+from nexent.monitor import AgentRunMetadata
+from nexent.monitor.run_timing import RunTiming
 from runtime.agentos.conversation_ingress import admit_staged_conversation, project_conversation, sign_outputs
 from runtime.agentos.conversation_preparation import _stage_claimed
 from runtime.agentos.conversation_title import generate_first_title
 from runtime.agentos.resume import resume_run
-from contracts.constants.environment import NEXENT_AGENT_CORE
+from runtime.trajectory import record_preparation_failure
 
 logger = logging.getLogger(__name__)
 FIRST_KEY = re.compile(r"first-[0-9a-f]{32}")
@@ -142,18 +145,36 @@ async def open_first_conversation(payload, request, actor):
 
 
 async def _prepare_job(job):
+    timing = RunTiming(run_id=job.reference.run_id)
+    timing.start()
+    request = None
     try:
         request = AgentRequest.model_validate(job.payload.request)
         prepared = await _stage_claimed(job.payload, request, job.actor, first_job=job)
         await admit_staged_conversation(prepared, job.actor)
     except Exception as exc:
+        timing.finish()
         error_code = "model_capacity_not_configured" if isinstance(exc, ProviderCapabilityUnknown) else None
         if isinstance(exc, HTTPException) and isinstance(exc.detail, dict):
             if exc.detail.get("code") == "model_capacity_not_configured":
                 error_code = "model_capacity_not_configured"
         logger.warning("First conversation preparation failed run_id=%s error=%s status=%s",
                        job.reference.run_id, type(exc).__name__, getattr(exc, "status_code", None))
-        await _io("first-conversation-failure", fail_queued_turn, job, error_code)
+        if await _io("first-conversation-failure", fail_queued_turn, job, error_code):
+            # Older queued records have no resolved root ID. Only native requests
+            # had their requested Agent and explicit version authorized at enqueue.
+            native = request is not None and request.entrypoint != "workbench"
+            metadata = AgentRunMetadata(
+                tenant_id=job.actor.tenant_id, user_id=job.actor.user_id, conversation_id=job.reference.conversation_id,
+                agent_id=job.agent_id or (request.agent_id if native else None),
+                agent_version_no=request.version_no if native else None, query=request.query if request else None,
+                language=job.payload.language, is_debug=False,
+                extra_metadata={
+                    "agentos_run_id": job.reference.run_id, "core_type": NEXENT_AGENT_CORE,
+                    "trajectory_source_message_id": str(job.source.message_id),
+                },
+            )
+            await record_preparation_failure(metadata, timing, "first_turn", error_code)
 
 
 async def recover_first_turns():

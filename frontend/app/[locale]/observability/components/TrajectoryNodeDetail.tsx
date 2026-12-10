@@ -169,7 +169,9 @@ export function TrajectoryNodeDetail({
             </div>
           )}
       </section>
-      {(node.kind === "tool" || node.kind === "model") &&
+      {(node.kind === "tool" ||
+        node.kind === "model" ||
+        (node.kind === "agent" && node.failure_reason)) &&
         (node.status === "failed" || node.status === "error") && (
           <div className="mx-[18px] mt-3">
             <Alert

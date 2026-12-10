@@ -1,0 +1,131 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Read startup failures from the archive produced by the normal Runtime entrypoints."""
+
+import asyncio
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from opentelemetry.sdk.trace import TracerProvider
+from shared.trajectory_exchange import Catalog
+
+from contracts.agentos import AgentRunReference, CompatibilityConversationRun, PreparedAgentRun
+from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.rdb.agent_execution import RunIdentity
+from infrastructure.rdb.conversation_admission_state import SavedUserTurn
+from infrastructure.rdb.first_conversation_submission import FirstTurnJob
+from infrastructure.trace.trajectory_execution import execution_observer
+from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
+from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
+from nexent.core.concurrency import LanePolicy, ManagedThreadSpec, ThreadManager
+from nexent.core.concurrency.context import clear_default_thread_manager, set_default_thread_manager
+from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
+from nexent.monitor import MonitoringConfig, get_agent_monitoring_context, get_monitoring_manager
+from ops.services.trajectory.access import Actor
+from ops.services.trajectory.primitives import ReferenceStore
+from ops.services.trajectory.service import TrajectoryService
+from runtime.agentos import first_conversation, prepared_run
+
+
+pytestmark = [pytest.mark.case_id("CHAT-TRAJECTORY-STARTUP-FAILURE-D3-001"), pytest.mark.stage("D3")]
+OWNER = ServicePrincipal("owner", "source")
+IDENTITY = CaptureIdentity("source", "owner", "123", "7")
+PRIVATE_DETAIL = "controlled-private-startup-detail"
+
+
+@pytest.fixture
+def archive(tmp_path, monkeypatch):
+    with TemporaryDirectory(dir=tmp_path) as directory:
+        root = Path(directory)
+        TrajectoryFileStore.provision(root)
+        store = TrajectoryFileStore(root, authorize=lambda identity: Catalog().resolve(
+            [identity.tenant_id], identity.conversation_id, identity.owner_user_id,
+        ))
+        processor = LocalTrajectoryProcessor(store, get_agent_monitoring_context)
+        tracer = TracerProvider(shutdown_on_exit=False)
+        tracer.add_span_processor(processor)
+        registration = Mock()
+        registration.begin.side_effect = lambda identity, identifier, **options: options["prior_turn"] + 1
+        observer = execution_observer(capturing=True, store=store, repository=registration)
+        manager = get_monitoring_manager()
+        monkeypatch.setattr(manager, "_config", MonitoringConfig(
+            enable_telemetry=True, provider="local_file", local_span_processor=processor,
+            local_execution_observer=observer, export_metrics=False,
+        ))
+        monkeypatch.setattr(manager, "_tracer", tracer.get_tracer("startup-failure-case"))
+        threads = ThreadManager("startup-failure-case", {
+            lane: LanePolicy(lane, 2, 8) for lane in ("control-io", "background-service")
+        })
+        threads.start()
+        set_default_thread_manager(threads)
+        try:
+            processor.start(threads, ManagedThreadSpec("trajectory-writer", "case", close_hook=processor.request_stop))
+            yield root, processor, registration
+        finally:
+            clear_default_thread_manager(threads)
+            tracer.shutdown()
+            drained = asyncio.run(threads.shutdown(timeout=5))
+            assert not drained.stuck_execution_ids and threads.snapshot().active_count == 0
+    assert not root.exists()
+
+
+def test_preparation_failures_publish_separate_readable_turns(archive, monkeypatch):
+    directory, processor, registration = archive
+    conversation_id, agent_id = int(IDENTITY.conversation_id), int(IDENTITY.root_agent_id)
+    submission = CompatibilityConversationRun(
+        request={"query": "First request", "agent_id": agent_id}, idempotency_key="first-" + uuid4().hex,
+    )
+    job = FirstTurnJob(submission, OWNER, AgentRunReference(conversation_id=conversation_id, run_id=uuid4().hex),
+                       SavedUserTurn(1, 0, "CHAT"), uuid4().hex)
+    first_failure = ProviderCapabilityUnknown(PRIVATE_DETAIL)
+    monkeypatch.setattr(first_conversation, "_stage_claimed", AsyncMock(side_effect=first_failure))
+    saved = Mock(return_value=True)
+    monkeypatch.setattr(first_conversation, "fail_queued_turn", saved)
+    asyncio.run(first_conversation._prepare_job(job))
+    saved.assert_called_once_with(job, "model_capacity_not_configured")
+    assert processor.force_flush(5000)
+
+    run = RunIdentity(OWNER.tenant_id, OWNER.user_id, conversation_id, uuid4().hex)
+    payload = PreparedAgentRun.model_validate({
+        "conversation_id": conversation_id, "run_id": run.run_id, "language": "en", "mode": "nexent",
+        "input": {"query": "Next request"},
+        "resource": {"agent_id": agent_id, "version_no": 2, "name": "Controlled Agent", "description": "test",
+                     "prompt_templates": {"system_prompt": "Respond"}},
+        "models": {"llm": {"model_id": 1, "alias": "local", "revision": "fixture"}},
+    })
+    failure = HTTPException(422, detail={"code": "AGENTOS_RESOURCE_UNSUPPORTED", "internal": PRIVATE_DETAIL})
+    monkeypatch.setattr(prepared_run, "prepare_run_snapshot", Mock(side_effect=failure))
+    with pytest.raises(HTTPException) as received:
+        asyncio.run(prepared_run._run_snapshot(payload, OWNER, run, None))
+    assert received.value is failure
+    assert processor.force_flush(5000)
+
+    reader = TrajectoryFileStore(directory, authorize=lambda identity: Catalog().resolve(
+        [identity.tenant_id], identity.conversation_id, identity.owner_user_id,
+    ))
+    runs = reader.manifest(IDENTITY)["runs"]
+    assert [item["turn_no"] for item in runs] == [1, 2]
+    assert len({item["trajectory_id"] for item in runs}) == 2
+    assert [call.args for call in registration.begin.call_args_list] == [
+        (IDENTITY, item["trajectory_id"]) for item in runs
+    ]
+    service = TrajectoryService(reader, Catalog(), ReferenceStore())
+    admin = Actor("admin", OWNER.tenant_id, "OPS")
+    reasons = ("First turn preparation failed (model_capacity_not_configured)",
+               "Agent runtime preparation failed (AGENTOS_RESOURCE_UNSUPPORTED)")
+    for item, reason in zip(runs, reasons, strict=True):
+        assert item["business_status"] == "failed" and item["capture_state"] == "ready"
+        assert item["publication_no"] is not None and item["confirmed_bytes"] > 0
+        assert str(item["root_agent_id"]) == IDENTITY.root_agent_id
+        detail = service.snapshot(admin, IDENTITY.conversation_id, item["trajectory_id"])
+        node, = detail["nodes"]
+        assert node["id"] == detail["root_node_id"] and node["parent_id"] is None
+        assert node["kind"] == "agent" and node["status"] == "failed"
+        assert node["failure_reason"] == reason
+        assert node["model_call_count"] == node["tool_call_count"] == 0
+    files = list(directory.rglob("*.otlp.jsonl"))
+    assert len(files) == len(runs)
+    assert all(PRIVATE_DETAIL.encode() not in path.read_bytes() for path in files)

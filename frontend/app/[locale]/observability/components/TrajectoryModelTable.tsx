@@ -3,6 +3,7 @@
 import { Table } from "antd";
 import type { Key, ReactNode } from "react";
 import { TrajectoryMarkdown } from "./TrajectoryMarkdown";
+import { formatModelCodeBlocks } from "./modelPreviewPages";
 
 export function TrajectoryModelTable<Row extends { key: Key; label: string }>({
   rows,
@@ -59,7 +60,7 @@ export function TrajectoryModelTable<Row extends { key: Key; label: string }>({
 export function TrajectoryModelText({ text }: { text: string }) {
   return (
     <div className="markdown-body trajectory-model-content">
-      <TrajectoryMarkdown text={text} />
+      <TrajectoryMarkdown text={formatModelCodeBlocks(text)} />
     </div>
   );
 }

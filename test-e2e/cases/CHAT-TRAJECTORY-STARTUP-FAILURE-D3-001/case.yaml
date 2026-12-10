@@ -1,0 +1,46 @@
+schema_version: '1.0'
+stage: D3
+module: CHAT-MESSAGE
+case:
+  case_id: CHAT-TRAJECTORY-STARTUP-FAILURE-D3-001
+  feature_id: CHAT-TRAJECTORY
+  requirement_ids: [CHAT-LOCAL-TRAJECTORY-20261103]
+  business_rule_ids: [TRJ-RULE-001, TRJ-RULE-004]
+  title: 会话运行准备失败后可读取原轮次的失败节点
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: 验证已确认归属的准备失败由 Runtime 采集，发布本地文件后通过新的 Ops 读取对象核对轮次及节点。
+  preconditions:
+  - 首轮任务已有会话归属，后续运行已接收。使用隔离的轨迹目录和本地处理器，数据库及故障准备依赖由测试控制。
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: 在同一授权会话分别触发首轮后台任务准备失败和已接收运行的准备失败；刷盘后使用新的存储和查询对象读取两个轮次。
+    expected: 依序得到两个不同的终态执行，每轮有唯一失败根节点，根节点的安全失败原因指明准备阶段与已知错误码，归属于本会话及智能体。
+  expected_results:
+  - 两次归档都可读，根节点状态为失败，失败原因分别定位首轮准备和运行资源准备。两个轮次独立发布。
+  forbidden_side_effects:
+  - 每次只有实际发生的失败根节点；不写入故障依赖的原始敏感消息。
+  - 关闭用例自有的处理器和工作线程，释放临时目录。
+  acceptance:
+  - id: AC-01
+    description: 两次工作线程启动前的准备失败均能在原会话按轮次冷读，每次只发布一个标明准备阶段及安全错误码的失败根节点。
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1, 2]
+  source:
+    spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md
+    acceptance_criteria: [AC-STARTUP-FAILURE-01]
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  integration_boundary:
+  - Runtime 已确认归属的业务入口、SDK 本地采集、实际文件处理器与发布清单，以及新建的 Ops 快照读取对象。
+  observations:
+  - 归属、轮次、发布状态、节点数、根节点类型与状态、失败原因和归档内容。
+  cleanup:
+  - 关闭本地处理器及受管线程，释放独占轨迹目录与读取对象。

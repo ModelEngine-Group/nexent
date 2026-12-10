@@ -55,6 +55,25 @@ def test_failed_model_keeps_safe_reason_and_partial_output():
     assert "failure_reason" not in indexed["retried"]
 
 
+@pytest.mark.parametrize(("status", "diagnostic", "expected"), [
+    ("failed", "First turn preparation failed (model_capacity_not_configured)",
+     "First turn preparation failed (model_capacity_not_configured)"),
+    ("failed", None, None),
+    ("failed", "  ", None),
+    ("completed", "unused diagnostic", None),
+    ("cancelled", "unused diagnostic", None),
+])
+def test_agent_exposes_only_recorded_preparation_failure(status, diagnostic, expected):
+    attrs = {"nexent.business_status": status, "error.message": "private setup details"}
+    if diagnostic is not None:
+        attrs["nexent.preparation.failure_reason"] = diagnostic
+    root = span("root", **attrs)
+    root["status"] = {"code": 2, "message": "private exception text"}
+    nodes, _, _ = build_nodes(request(root), conversation_id="123")
+    assert len(nodes) == 1
+    assert nodes[0].get("failure_reason") == expected
+
+
 @pytest.mark.parametrize(("error", "expected"), [
     ('{"category":"model_timeout"}', "model_timeout"),
     ('{"diagnostic_code":"MODEL_RESPONSE_INCOMPLETE","category":"MODEL_PROTOCOL_ERROR"}',

@@ -98,6 +98,76 @@ it("shows response fields and nested provider choices and copies the original re
   ).toBeVisible();
 });
 
+it("shows multiline model code in delta content and copies the original response", async () => {
+  const user = userEvent.setup();
+  const code = [
+    'result = upload_to_s3(file_path="homepage.html")',
+    "if result:",
+    '    print("<img src=preview.png>", result)',
+  ].join("\n");
+  const source = JSON.stringify({
+    choices: [
+      { delta: { content: `\n\n<code>\n${code}\n</code>`, role: "assistant" } },
+    ],
+  });
+  renderNode({ output: body(source) });
+  const output = section("output");
+  const choices = within(output).getByRole("table", { name: "choices" });
+  const row = within(choices)
+    .getByRole("rowheader", { name: "content" })
+    .closest("tr")!;
+  const block = row.querySelector("pre code");
+  expect(block).toBeVisible();
+  expect(block?.textContent).toContain(code);
+  expect(row.querySelector("img")).toBeNull();
+  await user.click(
+    within(output).getByRole("button", { name: "trajectory.copy" })
+  );
+  expect(await navigator.clipboard.readText()).toBe(source);
+});
+
+it("preserves Markdown around model code and literal tags inside fenced examples", () => {
+  const example = "<code>\nexample()\n</code>";
+  const action = [
+    'document = """',
+    "```",
+    "",
+    "~~~~",
+    "# Literal heading",
+    '"""',
+  ].join("\n");
+  const text = [
+    "## Actions",
+    "",
+    "```xml",
+    example,
+    "```",
+    "",
+    "<code>",
+    action,
+    "</code>",
+    "",
+    "**Next action**",
+    "",
+    "<code>print(document)</code>",
+  ].join("\n");
+  renderNode({ output: body(JSON.stringify({ content: text })) });
+  const output = section("output");
+  expect(
+    within(output).getByRole("heading", { name: "Actions" })
+  ).toBeVisible();
+  expect(within(output).getByText("Next action").tagName).toBe("STRONG");
+  expect(
+    within(output).queryByRole("heading", { name: "Literal heading" })
+  ).toBeNull();
+  expect(
+    Array.from(
+      output.querySelectorAll("pre code"),
+      (block) => block.textContent
+    )
+  ).toEqual([example + "\n", action + "\n", "print(document)\n"]);
+});
+
 it("automatically reads a second chunk when the first contains no response fields", async () => {
   const text = JSON.stringify({ choices: [{ delta: { content: markdown } }] });
   const first = text.slice(0, 4);

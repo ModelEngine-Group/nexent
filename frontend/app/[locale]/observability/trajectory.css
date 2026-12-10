@@ -819,6 +819,10 @@
 .trajectory-model-content pre {
   white-space: pre-wrap;
 }
+.markdown-body.trajectory-model-content pre > code {
+  white-space: inherit;
+  overflow-wrap: anywhere;
+}
 .trajectory-model-content > :last-child {
   margin-bottom: 0;
 }

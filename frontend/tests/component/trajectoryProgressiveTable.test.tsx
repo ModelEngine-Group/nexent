@@ -145,6 +145,55 @@ it.each(["input", "output", "reasoning"])(
   }
 );
 
+it("previews an open model code block and completes it from the next chunk", async () => {
+  const firstLine = "# Literal heading";
+  const secondLine = 'print("**literal emphasis**")';
+  const response = JSON.stringify({
+    choices: [
+      {
+        delta: {
+          content: [
+            "<code>",
+            firstLine,
+            secondLine,
+            "</code>",
+            "",
+            "## After code",
+          ].join("\n"),
+        },
+      },
+    ],
+  });
+  const cut = response.indexOf(firstLine) + firstLine.length;
+  const source = " ".repeat(chunkSize - cut) + response;
+  const { reference, read } = archive(source);
+  content.mockImplementation(async (_conversation, _id, offset) =>
+    read(offset)
+  );
+  render(modelBody("output", reference));
+
+  const partial = await screen.findByRole("table", {
+    name: "trajectory.output",
+  });
+  expect(partial.querySelector("pre code")?.textContent).toBe(firstLine + "\n");
+  expect(within(partial).queryByRole("heading")).toBeNull();
+  expect(screen.getByText("trajectory.partialContent")).toBeVisible();
+  expect(content.mock.calls.map((call) => call[2])).toEqual([0]);
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "trajectory.loadRemainingContent" })
+  );
+  const choices = await screen.findByRole("table", { name: "choices" });
+  expect(choices.querySelector("pre code")?.textContent).toBe(
+    [firstLine, secondLine, ""].join("\n")
+  );
+  expect(choices.querySelector("strong")).toBeNull();
+  expect(
+    within(choices).getByRole("heading", { name: "After code" })
+  ).toBeVisible();
+  expect(content.mock.calls.map((call) => call[2])).toEqual([0, chunkSize]);
+});
+
 it("limits the automatic search for the first row to two 64 KiB chunks", async () => {
   const source =
     " ".repeat(2 * chunkSize) +
@@ -336,33 +385,36 @@ it("moves a short fenced code block intact to the next preview page", async () =
   expect(block?.textContent).toBe(code + "\n");
 });
 
-it.each(["`", "~"])(
-  "keeps a long %s fence literal across pages and resumes Markdown after the closing fence",
-  async (marker) => {
+it.each([
+  { opening: "````text", closing: "````", marker: "`" },
+  { opening: "~~~~text", closing: "~~~~", marker: "~" },
+  { opening: "<code>", closing: "</code>", marker: "~" },
+])(
+  "keeps a long $opening block literal across pages and resumes Markdown after it",
+  async ({ opening, closing, marker }) => {
     const user = userEvent.setup();
-    const fence = marker.repeat(4);
     const literal = [
       "# Literal heading",
       "**literal emphasis**",
       ...(marker === "~" ? ["", "| Example |", "| --- |", "| data |"] : []),
       marker.repeat(3),
-      fence + " not a closer",
+      marker.repeat(4) + " not a closer",
       "still code",
     ].join("\n");
-    const markdown = [
-      fence + "text",
-      "x".repeat(128 * 1024),
-      literal,
-      fence,
-      "",
-      "# After code",
-    ].join("\n");
-    const source = JSON.stringify({ content: markdown });
+    const block = [opening, "x".repeat(128 * 1024), literal, closing, ""].join(
+      "\n"
+    );
+    const source = JSON.stringify({ content: block + "\n# After code" });
     render(modelBody("output", body(source)));
+    const firstPageText = screen
+      .getByRole("table", { name: "trajectory.output" })
+      .querySelector("pre code")?.textContent;
     await user.click(
       screen.getByRole("button", { name: "trajectory.nextTablePage" })
     );
     const table = screen.getByRole("table", { name: "trajectory.output" });
+    const secondPageText = table.querySelector("pre code")?.textContent;
+    expect([firstPageText, secondPageText].join("")).toBe(block);
     expect(table.textContent).toContain(literal);
     expect(table.querySelector("strong, td table")).toBeNull();
     expect(

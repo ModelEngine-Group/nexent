@@ -120,7 +120,7 @@ def _agent_display_name(attrs):
 
 def _failure_reason(kind, attrs, span_status):
     """Expose a bounded diagnostic independently of input and output bodies."""
-    candidates = []
+    candidates = [span_status.get("message"), attrs.get("error.type")]
     if kind == "model":
         encoded = attrs.get("nexent.error")
         if isinstance(encoded, str) and (
@@ -131,13 +131,15 @@ def _failure_reason(kind, attrs, span_status):
             except (ValueError, RecursionError):
                 error = None
             if isinstance(error, dict):
-                candidates.extend(
+                candidates = [
                     error.get(key)
                     for key in ("safe_message", "diagnostic_code", "category")
-                )
+                ] + candidates
+    elif kind == "agent":
+        # Older agent exceptions can contain provider or workspace details.
+        candidates = [attrs.get("nexent.preparation.failure_reason")]
     else:
-        candidates.append(attrs.get("error.message"))
-    candidates.extend((span_status.get("message"), attrs.get("error.type")))
+        candidates.insert(0, attrs.get("error.message"))
     for value in candidates:
         if not isinstance(value, str) or not value.strip():
             continue
@@ -408,7 +410,7 @@ def build_nodes(
                 if f"nexent.availability.{slot}" in attrs
             },
         }
-        if kind in ("model", "tool") and status in ("failed", "error"):
+        if kind in ("agent", "model", "tool") and status in ("failed", "error"):
             failure_reason = _failure_reason(kind, attrs, span_status)
             if failure_reason is not None:
                 node["failure_reason"] = failure_reason

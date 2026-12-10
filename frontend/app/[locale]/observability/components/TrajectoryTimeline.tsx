@@ -315,20 +315,34 @@ export function TrajectoryTimeline({
           aria-hidden
         />
         {rows.slice(start, finish).map((entry, localIndex) => {
-          if ("execution" in entry)
+          if ("execution" in entry) {
+            const { execution } = entry;
+            const readable = ["available", "partial"].includes(
+              execution.availability
+            );
             return (
               <div
                 className="trajectory-timeline-row items-center px-3 text-xs text-gray-500"
-                key={entry.execution.trajectory_id}
+                key={execution.trajectory_id}
+                data-round={execution.round_no}
               >
                 <span>
-                  {t("trajectory.round", { number: entry.execution.round_no })}
+                  {t("trajectory.round", { number: execution.round_no })}
                 </span>
-                <span>
-                  {t(`trajectory.availability.${entry.execution.availability}`)}
+                <span className="flex flex-wrap gap-x-1">
+                  {readable && <span>{t("trajectory.noCapturedNodes")}</span>}
+                  {execution.availability !== "available" && (
+                    <span>
+                      {t(`trajectory.availability.${execution.availability}`)}
+                    </span>
+                  )}
                 </span>
+                {readable && (
+                  <TrajectoryStatus status={execution.business_status} />
+                )}
               </div>
             );
+          }
           if ("heading" in entry) {
             const node = entry.heading;
             const userInput = userInputPreview(node.input?.text);

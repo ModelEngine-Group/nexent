@@ -7556,6 +7556,7 @@
   "trajectory.currentExecution": "Current execution",
   "trajectory.loadedRange": "Loaded range",
   "trajectory.noNodes": "No matching nodes",
+  "trajectory.noCapturedNodes": "No call nodes were recorded for this round",
   "trajectory.previousSegment": "Previous segment",
   "trajectory.nextSegment": "Next segment",
   "trajectory.inputTokens": "Input tokens",

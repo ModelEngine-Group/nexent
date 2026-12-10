@@ -10,7 +10,11 @@ import {
   formatMetric,
 } from "@/lib/trajectory";
 import { useConversationTrajectory } from "@/hooks/trajectory/useConversationTrajectory";
-import type { ImportedTrajectory, TrajectoryRecord } from "@/types/trajectory";
+import type {
+  ImportedTrajectory,
+  TrajectoryExecution,
+  TrajectoryRecord,
+} from "@/types/trajectory";
 import { TrajectoryExportButton } from "./TrajectoryExportButton";
 import { TrajectoryError } from "./TrajectoryFeedback";
 import { TrajectoryTimeline } from "./TrajectoryTimeline";
@@ -63,13 +67,20 @@ export function TrajectoryDrawer({
     [pages]
   );
   const selected = nodes.find((node) => node.id === selectedId) ?? nodes[0];
-  const unavailable = useMemo(
-    () =>
-      (pages ?? [])
-        .filter(({ run, snapshot }) => run && !snapshot)
-        .map(({ run }) => run!),
-    [pages]
-  );
+  const runsWithoutNodes = useMemo(() => {
+    const withNodes = new Set(nodes.map((node) => node.trajectory_id));
+    const emptyRuns = new Map<string, TrajectoryExecution>();
+    for (const { run, snapshot } of pages ?? []) {
+      if (
+        run &&
+        !withNodes.has(run.trajectory_id) &&
+        (!snapshot || snapshot.scope.complete)
+      ) {
+        emptyRuns.set(run.trajectory_id, run);
+      }
+    }
+    return [...emptyRuns.values()];
+  }, [nodes, pages]);
   const fatal =
     invalidated ?? (invalidatesTrajectory(query.error) ? query.error : null);
   useEffect(() => {
@@ -165,7 +176,7 @@ export function TrajectoryDrawer({
           {fatal == null && pages && (
             <>
               {empty &&
-                !unavailable.length &&
+                !runsWithoutNodes.length &&
                 emptyAvailability !== "available" && (
                   <Alert
                     type="info"
@@ -184,7 +195,7 @@ export function TrajectoryDrawer({
               <div className="trajectory-detail-grid">
                 <TrajectoryTimeline
                   nodes={nodes}
-                  unavailable={unavailable}
+                  unavailable={runsWithoutNodes}
                   bodyRevision={contentRevision}
                   selected={selected?.id}
                   complete={complete}

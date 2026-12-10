@@ -288,7 +288,7 @@ async def test_preparation_admits_or_records_safe_first_turn_failure(store, monk
     _, prepare, _ = store
     prepare.return_value = sentinel.prepared
     admit = AsyncMock(side_effect=failure)
-    fail = Mock()
+    fail = Mock(return_value=False)
     monkeypatch.setattr(first_conversation, "admit_staged_conversation", admit)
     monkeypatch.setattr(first_conversation, "fail_queued_turn", fail)
     payload = CompatibilityConversationRun(request={"query": "question", "agent_id": 9}, idempotency_key=KEY)

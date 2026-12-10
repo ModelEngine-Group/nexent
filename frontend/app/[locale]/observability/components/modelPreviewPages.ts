@@ -67,12 +67,22 @@ function containerLine(line: string, containers: Container[]) {
   return { line, depth };
 }
 
+const modelCodeOpen = /^ {0,3}<code>/;
+const modelCodeClose = "</code>";
+const markdownLines = /[^\n\r]*(?:\r\n|\n|\r)|[^\n\r]+$/g;
+
 function* fencedBlocks(lines: string[]) {
   const containers: Container[] = [];
   for (let i = 0; i < lines.length; i++) {
     const current = containerLine(lines[i], containers);
     let line = current.line;
     containers.length = current.depth;
+    if (!containers.length && modelCodeOpen.test(line)) {
+      const start = i;
+      while (!lines[i].includes(modelCodeClose) && i + 1 < lines.length) i++;
+      yield { start, end: i, modelCode: true };
+      continue;
+    }
     let prefix;
     while ((prefix = quotePrefix.exec(line) ?? listPrefix.exec(line))) {
       const [marker, listPadding] = prefix;
@@ -93,15 +103,45 @@ function* fencedBlocks(lines: string[]) {
       );
       if (closing?.[1].startsWith(opening[1])) break;
     }
-    yield { start, end: i };
+    yield { start, end: i, modelCode: false };
   }
+}
+
+// Render model action blocks as Markdown code without interpreting embedded HTML.
+// Tags inside ordinary Markdown fences remain literal examples of the protocol.
+export function formatModelCodeBlocks(text: string): string {
+  if (!text.includes("<code>")) return text;
+  const lines: string[] = text.match(markdownLines) ?? [];
+  for (const { start, end, modelCode } of fencedBlocks(lines)) {
+    if (!modelCode) continue;
+    const block = lines
+      .slice(start, end + 1)
+      .join("")
+      .replace(modelCodeOpen, "");
+    const close = block.indexOf(modelCodeClose);
+    const code = (close < 0 ? block : block.slice(0, close)).replace(
+      /^(?:\r\n|[\r\n])/,
+      ""
+    );
+    // Use a fence longer than any possible closing fence in the code itself.
+    let fence = "~~~";
+    for (const [, run] of code.matchAll(/^ {0,3}(~{3,})[ \t]*$/gm)) {
+      if (run.length >= fence.length) fence = run + "~";
+    }
+    const after = close < 0 ? "" : block.slice(close + modelCodeClose.length);
+    const beforeFence = code && !/[\r\n]$/.test(code) ? "\n" : "";
+    const afterFence = after && !/^[ \t]*(?:[\r\n]|$)/.test(after) ? "\n" : "";
+    lines.fill("", start, end);
+    lines[end] = `${fence}\n${code}${beforeFence}${fence}${afterFence}${after}`;
+  }
+  return lines.join("");
 }
 
 // All table rows except the last line of an open field have a known end.
 // A repeated header on a display-page boundary keeps its continuation a GFM table.
 function* markdownRuns(text: string, complete: boolean): Generator<TextRun> {
   const hasPipes = text.includes("|");
-  const hasFence = text.includes("```") || text.includes("~~~");
+  const hasFence = /```|~~~|<code>/.test(text);
   if (!hasPipes && !hasFence) {
     yield { text };
     return;
@@ -139,7 +179,7 @@ function* markdownRuns(text: string, complete: boolean): Generator<TextRun> {
       return;
     }
   }
-  const lines = text.match(/[^\n\r]*(?:\r\n|\n|\r)|[^\n\r]+$/g) ?? [];
+  const lines = text.match(markdownLines) ?? [];
   const ended = (index: number) =>
     complete || index < lines.length - 1 || /[\r\n]$/.test(lines[index]);
   const fences = hasFence ? fencedBlocks(lines) : undefined;
