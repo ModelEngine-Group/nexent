@@ -1339,6 +1339,7 @@ export function ModelOutletAddForm({
       </div>
       <Modal
         open={pendingProfile !== null}
+        centered
         getContainer={false}
         title={t("modelProfile.switchProfileTitle")}
         okText={t("modelProfile.switchProfileConfirm")}
