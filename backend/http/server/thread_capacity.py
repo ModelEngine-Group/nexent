@@ -2,13 +2,19 @@
 
 """Access control for process-local thread diagnostics exposed through Gateway."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
 from contracts.roles import has_any_role
 from gateway.identity.context import trusted_identity
-from nexent.core.concurrency import ThreadManager
+
+if TYPE_CHECKING:
+    from nexent.core.concurrency import ThreadManager
 
 
 def operator_thread_capacity(manager: ThreadManager) -> JSONResponse:
