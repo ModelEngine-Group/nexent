@@ -256,6 +256,7 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
     await chooseModel(page, "Budget B");
     await openControls(page);
     const menu = settings(page);
+    await expect(menu.getByRole("switch")).toBeEnabled();
     const budgetMenuWidth = (await menu.boundingBox())!.width;
     await menu.getByRole("switch").click();
     const budget = menu.getByRole("spinbutton", { name: "思考预算", exact: true });
@@ -274,12 +275,12 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
     await expect(actions).toBeVisible();
     await expect(actions).toHaveCSS("opacity", "1");
     expect((await actions.boundingBox())!.width).toBeGreaterThan(20);
-    expect((await budgetControl.boundingBox())!.width).toBeLessThanOrEqual(96);
+    expect((await budgetControl.boundingBox())!.width).toBeGreaterThan(96);
     const numberBox = (await budgetControl.boundingBox())!;
     expect((await unit.boundingBox())!.x).toBeGreaterThan(numberBox.x + numberBox.width);
     await expect(budget).toHaveCSS("text-align", "right");
     await expect(budget).toHaveAttribute("placeholder", "默认");
-    await expect(menu.getByText(/可填 1024–8192 Tokens/)).toHaveCount(0);
+    await expect(menu.getByText(/可填 \d+–\d+ Tokens/)).toHaveCount(0);
     const clearBudget = budgetControl.getByRole("button", { name: "清除" });
     const expectBudgetTextFits = async (nextControl: Locator) => {
       await expect.poll(async () => {
@@ -324,9 +325,31 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
     await openControls(page);
     await actions.locator(".ant-input-number-action-up").click();
     await expect(trigger(page)).toContainText("5121 Tokens");
+    await budget.selectText();
+    await budget.pressSequentially("200001");
+    await budget.press("Enter");
+    await expect(trigger(page)).toContainText("200001 Tokens");
+    await expectBudgetTextFits(clearBudget);
+    for (const [shorthand, tokens] of [["10K", "10000"], ["1m", "1000000"]]) {
+      await budget.selectText();
+      await budget.pressSequentially(shorthand);
+      await budget.press("Enter");
+      await expect(budget).toHaveAttribute("aria-valuenow", tokens);
+      await expect(budget).toHaveValue(shorthand.toUpperCase());
+      await expect(trigger(page)).toContainText(`${shorthand.toUpperCase()} Tokens`);
+    }
+    await budget.fill("2M");
+    await budget.press("Enter");
+    await expect(page.getByText(/请输入模型允许范围内的整数预算/)).toBeVisible();
+    await expect(budget).toHaveValue("1M");
 
     expect(state.requests).toHaveLength(requestCount);
     expect(preferenceWrites).toEqual([]);
+    await budget.fill("10K");
+    await budget.press("Enter");
+    await expect(trigger(page)).toContainText("10K Tokens");
+    const request = await send(page, state, "Check budget shorthand");
+    expect(request.explicit.reasoning_budget_tokens).toBe(10000);
   });
   for (const id of contract.expectedIds("assertions")) await contract.assertion(id, async () => {
     const retries = state.requests.filter(({ body }) => body.query === "Retry on selected A");

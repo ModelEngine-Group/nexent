@@ -30,6 +30,7 @@ import { cn } from "@/lib/utils";
 import type { ConversationModelPreferenceView } from "@/types/modelProfile";
 import { ModelParameterField } from "./ModelParameterField";
 import { modelPreferenceErrorMessage } from "@/lib/modelPreferenceErrors";
+import { formatThinkingBudget } from "@/lib/thinkingBudget";
 
 function preferenceDefaults(
   saved: ConversationModelPreferenceView | undefined,
@@ -135,7 +136,7 @@ export function ConversationModelParameterSummary({
     typeof effort === "string"
       ? t(`modelProfile.thinkingLevel.${effort}`, { defaultValue: effort })
       : typeof budget === "number"
-        ? `${budget} Tokens`
+        ? `${formatThinkingBudget(budget)} Tokens`
         : degree
           ? t("modelProfile.thinkingModeOption.default")
           : undefined;
@@ -239,6 +240,9 @@ export function ConversationModelParameters({
       ? state.offEffort
       : undefined;
   const degree = saved ? activeThinkingDegree(saved, effective) : undefined;
+  const hasBudget = saved?.field_specs.some(
+    (rule) => rule.key === "reasoning_budget_tokens" && rule.visible
+  );
   const pending = disabled || quick.isPending || query.isFetching;
   const enabled = state.enabled;
   return (
@@ -250,6 +254,7 @@ export function ConversationModelParameters({
     >
       <div
         data-slot="model-selector-effort"
+        data-model-budget={hasBudget ? "" : undefined}
         className="px-3 pt-1 pb-0"
         title={
           !conversationId && !draftScope
@@ -283,9 +288,7 @@ export function ConversationModelParameters({
             colon={false}
             className={cn(
               "py-1 [contain:inline-size] [&_.ant-form-item]:!mb-0 [&_.ant-form-item-row]:!flex-nowrap [&_.ant-form-item-row]:!items-center [&_.ant-form-item-row]:justify-between [&_.ant-form-item-row]:gap-2 [&_.ant-form-item-label]:!flex-none [&_.ant-form-item-label]:!pb-0 [&_.ant-form-item-label]:!text-left [&_.ant-form-item-label>label]:!h-auto [&_.ant-form-item-label>label]:whitespace-nowrap [&_.ant-form-item-control]:!min-w-0",
-              degree.key === "reasoning_budget_tokens"
-                ? "[&_.ant-form-item-control]:!w-36 [&_.ant-form-item-control]:!flex-[0_1_9rem]"
-                : "[&_.ant-form-item-control]:!w-40 [&_.ant-form-item-control]:!flex-[0_1_10rem]"
+              "[&_.ant-form-item-control]:!w-40 [&_.ant-form-item-control]:!flex-[0_1_10rem]"
             )}
           >
             <ModelParameterField

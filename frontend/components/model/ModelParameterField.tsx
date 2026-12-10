@@ -4,13 +4,21 @@
 
 import { useRef, useState } from "react";
 import { Check, RotateCcw } from "lucide-react";
-import { Form, Input, InputNumber, Select, Switch, Button, ConfigProvider } from "antd";
+import { App, Form, Input, InputNumber, Select, Switch, Button, ConfigProvider } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { SamplingInput } from "./SamplingInput";
 import { cn } from "@/lib/utils";
 import { isSamplingField, validSampling } from "@/lib/modelSamplingParameters";
+import { formatThinkingBudget, parseThinkingBudget } from "@/lib/thinkingBudget";
 import type { ModelParameterRule } from "@/types/modelProfile";
+
+function formatBudgetInput(
+  tokens: number | string | undefined,
+  { input, userTyping }: { input: string; userTyping: boolean }
+) {
+  return userTyping ? input : formatThinkingBudget(tokens);
+}
 
 interface ModelParameterFieldProps {
   rule: ModelParameterRule;
@@ -42,6 +50,7 @@ export function ModelParameterField({
   onReset,
 }: ModelParameterFieldProps) {
   const { t } = useTranslation();
+  const { message } = App.useApp();
   const effort = rule.key === "reasoning_effort";
   const budget = rule.key === "reasoning_budget_tokens";
   const thinkingDegree = effort || budget;
@@ -51,17 +60,30 @@ export function ModelParameterField({
     ? values[rule.key]
     : fallbackValues[rule.key];
   const [budgetDraft, setBudgetDraft] = useState<number | null>();
-  const pendingBudget = useRef<number | null | undefined>(undefined);
-  const commitBudget = () => {
-    const next = pendingBudget.current;
-    if (next === undefined) return;
-    pendingBudget.current = undefined;
+  const budgetText = useRef<string | undefined>(undefined);
+  const minimum = typeof rule.schema.minimum === "number" ? rule.schema.minimum : undefined;
+  const maximum = typeof rule.schema.maximum === "number" ? rule.schema.maximum : undefined;
+  const parseBudget = (text: string) => {
+    const tokens = parseThinkingBudget(text);
+    if (typeof tokens === "number" && (tokens < (minimum ?? 0) || tokens > (maximum ?? Infinity)))
+      return undefined;
+    return tokens;
+  };
+  const commitBudget = (next: number | null | undefined) => {
+    budgetText.current = undefined;
     setBudgetDraft(undefined);
+    if (next === undefined) return;
     if (next !== null) {
       if (next !== value) onChange(rule.key, next);
     } else if (Object.hasOwn(values, rule.key)) {
       onReset(rule.key);
     }
+  };
+  const commitTypedBudget = () => {
+    if (budgetText.current === undefined) return;
+    const next = parseBudget(budgetText.current);
+    if (next === undefined) message.error(t("modelProfile.thinkingBudgetInvalid"));
+    commitBudget(next);
   };
   const samplingField = isSamplingField(rule.key) ? rule.key : undefined;
   const optionalSampling =
@@ -191,7 +213,7 @@ export function ModelParameterField({
   else if (types.some((type) => type === "number" || type === "integer"))
     control = (
       <InputNumber
-        className={compactBudget ? "!w-24 !min-w-0 shrink" : "!w-full"}
+        className={compactBudget ? "!w-28 !min-w-0 shrink" : "!w-full"}
         styles={
           compactBudget
             ? {
@@ -217,32 +239,28 @@ export function ModelParameterField({
         placeholder={compactBudget ? t("modelProfile.thinkingModeOption.default") : undefined}
         allowClear={showClear && clearControl}
         disabled={disabled}
-        min={
-          typeof rule.schema.minimum === "number"
-            ? rule.schema.minimum
-            : undefined
-        }
-        max={
-          typeof rule.schema.maximum === "number"
-            ? rule.schema.maximum
-            : undefined
-        }
+        min={minimum}
+        max={maximum}
         precision={
           types.includes("integer") && !types.includes("number") ? 0 : undefined
         }
+        parser={compactBudget ? (text) => {
+          const parsed = parseBudget(text ?? "");
+          return parsed === null ? "" : parsed ?? Number.NaN;
+        } : undefined}
+        formatter={compactBudget ? formatBudgetInput : undefined}
+        onInput={compactBudget ? (text) => { budgetText.current = text; } : undefined}
         onChange={(next) => {
-          if (compactBudget) {
-            pendingBudget.current = next;
-            setBudgetDraft(next);
-          } else if (next !== null || (!budget && types.includes("null")))
+          if (compactBudget) setBudgetDraft(next === null ? null : Number(next));
+          else if (next !== null || (!budget && types.includes("null")))
             onChange(rule.key, next);
           else onReset(rule.key);
         }}
-        onStep={compactBudget ? commitBudget : undefined}
-        onClear={compactBudget ? commitBudget : undefined}
+        onStep={compactBudget ? (tokens) => commitBudget(Number(tokens)) : undefined}
+        onClear={compactBudget ? () => commitBudget(null) : undefined}
         onPressEnter={compactBudget ? (event) => {
           event.preventDefault();
-          commitBudget();
+          commitTypedBudget();
         } : undefined}
       />
     );
@@ -320,7 +338,7 @@ export function ModelParameterField({
               <div
                 className="flex min-w-0 items-center gap-1.5"
                 onBlur={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget)) commitBudget();
+                  if (!event.currentTarget.contains(event.relatedTarget)) commitTypedBudget();
                 }}
               >
                 <ConfigProvider theme={{ components: { InputNumber: { handleVisible: true } } }}>

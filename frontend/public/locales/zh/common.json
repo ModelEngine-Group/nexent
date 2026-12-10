@@ -7104,6 +7104,7 @@
       "chat_template": "vLLM 部署 Qwen3 · chat_template_kwargs.enable_thinking"
     },
     "thinkingBudget": "思考预算",
+    "thinkingBudgetInvalid": "请输入模型允许范围内的整数预算，支持 10K、1M 等写法。",
     "thinkingChoiceSeparator": "、",
     "thinkingEffortChoices": "可选档位为{{choices}}。",
     "thinkingBudgetRange": "可填 {{minimum}}–{{maximum}} Tokens。",
