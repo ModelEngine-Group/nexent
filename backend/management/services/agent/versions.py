@@ -427,14 +427,19 @@ def list_agent_monitoring_statuses(tenant_id: str) -> list[dict]:
         if agent["enabled"] and agent["current_version_no"] is not None
     }
     snapshots = query_agent_snapshots(versions, tenant_id, include_shared=False)
+    model_ids = {model_id for snapshot, _, _ in snapshots.values() for model_id in (snapshot.get("model_ids") or [])}
+    valid_model_ids = set(get_valid_model_ids(sorted(model_ids), tenant_id))
     result = []
     for agent in agents:
         agent_id = agent["agent_id"]
+        available = None
         snapshot = snapshots.get(agent_id)
-        available = (
-            _check_version_snapshot_availability(agent_id, tenant_id, snapshot[0], snapshot[1])[0]
-            if snapshot is not None else None
-        )
+        if snapshot is not None:
+            agent_info, tools, _ = snapshot
+            filtered_model_ids = [model_id for model_id in (agent_info.get("model_ids") or []) if model_id in valid_model_ids]
+            available, _ = _check_version_snapshot_availability(
+                agent_id, tenant_id, {**agent_info, "model_ids": filtered_model_ids}, tools
+            )
         result.append({"agent_id": agent_id, "enabled": agent["enabled"], "is_available": available})
     return result
 

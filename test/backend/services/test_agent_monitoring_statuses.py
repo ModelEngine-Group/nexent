@@ -18,9 +18,11 @@ def test_monitoring_status_uses_published_snapshot_and_includes_disabled(mocker)
         {"agent_id": 5, "enabled": True, "current_version_no": 3},
     ])
     snapshots = mocker.patch.object(versions, "query_agent_snapshots", return_value={
-        1: ({"model_ids": [8]}, [], []),
-        2: ({"model_ids": []}, [], []),
+        1: ({"model_ids": [7, 8]}, [], []),
+        2: ({"model_ids": [7]}, [], []),
     })
+
+    valid_models = mocker.patch.object(versions, "get_valid_model_ids", return_value=[8])
 
     assert versions.list_agent_monitoring_statuses("tenant") == [
         {"agent_id": 1, "enabled": True, "is_available": True},
@@ -31,6 +33,7 @@ def test_monitoring_status_uses_published_snapshot_and_includes_disabled(mocker)
     ]
     candidates.assert_called_once_with("tenant", include_disabled=True)
     snapshots.assert_called_once_with({1: 2, 2: 4, 5: 3}, "tenant", include_shared=False)
+    valid_models.assert_called_once_with([7, 8], "tenant")
 
 
 @pytest.mark.asyncio
