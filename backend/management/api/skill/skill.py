@@ -65,6 +65,8 @@ def _build_skill_update_data(request: SkillUpdateRequest) -> Dict[str, Any]:
             update_data[field_name] = value
     if request.files is not None:
         update_data["files"] = [f.model_dump() for f in request.files]
+    if request.deleted_files is not None:
+        update_data["deleted_files"] = request.deleted_files
     return update_data
 
 
@@ -726,6 +728,8 @@ async def update_skill(
             update_data["config_values"] = request.config_values
         if request.files is not None:
             update_data["files"] = [f.model_dump() for f in request.files]
+        if request.deleted_files is not None:
+            update_data["deleted_files"] = request.deleted_files
 
         if not update_data:
             raise HTTPException(status_code=400, detail="No fields to update")

@@ -77,7 +77,9 @@ _skill_repo_db_mock.get_skill_repository_by_skill_id = MagicMock()
 _skill_repo_db_mock.increment_skill_repository_downloads = MagicMock(return_value=1)
 _skill_repo_db_mock.insert_skill_repository_record = MagicMock(return_value=1)
 _skill_repo_db_mock.list_skill_repository_by_skill_ids = MagicMock(return_value=[])
+_skill_repo_db_mock.list_skill_repository_skill_refs = MagicMock(return_value=[])
 _skill_repo_db_mock.list_skill_repository_summaries = MagicMock()
+_skill_repo_db_mock.list_skill_repository_tag_stats = MagicMock()
 _skill_repo_db_mock.lock_skill_repository_source = MagicMock(return_value=True)
 _skill_repo_db_mock.reset_skill_repository_status = MagicMock(return_value=0)
 _skill_repo_db_mock.retire_inactive_skill_listings = MagicMock()
@@ -261,6 +263,7 @@ def setup_function():
     _skill_db_mock.reset_mock()
     _skill_db_mock.get_skill_by_name.return_value = None
     _tag_management_db_mock.TagManagementDB.reset_mock()
+    _tag_management_db_mock.TagManagementDB.filter_authorized_resource_ids.side_effect = None
     _tag_management_db_mock.TagManagementDB.filter_authorized_resource_ids.return_value = []
     _tag_management_db_mock.TagManagementDB.list_resource_assignment_display_values_by_ids.return_value = {}
     _user_tenant_db_mock.reset_mock()
@@ -1104,6 +1107,133 @@ def test_repository_list_and_detail_success():
     detail = srs.get_skill_repository_listing_detail_impl(1, "tenant-1")
     assert detail["author"] is None
     _user_tenant_db_mock.get_user_tenant_by_user_id.assert_not_called()
+
+
+def test_cross_tenant_mode_scopes_skill_review_listings_to_publisher_tenant(monkeypatch):
+    monkeypatch.setattr(srs, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
+    _skill_repo_db_mock.list_skill_repository_summaries.return_value = {
+        "items": [],
+        "pagination": {"total": 0},
+    }
+
+    srs.list_skill_repository_listings_impl(
+        "tenant-1", user_id="user-1", status="pending_review"
+    )
+    assert _skill_repo_db_mock.list_skill_repository_summaries.call_args.kwargs[
+        "publisher_tenant_id"
+    ] == "tenant-1"
+
+    _skill_repo_db_mock.list_skill_repository_summaries.reset_mock()
+    srs.list_skill_repository_listings_impl(
+        "tenant-1", user_id="user-1", status="shared"
+    )
+    assert _skill_repo_db_mock.list_skill_repository_summaries.call_args.kwargs[
+        "publisher_tenant_id"
+    ] is None
+
+
+def test_cross_tenant_mode_hides_other_tenant_skill_review_detail(monkeypatch):
+    monkeypatch.setattr(srs, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
+    _skill_repo_db_mock.get_skill_repository_by_id_and_publisher.return_value = {
+        **_repository_record(status="pending_review"),
+        "publisher_tenant_id": "tenant-2",
+    }
+
+    with pytest.raises(ValueError, match="Repository listing not found"):
+        srs.get_skill_repository_listing_detail_impl(1, "tenant-1")
+
+
+def test_cross_tenant_mode_lists_global_skill_tag_stats(monkeypatch):
+    monkeypatch.setattr(srs, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
+    _skill_repo_db_mock.list_skill_repository_tag_stats.return_value = [
+        {"tag": "python", "count": 3}
+    ]
+
+    result = srs.list_skill_repository_tag_stats_impl("tenant-1")
+
+    assert result == [{"tag": "python", "count": 3}]
+    _skill_repo_db_mock.list_skill_repository_tag_stats.assert_called_once_with(None)
+
+
+def test_repository_list_applies_authorized_tag_filter_to_visible_skills(monkeypatch):
+    monkeypatch.setattr(srs, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", False)
+    visible_skills = [{"skill_id": 10}, {"skill_id": 11}]
+    tag_predicates = [{"definition_id": 1, "value_ids": [2]}]
+    _tag_management_db_mock.TagManagementDB.filter_authorized_resource_ids.return_value = [
+        "11"
+    ]
+    _skill_repo_db_mock.list_skill_repository_summaries.return_value = {
+        "items": [],
+        "pagination": {"total": 0},
+    }
+
+    with patch.object(
+        srs.SkillService,
+        "list_visible_skills",
+        return_value=visible_skills,
+    ):
+        srs.list_skill_repository_listings_impl(
+            "tenant-1",
+            user_id="user-1",
+            status="shared",
+            tag_predicates=tag_predicates,
+        )
+
+    _tag_management_db_mock.TagManagementDB.filter_authorized_resource_ids.assert_called_once_with(
+        "tenant-1",
+        "skill",
+        ["10", "11"],
+        tag_predicates,
+    )
+    assert _skill_repo_db_mock.list_skill_repository_summaries.call_args.kwargs[
+        "skill_ids"
+    ] == [11]
+
+
+def test_cross_tenant_repository_list_filters_shared_refs_before_pagination(monkeypatch):
+    monkeypatch.setattr(srs, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
+    tag_predicates = [{"definition_id": 1, "value_ids": [2]}]
+    _skill_repo_db_mock.list_skill_repository_skill_refs.return_value = [
+        {"publisher_tenant_id": "tenant-a", "skill_id": 10},
+        {"publisher_tenant_id": "tenant-b", "skill_id": 10},
+        {"publisher_tenant_id": "tenant-b", "skill_id": 11},
+    ]
+    _skill_repo_db_mock.list_skill_repository_summaries.return_value = {
+        "items": [{"skill_repository_id": 2, "skill_id": 11, "status": "shared"}],
+        "pagination": {"page": 1, "page_size": 1, "total": 1, "total_pages": 1},
+    }
+
+    def filter_by_publisher(publisher_tenant_id, resource_type, resource_ids, predicates):
+        assert resource_type == "skill"
+        assert predicates == tag_predicates
+        return ["10"] if publisher_tenant_id == "tenant-a" else ["11"]
+
+    _tag_management_db_mock.TagManagementDB.filter_authorized_resource_ids.side_effect = (
+        filter_by_publisher
+    )
+
+    result = srs.list_skill_repository_listings_impl(
+        "tenant-current",
+        user_id="user-1",
+        status="shared",
+        page=1,
+        page_size=1,
+        tag_predicates=tag_predicates,
+    )
+
+    assert result["pagination"] == {
+        "page": 1,
+        "page_size": 1,
+        "total": 1,
+        "total_pages": 1,
+    }
+    assert _skill_repo_db_mock.list_skill_repository_skill_refs.call_args.kwargs == {
+        "publisher_tenant_id": None,
+        "status": "shared",
+    }
+    assert _skill_repo_db_mock.list_skill_repository_summaries.call_args.kwargs[
+        "publisher_skill_ids"
+    ] == {"tenant-a": [10], "tenant-b": [11]}
 
 
 def test_repository_list_does_not_grant_take_down_to_regular_user():

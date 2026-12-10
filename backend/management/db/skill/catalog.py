@@ -3,7 +3,7 @@
 import math
 from typing import Any, Collection, Dict, List, Optional
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, false, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from contracts.constants.constants import STATUS_NOT_SHARED, STATUS_PENDING_REVIEW, SYSTEM_USER_ID
@@ -57,21 +57,18 @@ def insert_skill_repository_record(
 
 def get_skill_repository_by_id_and_publisher(
     repository_id: int,
-    publisher_tenant_id: str,
+    publisher_tenant_id: Optional[str] = None,
     *,
     db_session: Session | None = None,
 ) -> Optional[dict]:
     """Fetch a repository listing scoped to the publisher tenant."""
     with get_db_session(db_session) as session:
-        record = (
-            session.query(SkillRepository)
-            .filter(
-                SkillRepository.skill_repository_id == repository_id,
-                SkillRepository.publisher_tenant_id == publisher_tenant_id,
-                SkillRepository.delete_flag != "Y",
-            )
-            .first()
+        query = session.query(SkillRepository).filter(
+            SkillRepository.skill_repository_id == repository_id,
+            SkillRepository.delete_flag != "Y",
+            or_(publisher_tenant_id is None, SkillRepository.publisher_tenant_id == publisher_tenant_id),
         )
+        record = query.first()
         return as_dict(record) if record else None
 
 
@@ -142,19 +139,29 @@ def _apply_skill_repository_filters(
     skill_id: Optional[int],
     category_id: Optional[int],
     skill_ids: Optional[List[int]],
+    publisher_skill_ids: Optional[Dict[str, List[int]]] = None,
     search: Optional[str],
     tag: Optional[str],
 ):
-    query = query.filter(
-        SkillRepository.delete_flag != "Y",
-        SkillRepository.publisher_tenant_id == publisher_tenant_id,
-    )
+    query = query.filter(SkillRepository.delete_flag != "Y")
+    if publisher_tenant_id is not None:
+        query = query.filter(SkillRepository.publisher_tenant_id == publisher_tenant_id)
     if status:
         query = query.filter(SkillRepository.status == status)
     if skill_id is not None:
         query = query.filter(SkillRepository.skill_id == skill_id)
     if skill_ids is not None:
         query = query.filter(SkillRepository.skill_id.in_(skill_ids))
+    if publisher_skill_ids is not None:
+        scoped_predicates = [
+            and_(
+                SkillRepository.publisher_tenant_id == publisher,
+                SkillRepository.skill_id.in_(scoped_skill_ids),
+            )
+            for publisher, scoped_skill_ids in publisher_skill_ids.items()
+            if scoped_skill_ids
+        ]
+        query = query.filter(or_(*scoped_predicates) if scoped_predicates else false())
     if category_id is not None:
         query = query.filter(SkillRepository.category_id == category_id)
     if tag and tag.strip():
@@ -176,7 +183,7 @@ def _apply_skill_repository_filters(
 
 
 def list_skill_repository_summaries(
-    publisher_tenant_id: str,
+    publisher_tenant_id: Optional[str] = None,
     *,
     status: Optional[str] = None,
     skill_id: Optional[int] = None,
@@ -187,6 +194,7 @@ def list_skill_repository_summaries(
     search: Optional[str] = None,
     tag: Optional[str] = None,
     sort_by_update_time: bool = False,
+    publisher_skill_ids: Optional[Dict[str, List[int]]] = None,
 ) -> Dict[str, Any]:
     """List active repository summaries for a publisher tenant without heavy payloads."""
     safe_page = max(int(page or 1), 1)
@@ -195,6 +203,7 @@ def list_skill_repository_summaries(
     with get_db_session() as session:
         query = session.query(
             SkillRepository.skill_repository_id,
+            SkillRepository.publisher_tenant_id,
             SkillRepository.skill_id,
             SkillRepository.publisher_user_id,
             SkillRepository.submitted_by,
@@ -218,6 +227,7 @@ def list_skill_repository_summaries(
             category_id=category_id,
             search=search,
             tag=tag,
+            publisher_skill_ids=publisher_skill_ids,
         )
 
         total = query.count()
@@ -231,6 +241,7 @@ def list_skill_repository_summaries(
     items = [
         {
             "skill_repository_id": row.skill_repository_id,
+            "publisher_tenant_id": getattr(row, "publisher_tenant_id", None),
             "skill_id": row.skill_id,
             "publisher_user_id": row.publisher_user_id,
             "submitted_by": row.submitted_by,
@@ -258,7 +269,34 @@ def list_skill_repository_summaries(
     }
 
 
-def list_skill_repository_tag_stats(publisher_tenant_id: str) -> List[Dict[str, Any]]:
+def list_skill_repository_skill_refs(
+    publisher_tenant_id: Optional[str] = None,
+    *,
+    status: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Return repository source identities before pagination."""
+    with get_db_session() as session:
+        query = session.query(
+            SkillRepository.publisher_tenant_id,
+            SkillRepository.skill_id,
+        ).filter(SkillRepository.delete_flag != "Y")
+        if publisher_tenant_id is not None:
+            query = query.filter(
+                SkillRepository.publisher_tenant_id == publisher_tenant_id
+            )
+        if status:
+            query = query.filter(SkillRepository.status == status)
+        rows = query.all()
+    return [
+        {
+            "publisher_tenant_id": row.publisher_tenant_id,
+            "skill_id": row.skill_id,
+        }
+        for row in rows
+    ]
+
+
+def list_skill_repository_tag_stats(publisher_tenant_id: Optional[str] = None) -> List[Dict[str, Any]]:
     """Return shared repository tags and their listing counts for one tenant."""
     with get_db_session() as session:
         rows = (
@@ -268,7 +306,10 @@ def list_skill_repository_tag_stats(publisher_tenant_id: str) -> List[Dict[str, 
             )
             .filter(
                 SkillRepository.delete_flag != "Y",
-                SkillRepository.publisher_tenant_id == publisher_tenant_id,
+                or_(
+                    publisher_tenant_id is None,
+                    SkillRepository.publisher_tenant_id == publisher_tenant_id,
+                ),
                 SkillRepository.status == "shared",
             )
             .group_by("tag")

@@ -196,6 +196,7 @@ class MockSkillUpdateRequest(BaseModel):
     config_schemas: Optional[Dict[str, Any]] = None
     config_values: Optional[Dict[str, Any]] = None
     files: Optional[List[MockSkillFileData]] = None
+    deleted_files: Optional[List[str]] = None
     group_ids: Optional[List[int]] = None
     ingroup_permission: Optional[str] = None
 
@@ -821,6 +822,35 @@ class TestUpdateSkillEndpoint:
                 )
 
                 assert response.status_code == 200
+
+    def test_update_skill_forwards_deleted_files(self):
+        with patch("management.api.skill.skill.SkillService") as mock_service_class:
+            with patch("management.api.skill.skill.get_current_user_id") as mock_auth:
+                mock_auth.return_value = ("user123", "tenant123")
+                mock_service = MagicMock()
+                mock_service_class.return_value = mock_service
+                mock_service.update_skill.return_value = {
+                    "skill_id": 1,
+                    "name": "skill",
+                }
+
+                app = FastAPI()
+                app.include_router(skill_app.router)
+                client = TestClient(app)
+
+                response = client.put(
+                    "/skills/skill",
+                    json={"deleted_files": ["remove.txt"]},
+                    headers={"Authorization": "Bearer token123"},
+                )
+
+                assert response.status_code == 200
+                mock_service.update_skill.assert_called_once_with(
+                    "skill",
+                    {"deleted_files": ["remove.txt"]},
+                    tenant_id="tenant123",
+                    user_id="user123",
+                )
 
     def test_update_skill_not_found(self, mocker):
         """Test update non-existent skill."""
@@ -3240,6 +3270,13 @@ class TestSkillAppCoverageGaps:
             "description": "description",
             "tags": ["tag"],
             "files": [{"path": "README.md", "content": "content"}],
+        }
+
+    def test_build_skill_update_data_includes_deleted_files(self):
+        request = skill_app.SkillUpdateRequest(deleted_files=["remove.txt"])
+
+        assert skill_app._build_skill_update_data(request) == {
+            "deleted_files": ["remove.txt"],
         }
 
     def test_build_skill_update_data_includes_all_supported_fields(self):

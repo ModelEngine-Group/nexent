@@ -25,6 +25,7 @@ from contracts.constants.constants import (
     VALID_OWNERSHIP_FILTERS,
     VALID_REPOSITORY_STATUSES,
 )
+from contracts.constants.environment import ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
 from contracts.errors.exceptions import (
     ForbiddenError,
     SkillDuplicateError,
@@ -39,6 +40,7 @@ from management.db.skill.catalog import (
     increment_skill_repository_downloads,
     insert_skill_repository_record,
     list_skill_repository_by_skill_ids,
+    list_skill_repository_skill_refs,
     list_skill_repository_summaries,
     list_skill_repository_tag_stats,
     lock_skill_repository_source,
@@ -850,7 +852,7 @@ def install_skill_from_repository_impl(
     """Install a shared skill repository listing into the current tenant."""
     record = get_skill_repository_by_id_and_publisher(
         skill_repository_id,
-        tenant_id,
+        None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id,
     )
     if not record:
         raise ValueError(_REPOSITORY_LISTING_NOT_FOUND)
@@ -1106,6 +1108,23 @@ def count_my_editable_skills_impl(
     return {"counts": _count_skills_by_ownership(skills, user_id)}
 
 
+_TENANT_SCOPED_REPOSITORY_STATUSES = frozenset(
+    {STATUS_NOT_SHARED, STATUS_PENDING_REVIEW, STATUS_REJECTED}
+)
+
+
+def _repository_publisher_scope(tenant_id: str, status: Optional[str]) -> str | None:
+    """Return the tenant scope for a repository query.
+
+    Cross-tenant repository mode only broadens visibility for approved
+    listings. Draft and review records remain private to their publisher
+    tenant, including when the caller omits a status filter.
+    """
+    if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY and status == STATUS_SHARED:
+        return None
+    return tenant_id
+
+
 def list_skill_repository_listings_impl(
     tenant_id: str,
     *,
@@ -1128,8 +1147,33 @@ def list_skill_repository_listings_impl(
         )
 
     skill_ids = None
-    if tag_predicates:
+    publisher_skill_ids = None
+    if tag_predicates and ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY:
+        repository_refs = list_skill_repository_skill_refs(
+            publisher_tenant_id=_repository_publisher_scope(tenant_id, status),
+            status=status,
+        )
+        refs_by_publisher: Dict[str, List[int]] = {}
+        for ref in repository_refs:
+            publisher_tenant_id = str(ref.get("publisher_tenant_id") or "")
+            skill_id = ref.get("skill_id")
+            if publisher_tenant_id and skill_id is not None:
+                refs_by_publisher.setdefault(publisher_tenant_id, []).append(
+                    int(skill_id)
+                )
 
+        publisher_skill_ids = {}
+        for publisher_tenant_id, publisher_ids in refs_by_publisher.items():
+            matched_ids = TagManagementDB.filter_authorized_resource_ids(
+                publisher_tenant_id,
+                "skill",
+                [str(skill_id) for skill_id in dict.fromkeys(publisher_ids)],
+                tag_predicates,
+            )
+            publisher_skill_ids[publisher_tenant_id] = [
+                int(skill_id) for skill_id in matched_ids
+            ]
+    elif tag_predicates:
         visible_skill_ids = [
             str(skill["skill_id"])
             for skill in SkillService(tenant_id=tenant_id).list_visible_skills(
@@ -1146,17 +1190,23 @@ def list_skill_repository_listings_impl(
         )
         skill_ids = [int(skill_id) for skill_id in matched_ids]
 
+    repository_list_kwargs = {
+        "publisher_tenant_id": _repository_publisher_scope(tenant_id, status),
+        "status": status,
+        "skill_id": skill_id,
+        "skill_ids": skill_ids,
+        "category_id": category_id,
+        "page": page,
+        "page_size": page_size,
+        "search": search,
+        "tag": tag,
+        "sort_by_update_time": sort_by_update_time,
+    }
+    if publisher_skill_ids is not None:
+        repository_list_kwargs["publisher_skill_ids"] = publisher_skill_ids
+
     result = list_skill_repository_summaries(
-        publisher_tenant_id=tenant_id,
-        status=status,
-        skill_id=skill_id,
-        skill_ids=skill_ids,
-        category_id=category_id,
-        page=page,
-        page_size=page_size,
-        search=search,
-        tag=tag,
-        sort_by_update_time=sort_by_update_time,
+        **repository_list_kwargs,
     )
     user_role = _get_user_role(user_id)
     enrich_repository_identities(result.get("items", []), "skill")
@@ -1183,7 +1233,9 @@ def list_skill_repository_listings_impl(
 
 def list_skill_repository_tag_stats_impl(tenant_id: str) -> List[Dict[str, Any]]:
     """Return shared repository tag values with counts for one tenant."""
-    return list_skill_repository_tag_stats(tenant_id)
+    return list_skill_repository_tag_stats(
+        None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id
+    )
 
 
 def get_skill_repository_listing_detail_impl(
@@ -1193,9 +1245,15 @@ def get_skill_repository_listing_detail_impl(
     """Load a skill repository listing and return a frozen detail payload for the UI."""
     record = get_skill_repository_by_id_and_publisher(
         skill_repository_id,
-        tenant_id,
+        None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id,
     )
     if not record:
+        raise ValueError(_REPOSITORY_LISTING_NOT_FOUND)
+    if (
+        ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
+        and record.get("status") in _TENANT_SCOPED_REPOSITORY_STATUSES
+        and str(record.get("publisher_tenant_id")) != str(tenant_id)
+    ):
         raise ValueError(_REPOSITORY_LISTING_NOT_FOUND)
 
     return _to_detail_item(record)

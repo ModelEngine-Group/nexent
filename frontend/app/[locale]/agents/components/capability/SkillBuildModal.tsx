@@ -183,6 +183,7 @@ export default function SkillBuildModal({
     null
   );
   const [editFilesError, setEditFilesError] = useState<string | null>(null);
+  const initialEditFilePathsRef = useRef<string[]>([]);
   const [allSkills, setAllSkills] = useState<SkillListItem[]>([]);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadExtractedSkillName, setUploadExtractedSkillName] =
@@ -295,6 +296,7 @@ export default function SkillBuildModal({
       streamHasDraftRef.current = false;
       previousTabsRef.current = null;
       previousDraftFieldsRef.current = null;
+      initialEditFilePathsRef.current = [];
       setLoadedEditSkillId(null);
       setEditFilesError(null);
       setIsLoadingEditFiles(false);
@@ -393,6 +395,7 @@ export default function SkillBuildModal({
         );
         if (!cancelled) {
           const sortedTabs = sortSkillTabs(tabs);
+          initialEditFilePathsRef.current = filePaths.map(({ path }) => path);
           applySkillInfo(skillInfo);
           setSkillTabs(sortedTabs);
           setActiveSkillTab(sortedTabs[0]?.path || "SKILL.md");
@@ -485,7 +488,12 @@ export default function SkillBuildModal({
           // preserved on edit; new assignments use the structured modal.
           tags: isEditMode ? (editingSkill?.tags ?? []) : [],
           content,
-          files: extraFiles.length > 0 ? extraFiles : undefined,
+          files: isEditMode ? extraFiles : extraFiles.length > 0 ? extraFiles : undefined,
+          deleted_files: isEditMode
+            ? initialEditFilePathsRef.current.filter(
+                (path) => !skillTabs.some((tab) => tab.path === path)
+              )
+            : undefined,
         } as SkillData,
         allSkills,
         onSuccess,

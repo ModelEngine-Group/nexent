@@ -513,6 +513,7 @@ def test_list_agent_repository_summaries_returns_expected_shape(monkeypatch, moc
     assert result[0]["create_time"] == datetime(2024, 1, 1)
     assert set(result[0].keys()) == {
         "agent_repository_id",
+        "publisher_tenant_id",
         "agent_id",
         "version_no",
         "author",

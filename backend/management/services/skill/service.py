@@ -868,6 +868,11 @@ class SkillService(SkillArchiveOperations):
                 "files": data.get("files", []),
             }
             self.skill_manager.save_skill(local_skill, tenant_id=tenant_id)
+            self._delete_explicitly_removed_skill_files(
+                local_name,
+                local_dir,
+                data.get("deleted_files") or [],
+            )
             old_name = previous_name.strip()
             if rename and old_name and old_name != local_name:
                 self.skill_manager.delete_skill(old_name, tenant_id=tenant_id)
@@ -875,6 +880,32 @@ class SkillService(SkillArchiveOperations):
             logger.warning(
                 "Local SKILL.md sync failed after DB update for %s: %s", local_name, exc
             )
+
+    def _delete_explicitly_removed_skill_files(
+        self,
+        skill_name: str,
+        local_skills_dir: str,
+        deleted_files: List[str],
+    ) -> None:
+        """Remove only file paths explicitly deleted in the editor."""
+        for relative_path in deleted_files:
+            if not isinstance(relative_path, str) or not relative_path.strip():
+                continue
+            normalized_path = relative_path.replace("\\", "/").strip()
+            if normalized_path.casefold() == "skill.md":
+                continue
+            file_path = _resolve_local_skill_path(
+                local_skills_dir,
+                skill_name,
+                normalized_path,
+            )
+            if os.path.isfile(file_path) or os.path.islink(file_path):
+                os.remove(file_path)
+                logger.info(
+                    "Removed explicitly deleted skill file '%s' for '%s'",
+                    normalized_path,
+                    skill_name,
+                )
 
     def delete_skill(
         self,

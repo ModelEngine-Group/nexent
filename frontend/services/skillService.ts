@@ -35,6 +35,7 @@ export interface SkillData {
   group_ids?: number[];
   ingroup_permission?: "EDIT" | "READ_ONLY" | "PRIVATE";
   files?: SkillFileContent[];
+  deleted_files?: string[];
 }
 
 /**
@@ -275,6 +276,7 @@ export const submitSkillForm = async (
         group_ids: values.group_ids,
         ingroup_permission: values.ingroup_permission,
         files: values.files,
+        deleted_files: values.deleted_files,
       });
     } else {
       result = await createSkill({
