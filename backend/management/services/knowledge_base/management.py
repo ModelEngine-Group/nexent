@@ -19,13 +19,15 @@ from typing import Any, Dict, List, Optional
 from fastapi import Body, Depends, Path, Query
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, PERMISSION_PRIVATE, PERMISSION_READ
-from contracts.errors.exceptions import AppException, DuplicateError
+from contracts.errors.exceptions import AppException, DuplicateError, ValidationError
+from contracts.knowledge import KnowledgeBaseGrantRequest
 from contracts.roles import has_any_role, roles_from_record
 from management.db.agent.repository import query_knowledge_binding_agents
 from infrastructure.rdb.client import get_db_session
 from management.db.conversation.repository import remove_conversation_knowledge_bindings
 from management.db.file.attachment import get_file_stream
-from management.db.identity.group import query_group_ids_by_user
+from infrastructure.rdb.account_access import query_group_ids_by_user_in_tenant
+from infrastructure.rdb.knowledge_search_records import attach_knowledge_grants
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.db.knowledge_base.file_lifecycle import (
     delete_file_records_for_knowledge_base,
@@ -77,7 +79,6 @@ from management.services.model.resolver import (
     get_model_descriptor,
 )
 from management.services.permission.asset_owner import postprocess_knowledge_visibility
-from management.services.permission.identity import groups as group_service
 from management.services.tag.projection import (
     project_authorized_resource_tags,
 )
@@ -87,8 +88,7 @@ from management.utils.serialization import (
 )
 from nexent.core.gateway.modality import EmbeddingAdapter
 from nexent.vector_database.base import VectorDatabaseCore
-from permissions.dac import ResourceAccessControl
-from permissions.models import Resource
+from permissions.dac import resolve_knowledge_permissions
 
 # A knowledge base deletion is rejected while any file is still owned by the
 # ingestion pipeline. DELETE_REQUESTED/DELETED rows are already owned by a
@@ -329,6 +329,7 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
         preserve_source_file: Optional[bool] = None,
         quota_limit_bytes: Optional[int] = None,
         user_role: Optional[str] = None,
+        grant: KnowledgeBaseGrantRequest | None = None,
     ):
         """
         Create a new knowledge base with a user-facing name and an internal Elasticsearch index name.
@@ -349,7 +350,8 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
             embedding_model_id: Unique ID of the selected embedding model.
             preserve_source_file: Whether to preserve uploaded source documents after
                                    vectorization (optional; defaults to True when omitted).
-            user_role: Normalized user role. USER callers are forced to PRIVATE.
+            user_role: Normalized user role.
+            grant: Complete set of grants supplied with this creation.
 
         For backward compatibility, legacy callers can still use create_index() directly
         with an explicit index_name.
@@ -386,15 +388,14 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
                 "embedding_model_id": embedding_model_id,
             }
 
-            # Add group permission and group IDs if provided.
-            if has_any_role(user_role, {"USER"}) and not has_any_role(user_role, {"DEV", "ADMIN", "SU", "ASSET_OWNER"}):
+            if grant is not None:
+                knowledge_data["grant"] = grant
+            elif ingroup_permission is None and group_ids is None:
                 knowledge_data["ingroup_permission"] = PERMISSION_PRIVATE
-                knowledge_data["group_ids"] = None
-            else:
-                if ingroup_permission is not None:
-                    knowledge_data["ingroup_permission"] = ingroup_permission
-                if group_ids is not None:
-                    knowledge_data["group_ids"] = group_ids
+            if grant is None and ingroup_permission is not None:
+                knowledge_data["ingroup_permission"] = ingroup_permission
+            if grant is None and group_ids is not None:
+                knowledge_data["group_ids"] = group_ids
             if preserve_source_file is not None:
                 knowledge_data["preserve_source_file"] = preserve_source_file
             if quota_limit_bytes is not None:
@@ -440,7 +441,7 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
         except AppException:
             # Preserve structured resource-limit errors for the application layer.
             raise
-        except (DuplicateError, ValueError):
+        except (DuplicateError, ValueError, ValidationError):
             raise
         except Exception as e:
             raise Exception(f"Error creating knowledge base: {str(e)}")
@@ -455,6 +456,7 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
         user_id: Optional[str] = None,
         quota_limit_bytes: Any = _QUOTA_LIMIT_UNSET,
         user_role: Optional[str] = None,
+        grant: KnowledgeBaseGrantRequest | None = None,
     ) -> bool:
         """
         Update knowledge base information (name, group permission, group assignments).
@@ -467,8 +469,8 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
             tenant_id: ID of the tenant (optional, for validation)
             user_id: ID of the user making the update
             quota_limit_bytes: New soft quota in bytes; None removes the quota
-            user_role: Caller role. USER callers may only manage PRIVATE
-                personal knowledge bases and cannot turn them into shared KBs.
+            user_role: Caller role.
+            grant: Complete replacement when supplied.
 
         Returns:
             bool: Whether the update was successful
@@ -485,34 +487,13 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
                 f"Invalid ingroup_permission. Must be one of: {valid_permissions}"
             )
 
-        if has_any_role(user_role, {"USER"}) and not has_any_role(user_role, {"DEV", "ADMIN", "SU", "ASSET_OWNER"}):
-            record = get_knowledge_record({"index_name": index_name})
-            if not record:
-                raise ValueError(f"Knowledge base '{index_name}' not found")
-            if (
-                str(record.get("ingroup_permission") or "").upper()
-                != PERMISSION_PRIVATE
-            ):
-                raise PermissionError(
-                    "USER role can only manage PRIVATE personal knowledge bases"
-                )
-            if (
-                ingroup_permission is not None
-                and str(ingroup_permission).upper() != PERMISSION_PRIVATE
-            ):
-                raise PermissionError(
-                    "USER role cannot turn a personal knowledge base into a shared knowledge base"
-                )
-            if group_ids is not None:
-                raise PermissionError(
-                    "USER role cannot assign groups to a personal knowledge base"
-                )
-
         # Build update data for database
         update_data = {
             "index_name": index_name,
             "updated_by": user_id,
         }
+        if grant is not None:
+            update_data["grant"] = grant
 
         if knowledge_name is not None:
             update_data["knowledge_name"] = knowledge_name
@@ -774,9 +755,6 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
             return {"indices": [], "count": 0}
 
         user_role = roles_from_record(user_tenant)
-        user_tenant_id = str(user_tenant.get("tenant_id") or target_tenant_id or "")
-        # Get user group IDs from tenant_group_user_t table
-        user_group_ids = [] if inventory_read else query_group_ids_by_user(user_id)
 
         # Get all indices from Elasticsearch
         es_indices_list = vdb_core.get_user_indices(pattern)
@@ -790,6 +768,15 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
         else:
             all_db_records = get_knowledge_info_by_tenant_id(target_tenant_id)
 
+        attach_knowledge_grants(all_db_records)
+        membership = user_tenant
+        if has_any_role(user_role, {"SU"}):
+            membership = {**user_tenant, "tenant_id": target_tenant_id}
+        permissions = {} if inventory_read else resolve_knowledge_permissions(
+            all_db_records, user_id, target_tenant_id, membership,
+            query_group_ids_by_user_in_tenant(user_id, str(membership.get("tenant_id") or target_tenant_id or "")),
+            speed_mode=False, asset_owner_tenant_id=ASSET_OWNER_TENANT_ID,
+        )
         # Filter visible knowledgebases based on user role and permissions
         visible_knowledgebases = []
         model_name_is_none_list = []
@@ -802,48 +789,17 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
             if index_name not in es_indices_list:
                 continue
 
-            effective_user_role = user_role
-            effective_user_tenant_id = user_tenant_id
-            if has_any_role(user_role, {"SU"}):
-                effective_user_tenant_id = target_tenant_id
             if inventory_read:
-                permission = PERMISSION_READ
+                permission = PERMISSION_READ if record.get("knowledge_grants") or record.get("created_by") == user_id else None
             else:
-                access = ResourceAccessControl.check(
-                    Resource(
-                        resource_type="knowledge_base",
-                        resource_id=index_name,
-                        tenant_id=record.get("tenant_id"),
-                        created_by=record.get("created_by"),
-                        ingroup_permission=record.get("ingroup_permission"),
-                        group_ids=record.get("group_ids"),
-                        knowledge_sources=record.get("knowledge_sources"),
-                    ),
-                    user_id=user_id,
-                    role=effective_user_role,
-                    user_groups=user_group_ids,
-                    user_tenant_id=effective_user_tenant_id,
-                    asset_owner_tenant_id=ASSET_OWNER_TENANT_ID,
-                )
-                permission = access.permission_label
+                permission = permissions.get(index_name)
 
             # Add to visible list if permission is granted
             if permission:
                 record_with_permission = dict(record)
+                record_with_permission.pop("knowledge_grants", None)
                 record_with_permission["permission"] = permission
-                # Convert group_ids string to list for easier client consumption
-                if record.get("group_ids"):
-                    record_with_permission["group_ids"] = convert_string_to_list(
-                        record["group_ids"]
-                    )
-                else:
-                    # If no group_ids specified, use tenant default group
-                    default_group_id = group_service.get_tenant_default_group_id(
-                        record.get("tenant_id")
-                    )
-                    record_with_permission["group_ids"] = (
-                        [default_group_id] if default_group_id else []
-                    )
+                record_with_permission["group_ids"] = convert_string_to_list(record.get("group_ids"))
                 visible_knowledgebases.append(record_with_permission)
 
                 # Track records with missing embedding model for stats update

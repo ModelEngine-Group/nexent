@@ -1,0 +1,15 @@
+schema_version: '1.0'
+case_id: GRANT-SDK-D3-002
+implementations:
+- framework: pytest
+  file: test_storage.py
+  selector: GRANT-SDK-D3-002
+acceptance_bindings:
+  AC-01: [test_replacement_reads_and_cleanup, test_concurrent_replacements_require_the_same_lock]
+  AC-02: [test_rejected_write_preserves_committed_grants]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Configure NEXENT_GRANT_TEST_POSTGRES_DSN in the test environment. Each test creates a unique schema, drops only that schema and disposes its connection pool. No shared prepared assets are used.

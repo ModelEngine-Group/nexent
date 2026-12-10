@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 from contracts.constants.constants import ASSET_OWNER_ATTACHMENTS_PREFIX, PERMISSION_EDIT
 from contracts.constants.environment import MINIO_DEFAULT_BUCKET
 from management.db.file.attachment import delete_file, get_file_size_from_minio_strict
+from infrastructure.rdb.knowledge_search_records import is_personal_knowledge
 from management.db.knowledge_base.repository import get_knowledge_record
 from contracts.constants.constants import COMMITTED_STATUS
 from management.db.knowledge_base.storage_object import aggregate_committed_bytes_by_kb, commit_storage_object, get_committed_source_bytes_by_object_names, get_storage_object_by_identity, get_tenant_committed_bytes, mark_storage_object_deleted
@@ -238,7 +239,7 @@ def resolve_storage_context(
         knowledge_id=int(knowledge_id),
         index_name=index_name,
         bucket_name=bucket_name,
-        ingroup_permission=knowledge.get("ingroup_permission"),
+        ingroup_permission="PRIVATE" if is_personal_knowledge(knowledge) else None,
     )
 
 

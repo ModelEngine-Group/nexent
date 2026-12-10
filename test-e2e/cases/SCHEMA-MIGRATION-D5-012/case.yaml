@@ -1,0 +1,46 @@
+schema_version: '1.0'
+stage: D5
+module: AUTH-IDENTITY
+case:
+  case_id: SCHEMA-MIGRATION-D5-012
+  feature_id: GRANT-SDK
+  requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
+  business_rule_ids: [GRANT-SDK-RULE-012]
+  title: Upgrade legacy resource grants safely and replay the migration
+  type: DEPLOYMENT
+  priority: P0
+  status: active
+  automation: automated
+  objective: Verify the resource grant migration against an isolated legacy PostgreSQL schema.
+  preconditions: [Dedicated PostgreSQL test database and permission to create a transactional fixture schema.]
+  test_data: {profile: mock, fixtures: [five legacy resource types, old public MCP, model, deleted and foreign groups]}
+  steps:
+  - order: 1
+    action: Apply the migration to legacy rows with duplicate, missing, foreign and deleted group references.
+    expected: Only valid direct grants and the documented compatibility defaults are created with audit values.
+  - order: 2
+    action: Reapply the migration, revoke one grant, then reapply again.
+    expected: No duplicate grants are created and a revoked grant remains absent.
+  expected_results:
+  - The resulting grants exactly match the expected migrated records and legacy columns remain available.
+  - Replays do not duplicate migrated rows or restore revoked grants.
+  forbidden_side_effects: ["No pre-existing schema, legacy resource data or shared market rows are modified."]
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  acceptance:
+  - id: AC-01
+    description: Legacy group grants and compatibility defaults migrate safely.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Reapplying the migration preserves row counts and revocations.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  risk: Incorrect exposure or loss of existing permissions during upgrade.
+  metrics: [Exact migrated grant rows and count of replayed grants.]
+  thresholds: [Zero unauthorized grants and zero duplicate or restored grants.]
+  condition: [Isolated legacy fixtures with the same source column types as the product schema.]
+  recovery_expectations: [Rollback the case-owned schema and all fixture data.]
+  risk_type: DEPLOYMENT

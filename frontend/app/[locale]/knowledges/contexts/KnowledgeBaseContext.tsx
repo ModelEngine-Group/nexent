@@ -16,6 +16,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import knowledgeBaseService from "@/services/knowledgeBaseService";
+import type { GrantPayload } from "@/types/resourceGrant";
 
 import {
   KnowledgeBase,
@@ -141,7 +142,8 @@ export const KnowledgeBaseContext = createContext<{
     group_ids?: number[],
     embeddingModelId?: number,
     preserve_source_file?: boolean,
-    quota_limit_bytes?: number | null
+    quota_limit_bytes?: number | null,
+    grant?: GrantPayload
   ) => Promise<KnowledgeBase>;
   deleteKnowledgeBase: (id: string) => Promise<boolean>;
   selectKnowledgeBase: (id: string) => void;
@@ -456,7 +458,8 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
       group_ids?: number[],
       embeddingModelId?: number,
       preserve_source_file?: boolean,
-      quota_limit_bytes?: number | null
+      quota_limit_bytes?: number | null,
+      grant?: GrantPayload
     ) => {
       try {
         if (embeddingModelId === undefined) {
@@ -471,6 +474,7 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
           group_ids,
           preserve_source_file,
           quota_limit_bytes,
+          grant,
         });
         return newKB;
       } catch (error) {

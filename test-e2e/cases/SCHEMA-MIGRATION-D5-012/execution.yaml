@@ -1,0 +1,15 @@
+schema_version: '1.0'
+case_id: SCHEMA-MIGRATION-D5-012
+implementations:
+- framework: pytest
+  file: test_migration.py
+  selector: test_resource_grant_upgrade
+acceptance_bindings:
+  AC-01: [test_resource_grant_upgrade]
+  AC-02: [test_resource_grant_upgrade]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Uses the configured dedicated PostgreSQL database with a generated schema in one transaction. Teardown rolls back the schema and closes the connection pool.

@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import type { KnowledgeBaseDeletionPreview } from "@/types/knowledgeBase";
+import type { GrantPayload } from "@/types/resourceGrant";
 // Unified encapsulation of knowledge base related API calls
 
 import i18n from "i18next";
@@ -1151,6 +1152,7 @@ class KnowledgeBaseService {
         embedding_model_id: number;
         ingroup_permission?: string;
         group_ids?: number[];
+        grant?: GrantPayload;
         preserve_source_file?: boolean;
         quota_limit_bytes?: number | null;
       } = {
@@ -1160,10 +1162,12 @@ class KnowledgeBaseService {
       };
 
       // Include group permission and user groups if provided
-      if (params.ingroup_permission) {
+      if (params.grant) {
+        requestBody.grant = params.grant;
+      } else if (params.ingroup_permission) {
         requestBody.ingroup_permission = params.ingroup_permission;
       }
-      if (params.group_ids && params.group_ids.length > 0) {
+      if (!params.grant && params.group_ids && params.group_ids.length > 0) {
         requestBody.group_ids = params.group_ids;
       }
       if (params.preserve_source_file !== undefined) {
@@ -1944,6 +1948,7 @@ class KnowledgeBaseService {
       knowledge_name?: string;
       ingroup_permission?: string;
       group_ids?: number[];
+      grant?: GrantPayload;
     }
   ): Promise<void> {
     try {

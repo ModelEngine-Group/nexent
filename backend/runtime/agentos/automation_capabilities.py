@@ -73,7 +73,10 @@ def _knowledge_metadata(index_names, tenant_id, user_id):
             raise ValidationError(
                 f"No embedding model found for index '{allowed[0]}'. Please configure an embedding model for this knowledge base."
             )
-    return {"index_name_to_display_map": names, "allowed_index_names": allowed}
+    return {
+        "index_name_to_display_map": {name: names[name] for name in allowed if name in names},
+        "allowed_index_names": allowed,
+    }
 
 
 def _configured_tools(agent_id, version_no, tenant_id, user_id, agent_name):

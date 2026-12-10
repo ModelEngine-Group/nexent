@@ -34,10 +34,6 @@ import {
 import {
   BookText,
   Pilcrow,
-  PencilRuler,
-  Eye,
-  Glasses,
-  CircleOff,
   AlertCircle,
   Settings2,
   Tag,
@@ -59,9 +55,10 @@ import {
 import { FrequencyOption } from "@/const/scheduler";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import { modelService } from "@/services/modelService";
-import { getTenantDefaultGroupId } from "@/services/groupService";
 import { extractObjectNameFromUrl } from "@/services/storageService";
 import { Document } from "@/types/knowledgeBase";
+import type { GrantDraft } from "@/types/resourceGrant";
+import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
 import type { KBQuotaStatus } from "@/types/quota";
 import type {
   TagDocumentPredicate,
@@ -79,7 +76,6 @@ import {
   buildModelOverrideEntry,
 } from "../../../models/components/model/ModelAdvancedSettings";
 import { useConfig } from "@/hooks/useConfig";
-import { useGroupDetails, useGroupList } from "@/hooks/group/useGroupList";
 
 import DocumentStatus from "./DocumentStatus";
 import DocumentChunk from "./DocumentChunk";
@@ -93,7 +89,6 @@ import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import { tagManagementApi } from "@/services/tagManagementService";
 import { useDocumentContext } from "../../contexts/DocumentContext";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { Can } from "@/components/permission/Can";
 
 const CONTAINER_HEIGHT_CLASS_MAP: Record<string, string> = {
   "83vh": "h-[83vh]",
@@ -127,11 +122,8 @@ interface DocumentListProps {
   onChunkCountChange?: () => void; // Callback when chunk count changes
   onRefresh?: () => void;
 
-  // Group permission and user groups for create mode
-  ingroupPermission?: string;
-  onIngroupPermissionChange?: (value: string) => void;
-  selectedGroupIds?: number[];
-  onSelectedGroupIdsChange?: (values: number[]) => void;
+  grant?: GrantDraft;
+  onGrantChange?: (grant: GrantDraft) => void;
   // Embedding model for create mode
   availableEmbeddingModels?: ModelOption[];
   selectedEmbeddingModel?: string;
@@ -206,11 +198,8 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
       isNewlyCreatedAndWaiting = false, // New prop
       onChunkCountChange,
       onRefresh,
-      // Group permission and user groups for create mode
-      ingroupPermission,
-      onIngroupPermissionChange,
-      selectedGroupIds,
-      onSelectedGroupIdsChange,
+      grant,
+      onGrantChange,
       // Embedding model for create mode
       availableEmbeddingModels,
       selectedEmbeddingModel,
@@ -249,24 +238,8 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     const isDataMate = (knowledgeBaseSource || "").toLowerCase() === "datamate";
     const { state: docState } = useDocumentContext();
     const { modelConfig } = useConfig();
-    const { user, getAccessibleGroupIds } = useAuthorizationContext();
+    const { user } = useAuthorizationContext();
     const tenantId = user?.tenantId || null;
-
-    // Fetch tenant groups and limit selections to accessible groups (all for admin roles).
-    const { data: groupData } = useGroupList(tenantId);
-    const accessibleGroupIds = useMemo(
-      () => getAccessibleGroupIds(),
-      [getAccessibleGroupIds]
-    );
-    const { groups } = useGroupDetails(
-      groupData?.groups ?? [],
-      accessibleGroupIds
-    );
-
-    const groupOptions = groups.map((group) => ({
-      label: group.group_name,
-      value: group.group_id,
-    }));
 
     // Preview drawer state
     const [quotaUnit, setQuotaUnit] = useState<"GB" | "MB">("GB");
@@ -413,25 +386,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
       }
     };
 
-    // Get permission icon for dropdown options
-    const getPermissionIcon = (permission: string) => {
-      const iconProps = {
-        size: 16,
-        className: "text-gray-500",
-      };
-
-      switch (permission) {
-        case "EDIT":
-          return <PencilRuler {...iconProps} />;
-        case "READ_ONLY":
-          return <Eye {...iconProps} />;
-        case "PRIVATE":
-          return <Glasses {...iconProps} />;
-        default:
-          return <CircleOff {...iconProps} />;
-      }
-    };
-
     // Build model mismatch info
     const getMismatchInfo = (): string => {
       if (embeddingModelInfo) return embeddingModelInfo;
@@ -560,39 +514,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
       onEmbeddingModelParamsOverrideChange(updated);
     };
 
-    // Permission options with icons shown inside dropdown
-    const permissionOptions = [
-      {
-        value: "EDIT",
-        label: (
-          <span className="flex items-center gap-2">
-            {getPermissionIcon("EDIT")}
-            <span>{t("tenantResources.knowledgeBase.permission.EDIT")}</span>
-          </span>
-        ),
-      },
-      {
-        value: "READ_ONLY",
-        label: (
-          <span className="flex items-center gap-2">
-            {getPermissionIcon("READ_ONLY")}
-            <span>
-              {t("tenantResources.knowledgeBase.permission.READ_ONLY")}
-            </span>
-          </span>
-        ),
-      },
-      {
-        value: "PRIVATE",
-        label: (
-          <span className="flex items-center gap-2">
-            {getPermissionIcon("PRIVATE")}
-            <span>{t("tenantResources.knowledgeBase.permission.PRIVATE")}</span>
-          </span>
-        ),
-      },
-    ];
-
     // Reset showDetail and showChunk state when knowledge base name changes
     React.useEffect(() => {
       setShowDetail(false);
@@ -600,37 +521,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
       setSummary("");
     }, [knowledgeBaseName]);
 
-    // Initialize default group ID when entering create mode
-    React.useEffect(() => {
-      if (isCreatingMode && tenantId && onSelectedGroupIdsChange) {
-        const initDefaultGroup = async () => {
-          try {
-            const defaultGroupId = await getTenantDefaultGroupId(tenantId);
-            if (defaultGroupId && accessibleGroupIds.includes(defaultGroupId)) {
-              onSelectedGroupIdsChange([defaultGroupId]);
-            }
-          } catch (error) {
-            log.error("Failed to get tenant default group:", error);
-          }
-        };
-        initDefaultGroup();
-      }
-    }, [
-      isCreatingMode,
-      tenantId,
-      accessibleGroupIds,
-      onSelectedGroupIdsChange,
-    ]);
-
-    // Clear group IDs when permission is set to PRIVATE
-    React.useEffect(() => {
-      if (ingroupPermission === "PRIVATE" && onSelectedGroupIdsChange) {
-        onSelectedGroupIdsChange([]);
-      }
-    }, [ingroupPermission, onSelectedGroupIdsChange]);
-
-    // Check if group select should be disabled (when permission is PRIVATE)
-    const isGroupSelectDisabled = ingroupPermission === "PRIVATE";
     const embeddingModelsForOptions = availableEmbeddingModels || [];
     const availableEmbeddingModelKeys = new Set(
       embeddingModelsForOptions
@@ -1438,48 +1328,15 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
 
                   {isAdvancedSettingsOpen && (
                     <div className="grid grid-cols-1 gap-2 rounded-2xl border border-gray-200 bg-gray-50/60 p-3">
-                      <Can permission="kb.groups:update">
-                        <div>
-                          <label className="mb-1 block text-xs font-medium text-gray-900">
-                            {t("knowledgeBase.create.field.permission")}
-                          </label>
-                          <Select
-                            value={ingroupPermission}
-                            onChange={onIngroupPermissionChange}
-                            className="w-full"
-                            size="middle"
-                            placeholder={t(
-                              "knowledgeBase.ingroup.permission.DEFAULT"
-                            )}
-                            options={permissionOptions}
-                          />
-                        </div>
-                      </Can>
-
-                      <Can permission="kb.groups:update">
-                        <div>
-                          <label className="mb-1 block text-xs font-medium text-gray-900">
-                            {t("knowledgeBase.create.field.groups")}
-                          </label>
-                          <Select
-                            mode="multiple"
-                            showSearch={{ optionFilterProp: "label" }}
-                            value={
-                              isGroupSelectDisabled ? [] : selectedGroupIds
-                            }
-                            onChange={onSelectedGroupIdsChange}
-                            className="w-full"
-                            size="middle"
-                            placeholder={t(
-                              "knowledgeBase.create.permission.groupPlaceholder"
-                            )}
-                            options={groupOptions}
-                            maxTagCount={2}
-                            allowClear
-                            disabled={isGroupSelectDisabled}
-                          />
-                        </div>
-                      </Can>
+                      {onGrantChange && (
+                        <ResourceGrantField
+                          resourceType="kb"
+                          tenantId={tenantId}
+                          value={grant}
+                          onChange={onGrantChange}
+                          help={t("resourceGrant.knowledgeHelp")}
+                        />
+                      )}
 
                       {onPreserveSourceFileChange && (
                         <div>

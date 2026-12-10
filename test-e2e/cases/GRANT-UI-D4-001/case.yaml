@@ -1,0 +1,46 @@
+schema_version: '1.0'
+stage: D4
+module: AUTH-IDENTITY
+case:
+  case_id: GRANT-UI-D4-001
+  feature_id: GRANT-SDK
+  requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
+  business_rule_ids: [GRANT-SDK-RULE-014]
+  title: Configure and inspect knowledge grants in the browser
+  type: E2E
+  priority: P1
+  status: active
+  automation: manual
+  objective: Verify knowledge creation and edit grants, direct group membership, and the grant list.
+  preconditions:
+  - Deploy the knowledge grant and group hierarchy changes with the permission migration.
+  - Prepare disposable creator and viewer identities, a knowledge base and nested groups.
+  test_data: {groups: [parent, child, unrelated], actions: [view, edit]}
+  steps:
+  - order: 1
+    action: Open the grant dialog, search a group and select its parent node. Use the explicit subgroup action, set different permissions and cancel.
+    expected: Checking the parent alone adds only that group. The subgroup action adds descendants, and cancelling discards the draft.
+  - order: 2
+    action: Confirm changes, inspect the updated summary before saving the knowledge form, then save and reopen.
+    expected: Only the resource save persists the grants. Reopened entries show their paths and saved actions.
+  - order: 3
+    action: Sign in as the viewer and open the grant dialog. Open the direct user group grant panel.
+    expected: The viewer can inspect the grants without changing them. The group panel shows the granted resource and its action.
+  expected_results:
+  - Draft interactions and resource save have the specified boundaries.
+  - Browser group path, resource name and action reflect the saved grants.
+  forbidden_side_effects: [Cancelling or confirming the dialog alone performs no resource write.]
+  actor: Creator and viewer in the disposable test tenant
+  journey: [Open authorized knowledge form, Set group permissions, Save knowledge form, Inspect viewer and group]
+  final_business_result: [The creator can configure grants and the viewer can inspect access without changing it.]
+  failure_evidence: [Browser screenshots and sanitized HTTP request records]
+  acceptance:
+  - id: AC-01
+    description: The typable tree and authorization dialog maintain an editable draft until resource save.
+    steps: [1, 2]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Read-only access and group resource entries display persisted authorization.
+    steps: [3]
+    expected_results: [2]

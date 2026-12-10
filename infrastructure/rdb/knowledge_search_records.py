@@ -6,8 +6,11 @@ from contextlib import nullcontext
 from sqlalchemy import TIMESTAMP, BigInteger, Boolean, Column, Integer, Sequence, String, select
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from infrastructure.rdb.account_record import UserTenant
+from infrastructure.rdb.account_record import TenantGroupInfo, UserTenant
 from infrastructure.rdb.base import TableBase
+from infrastructure.rdb.resource_grants import ResourceGrant
+from permissions.grant_storage import list_for_resources
+from permissions.grants import GrantScope, ResourceType
 
 
 class KnowledgeRecord(TableBase):
@@ -56,7 +59,7 @@ def read_knowledge_search_records(tenant_id: str, index_names: list[str]) -> lis
     record = KnowledgeRecord
     query = select(
         record.knowledge_id, record.index_name, record.knowledge_name, record.tenant_id,
-        record.created_by, record.group_ids, record.ingroup_permission, record.knowledge_sources,
+        record.created_by, record.knowledge_sources,
         record.embedding_model_id, record.knowledge_describe,
     ).where(
         record.tenant_id.in_((tenant_id, ASSET_OWNER_TENANT_ID)),
@@ -64,7 +67,55 @@ def read_knowledge_search_records(tenant_id: str, index_names: list[str]) -> lis
         record.delete_flag != "Y",
     )
     with get_db_session() as session:
-        return [dict(row) for row in session.execute(query).mappings()]
+        return attach_knowledge_grants(
+            [dict(row) for row in session.execute(query).mappings()], session=session,
+        )
+
+
+def attach_knowledge_grants(records: list[dict], *, session=None) -> list[dict]:
+    from infrastructure.rdb.client import get_db_session
+
+    by_tenant: dict[str, list[dict]] = {}
+    for record in records:
+        tenant_id = record.get("tenant_id")
+        if tenant_id:
+            by_tenant.setdefault(tenant_id, []).append(record)
+    if by_tenant:
+        with get_db_session(session) as db:
+            for tenant_id, rows in by_tenant.items():
+                grants = list_for_resources(
+                    db, tenant_id=tenant_id, resource_type=ResourceType.KB,
+                    resource_ids=[row["index_name"] for row in rows],
+                )
+                for row in rows:
+                    row["knowledge_grants"] = grants.get(row["index_name"], [])
+    return records
+
+
+def knowledge_has_grants():
+    """Correlate an ordinary knowledge row with its active grant records."""
+    return select(ResourceGrant.grant_id).join(TenantGroupInfo, (
+        (TenantGroupInfo.group_id == ResourceGrant.group_id)
+        & (TenantGroupInfo.tenant_id == ResourceGrant.tenant_id)
+        & (TenantGroupInfo.delete_flag == "N")
+    )).where(
+        ResourceGrant.tenant_id == KnowledgeRecord.tenant_id,
+        ResourceGrant.resource_type == ResourceType.KB,
+        ResourceGrant.resource_id == KnowledgeRecord.index_name,
+        ResourceGrant.scope == GrantScope.GROUPS,
+        ResourceGrant.delete_flag == "N",
+    ).exists()
+
+
+def is_personal_knowledge(record: dict | None) -> bool:
+    """Identify ordinary tenant knowledge with no active grant."""
+    if not record or not record.get("tenant_id") or record["tenant_id"] == ASSET_OWNER_TENANT_ID:
+        return False
+    if record.get("knowledge_sources") == "datamate":
+        return False
+    if "knowledge_grants" not in record:
+        attach_knowledge_grants([record])
+    return not record["knowledge_grants"]
 
 
 def read_local_knowledge_by_ids(knowledge_ids: list[int], tenant_id: str) -> list[dict]:

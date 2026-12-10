@@ -3,6 +3,7 @@
 "use client";
 
 import { UserIdentity } from "@/components/auth/UserIdentity";
+import { GroupResourceGrants } from "@/components/common/resource-grant/GroupResourceGrants";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 
 import React, { useMemo, useState, useEffect } from "react";
@@ -17,6 +18,7 @@ import {
   message,
   Select,
   Tooltip,
+  Tabs,
 } from "antd";
 import { Edit, Trash2 } from "lucide-react";
 import { ColumnsType } from "antd/es/table";
@@ -78,6 +80,7 @@ export default function GroupList({
   const [editingGroup, setEditingGroup] = useState<Group | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [userListModalVisible, setUserListModalVisible] = useState(false);
+  const [groupTab, setGroupTab] = useState("members");
   const [selectedGroupForUsers, setSelectedGroupForUsers] =
     useState<Group | null>(null);
   const [groupUsers, setGroupUsers] = useState<User[]>([]);
@@ -133,6 +136,7 @@ export default function GroupList({
 
   const openUserList = async (g: Group) => {
     setSelectedGroupForUsers(g);
+    setGroupTab("members");
     try {
       const members = await getGroupMembers(g.group_id);
       setGroupUsers(members);
@@ -151,6 +155,11 @@ export default function GroupList({
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["groups"] }),
         queryClient.invalidateQueries({ queryKey: ["users"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["resource-grant-group-tree"],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["grants-by-group"] }),
+        queryClient.invalidateQueries({ queryKey: ["resource-grant"] }),
       ]);
     } catch (err: any) {
       const limitMessage = getTenantResourceLimitMessage(err, t);
@@ -468,38 +477,65 @@ export default function GroupList({
         open={userListModalVisible}
         onCancel={() => setUserListModalVisible(false)}
         footer={null}
-        width={500}
+        width={640}
       >
-        <div>
-          <p style={{ marginBottom: 16 }}>
-            {t("tenantResources.groups.totalMembers")}: {groupUsers.length}
-          </p>
-          {groupUsers.length > 0 ? (
-            <div style={{ maxHeight: 300, overflowY: "auto" }}>
-              {groupUsers.map((user) => (
-                <div
-                  key={user.id}
-                  style={{
-                    padding: "8px 12px",
-                    border: "1px solid #d9d9d9",
-                    borderRadius: 4,
-                    marginBottom: 8,
-                    backgroundColor: "#fafafa",
-                  }}
-                >
-                  <UserIdentity
-                    casUsername={user.cas_username}
-                    fallback={user.username}
-                  />
+        <Tabs
+          activeKey={groupTab}
+          onChange={setGroupTab}
+          items={[
+            {
+              key: "members",
+              label: t("tenantResources.groups.members"),
+              children: (
+                <div>
+                  <p style={{ marginBottom: 16 }}>
+                    {t("tenantResources.groups.totalMembers")}:{" "}
+                    {groupUsers.length}
+                  </p>
+                  {groupUsers.length > 0 ? (
+                    <div style={{ maxHeight: 300, overflowY: "auto" }}>
+                      {groupUsers.map((user) => (
+                        <div
+                          key={user.id}
+                          style={{
+                            padding: "8px 12px",
+                            border: "1px solid #d9d9d9",
+                            borderRadius: 4,
+                            marginBottom: 8,
+                            backgroundColor: "#fafafa",
+                          }}
+                        >
+                          <UserIdentity
+                            casUsername={user.cas_username}
+                            fallback={user.username}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p style={{ color: "#999", fontStyle: "italic" }}>
+                      {t("tenantResources.groups.noMembers")}
+                    </p>
+                  )}
                 </div>
-              ))}
-            </div>
-          ) : (
-            <p style={{ color: "#999", fontStyle: "italic" }}>
-              {t("tenantResources.groups.noMembers")}
-            </p>
-          )}
-        </div>
+              ),
+            },
+            {
+              key: "grants",
+              label: t("resourceGrant.groupTab"),
+              children:
+                userListModalVisible &&
+                groupTab === "grants" &&
+                tenantId &&
+                selectedGroupForUsers ? (
+                  <GroupResourceGrants
+                    tenantId={tenantId}
+                    groupId={selectedGroupForUsers.group_id}
+                  />
+                ) : null,
+            },
+          ]}
+        />
       </Modal>
     </div>
   );

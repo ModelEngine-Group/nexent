@@ -15,6 +15,11 @@ from test.backend.app.test_agentos_prepared_evaluation import model_record
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
 
 
+@pytest.fixture(autouse=True)
+def knowledge_functional_permissions(monkeypatch):
+    monkeypatch.setattr("permissions.dac.get_role_permissions", lambda _: {"kb:read", "kb:update"})
+
+
 @pytest.fixture
 def knowledge_tool():
     return ToolConfig(

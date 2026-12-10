@@ -12,7 +12,8 @@ from management.db.models import TenantGroupInfo, TenantGroupUser
 from management.utils.serialization import convert_string_to_list
 from contracts.errors.exceptions import TenantResourceLimitError
 from infrastructure.system_configuration.runtime import get_config_snapshot
-from sqlalchemy import text
+from sqlalchemy import text, update
+from permissions.grant_storage import delete_by_group
 
 def query_groups(group_id: Union[int, str, List[int]]) -> Union[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
     """
@@ -177,7 +178,6 @@ def modify_group(group_id: int, updates: Dict[str, Any], updated_by: Optional[st
             .filter(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
             .update(update_data, synchronize_session=False)
         )
-
         return result > 0
 
 
@@ -198,18 +198,22 @@ def remove_group(group_id: int, updated_by: Optional[str] = None) -> bool:
             update_data["updated_by"] = updated_by
 
         # Soft delete the group
-        result = (
-            session.query(TenantGroupInfo)
-            .filter(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
-            .update(update_data, synchronize_session=False)
+        tenant_id = session.scalar(
+            update(TenantGroupInfo)
+            .where(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
+            .values(**update_data)
+            .returning(TenantGroupInfo.tenant_id)
         )
+        if tenant_id is None:
+            return False
 
         # Soft delete all user-group relationships for this group
         session.query(TenantGroupUser).filter(
             TenantGroupUser.group_id == group_id, TenantGroupUser.delete_flag == "N"
         ).update(update_data, synchronize_session=False)
 
-        return result > 0
+        delete_by_group(session, tenant_id=tenant_id, group_id=group_id)
+        return True
 
 
 def add_user_to_group(group_id: int, user_id: str, created_by: Optional[str] = None, db_session=None) -> int:

@@ -191,6 +191,12 @@ def mock_session():
     return mock_session, mock_query
 
 
+@pytest.fixture(autouse=True)
+def isolate_grant_storage(monkeypatch):
+    monkeypatch.setattr("management.db.knowledge_base.repository.grant_storage.replace", MagicMock())
+    monkeypatch.setattr("management.db.knowledge_base.repository.grant_storage.delete", MagicMock())
+
+
 def _system_config_snapshot(**changes):
     from test.backend.configuration.helpers import system_config_snapshot
 
@@ -417,7 +423,7 @@ def test_create_knowledge_record_success(monkeypatch, mock_session):
     }
     session.add.assert_called_once_with(mock_record)
     assert session.flush.call_count == 1
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_create_knowledge_record_normalizes_knowledge_name(monkeypatch, mock_session):
@@ -496,7 +502,7 @@ def test_create_knowledge_record_with_group_ids_list(monkeypatch, mock_session):
     assert call_kwargs["group_ids"] == "1,2,3"
     session.add.assert_called_once_with(mock_record)
     assert session.flush.call_count == 1
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_create_knowledge_record_sets_multimodal_flag(monkeypatch, mock_session):
@@ -575,7 +581,7 @@ def test_create_knowledge_record_generates_index_name(monkeypatch, mock_session)
     }
     assert mock_record.index_name == "7-generated"
     assert session.flush.call_count == 2  # initial insert + index_name update
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_update_knowledge_record_success(monkeypatch, mock_session):
@@ -588,7 +594,7 @@ def test_update_knowledge_record_success(monkeypatch, mock_session):
     mock_record.embedding_model_name = "old_model"
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -615,7 +621,7 @@ def test_update_knowledge_record_success(monkeypatch, mock_session):
     assert mock_record.knowledge_describe == "Updated description"
     assert mock_record.updated_by == "test_user"
     session.flush.assert_called_once()
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_update_knowledge_record_updates_all_fields(monkeypatch, mock_session):
@@ -631,7 +637,7 @@ def test_update_knowledge_record_updates_all_fields(monkeypatch, mock_session):
     mock_record.updated_by = "old_user"
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -663,7 +669,7 @@ def test_update_knowledge_record_updates_all_fields(monkeypatch, mock_session):
     assert mock_record.group_ids == "3,4,5"
     assert mock_record.updated_by == "test_user"
     session.flush.assert_called_once()
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_update_knowledge_record_sets_multimodal(monkeypatch, mock_session):
@@ -671,7 +677,7 @@ def test_update_knowledge_record_sets_multimodal(monkeypatch, mock_session):
     mock_record = MockKnowledgeRecord()
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -708,7 +714,7 @@ def test_update_knowledge_record_partial_update(monkeypatch, mock_session):
     mock_record.group_ids = "1,2"
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -738,7 +744,7 @@ def test_update_knowledge_record_partial_update(monkeypatch, mock_session):
     assert mock_record.knowledge_describe == "Old description"
     assert mock_record.group_ids == "1,2"
     session.flush.assert_called_once()
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_update_knowledge_record_not_found(monkeypatch, mock_session):
@@ -746,7 +752,7 @@ def test_update_knowledge_record_not_found(monkeypatch, mock_session):
     session, query = mock_session
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = None
+    mock_filter.with_for_update.return_value.first.return_value = None
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -782,7 +788,7 @@ def test_update_knowledge_record_without_knowledge_describe(monkeypatch, mock_se
     mock_record.updated_by = "original_user"
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -810,7 +816,7 @@ def test_update_knowledge_record_without_knowledge_describe(monkeypatch, mock_se
     # updated_by should be updated
     assert mock_record.updated_by == "test_user"
     session.flush.assert_called_once()
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_update_knowledge_record_exception(monkeypatch, mock_session):
@@ -820,7 +826,7 @@ def test_update_knowledge_record_exception(monkeypatch, mock_session):
 
     mock_record = MockKnowledgeRecord()
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -856,7 +862,7 @@ def test_delete_knowledge_record_success(monkeypatch, mock_session):
     mock_record.delete_flag = 'N'
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -882,7 +888,7 @@ def test_delete_knowledge_record_success(monkeypatch, mock_session):
     assert mock_record.delete_flag == 'Y'
     assert mock_record.updated_by == "test_user"
     session.flush.assert_called_once()
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_delete_knowledge_record_not_found(monkeypatch, mock_session):
@@ -890,7 +896,7 @@ def test_delete_knowledge_record_not_found(monkeypatch, mock_session):
     session, query = mock_session
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = None
+    mock_filter.with_for_update.return_value.first.return_value = None
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -922,7 +928,7 @@ def test_delete_knowledge_record_exception(monkeypatch, mock_session):
 
     mock_record = MockKnowledgeRecord()
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -1463,7 +1469,7 @@ def test_create_knowledge_record_with_index_name_only(monkeypatch, mock_session)
     }
     session.add.assert_called_once_with(mock_record)
     assert session.flush.call_count == 1
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_create_knowledge_record_without_user_id(monkeypatch, mock_session):
@@ -1501,7 +1507,7 @@ def test_create_knowledge_record_without_user_id(monkeypatch, mock_session):
 
     assert result["knowledge_id"] == 123
     session.add.assert_called_once_with(mock_record)
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_create_knowledge_record_without_index_name_and_knowledge_name(monkeypatch, mock_session):
@@ -1546,7 +1552,7 @@ def test_create_knowledge_record_without_index_name_and_knowledge_name(monkeypat
     }
     assert mock_record.index_name == "7-generated"
     assert session.flush.call_count == 2  # initial insert + index_name update
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_update_knowledge_record_without_user_id(monkeypatch, mock_session):
@@ -1558,7 +1564,7 @@ def test_update_knowledge_record_without_user_id(monkeypatch, mock_session):
     mock_record.updated_by = "original_user"
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -1586,7 +1592,7 @@ def test_update_knowledge_record_without_user_id(monkeypatch, mock_session):
     # updated_by should remain unchanged when user_id is not provided
     assert mock_record.updated_by == "original_user"
     session.flush.assert_called_once()
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_delete_knowledge_record_without_user_id(monkeypatch, mock_session):
@@ -1598,7 +1604,7 @@ def test_delete_knowledge_record_without_user_id(monkeypatch, mock_session):
     mock_record.updated_by = "original_user"
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -1625,7 +1631,7 @@ def test_delete_knowledge_record_without_user_id(monkeypatch, mock_session):
     # updated_by should remain unchanged when user_id is not provided
     assert mock_record.updated_by == "original_user"
     session.flush.assert_called_once()
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_get_knowledge_record_with_tenant_id_none(monkeypatch, mock_session):

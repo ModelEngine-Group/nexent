@@ -3,13 +3,39 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
-from enum import Enum
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 if TYPE_CHECKING:
     from contracts.tool import ToolParamsRequest
+
+
+class KnowledgeBaseGroupGrant(BaseModel):
+    """One group and its requested action for a knowledge base."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    group_id: int = Field(strict=True, gt=0)
+    # The grant service handles unsupported action codes when replacing grants.
+    action: str = Field(min_length=1)
+
+
+class KnowledgeBaseGrantRequest(BaseModel):
+    """Explicit knowledge base grants. An empty list removes all group grants."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["groups"]
+    items: list[KnowledgeBaseGroupGrant]
+
+    @field_validator("items")
+    @classmethod
+    def require_distinct_groups(cls, items: list[KnowledgeBaseGroupGrant]) -> list[KnowledgeBaseGroupGrant]:
+        if len({item.group_id for item in items}) != len(items):
+            raise ValueError("group_id must be unique within a knowledge base grant")
+        return items
 
 
 @dataclass

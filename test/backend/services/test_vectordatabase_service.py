@@ -51,6 +51,31 @@ def isolate_list_tag_projection(monkeypatch, _isolated_imports):
     monkeypatch.setitem(sys.modules, "management.services.tag.projection", module)
     return module.project_authorized_resource_tags
 
+
+@pytest.fixture(autouse=True)
+def isolate_knowledge_grant_reads(monkeypatch, _isolated_imports):
+    from management.services.knowledge_base import management, permission
+    from permissions import dac
+    from permissions.grants import GrantAction, GrantRecord, GrantScope
+
+    def grants_for_rows(records):
+        for row in records:
+            action = row.get("ingroup_permission") or "READ_ONLY"
+            group_ids = str(row.get("group_ids") or "").split(",")
+            grants = [
+                GrantRecord(GrantScope.GROUPS, GrantAction.EDIT if action == "EDIT" else GrantAction.VIEW, int(group_id))
+                for group_id in group_ids if group_id.strip().isdigit() and action in {"EDIT", "READ_ONLY"}
+            ]
+            row.setdefault("knowledge_grants", grants)
+        return records
+
+    def role_permissions(roles):
+        return {"kb:read", "kb:update"} if set(roles) & {"USER", "DEV", "ADMIN", "SU", "ASSET_OWNER"} else set()
+
+    monkeypatch.setattr(management, "attach_knowledge_grants", grants_for_rows)
+    monkeypatch.setattr(permission, "attach_knowledge_grants", grants_for_rows)
+    monkeypatch.setattr(dac, "get_role_permissions", role_permissions)
+
 # Environment variables are now configured in conftest.py
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -1214,7 +1239,7 @@ class TestElasticSearchService(unittest.TestCase):
 
         asyncio.run(run_test())
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_without_stats(self, mock_get_knowledge, mock_get_user_tenant, mock_get_group_ids):
@@ -1233,7 +1258,7 @@ class TestElasticSearchService(unittest.TestCase):
              "embedding_model_name": "test-model", "group_ids": "1,2", "knowledge_sources": "elasticsearch",
              "ingroup_permission": "EDIT", "tenant_id": "test_tenant"},
             {"index_name": "index2", "embedding_model_name": "test-model",
-             "group_ids": "", "knowledge_sources": "elasticsearch", "ingroup_permission": "READ_ONLY",
+             "group_ids": "", "created_by": "test_user", "knowledge_sources": "elasticsearch", "ingroup_permission": "READ_ONLY",
              "tenant_id": "test_tenant"}
         ]
         mock_get_user_tenant.return_value = {
@@ -1255,7 +1280,7 @@ class TestElasticSearchService(unittest.TestCase):
         self.mock_vdb_core.get_user_indices.assert_called_once_with("*")
         mock_get_knowledge.assert_called_once_with("test_tenant")
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_with_stats(self, mock_get_knowledge, mock_get_user_tenant, mock_get_group_ids):
@@ -1278,7 +1303,7 @@ class TestElasticSearchService(unittest.TestCase):
              "embedding_model_name": "test-model", "group_ids": "1,2", "knowledge_sources": "elasticsearch",
              "ingroup_permission": "EDIT", "tenant_id": "test_tenant", "preserve_source_file": False},
             {"index_name": "index2", "embedding_model_name": "test-model",
-             "group_ids": "", "knowledge_sources": "elasticsearch", "ingroup_permission": "READ_ONLY",
+             "group_ids": "", "created_by": "test_user", "knowledge_sources": "elasticsearch", "ingroup_permission": "READ_ONLY",
              "tenant_id": "test_tenant"}
         ]
         mock_get_user_tenant.return_value = {
@@ -1306,8 +1331,8 @@ class TestElasticSearchService(unittest.TestCase):
 
         # Verify group_ids are included and correctly parsed
         self.assertEqual(result["indices_info"][0]["group_ids"], [1, 2])
-        # index2 has empty group_ids, so it gets the tenant default group [1]
-        self.assertEqual(result["indices_info"][1]["group_ids"], [1])
+        # Personal knowledge has no group grants.
+        self.assertEqual(result["indices_info"][1]["group_ids"], [])
 
         # Verify preserve_source_file is included in indices_info
         self.assertFalse(result["indices_info"][0]["preserve_source_file"])
@@ -1318,7 +1343,7 @@ class TestElasticSearchService(unittest.TestCase):
             ["index1", "index2"])
         mock_get_knowledge.assert_called_once_with("test_tenant")
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_paginates_before_loading_stats(
@@ -1330,17 +1355,17 @@ class TestElasticSearchService(unittest.TestCase):
         mock_get_knowledge.return_value = [
             {
                 "knowledge_id": 1, "index_name": "kb-1", "knowledge_name": "Alpha",
-                "embedding_model_name": "model-a", "group_ids": "", "knowledge_sources": "elasticsearch",
+                "embedding_model_name": "model-a", "group_ids": "1", "knowledge_sources": "elasticsearch",
                 "ingroup_permission": "EDIT", "tenant_id": "test_tenant", "update_time": "2026-08-24T10:00:00",
             },
             {
                 "knowledge_id": 2, "index_name": "kb-2", "knowledge_name": "Beta",
-                "embedding_model_name": "model-b", "group_ids": "", "knowledge_sources": "elasticsearch",
+                "embedding_model_name": "model-b", "group_ids": "1", "knowledge_sources": "elasticsearch",
                 "ingroup_permission": "EDIT", "tenant_id": "test_tenant", "update_time": "2026-08-24T09:00:00",
             },
             {
                 "knowledge_id": 3, "index_name": "kb-3", "knowledge_name": "Gamma",
-                "embedding_model_name": "model-a", "group_ids": "", "knowledge_sources": "elasticsearch",
+                "embedding_model_name": "model-a", "group_ids": "1", "knowledge_sources": "elasticsearch",
                 "ingroup_permission": "EDIT", "tenant_id": "test_tenant", "update_time": "2026-08-24T08:00:00",
             },
         ]
@@ -1362,7 +1387,7 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertEqual(result["facets"]["models"], ["model-a", "model-b"])
         self.mock_vdb_core.get_indices_detail.assert_called_once_with(["kb-2"])
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_skips_missing_indices(self, mock_get_info, mock_get_user_tenant, mock_get_group_ids):
@@ -1391,7 +1416,7 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertEqual(result["indices"], [])
         self.assertEqual(result["count"], 0)
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_stats_defaults_when_missing(self, mock_get_info, mock_get_user_tenant, mock_get_group_ids):
@@ -1421,7 +1446,7 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertEqual(result["indices_info"][0]["name"], "index1")
         self.assertEqual(result["indices_info"][0]["stats"], {})
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.update_model_name_by_index_name')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
@@ -1432,7 +1457,7 @@ class TestElasticSearchService(unittest.TestCase):
         """
         self.mock_vdb_core.get_user_indices.return_value = ["index1"]
         mock_get_info.return_value = [
-            {"index_name": "index1", "embedding_model_name": None,
+            {"index_name": "index1", "embedding_model_name": None, "group_ids": "1",
              "knowledge_sources": "elasticsearch", "ingroup_permission": "EDIT", "tenant_id": "tenant-1"}
         ]
         self.mock_vdb_core.get_indices_detail.return_value = {
@@ -1456,7 +1481,7 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertEqual(result["count"], 1)
         self.assertEqual(result["indices"][0], "index1")
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_stats_surfaces_elasticsearch_errors(self, mock_get_info, mock_get_user_tenant,
@@ -1488,7 +1513,7 @@ class TestElasticSearchService(unittest.TestCase):
 
         self.assertIn("503 Service Unavailable", str(context.exception))
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_stats_keeps_non_stat_fields(self, mock_get_info, mock_get_user_tenant, mock_get_group_ids):
@@ -1528,7 +1553,7 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertEqual(result["indices_info"][0]
                          ["stats"], detailed_stats["index1"])
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_creator_and_dev_ops_union(self, mock_get_knowledge, mock_get_user_tenant, mock_get_group_ids):
@@ -1593,7 +1618,7 @@ class TestElasticSearchService(unittest.TestCase):
         assert set(combined["indices"]) == {"index1", "index2"}
         assert combined["count"] == 2
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_permission_edit_when_not_creator(self, mock_get_knowledge, mock_get_user_tenant,
@@ -1639,7 +1664,7 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertEqual(len(result["indices_info"]), 1)
         self.assertEqual(result["indices_info"][0]["permission"], "EDIT")
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_permission_read_when_not_creator(self, mock_get_knowledge, mock_get_user_tenant,
@@ -1685,7 +1710,7 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertEqual(len(result["indices_info"]), 1)
         self.assertEqual(result["indices_info"][0]["permission"], "READ_ONLY")
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_hides_private_knowledge_base_from_group_member(
@@ -1723,7 +1748,7 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertEqual(result["indices"], [])
         self.assertEqual(result["count"], 0)
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_permission_default_read_when_not_creator(self, mock_get_knowledge, mock_get_user_tenant,
@@ -1771,7 +1796,7 @@ class TestElasticSearchService(unittest.TestCase):
         # Then line 605 sets permission = PERMISSION_READ (which is "READ_ONLY")
         self.assertEqual(result["indices_info"][0]["permission"], "READ_ONLY")
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_kb_group_ids_none(self, mock_get_knowledge, mock_get_user_tenant, mock_get_group_ids):
@@ -1811,13 +1836,10 @@ class TestElasticSearchService(unittest.TestCase):
             vdb_core=self.mock_vdb_core
         )
 
-        # Assert
-        # When both kb_group_ids and user_group_ids are empty/None, they are considered intersecting
-        # So the knowledge base should be visible
-        self.assertEqual(len(result["indices_info"]), 1)
-        self.assertEqual(result["indices_info"][0]["permission"], "EDIT")
+        # The caller does not own this knowledge base and there are no grants.
+        self.assertEqual(result["indices_info"], [])
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_kb_group_ids_empty_string(self, mock_get_knowledge, mock_get_user_tenant, mock_get_group_ids):
@@ -1857,12 +1879,10 @@ class TestElasticSearchService(unittest.TestCase):
             vdb_core=self.mock_vdb_core
         )
 
-        # Assert
-        # When both kb_group_ids and user_group_ids are empty, they are considered intersecting
-        self.assertEqual(len(result["indices_info"]), 1)
-        self.assertEqual(result["indices_info"][0]["permission"], "EDIT")
+        # The caller does not own this knowledge base and there are no grants.
+        self.assertEqual(result["indices_info"], [])
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_missing_role_does_not_infer_admin(self, mock_get_knowledge, mock_get_user_tenant, mock_get_group_ids):
@@ -1909,7 +1929,7 @@ class TestElasticSearchService(unittest.TestCase):
 
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     def test_list_indices_default_identity_does_not_infer_admin(self, mock_get_group_ids, mock_get_user_tenant, mock_get_knowledge):
         """The retired default identity shortcut cannot bypass group visibility."""
         # Setup
@@ -1952,7 +1972,7 @@ class TestElasticSearchService(unittest.TestCase):
         assert result["indices_info"] == []
         assert not any("identified as legacy admin" in str(call) for call in mock_logger.info.call_args_list)
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_skips_datamate_sources(self, mock_get_knowledge, mock_get_user_tenant, mock_get_group_ids):
@@ -2016,7 +2036,7 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertNotIn("index2", result["indices"])  # datamate source should be excluded
         self.assertIn("index3", result["indices"])
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_uses_tenant_id_for_filtering(self, mock_get_knowledge, mock_get_user_tenant,
@@ -2085,7 +2105,7 @@ class TestElasticSearchService(unittest.TestCase):
         # Verify that get_knowledge_info_by_tenant_id was called with tenant_id
         mock_get_knowledge.assert_called_once_with("tenant_B")
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_includes_tenant_id_in_response(self, mock_get_knowledge, mock_get_user_tenant,
@@ -2106,7 +2126,7 @@ class TestElasticSearchService(unittest.TestCase):
             {
                 "index_name": "kb1",
                 "embedding_model_name": "test-model",
-                "group_ids": "",
+                "group_ids": "1",
                 "created_by": "user1",
                 "ingroup_permission": "EDIT",
                 "tenant_id": "tenant_X",
@@ -4353,70 +4373,23 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertNotIn("ingroup_permission", call_args)
         self.assertNotIn("group_ids", call_args)
 
-    @patch('management.services.knowledge_base.management.update_knowledge_record')
-    @patch('management.services.knowledge_base.management.get_knowledge_record')
-    def test_update_knowledge_base_user_cannot_make_private_shared(
-        self, mock_get_record, mock_update_record
-    ):
-        """A USER changing a PRIVATE KB to EDIT is rejected."""
-        mock_get_record.return_value = {
-            "index_name": "test_index",
-            "ingroup_permission": "PRIVATE",
-            "created_by": "test_user",
-        }
+    @patch('management.services.knowledge_base.management.update_knowledge_record', return_value=True)
+    def test_update_knowledge_base_user_can_assign_groups(self, mock_update_record):
+        result = self.es_service.update_knowledge_base(
+            index_name="test_index", ingroup_permission="EDIT", group_ids=[10],
+            user_id="test_user", user_role="USER",
+        )
+        self.assertTrue(result)
+        payload = mock_update_record.call_args.args[0]
+        self.assertEqual(payload["ingroup_permission"], "EDIT")
+        self.assertEqual(payload["group_ids"], "10")
 
-        with self.assertRaises(PermissionError) as context:
-            self.es_service.update_knowledge_base(
-                index_name="test_index",
-                ingroup_permission="EDIT",
-                user_id="test_user",
-                user_role="USER",
-            )
-
-        self.assertIn("cannot turn a personal knowledge base", str(context.exception))
-        mock_update_record.assert_not_called()
-
-    @patch('management.services.knowledge_base.management.update_knowledge_record')
-    @patch('management.services.knowledge_base.management.get_knowledge_record')
-    def test_update_knowledge_base_user_cannot_assign_groups(
-        self, mock_get_record, mock_update_record
-    ):
-        """A USER assigning groups to a PRIVATE KB is rejected."""
-        mock_get_record.return_value = {
-            "index_name": "test_index",
-            "ingroup_permission": "PRIVATE",
-            "created_by": "test_user",
-        }
-
-        with self.assertRaises(PermissionError) as context:
-            self.es_service.update_knowledge_base(
-                index_name="test_index",
-                group_ids=[10],
-                user_id="test_user",
-                user_role="USER",
-            )
-
-        self.assertIn("cannot assign groups", str(context.exception))
-        mock_update_record.assert_not_called()
-
-    @patch('management.services.knowledge_base.management.update_knowledge_record')
-    @patch('management.services.knowledge_base.management.get_knowledge_record')
-    def test_update_knowledge_base_user_missing_record_raises(
-        self, mock_get_record, mock_update_record
-    ):
-        """A USER updating a missing KB gets a not-found error."""
-        mock_get_record.return_value = None
-
-        with self.assertRaises(ValueError) as context:
-            self.es_service.update_knowledge_base(
-                index_name="missing",
-                knowledge_name="New Name",
-                user_id="test_user",
-                user_role="USER",
-            )
-
-        self.assertIn("not found", str(context.exception))
-        mock_update_record.assert_not_called()
+    @patch('management.services.knowledge_base.management.update_knowledge_record', return_value=False)
+    def test_update_knowledge_base_user_missing_record(self, mock_update_record):
+        self.assertFalse(self.es_service.update_knowledge_base(
+            index_name="missing", knowledge_name="New Name", user_id="test_user", user_role="USER",
+        ))
+        mock_update_record.assert_called_once()
 
     @patch('management.services.knowledge_base.service.get_knowledge_record')
     def test_get_summary(self, mock_get_record):
@@ -4856,7 +4829,7 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertIn(
             "Error deleting chunk: Chunk missing not found in index kb-index", str(exc.exception))
 
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     @patch('fastapi.Response')
@@ -4875,9 +4848,9 @@ class TestElasticSearchService(unittest.TestCase):
         mock_response.status_code = 200
         mock_get_knowledge.return_value = [
             {"index_name": "index1",
-             "embedding_model_name": "test-model", "group_ids": "1,2", "knowledge_sources": "elasticsearch"},
+             "embedding_model_name": "test-model", "group_ids": "1,2", "knowledge_sources": "elasticsearch", "tenant_id": "test_tenant"},
             {"index_name": "index2", "embedding_model_name": "test-model",
-             "group_ids": "", "knowledge_sources": "elasticsearch"}
+             "group_ids": "", "created_by": "test_user", "knowledge_sources": "elasticsearch", "tenant_id": "test_tenant"}
         ]
         mock_get_user_tenant.return_value = {
             "user_role": "SU", "tenant_id": "test_tenant"}
@@ -7286,10 +7259,10 @@ class TestCoverageImprovement(unittest.TestCase):
 
     # Tests for list_indices - empty user_group_ids (line 939)
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
-    def test_list_indices_empty_both_groups_backward_compat(self, mock_get_info, mock_group_ids, mock_user_tenant):
-        """Test list_indices backward compat when both kb and user groups are empty (line 939)."""
+    def test_list_indices_empty_groups_do_not_grant_access(self, mock_get_info, mock_group_ids, mock_user_tenant):
+        """An empty group list does not make a knowledge base visible to other users."""
         mock_user_tenant.return_value = {
             "user_id": "user-1", "tenant_id": "tenant-1", "user_role": "DEV"
         }
@@ -7312,12 +7285,12 @@ class TestCoverageImprovement(unittest.TestCase):
             vdb_core=self.mock_vdb_core,
         )
 
-        # Should include the kb due to backward compat (both empty = intersecting)
-        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["indices"], [])
+        self.assertEqual(result["count"], 0)
 
     # Tests for list_indices - creator permission (line 951)
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_creator_permission_granted(self, mock_get_info, mock_group_ids, mock_user_tenant):
         """Test list_indices grants CREATOR permission when user is creator (line 951)."""
@@ -7679,7 +7652,7 @@ class TestCoverageImprovement(unittest.TestCase):
 
     # Tests for list_indices - ASSET_OWNER record with SU/ADMIN/SPEED/DEV (lines 975-978)
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     @patch('management.services.knowledge_base.management.update_model_name_by_index_name')
     @patch('management.services.knowledge_base.management.ASSET_OWNER_TENANT_ID', new="asset_owner_tenant_id")
@@ -7711,7 +7684,7 @@ class TestCoverageImprovement(unittest.TestCase):
         self.assertEqual(result["indices_info"][0]["permission"], "READ_ONLY")
 
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     @patch('management.services.knowledge_base.management.update_model_name_by_index_name')
     @patch('management.services.knowledge_base.management.ASSET_OWNER_TENANT_ID', new="asset_owner_tenant_id")
@@ -7743,7 +7716,7 @@ class TestCoverageImprovement(unittest.TestCase):
         self.assertEqual(result["indices_info"][0]["permission"], "READ_ONLY")
 
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     @patch('management.services.knowledge_base.management.update_model_name_by_index_name')
     @patch('management.services.knowledge_base.management.ASSET_OWNER_TENANT_ID', new="asset_owner_tenant_id")
@@ -7772,7 +7745,7 @@ class TestCoverageImprovement(unittest.TestCase):
 
     # Tests for list_indices - PRIVATE permission (lines 1021-1022)
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     def test_list_indices_private_permission_hidden(self, mock_get_info, mock_group_ids, mock_user_tenant):
         """Test list_indices excludes KB when ingroup_permission is PRIVATE (lines 1021-1022)."""
@@ -7800,10 +7773,10 @@ class TestCoverageImprovement(unittest.TestCase):
 
     # Tests for list_indices - group intersection scenario (lines 1001, 1013, 1016)
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
-    def test_list_indices_both_empty_groups_backward_compat(self, mock_get_info, mock_group_ids, mock_user_tenant):
-        """Test list_indices backward compat when both kb and user groups are empty (line 999-1001)."""
+    def test_list_indices_empty_groups_keep_legacy_knowledge_personal(self, mock_get_info, mock_group_ids, mock_user_tenant):
+        """Legacy rows without grants are visible only to their creator."""
         mock_user_tenant.return_value = {"user_role": "DEV", "tenant_id": "tenant-1"}
         mock_group_ids.return_value = []  # Empty user groups
         mock_get_info.return_value = [{
@@ -7822,12 +7795,11 @@ class TestCoverageImprovement(unittest.TestCase):
             vdb_core=self.mock_vdb_core,
         )
 
-        # Both empty = intersecting for backward compat
-        self.assertEqual(result["count"], 1)
-        self.assertEqual(result["indices"][0], "legacy-kb")
+        self.assertEqual(result["indices"], [])
+        self.assertEqual(result["count"], 0)
 
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     @patch('management.services.knowledge_base.management.update_model_name_by_index_name')
     def test_list_indices_user_is_creator_gets_creator_permission(self, mock_update_model, mock_get_info, mock_group_ids, mock_user_tenant):
@@ -7860,7 +7832,7 @@ class TestCoverageImprovement(unittest.TestCase):
         self.assertEqual(result["indices_info"][0]["permission"], "CREATOR")
 
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
-    @patch('management.services.knowledge_base.management.query_group_ids_by_user')
+    @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_knowledge_info_by_tenant_id')
     @patch('management.services.knowledge_base.management.update_model_name_by_index_name')
     def test_list_indices_non_creator_edit_permission(self, mock_update_model, mock_get_info, mock_group_ids, mock_user_tenant):
@@ -8101,10 +8073,11 @@ def _patch_kb_permission_context(
     )
     monkeypatch.setattr(
         vdb_service,
-        "query_group_ids_by_user",
-        lambda _user_id: user_group_ids or [],
+        "query_group_ids_by_user_in_tenant",
+        lambda _user_id, _tenant_id: user_group_ids or [],
     )
     monkeypatch.setattr(vdb_service, "ASSET_OWNER_TENANT_ID", "asset-owner")
+    monkeypatch.setattr(vdb_service, "IS_SPEED_MODE", speed_mode)
 
 
 def test_resolve_knowledge_base_permission_not_found(monkeypatch):
@@ -8225,7 +8198,7 @@ def test_resolve_knowledge_base_permission_without_user_tenant_returns_none(monk
     [
         ("tenant-1", {"tenant_id": "tenant-1"}, False, None),
         ("missing-user", None, True, None),
-        ("admin-user", {"user_role": "ADMIN", "tenant_id": "tenant-1"}, False, "EDIT"),
+        ("admin-user", {"user_role": "ADMIN", "tenant_id": "tenant-1"}, False, None),
     ],
 )
 def test_resolve_knowledge_base_permission_admin_like_roles_edit(
@@ -8313,7 +8286,7 @@ def test_resolve_knowledge_base_permission_unknown_role_is_rejected(monkeypatch)
 @pytest.mark.parametrize(
     "record,user_group_ids,expected",
     [
-        ({"group_ids": "1,2", "created_by": "other", "ingroup_permission": "EDIT"}, [2], "READ_ONLY"),
+        ({"group_ids": "1,2", "created_by": "other", "ingroup_permission": "EDIT"}, [2], "EDIT"),
         ({"group_ids": "1", "created_by": "other", "ingroup_permission": "READ_ONLY"}, [1], "READ_ONLY"),
         ({"group_ids": "1", "created_by": "other", "ingroup_permission": "PRIVATE"}, [1], None),
         ({"group_ids": "1", "created_by": "other", "ingroup_permission": "UNKNOWN"}, [1], None),
@@ -8370,7 +8343,7 @@ def test_resolve_knowledge_base_permission_private_dev_creator_ignores_groups(mo
     )
 
 
-def test_create_knowledge_base_forces_user_to_private_without_groups(monkeypatch):
+def test_create_knowledge_base_user_can_supply_group_grants(monkeypatch):
     model = {
         "model_id": 1,
         "model_name": "embedding-model",
@@ -8412,24 +8385,19 @@ def test_create_knowledge_base_forces_user_to_private_without_groups(monkeypatch
 
     assert result["status"] == "success"
     data = create_record.call_args.args[0]
-    assert data["ingroup_permission"] == "PRIVATE"
-    assert data["group_ids"] is None
+    assert data["ingroup_permission"] == "EDIT"
+    assert data["group_ids"] == [1, 2]
     vdb_core.create_index.assert_called_once_with("7-abc", embedding_dim=128)
 
 
-def test_update_knowledge_base_user_rejects_shared_record(monkeypatch):
-    monkeypatch.setattr(
-        "management.services.knowledge_base.management.get_knowledge_record",
-        lambda _filters: {"ingroup_permission": "EDIT"},
-    )
+def test_update_knowledge_base_user_passes_authorized_shared_update(monkeypatch):
+    update_record = MagicMock(return_value=True)
+    monkeypatch.setattr("management.services.knowledge_base.management.update_knowledge_record", update_record)
 
-    with pytest.raises(PermissionError, match="only manage PRIVATE"):
-        ElasticSearchService.update_knowledge_base(
-            index_name="shared-kb",
-            knowledge_name="renamed",
-            user_id="user-1",
-            user_role="USER",
-        )
+    assert ElasticSearchService.update_knowledge_base(
+        index_name="shared-kb", knowledge_name="renamed", user_id="user-1", user_role="USER",
+    )
+    assert update_record.call_args.args[0]["knowledge_name"] == "renamed"
 
 
 @pytest.mark.parametrize("permission", ["EDIT", "CREATOR"])
@@ -8489,103 +8457,35 @@ def test_require_knowledge_base_read_permission_rejects_no_permission(monkeypatc
         ElasticSearchService.require_knowledge_base_read_permission("kb", "user-1", "tenant-1")
 
 
-def test_filter_accessible_indices_preserves_order(monkeypatch):
-    """filter_accessible_indices returns accessible indices in original order."""
-    permissions = {
-        "kb1": "READ_ONLY",
-        "kb2": None,
-        "kb3": "EDIT",
-        "kb4": None,
-        "kb5": "CREATOR",
-    }
+@pytest.mark.parametrize(
+    "stored,permissions,expected",
+    [
+        (["kb3", "kb2", "kb1"], {"kb1": "EDIT", "kb2": None, "kb3": "READ_ONLY"}, ["kb1", "kb3"]),
+        (["kb1", "kb3"], {"kb1": "CREATOR", "kb3": "READ_ONLY"}, ["kb1", "kb3"]),
+        (["kb1", "kb2", "kb3"], {"kb1": "READ_ONLY", "kb2": "EDIT", "kb3": "READ_ONLY"}, ["kb1", "kb2", "kb3"]),
+        (["kb1", "kb2", "kb3"], {}, []),
+    ],
+)
+def test_filter_accessible_indices_uses_one_ordered_permission_batch(monkeypatch, stored, permissions, expected):
+    read_records = MagicMock(return_value=[{"index_name": name} for name in stored])
+    resolve = MagicMock(return_value=permissions)
+    monkeypatch.setattr(kb_permission, "get_knowledge_metadata_by_index_names", read_records)
+    monkeypatch.setattr(kb_permission, "resolve_knowledge_base_permissions", resolve)
 
-    def mock_resolve(index_name, user_id, tenant_id=None):
-        return permissions.get(index_name)
-
-    monkeypatch.setattr(
-        kb_permission,
-        "resolve_knowledge_base_permission",
-        staticmethod(mock_resolve),
-    )
-
-    result = ElasticSearchService.filter_accessible_indices(
-        ["kb1", "kb2", "kb3", "kb4", "kb5"], "user-1", "tenant-1"
-    )
-    assert result == ["kb1", "kb3", "kb5"]
+    assert ElasticSearchService.filter_accessible_indices(["kb1", "kb2", "kb3"], "user-1", "tenant-1") == expected
+    read_records.assert_called_once_with(["kb1", "kb2", "kb3"])
+    resolve.assert_called_once_with(read_records.return_value, "user-1", "tenant-1")
 
 
 def test_filter_accessible_indices_empty_input():
-    """Empty input returns empty output."""
-    result = ElasticSearchService.filter_accessible_indices([], "user-1", "tenant-1")
-    assert result == []
+    assert ElasticSearchService.filter_accessible_indices([], "user-1", "tenant-1") == []
 
 
-def test_filter_accessible_indices_all_accessible(monkeypatch):
-    """When all indices are accessible, all are returned."""
+def test_filter_accessible_indices_handles_unavailable_storage(monkeypatch):
     monkeypatch.setattr(
-        kb_permission,
-        "resolve_knowledge_base_permission",
-        staticmethod(lambda *_args, **_kw: "READ_ONLY"),
+        kb_permission, "get_knowledge_metadata_by_index_names", MagicMock(side_effect=RuntimeError("DB unavailable")),
     )
-
-    result = ElasticSearchService.filter_accessible_indices(
-        ["kb1", "kb2", "kb3"], "user-1", "tenant-1"
-    )
-    assert result == ["kb1", "kb2", "kb3"]
-
-
-def test_filter_accessible_indices_none_accessible(monkeypatch):
-    """When no indices are accessible, empty list is returned."""
-    monkeypatch.setattr(
-        kb_permission,
-        "resolve_knowledge_base_permission",
-        staticmethod(lambda *_args, **_kw: None),
-    )
-
-    result = ElasticSearchService.filter_accessible_indices(
-        ["kb1", "kb2", "kb3"], "user-1", "tenant-1"
-    )
-    assert result == []
-
-
-def test_filter_accessible_indices_handles_missing_kb_gracefully(monkeypatch):
-    """When KB record is not found (ValueError), treat as inaccessible and continue."""
-
-    def mock_resolve(index_name, user_id, tenant_id=None):
-        if index_name == "kb_missing":
-            raise ValueError("KB not found")
-        return "READ_ONLY"
-
-    monkeypatch.setattr(
-        kb_permission,
-        "resolve_knowledge_base_permission",
-        staticmethod(mock_resolve),
-    )
-
-    result = ElasticSearchService.filter_accessible_indices(
-        ["kb1", "kb_missing", "kb2"], "user-1", "tenant-1"
-    )
-    assert result == ["kb1", "kb2"]
-
-
-def test_filter_accessible_indices_handles_unexpected_exception(monkeypatch):
-    """When permission check raises unexpected exception, treat as inaccessible and continue."""
-
-    def mock_resolve(index_name, user_id, tenant_id=None):
-        if index_name == "kb_error":
-            raise RuntimeError("DB connection failed")
-        return "READ_ONLY"
-
-    monkeypatch.setattr(
-        kb_permission,
-        "resolve_knowledge_base_permission",
-        staticmethod(mock_resolve),
-    )
-
-    result = ElasticSearchService.filter_accessible_indices(
-        ["kb1", "kb_error", "kb2"], "user-1", "tenant-1"
-    )
-    assert result == ["kb1", "kb2"]
+    assert ElasticSearchService.filter_accessible_indices(["kb1"], "user-1", "tenant-1") == []
 
 
 def test_create_embedding_model_rejects_invalid_model_type():

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-644-rows",
+  "revision": "generated-647-rows",
   "routes": [
     {
       "method": "GET",
@@ -2066,6 +2066,39 @@
       "target": "management",
       "source": "backend/management/api/file/file_management.py",
       "route_id": "route-3d9d57268083b374",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/grant/config",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/permission/grants.py",
+      "route_id": "route-1e45fa23f4bee8fe",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/grant/list",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/permission/grants.py",
+      "route_id": "route-0bed99d327e20520",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/grant/list_by_group",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/permission/grants.py",
+      "route_id": "route-7f1f27f2d0def2b9",
       "credential_kinds": [
         "session"
       ]

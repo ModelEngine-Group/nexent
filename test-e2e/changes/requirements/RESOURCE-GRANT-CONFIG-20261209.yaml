@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: RESOURCE-GRANT-CONFIG-20261209
+  change_type: requirement
+  requirement_id: RESOURCE-GRANT-CONFIG-20261209
+  title: Resource grant configuration and access rules
+  description: Add grant configuration, tenant-scoped persistence, the resource grant migration, ordinary knowledge base grants, and group resource lookup and cleanup.
+  affected_features: {existing: [], added: [GRANT-SDK], modified: [], retired: []}
+  affected_cases: {existing: [], added: [GRANT-SDK-D2-001, GRANT-SDK-D3-002, KB-GRANT-D3-001, GRANT-UI-D4-001, SCHEMA-MIGRATION-D5-012], modified: [], retired: []}
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Resource option declarations and access precedence for owner, full scope, all-tenant and direct group grants.
+    - No matching group or grant, model use and legacy public MCP access.
+    - Knowledge base payload accepts explicit group grants or an empty list and rejects malformed scope, group IDs and duplicate groups.
+    - Grant replacement validates scope, action and group membership, and uses tenant-scoped queries and caller-owned transactions.
+    - Ordinary knowledge authorization intersects functional permissions and resource grants, including private, cross-tenant and special-source boundaries.
+    - Knowledge base deletion accepts only an edit or creator permission and reports a missing knowledge base or a rejected caller as 404 and 403.
+    - Group removal invokes tenant-scoped cleanup only after the group row changes.
+    - Group deletion keeps the tenant check, and group resource lookup returns only the caller tenant's active resources while rejecting cross-tenant, unknown and invalid group requests.
+    - The grant dialog applies confirmed selections and keeps viewer settings unchanged, and the summary field and group resource tab follow configuration options and offer a retry after load failures.
+    reason: Unit tests cover rules, payloads and knowledge repository and service behavior. D2 proves configuration HTTP behavior and D3 proves the PostgreSQL write, authorization and Runtime read boundary.
+    test_selectors:
+    - test/backend/permissions/test_grants.py
+    - test/backend/permissions/test_grant_storage.py
+    - test/backend/utils/test_knowledge_grant_contract.py
+    - test/backend/permissions/test_knowledge_grants.py
+    - test/backend/database/test_knowledge_db.py
+    - test/backend/services/test_vectordatabase_service.py
+    - test/backend/app/test_vectordatabase_app.py
+    - test/backend/app/test_agentos_prepared_knowledge.py
+    - test/backend/database/test_group_db.py::test_remove_group_cleans_grants_only_for_deleted_group
+    - test/backend/permissions/test_group_grants.py
+    - test/backend/app/test_permission_utils.py
+    - test/backend/services/test_group_service.py
+    - frontend/tests/component/resourceGrant.test.tsx

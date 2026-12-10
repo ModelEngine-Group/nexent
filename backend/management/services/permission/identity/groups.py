@@ -340,6 +340,8 @@ def delete_group(group_id: int, user_id: str) -> bool:
     group = query_groups(group_id)
     if not group:
         raise NotFoundException(f"Group {group_id} not found")
+    if not has_any_role(user_role, {"SU"}) and group.get("tenant_id") != user_info.get("tenant_id"):
+        raise UnauthorizedError("Cannot delete a group outside your tenant")
 
     # Delete group
     success = remove_group(

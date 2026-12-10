@@ -154,6 +154,7 @@ feature_overrides:
   SDK-MODEL-PROFILE-PARAMETERS: model
   SDK-MODEL-TRANSPORT: model
   AUTH-MULTI-ROLE: user_permissions
+  GRANT-SDK: user_permissions
   AGENT-EDITOR-WORKFLOWS: agent_config
   AGENT-COLLABORATOR-VERSIONS: agent_config
   AGENT-LIST-VIEWS: agent_repository

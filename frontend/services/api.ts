@@ -914,6 +914,7 @@ export const API_ENDPOINTS = {
   groups: {
     create: `${API_BASE_URL}/groups`,
     list: `${API_BASE_URL}/groups/list`,
+    tree: `${API_BASE_URL}/groups/tree`,
     detail: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
     update: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
     delete: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
@@ -924,6 +925,14 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/groups/${groupId}/members/${userId}`,
     default: (tenantId: string) =>
       `${API_BASE_URL}/groups/tenants/${tenantId}/default`,
+  },
+  grants: {
+    config: (type: string) =>
+      `${API_BASE_URL}/grant/config?${new URLSearchParams({ resource_type: type })}`,
+    list: (type: string, id: string) =>
+      `${API_BASE_URL}/grant/list?${new URLSearchParams({ resource_type: type, resource_id: id })}`,
+    byGroup: (tenantId: string, groupId: number) =>
+      `${API_BASE_URL}/grant/list_by_group?${new URLSearchParams({ tenant_id: tenantId, group_id: String(groupId) })}`,
   },
   invitations: {
     list: `${API_BASE_URL}/invitations/list`,

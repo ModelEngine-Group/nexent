@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { API_ENDPOINTS, ApiError } from "./api";
 import { fetchWithAuth } from "@/lib/auth";
 import type { User } from "./userService";
@@ -12,6 +14,8 @@ export interface Group {
   created_at?: string;
   updated_at?: string;
   user_count?: number;
+  parent_group_id?: number | null;
+  group_path?: string | null;
 }
 
 export interface CreateGroupRequest {
@@ -39,6 +43,25 @@ export interface GroupListResponse {
 export interface GroupDetailResponse {
   data: Group;
   message: string;
+}
+
+export async function fetchGroupTree(tenantId: string): Promise<Group[]> {
+  try {
+    const response = await fetchWithAuth(API_ENDPOINTS.groups.tree, {
+      method: "POST",
+      body: JSON.stringify({ tenant_id: tenantId }),
+    });
+    return (await response.json()).data;
+  } catch (error) {
+    // Older deployments expose a flat group list without hierarchy.
+    if (
+      error instanceof ApiError &&
+      (error.code === 404 || error.code === "404")
+    ) {
+      return (await listGroups(tenantId)).groups;
+    }
+    throw error;
+  }
 }
 
 export interface GroupMembersResponse {

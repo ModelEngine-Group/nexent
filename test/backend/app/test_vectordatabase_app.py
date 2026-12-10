@@ -163,6 +163,12 @@ def mock_knowledge_base_edit_permission():
     with patch(
         "management.api.knowledge_base.vectordatabase.ElasticSearchService.require_knowledge_base_edit_permission",
         return_value="EDIT",
+    ), patch(
+        "management.utils.knowledge_permission.require_knowledge_base_permission",
+        return_value="EDIT",
+    ), patch(
+        "management.api.knowledge_base.vectordatabase.has_permission",
+        return_value=True,
     ):
         yield
 
@@ -193,7 +199,8 @@ def mock_current_user_id():
 
 
 @pytest.mark.asyncio
-async def test_create_new_index_success(vdb_core_mock, auth_data):
+@pytest.mark.parametrize("grant", [None, {"scope": "groups", "items": [{"group_id": 1, "action": "view"}]}])
+async def test_create_new_index_success(vdb_core_mock, auth_data, grant):
     """
     Test creating a new index successfully.
     Verifies that the endpoint returns the expected response when index creation succeeds.
@@ -211,7 +218,7 @@ async def test_create_new_index_success(vdb_core_mock, auth_data):
         response = client.post(
             f"/indices/{auth_data['index_name']}",
             params={"embedding_dim": 768},
-            json={"embedding_model_id": 101},
+            json={"embedding_model_id": 101} | ({"grant": grant} if grant is not None else {}),
             headers=auth_data["auth_header"],
         )
 
@@ -227,6 +234,10 @@ async def test_create_new_index_success(vdb_core_mock, auth_data):
         assert called_kwargs["user_id"] == auth_data["user_id"]
         assert called_kwargs["tenant_id"] == auth_data["tenant_id"]
         assert called_kwargs["user_role"] == "ADMIN"
+        if grant is None:
+            assert "grant" not in called_kwargs
+        else:
+            assert called_kwargs["grant"].model_dump() == grant
 
 
 @pytest.mark.asyncio
@@ -520,7 +531,7 @@ async def test_delete_index_forbidden_for_read_only(vdb_core_mock, auth_data):
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id",
                   return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch(
-                "management.utils.knowledge_permission.ElasticSearchService.require_knowledge_base_edit_permission",
+                "management.utils.knowledge_permission.require_knowledge_base_permission",
                 side_effect=PermissionError("No permission to modify this knowledge base"),
             ) as mock_require_permission, \
             patch(
@@ -536,9 +547,10 @@ async def test_delete_index_forbidden_for_read_only(vdb_core_mock, auth_data):
         assert response.status_code == 403
         assert response.json()["detail"] == "No permission to modify this knowledge base"
         mock_require_permission.assert_called_once_with(
-            index_name=auth_data["index_name"],
-            user_id=auth_data["user_id"],
-            tenant_id=auth_data["tenant_id"],
+            auth_data["index_name"], auth_data["user_id"], auth_data["tenant_id"],
+            accepted_permissions={"CREATOR", "EDIT"},
+            error_message="No permission to modify this knowledge base",
+            write_permission="kb:delete",
         )
         mock_full_delete.assert_not_called()
 
@@ -3486,7 +3498,7 @@ async def test_create_index_documents_personal_kb_quota_exceeded(
         return_value=(auth_data["user_id"], auth_data["tenant_id"]),
     ), patch(
         "management.api.knowledge_base.vectordatabase.get_knowledge_record",
-        return_value={"ingroup_permission": "PRIVATE"},
+        return_value={"tenant_id": auth_data["tenant_id"], "knowledge_grants": []},
     ), patch(
         "management.api.knowledge_base.vectordatabase.QuotaService.check_personal_kb_quota",
         side_effect=AppException(
@@ -3521,7 +3533,7 @@ async def test_create_index_documents_personal_kb_quota_unavailable(
         return_value=(auth_data["user_id"], auth_data["tenant_id"]),
     ), patch(
         "management.api.knowledge_base.vectordatabase.get_knowledge_record",
-        return_value={"ingroup_permission": "PRIVATE"},
+        return_value={"tenant_id": auth_data["tenant_id"], "knowledge_grants": []},
     ), patch(
         "management.api.knowledge_base.vectordatabase.QuotaService.check_personal_kb_quota",
         side_effect=AppException(
@@ -3614,7 +3626,7 @@ def test_personal_quota_helper_converts_unexpected_error_to_unavailable(mocker):
     with pytest.raises(AppException) as raised:
         vdb_app._check_personal_kb_quota_before_indexing(
             data=[{"path_or_url": "knowledge_base/a.txt", "file_size": 10}],
-            knowledge_record={"ingroup_permission": "PRIVATE"},
+            knowledge_record={"tenant_id": "tenant-1", "knowledge_grants": []},
             tenant_id="tenant-1",
             user_id="user-1",
         )

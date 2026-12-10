@@ -9,14 +9,18 @@ from sqlalchemy import func, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from infrastructure.system_configuration.runtime import get_config_snapshot
-from contracts.constants.constants import VALID_SUMMARY_FREQUENCIES
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID, VALID_SUMMARY_FREQUENCIES
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, DuplicateError
+from contracts.errors.exceptions import AppException, DuplicateError, ValidationError
+from contracts.knowledge import KnowledgeBaseGrantRequest
 from contracts.roles import has_any_role, normalize_roles
 from infrastructure.rdb.client import get_db_session
-from management.db.models import KnowledgeRecord, UserTenant
+from infrastructure.rdb.account_record import UserTenant
+from infrastructure.rdb.knowledge_search_records import KnowledgeRecord, knowledge_has_grants
 from infrastructure.rdb.orm import as_dict
-from management.utils.serialization import convert_list_to_string
+from management.utils.serialization import convert_list_to_string, convert_string_to_list
+from permissions import grant_storage
+from permissions.grants import GrantScope, ResourceType
 
 logger = logging.getLogger("knowledge_db")
 
@@ -120,6 +124,38 @@ def _enforce_knowledge_limits(session, tenant_id: Optional[str], user_id: Option
         _raise_knowledge_limit_error("user", user_limit, user_count, role)
 
 
+def _save_knowledge_grants(session, record, query):
+    grant: KnowledgeBaseGrantRequest | None = query.get("grant")
+    if grant is None and query.get("group_ids") is None and not query.get("ingroup_permission"):
+        return
+    if grant is not None and not record.tenant_id:
+        raise ValidationError("Knowledge base grants require a resource tenant")
+    if grant is None:
+        action = {"EDIT": "edit", "READ_ONLY": "view", "": "view"}.get(record.ingroup_permission or "")
+        items = [(group_id, action) for group_id in dict.fromkeys(
+            _knowledge_group_ids(record.group_ids),
+        )] if action else []
+    else:
+        items = [(item.group_id, item.action) for item in grant.items]
+        # Maintain a conservative summary for clients that still read the old fields.
+        supported = [(group_id, action) for group_id, action in items if action in {"view", "edit"}]
+        record.group_ids = convert_list_to_string([group_id for group_id, _ in supported])
+        record.ingroup_permission = (
+            ("EDIT" if all(action == "edit" for _, action in supported) else "READ_ONLY")
+            if supported else "PRIVATE"
+        )
+    if record.tenant_id:
+        grant_storage.replace(
+            session, tenant_id=record.tenant_id, resource_type=ResourceType.KB,
+            resource_id=record.index_name, actor_id=query.get("updated_by") or query.get("user_id") or "",
+            scope=GrantScope.GROUPS, items=items,
+        )
+
+
+def _knowledge_group_ids(group_ids):
+    return group_ids if isinstance(group_ids, list) else convert_string_to_list(group_ids)
+
+
 def _create_knowledge_record_in_session(session, query: Dict[str, Any]) -> Dict[str, Any]:
     """Create a knowledge record using an existing transaction."""
     tenant_id = query.get("tenant_id")
@@ -155,7 +191,7 @@ def _create_knowledge_record_in_session(session, query: Dict[str, Any]) -> Dict[
     if not explicit_index_name:
         new_record.index_name = _generate_index_name(new_record.knowledge_id)
         session.flush()
-    session.commit()
+    _save_knowledge_grants(session, new_record, query)
     return {
         "knowledge_id": new_record.knowledge_id,
         "index_name": new_record.index_name,
@@ -302,12 +338,20 @@ def update_knowledge_record(query: Dict[str, Any]) -> bool:
             record = (
                 session.query(KnowledgeRecord)
                 .filter(KnowledgeRecord.index_name == query["index_name"], KnowledgeRecord.delete_flag != "Y")
+                .with_for_update()
                 .first()
             )
 
             if not record:
                 return False
 
+            grant_changed = query.get("grant") is not None or (
+                query.get("ingroup_permission") is not None
+                and query["ingroup_permission"] != record.ingroup_permission
+            ) or (
+                query.get("group_ids") is not None
+                and set(_knowledge_group_ids(query["group_ids"])) != set(_knowledge_group_ids(record.group_ids))
+            )
             record.update_time = func.current_timestamp()
 
             # Update knowledge name
@@ -324,18 +368,19 @@ def update_knowledge_record(query: Dict[str, Any]) -> bool:
 
             # Update group IDs
             if query.get("group_ids") is not None:
-                record.group_ids = query["group_ids"]
+                record.group_ids = convert_list_to_string(_knowledge_group_ids(query["group_ids"]))
 
             # Update per-KB soft quota
             if "quota_limit_bytes" in query:
                 record.quota_limit_bytes = query["quota_limit_bytes"]
 
             # Update timestamp and user
-            if query.get("user_id"):
-                record.updated_by = query["user_id"]
+            if query.get("updated_by") or query.get("user_id"):
+                record.updated_by = query.get("updated_by") or query["user_id"]
 
+            if grant_changed:
+                _save_knowledge_grants(session, record, query)
             session.flush()
-            session.commit()
             return True
     except SQLAlchemyError as e:
         raise e
@@ -359,6 +404,7 @@ def delete_knowledge_record(query: Dict[str, Any]) -> bool:
             record = (
                 session.query(KnowledgeRecord)
                 .filter(KnowledgeRecord.index_name == query["index_name"], KnowledgeRecord.delete_flag != "Y")
+                .with_for_update()
                 .first()
             )
 
@@ -371,8 +417,11 @@ def delete_knowledge_record(query: Dict[str, Any]) -> bool:
             if query.get("user_id"):
                 record.updated_by = query["user_id"]
 
+            if record.tenant_id:
+                grant_storage.delete(
+                    session, tenant_id=record.tenant_id, resource_type=ResourceType.KB, resource_id=record.index_name,
+                )
             session.flush()
-            session.commit()
             return True
     except SQLAlchemyError as e:
         raise e
@@ -548,7 +597,9 @@ def get_private_knowledge_info_by_tenant_id(tenant_id: str) -> List[Dict[str, An
             session.query(KnowledgeRecord)
             .filter(
                 KnowledgeRecord.tenant_id == tenant_id,
-                KnowledgeRecord.ingroup_permission == "PRIVATE",
+                KnowledgeRecord.tenant_id != ASSET_OWNER_TENANT_ID,
+                KnowledgeRecord.knowledge_sources.is_distinct_from("datamate"),
+                ~knowledge_has_grants(),
                 KnowledgeRecord.delete_flag != "Y",
             )
             .all()
@@ -564,7 +615,9 @@ def get_private_knowledge_info_by_creator(tenant_id: str, created_by: str) -> Li
             .filter(
                 KnowledgeRecord.tenant_id == tenant_id,
                 KnowledgeRecord.created_by == created_by,
-                KnowledgeRecord.ingroup_permission == "PRIVATE",
+                KnowledgeRecord.tenant_id != ASSET_OWNER_TENANT_ID,
+                KnowledgeRecord.knowledge_sources.is_distinct_from("datamate"),
+                ~knowledge_has_grants(),
                 KnowledgeRecord.delete_flag != "Y",
             )
             .all()

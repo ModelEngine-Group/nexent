@@ -3,6 +3,8 @@
 "use client";
 
 import type React from "react";
+import type { GrantDraft } from "@/types/resourceGrant";
+import { toGrantPayload } from "@/services/resourceGrantService";
 import type { TFunction } from "i18next";
 import {
   useState,
@@ -277,9 +279,7 @@ function DataConfig({ isActive }: DataConfigProps) {
   // Create mode state
   const [isCreatingMode, setIsCreatingMode] = useState(false);
   const [newKbName, setNewKbName] = useState("");
-  const [newKbIngroupPermission, setNewKbIngroupPermission] =
-    useState<string>("READ_ONLY");
-  const [newKbGroupIds, setNewKbGroupIds] = useState<number[]>([]);
+  const [newKbGrant, setNewKbGrant] = useState<GrantDraft>();
   const [newKbPreserveSourceFile, setNewKbPreserveSourceFile] =
     useState<boolean>(true);
   const [newKbQuotaBytes, setNewKbQuotaBytes] = useState<number | null>(null);
@@ -860,8 +860,7 @@ function DataConfig({ isActive }: DataConfigProps) {
     // Generate the default name without probing hidden tenant knowledge bases.
     const defaultName = generateVisibleKbName(kbState.knowledgeBases);
     setNewKbName(defaultName);
-    setNewKbIngroupPermission("READ_ONLY");
-    setNewKbGroupIds([]);
+    setNewKbGrant(undefined);
     setNewKbPreserveSourceFile(true);
     // Clear the previous choice; the load effect picks the default once the
     // embedding models have actually arrived.
@@ -958,11 +957,12 @@ function DataConfig({ isActive }: DataConfigProps) {
           newKbName.trim(),
           t("knowledgeBase.description.default"),
           "elasticsearch",
-          newKbIngroupPermission,
-          newKbGroupIds,
+          undefined,
+          undefined,
           selectedModelId,
           newKbPreserveSourceFile,
-          newKbQuotaBytes
+          newKbQuotaBytes,
+          newKbGrant ? toGrantPayload(newKbGrant) : undefined
         );
 
         setIsCreatingMode(false);
@@ -1307,11 +1307,8 @@ function DataConfig({ isActive }: DataConfigProps) {
                     selectedFiles={uploadFiles}
                     containerHeight={SETUP_PAGE_CONTAINER.MAIN_CONTENT_HEIGHT}
                     hasDocuments={hasClickedUpload || docState.isUploading}
-                    // Group permission and user groups for create mode
-                    ingroupPermission={newKbIngroupPermission}
-                    onIngroupPermissionChange={setNewKbIngroupPermission}
-                    selectedGroupIds={newKbGroupIds}
-                    onSelectedGroupIdsChange={setNewKbGroupIds}
+                    grant={newKbGrant}
+                    onGrantChange={setNewKbGrant}
                     preserveSourceFile={newKbPreserveSourceFile}
                     onPreserveSourceFileChange={setNewKbPreserveSourceFile}
                     quotaLimitBytes={newKbQuotaBytes}

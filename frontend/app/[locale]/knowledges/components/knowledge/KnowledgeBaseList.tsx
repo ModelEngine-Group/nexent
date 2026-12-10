@@ -908,6 +908,20 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                       trigger={["click"]}
                       menu={{
                         items: [
+                          ...(permissionsReady &&
+                          can("kb:read") &&
+                          (!can("kb:update") ||
+                            kb.permission === "READ_ONLY") &&
+                          (!kb.source ||
+                            kb.source === "nexent" ||
+                            kb.source === "elasticsearch")
+                            ? [
+                                {
+                                  key: "viewGrant",
+                                  label: t("resourceGrant.view"),
+                                },
+                              ]
+                            : []),
                           ...(permissionsReady && can("kb:update")
                             ? [
                                 {
@@ -942,7 +956,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                               indexName: kb.id,
                               canEdit: kb.permission !== "READ_ONLY",
                             });
-                          } else if (key === "edit") {
+                          } else if (key === "edit" || key === "viewGrant") {
                             openEditModal(kb);
                           } else if (key === "delete") {
                             onDelete(kb.id);

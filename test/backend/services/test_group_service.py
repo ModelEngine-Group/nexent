@@ -494,6 +494,43 @@ def test_delete_group_group_not_found(mock_query_groups, mock_get_user, mock_use
 
 @patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
 @patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.permission.identity.groups.remove_group')
+def test_delete_group_rejects_group_of_another_tenant(mock_remove_group, mock_query_groups, mock_get_user, mock_user_info, mock_group_info):
+    """An administrator cannot delete a group that belongs to another tenant"""
+    mock_get_user.return_value = mock_user_info
+    mock_query_groups.return_value = {**mock_group_info, "tenant_id": "other_tenant"}
+
+    with pytest.raises(UnauthorizedError, match="outside your tenant"):
+        delete_group(
+            group_id=123,
+            user_id="test_user"
+        )
+
+    mock_remove_group.assert_not_called()
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.permission.identity.groups.remove_group')
+def test_delete_group_allows_su_to_delete_group_of_another_tenant(mock_remove_group, mock_query_groups, mock_get_user, mock_user_info, mock_group_info):
+    """A super administrator may delete a group that belongs to another tenant"""
+    mock_get_user.return_value = {**mock_user_info, "user_role": "SU"}
+    mock_query_groups.return_value = {**mock_group_info, "tenant_id": "other_tenant"}
+    mock_remove_group.return_value = True
+
+    assert delete_group(
+        group_id=123,
+        user_id="test_user"
+    ) is True
+
+    mock_remove_group.assert_called_once_with(
+        group_id=123,
+        updated_by="test_user"
+    )
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.query_groups')
 @patch('management.services.permission.identity.groups.add_user_to_group')
 @patch('management.services.permission.identity.groups.check_user_in_group')
 def test_add_user_to_single_group_success(mock_check_user, mock_add_user, mock_query_groups, mock_get_user, mock_user_info, mock_group_info):

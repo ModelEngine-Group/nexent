@@ -1,0 +1,38 @@
+schema_version: '1.0'
+stage: D3
+module: AUTH-IDENTITY
+case:
+  case_id: KB-GRANT-D3-001
+  feature_id: GRANT-SDK
+  requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
+  business_rule_ids: [GRANT-SDK-RULE-013]
+  title: Ordinary knowledge grant writes and Runtime search agree
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Prove that actual knowledge repository writes are visible through the Management and Runtime authorization boundaries.
+  preconditions: [Dedicated PostgreSQL test database with permission to manage the case-owned schema.]
+  test_data: {profile: mock, actors: [creator, group member, unrelated tenant member]}
+  steps:
+  - order: 1
+    action: Create a knowledge record with group grants and read it through Management and Runtime, including paginated HTTP grant reads and direct group grant lookup.
+    expected: Creator and authorized member can read, grant totals describe the whole resource, and group lookup returns resource names only within the allowed tenant.
+  - order: 2
+    action: Reject a replacement using a foreign group, clear grants, then save a new grant and delete its group and resource.
+    expected: The rejected transaction preserves metadata and grants, clearing makes the knowledge base personal, and group and resource deletion remove scoped grant records.
+  expected_results:
+  - Shared and personal access agree between Management and Runtime.
+  - Resource and grant changes commit or roll back together.
+  forbidden_side_effects: [No writes to other schemas.]
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  integration_boundary: [Management knowledge repository and Runtime shared reader through real PostgreSQL.]
+  observations: [Resource fields and stored grants, Management permissions and Runtime permissions.]
+  cleanup: [Drop the generated schema and close the test database pool.]
+  acceptance:
+  - id: AC-01
+    description: Knowledge write and both authorization surfaces agree.
+    steps: [1, 2]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]

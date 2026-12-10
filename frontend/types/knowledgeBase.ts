@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 // Knowledge base related type definitions
+import type { GrantPayload } from "./resourceGrant";
 
 import {
   DOCUMENT_ACTION_TYPES,
@@ -55,6 +56,7 @@ export interface KnowledgeBaseCreateParams {
   // Group permission and user groups for new knowledge bases
   ingroup_permission?: string;
   group_ids?: number[];
+  grant?: GrantPayload;
   preserve_source_file?: boolean;
   // Per-KB soft storage quota in bytes (null = unlimited)
   quota_limit_bytes?: number | null;

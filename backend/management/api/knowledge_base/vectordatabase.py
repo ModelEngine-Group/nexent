@@ -17,6 +17,7 @@ from fastapi import (
     Request,
 )
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError as PayloadValidationError
 
 from contracts.constants.constants import (
     ASSET_OWNER_TENANT_ID,
@@ -25,15 +26,18 @@ from contracts.constants.constants import (
     VALID_SUMMARY_FREQUENCIES,
 )
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, DuplicateError, TokenExpiredError
+from contracts.errors.exceptions import AppException, DuplicateError, TokenExpiredError, ValidationError
 from contracts.knowledge import (
     ChunkCreateRequest,
     ChunkUpdateRequest,
     HybridSearchRequest,
     IndexingResponse,
+    KnowledgeBaseGrantRequest,
 )
 from contracts.roles import has_any_role
+from infrastructure.rdb.knowledge_search_records import is_personal_knowledge
 from permissions.resource_access import resource_read_tenant
+from permissions.rbac import has_permission
 from management.services.permission.identity.session import get_current_user_context, get_current_user_id
 from management.db.knowledge_base.file_lifecycle import get_file_record
 from management.db.knowledge_base.repository import (
@@ -60,13 +64,28 @@ from management.services.knowledge_base.task_state import get_redis_service
 from management.services.permission.identity.session import get_current_user_context, get_current_user_id
 from management.services.tag.library import TagManagementService
 from management.services.tag.projection import project_authorized_document_tags
-from management.utils.knowledge_permission import require_knowledge_base_edit_permission, require_knowledge_base_read_permission
+from management.utils.knowledge_permission import (
+    require_knowledge_base_delete_permission,
+    require_knowledge_base_edit_permission,
+    require_knowledge_base_read_permission,
+)
 from nexent.core.concurrency import run_blocking
 from nexent.vector_database.base import VectorDatabaseCore
 
 router = APIRouter(prefix="/indices")
 service = ElasticSearchService()
 logger = logging.getLogger("vectordatabase_app")
+
+
+def _knowledge_grant_payload(request: dict | None) -> dict:
+    if request is None or "grant" not in request:
+        return {}
+    if {"ingroup_permission", "group_ids"} & request.keys():
+        raise ValueError("Submit either grant or the legacy group fields")
+    try:
+        return {"grant": KnowledgeBaseGrantRequest.model_validate(request["grant"])}
+    except PayloadValidationError as exc:
+        raise ValueError("Invalid knowledge base grant payload") from exc
 
 
 @router.get("/summary_frequency_options")
@@ -125,6 +144,8 @@ def create_new_index(
     """Create a new vector index and store it in the knowledge table"""
     try:
         user_id, tenant_id, user_role = get_current_user_context(authorization)
+        if not has_permission(user_role, "kb:create"):
+            raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="No permission to create a knowledge base")
 
         # Extract optional fields from request body
         ingroup_permission = None
@@ -155,6 +176,7 @@ def create_new_index(
             preserve_source_file=preserve_source_file,
             quota_limit_bytes=quota_limit_bytes,
             user_role=user_role,
+            **_knowledge_grant_payload(request),
         )
         record_security_event(
             "kb_index_create",
@@ -178,7 +200,7 @@ def create_new_index(
             status_code=HTTPStatus.CONFLICT,
             detail=str(e),
         ) from e
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, ValidationError) as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
     except TokenExpiredError as e:
         logger.warning("Session expired")
@@ -226,7 +248,7 @@ async def delete_index(
     logger.debug(f"Received request to delete knowledge base: {index_name}")
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        require_knowledge_base_edit_permission(index_name, user_id, tenant_id)
+        require_knowledge_base_delete_permission(index_name, user_id, tenant_id)
         # Call the centralized full deletion service
         result = await ElasticSearchService.full_delete_knowledge_base(index_name, vdb_core, user_id)
 
@@ -257,7 +279,7 @@ async def delete_index(
 async def update_index(
     index_name: str = Path(..., description="Name of the index to update"),
     request: Dict[str, Any] = Body(
-        ..., description="Update payload with knowledge_name, ingroup_permission, group_ids, and/or tenant_id"
+        ..., description="Update payload with knowledge_name, grant, and/or tenant_id"
     ),
     authorization: Optional[str] = Header(None),
 ):
@@ -284,6 +306,7 @@ async def update_index(
         }
         if "quota_limit_bytes" in request:
             update_kwargs["quota_limit_bytes"] = request["quota_limit_bytes"]
+        update_kwargs.update(_knowledge_grant_payload(request))
 
         result = ElasticSearchService.update_knowledge_base(**update_kwargs)
 
@@ -294,7 +317,7 @@ async def update_index(
             )
         else:
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=f"Knowledge base '{index_name}' not found")
-    except ValueError as exc:
+    except (ValueError, ValidationError) as exc:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
     except HTTPException:
         raise
@@ -582,10 +605,9 @@ def _check_personal_kb_quota_before_indexing(
     user_id: str,
 ) -> None:
     """Validate personal quota before indexing documents into a private KB."""
-    if not knowledge_record or knowledge_record.get("ingroup_permission") != "PRIVATE":
-        return
-
     try:
+        if not is_personal_knowledge(knowledge_record):
+            return
         quota_service = QuotaService(tenant_id, user_id)
         quota_service.check_personal_kb_quota(
             user_id,

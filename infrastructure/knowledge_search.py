@@ -10,7 +10,12 @@ MANAGED_KNOWLEDGE_TOOL_CLASSES = frozenset({"KnowledgeBaseSearchTool", "AidpSear
 def knowledge_search_revision(record: dict) -> str:
     fields = ("knowledge_id", "index_name", "knowledge_name", "tenant_id", "embedding_model_id",
               "created_by", "group_ids", "ingroup_permission", "knowledge_sources")
-    encoded = json.dumps([record.get(field) for field in fields], ensure_ascii=False, separators=(",", ":"))
+    values = [record.get(field) for field in fields]
+    if "knowledge_grants" in record:
+        values.append(sorted(
+            (grant.scope, grant.group_id or 0, grant.action) for grant in (record["knowledge_grants"] or ())
+        ))
+    encoded = json.dumps(values, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 

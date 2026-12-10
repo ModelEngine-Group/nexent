@@ -1,0 +1,54 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""HTTP endpoints for resource grant metadata."""
+
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from management.services.knowledge_base.permission import list_knowledge_grants
+from management.services.permission.group_grants import list_group_resource_grants
+from management.services.permission.identity.session import authenticate
+from permissions.models import CurrentUser
+from permissions.grants import ResourceType, get_grant_config
+from permissions.tenant_scope import resolve_tenant_scope
+
+router = APIRouter(prefix="/grant", tags=["resource grants"], dependencies=[Depends(authenticate)])
+
+
+@router.get("/config")
+def get_config(resource_type: ResourceType):
+    return {"message": "ok", "data": get_grant_config(resource_type)}
+
+
+@router.get("/list")
+def list_grants(
+    resource_type: Literal["kb"],
+    resource_id: Annotated[str, Query(min_length=1, max_length=128)],
+    user: Annotated[CurrentUser, Depends(authenticate)],
+    page: Annotated[int | None, Query(ge=1)] = None,
+    page_size: Annotated[int | None, Query(ge=1, le=100)] = None,
+):
+    if (page is None) != (page_size is None):
+        raise HTTPException(status_code=422, detail="Provide page and page_size together")
+    try:
+        data = list_knowledge_grants(resource_id, user.user_id, user.tenant_id, page=page, page_size=page_size)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return {"message": "ok", "data": data}
+
+
+@router.get("/list_by_group")
+def list_grants_by_group(
+    group_id: Annotated[int, Query(gt=0)],
+    user: Annotated[CurrentUser, Depends(authenticate)],
+    tenant_id: Annotated[str | None, Query(min_length=1)] = None,
+):
+    tenant = resolve_tenant_scope(user, tenant_id)
+    if not tenant:
+        raise HTTPException(status_code=403, detail="A tenant is required")
+    try:
+        return {"message": "ok", "data": list_group_resource_grants(tenant, group_id)}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Group not found") from exc

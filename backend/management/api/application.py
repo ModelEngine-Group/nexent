@@ -95,6 +95,7 @@ from management.services.model.outlet_migration import migrate_legacy_outlets
 from nexent.core.concurrency import (
     run_blocking,
 )
+from management.api.permission.grants import router as grants_router
 from management.api.permission.ops_access import router as ops_access_router
 
 logger = logging.getLogger("base_app")
@@ -314,4 +315,5 @@ from management.api.northbound_gates import nb_capability_routers
 for _gate_router in nb_capability_routers():
     app.include_router(_gate_router)
 
+app.include_router(grants_router)
 app.include_router(ops_access_router)

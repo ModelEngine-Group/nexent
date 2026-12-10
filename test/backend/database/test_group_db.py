@@ -138,6 +138,10 @@ sqlalchemy_mock.exc.SQLAlchemyError = MockSQLAlchemyError
 sys.modules['sqlalchemy'] = sqlalchemy_mock
 sys.modules['sqlalchemy.exc'] = sqlalchemy_mock.exc
 
+# The repository cleans up group grants through the grant storage SDK, whose ORM models need the real package.
+# The cleanup collaborator is driven through the repository's own lookup in the tests below.
+sys.modules['permissions.grant_storage'] = MagicMock()
+
 # Now we can safely import the module under test
 from management.db.identity.group import query_groups, query_groups_by_tenant, add_group, modify_group, remove_group, remove_group_users, add_user_to_group, remove_user_from_group, remove_user_from_all_groups, query_group_users, query_groups_by_user, query_group_ids_by_user, check_user_in_group, count_group_users, check_group_name_exists, query_groups_by_users, query_group_ids_by_user_in_tenant, filter_tenant_group_ids
 
@@ -654,27 +658,6 @@ def test_update_group_success(monkeypatch, mock_session):
     assert result is True
 
 
-def test_soft_delete_group_success(monkeypatch, mock_session):
-    """Test successfully soft deleting group"""
-    session, query = mock_session
-
-    # Setup query filter().update() chain
-    mock_update = MagicMock()
-    mock_update.return_value = 1  # 1 row affected
-    mock_filter = MagicMock()
-    mock_filter.update = mock_update
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
-
-    result = remove_group(group_id=123, updated_by="test_user")
-
-    assert result is True
-
-
 def test_add_user_to_group_success(monkeypatch, mock_session):
     """Test successfully adding user to group"""
     session, _ = mock_session
@@ -961,77 +944,23 @@ def test_modify_group_no_rows_affected(monkeypatch, mock_session):
     assert result is False
 
 
-def test_remove_group_no_rows_affected(monkeypatch, mock_session):
-    """Test removing group when no rows are affected"""
+@pytest.mark.parametrize("tenant_id,expected", [("test_tenant", True), (None, False)])
+def test_remove_group_cleans_grants_only_for_deleted_group(monkeypatch, mock_session, tenant_id, expected):
     session, query = mock_session
-
-    # First query: TenantGroupInfo
-    mock_group_filter = MagicMock()
-    mock_group_filter.update.return_value = 0  # No rows affected for TenantGroupInfo
-    mock_group_filter.filter.return_value = mock_group_filter
-
-    # Second query: TenantGroupUser
-    mock_user_filter = MagicMock()
-    mock_user_filter.update.return_value = 0
-    mock_user_filter.filter.return_value = mock_user_filter
-
-    # Setup session.query() to return different mocks for different model classes
-    query_call_count = [0]
-    def query_call_side_effect(model_class):
-        query_call_count[0] += 1
-        if query_call_count[0] == 1:
-            # First call: TenantGroupInfo
-            return mock_group_filter
-        else:
-            # Second call: TenantGroupUser
-            return mock_user_filter
-    session.query.side_effect = query_call_side_effect
-
+    session.scalar.return_value = tenant_id
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
+    cleanup = MagicMock()
     monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("management.db.identity.group.delete_by_group", cleanup)
 
-    result = remove_group(group_id=999, updated_by="test_user")
-
-    assert result is False
-
-
-def test_remove_group_success(monkeypatch, mock_session):
-    """Test successfully removing group and its user relationships"""
-    session, query = mock_session
-
-    # First query: TenantGroupInfo - need filter() to return the same mock so update() works
-    mock_group_filter = MagicMock()
-    mock_group_filter.update.return_value = 1  # One row affected for TenantGroupInfo
-    # Make filter() return the same mock so chained .update() works
-    mock_group_filter.filter.return_value = mock_group_filter
-
-    # Second query: TenantGroupUser
-    mock_user_filter = MagicMock()
-    mock_user_filter.update.return_value = 3  # Three user-group relationships removed
-    mock_user_filter.filter.return_value = mock_user_filter
-
-    # Setup session.query() to return different mocks for different model classes
-    query_call_count = [0]
-    def query_call_side_effect(model_class):
-        query_call_count[0] += 1
-        if query_call_count[0] == 1:
-            # First call: TenantGroupInfo
-            return mock_group_filter
-        else:
-            # Second call: TenantGroupUser
-            return mock_user_filter
-    session.query.side_effect = query_call_side_effect
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
-
-    result = remove_group(group_id=123, updated_by="admin_user")
-
-    assert result is True
+    assert remove_group(group_id=123, updated_by="admin_user") is expected
+    if expected:
+        query.filter.return_value.update.assert_called_once()
+        cleanup.assert_called_once_with(session, tenant_id="test_tenant", group_id=123)
+    else:
+        session.query.assert_not_called()
+        cleanup.assert_not_called()
 
 
 def test_remove_user_from_group_no_rows_affected(monkeypatch, mock_session):
