@@ -1007,8 +1007,7 @@ GET /nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download?source=aidp
 | `401` | 未携带或无效 API Key |
 | `403` | 无该知识库 READ 权限 |
 | `404` | 知识库或图片不存在 |
-| `400` | `image_id` 不是合法 AIDP 图片 ID |
-| `422` | `source` 缺失/非法 |
+| `422` | `image_id` 不是合法 AIDP 图片 ID，或 `source` 缺失/非法 |
 | `501` | `source=local`（尚未实现） |
 | `502` | AIDP 取图失败 |
 

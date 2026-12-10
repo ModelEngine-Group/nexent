@@ -10,7 +10,6 @@ gate.
 """
 
 import logging
-import re
 from typing import Annotated, Literal
 
 from contracts.authentication import AuthenticatedIdentity
@@ -19,7 +18,6 @@ from contracts.errors.exceptions import (
     AppException,
     ForbiddenError,
     NotFoundException,
-    ValidationError,
 )
 from contracts.northbound_exposure import nb_exposed
 from ext_components.aidp.consts.aidp_exceptions import (
@@ -31,8 +29,11 @@ from ext_components.aidp.services.aidp_permission_service import require_permiss
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse, Response
+from management.api.northbound_gates.errors import (
+    northbound_aidp_error_response,
+    northbound_error_response,
+)
 from management.services.permission.identity.dependency import unified_identity
-from management.utils.domain_errors import domain_error_body
 from management.utils.request_context import get_request_id
 from starlette.concurrency import run_in_threadpool
 
@@ -40,31 +41,19 @@ logger = logging.getLogger(__name__)
 
 nb_knowledge_router = APIRouter(prefix="/nb/v1/knowledge-bases", tags=["northbound-gates"])
 
-_AIDP_IMAGE_FILE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+\.png$")
-
-
-def _error_response(exc: Exception, request: Request) -> JSONResponse:
-    """Translate a domain exception into the three-field northbound error body."""
-    body = domain_error_body(exc, get_request_id(request))
-    if body is not None:
-        return JSONResponse(status_code=body["status"], content=body)
-    return JSONResponse(
-        status_code=500,
-        content={
-            "code": "INTERNAL_ERROR",
-            "message": "Internal server error",
-            "status": 500,
-            "requestId": get_request_id(request),
-        },
-    )
-
 
 @nb_knowledge_router.get("/{kb_id}/images/{image_id}/download")
 @nb_exposed("knowledge.image.download")
 async def nb_download_knowledge_base_image(
     request: Request,
     kb_id: Annotated[str, PathParam(description="Knowledge base ID")],
-    image_id: Annotated[str, PathParam(description="Knowledge-base image identifier")],
+    image_id: Annotated[
+        str,
+        PathParam(
+            pattern=r"^[A-Za-z0-9_-]+\.png$",
+            description="Knowledge-base image identifier",
+        ),
+    ],
     source: Annotated[
         Literal["aidp", "local"],
         Query(description="Image source: aidp or local"),
@@ -86,8 +75,6 @@ async def nb_download_knowledge_base_image(
                 "requestId": get_request_id(request),
             },
         )
-    if not _AIDP_IMAGE_FILE_ID_PATTERN.fullmatch(image_id):
-        return _error_response(ValidationError("Invalid AIDP image file id"), request)
 
     try:
         require_permission(
@@ -97,9 +84,9 @@ async def nb_download_knowledge_base_image(
             required="READ",
         )
     except AidpKbNotFoundError:
-        return _error_response(NotFoundException("AIDP knowledge base not found"), request)
+        return northbound_error_response(NotFoundException("AIDP knowledge base not found"), request)
     except AidpKbPermissionDeniedError:
-        return _error_response(ForbiddenError("No read permission for this AIDP knowledge base"), request)
+        return northbound_error_response(ForbiddenError("No read permission for this AIDP knowledge base"), request)
 
     try:
         content = await run_in_threadpool(
@@ -121,32 +108,24 @@ async def nb_download_knowledge_base_image(
             upstream_status,
             upstream_code,
         )
-        if upstream_status == 404:
-            return _error_response(NotFoundException("Image not found in the AIDP knowledge base"), request)
-        return JSONResponse(
-            status_code=502,
-            content={
-                "code": "AIDP_UPSTREAM_ERROR",
-                "message": "Failed to fetch the image from AIDP",
-                "status": 502,
-                "requestId": get_request_id(request),
-            },
+        return northbound_aidp_error_response(
+            exc,
+            request,
+            not_found_message="Image not found in the AIDP knowledge base",
+            failure_message="Failed to fetch the image from AIDP",
         )
-    except Exception:
+    except Exception as exc:
         logger.exception(
             "Northbound AIDP image download failed: kb_id=%s image_id=%s user_id=%s",
             kb_id,
             image_id,
             ctx.user_id,
         )
-        return JSONResponse(
-            status_code=502,
-            content={
-                "code": "AIDP_UPSTREAM_ERROR",
-                "message": "Failed to fetch the image from AIDP",
-                "status": 502,
-                "requestId": get_request_id(request),
-            },
+        return northbound_aidp_error_response(
+            exc,
+            request,
+            not_found_message="Image not found in the AIDP knowledge base",
+            failure_message="Failed to fetch the image from AIDP",
         )
 
     return Response(

@@ -1007,8 +1007,7 @@ Success returns `200` with `Content-Type: image/png` and a PNG byte stream. Fail
 | `401` | Missing or invalid API Key |
 | `403` | No READ permission on the knowledge base |
 | `404` | Knowledge base or image not found |
-| `400` | `image_id` is not a valid AIDP image ID |
-| `422` | `source` missing/invalid |
+| `422` | `image_id` is not a valid AIDP image ID, or `source` is missing/invalid |
 | `501` | `source=local` (not implemented yet) |
 | `502` | AIDP image fetch failed |
 

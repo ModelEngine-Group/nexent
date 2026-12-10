@@ -70,15 +70,14 @@ def test_local_source_is_reserved_and_does_not_reach_aidp(gate_client):
     assert calls.image == []
 
 
-def test_invalid_aidp_image_id_is_rejected_before_permission(gate_client):
+def test_invalid_aidp_image_id_is_rejected_by_request_validation(gate_client):
     client, calls = gate_client
     response = client.get(
         "/nb/v1/knowledge-bases/kb-42/images/not-an-image/download",
         params={"source": "aidp"},
     )
 
-    assert response.status_code == 400
-    assert response.json()["code"] == "VALIDATION_ERROR"
+    assert response.status_code == 422
     assert calls.permission == []
     assert calls.image == []
 
@@ -166,24 +165,13 @@ def test_app_exception_non_404_maps_to_502_without_leaking_details(gate_client, 
     assert "upstream detail" not in response.text
 
 
-def test_local_source_precedes_image_id_validation(gate_client):
-    client, calls = gate_client
-    response = client.get(
-        "/nb/v1/knowledge-bases/kb-42/images/not-an-image/download",
-        params={"source": "local"},
-    )
-
-    assert response.status_code == 501
-    assert response.json()["code"] == "NOT_IMPLEMENTED"
-    assert calls.permission == []
-    assert calls.image == []
-
-
 def test_error_response_falls_back_to_internal_error():
     from starlette.requests import Request
 
+    from management.api.northbound_gates.errors import northbound_error_response
+
     request = Request({"type": "http", "method": "GET", "path": "/x", "headers": []})
-    response = gate._error_response(RuntimeError("unexpected"), request)
+    response = northbound_error_response(RuntimeError("unexpected"), request)
 
     assert response.status_code == 500
     body = response.body.decode()

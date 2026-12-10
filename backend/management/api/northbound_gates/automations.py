@@ -15,14 +15,14 @@ from fastapi import APIRouter, Depends, Path as PathParam, Query, Request
 
 from contracts.authentication import AuthenticatedIdentity
 from contracts.northbound_exposure import nb_exposed
+from management.api.northbound_gates.errors import northbound_error_response
+from management.services.automation.service import agent_automation_facade
 from management.services.permission.identity.dependency import unified_identity
 from management.services.permission.identity.gate_policies import (
     audit_hook,
     audit_outcome,
     northbound_envelope_factory,
 )
-from management.services.automation.service import agent_automation_facade
-from management.api.northbound_gates.conversations import _error_response
 
 nb_automation_router = APIRouter(prefix="/nb/v1/automations", tags=["northbound-gates"])
 
@@ -45,7 +45,7 @@ async def nb_list_automations(
             ctx.tenant_id, ctx.user_id, status, search, agent_name, page, page_size,
         )
     except Exception as exc:
-        return _error_response(exc, request)
+        return northbound_error_response(exc, request)
     return envelope(data)
 
 
@@ -61,7 +61,7 @@ async def nb_get_automation(
     try:
         data = agent_automation_facade.get_task(task_id, ctx.tenant_id, ctx.user_id)
     except Exception as exc:
-        return _error_response(exc, request)
+        return northbound_error_response(exc, request)
     return envelope(data)
 
 
