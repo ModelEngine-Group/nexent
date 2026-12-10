@@ -103,7 +103,8 @@ def test_compose_gateway_has_no_business_dependencies(filename):
     assert mcp["environment"]["GATEWAY_SERVICE_URL"] == "http://nexent-gateway:5013"
 
 
-def test_helm_gateway_is_independent_and_scalable(tmp_path):
+@pytest.mark.parametrize("public_origin", ["", "https://portal.example.test:8443"], ids=["default", "custom-origin"])
+def test_helm_gateway_is_independent_and_scalable(tmp_path, public_origin):
     helm = shutil.which("helm")
     assert helm, "Helm is required for deployment verification"
     # Build file:// dependencies in a temporary copy, without cluster access.
@@ -116,7 +117,10 @@ def test_helm_gateway_is_independent_and_scalable(tmp_path):
                                   capture_output=True, text=True, timeout=30)
     assert dependencies.returncode == 0, dependencies.stderr
     values = tmp_path / "global.yaml"
-    values.write_text("global:\n  namespace: nexent\n  deploymentVersion: full\n", encoding="utf-8")
+    global_values = {"namespace": "nexent", "deploymentVersion": "full"}
+    if public_origin:
+        global_values["webPublicOrigin"] = public_origin
+    values.write_text(yaml.safe_dump({"global": global_values}), encoding="utf-8")
     result = subprocess.run([helm, "template", "gateway", str(chart),
                              "-f", str(values), "--set", "replicaCount=2",
                              "--set", "nexent-common.secrets.jwtSecret=deployment-test-fixture"],
@@ -146,9 +150,10 @@ def test_helm_gateway_is_independent_and_scalable(tmp_path):
     assert set(env) == {"TZ", "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB", "POSTGRES_USER", "NEXENT_POSTGRES_PASSWORD", "JWT_SECRET", "JWT_ISSUER", "GATEWAY_SIGNING_SECRET", "GATEWAY_AUTH_ENABLED",
                         "GATEWAY_MANAGEMENT_URL", "GATEWAY_NORTHBOUND_URL", "GATEWAY_RUNTIME_URL", "GATEWAY_OPS_URL", "DEPLOYMENT_VERSION", "GATEWAY_PORT",
                         "GATEWAY_NB_EXCLUDED_CAPABILITIES", "NEXENT_HTTPS_MODE", "NEXENT_AUTH_COOKIE_SECURE",
-                        "NEXT_PUBLIC_BASE_PATH"}
+                        "NEXENT_WEB_PUBLIC_ORIGIN", "NEXT_PUBLIC_BASE_PATH"}
     assert env["NEXENT_HTTPS_MODE"]["value"] == "disabled"
     assert env["NEXENT_AUTH_COOKIE_SECURE"]["value"] == "false"
+    assert env["NEXENT_WEB_PUBLIC_ORIGIN"]["value"] == public_origin
     assert env["NEXT_PUBLIC_BASE_PATH"]["value"] == ""
     # The emergency kill switch defaults to empty (expose all declared rows).
     assert env["GATEWAY_NB_EXCLUDED_CAPABILITIES"]["value"] == ""
