@@ -42,10 +42,12 @@ not be completed in this session. The SDK URL generation is covered by
 
 ## Checks
 
-- `test/backend/management/test_northbound_image_gate.py`: 9 passed
+- `test/backend/management/test_northbound_image_gate.py`: 13 passed;
+  `backend/management/api/northbound_gates/knowledge.py` 100% line and branch coverage
+  (51 statements, 8 branches, 0 missed)
 - `test/backend/app/test_northbound_app.py`, `test/backend/runtime/test_conversation_ingress.py`,
   `test/backend/runtime/test_public_northbound_chat.py`, `test/backend/gateway/test_exposure.py`,
-  `test/backend/management/test_gateway_layout.py`: 308 passed (combined)
+  `test/backend/management/test_gateway_layout.py`, plus the gate file: 312 passed (combined)
 - `test/ext_components/aidp/test_aidp_search_tool.py`: 74 passed
 - `python scripts/generate_exposure_registry.py --check`: snapshot fresh
   (706 rows, 30 gate rows)
