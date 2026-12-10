@@ -41,7 +41,7 @@ def hosted():
 
 def test_complete_hosted_definition_accepts_missing_budget_min_without_mutation(hosted):
     source = document("provider_model", hosted)
-    validate_source_document(source, effective=True)
+    validate_source_document(source)
     assert "min" not in source.data["reasoning_options"][1]
     assert hosted["reasoning_options"] == [
         {"type": "toggle"},
@@ -49,15 +49,10 @@ def test_complete_hosted_definition_accepts_missing_budget_min_without_mutation(
     ]
 
 
-def test_raw_override_allows_partial_nested_objects_but_complete_result_does_not():
-    source = document(
-        "provider_model", {"base_model": "lab/base", "limit": {"output": 10}}
-    )
-    validate_source_document(source)
+def test_published_hosted_definition_requires_complete_limits(hosted):
+    hosted["limit"] = {"output": 10}
     with pytest.raises(SourceReadError) as error:
-        validate_source_document(
-            document("provider_model", {"limit": {"output": 10}}), effective=True
-        )
+        validate_source_document(document("provider_model", hosted))
     assert error.value.category == "SOURCE_FIELD_REQUIRED"
     assert error.value.source_path == "limit.context"
 
@@ -91,7 +86,7 @@ def test_raw_override_allows_partial_nested_objects_but_complete_result_does_not
         ),
         ("reasoning_options", [{"type": "invented"}], "reasoning_options[0].type"),
         ("reasoning_options", False, "reasoning_options"),
-        ("interleaved", False, "interleaved"),
+        ("interleaved", 7, "interleaved"),
         ("limit", [], "limit"),
     ],
 )
@@ -100,16 +95,15 @@ def test_invalid_values_report_exact_path_without_echoing_input(
 ):
     hosted[field] = value
     with pytest.raises(SourceReadError) as error:
-        validate_source_document(document("provider_model", hosted), effective=True)
+        validate_source_document(document("provider_model", hosted))
     assert error.value.source_path == path
-    assert error.value.rule_id == "models_dev_authored_v1"
+    assert error.value.rule_id == "models_dev_catalog_v1"
     assert str(value) not in str(error.value)
 
 
 @pytest.mark.parametrize(
     "update,path",
     [
-        ({"reasoning_effort": "high"}, "reasoning_effort"),
         ({"limit": {"context": 100, "output": 10, "extra": 1}}, "limit.extra"),
         (
             {"reasoning_options": [{"type": "toggle", "default": True}]},
@@ -125,15 +119,8 @@ def test_unregistered_fields_are_not_aliases_or_silently_ignored(hosted, update,
     assert error.value.source_path == path
 
 
-@pytest.mark.parametrize("reasoning,options", [(True, None), (False, [])])
-def test_reasoning_options_follow_explicit_upstream_cross_field_contract(
-    hosted, reasoning, options
-):
-    hosted["reasoning"] = reasoning
-    if options is None:
-        del hosted["reasoning_options"]
-    else:
-        hosted["reasoning_options"] = options
+def test_disabled_reasoning_cannot_declare_controls(hosted):
+    hosted["reasoning"] = False
     with pytest.raises(SourceReadError) as error:
         validate_source_document(document("provider_model", hosted))
     assert error.value.source_path == "reasoning_options"
@@ -141,11 +128,7 @@ def test_reasoning_options_follow_explicit_upstream_cross_field_contract(
 
 
 def test_atomic_model_has_optional_capabilities_and_separate_schema():
-    raw = {"name": "Model", "description": "Description"}
-    validate_source_document(document("model", raw))
-    raw["reasoning_options"] = []
-    with pytest.raises(SourceReadError, match="SOURCE_FIELD_UNHANDLED"):
-        validate_source_document(document("model", raw))
+    validate_source_document(document("model", {"name": "Model", "description": "Description"}))
 
 
 @pytest.mark.parametrize("kind,raw", [

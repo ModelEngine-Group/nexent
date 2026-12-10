@@ -530,8 +530,6 @@ LLM_INCLUDE_LOGPROBS = os.getenv('LLM_INCLUDE_LOGPROBS', 'false').lower() == 'tr
 # Model Catalog - 预置模型目录配置文件路径
 MODEL_CATALOG_JSON_PATH = os.getenv('MODEL_CATALOG_JSON_PATH', str(_CONFIG_DIRECTORY / 'model_catalog.json'))
 # Nexent 预置模型目录 (JSON) 文件路径。可通过环境变量覆盖。
-MODELS_DEV_CATALOG_JSON_PATH = os.getenv('MODELS_DEV_CATALOG_JSON_PATH', str(_CONFIG_DIRECTORY / 'models_dev_catalog.json'))
-# models.dev capability catalog downloaded during the backend image build.
 
 # External Memory Provider Configuration
 MEMORY_PROVIDER_PLUGINS_DIR = os.getenv('MEMORY_PROVIDER_PLUGINS_DIR', '')

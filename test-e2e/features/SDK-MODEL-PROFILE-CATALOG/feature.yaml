@@ -6,12 +6,10 @@ feature:
   feature_id: SDK-MODEL-PROFILE-CATALOG
   name: Local model profile source catalog
   status: planned
-  description: Pinned source inventory and package resources for the upcoming local
-    resolver.
+  description: Pinned official JSON and Nexent-owned catalog configuration.
   business_rules:
   - rule_id: SDK-MODEL-PROFILE-CATALOG-RULE-01
-    description: Selected authored TOML retains exact upstream bytes and complete
-      base_model dependencies. Nexent-authored provider files carry separate origin, version and official documentation evidence.
+    description: The selected SDK inventory and discovery use one checked official JSON snapshot. Nexent-authored additions carry separate origin and evidence.
   - rule_id: SDK-MODEL-PROFILE-CATALOG-RULE-02
     description: Inventory inclusion is not verified model support; runtime uses saved
       resolved outlets.

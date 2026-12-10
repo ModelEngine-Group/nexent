@@ -1,0 +1,31 @@
+schema_version: '1.0'
+change:
+  change_id: MODELS-DEV-JSON-CATALOG
+  change_type: requirement
+  requirement_id: MODELS-DEV-JSON-CATALOG
+  title: Share one models.dev JSON snapshot
+  description: Preserve existing model configuration, HTTP request bindings and legacy outlet migration while replacing upstream TOML copies with one official JSON snapshot.
+  affected_features:
+    existing: [SDK-MODEL-PROFILE-COMPOSITION, SDK-MODEL-OUTLET-RESOLUTION, SDK-MODEL-TRANSPORT, CHAT-MODEL-CONTROLS]
+    added: []
+    modified: [SDK-MODEL-PROFILE-CATALOG, SDK-MODEL-PROFILE-NORMALIZATION]
+    retired: []
+  affected_cases:
+    existing: [MODEL-PROFILE-COMPOSITION-D1-001, MODEL-PROFILE-RESOLUTION-D1-001, MODEL-OUTLET-PERSISTENCE-D3-001, MODEL-SERVICE-TRANSPORT-D3-001, MODEL-LEGACY-TOOLS-D3-001, CHAT-MODEL-CONTROLS-D3-001, CHAT-MODEL-CONTROLS-D4-001, CHAT-MODEL-CONTROLS-D4-002, CHAT-MODEL-CONTROLS-D4-003]
+    added: []
+    modified: [MODEL-PROFILE-NORMALIZATION-D1-001]
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Load the selected profiles and their exact hosted IDs from the same checked JSON snapshot used by discovery and migration.
+    - Reject malformed snapshots, incorrect digests and missing selected IDs with safe diagnostics.
+    - Preserve executable bindings and previous behavior for documented upstream differences.
+    reason: Existing tests assert TOML inventory semantics. The JSON transport and compatibility overlays require focused replacement coverage.
+    test_selectors:
+    - test/sdk/core/model_service/test_catalog_inventory.py
+    - test/sdk/core/model_service/test_source_reader.py
+    - test/sdk/core/model_service/test_profile_submission.py
+    - test/backend/configs/test_model_catalog_loader.py
+    - test/backend/services/test_model_profile_catalog_matrix.py
+  notes: Reuse the existing D1 normalization component case and regression cases for persistence, HTTP transport, and browser model controls.

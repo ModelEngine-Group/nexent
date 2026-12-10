@@ -1,19 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Strict selected authored schemas pinned to models.dev e69e184.
-
-Submission-only checks of consumed facts; reference metadata is not validated.
-"""
+"""Validate the fields consumed from selected published JSON records."""
 
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 from nexent.core.model_service.profiles._models_dev.reader import SourceDocument, SourceReadError
-
-
-_REFERENCE_FIELDS = frozenset({"description", "family", "knowledge", "release_date", "last_updated",
-    "license", "links", "weights", "benchmarks", "cost", "status", "env", "npm", "doc"})
 
 
 @dataclass(frozen=True)
@@ -30,31 +23,30 @@ class ArraySchema:
 def _error(document: SourceDocument, path: str, category: str = "SOURCE_VALUE_INVALID") -> SourceReadError:
     error = SourceReadError(category, document.file_path, document.kind)
     error.source_path = path
-    error.rule_id = "models_dev_authored_v1"
+    error.rule_id = "models_dev_catalog_v1"
     return error
 
 
-def _validate(value: object, schema: object, document: SourceDocument, path: str, partial: bool = False) -> None:
+def _validate(value: object, schema: object, document: SourceDocument, path: str) -> None:
     if isinstance(schema, ObjectSchema):
         if not isinstance(value, Mapping):
             raise _error(document, path)
         for key, item in value.items():
             field_path = f"{path}.{key}" if path else key
-            if not path and key in _REFERENCE_FIELDS:
+            if not path and key not in schema.fields:
                 continue
             if key not in schema.fields:
                 raise _error(document, field_path, "SOURCE_FIELD_UNHANDLED")
-            _validate(item, schema.fields[key], document, field_path, partial)
-        if not partial:
-            for key in schema.required:
-                if key not in value:
-                    raise _error(document, f"{path}.{key}" if path else key, "SOURCE_FIELD_REQUIRED")
+            _validate(item, schema.fields[key], document, field_path)
+        for key in schema.required:
+            if key not in value:
+                raise _error(document, f"{path}.{key}" if path else key, "SOURCE_FIELD_REQUIRED")
         return
     if isinstance(schema, ArraySchema):
         if not isinstance(value, (list, tuple)):
             raise _error(document, path)
         for index, item in enumerate(value):
-            _validate(item, schema.item, document, f"{path}[{index}]", partial)
+            _validate(item, schema.item, document, f"{path}[{index}]")
         return
     valid = False
     if isinstance(schema, frozenset):
@@ -76,14 +68,13 @@ def _validate(value: object, schema: object, document: SourceDocument, path: str
             isinstance(value, str) and bool(value)
         )
     elif schema == "interleaved":
-        if value is True:
+        if type(value) is bool:
             return
         _validate(
             value,
             ObjectSchema({"field": frozenset({"reasoning_content", "reasoning_details"})}, ("field",)),
             document,
             path,
-            partial,
         )
         return
     elif schema == "reasoning_option":
@@ -99,7 +90,7 @@ def _validate(value: object, schema: object, document: SourceDocument, path: str
             required += ("values",)
         if mode == "budget_tokens":
             fields.update(min="budget_min", max="tokens")
-        _validate(value, ObjectSchema(fields, required), document, path, partial)
+        _validate(value, ObjectSchema(fields, required), document, path)
         if mode == "budget_tokens" and "min" in value and "max" in value and value["min"] > value["max"]:
             raise _error(document, f"{path}.min", "SOURCE_CONSTRAINT_INVALID")
         return
@@ -152,23 +143,9 @@ _PROVIDER = ObjectSchema(
 )
 
 
-def validate_source_document(document: SourceDocument, *, effective: bool = False) -> None:
-    """Validate authored overrides separately from complete inherited results.
-
-    Valid upstream fields outside the selected subset fail explicitly until their
-    source dispositions are registered. They are never silently ignored.
-    """
-    schema = {"model": _MODEL, "provider": _PROVIDER, "provider_model": _PROVIDER_MODEL}.get(document.kind)
-    if schema is None:
-        raise _error(document, "", "SOURCE_MODEL_KIND_INVALID")
-    partial = document.kind == "provider_model" and "base_model" in document.data and not effective
-    if partial:
-        schema = ObjectSchema(
-            {**schema.fields, "base_model": "nonempty", "base_model_omit": ArraySchema("nonempty")}, ("base_model",)
-        )
-    _validate(document.data, schema, document, "", partial)
-    if document.kind == "provider_model" and not partial:
-        reasoning = document.data["reasoning"]
-        options = "reasoning_options" in document.data
-        if (reasoning and not options) or (not reasoning and options):
-            raise _error(document, "reasoning_options", "SOURCE_CONSTRAINT_INVALID")
+def validate_source_document(document: SourceDocument) -> None:
+    """Require valid consumed fields and ignore unused published metadata."""
+    schema = {"model": _MODEL, "provider": _PROVIDER, "provider_model": _PROVIDER_MODEL}[document.kind]
+    _validate(document.data, schema, document, "")
+    if document.kind == "provider_model" and not document.data["reasoning"] and document.data.get("reasoning_options"):
+        raise _error(document, "reasoning_options", "SOURCE_CONSTRAINT_INVALID")

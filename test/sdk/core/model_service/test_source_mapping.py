@@ -3,9 +3,6 @@
 """Versioned source dispositions without API bindings or catalog execution."""
 
 import pytest
-from nexent.core.model_service.profiles._models_dev.inheritance import (
-    resolve_source_model,
-)
 from nexent.core.model_service.profiles._models_dev.mapping import (
     SOURCE_MAPPING,
     mapping_fingerprint,
@@ -45,21 +42,15 @@ def test_mapping_keeps_unknown_false_and_zero_separate_and_records_rule_origin()
         result.values["/reasoning/status"] = "supported"
 
 
-def test_inherited_field_ownership_is_preserved_through_mapping():
-    base = doc("model", "lab/model", {"tool_call": True, "limit": {"context": 100}})
-    hosted = doc(
-        "provider_model",
-        "vendor/model",
-        {"base_model": base.key, "limit": {"output": 10}},
+def test_local_compatibility_fields_report_separate_provenance():
+    source = SourceDocument(
+        "provider_model", "vendor/model", "catalog.json", "a" * 64,
+        _freeze({"tool_call": True, "limit": {"output": 10}}),
+        compatibility_fields=frozenset({"limit"}), compatibility_sha256="b" * 64,
     )
-    result = map_source_fields(
-        resolve_source_model(hosted, (base, hosted)), SOURCE_MAPPING
-    )
-    assert result.field_origins["/tools/status"].source.file_path == base.file_path
-    assert (
-        result.field_origins["/context/output_limit"].source.file_path
-        == hosted.file_path
-    )
+    result = map_source_fields(source, SOURCE_MAPPING)
+    assert result.field_origins["/tools/status"].source.file_path == "catalog.json"
+    assert result.field_origins["/context/output_limit"].source.file_path == "compatibility.toml"
     assert result.field_origins["/tools/status"].rule_id == "provider_model.tool_call"
 
 

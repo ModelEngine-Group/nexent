@@ -8,7 +8,6 @@ implementations:
   - mock
 acceptance_bindings:
   AC-01:
-  - test_runtime_does_not_execute_submission_checks_and_reference_metadata_is_unrestricted
   - test_complete_catalog_capabilities_origins_and_immutable_snapshots
   AC-02:
   - test_source_and_rule_changes_affect_revision_and_preserve_original

@@ -8,8 +8,7 @@ import re
 from dataclasses import asdict, dataclass
 from typing import Mapping
 
-from nexent.core.model_service.profiles._models_dev.inheritance import EffectiveSourceModel, FieldOrigin
-from nexent.core.model_service.profiles._models_dev.reader import SourceDocument, _freeze
+from nexent.core.model_service.profiles._models_dev.reader import FieldOrigin, SourceDocument, _freeze
 
 
 @dataclass(frozen=True)
@@ -94,7 +93,7 @@ class MappedFieldOrigin:
 class MappedSourceFields:
     """Canonical fields before supplements and runtime profile composition."""
 
-    source: EffectiveSourceModel | SourceDocument
+    source: SourceDocument
     mapping_id: str
     mapping_version: int
     values: Mapping[str, object]
@@ -114,15 +113,29 @@ def _leaves(value: object, path: str = ""):
 
 
 
+_REFERENCE_FIELDS = frozenset({
+    "benchmarks", "canonical_model_id", "cost", "doc", "env", "interleaved", "license", "links", "npm", "status",
+})
+
+
+def _field_origin(document: SourceDocument, path: str) -> FieldOrigin:
+    field = path.split(".", 1)[0].split("[", 1)[0]
+    if field in document.compatibility_fields:
+        return FieldOrigin(document.kind, "compatibility.toml", path, document.compatibility_sha256)
+    return FieldOrigin(document.kind, document.file_path, path, document.content_sha256)
+
+
 def map_source_fields(source, registry=SOURCE_MAPPING) -> MappedSourceFields:
     """Convert checked source facts; unconsumed fields stay isolated as reference data."""
-    document = source.document if isinstance(source, EffectiveSourceModel) else source
+    document = source
     rules = {rule.source_path: rule for rule in registry.rules if rule.source_kind == document.kind}
     values, origins = {}, {}
     for path, value in _leaves(source.data):
         pattern = re.sub(r"\[\d+\]", "[]", path)
         rule = rules.get(pattern)
         if rule is None:
+            if path.split(".", 1)[0].split("[", 1)[0] not in _REFERENCE_FIELDS:
+                continue
             target = "/reference_metadata/" + re.sub(r"\[(\d+)\]", r"/\1", path).replace(".", "/")
             rule = SourceMappingRule(document.kind, pattern, target)
         indexes = iter(re.findall(r"\[(\d+)\]", path))
@@ -133,8 +146,7 @@ def map_source_fields(source, registry=SOURCE_MAPPING) -> MappedSourceFields:
             value = None
         values[target] = value
         origins[target] = MappedFieldOrigin(
-            source.field_origins[path] if isinstance(source, EffectiveSourceModel)
-            else FieldOrigin(document.kind, document.file_path, path, document.content_sha256),
+            _field_origin(document, path),
             rule.rule_id, rule.rule_version, target,
         )
     for rule in rules.values():
