@@ -1166,6 +1166,15 @@ def test_batch_move_groups_unauthorized_role(mock_get_user, mock_user_info):
         batch_move_groups(group_ids=[1], new_parent_id=9, user_id="test_user")
 
 
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+def test_batch_move_groups_user_not_found(mock_get_user):
+    """Batch move fails when the operator does not exist"""
+    mock_get_user.return_value = None
+
+    with pytest.raises(NotFoundException, match="User test_user not found"):
+        batch_move_groups(group_ids=[1], new_parent_id=9, user_id="test_user")
+
+
 def test_topmost_groups_keeps_siblings():
     """Siblings have no requested ancestor, so all stay"""
     rows = [

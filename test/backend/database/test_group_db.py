@@ -149,7 +149,7 @@ sys.modules['sqlalchemy'] = sqlalchemy_mock
 sys.modules['sqlalchemy.exc'] = sqlalchemy_mock.exc
 
 # Now we can safely import the module under test
-from management.db.identity.group import query_groups, query_groups_by_tenant, add_group, modify_group, remove_group, remove_group_users, add_user_to_group, remove_user_from_group, remove_user_from_all_groups, query_group_users, query_groups_by_user, query_group_ids_by_user, check_user_in_group, count_group_users, check_group_name_exists, query_groups_by_users, query_group_ids_by_user_in_tenant, filter_tenant_group_ids, query_group_tree, check_sibling_name_exists, move_group_subtree, count_active_children, query_group_ids_by_users
+from management.db.identity.group import query_groups, query_groups_by_tenant, add_group, modify_group, remove_group, remove_group_users, add_user_to_group, remove_user_from_group, remove_user_from_all_groups, query_group_users, query_groups_by_user, query_group_ids_by_user, check_user_in_group, count_group_users, check_group_name_exists, query_groups_by_users, query_group_ids_by_user_in_tenant, filter_tenant_group_ids, query_group_tree, check_sibling_name_exists, move_group_subtree, count_active_children, query_group_ids_by_users, remove_group_subtrees
 
 
 @pytest.fixture
@@ -2106,3 +2106,194 @@ def test_query_group_ids_by_users_no_memberships(monkeypatch, mock_session):
     _install_session(monkeypatch, session)
 
     assert query_group_ids_by_users(["user1", "user2"]) == {"user1": [], "user2": []}
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Tests for renaming: lookup failure and the sibling check under the tenant lock
+# ──────────────────────────────────────────────────────────────────────────────
+
+def test_modify_group_rename_missing_group_returns_false(monkeypatch, mock_session):
+    """Renaming a group without an active row reports failure without locking or writing."""
+    session, _ = mock_session
+    lookup_query, _ = _make_query(first=None)
+    session.query.side_effect = [lookup_query]
+    _install_session(monkeypatch, session)
+
+    assert modify_group(123, {"group_name": "new_name"}, updated_by="test_user") is False
+
+    assert session.query.call_count == 1
+    session.execute.assert_not_called()
+
+
+def test_modify_group_rename_sibling_duplicate_rejected(monkeypatch, mock_session, hierarchy_errors):
+    """A same-name sibling under the same parent blocks the rename before the UPDATE."""
+    _, validation = hierarchy_errors
+    session, _ = mock_session
+    group_row = MockTenantGroupInfo(group_id=123, tenant_id="test_tenant", parent_group_id=5)
+    sibling = MockTenantGroupInfo(group_id=124, tenant_id="test_tenant", parent_group_id=5, group_name="new_name")
+    lookup_query, _ = _make_query(first=group_row)
+    sibling_query, _ = _make_query(first=sibling)
+    session.query.side_effect = [lookup_query, sibling_query]
+    _install_session(monkeypatch, session)
+
+    with pytest.raises(validation, match="already exists under this parent"):
+        modify_group(123, {"group_name": "new_name"}, updated_by="test_user")
+
+    # The tenant advisory lock is taken for the check, but no UPDATE query follows.
+    session.execute.assert_called_once()
+    assert session.query.call_count == 2
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Tests for the cascade batch delete: remove_group_subtrees
+# ──────────────────────────────────────────────────────────────────────────────
+
+def _hierarchy_row(group_id, group_path):
+    """Build an active group row that carries only the hierarchy columns."""
+    return MockTenantGroupInfo(group_id=group_id, group_path=group_path)
+
+
+def _install_subtree_queries(session, roots, subtree, deleted, unbound):
+    """Queue the roots lookup, the subtree scan and the two UPDATE queries."""
+    roots_query, _ = _make_query(all_rows=roots)
+    subtree_query, _ = _make_query(all_rows=subtree)
+    delete_query, delete_filtered = _make_query(update=deleted)
+    member_query, member_filtered = _make_query(update=unbound)
+    session.query.side_effect = [roots_query, subtree_query, delete_query, member_query]
+    return delete_filtered, member_filtered
+
+
+def _forget_model_call_history():
+    """Clear call history on the module-level model mocks shared by every test in this file."""
+    from management.db.identity import group as module
+
+    module.TenantGroupInfo.group_path.like.reset_mock()
+    module.TenantGroupInfo.group_id.in_.reset_mock()
+    module.TenantGroupUser.group_id.in_.reset_mock()
+    module.or_.reset_mock()
+
+
+def test_remove_group_subtrees_cascades_and_unbinds_members(monkeypatch, mock_session):
+    """Roots, every active descendant and their memberships are removed in one transaction."""
+    from management.db.identity import group as module
+
+    session, _ = mock_session
+    _forget_model_call_history()
+    root = _hierarchy_row(5, "/1/5/")
+    child = _hierarchy_row(12, "/1/5/12/")
+    grandchild = _hierarchy_row(13, "/1/5/12/13/")
+    delete_filtered, member_filtered = _install_subtree_queries(
+        session, [root], [root, child, grandchild], deleted=3, unbound=4
+    )
+    _install_session(monkeypatch, session)
+
+    result = remove_group_subtrees([5], updated_by="admin")
+
+    assert result == {"deleted_group_ids": [5, 12, 13], "deleted_count": 3, "unbound_member_count": 4}
+    # Group lookup, subtree scan and group UPDATE read TenantGroupInfo; the
+    # membership UPDATE switches to TenantGroupUser.
+    assert [call.args[0] for call in session.query.call_args_list] == [
+        module.TenantGroupInfo, module.TenantGroupInfo, module.TenantGroupInfo, module.TenantGroupUser
+    ]
+    # Both UPDATE statements target the same collected groups.
+    assert module.TenantGroupInfo.group_id.in_.call_args.args[0] == [5, 12, 13]
+    assert module.TenantGroupUser.group_id.in_.call_args.args[0] == [5, 12, 13]
+    for filtered in (delete_filtered, member_filtered):
+        assert filtered.update.call_args.args[0] == {"delete_flag": "Y", "updated_by": "admin"}
+        assert filtered.update.call_args.kwargs["synchronize_session"] is False
+
+
+def test_remove_group_subtrees_orders_roots_before_descendants(monkeypatch, mock_session):
+    """Removed IDs are sorted by path depth then ID, whatever order the database returns rows in."""
+    session, _ = mock_session
+    # The scan deliberately answers deepest-first.
+    _install_subtree_queries(
+        session,
+        roots=[_hierarchy_row(50, "/50/"), _hierarchy_row(5, "/5/")],
+        subtree=[
+            _hierarchy_row(13, "/5/12/13/"),
+            _hierarchy_row(12, "/5/12/"),
+            _hierarchy_row(50, "/50/"),
+            _hierarchy_row(5, "/5/"),
+        ],
+        deleted=4,
+        unbound=0,
+    )
+    _install_session(monkeypatch, session)
+
+    result = remove_group_subtrees([50, 5])
+
+    # Both selected roots come first; the descendant 12 follows the shallower
+    # root 50 even though its ID is smaller.
+    assert result["deleted_group_ids"] == [5, 50, 12, 13]
+    assert result["deleted_count"] == 4
+    assert result["unbound_member_count"] == 0
+
+
+def test_remove_group_subtrees_builds_canonical_path_prefixes(monkeypatch, mock_session):
+    """Each root contributes one "<path>%" prefix; a root without a stored path uses "/<id>/"."""
+    from management.db.identity import group as module
+
+    session, _ = mock_session
+    _forget_model_call_history()
+    nested = _hierarchy_row(5, "/1/5/")
+    lookalike = _hierarchy_row(50, "/1/50/")
+    top_level = _hierarchy_row(3, "/3/")
+    legacy_root = _hierarchy_row(9, None)
+    roots = [nested, lookalike, top_level, legacy_root]
+    _install_subtree_queries(session, roots, roots, deleted=4, unbound=0)
+    _install_session(monkeypatch, session)
+
+    result = remove_group_subtrees([5, 50, 3, 9])
+
+    # The stored paths are used verbatim, so the look-alike keeps its own prefix
+    # instead of being collected under "/1/5/".
+    assert [call.args[0] for call in module.TenantGroupInfo.group_path.like.call_args_list] == [
+        "/1/5/%", "/1/50/%", "/3/%", "/9/%"
+    ]
+    # One OR clause per root path, and the scan also keeps the requested IDs.
+    assert len(module.or_.call_args.args) == 4
+    assert module.TenantGroupInfo.group_id.in_.call_args_list[1].args[0] == [5, 50, 3, 9]
+    # The fallback makes the legacy row a level-1 group ordered after root 3 by ID.
+    assert result["deleted_group_ids"] == [3, 9, 5, 50]
+
+
+def test_remove_group_subtrees_none_found(monkeypatch, mock_session, hierarchy_errors):
+    """No active requested group is rejected before any subtree scan or write."""
+    not_found, _ = hierarchy_errors
+    session, _ = mock_session
+    roots_query, _ = _make_query(all_rows=[])
+    session.query.side_effect = [roots_query]
+    _install_session(monkeypatch, session)
+
+    with pytest.raises(not_found, match="None of the requested groups were found"):
+        remove_group_subtrees([999])
+
+    assert session.query.call_count == 1
+
+
+def test_remove_group_subtrees_empty_input_opens_no_session(monkeypatch):
+    """An empty selection is an empty result and never reaches the database."""
+
+    def _unexpected_session():
+        raise AssertionError("get_db_session must not be called for an empty selection")
+
+    monkeypatch.setattr("management.db.identity.group.get_db_session", _unexpected_session)
+
+    assert remove_group_subtrees([]) == {"deleted_group_ids": [], "deleted_count": 0, "unbound_member_count": 0}
+
+
+def test_remove_group_subtrees_without_operator_sets_only_delete_flag(monkeypatch, mock_session):
+    """Without updated_by both UPDATE statements carry the delete flag alone."""
+    session, _ = mock_session
+    root = _hierarchy_row(5, "/5/")
+    delete_filtered, member_filtered = _install_subtree_queries(
+        session, [root], [root], deleted=1, unbound=2
+    )
+    _install_session(monkeypatch, session)
+
+    result = remove_group_subtrees([5])
+
+    assert result == {"deleted_group_ids": [5], "deleted_count": 1, "unbound_member_count": 2}
+    assert delete_filtered.update.call_args.args[0] == {"delete_flag": "Y"}
+    assert member_filtered.update.call_args.args[0] == {"delete_flag": "Y"}

@@ -334,6 +334,18 @@ def test_move_group_to_top_level(mock_get_user, mock_move, mock_query, admin_use
     mock_move.assert_called_once_with(group_id=5, new_parent_id=None, updated_by="admin-1")
 
 
+@patch(f'{SERVICE}.move_group_subtree')
+@patch(f'{SERVICE}.get_user_tenant_by_user_id')
+def test_move_group_operator_not_found(mock_get_user, mock_move):
+    """An unknown operator is rejected before any hierarchy lookup or write."""
+    mock_get_user.return_value = None
+
+    with pytest.raises(NotFoundException, match="User admin-1 not found"):
+        move_group(5, 2, "admin-1")
+
+    mock_move.assert_not_called()
+
+
 @pytest.mark.parametrize("error, match", [
     (NotFoundException("Parent group 99 not found"), "Parent group 99 not found"),
     (ValidationError("Cannot move a group under itself or its descendants"), "under itself or its descendants"),
