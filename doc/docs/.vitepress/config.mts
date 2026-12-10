@@ -111,6 +111,10 @@ export default defineConfig({
                 "link": "/en/user-guide/home-page"
               },
               {
+                "text": "Invitation Code Guide",
+                "link": "/en/user-guide/invitation-code"
+              },
+              {
                 "text": "Workbench",
                 "link": "/en/user-guide/workbench"
               },
