@@ -95,7 +95,7 @@ export function ModelParameterField({
           inModelSelector
             ? {
                 root: { paddingInline: 4 },
-                content: { marginInlineEnd: 4 },
+                content: { marginInlineEnd: 4, textAlign: "right" },
                 clear: { insetInlineEnd: 4 },
                 popup: {
                   root: {
@@ -178,7 +178,21 @@ export function ModelParameterField({
     control = (
       <InputNumber
         className={compactBudget ? "!w-24 !min-w-0 shrink" : "!w-full"}
-        styles={compactBudget ? { input: { textAlign: "right" } } : undefined}
+        styles={
+          compactBudget
+            ? {
+                root: { paddingInline: "2px 0" },
+                input: {
+                  flex: 1,
+                  minWidth: 0,
+                  paddingInline: "0 3px",
+                  textAlign: "right",
+                },
+                suffix: { marginInline: "0 3px" },
+                actions: { position: "static", flexShrink: 0, height: "auto" },
+              }
+            : undefined
+        }
         suffix={budget && scope === "outlet" ? "Tokens" : undefined}
         aria-label={label ?? rule.key}
         value={typeof value === "number" ? value : null}

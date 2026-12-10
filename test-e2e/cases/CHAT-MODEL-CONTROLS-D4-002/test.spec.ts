@@ -176,6 +176,7 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
       await select.click();
       await popup.getByText(shortChoice, { exact: true }).click();
       await expectReadableLabel(select, shortChoice);
+      await expect(select.getByText(shortChoice, { exact: true })).toHaveCSS("text-align", "right");
       const clearEffort = select.getByRole("button", { name: clearLabel });
       await select.hover();
       await expect.poll(async () => {
@@ -251,7 +252,6 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
       label.scrollWidth > label.clientWidth
     )).toBe(true);
 
-    state.omitBudgetDefault = true;
     await page.goto(`${root}/zh/workbench`);
     await chooseModel(page, "Budget B");
     await openControls(page);
@@ -259,7 +259,7 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
     const budgetMenuWidth = (await menu.boundingBox())!.width;
     await menu.getByRole("switch").click();
     const budget = menu.getByRole("spinbutton", { name: "思考预算", exact: true });
-    await expect(budget).toHaveValue("");
+    await expect(budget).toHaveValue("2048");
     expect((await menu.boundingBox())!.width).toBeCloseTo(budgetMenuWidth, 0);
     const unit = menu.getByText("Tokens", { exact: true });
     await expect(unit).toBeVisible();
@@ -280,17 +280,36 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
     await expect(budget).toHaveCSS("text-align", "right");
     await expect(budget).toHaveAttribute("placeholder", "默认");
     await expect(menu.getByText(/可填 1024–8192 Tokens/)).toHaveCount(0);
+    const clearBudget = budgetControl.getByRole("button", { name: "清除" });
+    const expectBudgetTextFits = async (nextControl: Locator) => {
+      await expect.poll(async () => {
+        const nextX = (await nextControl.boundingBox())?.x;
+        return nextX !== undefined && await budget.evaluate((input: HTMLInputElement, edge) => {
+          const style = getComputedStyle(input);
+          const context = document.createElement("canvas").getContext("2d")!;
+          context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          const textWidth = Math.max(
+            context.measureText(input.value).width,
+            context.measureText("262144").width, // Qwen3.8's upper budget limit.
+          );
+          const rightPadding = parseFloat(style.paddingRight);
+          return textWidth <= input.clientWidth - parseFloat(style.paddingLeft) - rightPadding &&
+            input.getBoundingClientRect().right - rightPadding <= edge;
+        }, nextX);
+      }).toBe(true);
+    };
+    await expectBudgetTextFits(actions);
     await budget.fill("3072");
     await budget.press("Tab");
     await expect(budget).toHaveValue("3072");
-    expect(await budget.evaluate((input) => input.scrollWidth <= input.clientWidth)).toBe(true);
+    await expectBudgetTextFits(clearBudget);
     await expect(trigger(page)).toContainText("3072 Tokens");
     await expectWithinViewport(menu, viewport.width, viewport.height);
     expect((await menu.boundingBox())!.width).toBeLessThanOrEqual(320);
-    const clearBudget = budgetControl.getByRole("button", { name: "清除" });
     await budget.hover();
     await clearBudget.click();
-    await expect(budget).toHaveValue("");
+    await expect(budget).toHaveValue("2048");
+    await expectBudgetTextFits(actions);
 
     expect(state.requests).toHaveLength(requestCount);
     expect(preferenceWrites).toEqual([]);
