@@ -7112,7 +7112,7 @@
     "thinkingBlankUsesDefault": "留空使用模型服务默认值。",
     "thinkingDefaultHint": "档案未声明可用的思考开关；将使用服务默认行为，也可手动指定字段格式。",
     "thinkingFormat": {
-      "profile_default": "沿用档案 / 服务默认",
+      "profile_default": "默认",
       "enable_thinking": "enable_thinking",
       "thinking_type": "thinking.type",
       "chat_template": "chat_template_kwargs.enable_thinking"

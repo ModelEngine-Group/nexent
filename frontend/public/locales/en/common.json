@@ -7115,7 +7115,7 @@
     "thinkingBlankUsesDefault": "Leave blank to use the model service default.",
     "thinkingDefaultHint": "No thinking switch is declared. Use the service default or select an explicit field format.",
     "thinkingFormat": {
-      "profile_default": "Profile / service default",
+      "profile_default": "Default",
       "enable_thinking": "enable_thinking",
       "thinking_type": "thinking.type",
       "chat_template": "chat_template_kwargs.enable_thinking"
