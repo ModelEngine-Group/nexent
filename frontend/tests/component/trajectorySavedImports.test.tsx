@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { MemoryRouter } from "react-router";
 import {
   act,
   fireEvent,
@@ -59,7 +60,9 @@ function mount() {
   });
   return render(<ImportedTrajectories user={user} />, {
     wrapper: ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      <QueryClientProvider client={client}>
+        <MemoryRouter>{children}</MemoryRouter>
+      </QueryClientProvider>
     ),
   });
 }

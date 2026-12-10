@@ -5,6 +5,12 @@ export const aidpChannels = [
   "graph_search",
 ];
 export const aidpAllChannels = aidpChannels.join("|");
+export const aidpRerankMethods = [
+  "doc_name",
+  "ontology_entity_enhance",
+  "ontology_rule_enhance",
+];
+const AIDP_RERANK_METHOD_SET = new Set(aidpRerankMethods);
 const CHANNEL_FIELDS: Record<string, string[]> = {
   vector_search: ["vector_candidates", "vector_score_threshold"],
   full_text_search: ["full_text_candidates", "full_text_score_threshold"],
@@ -20,6 +26,7 @@ export const aidpDefaults: Record<string, unknown> = {
   score_threshold: 0,
   reranking_enable: true,
   reranking_mode: "performance",
+  rerank_method: "",
   rewrite_enable: false,
   query_expansion_enable: false,
   related_search_enable: false,
@@ -53,6 +60,14 @@ export function aidpMethods(method: unknown): string[] {
     : typeof method === "string"
       ? [...new Set(method.split("|"))]
       : [];
+}
+export function aidpRerankMethodList(method: unknown): string[] {
+  if (typeof method !== "string") return [];
+  const selected = new Set(method.split("|").filter(Boolean));
+  return aidpRerankMethods.filter((item) => selected.has(item));
+}
+export function normalizeAidpRerankMethod(method: unknown): string {
+  return aidpRerankMethodList(method).join("|");
 }
 export function resolveAidpConfig(raw: Record<string, unknown>) {
   const result = { ...aidpDefaults, ...mergeAidpConfig(raw) };
@@ -125,6 +140,17 @@ export function aidpErrors(
     errors.reranking_mode = "mode";
   if (c.graph_reranking_enable && graph && !c.reranking_enable)
     errors.graph_reranking_enable = "reranking";
+  if (typeof c.rerank_method !== "string") {
+    errors.rerank_method = "rerank_method";
+  } else if (c.rerank_method) {
+    const tokens = c.rerank_method.split("|");
+    if (
+      tokens.some((token) => !AIDP_RERANK_METHOD_SET.has(token)) ||
+      new Set(tokens).size !== tokens.length
+    ) {
+      errors.rerank_method = "rerank_method";
+    }
+  }
   const h = Number(c.hybrid_top_k),
     g = Number(c.graph_top_k),
     k = Number(c.top_k);

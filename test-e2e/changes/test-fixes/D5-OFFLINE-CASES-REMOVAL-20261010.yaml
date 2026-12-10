@@ -6,10 +6,11 @@ change:
   description: >-
     Delete DEP-003 and DEP-05 definitions, case-local scripts and execution bindings,
     and remove their shared dispatcher registrations. Both had been blocked by
-    the missing local nginx:alpine image. Preserve the product feature catalog,
-    but remove its required D5 coverage declaration because these cases are no
-    longer part of the suite. Retain historical reports and migration receipts;
-    deletion is not a PASS and does not establish offline packaging coverage.
+    a missing local Nginx image with the Alpine tag. Preserve the product
+    feature catalog, but remove its required D5 coverage declaration because
+    these cases are no longer part of the suite. Retain historical reports and
+    migration receipts.
+    Deletion is not a PASS and does not establish offline packaging coverage.
     Do not change product deployment scripts, other D5 cases or local configuration.
   affected_features:
     existing: []

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildA2AUrls,
   buildAgentShareUrl,
   buildAuthenticationReturnPath,
   buildCopyAriaLabel,
@@ -230,14 +231,6 @@ test("builds safe share and northbound API examples", () => {
     buildAgentShareUrl("https://nexent.example", "en", 7, "/a/b"),
     "https://nexent.example/a/b/en/newchat?agent_id=7"
   );
-  assert.equal(
-    buildNorthboundRunUrl("https://api.example.com/root/"),
-    "https://api.example.com/root/nb/v1/chat/run"
-  );
-  assert.equal(
-    buildNorthboundRunUrl(),
-    "http://localhost:5013/api/nb/v1/chat/run"
-  );
   assert.match(
     buildNorthboundCurl("demo-agent", "https://api.example.com/nb/v1/chat/run"),
     /<YOUR_API_KEY>/
@@ -253,17 +246,28 @@ test("builds safe share and northbound API examples", () => {
   );
 });
 
-test("northbound examples preserve the public API prefix and normalize empty configuration", () => {
-  assert.equal(
-    buildNorthboundRunUrl(" https://api.example.com/api/// "),
-    "https://api.example.com/api/nb/v1/chat/run"
-  );
-  for (const value of [undefined, "", "   "]) {
-    assert.equal(
-      buildNorthboundRunUrl(value),
-      "http://localhost:5013/api/nb/v1/chat/run"
-    );
+test("API and A2A examples use the public Web origin and deployment prefix", () => {
+  for (const [origin, prefix] of [
+    ["http://web.example:3000", ""],
+    ["https://web.example:30000", "/team/web"],
+    ["https://nexent.example", "/nexent"],
+    ["http://[::1]:8080", "/team"],
+  ]) {
+    const base = origin + prefix + "/nb";
+    assert.equal(buildNorthboundRunUrl(origin, prefix), base + "/v1/chat/run");
+    const agent = base + "/a2a/agent-2";
+    assert.deepEqual(buildA2AUrls(origin, "agent-2", prefix), {
+      agentCard: agent + "/.well-known/agent-card.json",
+      send: agent + "/message:send",
+      stream: agent + "/message:stream",
+      task: agent + "/tasks/{task_id}",
+      rpc: agent + "/v1",
+    });
   }
+  assert.match(
+    buildA2AUrls("https://example.org", "a/b", "").rpc,
+    /\/a%2Fb\/v1$/
+  );
 });
 
 test("builds an editable default Agent version name from name and timestamp", () => {

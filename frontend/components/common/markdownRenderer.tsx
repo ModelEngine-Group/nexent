@@ -950,7 +950,7 @@ const HoverableText = ({
                 overflowX: "auto",
               }}
             >
-              <style jsx>{`
+              <style>{`
                 div::-webkit-scrollbar {
                   width: var(--scrollbar-width);
                   height: var(--scrollbar-height);

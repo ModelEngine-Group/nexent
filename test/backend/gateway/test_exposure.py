@@ -55,7 +55,7 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     baseline = json.loads((Path(__file__).parents[1] / "management/gateway_route_baseline.json").read_text())
     registry = default_registry()
     public = [row for row in baseline if "internal" not in row[1].split("/")]
-    assert len(public) == 30
+    assert len(public) == 31
     runtime_paths = {
         "/nb/v1/chat/run", "/nb/v1/chat/stop/{conversation_id}",
         "/nb/a2a/{endpoint_id}/message:send", "/nb/a2a/{endpoint_id}/message:stream", "/nb/a2a/{endpoint_id}/v1",

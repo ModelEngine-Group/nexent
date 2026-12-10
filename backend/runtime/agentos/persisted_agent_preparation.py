@@ -380,7 +380,7 @@ class _PersistedAgentPreparation:
 
         tool_policy = info.get("prompt_tool_policy_snapshot")
         is_manager = bool(children or external)
-        bundle = load_agent_prompt_bundle(is_manager=is_manager, language=self.language)
+        bundle = load_agent_prompt_bundle(is_manager=is_manager, language=self.language, portable=True)
         verification, local_python = resolve_prompt_runtime_flags(info)
         prompt_tools = filter_agent_prompt_tools(tools, tool_policy)
         context = build_context_inputs(
@@ -417,7 +417,7 @@ class _PersistedAgentPreparation:
             runtime_ref=root_identity.runtime_ref if root_identity else f"agent:{agent_id}:v{version}",
             origin=root_identity.origin if root_identity else "PERSISTED",
             description=info["description"] if info["description"] is not None else "undefined",
-            prompt_templates=AgentPromptComposer(bundle).compatibility_templates(),
+            prompt_templates=AgentPromptComposer(bundle).portable_stage_templates(),
             tools=tools, max_steps=info.get("max_steps", 15), model_name=model_name, worker_agents=children,
             provide_run_summary=info.get("provide_run_summary", False),
             allow_chat_metadata=info.get("allow_chat_metadata", False),

@@ -493,8 +493,7 @@ export const Composer: FC<ComposerProps> = ({
     isDeploymentReady && !creationMode && onKnowledgeScopeChange
   );
   const usesAgentKnowledge = !allowsSessionKnowledge && !!knowledgeAgent;
-  const inheritsAgentKnowledge =
-    usesAgentKnowledge && sourceMode === "inherit";
+  const inheritsAgentKnowledge = usesAgentKnowledge && sourceMode === "inherit";
   const configuredKnowledgeSource =
     knowledgeAgent?.sources?.[knowledgeSource] === true;
   const { user } = useAuthorizationContext();
@@ -631,7 +630,8 @@ export const Composer: FC<ComposerProps> = ({
     knowledgeEntryEnabled &&
       (knowledgeIds?.some(
         (id) => inheritsAgentKnowledge || !knowledgeNamesById.has(id)
-      ) ?? false),
+      ) ??
+        false),
     enableAidpKnowledge
   );
   const knowledgeResources = useMemo(() => {
@@ -659,6 +659,7 @@ export const Composer: FC<ComposerProps> = ({
     const display_names = remaining.map((item) => item.name);
     const mode = ids.length > 0 ? "override" : "disabled";
     const local = knowledgeSource === "local";
+    const existingFilter = scope.aidp.metadata_filter;
     const nextScope: ConversationKnowledgeScope = {
       ...scope,
       local: local
@@ -667,7 +668,13 @@ export const Composer: FC<ComposerProps> = ({
           ? { mode: "disabled", knowledge_ids: [] }
           : scope.local,
       aidp: !local
-        ? { mode, kds_ids: ids }
+        ? {
+            mode,
+            kds_ids: ids,
+            ...(mode !== "disabled" && existingFilter
+              ? { metadata_filter: existingFilter }
+              : {}),
+          }
         : inheritsAgentKnowledge
           ? { mode: "disabled", kds_ids: [] }
           : scope.aidp,

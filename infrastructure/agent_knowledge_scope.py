@@ -42,6 +42,7 @@ LOCAL_TOOL_CLASS = "KnowledgeBaseSearchTool"
 AIDP_TOOL_CLASS = AIDP_SEARCH_TOOL_CLASS
 LOCAL_RANGE_PARAM = "index_names"
 AIDP_RANGE_PARAM = "kds_list"
+AIDP_METADATA_FILTER_PARAM = "metadata_filter"
 LOCAL_MAX_SELECT = 50
 AIDP_MAX_SELECT = 10
 RESOURCE_NAME_MAX_LENGTH = 100
@@ -271,6 +272,8 @@ def resolve_tree_knowledge_scope(
     agent_tree = deepcopy(agent_tree)
     supplied_agents = request_tool_params.agents if request_tool_params is not None else {}
     desired = scope.model_dump(mode="json")
+    if not scope.aidp.metadata_filter.enabled:
+        desired.get("aidp", {}).pop("metadata_filter", None)
     warnings: list[dict[str, Any]] = []
 
     local_records: list[dict[str, Any]] = []
@@ -307,6 +310,7 @@ def resolve_tree_knowledge_scope(
     scope_overrides: dict[str, dict[str, dict[str, Any]]] = {}
     effective_local_indices: list[str] = []
     effective_aidp_ids: list[str] = []
+    aidp_tool_names: list[tuple[str, str]] = []
     local_capable = False
     aidp_capable = False
 
@@ -353,6 +357,7 @@ def resolve_tree_knowledge_scope(
                 scope_overrides.setdefault(agent_name, {}).setdefault(identifier, {})[
                     AIDP_RANGE_PARAM
                 ] = kds_ids
+                aidp_tool_names.append((agent_name, identifier))
                 effective_aidp_ids.extend(kds_ids)
 
     if scope.local.mode == "override" and not local_capable:
@@ -370,6 +375,25 @@ def resolve_tree_knowledge_scope(
 
     effective_local_indices = list(dict.fromkeys(effective_local_indices))
     effective_aidp_ids = list(dict.fromkeys(effective_aidp_ids))
+
+    aidp_metadata_filter: dict[str, Any] = {"enabled": False}
+    requested_filter = scope.aidp.metadata_filter
+    if requested_filter.enabled:
+        aidp_metadata_filter = {
+            "enabled": True,
+            "match": requested_filter.match,
+            "conditions": [
+                {"operator": condition.operator, "value": condition.value}
+                for condition in requested_filter.conditions
+            ],
+        }
+        # The filter applies to every AIDP tool of the run; the tool itself
+        # decides the effective kds_list, so no per-tool filtering is needed.
+        for agent_name, identifier in aidp_tool_names:
+            scope_overrides.setdefault(agent_name, {}).setdefault(identifier, {})[
+                AIDP_METADATA_FILTER_PARAM
+            ] = aidp_metadata_filter
+
     local_by_index = {record["index_name"]: record for record in local_records}
     if scope.local.mode == "override":
         effective_local_ids = [
@@ -415,6 +439,7 @@ def resolve_tree_knowledge_scope(
         local_display_names=local_display_names,
         aidp_kds_ids=effective_aidp_ids,
         aidp_display_names=aidp_display_names,
+        aidp_metadata_filter=aidp_metadata_filter,
         local_disabled=scope.local.mode == "disabled" or (
             scope.local.mode == "override" and not effective_local_indices
         ),

@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useEffect, useId, useReducer, useState, type FC } from "react";
+import { useEffect, useId, useReducer, useRef, useState, type FC } from "react";
 import { useAui, useAuiState } from "@assistant-ui/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, Link2, Loader2 } from "lucide-react";
@@ -116,6 +116,7 @@ export const InstalledResourceBindingCard: FC<{
   const [selections, setSelections] = useState<Record<string, string[]>>(
     initialDraft?.selections ?? {}
   );
+  const defaultSelections = useRef({ ...initialDraft?.defaults });
   const preserveDraft = () => {
     if (!unifiedPayload) return;
     resourceDrafts.set(`${draftKey}:${payload.card_id}`, {
@@ -126,6 +127,8 @@ export const InstalledResourceBindingCard: FC<{
         ])
       ),
       selections,
+      defaults: { ...defaultSelections.current },
+      confirmed: initialDraft?.confirmed,
       items,
     });
   };
@@ -327,7 +330,10 @@ export const InstalledResourceBindingCard: FC<{
     canonicalTool?: Tool
   ) => {
     const ref = candidateRef(item);
-    if (item.resource.candidate.resource_type === "skill" && !versioned) {
+    if (
+      item.resource.candidate.resource_type === "skill" &&
+      (!versioned || (item.bindingStatus !== "bound" && item.draftParams.length))
+    ) {
       setConfiguringRef(ref);
       return;
     }
@@ -847,6 +853,9 @@ export const InstalledResourceBindingCard: FC<{
             dispatch({ type: "toggle", ref });
             return;
           }
+          if (defaultSelections.current[requirementId] === ref) {
+            delete defaultSelections.current[requirementId];
+          }
           const old = selections[requirementId] ?? [];
           const next = {
             ...selections,
@@ -1134,6 +1143,21 @@ export const InstalledResourceBindingCard: FC<{
                             <p className="mt-1 text-muted-foreground">
                               {item.resource.candidate.description}
                             </p>
+                            {item.resource.candidate.resource_type === "skill" &&
+                            item.resource.has_config &&
+                            item.bindingStatus !== "bound" ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="mt-2 h-7 text-xs"
+                                aria-label={`${t("nl2agent.resourceBinding.configure", "Configure")} ${item.resource.candidate.name}`}
+                                disabled={isInteractionLocked}
+                                onClick={() => void openResourceConfig(item)}
+                              >
+                                {t("nl2agent.resourceBinding.configure", "Configure")}
+                              </Button>
+                            ) : null}
                           </div>
                         ) : (
                           renderResource(item, id, resource.retrieval_score)

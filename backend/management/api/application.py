@@ -36,6 +36,7 @@ from management.api.conversation.conversation_share import router as conversatio
 from management.api.agent.agent_repository import agent_repository_router
 from management.api.skill.skill_repository import skill_repository_router
 from management.api.configuration.config_sync import router as config_sync_router
+from management.api.configuration.web_branding import router as web_branding_router
 from management.api.knowledge_base.datamate import router as datamate_router
 from management.api.knowledge_base.vectordatabase import router as vectordatabase_router
 from management.api.knowledge_base.dify import router as dify_router
@@ -226,6 +227,7 @@ async def thread_capacity():
 
 app.include_router(model_manager_router)
 app.include_router(config_sync_router)
+app.include_router(web_branding_router)
 app.include_router(agent_router)
 app.include_router(agent_creator_router)
 app.include_router(creator_stop_callback_router)
@@ -285,8 +287,10 @@ app.include_router(evaluator_router)
 app.include_router(evaluation_annotation_router)
 if ENABLE_AIDP_KNOWLEDGE:
     from ext_components.aidp.apps.aidp_mgmt_app import aidp_mgmt_router
+    from ext_components.aidp.apps.aidp_ontology_app import aidp_ontology_router
 
     app.include_router(aidp_mgmt_router)
+    app.include_router(aidp_ontology_router)
 # New memory architecture routers (upstream #3497)
 app.include_router(memory_config_router)
 app.include_router(memory_record_router)

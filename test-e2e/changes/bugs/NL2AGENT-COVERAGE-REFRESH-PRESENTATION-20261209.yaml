@@ -1,0 +1,34 @@
+schema_version: '1.0'
+change:
+  change_id: NL2AGENT-COVERAGE-REFRESH-PRESENTATION-20261209
+  change_type: bugfix
+  bug_id: NL2AGENT-COVERAGE-REFRESH-PRESENTATION-20261209
+  title: Present a confirmed-resource refresh as a card update
+  description: Keep the structured action in Creator history and render the refreshed binding card directly.
+  observed_behavior: A successful Skill creation briefly displays a search-again user bubble and an assistant placeholder.
+  expected_behavior: The automatic update is quiet while pending and shows the binding card when it arrives. Real failures remain visible.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Existing cases asserted the binding card after refresh without checking the intermediate transcript.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-045]
+    retired: []
+  affected_cases:
+    existing: [NL2A-RESOURCE-D1-001, NL2A-WORKFLOW-D4-001]
+    added: []
+    modified: []
+    retired: []
+  no_case_change_reason: The existing D1 proves the refreshed binding card and the targeted workbench tests exercise the pending turn, card-only presentation, and error presentation without changing the transport contract.
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - The structured refresh has no visible text and its pending assistant message stays hidden.
+    - The new resource card appears directly, while refresh errors and normal chat messages keep their existing presentation.
+    reason: The transcript wrappers and card submission can be tested with deterministic assistant state.
+    test_selectors:
+    - frontend/tests/workbench/ThreadMessageRenderers.test.tsx
+    - frontend/tests/workbench/Nl2AgentRequirementCoverage.test.tsx

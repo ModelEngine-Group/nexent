@@ -95,7 +95,7 @@ bash deploy.sh docker --defaults --image-source local-latest
 
 #### HTTPS（可选）
 
-Docker 默认通过 HTTP 的 3000 端口提供 Web 页面。启用 HTTPS 后，随部署安装的 Nginx 通过 3100 端口提供加密访问，并将请求转发给 Web。HTTP 入口可通过 `deploy/env/.env` 中的 `NEXENT_WEB_PORT` 调整。使用 `production` 端口策略时，HTTPS 入口也可通过 `NEXENT_HTTPS_PORT` 调整。
+Web 容器内的 Nginx 固定监听 3000，每次部署只启用一种协议。使用 `--https-mode disabled` 启用 HTTP。启用 HTTPS 时，可按下方示例选择证书来源。切换协议会短暂中断现有连接。
 
 可交互启用（安装器只询问一个问题：HTTPS 模式），也可非交互启用：
 
@@ -109,11 +109,33 @@ bash deploy.sh docker --defaults --https-mode custom --https-cert-file /path/to/
 
 - **self-signed**：安装器生成 99 年有效期的自签证书（私钥不加密），保存在 `<ROOT_DIR>/nginx/ssl/`，重复部署时自动复用。SAN 条目从部署主机网卡自动探测（排除回环与 Docker 网桥）；如需指定，在 `deploy/env/.env` 预填 `NEXENT_HTTPS_SAN`（例如 `NEXENT_HTTPS_SAN=10.0.0.5,example.com`）。浏览器会提示证书不受信任，将证书导入系统信任链后即可消除。
 - **custom**：通过 `NEXENT_HTTPS_CERT_FILE` 与 `NEXENT_HTTPS_KEY_FILE` 指定 PEM 证书与私钥。安装器在部署前校验证书对（PEM 格式、证书与私钥匹配、有效期）。支持加密私钥：通过 `NEXENT_HTTPS_KEY_PASSPHRASE` 或 `--https-key-passphrase` 提供密码；与其他部署凭证一致，密码以明文保存在 `deploy/env/.env` 中。
-- 使用 OAuth 或 CAS 登录时，请把对应的 `OAUTH_CALLBACK_BASE_URL` 或 `CAS_CALLBACK_BASE_URL` 设为浏览器实际使用的地址，例如 `https://nexent.example.com:3100`。如已配置固定的对话分享地址，也请更新 `SHARE_BASE_URL`。
-- 再次禁用 HTTPS（`--https-mode disabled`）后，Nginx 容器会被移除；证书文件会保留，之后可重新启用。
+- 使用 OAuth 或 CAS 登录时，请把对应的 `OAUTH_CALLBACK_BASE_URL` 或 `CAS_CALLBACK_BASE_URL` 设为浏览器实际使用的地址，例如 `https://nexent.example.com:3000`。如已配置固定的对话分享地址，也请更新 `SHARE_BASE_URL`。
+- 如要切回 HTTP，使用 `--https-mode disabled` 重新部署。Nginx 在 3000 端口提供 HTTP，证书文件保留供下次使用。
 
 部署成功后，非敏感部署选项会保存到 `deploy/docker/deploy.options`。`--defaults` 会优先复用该文件；文件不存在时使用内置默认值。下次交互部署时可选择复用本地配置或重新全量配置。
 
+#### 自定义 Web 转发
+
+使用支持自定义路由的 Web 镜像和 Compose 文件部署后，将 Nginx 片段放到宿主机的 `${ROOT_DIR}/nginx/routes.d/`，文件名以 `.conf` 结尾。Web 容器以只读方式挂载整个目录，并在已有 `server` 块内加载这些文件。部署脚本会创建这个目录。直接使用 Compose 时，可先手动创建目录。
+
+例如，将下面的配置保存为 `reports.conf`：
+
+```nginx
+location /reports/ {
+    proxy_pass http://reports:8080/;
+    proxy_set_header Host $proxy_host;
+    proxy_set_header Cookie "";
+    proxy_set_header Authorization "";
+}
+```
+
+`reports` 必须能从 Web 容器解析并访问。请求 `/reports/summary?year=2026` 会转发为 `/summary?year=2026`。部署前缀为 `/team/web` 时，访问 `/team/web/reports/`，片段里依然写 `/reports/`。路由重叠时遵循 Nginx 的 `location` 匹配顺序。
+
+保存片段后，先校验再重载。校验失败时，Nginx 继续使用已加载的配置。
+
+```bash
+docker exec nexent-web nginx -t && docker exec nexent-web nginx -s reload
+```
 
 #### 首次安装的管理员密码
 
@@ -167,11 +189,13 @@ bash deploy.sh \
 
 ### 访问您的安装
 
-1. 在安装主机上打开 `http://localhost:3000`。从其他设备访问时，使用部署主机的域名或 IP。若已启用内置 HTTPS，默认地址为 `https://<部署主机>:3100`。
+1. HTTP 部署使用 `http://部署主机:3000`，HTTPS 部署使用 `https://部署主机:3000`。使用 HTTPS 时请填写证书上的主机名。
 2. 使用超级管理员 `suadmin@nexent.com` 及首次安装时的密码登录。在 **租户资源** 中创建租户并邀请租户管理员。
 3. 使用租户管理员账号登录，按需配置模型和资源。具体操作见[用户指南](../user-guide/home-page)。
 
-认证 Cookie 默认带有 `Secure` 属性。从其他设备访问时请优先使用 HTTPS，包括由外部反向代理提供的 HTTPS。如果隔离测试环境只能通过远程主机的 HTTP 地址访问，在 `deploy/env/.env` 中设置 `NEXENT_AUTH_COOKIE_SECURE=false` 后，使用原部署选项重新部署。启用 HTTPS 时应设回 `true`。
+HTTPS 模式始终为认证 Cookie 设置 `Secure` 属性。HTTP 安装默认使用 `NEXENT_AUTH_COOKIE_SECURE=false`，浏览器可以通过 HTTP 登录。升级时如复用旧配置并继续使用 HTTP，请核对 `deploy/env/.env` 中的设置。
+
+反向代理应保留浏览器请求的 `Host`。Web 使用 HTTPS 时，会话续期自动支持标准端口 443。若代理终止 TLS 后通过 HTTP 转发到 Web，或浏览器使用自定义端口，请在 `deploy/env/.env` 设置 `NEXENT_WEB_PUBLIC_ORIGIN`，直接使用 Helm 时设置 `global.webPublicOrigin`。值为浏览器访问的协议、主机和可选端口，例如 `https://chat.example.com:8443`。部署前缀另由 `NEXT_PUBLIC_BASE_PATH` 配置。
 
 可在部署主机查看容器状态和 Gateway、Ops 的就绪情况。以下命令使用默认端口。
 
@@ -242,6 +266,20 @@ Docker 部署将数据库、对象存储和原始轨迹保存到宿主机目录�
 | 服务日志 | 宿主机目录 `${ROOT_DIR}/logs` |
 | 智能体运行工作区 | Docker 命名卷 `nexent-agent-workspace`，通过 `NEXENT_SANDBOX_WORKSPACE_VOLUME` 指定 |
 
+Nginx 将访问日志写入标准输出，将 `crit` 及以上错误写入标准错误。Compose 在宿主机的 `${ROOT_DIR}/logs/web/` 中保存 `nexent_web.log`、`nexent_web_error.log` 和 `nexent_web_crond.log`。crond 诊断和轮转任务输出只写入 `nexent_web_crond.log`。各文件独立轮转，容器重建后仍保留日志、归档和轮转状态。
+
+Web 访问日志以本地时间开头（`YYYY/MM/DD HH:MM:SS`），随后是相对于站点根目录的请求路径。路径中的分享令牌和邀请码使用占位符，例如 `/api/share/{share_token}/assets/123/download`。会话 ID、资产 ID、附件名及其他普通路径值保留原样，包括返回 304 的静态文件和返回 404 的未知路径。日志省略查询参数。错误日志也以相同格式记录返回 4xx 或 5xx 的请求。
+
+Web 和 Gateway 共用 `deploy/env/.env` 中的文件日志轮转参数。修改后重新部署即可生效。
+
+| 环境变量 | 默认值 | 含义 |
+| --- | --- | --- |
+| `LOG_ROTATION_INTERVAL` | `1` | 轮转间隔，单位为天，须为正整数。 |
+| `LOG_MAX_BYTES` | `52428800`（50 MiB） | 按大小提前轮转的阈值，单位为字节。设为 `0` 只按时间轮转。 |
+| `LOG_BACKUP_COUNT` | `30` | 保留的归档份数。设为 `0` 保留全部归档。 |
+
+时间间隔按本地日期计算。例如，间隔为 3 天，周一下午轮转后，到周四零点即可再次轮转。非空文件提前达到大小阈值时也会轮转。Web 每分钟检查一次，Gateway 在写入日志时检查。
+
 ### 卸载 Docker 部署
 
 请在仓库根目录使用统一卸载入口：
@@ -264,12 +302,11 @@ bash uninstall.sh docker delete-all
 
 ## 🔌 端口映射
 
-下表列出 `development` 策略下常用的宿主机映射。`production` 策略默认发布 Web、Gateway 和 Ops 端口，启用 HTTPS 后还会发布 Nginx 端口。
+下表列出 `development` 策略下常用的宿主机映射。`production` 策略默认发布 Web、Gateway 和 Ops 端口。
 
 | 服务 | 内部端口 | 外部端口 | 描述 |
 |---------|---------------|---------------|-------------|
-| Web 界面 | 3000 | 3000（`NEXENT_WEB_PORT`） | 主应用程序访问 |
-| HTTPS 入口 | 3100 | 3100 | 可选，启用 HTTPS 后的加密访问入口（Nginx） |
+| Web 界面 | 3000 | 3000 | 通过部署时选择的 HTTP 或 HTTPS 访问 |
 | Gateway API | 5013 | 5013 | Web 和北向 API 的统一入口 |
 | Ops API | 5016 | 5016 | 运维与历史轨迹服务 |
 | Management API | 5010 | 5010 | 配置与管理服务 |
@@ -396,7 +433,7 @@ Provider 启用规则：
 | Link App | `LINK_APP_URL`、`LINK_APP_OAUTH_CLIENT_ID`、`LINK_APP_OAUTH_CLIENT_SECRET` | `{OAUTH_CALLBACK_BASE_URL}/api/user/oauth/callback?provider=link_app` |
 | WeChat | `ENABLE_WECHAT_OAUTH=true`、`WECHAT_OAUTH_APP_ID`、`WECHAT_OAUTH_APP_SECRET` | `{OAUTH_CALLBACK_BASE_URL}/api/user/oauth/callback?provider=wechat` |
 
-本地默认回调示例为 `http://localhost:3000/api/user/oauth/callback?provider=github`。生产环境应改为公网 HTTPS 域名，例如 `https://nexent.example.com/api/user/oauth/callback?provider=github`，并在 OAuth provider 控制台中登记相同地址。
+本地默认回调示例为 `http://localhost:3000/api/user/oauth/callback?provider=github`。生产环境应改为公网 HTTPS 域名，例如 `https://nexent.example.com:3000/api/user/oauth/callback?provider=github`，并在 OAuth provider 控制台中登记相同地址。
 
 `OAUTH_LOGIN_MODE` 支持 `disabled`、`button`、`force`，默认为 `button`。`force` 模式下，恰好有一个 Provider 满足启用条件时，未登录访问 Nexent 会直接跳转到该 Provider；没有可用 Provider 时禁用 OAuth，多个 Provider 时回退到登录按钮。若同时配置了 CAS `force` 模式，CAS 优先。
 
@@ -463,7 +500,7 @@ Apereo CAS 使用 JSON Service Registry 时，可以新增一个服务注册文�
 ```json
 {
   "@class": "org.apereo.cas.services.RegexRegisteredService",
-  "serviceId": "http://localhost:3000.*",
+  "serviceId": "http://localhost:3000(/.*)?",
   "name": "Nexent CAS Client",
   "id": 10001,
   "description": "Nexent CAS SSO client",
@@ -510,7 +547,7 @@ CAS_CA_BUNDLE=
 ```json
 {
   "@class": "org.apereo.cas.services.CasRegisteredService",
-  "serviceId": "http://<Nexent IP>:3000.*",
+  "serviceId": "http://<Nexent IP>:3000(/.*)?",
   "name": "Nexent CAS Client",
   "id": 1000001,
   "description": "Nexent CAS SSO client",
@@ -529,11 +566,17 @@ kubectl exec -i -n model-engine $(kubectl get pods -n model-engine -l app=oms --
 
 ### 北向接口配置 (NORTHBOUND_EXTERNAL_URL)
 
-Gateway 提供北向接口，默认端口为 `5013`。Nexent 使用 `NORTHBOUND_EXTERNAL_URL` 生成 A2A 智能体地址和对外文件链接，默认值为 `http://localhost:5013/api`。第三方系统从其他主机调用时，请在 `deploy/env/.env` 中填写对方能访问的 Gateway 或反向代理地址，保留末尾的 `/api`。以下示例使用 HTTPS 域名。
+Web 界面中的北向 API 和 A2A 示例沿用浏览器当前的协议、主机、端口和部署前缀。例如，从 `https://example.com/team/web/zh/` 进入时，北向 API 示例使用 `https://example.com/team/web/nb/v1/chat/run`。
+
+当 `NORTHBOUND_EXTERNAL_URL` 未设置或为空时，已发布的 Agent Card 会根据获取卡片的地址生成协议地址。通过 Web 获取时保留 Web 的协议、主机、端口和部署前缀，直连 Gateway 时使用 Gateway 地址。例如，从 `https://example.com/team/web/` 获取卡片，协议地址就位于 `https://example.com/team/web/nb/a2a/` 下。
+
+如需公布固定地址，在 `deploy/env/.env` 中设置 `NORTHBOUND_EXTERNAL_URL`，填写带路径前缀的公开地址。外层反向代理终止 HTTPS 或改写公开路径时，也使用此设置。后端会在该地址后拼接 `/nb/...`。已发现的智能体可通过刷新记录获取新地址。对外文件链接也使用此设置，未设置时仍使用 `http://localhost:5013/api`。
 
 ```dotenv
-NORTHBOUND_EXTERNAL_URL=https://api.yourdomain.com/api
+NORTHBOUND_EXTERNAL_URL=https://example.com/team/web
 ```
+
+直接使用 Helm 安装时，将 `nexent-common.config.services.northboundExternalUrl` 设为相同的地址。
 
 ## 🤖 官方智能体部署
 

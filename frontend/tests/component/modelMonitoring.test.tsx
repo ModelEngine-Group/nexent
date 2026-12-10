@@ -1,7 +1,13 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getModelMetric } from "@/app/ops/dashboard/components/model/modelMonitoringValues";
 import { formatCompactMonitoringTokens } from "@/app/ops/dashboard/components/shared/formatMonitoringTokens";
+import {
+  formatMonitoringTableNumber,
+  formatMonitoringTableRate,
+  MonitoringTokenCell,
+} from "@/app/ops/dashboard/components/shared/monitoringTableValues";
 import { fetchWithAuth } from "@/lib/auth";
 import {
   getModelMonitoringList,
@@ -11,6 +17,40 @@ import {
 import type { ModelListRequest } from "@/types/modelMonitoring";
 
 vi.mock("@/lib/auth", () => ({ fetchWithAuth: vi.fn() }));
+
+it("formats detail metrics with at most two decimal places", () => {
+  expect(formatMonitoringTableNumber(532.571, "zh")).toBe("532.57");
+  expect(formatMonitoringTableNumber(78973.5, "zh")).toBe("78,973.5");
+  expect(formatMonitoringTableNumber(12345, "zh")).toBe("12,345");
+  expect(formatMonitoringTableNumber(null, "zh")).toBe("—");
+  expect(formatMonitoringTableRate(0, "zh")).toBe("0%");
+  expect(formatMonitoringTableRate(0.00005, "zh")).toBe("<0.01%");
+  expect(formatMonitoringTableRate(0.0001, "zh")).toBe("0.01%");
+  expect(formatMonitoringTableRate(1, "zh")).toBe("100%");
+});
+
+it("shortens large table Token counts and preserves exact hover text", () => {
+  render(
+    <>
+      <MonitoringTokenCell value="9999" language="zh" className="" />
+      <MonitoringTokenCell value="370181" language="zh" className="" />
+      <MonitoringTokenCell
+        value="9007199254740993"
+        language="zh"
+        className=""
+      />
+      <MonitoringTokenCell value="0" language="zh" className="" />
+      <MonitoringTokenCell value={null} language="zh" className="" />
+    </>
+  );
+  expect(screen.getByText("9,999")).not.toHaveAttribute("title");
+  expect(screen.getByTitle("370,181")).toHaveTextContent("37.02 万");
+  expect(screen.getByTitle("9,007,199,254,740,993")).toHaveTextContent(
+    "9,007.2 万亿"
+  );
+  expect(screen.getByText("0")).toBeInTheDocument();
+  expect(screen.getByText("—")).toBeInTheDocument();
+});
 
 it("compacts Token cards with localized units and exact decimal rounding", () => {
   expect(formatCompactMonitoringTokens("8253321", "zh-CN")).toBe("825.33 万");

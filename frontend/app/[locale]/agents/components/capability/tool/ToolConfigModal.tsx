@@ -68,6 +68,15 @@ import {
 import { ModelOption, ModelType } from "@/types/modelConfig";
 import { diffSharedToolParams } from "./utils";
 
+function normalizeAidpParams(params: ToolParam[]): ToolParam[] {
+  const resolved = resolveAidpConfig(
+    Object.fromEntries(params.map((param) => [param.name, param.value]))
+  );
+  return params.map((param) =>
+    param.name in resolved ? { ...param, value: resolved[param.name] } : param
+  );
+}
+
 export interface ToolConfigModalProps {
   isOpen: boolean;
   onCancel: () => void;
@@ -1555,9 +1564,13 @@ export default function ToolConfigModal({
           }
         });
       }
+      // Persist the effective values displayed for legacy AIDP configurations.
+      const saveParams = isAidpTool(toolToSave.name)
+        ? normalizeAidpParams(syncedParams)
+        : syncedParams;
       const sharedFields = toolToSave.config_source === "tool"
         ? diffSharedToolParams(
-          syncedParams,
+          saveParams,
           withExtraToolParams(initialParams, toolToSave.name)
         )
         : undefined;
@@ -1581,12 +1594,13 @@ export default function ToolConfigModal({
         handleClose();
         return;
       }
+      setCurrentParams(saveParams);
 
       // Update local state: Add tool to selected tools with updated params and display_names
       // Include display_names for knowledge base tools to pass to prompt generation
       const updatedTool: typeof toolToSave = {
         ...toolToSave,
-        initParams: syncedParams,
+        initParams: saveParams,
         // Store knowledge base display names for prompt generation
         ...(toolRequiresKbSelection && selectedKbDisplayNames.length > 0
           ? { display_names: selectedKbDisplayNames }
@@ -1618,7 +1632,7 @@ export default function ToolConfigModal({
 
       // Call original onSave if provided
       if (onSave) {
-        onSave(syncedParams);
+        onSave(saveParams);
       }
 
       // Call onSaveTool with the full tool (including display_names) when

@@ -10,7 +10,7 @@ case:
   - F-045-RULE-09
   - F-045-RULE-10
   - F-045-RULE-12
-  - F-045-RULE-13
+  - F-045-RULE-14
   title: NL2Agent uses verified requirements and current cards through the creation run
   type: INTEGRATION
   priority: P1

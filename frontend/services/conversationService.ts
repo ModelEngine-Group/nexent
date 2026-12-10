@@ -5,6 +5,7 @@ import type { ClarificationResponse } from "@/types/clarification";
 import { API_ENDPOINTS, ApiError, fetchWithErrorHandling } from "./api";
 
 import { chatConfig } from "@/const/chatConfig";
+import { getConversationResourceLimitMessage } from "@/const/errorMessageI18n";
 import type {
   ApiMessageAnnotation,
   ConversationListResponse,
@@ -32,8 +33,7 @@ const fetch = fetchWithAuth;
 
 export const CONVERSATION_PAGE_SIZE = 20;
 
-// This helper function now ALWAYS connects through the current host and port.
-// This relies on our custom `server.js` to handle the proxying in all environments.
+// The browser uses the same public host and port for HTTP and WebSocket connections.
 const getWebSocketUrl = (endpoint: string): string => {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const wsUrl = `${protocol}//${window.location.host}${endpoint}`;
@@ -1591,6 +1591,15 @@ export const conversationService = {
 
       return response.body.getReader();
     } catch (error: any) {
+      if (error instanceof ApiError) {
+        const limitMessage = getConversationResourceLimitMessage(
+          error,
+          translate
+        );
+        if (limitMessage) {
+          throw new ApiError(error.code, limitMessage, error.details);
+        }
+      }
       if (
         error instanceof ApiError &&
         error.code === "analysis_model_not_available"

@@ -126,15 +126,28 @@ def apply_requirement_edits(state: ResourceState, edits: list[RequirementEdit]) 
             "pending_links": {}, "batch": None}
 
 
-def _candidate(resource: dict, score: float) -> dict:
+def _candidate(resource: dict, score: float | None) -> dict:
     return {
         "candidate_ref": resource["candidate_ref"],
         "resource_type": resource["resource_type"],
         "source": resource["source"],
         "name": resource["name"],
         "description": resource["description"],
-        "retrieval_score": round(max(0.0, min(1.0, score)), 4),
+        **({"user_confirmed": True} if score is None else {"retrieval_score": round(max(0.0, min(1.0, score)), 4)}),
         "capability_evidence": "installed_declaration" if resource["installed"] else "repository_declaration",
+    }
+
+
+def confirm_installed_resources(row: dict, selected: dict[str, dict]) -> None:
+    """Record a user's coverage choice using the authorized installed catalog."""
+    existing = {item["candidate_ref"]: item for item in row.get("installed", [])}
+    existing.update({ref: _candidate(resource, None) for ref, resource in selected.items()})
+    row["installed"] = list(existing.values())
+    row["accepted"] = list(dict.fromkeys([*row.get("accepted", []), *selected]))
+    row.pop("needs_link_verification", None)
+    row["resource_revisions"] = {
+        **row.get("resource_revisions", {}),
+        **{ref: semantic.resource_revision(resource) for ref, resource in selected.items()},
     }
 
 
@@ -203,7 +216,9 @@ def coverage_rows(state: ResourceState) -> list[dict]:
     for requirement_id, row in state["requirements"].items():
         accepted = set(row.get("accepted", []))
         installed = [item for item in row.get("installed", []) if item["candidate_ref"] in accepted]
-        installed = sorted(installed, key=lambda item: (-item.get("retrieval_score", -1), item["candidate_ref"]))
+        installed.sort(key=lambda item: (
+            not item.get("user_confirmed", False), -item.get("retrieval_score", -1), item["candidate_ref"],
+        ))
         installable = sorted(
             [item for item in row.get("installable", []) if item["candidate_ref"] in accepted],
             key=lambda item: (-item.get("retrieval_score", -1), item["candidate_ref"]),
@@ -287,7 +302,7 @@ async def _authorized_batch_result(
         )
     latest = {row["candidate_ref"]: row for group in catalogs.values() for row in group}
     if any(item["candidate_ref"] not in latest or
-           _candidate(latest[item["candidate_ref"]], item["retrieval_score"]) != item or
+           _candidate(latest[item["candidate_ref"]], item.get("retrieval_score")) != item or
            (item["candidate_ref"] in revisions and
             {semantic.resource_revision(latest[item["candidate_ref"]])} != revisions[item["candidate_ref"]])
            for item in rows):
@@ -677,7 +692,7 @@ async def show_card(scope: ResourceScope, *, sources: ResourceSources) -> dict |
                     candidates[ref] = ResourceCandidate(
                         candidate_ref=ref, resource_type=item["resource_type"], source=item["source"],
                         name=item["name"], description=item["description"],
-                        requirement_ids=[row["requirement_id"]], score=item["retrieval_score"],
+                        requirement_ids=[row["requirement_id"]], score=item.get("retrieval_score", 0.0),
                         knowledge_queries=[row["query"]],
                     )
         if candidates:
@@ -771,7 +786,7 @@ async def apply_card_action(
                 "confirmed_requirements": updated.get("confirmed_requirements", [])}
     state = await read_resource_state(scope)
     if (
-        resume_confirmation and action == "confirm_requirements"
+        resume_confirmation and action in {"confirm_requirements", "refresh_user_confirmed_coverage"}
         and subtype == "requirement_resources"
         and state and state["card"] is None
     ):
@@ -834,6 +849,11 @@ async def apply_card_action(
         elif subtype == "requirement_resources" and action == "continue":
             current = {**current, "continuation": {"id": data.card_id, "version": data.state_version},
                        "confirmed_requirements": confirmed_requirements}
+        elif action == "refresh_user_confirmed_coverage":
+            if data.requirements is not None or data.selected_resource_refs is not None or not any(
+                item.get("user_confirmed") for row in coverage_rows(current) for item in row["covered_resources"]
+            ):
+                raise ResourceStateError("invalid_resource_action")
         elif action != "continue":
             raise ResourceStateError("invalid_resource_action")
         return {**current, "previous_card_id": data.card_id, "card": None, "submitted_batches": {}, "version": current["version"] + 1}
@@ -842,7 +862,7 @@ async def apply_card_action(
         accept(state)
         return {"validated": True}
     updated = await update_resource_state(scope, accept)
-    if action in {"confirm_requirements", "use_recommendation"}:
+    if action in {"confirm_requirements", "use_recommendation", "refresh_user_confirmed_coverage"}:
         return await continue_requirements(scope, updated, action)
     return {"purpose": updated["purpose"], "action": action,
             **({"confirmed_requirements": updated["confirmed_requirements"]} if action == "continue" else {})}
