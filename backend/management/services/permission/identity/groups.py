@@ -76,6 +76,30 @@ def _require_group_in_tenant(
         raise NotFoundException(f"{kind} {group.get('group_id')} not found")
 
 
+def _require_caller_tenant(tenant_id: str, user_info: Dict[str, Any]) -> None:
+    """
+    Keep tenant administrators inside their own tenant when nothing is addressed yet.
+
+    Creation names a tenant instead of an existing group, so there is no group
+    row to hand to _require_group_in_tenant. The caller's tenant is compared
+    before any parent or member is looked up: those checks run against the
+    requested tenant and would confirm that a foreign parent group or member
+    exists. The answer is the same whether or not the requested tenant exists.
+
+    Args:
+        tenant_id (str): Tenant the caller asked to act in
+        user_info (Dict[str, Any]): Caller's user-tenant record
+
+    Raises:
+        NotFoundException: When a caller other than SU names a tenant other
+            than their own, or has no tenant at all
+    """
+    if _is_platform_admin(user_info):
+        return
+    if not user_info.get("tenant_id") or str(tenant_id) != str(user_info.get("tenant_id")):
+        raise NotFoundException(f"Tenant {tenant_id} not found")
+
+
 def _require_groups_in_tenant(group_ids: List[int], user_info: Dict[str, Any]) -> None:
     """
     Require every requested group to exist and to belong to the caller's tenant.
@@ -341,6 +365,9 @@ def create_group(tenant_id: str, group_name: str, group_description: Optional[st
     and tenant, sibling name uniqueness, level cap, tenant group limit) run
     inside add_group under the tenant advisory lock.
 
+    An administrator may only create groups in their own tenant; SU may
+    create them in any tenant.
+
     Args:
         tenant_id (str): Tenant ID
         group_name (str): Group name
@@ -353,7 +380,8 @@ def create_group(tenant_id: str, group_name: str, group_description: Optional[st
         Dict[str, Any]: Created group information including parent_group_id and group_path
 
     Raises:
-        NotFoundException: When user or parent group not found
+        NotFoundException: When user or parent group not found, or when an ADMIN
+            names a tenant other than their own
         UnauthorizedError: When user doesn't have permission
         ValidationError: When a member is cross-tenant, a sibling name duplicates,
             or the hierarchy would exceed the level limit
@@ -368,6 +396,10 @@ def create_group(tenant_id: str, group_name: str, group_description: Optional[st
         user_role = roles_from_record(user_info)
         if not has_any_role(user_role, GROUP_MANAGE_ROLES):
             raise UnauthorizedError(f"User role {user_role} not authorized to create groups")
+
+        # The requested tenant is fixed to the caller's before the members
+        # and the parent are examined.
+        _require_caller_tenant(tenant_id, user_info)
 
     # Validate initial members before opening the write transaction so an
     # invalid member list never creates a group.

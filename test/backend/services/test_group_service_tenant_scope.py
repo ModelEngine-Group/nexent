@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Tenant scope of group writes: an ADMIN stays inside their own tenant, SU may cross it."""
+from contextlib import contextmanager
 import importlib.machinery
 import sys
 import types
@@ -29,6 +30,7 @@ from contracts.errors.exceptions import NotFoundException, ValidationError  # no
 from management.services.permission.identity.groups import (  # noqa: E402
     batch_delete_groups,
     batch_move_groups,
+    create_group,
     delete_group,
     move_group,
     update_group,
@@ -93,6 +95,28 @@ def admin():
 @pytest.fixture
 def super_admin():
     return {"user_id": "su-1", "tenant_id": "platform", "user_role": "SU"}
+
+
+@pytest.fixture
+def fake_sessions():
+    """Capture the sessions creation opens and mirror get_db_session semantics."""
+    sessions = []
+
+    @contextmanager
+    def _ctx(db_session=None):
+        session = MagicMock()
+        sessions.append(session)
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    with patch(f"{SERVICE}.get_db_session", side_effect=_ctx):
+        yield sessions
 
 
 @pytest.mark.parametrize("write, db_function, db_result", SINGLE_WRITES)
@@ -375,3 +399,113 @@ def test_delete_group_removed_while_waiting_for_the_lock_is_not_found(mock_get_u
         delete_group(5, "admin-a")
 
     mock_members.assert_not_called()
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Creation: the requested tenant must be the caller's own
+# ──────────────────────────────────────────────────────────────────────────────
+
+def _create(tenant_id, user_id, **extra):
+    return create_group(tenant_id=tenant_id, group_name="New", user_id=user_id, **extra)
+
+
+# Every shape a creation request can take. Each must be refused for a foreign
+# tenant before the parent or the members are examined.
+CREATE_SHAPES = [
+    pytest.param({}, id="top-level"),
+    pytest.param({"parent_group_id": 9}, id="under-a-parent"),
+    pytest.param({"user_ids": ["member-1"]}, id="with-initial-members"),
+    pytest.param({"parent_group_id": 9, "user_ids": ["member-1", "member-2"]},
+                 id="under-a-parent-with-members"),
+]
+
+
+@pytest.mark.parametrize("record", ADMIN_RECORDS)
+@pytest.mark.parametrize("shape", CREATE_SHAPES)
+@patch(f"{SERVICE}.get_db_session")
+@patch(f"{SERVICE}.add_group")
+@patch(f"{SERVICE}.get_user_tenant_in_tenant")
+@patch(f"{SERVICE}.get_user_tenant_by_user_id")
+def test_admin_cannot_create_a_group_in_another_tenant(mock_get_user, mock_in_tenant, mock_add_group,
+                                                       mock_session, record, shape):
+    """An ADMIN may not create any kind of group in a tenant that is not theirs."""
+    mock_get_user.return_value = record
+    mock_in_tenant.return_value = {"user_id": "member-1", "tenant_id": FOREIGN_TENANT}
+
+    with pytest.raises(NotFoundException) as exc_info:
+        _create(FOREIGN_TENANT, "admin-a", **shape)
+
+    # The foreign tenant is never confirmed: the answer is "not found", and it
+    # is a 404 rather than the 401 the frontend treats as sign-out.
+    assert str(exc_info.value) == f"Tenant {FOREIGN_TENANT} not found"
+    # The members and the parent are never looked up against the foreign
+    # tenant, and no transaction is opened.
+    mock_in_tenant.assert_not_called()
+    mock_add_group.assert_not_called()
+    mock_session.assert_not_called()
+
+
+@pytest.mark.parametrize("shape", CREATE_SHAPES)
+@patch(f"{SERVICE}.query_groups")
+@patch(f"{SERVICE}.add_user_to_group")
+@patch(f"{SERVICE}.add_group")
+@patch(f"{SERVICE}.get_user_tenant_in_tenant")
+@patch(f"{SERVICE}.get_user_tenant_by_user_id")
+def test_admin_creates_every_kind_of_group_in_their_own_tenant(
+        mock_get_user, mock_in_tenant, mock_add_group, mock_add_member, mock_query_groups,
+        admin, fake_sessions, shape):
+    """The tenant check is a boundary, not a blanket block: the caller's own tenant passes."""
+    mock_get_user.return_value = admin
+    mock_in_tenant.return_value = {"user_id": "member-1", "tenant_id": TENANT}
+    mock_add_group.return_value = 12
+    mock_query_groups.return_value = _row(12)
+
+    result = _create(TENANT, "admin-a", **shape)
+
+    assert result["group_id"] == 12
+    mock_add_group.assert_called_once_with(
+        tenant_id=TENANT, group_name="New", group_description=None,
+        created_by="admin-a", parent_group_id=shape.get("parent_group_id"),
+        db_session=fake_sessions[0],
+    )
+    assert mock_add_member.call_count == len(shape.get("user_ids", []))
+
+
+@pytest.mark.parametrize("shape", CREATE_SHAPES)
+@patch(f"{SERVICE}.query_groups")
+@patch(f"{SERVICE}.add_user_to_group")
+@patch(f"{SERVICE}.add_group")
+@patch(f"{SERVICE}.get_user_tenant_in_tenant")
+@patch(f"{SERVICE}.get_user_tenant_by_user_id")
+def test_su_creates_every_kind_of_group_in_another_tenant(
+        mock_get_user, mock_in_tenant, mock_add_group, mock_add_member, mock_query_groups,
+        super_admin, fake_sessions, shape):
+    """SU is the platform administrator and may create groups in any tenant."""
+    mock_get_user.return_value = super_admin
+    mock_in_tenant.return_value = {"user_id": "member-1", "tenant_id": FOREIGN_TENANT}
+    mock_add_group.return_value = 12
+    mock_query_groups.return_value = _row(12, tenant_id=FOREIGN_TENANT)
+
+    result = _create(FOREIGN_TENANT, "su-1", **shape)
+
+    assert result["group_id"] == 12
+    mock_add_group.assert_called_once_with(
+        tenant_id=FOREIGN_TENANT, group_name="New", group_description=None,
+        created_by="su-1", parent_group_id=shape.get("parent_group_id"),
+        db_session=fake_sessions[0],
+    )
+
+
+@pytest.mark.parametrize("shape", CREATE_SHAPES)
+@patch(f"{SERVICE}.add_group")
+@patch(f"{SERVICE}.get_user_tenant_in_tenant")
+@patch(f"{SERVICE}.get_user_tenant_by_user_id")
+def test_admin_without_a_tenant_cannot_create_a_group(mock_get_user, mock_in_tenant, mock_add_group, shape):
+    """A caller record without a tenant matches no requested tenant, so the check fails closed."""
+    mock_get_user.return_value = {"user_id": "admin-a", "tenant_id": None, "user_role": "ADMIN"}
+
+    with pytest.raises(NotFoundException, match=f"Tenant {TENANT} not found"):
+        _create(TENANT, "admin-a", **shape)
+
+    mock_in_tenant.assert_not_called()
+    mock_add_group.assert_not_called()

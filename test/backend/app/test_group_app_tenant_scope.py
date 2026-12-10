@@ -32,7 +32,10 @@ from contracts.errors.exceptions import NotFoundException  # noqa: E402
 from management.api.identity.group import router  # noqa: E402
 
 API = "management.api.identity.group"
+SERVICE = "management.services.permission.identity.groups"
 HEADERS = {"Authorization": "Bearer token"}
+
+ADMIN_OF_TENANT_A = {"user_id": "admin-a", "tenant_id": "tenant-a", "user_role": "ADMIN"}
 
 CROSS_TENANT_WRITES = [
     pytest.param("PUT", "/groups/7", {"group_name": "Renamed"}, "update_group", id="update"),
@@ -87,3 +90,56 @@ def test_group_writes_reach_the_service_for_an_authenticated_session(client, met
 
     assert response.status_code == HTTPStatus.OK
     assert mock_service.call_args.kwargs["user_id"] == "admin-a"
+
+
+# Every shape of a creation request in another tenant. The tenant comes from
+# the request body, so it is the one write where nothing but the caller's own
+# record can tell which tenant was meant.
+FOREIGN_TENANT_CREATIONS = [
+    pytest.param({"tenant_id": "tenant-b", "group_name": "New"}, id="top-level"),
+    pytest.param({"tenant_id": "tenant-b", "group_name": "New", "parent_group_id": 9},
+                 id="under-a-parent"),
+    pytest.param({"tenant_id": "tenant-b", "group_name": "New", "user_ids": ["member-1"]},
+                 id="with-initial-members"),
+]
+
+
+@pytest.mark.parametrize("body", FOREIGN_TENANT_CREATIONS)
+def test_admin_cannot_create_a_group_in_another_tenant(client, body):
+    """An ADMIN naming another tenant in the body gets a 404 and nothing is written.
+
+    The service runs unmocked here: the router hands it the tenant from the
+    request body, and the service alone decides whether the caller may use it.
+    The database is stubbed as well, so a request that slipped past the check
+    would be answered with 201 instead of failing for want of a database.
+    """
+    with patch(f"{API}.get_current_user_id", return_value=("admin-a", "tenant-a")), \
+         patch(f"{SERVICE}.get_user_tenant_by_user_id", return_value=ADMIN_OF_TENANT_A), \
+         patch(f"{SERVICE}.get_user_tenant_in_tenant",
+               return_value={"user_id": "member-1", "tenant_id": "tenant-b"}) as mock_in_tenant, \
+         patch(f"{SERVICE}.get_db_session"), \
+         patch(f"{SERVICE}.query_groups", return_value={}), \
+         patch(f"{SERVICE}.add_group", return_value=12) as mock_add_group:
+        response = client.post("/groups", json=body, headers=HEADERS)
+
+    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert response.json()["detail"] == "Tenant tenant-b not found"
+    mock_in_tenant.assert_not_called()
+    mock_add_group.assert_not_called()
+
+
+def test_su_creates_a_group_in_another_tenant(client):
+    """SU is the platform administrator: the same request reaches the write."""
+    with patch(f"{API}.get_current_user_id", return_value=("su-1", "platform")), \
+         patch(f"{SERVICE}.get_user_tenant_by_user_id",
+               return_value={"user_id": "su-1", "tenant_id": "platform", "user_role": "SU"}), \
+         patch(f"{SERVICE}.get_db_session"), \
+         patch(f"{SERVICE}.add_group", return_value=12) as mock_add_group, \
+         patch(f"{SERVICE}.query_groups", return_value={"group_id": 12, "group_path": "/12/"}):
+        response = client.post(
+            "/groups", json={"tenant_id": "tenant-b", "group_name": "New"}, headers=HEADERS
+        )
+
+    assert response.status_code == HTTPStatus.CREATED
+    assert mock_add_group.call_args.kwargs["tenant_id"] == "tenant-b"
+    assert mock_add_group.call_args.kwargs["created_by"] == "su-1"
