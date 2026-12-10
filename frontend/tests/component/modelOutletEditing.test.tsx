@@ -355,7 +355,7 @@ it("explicitly removes a preference without copying the outlet default", async (
   setup(<ConversationModelParameters conversationId={11} modelId={42} />);
   await openSessionSettings();
   fireEvent.click(
-    await screen.findByRole("button", { name: "workbench.controls.restore" })
+    await screen.findByRole("button", { name: "modelProfile.clearParameter" })
   );
   await waitFor(() =>
     expect(

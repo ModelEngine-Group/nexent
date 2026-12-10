@@ -54,7 +54,11 @@ export function ModelParameterField({
     samplingField !== undefined &&
     !rule.required;
   const inlineClear =
-    scope === "outlet" && !rule.required && (thinkingDegree || !!samplingField);
+    !rule.required &&
+    ((scope === "outlet" && (thinkingDegree || !!samplingField)) ||
+      (inModelSelector && thinkingDegree));
+  const showClear = inlineClear &&
+    (scope === "outlet" || Object.hasOwn(values, rule.key));
   const clearControl = { label: t("modelProfile.clearParameter") };
   const disabled =
     !rule.editable || !rule.allowed_scopes.includes(scope) || pending;
@@ -108,7 +112,7 @@ export function ModelParameterField({
         }
         aria-label={label ?? rule.key}
         allowClear={
-          inlineClear || (samplingField !== undefined && !rule.required)
+          showClear || (samplingField !== undefined && !rule.required)
             ? clearControl
             : false
         }
@@ -174,7 +178,8 @@ export function ModelParameterField({
         }
         aria-label={label ?? rule.key}
         value={typeof value === "number" ? value : null}
-        allowClear={inlineClear && clearControl}
+        placeholder={inModelSelector && budget ? t("modelProfile.thinkingModeOption.default") : undefined}
+        allowClear={showClear && clearControl}
         disabled={disabled}
         min={
           typeof rule.schema.minimum === "number"
@@ -258,14 +263,14 @@ export function ModelParameterField({
     >
       <div
         className={
-          inModelSelector
+          inModelSelector && !inlineClear
             ? "grid min-h-8 grid-cols-[2rem_minmax(0,1fr)] items-center gap-2"
             : "flex min-h-8 items-center gap-2 [&>.ant-select]:w-full [&>.ant-select]:min-w-0 [&>.ant-input-number]:min-w-0 [&>.ant-switch]:shrink-0"
         }
       >
         {resetOnLeft && reset}
         {inModelSelector ? (
-          <div className="col-start-2 row-start-1 flex min-w-0 justify-end">
+          <div className={cn("flex min-w-0 justify-end", inlineClear ? "w-full" : "col-start-2 row-start-1")}>
             {control}
           </div>
         ) : control}

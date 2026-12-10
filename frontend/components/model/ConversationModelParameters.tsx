@@ -299,9 +299,10 @@ export function ConversationModelParameters({
               fallbackValues={defaults}
               scope="conversation"
               inModelSelector
+              hideReset
+              hideThinkingHint
               pending={pending}
               onChange={(key, value) => quick.mutate({ key, value })}
-              resetLabel={t("modelProfile.useInheritedDefault")}
               onReset={(key) => quick.mutate({ key, reset: true })}
             />
           </Form>

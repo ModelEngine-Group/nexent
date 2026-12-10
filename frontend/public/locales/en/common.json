@@ -6674,7 +6674,7 @@
   "modelConfig.list.checkConnectivity": "Verify Connectivity",
   "modelConfig.list.selectPage": "Select models on this page",
   "modelConfig.list.selectModel": "Select model {{name}}",
-  "modelConfig.list.startBatchCheck": "Start verification",
+  "modelConfig.list.checkSelected": "Check",
   "modelConfig.batchEdit.title": "Batch Edit",
   "modelConfig.batchDelete.title": "Batch Delete",
   "modelConfig.batchEdit.description": "Grouped by connection (same provider + API Key + Base URL). Changes apply to all models under that connection.",
@@ -7139,7 +7139,7 @@
     "thinkingDegree": "Thinking level",
     "thinkingServiceDefault": "Use service default",
     "thinkingModeOption": {
-      "default": "Service default",
+      "default": "Default",
       "effort": "Effort level",
       "budget_tokens": "Token budget"
     },

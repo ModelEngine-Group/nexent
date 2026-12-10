@@ -146,9 +146,9 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
       }
     });
 
-    for (const [locale, choice, fallback, resetEffort, advanced, tempLabel, resetSampling, topPRange] of [
-      ["zh", "极高", "服务默认", "继承 Agent / 出口配置", "高级设置", "温度", "恢复默认", "0–1，不可为 0"],
-      ["en", "Extra high", "Service default", /Inherit Agent/, "Advanced settings", "Temperature", "Restore defaults", "0–1, excluding 0"],
+    for (const [locale, choice, fallback, clearLabel, advanced, tempLabel, topPRange] of [
+      ["zh", "极高", "默认", "清除", "高级设置", "温度", "0–1，不可为 0"],
+      ["en", "Extra high", "Default", "Clear", "Advanced settings", "Temperature", "0–1, excluding 0"],
     ] as const) {
       await page.goto(`${root}/${locale}/workbench`);
       await expect(input(page)).toBeVisible();
@@ -170,12 +170,10 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
       await expectReadableLabel(select, choice);
       await expect.poll(async () => (await select.boundingBox())?.width ?? Infinity).toBeLessThanOrEqual(128);
       await expect(trigger(page)).toContainText(choice);
-      const reset = menu.getByRole("button", { name: resetEffort });
-      const resetBox = (await reset.boundingBox())!;
-      const selectBox = (await select.boundingBox())!;
-      expect(resetBox.x + resetBox.width).toBeLessThanOrEqual(selectBox.x);
+      const clearEffort = select.getByRole("button", { name: clearLabel });
       const selectRight = (await select.boundingBox())!;
-      await reset.click();
+      await select.hover();
+      await clearEffort.click();
       await expect(trigger(page)).toContainText(fallback);
       await page.keyboard.press("Escape");
       await openControls(page);
@@ -186,7 +184,7 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
       await menu.getByRole("button", { name: advanced, exact: true }).click();
       const panel = page.getByRole("region", { name: advanced, exact: true });
       const temperature = panel.getByRole("spinbutton", { name: tempLabel, exact: true });
-      const restore = panel.getByRole("button", { name: resetSampling, exact: true });
+      const clearSampling = panel.getByRole("button", { name: clearLabel, exact: true });
       await expectWithinViewport(panel, viewport.width, viewport.height);
       for (const [field, placeholder] of [
         [temperature, "0–2"],
@@ -203,10 +201,10 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
           return context.measureText(element.placeholder).width <= available;
         })).toBe(true);
       }
-      await expectWithinViewport(restore, viewport.width, viewport.height);
       await temperature.press("ArrowUp");
       await expect(temperature).not.toHaveValue("");
-      await restore.click();
+      await temperature.hover();
+      await clearSampling.click();
       await expect(temperature).toHaveValue("");
       await page.keyboard.press("Escape");
       await expect(panel).not.toBeVisible();
@@ -240,7 +238,8 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
     const budget = menu.getByRole("spinbutton", { name: "思考预算", exact: true });
     await expect(budget).toHaveValue("");
     await expect(menu.getByText("Tokens", { exact: true })).toBeVisible();
-    await expect(menu.getByText(/可填 1024–8192 Tokens.*留空使用模型服务默认值/)).toBeVisible();
+    await expect(budget).toHaveAttribute("placeholder", "默认");
+    await expect(menu.getByText(/可填 1024–8192 Tokens/)).toHaveCount(0);
     await budget.fill("3072");
     await budget.press("Tab");
     await expect(budget).toHaveValue("3072");
@@ -254,12 +253,10 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
     })).toBe(true);
     await expectWithinViewport(menu, viewport.width, viewport.height);
     expect((await menu.boundingBox())!.width).toBeLessThanOrEqual(320);
-    const resetBudget = menu.getByRole("button", { name: "继承 Agent / 出口配置" });
-    await expect(resetBudget).toBeEnabled();
-    const resetBudgetBox = (await resetBudget.boundingBox())!;
-    const budgetBox = (await budget.boundingBox())!;
-    expect(resetBudgetBox.x + resetBudgetBox.width).toBeLessThanOrEqual(budgetBox.x);
-    await resetBudget.click();
+    const clearBudget = budget.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' ant-input-number ')][1]")
+      .getByRole("button", { name: "清除" });
+    await budget.hover();
+    await clearBudget.click();
     await expect(budget).toHaveValue("");
 
     expect(state.requests).toHaveLength(requestCount);

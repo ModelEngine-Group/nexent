@@ -6611,7 +6611,7 @@
   "modelConfig.list.checkConnectivity": "检测连通性",
   "modelConfig.list.selectPage": "选择当前页模型",
   "modelConfig.list.selectModel": "选择模型 {{name}}",
-  "modelConfig.list.startBatchCheck": "开始检测",
+  "modelConfig.list.checkSelected": "检测",
   "modelConfig.batchEdit.title": "批量修改",
   "modelConfig.batchDelete.title": "批量删除",
   "modelConfig.batchEdit.description": "按连接（相同服务商 + API Key + Base URL）分组，修改将应用到该连接下全部模型。",
@@ -7136,7 +7136,7 @@
     "thinkingDegree": "思考程度",
     "thinkingServiceDefault": "使用服务默认值",
     "thinkingModeOption": {
-      "default": "服务默认",
+      "default": "默认",
       "effort": "档位",
       "budget_tokens": "Token 预算"
     },
