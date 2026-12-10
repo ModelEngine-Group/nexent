@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-644-rows",
+  "revision": "generated-646-rows",
   "routes": [
     {
       "method": "GET",
@@ -2203,23 +2203,23 @@
       ]
     },
     {
-      "method": "PUT",
-      "path": "/api/groups/{group_id}/parent",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/identity/group.py",
-      "route_id": "route-645030d83e0f7ce4",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
       "method": "DELETE",
       "path": "/api/groups/{group_id}/members/{user_id}",
       "transport": "http",
       "target": "management",
       "source": "backend/management/api/identity/group.py",
       "route_id": "route-b12c132bcb7c4d97",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/groups/{group_id}/parent",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-645030d83e0f7ce4",
       "credential_kinds": [
         "session"
       ]
