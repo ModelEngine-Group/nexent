@@ -27,7 +27,7 @@ class TestResolveBaseUrl:
 
         service = A2AServerService()
 
-        with patch("management.services.agent.a2a.service.NORTHBOUND_EXTERNAL_URL", "https://api.example.com"):
+        with patch("management.services.agent.a2a.service.CONFIGURED_NORTHBOUND_EXTERNAL_URL", "https://api.example.com"):
             result = service._resolve_base_url(use_northbound=True, base_url="https://other.com")
             assert result == "https://api.example.com"
 
@@ -46,7 +46,7 @@ class TestResolveBaseUrl:
 
         service = A2AServerService()
 
-        with patch("management.services.agent.a2a.service.NORTHBOUND_EXTERNAL_URL", ""):
+        with patch("management.services.agent.a2a.service.CONFIGURED_NORTHBOUND_EXTERNAL_URL", ""):
             result = service._resolve_base_url(use_northbound=True, base_url=None)
             assert result == ""
 
@@ -284,7 +284,14 @@ class TestGetAgentCard:
 
             assert "not enabled" in str(exc_info.value)
 
-    def test_returns_agent_card(self):
+    @pytest.mark.parametrize(
+        "configured,expected",
+        [
+            ("", "https://web.example:3000/team/web"),
+            ("https://api.example.com/edge", "https://api.example.com/edge"),
+        ],
+    )
+    def test_returns_agent_card(self, configured, expected):
         """Test returns valid agent card."""
         from management.services.agent.a2a.service import A2AServerService
 
@@ -310,12 +317,17 @@ class TestGetAgentCard:
             mock_db.get_server_agent_by_endpoint.return_value = mock_server_agent
             mock_db.search_agent_info_by_agent_id.return_value = mock_agent_info
 
-            with patch("management.services.agent.a2a.service.NORTHBOUND_EXTERNAL_URL", "https://api.example.com"):
-                result = service.get_agent_card("test-endpoint")
+            with patch("management.services.agent.a2a.service.CONFIGURED_NORTHBOUND_EXTERNAL_URL", configured):
+                result = service.get_agent_card("test-endpoint", base_url="https://web.example:3000/team/web")
 
                 assert result["name"] == "Test Agent"
                 assert result["capabilities"]["streaming"] is True
-                assert "supportedInterfaces" in result
+                assert result["provider"]["url"] == expected
+                assert result["url"] == expected
+                assert {row["protocolBinding"]: row["url"] for row in result["supportedInterfaces"]} == {
+                    "JSONRPC": expected + "/nb/a2a/test-endpoint/v1",
+                    "HTTP+JSON": expected + "/nb/a2a/test-endpoint",
+                }
 
 
 # =============================================================================
@@ -331,7 +343,7 @@ class TestResolveBaseUrlEdgeCases:
 
         service = A2AServerService()
 
-        with patch("management.services.agent.a2a.service.NORTHBOUND_EXTERNAL_URL", "https://northbound.example.com"):
+        with patch("management.services.agent.a2a.service.CONFIGURED_NORTHBOUND_EXTERNAL_URL", "https://northbound.example.com"):
             result = service._resolve_base_url(
                 use_northbound=True,
                 base_url="https://base.example.com"
@@ -345,7 +357,7 @@ class TestResolveBaseUrlEdgeCases:
 
         service = A2AServerService()
 
-        with patch("management.services.agent.a2a.service.NORTHBOUND_EXTERNAL_URL", ""):
+        with patch("management.services.agent.a2a.service.CONFIGURED_NORTHBOUND_EXTERNAL_URL", ""):
             with patch("management.services.agent.a2a.service.logger") as mock_logger:
                 result = service._resolve_base_url(
                     use_northbound=False,
@@ -447,9 +459,20 @@ class TestBuildAgentCardBaseExtended:
             agent_info={}
         )
 
-        assert "securitySchemes" in result
-        assert "security" in result
-        assert result["security"] == []
+        assert result["securitySchemes"] == {
+            "nexentApiKey": {
+                "httpAuthSecurityScheme": {
+                    "scheme": "Bearer",
+                    "bearerFormat": "Nexent API Key",
+                    "description": (
+                        "Generate an API key in Personal Info on the Nexent instance hosting this agent. "
+                        "Send it with each invocation as Authorization: Bearer <key>."
+                    ),
+                }
+            }
+        }
+        assert result["securityRequirements"] == [{"schemes": {"nexentApiKey": {"list": []}}}]
+        assert result["security"] == [{"nexentApiKey": []}]
 
 
 class TestBuildSkillsFromAgentEdgeCases:
@@ -592,7 +615,7 @@ class TestGetAgentCardEdgeCases:
             mock_agent_db_module = MagicMock()
             mock_agent_db_module.search_agent_info_by_agent_id.return_value = mock_agent_info
             with patch.dict("sys.modules", {"management.db.agent.repository": mock_agent_db_module}):
-                with patch("management.services.agent.a2a.service.NORTHBOUND_EXTERNAL_URL", "https://api.example.com"):
+                with patch("management.services.agent.a2a.service.CONFIGURED_NORTHBOUND_EXTERNAL_URL", "https://api.example.com"):
                     result = service.get_agent_card("test-endpoint")
 
                     # Verify fallback to agent_info.name
@@ -627,7 +650,7 @@ class TestGetAgentCardEdgeCases:
             mock_db.get_server_agent_by_endpoint.return_value = mock_server_agent
             mock_db.search_agent_info_by_agent_id.return_value = mock_agent_info
 
-            with patch("management.services.agent.a2a.service.NORTHBOUND_EXTERNAL_URL", ""):
+            with patch("management.services.agent.a2a.service.CONFIGURED_NORTHBOUND_EXTERNAL_URL", ""):
                 result = service.get_agent_card(
                     "test-endpoint",
                     base_url=None,
@@ -671,8 +694,29 @@ class TestGetAgentCardWithCardOverrides:
             mock_db.get_server_agent_by_endpoint.return_value = mock_server_agent
             mock_db.search_agent_info_by_agent_id.return_value = mock_agent_info
 
-            with patch("management.services.agent.a2a.service.NORTHBOUND_EXTERNAL_URL", "https://api.example.com"):
+            with patch("management.services.agent.a2a.service.CONFIGURED_NORTHBOUND_EXTERNAL_URL", "https://api.example.com"):
                 result = service.get_agent_card("test-endpoint")
 
                 assert result["capabilities"]["streaming"] is False
                 assert result["provider"]["organization"] == "Custom Org"
+                assert "nexentApiKey" in result["securitySchemes"]
+
+    @pytest.mark.parametrize("overrides", [
+        {"securitySchemes": {"custom": {"apiKeySecurityScheme": {"location": "header", "name": "X-API-Key"}}},
+         "securityRequirements": [{"schemes": {"custom": {"list": []}}}]},
+        {"securitySchemes": {"custom": {"httpAuthSecurityScheme": {"scheme": "Basic"}}}},
+        {"securitySchemes": {}},
+        {"securityRequirements": []},
+        {"security": []},
+    ])
+    def test_custom_authentication_keeps_only_declared_security_fields(self, mocker, overrides):
+        from management.services.agent.a2a.service import A2AServerService
+
+        mocker.patch("management.services.agent.a2a.service.a2a_agent_db.get_server_agent_by_endpoint",
+                     return_value={"agent_id": 1, "tenant_id": "tenant-1", "is_enabled": True,
+                                   "card_overrides": overrides})
+        mocker.patch.object(_agent_db_mock, "search_agent_info_by_agent_id", return_value={"name": "test"})
+
+        card = A2AServerService().get_agent_card("test-endpoint", base_url="https://example.test")
+        security_fields = {"securitySchemes", "securityRequirements", "security"}
+        assert {key: card[key] for key in security_fields if key in card} == overrides

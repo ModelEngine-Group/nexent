@@ -10,6 +10,7 @@ case:
   - SYSTEM-TAB-BRANDING-20261028
   - SYSTEM-TAB-TITLE-RACE-20261029
   - SYSTEM-TAB-ICON-FLASH-20261029
+  - WEB-NGINX-STATIC-20261202
   title: 首页品牌配置保存、空标题logo扩展与系统标签页隔离
   type: E2E
   priority: P1
@@ -100,7 +101,7 @@ case:
     expected_results:
     - 4
   - id: AC-04
-    description: Browser icons remain transparent during initial SSR and slow/failed
+    description: Browser icons remain transparent in the initial HTML and during slow/failed
       image loads, then use the system logo only after a successful load.
     steps:
     - 1

@@ -3,8 +3,8 @@
  * Session utilities
  * Pure functions for session management - no React dependencies
  *
- * After HttpOnly cookie migration:
- * - Tokens (access_token, refresh_token) are stored in HttpOnly cookies by server.js
+ * Browser session storage:
+ * - Tokens (access_token, refresh_token) are stored in HttpOnly cookies by Gateway
  * - expires_at is stored in a non-HttpOnly cookie readable by frontend JS
  * - User info is stored in localStorage (non-sensitive display data)
  */
@@ -115,13 +115,10 @@ export const getSessionFromStorage = (): Session | null => {
 };
 
 /**
- * Save session to storage — kept for backward compatibility.
- * In the new model only expires_at is meaningful, and it's set via cookie by server.js.
- * This function now saves user info if provided on the session object.
+ * Kept for callers that previously stored the session locally.
  */
 export const saveSessionToStorage = (session: Session): void => {
-  // No-op for tokens — they are managed by server.js HttpOnly cookies.
-  // The expires_at cookie is also set by server.js.
+  // Gateway owns the session cookies.
 };
 
 /**

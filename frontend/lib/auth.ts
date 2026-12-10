@@ -3,9 +3,7 @@ import { effectiveRoles } from "@/lib/roles";
 /**
  * Authentication utilities
  *
- * After HttpOnly cookie migration, Authorization headers are injected by
- * server.js proxy layer. Frontend no longer reads or sends JWT tokens directly.
- * Cookies are sent automatically with same-origin requests.
+ * The browser sends session cookies on same-origin requests. Gateway authenticates them.
  */
 
 import { ApiError, fetchWithErrorHandling } from "@/services/api";
@@ -48,7 +46,6 @@ export function generateAvatarUrl(email: string): string {
 
 /**
  * Request with content-type header and session expiry pre-check.
- * Authorization is handled automatically via HttpOnly cookies + server.js proxy.
  */
 export const fetchWithAuth = async (url: string, options: RequestInit = {}) => {
   // Frontend pre-check: detect session expiry without hitting backend
@@ -80,7 +77,6 @@ export const fetchWithAuth = async (url: string, options: RequestInit = {}) => {
 
 /**
  * Get common headers for API requests.
- * Authorization is handled automatically via HttpOnly cookies + server.js proxy.
  */
 export const getAuthHeaders = () => {
   return {

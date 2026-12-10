@@ -9,7 +9,7 @@ feature:
   description: 依据Collaborative Agent真实Discovery入口测试外部A2A接入。
   business_rules:
   - rule_id: V5-PW-A2A-DISCOVERY-01-RULE-01
-    description: Advanced A2A发现→选择外部Agent→建立关系→Debug调用
+    description: Advanced A2A发现→选择外部Agent→建立关系→Debug调用。已发现列表也支持直接对话，用户未填写运行时元数据时省略 metadata 字段。
   required_test_stages:
   - D4
   source:

@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
@@ -911,7 +913,7 @@ const DocumentChunk: React.FC<DocumentChunkProps> = ({
         {/* Scoped to .document-chunk-tabs only; targets antd v6's renamed
             content-holder classes (ant-tabs-body-holder / ant-tabs-body) so
             height: 100% propagates down to the scrollable chunk list. */}
-        <style jsx global>{`
+        <style>{`
           .${TABS_ROOT_CLASS} .ant-tabs-body-holder,
           .${TABS_ROOT_CLASS} .ant-tabs-body {
             height: 100%;

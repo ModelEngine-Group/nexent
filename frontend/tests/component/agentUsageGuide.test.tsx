@@ -1,4 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+// @vitest-environment-options {"url":"https://web.example.test:30000/team/web/en/agent-space"}
 
 import React from "react";
 import { App } from "antd";
@@ -10,7 +11,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AgentUsageGuideModal } from "../../app/[locale]/agent-space/components/AgentUsageGuideModal";
 import { MyAgentCard } from "../../app/[locale]/agent-space/components/MyAgentCard";
+import A2AServerSettingsPanel from "../../app/[locale]/agents/components/a2a/A2AServerSettingsPanel";
 import { a2aClientService } from "@/services/a2aService";
+import { usePublishedAgentList } from "@/hooks/agent/usePublishedAgentList";
 import { fetchPublishedAgentList } from "@/services/agentConfigService";
 import { configService } from "@/services/configService";
 import agentRepositoryService from "@/services/agentRepositoryService";
@@ -31,11 +34,12 @@ vi.mock("@/services/configService", () => ({
 vi.mock("@/services/agentConfigService", () => ({
   fetchPublishedAgentList: vi.fn(),
 }));
-vi.mock("@/app/[locale]/agents/components/a2a/A2AServerSettingsPanel", () => ({
-  default: ({ endpointId }: { endpointId: string }) => (
-    <section aria-label="a2a-settings">{endpointId}</section>
-  ),
-}));
+vi.hoisted(() => {
+  const base = document.createElement("base");
+  base.setAttribute("data-nexent-base", "");
+  base.setAttribute("href", "/team/web/");
+  document.head.append(base);
+});
 
 const editableAgent: MyEditableAgentItem = {
   agent_id: 41,
@@ -314,7 +318,7 @@ describe("Agent usage guide component coverage", () => {
       screen.getByRole("tab", { name: /agentUsageGuide\.tabs\.northbound/ })
     ).toHaveAttribute("aria-selected", "true");
     await openTab(user, "agentUsageGuide.tabs.a2a");
-    expect(window.location.pathname).toBe("/");
+    expect(window.location.pathname).toBe("/team/web/en/agent-space");
   });
 
   it("UT-FE-AGUG-008 renders the share link without a share-state request", async () => {
@@ -369,7 +373,7 @@ describe("Agent usage guide component coverage", () => {
       await screen.findByRole("button", { name: "common.copy" })
     );
     expect(writeText).toHaveBeenCalledWith(
-      `${window.location.origin}/en/newchat?agent_id=41`
+      `${window.location.origin}/team/web/en/newchat?agent_id=41`
     );
   });
 
@@ -392,7 +396,7 @@ describe("Agent usage guide component coverage", () => {
       await screen.findByRole("button", { name: "agentUsageGuide.share.open" })
     );
     expect(locationAssign).toHaveBeenCalledWith(
-      `${window.location.origin}/en/newchat?agent_id=41`
+      `${window.location.origin}/team/web/en/newchat?agent_id=41`
     );
   });
 
@@ -457,6 +461,39 @@ describe("Agent usage guide component coverage", () => {
     const example = await screen.findByText(/\/nb\/v1\/chat\/run/);
     expect(example.textContent).toContain("<YOUR_API_KEY>");
     expect(example.textContent).toContain("demo_agent");
+  });
+
+  it("reuses the published list when opening the editor after the northbound guide", async () => {
+    function EditorCollaborators() {
+      const { availableAgents } = usePublishedAgentList();
+      return (
+        <ul>
+          {availableAgents.map((agent) => <li key={agent.id}>{agent.name}</li>)}
+        </ul>
+      );
+    }
+
+    const user = userEvent.setup();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <App>
+          <AgentUsageGuideModal agent={editableAgent} locale="en" open onClose={vi.fn()} />
+        </App>
+      </QueryClientProvider>
+    );
+    expect(fetchPublishedAgentList).not.toHaveBeenCalled();
+    await openTab(user, "agentUsageGuide.tabs.northbound");
+    await screen.findByText(/\bdemo_agent\b/);
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <EditorCollaborators />
+      </QueryClientProvider>
+    );
+    expect(screen.getByRole("listitem")).toHaveTextContent("demo_agent");
   });
 
   it("keeps guide tab content stable and lets a backdrop click close the modal", async () => {
@@ -528,7 +565,7 @@ describe("Agent usage guide component coverage", () => {
     );
   });
 
-  it("opens API Key management in a new tab without fetching or showing a real key", async () => {
+  it("links to the prefixed API Key page in the current tab without exposing a key", async () => {
     const user = userEvent.setup();
     renderWithProviders(
       <AgentUsageGuideModal
@@ -543,46 +580,37 @@ describe("Agent usage guide component coverage", () => {
     const apiKeyLink = await screen.findByRole("link", {
       name: "agentUsageGuide.northbound.stepKey",
     });
-    expect(apiKeyLink).toHaveAttribute("target", "_blank");
-    expect(apiKeyLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(apiKeyLink).toHaveAttribute("href", "/team/web/en/users");
+    expect(apiKeyLink).not.toHaveAttribute("target");
     expect(document.body.textContent).not.toContain("sk-real-secret");
   });
 
-  it("UT-FE-AGUG-018 uses the configured public northbound base URL", async () => {
+  it("UT-FE-AGUG-018 uses the browser origin, port and deployment prefix for the northbound example", async () => {
     const user = userEvent.setup();
-    vi.mocked(configService.fetchRuntimeFrontendConfig).mockResolvedValue({
-      northboundBaseUrl: "https://api.example.com/root/",
-    });
+    vi.mocked(configService.fetchRuntimeFrontendConfig).mockRejectedValue(new Error("unavailable"));
     renderWithProviders(
-      <AgentUsageGuideModal
-        agent={editableAgent}
-        locale="en"
-        open
-        onClose={vi.fn()}
-      />
+      <AgentUsageGuideModal agent={editableAgent} locale="en" open onClose={vi.fn()} />
     );
+
     await openTab(user, "agentUsageGuide.tabs.northbound");
-    expect(
-      await screen.findByText(
-        /https:\/\/api\.example\.com\/root\/nb\/v1\/chat\/run/
-      )
-    ).toBeInTheDocument();
+
+    const example = await screen.findByTestId("northbound-curl-example");
+    expect(example).toHaveTextContent("https://web.example.test:30000/team/web/nb/v1/chat/run");
+    expect(configService.fetchRuntimeFrontendConfig).not.toHaveBeenCalled();
   });
 
-  it("UT-FE-AGUG-019 uses the northbound service default when config is absent", async () => {
+  it("UT-FE-AGUG-019 copies the displayed same-origin curl command", async () => {
     const user = userEvent.setup();
     renderWithProviders(
-      <AgentUsageGuideModal
-        agent={editableAgent}
-        locale="en"
-        open
-        onClose={vi.fn()}
-      />
+      <AgentUsageGuideModal agent={editableAgent} locale="en" open onClose={vi.fn()} />
     );
+
     await openTab(user, "agentUsageGuide.tabs.northbound");
-    expect(
-      await screen.findByText(/http:\/\/localhost:5013\/api\/nb\/v1\/chat\/run/)
-    ).toBeInTheDocument();
+    const example = await screen.findByTestId("northbound-curl-example");
+    const command = example.querySelector("code")!.textContent;
+    expect(command).toContain("https://web.example.test:30000/team/web/nb/v1/chat/run");
+    await user.click(within(example).getByRole("button", { name: "common.copy" }));
+    expect(await navigator.clipboard.readText()).toBe(command);
   });
 
   it("adds breathing room between the API key notice and documentation link", async () => {
@@ -627,7 +655,10 @@ describe("Agent usage guide component coverage", () => {
       data: {
         is_enabled: true,
         endpoint_id: "agent-card-41",
-        supported_interfaces: [],
+        supported_interfaces: [
+          { protocolBinding: "HTTP+JSON", url: "http://internal.example:5013/agent" },
+          { protocolBinding: "JSONRPC", url: "http://internal.example:5013/rpc" },
+        ],
       },
     } as never);
     renderWithProviders(
@@ -640,9 +671,14 @@ describe("Agent usage guide component coverage", () => {
     );
     expect(a2aClientService.getServerSettings).not.toHaveBeenCalled();
     await openTab(user, "agentUsageGuide.tabs.a2a");
-    expect(
-      await screen.findByRole("region", { name: "a2a-settings" })
-    ).toHaveTextContent("agent-card-41");
+    const endpoint = "https://web.example.test:30000/team/web/nb/a2a/agent-card-41";
+    const card = await screen.findByText(endpoint + "/.well-known/agent-card.json");
+    for (const suffix of ["/message:send", "/message:stream", "/tasks/{task_id}", "/v1"]) {
+      expect(screen.getByText(endpoint + suffix)).toBeVisible();
+    }
+    await user.click(screen.getByRole("button", { name: "common.copy a2a.server.agentCardUrl" }));
+    expect(await navigator.clipboard.readText()).toBe(card.textContent);
+    expect(document.body.textContent).not.toContain("internal.example");
     expect(a2aClientService.getServerSettings).toHaveBeenCalledOnce();
   });
 
@@ -661,7 +697,21 @@ describe("Agent usage guide component coverage", () => {
       await screen.findByText("agentUsageGuide.a2a.notEnabled")
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("region", { name: "a2a-settings" })
+      screen.queryByText(/\/nb\/a2a\//)
     ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["HTTPRest", "/message:send", "/v1"],
+    ["JSON-RPC", "/v1", "/message:send"],
+  ])("only displays endpoints for the advertised %s binding", (protocolBinding, shown, absent) => {
+    renderWithProviders(
+      <A2AServerSettingsPanel endpointId="demo" supportedInterfaces={[{ protocolBinding }]} />
+    );
+
+    const endpoint = "https://web.example.test:30000/team/web/nb/a2a/demo";
+    expect(screen.getByText(endpoint + "/.well-known/agent-card.json")).toBeVisible();
+    expect(screen.getByText(endpoint + shown)).toBeVisible();
+    expect(screen.queryByText(endpoint + absent)).not.toBeInTheDocument();
   });
 });

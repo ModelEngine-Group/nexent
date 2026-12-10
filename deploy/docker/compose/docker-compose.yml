@@ -110,6 +110,7 @@ services:
     ports:
       - "5010:5010" # Config service port
     volumes:
+      - ${ROOT_DIR}/project-config:/mnt/nexent-data/project-config
       - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
       - ../../sql:/opt/nexent/sql:ro
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
@@ -119,6 +120,8 @@ services:
       - ${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro # Docker socket for MCP container management
     environment:
+      PROJECT_CONFIG_DIR: "/mnt/nexent-data/project-config"
+      FILE_UPLOAD_SIZE_LIMIT: "${FILE_UPLOAD_SIZE_LIMIT:-10}"
       GATEWAY_AUTH_ENABLED: "true"
       TZ: "${TZ:-Asia/Shanghai}"
       <<: [*minio-vars, *es-vars]
@@ -251,6 +254,10 @@ services:
       NEXENT_POSTGRES_PASSWORD: "${NEXENT_POSTGRES_PASSWORD:?PostgreSQL password is required}"
       GATEWAY_AUTH_ENABLED: "true"
       GATEWAY_PORT: "5013"
+      NEXENT_HTTPS_MODE: "${NEXENT_HTTPS_MODE:-disabled}"
+      NEXENT_WEB_PUBLIC_ORIGIN: "${NEXENT_WEB_PUBLIC_ORIGIN:-}"
+      NEXENT_AUTH_COOKIE_SECURE: "${NEXENT_AUTH_COOKIE_SECURE:-false}"
+      NEXT_PUBLIC_BASE_PATH: "${NEXT_PUBLIC_BASE_PATH:-}"
       JWT_ISSUER: "${JWT_ISSUER:-nexent}"
       JWT_SECRET: "${JWT_SECRET:?Gateway requires the configured JWT_SECRET}"
       GATEWAY_SIGNING_SECRET: "${GATEWAY_SIGNING_SECRET:-}"
@@ -280,49 +287,31 @@ services:
   nexent-web:
     image: ${NEXENT_WEB_IMAGE}
     container_name: nexent-web
+    labels:
+      com.nexent.web.tls-cert-sha256: "${NEXENT_WEB_TLS_CERT_SHA256:-}"
     restart: always
+    depends_on:
+      - nexent-gateway
+      - nexent-minio
     networks:
       - nexent
     ports:
-      - "${NEXENT_WEB_PORT:-3000}:3000"
-    volumes:
-      - ${ROOT_DIR}/project-config:/mnt/nexent-data/project-config
-      - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
-    env_file:
-      - ../../env/.env
-    environment:
-      - TZ=${TZ:-Asia/Shanghai}
-      - WEB_LOG_DIR=/mnt/nexent-data/logs/web
-      - LOG_ROTATION_INTERVAL=${LOG_ROTATION_INTERVAL:-1}
-      - LOG_MAX_BYTES=${LOG_MAX_BYTES:-52428800}
-      - LOG_BACKUP_COUNT=${LOG_BACKUP_COUNT:-30}
-      - HTTP_BACKEND=http://nexent-gateway:5013
-      - WS_BACKEND=ws://nexent-gateway:5013
-      - RUNTIME_HTTP_BACKEND=http://nexent-gateway:5013
-      - MINIO_ENDPOINT=http://nexent-minio:9000
-      - PROJECT_CONFIG_DIR=/mnt/nexent-data/project-config
-      - NEXENT_AUTH_COOKIE_SECURE=${NEXENT_AUTH_COOKIE_SECURE:-true}
-      - MODEL_ENGINE_ENABLED=${MODEL_ENGINE_ENABLED:-false}
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m" # Maximum size of a single log file
-        max-file: "3" # Maximum number of log files to keep
-
-
-  nexent-nginx:
-    image: ${NGINX_IMAGE:-nginx:alpine}
-    container_name: nexent-nginx
-    restart: always
-    profiles:
-      - https
-    networks:
-      - nexent
-    ports:
-      - "3100:3100"
+      - "3000:3000"
     volumes:
       - ${ROOT_DIR}/nginx/ssl:/etc/nginx/ssl:ro
-      - ../assets/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${ROOT_DIR}/nginx/routes.d:/etc/nexent-web/routes.d:ro
+      - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
+    environment:
+      TZ: "${TZ:-Asia/Shanghai}"
+      LOG_ROTATION_INTERVAL: "${LOG_ROTATION_INTERVAL:-1}"
+      LOG_MAX_BYTES: "${LOG_MAX_BYTES:-52428800}"
+      LOG_BACKUP_COUNT: "${LOG_BACKUP_COUNT:-30}"
+      NEXENT_HTTPS_MODE: "${NEXENT_HTTPS_MODE:-disabled}"
+      NEXT_PUBLIC_BASE_PATH: "${NEXT_PUBLIC_BASE_PATH:-}"
+      SHARE_BASE_URL: "${SHARE_BASE_URL:-}"
+      NEXT_PUBLIC_SHARE_BASE_URL: "${NEXT_PUBLIC_SHARE_BASE_URL:-}"
+      PROXY_TIMEOUT_MS: "${PROXY_TIMEOUT_MS:-600000}"
+      SSE_PROXY_TIMEOUT_MS: "${SSE_PROXY_TIMEOUT_MS:-600000}"
     logging:
       driver: "json-file"
       options:
