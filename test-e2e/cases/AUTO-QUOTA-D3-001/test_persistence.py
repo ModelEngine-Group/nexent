@@ -22,11 +22,13 @@ from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from management.api.conversation import conversation_management as routes
+from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.conversation import MessageRequest, MessageUnit
 from contracts.conversation import MessageSource, encode_activity_cursor
 from management.db.conversation import repository as db
 from management.db.conversation import pins as pins
+from infrastructure.rdb import conversation_message_write, conversation_projection
 from infrastructure.rdb.client import db_client
 from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
 from management.db.models import (
@@ -55,8 +57,9 @@ def persistence(monkeypatch, request):
 
         monkeypatch.setattr(db, "get_db_session", sessions)
         monkeypatch.setattr(pins, "get_db_session", sessions)
+        monkeypatch.setattr(conversation_projection, "get_db_session", sessions)
         config = DEFAULT_CATALOG.validate_changes(DEFAULT_CATALOG.defaults, {"MAX_CONVERSATION_TURNS": 100})
-        monkeypatch.setattr(db, "get_config_snapshot", lambda: config)
+        monkeypatch.setattr(conversation_message_write, "get_config_snapshot", lambda: config)
         monkeypatch.setattr(routes, "get_current_user_id", lambda token: ("owner", "tenant"))
         now = datetime.now(timezone.utc)
         with sessions() as session:
@@ -103,8 +106,15 @@ def test_mixed_source_quota_activity_and_cursor(persistence):
     adapter = AutomationConversationAdapter()
     for _ in range(3):
         adapter.append_run_prompt(1, "automated execution", "owner", "tenant")
-    with pytest.raises(AppException, match="maximum 100 turns"):
+    with pytest.raises(AppException) as rejected:
         chat(104, message_source="AUTOMATION")
+    assert rejected.value.error_code == ErrorCode.TENANT_RESOURCE_EXCEEDED
+    assert rejected.value.details == {
+        "resource": "conversation_turns",
+        "scope": "conversation",
+        "limit": 100,
+        "current_count": 100,
+    }
     with sessions() as session:
         grouped = dict(session.execute(select(
             ConversationMessage.message_source, func.count(),

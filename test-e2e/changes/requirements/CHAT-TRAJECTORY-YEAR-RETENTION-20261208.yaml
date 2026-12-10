@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-YEAR-RETENTION-20261208
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-YEAR-RETENTION-20261208
+  title: 轨迹手动和定时清理支持保留至365天
+  description: 手动清理和租户定时策略接受1至365天的整数，默认30天；按当前任务的截止时间选择文件。366天和无效输入不修改策略或触发清理。
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-QUERY-D2-001, CHAT-TRAJECTORY-JOURNEY-D4-001, CHAT-TRAJECTORY-RETENTION-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 校验两种请求的整数边界、已保存策略、未配置租户的默认与回退、Worker的策略读取及当前任务截止。
+    - 手动和定时弹窗校验与提示一致，365天可执行，366天禁用，失败保留输入。
+    reason: 传统单测覆盖请求和组件边界；D2检查HTTP及文件实际选择，D4检查浏览器请求及重开，D5核对PostgreSQL持久化及零点实际运行。
+    test_selectors:
+    - test/backend/services/trajectory/test_contracts_and_cache.py
+    - test/backend/services/trajectory/test_cleanup.py
+    - test/backend/services/trajectory/test_cleanup_schedule.py
+    - test/backend/services/trajectory/test_cleanup_schedule_repository.py
+    - test/backend/utils/test_trajectory_cleanup_schedule.py
+    - test/backend/utils/test_trajectory_file_store.py
+    - frontend/tests/component/trajectoryComponents.test.tsx
+    - frontend/tests/component/trajectorySchedule.test.tsx
+  notes: >-
+    责任域为可观测性。QUERY-D2自建TestClient、OTLP根目录和受管线程。JOURNEY-D4使用独占浏览器上下文和拦截路由；
+    RETENTION-D5使用带所有权标记的临时PG与私有文件根。两个历史blocked用例保留原有的完整验收缺口。

@@ -3,6 +3,9 @@
 
 import asyncio
 import importlib
+import json
+from concurrent.futures import CancelledError
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -206,35 +209,109 @@ def test_preparation_budget_and_export_failure_do_not_change_work(
 def test_actual_executor_creation_records_backend_and_failure(
     local_spans, mocker, sandbox_factory, backend, fail
 ):
+    from nexent.core.agents.sandbox.execution import SandboxPoolManager
+
     from .test_sandbox_warmup import config
 
     manager, exporter = local_spans
-    build = mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor")
-    build.return_value = mocker.Mock(_nexent_backend=backend)
-    if fail:
-        build.side_effect = RuntimeError("private")
-    with manager.start_agent_run():
+    allocation_spans = []
+
+    def allocate(*args, **kwargs):
+        allocation_spans.append(trace.get_current_span().get_span_context().span_id)
+        if fail:
+            raise RuntimeError("private")
+        return mocker.Mock(_nexent_backend=backend)
+
+    acquire = mocker.Mock(side_effect=allocate)
+    mocker.patch.object(SandboxPoolManager, "get_instance", return_value=SimpleNamespace(acquire=acquire))
+    with manager.start_agent_run() as root:
         if fail:
             with pytest.raises(ValueError):
                 sandbox_factory.create_single_agent(config())
         else:
             sandbox_factory.create_single_agent(config())
-    assert build.call_count == 1
-    node = next(
-        s for s in exporter.get_finished_spans() if s.name == "agent.sandbox.initialize"
-    )
+    acquire.assert_called_once()
+    spans = exporter.get_finished_spans()
+    node, = [span for span in spans if span.name == "agent.sandbox.initialize"]
+    assert allocation_spans == [node.context.span_id]
+    assert node.parent.span_id == root.get_span_context().span_id
     assert node.attributes["nexent.node.kind"] == "phase"
     assert node.attributes["nexent.duration_ms"] >= 0
     if fail:
         assert node.status.status_code == StatusCode.ERROR
         assert "private" not in str(node.attributes)
     else:
-        import json
-
+        warmup, = [span for span in spans if span.name == "agent.sandbox.warmup"]
+        assert warmup.parent.span_id == node.parent.span_id
+        assert node.end_time <= warmup.start_time
         assert json.loads(node.attributes["output.value"]) == {
             "backend": backend,
             "fallback": backend == "local",
         }
+
+
+@pytest.mark.parametrize(
+    ("backend", "error", "enabled"),
+    [
+        ("docker", None, True),
+        ("local", None, True),
+        ("docker", RuntimeError, True),
+        ("docker", CancelledError, True),
+        ("docker", None, False),
+    ],
+    ids=["docker", "fallback", "failed", "cancelled", "disabled"],
+)
+def test_jiuwen_executor_allocation_records_phase(local_spans, mocker, backend, error, enabled):
+    from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
+    from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel
+    from nexent.core.agents.sandbox.execution import SandboxPoolManager
+
+    manager, exporter = local_spans
+    mocker.patch.object(manager._config, "enable_telemetry", enabled)
+    adapter = JiuwenAdapter(SimpleNamespace(agent_config=SimpleNamespace(name="controlled")))
+    adapter.scope = object()
+    adapter.resources = SimpleNamespace(agent=SimpleNamespace(), _sandbox_executors=[])
+    executor = SimpleNamespace(_nexent_backend=backend)
+    allocation_spans = []
+
+    def allocate(*args, **kwargs):
+        allocation_spans.append(trace.get_current_span().get_span_context().span_id)
+        if error:
+            raise error("private sandbox failure")
+        return executor
+
+    acquire = mocker.Mock(side_effect=allocate)
+    mocker.patch.object(SandboxPoolManager, "get_instance", return_value=SimpleNamespace(acquire=acquire))
+    config = SandboxConfig(level=SandboxLevel.DOCKER)
+    with manager.start_agent_run() as root:
+        if error:
+            with pytest.raises(error, match="private sandbox failure"):
+                adapter._allocate_python_executor(config)
+            assert not adapter.resources._sandbox_executors
+        else:
+            assert adapter._allocate_python_executor(config) is executor
+            assert adapter.resources.agent.python_executor is executor
+            assert adapter.resources._sandbox_executors == [executor]
+    acquire.assert_called_once()
+    assert acquire.call_args.kwargs["cancellation_scope"] is adapter.scope
+    phases = [span for span in exporter.get_finished_spans() if span.name == "agent.sandbox.initialize"]
+    if not enabled:
+        assert not phases
+        return
+    node, = phases
+    assert allocation_spans == [node.context.span_id]
+    assert node.parent.span_id == root.get_span_context().span_id
+    assert node.attributes["nexent.node.kind"] == "phase"
+    assert node.attributes["nexent.duration_ms"] >= 0
+    assert json.loads(node.attributes["input.value"]) == {"level": "docker", "scope": "session"}
+    if error:
+        assert node.status.status_code == StatusCode.ERROR
+        assert node.attributes["nexent.business_status"] == ("cancelled" if error is CancelledError else "failed")
+        assert node.attributes["error.type"] == error.__name__
+        assert "private" not in str(node.attributes)
+    else:
+        assert node.status.status_code == StatusCode.OK
+        assert json.loads(node.attributes["output.value"]) == {"backend": backend, "fallback": backend == "local"}
 
 
 def test_workspace_initialization_only_records_actual_remote_work(
@@ -255,6 +332,63 @@ def test_workspace_initialization_only_records_actual_remote_work(
     assert len(nodes) == 1 and nodes[0].status.status_code == StatusCode.OK
     local.assert_not_called()
     remote.assert_called_once()
+
+
+@pytest.mark.parametrize("outcome", ["success", "failed", "cancelled", "disabled"])
+def test_jiuwen_runtime_preparation_stops_before_sandbox(local_spans, mocker, outcome):
+    from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
+    from nexent.core.agents.contracts.run import AgentRunInfo
+    from nexent.core.agents.cores.jiuwen import adapter as module
+    from nexent.core.concurrency.cancellation import RunTerminated
+    from nexent.core.utils.observer import MessageObserver
+
+    manager, exporter = local_spans
+    if outcome == "disabled":
+        mocker.patch.object(manager._config, "enable_telemetry", False)
+    stop = Event()
+    if outcome == "cancelled":
+        stop.set()
+    tool = ToolConfig(name="lookup", class_name="Lookup", source="local", params={})
+    config = AgentConfig(name="fixture", description="Fixture", model_name="model", tools=[tool])
+    info = AgentRunInfo(query="task", agent_config=config, model_config_list=[], observer=MessageObserver(),
+                        stop_event=stop, thread_manager=object())
+    adapter = module.JiuwenAdapter(info)
+    adapter.tool_configs = [tool]
+    resources = mocker.patch.object(module, "AgentResources").return_value
+    active = {}
+
+    def create_tool(_config):
+        active["tool"] = trace.get_current_span().get_span_context().span_id
+        if outcome == "failed":
+            raise ValueError("private tool setup failure")
+        return mocker.Mock(name="lookup")
+
+    def enter_sandbox():
+        active["sandbox"] = trace.get_current_span().get_span_context().span_id
+        raise RuntimeError("sandbox boundary reached")
+
+    resources.create_tool.side_effect = create_tool
+    bind = mocker.patch.object(adapter, "_bind_skill_sandbox", side_effect=enter_sandbox)
+    error = {"failed": ValueError, "cancelled": RunTerminated}.get(outcome, RuntimeError)
+    with manager.start_agent_run() as root:
+        with pytest.raises(error):
+            adapter.prepare()
+    assert bind.call_count == int(outcome in {"success", "disabled"})
+    phases = [span for span in exporter.get_finished_spans() if span.name == "agent.runtime.prepare"]
+    if outcome == "disabled":
+        assert not phases
+        return
+    node, = phases
+    assert node.parent.span_id == root.get_span_context().span_id
+    assert node.attributes["nexent.node.kind"] == "phase"
+    assert node.attributes["nexent.duration_ms"] >= 0
+    if outcome == "success":
+        assert active == {"tool": node.context.span_id, "sandbox": root.get_span_context().span_id}
+        assert node.status.status_code == StatusCode.OK
+    else:
+        assert node.attributes["nexent.business_status"] == outcome
+        assert node.attributes["error.type"] == error.__name__
+        assert "private" not in str(node.attributes)
 
 
 @pytest.mark.asyncio
@@ -296,26 +430,31 @@ async def test_optional_telemetry_dependency_absent_keeps_business_behavior(
 
 
 def test_deferred_executor_has_no_initialization_phase_until_acquired(
-    local_spans, mocker, sandbox_factory
+    local_spans, mocker, sandbox_factory, tmp_path
 ):
+    from nexent.core.agents.sandbox.execution import SandboxPoolManager
+
     from .test_sandbox_warmup import config
 
     manager, exporter = local_spans
     sandbox_factory.tool_fastpath_enabled = True
-    build = mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor")
-    build.return_value = mocker.Mock(_nexent_backend="docker")
+    sandbox_factory.workspace_path = str(tmp_path)
+    executor = mocker.Mock(_nexent_backend="docker", container=None, _nexent_kernel_recovery_supported=False)
+    acquire = mocker.Mock(return_value=executor)
+    mocker.patch.object(SandboxPoolManager, "get_instance", return_value=SimpleNamespace(acquire=acquire))
     with manager.start_agent_run():
         agent = sandbox_factory.create_single_agent(config())
-        build.assert_not_called()
+        acquire.assert_not_called()
         assert not any(
             s.name == "agent.sandbox.initialize" for s in exporter.get_finished_spans()
         )
         agent.executor("import math; result = math.sqrt(4)")
-    build.assert_called_once()
-    phases = [
-        s for s in exporter.get_finished_spans() if s.name == "agent.sandbox.initialize"
-    ]
-    assert len(phases) == 1
+    acquire.assert_called_once()
+    spans = exporter.get_finished_spans()
+    initialize, = [span for span in spans if span.name == "agent.sandbox.initialize"]
+    workspace, = [span for span in spans if span.name == "agent.sandbox.workspace"]
+    assert initialize.parent.span_id == workspace.parent.span_id
+    assert initialize.end_time <= workspace.start_time
 
 
 @pytest.mark.parametrize("fail", [False, True])

@@ -175,14 +175,15 @@ def test_legacy_manifest_with_missing_latest_execution_stays_unknown(service):
     assert response["items"][0]["trajectory_id"] is None
 
 
-def test_naturally_expired_latest_is_a_filterable_row_not_a_snapshot_error(service):
+def test_latest_run_past_retention_remains_readable_until_cleanup(service):
     from datetime import timedelta
 
     meta = service.archive.manifest.return_value
     meta["runs"][-1]["expires_at"] = (
         service.archive.store.clock() - timedelta(seconds=1)
     ).isoformat()
-    response = records(service, ACTOR, {"status": "expired"}, view="conversation")
+    assert records(service, ACTOR, {"status": "expired"}, view="conversation")["total"] == 0
+    response = records(service, ACTOR, {"status": "success"}, view="conversation")
     assert response["total"] == 1
-    assert response["items"][0]["availability"] == "expired"
-    assert response["items"][0]["cleanup_reason"] == "retention"
+    assert response["items"][0]["availability"] == "available"
+    assert response["items"][0]["cleanup_reason"] is None

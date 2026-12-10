@@ -84,6 +84,24 @@ def saved():
     return store.read_saved_user_turn(42, "actor", "tenant", 0, "hello", [{"name": "file.txt"}])
 
 
+@pytest.mark.parametrize("config", [None, {}, {"schema_version": 4, "mode": "generic_chat"}])
+def test_staged_conversation_stores_missing_workbench_config_as_sql_null(database, mocker, config):
+    mocker.patch.object(conversation_staging, "enforce_user_conversation_limit")
+    mocker.patch.object(conversation_staging, "seed_conversation")
+    with database.sessions() as session:
+        conversation_staging._create_staged_conversation(
+            "History", "actor", agent_id=7, chat_mode="execution", workbench_config=config,
+            knowledge_scope=None, reserved_conversation_id=43, db_session=session,
+        )
+        saved_config, version, is_sql_null = session.execute(select(
+            ConversationRecord.workbench_config,
+            ConversationRecord.workbench_config_version,
+            ConversationRecord.workbench_config.is_(None),
+        ).where(ConversationRecord.conversation_id == 43)).one()
+
+    assert (saved_config, version, is_sql_null) == (config, int(config is not None), config is None)
+
+
 def stage(source):
     return store.stage_turn(
         "scope", AgentRunReference(conversation_id=42, run_id="a" * 32), "actor", "tenant", 0,

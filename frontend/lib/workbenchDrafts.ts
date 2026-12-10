@@ -4,6 +4,7 @@ export type WorkbenchComposerDraft = {
   text: string;
   mode: "planning" | "execution";
   owner: string;
+  submittedAfterUserId?: number;
 };
 
 export const workbenchDraftKey = (identity: string, conversationId?: string) =>

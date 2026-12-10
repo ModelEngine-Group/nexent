@@ -5,7 +5,9 @@
 import json
 from uuid import uuid4
 
-from nexent.core.model_service.adapters.openai_chat import ModelAdapterError, OpenAIChatAdapter, _usage, parse_json
+from nexent.core.model_service.adapters.openai_chat import (
+    ModelAdapterError, OpenAIChatAdapter, _usage, parse_json, record_openai_usage,
+)
 from nexent.core.model_service.contracts import ModelEvent, ModelRequest, ToolCallDelta
 from nexent.core.model_service.http_contracts import RawHttpResponse
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
@@ -134,6 +136,9 @@ class OpenAIStreamDecoder:
             if frame.data == "[DONE]":
                 return self._complete()
             body = parse_json(frame.data)
+            if isinstance(body, dict) and isinstance(body.get("usage"), dict):
+                self._update_usage(body["usage"])
+                record_openai_usage(self._usage_raw or body["usage"], self._profile)
             if isinstance(body, dict) and body.get("error") is not None:
                 raise ModelAdapterError(
                     "MODEL_PROVIDER_ERROR", response=RawHttpResponse(200, {}, frame.data.encode("utf-8"), frame.sensitive_values)
@@ -152,7 +157,7 @@ class OpenAIStreamDecoder:
                         self._fail("MODEL_STREAM_IDENTITY_CONFLICT")
                     self._identity[key] = value
             events = []
-            if body.get("usage") is not None:
+            if body.get("usage") is not None and not isinstance(body["usage"], dict):
                 self._update_usage(body["usage"])
             choices = body["choices"]
             if not choices:

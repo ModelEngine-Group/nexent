@@ -167,25 +167,19 @@ def test_unchanged_archive_reuses_checksum_but_file_changes_are_rejected(
         pytest.fail("Changed content must never be returned")
 
 
-def test_shorter_retention_is_enforced_even_when_expiry_persistence_is_busy(archived):
-    from ops.services.trajectory.primitives import QueryError
-
+def test_past_due_archive_remains_readable_and_unchanged_until_a_cleanup_task_runs(archived):
     store, owner, run_id, row = archived
-    meta = store.manifest(owner)
-    finished = parse_time(meta["runs"][0]["finished_at"])
+    original = store.manifest(owner)
+    expiry = parse_time(original["runs"][0]["expires_at"])
     store.retention_days = 1
-    store.clock = lambda: finished + timedelta(days=2)
+    store.clock = lambda: expiry + timedelta(days=1)
     archive = Archive(store)
     with store._session(owner):
-        tightened = archive.manifest(row)
-        assert parse_time(tightened["runs"][0]["expires_at"]) == finished + timedelta(
-            days=1
-        )
-        with (
-            pytest.raises(QueryError, match="content_expired"),
-            archive.opened(row, run_id, Budget()),
-        ):
-            pytest.fail("Expired bodies must never be returned")
+        assert archive.manifest(row)["runs"] == original["runs"]
+        with archive.opened(row, run_id, Budget()) as (_, _, run):
+            assert run["trajectory_id"] == run_id
+            assert archive.available(run) == "available"
+    assert store.manifest(owner) == original
 
 
 def test_checksum_cache_never_bypasses_current_authorization(archived):

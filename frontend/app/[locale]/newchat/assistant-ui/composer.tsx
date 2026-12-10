@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
   type FC,
   type ReactNode,
+  useContext,
 } from "react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -72,6 +73,7 @@ import {
 } from "@/types/knowledgeScope";
 import { ConversationKnowledgeScopeModal } from "./conversation-knowledge-scope-modal";
 import { useDeployment } from "@/components/providers/deploymentProvider";
+import { HistoryThreadSelectionContext } from "./history-thread-trigger";
 import type { SkillFileContent } from "@/types/skill";
 import { SkillFileMentionPopover } from "../ui/skill-file-mention";
 import { DirectiveChip } from "../ui/directive-text";
@@ -352,6 +354,7 @@ export const Composer: FC<ComposerProps> = ({
 }) => {
   const { t, i18n } = useTranslation();
   const aui = useAui();
+  const historySelection = useContext(HistoryThreadSelectionContext);
   const modelParameterScope = useAuiState(
     (state) => state.threads?.mainThreadId
   );
@@ -359,6 +362,10 @@ export const Composer: FC<ComposerProps> = ({
   const [sendError, setSendError] = useState("");
   const [removingResource, setRemovingResource] = useState(false);
   const prepareSend = (event?: { preventDefault: () => void }) => {
+    if (historySelection?.blocksSubmit()) {
+      event?.preventDefault();
+      return;
+    }
     if (!runtime || runtime.thread.getState().isRunning) return;
     const threadId = runtime.threads.getState().mainThreadId;
     const thread = runtime.threads.getById(threadId);
@@ -486,8 +493,7 @@ export const Composer: FC<ComposerProps> = ({
     isDeploymentReady && !creationMode && onKnowledgeScopeChange
   );
   const usesAgentKnowledge = !allowsSessionKnowledge && !!knowledgeAgent;
-  const inheritsAgentKnowledge =
-    usesAgentKnowledge && sourceMode === "inherit";
+  const inheritsAgentKnowledge = usesAgentKnowledge && sourceMode === "inherit";
   const configuredKnowledgeSource =
     knowledgeAgent?.sources?.[knowledgeSource] === true;
   const { user } = useAuthorizationContext();
@@ -624,7 +630,8 @@ export const Composer: FC<ComposerProps> = ({
     knowledgeEntryEnabled &&
       (knowledgeIds?.some(
         (id) => inheritsAgentKnowledge || !knowledgeNamesById.has(id)
-      ) ?? false),
+      ) ??
+        false),
     enableAidpKnowledge
   );
   const knowledgeResources = useMemo(() => {
@@ -652,6 +659,7 @@ export const Composer: FC<ComposerProps> = ({
     const display_names = remaining.map((item) => item.name);
     const mode = ids.length > 0 ? "override" : "disabled";
     const local = knowledgeSource === "local";
+    const existingFilter = scope.aidp.metadata_filter;
     const nextScope: ConversationKnowledgeScope = {
       ...scope,
       local: local
@@ -660,7 +668,13 @@ export const Composer: FC<ComposerProps> = ({
           ? { mode: "disabled", knowledge_ids: [] }
           : scope.local,
       aidp: !local
-        ? { mode, kds_ids: ids }
+        ? {
+            mode,
+            kds_ids: ids,
+            ...(mode !== "disabled" && existingFilter
+              ? { metadata_filter: existingFilter }
+              : {}),
+          }
         : inheritsAgentKnowledge
           ? { mode: "disabled", kds_ids: [] }
           : scope.aidp,
@@ -890,7 +904,7 @@ export const Composer: FC<ComposerProps> = ({
                 event.preventDefault();
             }}
             onSubmitCapture={(event) => {
-              if (disabled) {
+              if (disabled || historySelection?.blocksSubmit()) {
                 event.preventDefault();
                 event.stopPropagation();
               }
@@ -1029,6 +1043,7 @@ export const Composer: FC<ComposerProps> = ({
               <div className="flex min-w-0 flex-[1_1_16rem] items-center justify-end gap-1">
                 {showModelSelector && (
                   <ModelSelector
+                    anchorAboveComposer
                     conversationId={conversationId}
                     models={models}
                     disabled={(modelSelectionDisabled ?? disabled) || isRunning}

@@ -13,15 +13,19 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import select
 
 from contracts.constants.constants import (
+    ADMIN_INVITE_CODE_TYPE,
     ASSET_OWNER_INVITE_CODE_TYPE,
     ASSET_OWNER_TENANT_ID,
+    INVITATION_REGISTRATION_DISABLED_DETAIL,
 )
+from contracts.constants.environment import ENABLE_INVITATION
 from contracts.errors.exceptions import (
     DuplicateError,
     ForbiddenError,
     IncorrectInviteCodeException,
     NotFoundException,
     UnauthorizedError,
+    ValidationError,
 )
 from contracts.roles import (
     has_any_role,
@@ -52,6 +56,17 @@ from management.services.permission.identity.registration import (
 from management.utils.serialization import convert_string_to_list
 
 logger = logging.getLogger(__name__)
+
+
+def is_invitation_enabled() -> bool:
+    """Return whether invitation-based registration is enabled."""
+    return ENABLE_INVITATION
+
+
+def require_invitation_enabled() -> None:
+    """Raise ValidationError when invitation registration is disabled."""
+    if not ENABLE_INVITATION:
+        raise ValidationError(INVITATION_REGISTRATION_DISABLED_DETAIL)
 
 
 def create_invitation_code(
@@ -92,6 +107,8 @@ def create_invitation_code(
         code_type = {("ADMIN",): "ADMIN_INVITE", ("DEV",): "DEV_INVITE", ("USER",): "USER_INVITE"}.get(
             assigned, "TENANT_INVITE"
         )
+    if not is_invitation_enabled() and code_type != ADMIN_INVITE_CODE_TYPE:
+        raise ValidationError(INVITATION_REGISTRATION_DISABLED_DETAIL)
     if capacity < 1:
         raise ValueError("Invitation capacity must be positive")
     if group_ids is None:

@@ -16,6 +16,12 @@ _SEMANTIC_FIELDS = {
 }
 
 
+def creator_sse_chunks(frame):
+    for line in frame.splitlines():
+        if line.startswith("data: "):
+            yield json.loads(line[6:])
+
+
 def unpack_creator_event(content, kind):
     """Recognize only our explicit storage envelope, never ordinary JSON answers."""
     try:
@@ -40,20 +46,50 @@ def creator_event_content(event, content):
     return content
 
 
+def creator_terminal_status(chunk):
+    """Project terminal status from the top-level Creator run only."""
+    kind = chunk.get("type")
+    if kind == "error":
+        return "failed"
+    if kind != "run_terminal" or chunk.get("invocation_id") or not is_runtime_event(chunk):
+        return None
+    outcome = chunk.get("status")
+    return outcome if outcome in {"completed", "failed", "stopped"} else None
+
+
+def _saved_creator_event(content, kind):
+    event = unpack_creator_event(content, kind)
+    if event is not None:
+        return event
+    try:
+        saved = json.loads(content)
+    except (TypeError, ValueError):
+        return None
+    if isinstance(saved, dict) and (
+        kind in _ENVELOPE_TYPES or is_runtime_event(saved) and saved.get("type") == kind
+    ):
+        return saved
+    return None
+
+
+def _remember_attempt(event, context):
+    scope = event.get("invocation_id")
+    checkpoint = (scope, event["attempt_id"])
+    phase = event.get("phase")
+    if phase == "begin":
+        context[checkpoint] = dict(context.get(scope, {}))
+        context[scope] = {key: event[key] for key in ("step_id", "attempt_id") if key in event}
+        return
+    previous = context.pop(checkpoint, {})
+    if phase == "rollback":
+        context[scope] = previous
+
+
 def unit_event(unit, context=None):
     """Decode saved facts; old text follows the historical loader's delta contract."""
     kind = unit["unit_type"]
     content = unit.get("unit_content") or ""
-    event = unpack_creator_event(content, kind)
-    if event is None:
-        try:
-            saved = json.loads(content)
-        except (TypeError, ValueError):
-            saved = None
-        if isinstance(saved, dict) and (
-            kind in _ENVELOPE_TYPES or is_runtime_event(saved) and saved.get("type") == kind
-        ):
-            event = saved
+    event = _saved_creator_event(content, kind)
     if event is None:
         event = {
             "type": kind, "content": content,
@@ -66,15 +102,7 @@ def unit_event(unit, context=None):
             event.update(context.get(event.get("invocation_id"), {}))
     event = {**event, "unit_index": unit["unit_index"]}
     if context is not None and kind == "model_attempt_control" and event.get("attempt_id"):
-        scope = event.get("invocation_id")
-        checkpoint = (scope, event["attempt_id"])
-        if event.get("phase") == "begin":
-            context[checkpoint] = dict(context.get(scope, {}))
-            context[scope] = {key: event[key] for key in ("step_id", "attempt_id") if key in event}
-        else:
-            previous = context.pop(checkpoint, {})
-            if event.get("phase") == "rollback":
-                context[scope] = previous
+        _remember_attempt(event, context)
     return event
 
 
@@ -90,23 +118,25 @@ class CreatorAnswer:
         if event.get("invocation_id"):
             return
         kind = event["type"]
-        if kind == "model_attempt_control" and event.get("attempt_id"):
-            attempt = event["attempt_id"]
+        attempt = event.get("attempt_id")
+        if kind == "model_attempt_control" and attempt:
             if event.get("phase") == "begin":
                 self.attempts[attempt] = self.content, self.step
-            else:
-                saved = self.attempts.pop(attempt, None)
-                if event.get("phase") == "rollback" and saved is not None:
-                    self.content, self.step = saved
-        elif kind == "final_answer":
-            text = str(event.get("content") or "")
-            if event.get("answer_phase") == "complete":
-                if text:
-                    self.content = text
-            else:
-                step = event.get("step_id")
-                if step and step != self.step:
-                    self.content = ""
-                if step:
-                    self.step = step
-                self.content += text
+                return
+            saved = self.attempts.pop(attempt, None)
+            if event.get("phase") == "rollback" and saved is not None:
+                self.content, self.step = saved
+        if kind != "final_answer":
+            return
+
+        text = str(event.get("content") or "")
+        if event.get("answer_phase") == "complete":
+            if text:
+                self.content = text
+            return
+        step = event.get("step_id")
+        if step:
+            if step != self.step:
+                self.content = ""
+            self.step = step
+        self.content += text

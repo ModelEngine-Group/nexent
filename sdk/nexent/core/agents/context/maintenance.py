@@ -4,6 +4,8 @@ import json
 import logging
 from dataclasses import dataclass, field
 
+from nexent.core.model_service.turn_usage import root_turn_metrics
+
 
 logger = logging.getLogger("agent_context.runtime")
 
@@ -67,6 +69,12 @@ def complete_agent_context(*, manager, response, model, cancelled):
     if not manager.adopt_agent_summary(boundary, last_valid, snapshot.request_id):
         return None
     manager._agent_summary_current = boundary.current
+    metrics = root_turn_metrics()
+    if metrics is not None:
+        previous = getattr(manager, "_metrics_history_items", ())
+        before = manager.estimate_reusable_context(previous)
+        after = manager.estimate_reusable_context([manager._agent_history])
+        metrics.add_compaction(before, after)
     logger.info("event=context_run_local_summary input=%s output=%s total=%s threshold=%s target=%s persist=disabled",
                 counts[0], counts[1], total, manager._compaction_trigger_threshold_tokens(),
                 manager._compaction_target_tokens())
@@ -77,7 +85,25 @@ def complete_agent_context(*, manager, response, model, cancelled):
 
 def finish_agent_context(*, manager, run_context, current_items, final_output, model, cancelled):
     """Propose a whole completed turn; Management supplies its authoritative DB boundary."""
-    from nexent.core.agents.context.models import ContextItemType
+    from nexent.core.agents.context.models import ContextItemType, HistorySummaryContextItem
+
+    metrics = root_turn_metrics()
+    if metrics is not None and not cancelled():
+        durable = tuple(run_context.items)
+        tools = getattr(manager, "_metrics_tools", ())
+        durable_ids = {item.id for item in durable}
+        next_items = [*durable, *(item for item in current_items if item.id not in durable_ids and (
+            item.type == ContextItemType.CURRENT_TASK or (
+                item.type == ContextItemType.CURRENT_ACTION and (
+                    item.content.get("execution_key") or any(
+                        message.get("role") == "tool" or message.get("tool_calls")
+                        for message in item.content.get("messages", ())
+                    )
+                )
+            )
+        ))]
+        answer = {"role": "assistant", "content": final_output}
+        metrics.update_context(used_tokens=manager.estimate_reusable_context(next_items, messages=[answer], tools=tools))
 
     if cancelled() or not manager._agent_triggered or manager._agent_checkpoint_finished:
         return None
@@ -121,5 +147,15 @@ def finish_agent_context(*, manager, run_context, current_items, final_output, m
              "history_tail_message_id": tail_id or None,
              "previous_summary_unit_id": checkpoint.content.get("unit_id") if checkpoint else None,
              "trigger": "completed_turn"}
+    if metrics is not None:
+        replacement = HistorySummaryContextItem(
+            id="metrics:completed-turn", type=ContextItemType.HISTORY_SUMMARY, content={"summary": event["summary"]},
+        )
+        retained = [item for item in durable if item.type not in {
+            ContextItemType.HISTORY_SUMMARY, ContextItemType.CONVERSATION_TURN,
+        }]
+        before = manager.estimate_reusable_context(next_items, messages=[answer], tools=tools)
+        after = manager.estimate_reusable_context([*retained, replacement], tools=tools)
+        metrics.update_context(checkpoint_used_tokens=after, checkpoint_before_tokens=before)
     logger.info("event=context_completed_turn_checkpoint tail_items=%s", len(tail))
     return event

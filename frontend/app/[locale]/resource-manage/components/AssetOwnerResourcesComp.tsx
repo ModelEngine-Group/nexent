@@ -21,7 +21,7 @@ import SkillList from "./resources/SkillList";
 
 export default function AssetOwnerResourcesComp() {
   const { t } = useTranslation("common");
-  const { enableAidpKnowledge } = useDeployment();
+  const { enableAidpKnowledge, enableInvitation } = useDeployment();
   const userListRefreshKey = 0;
   const invitationListRefreshKey = 0;
 
@@ -107,16 +107,22 @@ export default function AssetOwnerResourcesComp() {
                 label: t("tenantResources.tabs.tags"),
                 children: <TagList tenantId={ASSET_OWNER_TENANT_ID} />,
               },
-              {
-                key: "invitations",
-                label: t("tenantResources.invitation.tab"),
-                children: (
-                  <InvitationList
-                    tenantId={ASSET_OWNER_TENANT_ID}
-                    refreshKey={invitationListRefreshKey}
-                  />
-                ),
-              },
+              // Invitation tab is hidden when invitation registration is
+              // disabled by the ENABLE_INVITATION deployment flag.
+              ...(enableInvitation
+                ? [
+                    {
+                      key: "invitations",
+                      label: t("tenantResources.invitation.tab"),
+                      children: (
+                        <InvitationList
+                          tenantId={ASSET_OWNER_TENANT_ID}
+                          refreshKey={invitationListRefreshKey}
+                        />
+                      ),
+                    },
+                  ]
+                : []),
             ]}
           />
         </div>

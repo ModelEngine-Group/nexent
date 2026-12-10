@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.0",
+  "change": {
+    "change_id": "CHAT-TURN-METRICS-20261207",
+    "change_type": "requirement",
+    "requirement_id": "CHAT-TURN-METRICS-20261207",
+    "title": "Conversation turn metrics",
+    "description": "Implement service E2E, model usage and cached usage, context estimate, compression and live/history parity.",
+    "affected_features": {
+      "existing": [],
+      "added": [
+        "CHAT-TURN-METRICS"
+      ],
+      "modified": [],
+      "retired": []
+    },
+    "affected_cases": {
+      "existing": [],
+      "added": [
+        "CHAT-TURN-METRICS-D2-001",
+        "CHAT-TURN-METRICS-D3-001",
+        "CHAT-TURN-METRICS-D4-001"
+      ],
+      "modified": [],
+      "retired": []
+    },
+    "traditional_ut": {
+      "decision": "add",
+      "behaviors": [
+        "Physical attempt aggregation, missing and conflicting usage, provider mapping, presentation and replay validation."
+      ],
+      "reason": "Step timing and step usage tests do not prove per-turn aggregation.",
+      "test_selectors": [
+        "test/sdk/core/model_service/test_turn_usage.py",
+        "test/backend/services/test_turn_metrics.py",
+        "frontend/tests/component/turnMetricsParser.test.tsx"
+      ]
+    }
+  }
+}
