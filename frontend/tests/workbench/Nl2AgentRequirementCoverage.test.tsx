@@ -25,8 +25,41 @@ const { append, fetchWithAuth, installOfficialSkills, threadState } =
   }));
 beforeEach(() => {
   threadState.running = false;
+  append.mockReset();
   fetchWithAuth.mockReset();
 });
+vi.mock("@/app/agents/components/capability/SkillBuildModal", () => ({
+  default: ({
+    onCreated,
+    onCancel,
+  }: {
+    onCreated: (id: number) => void;
+    onCancel: () => void;
+  }) => (
+    <button onClick={() => {
+      onCreated(17);
+      onCancel();
+    }}>
+      Save Skill
+    </button>
+  ),
+}));
+vi.mock("@/app/mcp-space/components/add/AddMcpServiceModal", () => ({
+  default: ({
+    onCreated,
+    onClose,
+  }: {
+    onCreated: (name: string, id: number) => void;
+    onClose: () => void;
+  }) => (
+    <button onClick={() => {
+      onCreated("Fixture MCP", 18);
+      onClose();
+    }}>
+      Save MCP
+    </button>
+  ),
+}));
 vi.mock("@/lib/auth", () => ({ fetchWithAuth }));
 vi.mock("@/services/skillService", () => ({
   installOfficialSkills,
@@ -94,6 +127,58 @@ const repositoryPayload: Nl2aUnifiedResourcesPayload = {
     },
   ],
 };
+
+it.each([
+  ["Create Skill", "Save Skill", "skill", 17],
+  ["nl2agent.unified.createMcp", "Save MCP", "mcp_server", 18],
+] as const)("automatically refreshes coverage after %s succeeds", async (open, save, resourceType, resourceId) => {
+  fetchWithAuth.mockResolvedValueOnce(Response.json({ status: "success" }));
+  render(
+    <Nl2AgentFlowProvider>
+      <RequirementCoverageCard payload={payload} />
+    </Nl2AgentFlowProvider>
+  );
+  fireEvent.click(screen.getByRole("button", { name: open }));
+  fireEvent.click(await screen.findByRole("button", { name: save }));
+
+  await waitFor(() => expect(append).toHaveBeenCalledOnce());
+  expect(fetchWithAuth).toHaveBeenCalledOnce();
+  expect(fetchWithAuth.mock.calls[0][0]).toContain("/resource_links");
+  expect(JSON.parse(fetchWithAuth.mock.calls[0][1].body)).toMatchObject({
+    requirement_id: "weather",
+    resource_type: resourceType,
+    resource_id: resourceId,
+    user_confirmed: true,
+  });
+  expect(append.mock.calls[0][0].metadata.custom.nl2agentCardAction).toMatchObject({
+    action: "refresh_user_confirmed_coverage",
+    result: { card_id: "card", state_version: 3 },
+  });
+  expect(append.mock.calls[0][0].content).toEqual([{ type: "text", text: "" }]);
+  expect(screen.queryByRole("button", { name: "nl2agent.unified.verify" })).toBeNull();
+});
+
+it("retries a user-confirmed link before automatically refreshing coverage", async () => {
+  fetchWithAuth
+    .mockResolvedValueOnce(Response.json({}, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ status: "success" }));
+  render(
+    <Nl2AgentFlowProvider>
+      <RequirementCoverageCard payload={payload} />
+    </Nl2AgentFlowProvider>
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Create Skill" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save Skill" }));
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(append).not.toHaveBeenCalled();
+
+  fireEvent.click(retry);
+  await waitFor(() => expect(append).toHaveBeenCalledOnce());
+  expect(fetchWithAuth).toHaveBeenCalledTimes(2);
+  expect(fetchWithAuth.mock.calls[1][1].body).toBe(
+    fetchWithAuth.mock.calls[0][1].body
+  );
+});
 
 function RequirementCoverageCard({
   payload,

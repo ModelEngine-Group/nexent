@@ -8,7 +8,9 @@ import {
   type ComponentType,
   type PropsWithChildren,
 } from "react";
+import { useAuiState } from "@assistant-ui/react";
 import type { Agent, PublishedAgent } from "@/types/agentConfig";
+import { isCoverageRefreshAction } from "../ui/nl2agent-action-summary";
 
 interface UserRenderProps {
   readOnly?: boolean;
@@ -21,6 +23,7 @@ interface AssistantRenderProps {
   showAgentCreationResult?: boolean;
   readOnly?: boolean;
   onSkillFileSelect?: (path: string) => void;
+  compactResourceCard?: boolean;
 }
 
 interface MessageRenderState extends AssistantRenderProps {
@@ -51,6 +54,10 @@ function useMessageRenderState() {
 function StableUserMessage() {
   const { UserMessage, readOnly, enableSkillDirectives } =
     useMessageRenderState();
+  const isCoverageRefresh = useAuiState((s) =>
+    isCoverageRefreshAction(s.message.metadata.custom?.nl2agentCardAction)
+  );
+  if (isCoverageRefresh) return null;
   return (
     <UserMessage
       readOnly={readOnly}
@@ -68,6 +75,31 @@ function StableAssistantMessage() {
     onSkillFileSelect,
     showAgentCreationResult,
   } = useMessageRenderState();
+  const presentation = useAuiState((s) => {
+    const parent = s.thread.messages.find(
+      (message) => message.id === s.message.parentId
+    );
+    if (
+      parent?.role !== "user" ||
+      !isCoverageRefreshAction(parent.metadata.custom?.nl2agentCardAction)
+    ) {
+      return "message";
+    }
+    if (
+      (s.message.status?.type === "incomplete" &&
+        s.message.status.reason === "error") ||
+      s.message.content.some((part) => (part as { isError?: boolean }).isError)
+    ) {
+      return "message";
+    }
+    const card = s.message.metadata.custom?.nl2a as
+      | { content?: { subtype?: string } }
+      | undefined;
+    return card?.content?.subtype === "requirement_resources"
+      ? "card"
+      : "hidden";
+  });
+  if (presentation === "hidden") return null;
   return (
     <AssistantMessage
       agent={agent}
@@ -75,6 +107,7 @@ function StableAssistantMessage() {
       showAgentCreationResult={showAgentCreationResult}
       readOnly={readOnly}
       onSkillFileSelect={onSkillFileSelect}
+      compactResourceCard={presentation === "card"}
     />
   );
 }

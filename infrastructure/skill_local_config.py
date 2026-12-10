@@ -63,8 +63,12 @@ class SkillConfigPaths:
 
 
 def overlay_skill_config_files(skill, files, *, cache, parse_config, parse_schema, logger):
-    """Apply local settings and clear persisted values when their file was removed."""
+    """Use the database snapshot when the Skill has no local directory."""
     result = dict(skill)
+    if not any(exists for _, exists in files):
+        skill_dir = os.path.dirname(os.path.dirname(files[0][0]))
+        if not os.path.isdir(skill_dir):
+            return result
     for (path, exists), field, parse in zip(
         files, ("config_values", "config_schemas"), (parse_config, parse_schema), strict=True,
     ):
