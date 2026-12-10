@@ -9,7 +9,7 @@ import json
 import logging
 import re
 from typing import Any, Dict, List, Optional
-from urllib.parse import quote, urljoin, urlparse
+from urllib.parse import quote, urljoin
 
 from pydantic import Field
 from pydantic.fields import FieldInfo
@@ -89,48 +89,14 @@ def extract_aidp_file_identity(metadata: Any) -> tuple[str, str]:
     return kds_id, file_uuid
 
 
-_AIDP_IMAGE_FILE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+\.png$")
+def extract_aidp_image_locator(file_url: str) -> tuple[str, str]:
+    """Resolve a FusionSearch image chunk to ``(kds_id, image_id)``.
 
-
-def extract_aidp_image_locator(metadata: Any, file_url: Any) -> tuple[str, str]:
-    """Resolve an AIDP image chunk to ``(kds_id, image_id)``.
-
-    AIDP's image ``file_url`` uses two documented forms: FusionSearch returns
-    ``{kds_id}/ViewImage/{file_id}`` and the Chunks endpoint returns
-    ``{kds_id}/{file_ino_no}/{uuid}.png``. Both map to the same ViewImage
-    ``file_id``. Missing or unrecognised locators return ``("", "")``; callers
-    must not guess one.
+    FusionSearch returns image chunks with the fixed
+    ``{kds_id}/ViewImage/{file_id}`` locator.
     """
-    if not isinstance(file_url, str):
-        return "", ""
-    locator = file_url.strip()
-    if not locator:
-        return "", ""
-    if locator.lower().startswith(("http://", "https://")):
-        parsed = urlparse(locator)
-        marker = "/KnowledgeBases/"
-        if marker not in parsed.path:
-            return "", ""
-        locator = parsed.path.split(marker, 1)[1]
-    segments = [segment for segment in locator.strip("/").split("/") if segment]
-    if len(segments) != 3:
-        return "", ""
-    url_kds_id, segment, last = segments
-    if segment == "ViewImage":
-        image_id = last
-    elif segment.isdigit() and last.lower().endswith(".png"):
-        image_id = f"{segment}_{last}"
-    else:
-        return "", ""
-    if not _AIDP_IMAGE_FILE_ID_PATTERN.fullmatch(image_id):
-        return "", ""
-    metadata_kds_id = (
-        _normalize_identity_value(metadata.get("kds_id"))
-        if isinstance(metadata, dict) else ""
-    )
-    if metadata_kds_id and metadata_kds_id != url_kds_id:
-        return "", ""
-    return metadata_kds_id or url_kds_id, image_id
+    kds_id, _, image_id = file_url.strip("/").split("/")
+    return kds_id, image_id
 
 
 class AidpSearchTool(Tool):
@@ -377,8 +343,6 @@ class AidpSearchTool(Tool):
         self, kds_id: str, image_id: str
     ) -> str:
         """Build the API-key protected download URL for one image chunk."""
-        if not self._northbound_download_base_url:
-            return ""
         return (
             f"{self._northbound_download_base_url}/nb/v1/knowledge-bases/"
             f"{quote(kds_id, safe='')}/images/{quote(image_id, safe='')}"
@@ -498,25 +462,21 @@ class AidpSearchTool(Tool):
                     f"Image marker: {image_marker}. Copy this marker unchanged into "
                     "the final answer immediately after the paragraph that this image illustrates."
                 )
-                image_kds_id, image_id = extract_aidp_image_locator(
-                    chunk.get("metadata"), file_url
-                )
-                if image_kds_id and image_id:
+                if self._northbound_download_base_url:
                     image_download_url = (
                         self._build_northbound_image_download_url(
-                            image_kds_id, image_id
+                            *extract_aidp_image_locator(file_url)
                         )
                     )
-                    if image_download_url:
-                        result["northbound_api_image_download_url"] = (
-                            image_download_url
-                        )
-                        result["text"] += (
-                            "\n\nNorthbound image download URL: "
-                            f"{image_download_url}. When the caller asks for the "
-                            "image download link, copy this URL unchanged; never "
-                            "expose the AIDP image URL or invent another URL."
-                        )
+                    result["northbound_api_image_download_url"] = (
+                        image_download_url
+                    )
+                    result["text"] += (
+                        "\n\nNorthbound image download URL: "
+                        f"{image_download_url}. When the caller asks for the "
+                        "image download link, copy this URL unchanged; never "
+                        "expose the AIDP image URL or invent another URL."
+                    )
             kds_id, file_uuid = extract_aidp_file_identity(chunk.get("metadata"))
             if kds_id and file_uuid:
                 northbound_url = self._build_northbound_download_url(

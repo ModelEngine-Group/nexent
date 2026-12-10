@@ -55,7 +55,7 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     baseline = json.loads((Path(__file__).parents[1] / "management/gateway_route_baseline.json").read_text())
     registry = default_registry()
     public = [row for row in baseline if "internal" not in row[1].split("/")]
-    assert len(public) == 32
+    assert len(public) == 31
     runtime_paths = {
         "/nb/v1/chat/run", "/nb/v1/chat/stop/{conversation_id}",
         "/nb/a2a/{endpoint_id}/message:send", "/nb/a2a/{endpoint_id}/message:stream", "/nb/a2a/{endpoint_id}/v1",
@@ -91,7 +91,7 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     ("POST", "/api/nb/v1/chat/run", "runtime"),
     ("GET", "/nb/v1/chat/stop/42", "runtime"), ("GET", "/api/nb/v1/chat/stop/42", "runtime"),
     ("GET", "/nb/v1/knowledge-bases/kb-42/images/picture.png/download", "management"),
-    ("GET", "/api/nb/v1/knowledge-bases/kb-42/images/picture.png/download", "management"),
+    ("GET", "/api/nb/v1/knowledge-bases/kb-42/images/picture.png/download", None),
     ("POST", "/nb/a2a/agent/message:send", "runtime"), ("POST", "/api/nb/a2a/agent/message:send", "runtime"),
     ("POST", "/nb/a2a/agent/message:stream", "runtime"), ("POST", "/api/nb/a2a/agent/message:stream", "runtime"),
     ("POST", "/nb/a2a/agent/v1", "runtime"), ("POST", "/api/nb/a2a/agent/v1", "runtime"),

@@ -625,7 +625,7 @@ class TestAidpFileIdentityAndNorthboundDownload:
 
 
 class TestAidpImageNorthboundDownload:
-    """Image-chunk locator and the northbound-only image download link."""
+    """Northbound-only image download link for FusionSearch image chunks."""
 
     IMAGE_ID = "142515840_4e779b95-bc61-4d2d-bec4-3405717e1836.png"
     EXPECTED = (
@@ -634,14 +634,13 @@ class TestAidpImageNorthboundDownload:
     )
 
     @staticmethod
-    def _image_chunk(file_url, metadata=None):
+    def _image_chunk(file_url):
         return {
             "id": "image-1",
             "chunk_type": "image",
             "title": "Imaging.png",
             "text": "An image of the lesion.",
             "file_url": file_url,
-            "metadata": metadata if metadata is not None else {"kds_id": "kb-42"},
         }
 
     def test_view_image_form_is_projected_to_the_model(self, aidp_tool):
@@ -655,25 +654,6 @@ class TestAidpImageNorthboundDownload:
         assert self.EXPECTED in model_results[0]["text"]
         assert "northbound_api_image_download_url" not in ui_results[0]
 
-    def test_raw_chunk_form_is_converted_to_the_same_file_id(self, aidp_tool):
-        aidp_tool.top_k = 1
-        aidp_tool.set_northbound_download("https://api.example.com/api")
-        file_url = "kb-42/142515840/4e779b95-bc61-4d2d-bec4-3405717e1836.png"
-        _, model_results, _ = aidp_tool._process_records([self._image_chunk(file_url)])
-
-        assert model_results[0]["northbound_api_image_download_url"] == self.EXPECTED
-
-    def test_absolute_file_url_is_parsed_by_knowledge_bases_path(self, aidp_tool):
-        aidp_tool.top_k = 1
-        aidp_tool.set_northbound_download("https://api.example.com/api")
-        file_url = (
-            "https://aidp.example.com/KnowledgeBase/Tenants/aidp/"
-            f"KnowledgeBases/kb-42/ViewImage/{self.IMAGE_ID}"
-        )
-        _, model_results, _ = aidp_tool._process_records([self._image_chunk(file_url)])
-
-        assert model_results[0]["northbound_api_image_download_url"] == self.EXPECTED
-
     def test_page_run_has_no_northbound_image_link(self, aidp_tool):
         aidp_tool.top_k = 1
         _, model_results, _ = aidp_tool._process_records(
@@ -682,33 +662,6 @@ class TestAidpImageNorthboundDownload:
 
         assert "northbound_api_image_download_url" not in model_results[0]
         assert "Northbound image download URL" not in model_results[0]["text"]
-
-    def test_mismatched_metadata_kds_id_fails_closed(self, aidp_tool):
-        aidp_tool.top_k = 1
-        aidp_tool.set_northbound_download("https://api.example.com/api")
-        _, model_results, _ = aidp_tool._process_records(
-            [
-                self._image_chunk(
-                    f"kb-42/ViewImage/{self.IMAGE_ID}",
-                    {"kds_id": "kb-other"},
-                )
-            ]
-        )
-
-        assert "northbound_api_image_download_url" not in model_results[0]
-
-    @pytest.mark.parametrize("file_url", [
-        "https://vcg02.cfp.cn/creative/image.jpeg",
-        "kb-42/data/picture.png",
-        "7/ViewImage/not-an-image",
-        "",
-    ])
-    def test_unrecognised_file_url_does_not_get_a_link(self, aidp_tool, file_url):
-        aidp_tool.top_k = 1
-        aidp_tool.set_northbound_download("https://api.example.com/api")
-        _, model_results, _ = aidp_tool._process_records([self._image_chunk(file_url)])
-
-        assert "northbound_api_image_download_url" not in model_results[0]
 
 
 class TestAidpSearchToolWhitelist:

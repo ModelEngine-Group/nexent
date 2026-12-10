@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-707-rows",
+  "revision": "generated-706-rows",
   "routes": [
     {
       "method": "GET",
@@ -4660,17 +4660,6 @@
     },
     {
       "method": "GET",
-      "path": "/api/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/northbound.py",
-      "route_id": "route-a2bf9107e5fd5d88",
-      "credential_kinds": [
-        "api_key"
-      ]
-    },
-    {
-      "method": "GET",
       "path": "/api/nb/v1/knowledge-bases/{kds_id}/files/{file_uuid}/download",
       "transport": "http",
       "target": "management",
@@ -7103,8 +7092,9 @@
       "path": "/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "management.api.northbound_gates.knowledge.nb_download_knowledge_base_image",
       "route_id": "route-5cde8ff49a551bae",
+      "capability_id": "knowledge.image.download",
       "credential_kinds": [
         "api_key"
       ]
