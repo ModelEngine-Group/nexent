@@ -10,6 +10,7 @@ from management.api.northbound_application import northbound_lifespan
 from management.api.northbound import router as northbound_router, a2a_router
 from management.api.identity.gateway_identity import router as gateway_identity_router
 from backend.http.server.app_factory import create_app
+from backend.http.server.thread_capacity import operator_thread_capacity
 from management.api.agent.agent import agent_config_router as agent_router
 from management.api.agent.conversation_run import router as conversation_run_router
 from management.api.agent.conversation_ingress import router as conversation_ingress_router
@@ -222,6 +223,11 @@ if hasattr(app, "state"):
 async def thread_capacity():
     """Return process-local Config capacity for trusted service probes."""
     return config_thread_manager.snapshot()
+
+
+@app.get("/ops/v1/thread-capacity/management")
+async def management_capacity_for_operator():
+    return operator_thread_capacity(config_thread_manager)
 
 
 app.include_router(model_manager_router)
