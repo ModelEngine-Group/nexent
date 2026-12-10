@@ -298,6 +298,8 @@ def move_group_subtree(group_id: int, new_parent_id: Optional[int], updated_by: 
             or a move that would exceed the level limit
     """
     with get_db_session() as session:
+        # The lock is keyed by tenant, so the row is read once before locking.
+        # Only tenant_id is taken from this first read.
         group = (
             session.query(TenantGroupInfo)
             .filter(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
@@ -310,6 +312,13 @@ def move_group_subtree(group_id: int, new_parent_id: Optional[int], updated_by: 
             text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
             {"lock_key": f"tenant-group-limit:{tenant_id}"},
         )
+        # Re-read the row now that the lock is held. A move or delete of this
+        # group may have committed while this transaction waited for the lock,
+        # and every decision below must use that committed path instead of the
+        # snapshot read above.
+        session.refresh(group)
+        if group.delete_flag != "N":
+            raise NotFoundException(f"Group {group_id} not found")
         old_path = group.group_path or f"/{group_id}/"
         new_parent_path = "/"
         if new_parent_id is not None:
@@ -366,18 +375,21 @@ def move_group_subtree(group_id: int, new_parent_id: Optional[int], updated_by: 
         return updated_count
 
 
-def remove_group(group_id: int, updated_by: Optional[str] = None) -> bool:
+def remove_group(
+    group_id: int, updated_by: Optional[str] = None, db_session=None
+) -> bool:
     """
     Remove group (soft delete) and all its user relationships
 
     Args:
         group_id (int): Group ID
         updated_by (Optional[str]): Updated by user
+        db_session: Optional caller-owned transaction, used by remove_empty_group
 
     Returns:
         bool: Whether removal was successful
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         update_data: Dict[str, Any] = {"delete_flag": "Y"}
         if updated_by:
             update_data["updated_by"] = updated_by
@@ -395,6 +407,67 @@ def remove_group(group_id: int, updated_by: Optional[str] = None) -> bool:
         ).update(update_data, synchronize_session=False)
 
         return result > 0
+
+
+def remove_empty_group(group_id: int, updated_by: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Soft delete a group only while it has no active child groups and no members.
+
+    The child check, the member check and the delete share one transaction and
+    run under the tenant advisory lock that add_group, modify_group and
+    move_group_subtree take. A child created concurrently therefore either
+    commits before the check, and the delete is refused, or waits for the lock
+    and finds its parent gone; it can no longer survive under a deleted parent.
+
+    Args:
+        group_id (int): Group ID
+        updated_by (Optional[str]): Updated by user
+
+    Returns:
+        Dict[str, Any]: deleted (False when a check refused the delete) with
+            child_count and member_count as counted inside the lock; a refused
+            delete reports the count that refused it and zero for the other
+
+    Raises:
+        NotFoundException: When the group is not active, including when it was
+            deleted while this call waited for the lock
+    """
+    with get_db_session() as session:
+        # The lock is keyed by tenant, so the row is read once before locking.
+        group = (
+            session.query(TenantGroupInfo)
+            .filter(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
+            .first()
+        )
+        if group is None:
+            raise NotFoundException(f"Group {group_id} not found")
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
+            {"lock_key": f"tenant-group-limit:{group.tenant_id}"},
+        )
+        # Decide on the row as committed before the lock was granted.
+        session.refresh(group)
+        if group.delete_flag != "N":
+            raise NotFoundException(f"Group {group_id} not found")
+        child_count = (
+            session.query(TenantGroupInfo)
+            .filter(TenantGroupInfo.parent_group_id == group_id, TenantGroupInfo.delete_flag == "N")
+            .count()
+        )
+        if child_count > 0:
+            return {"deleted": False, "child_count": child_count, "member_count": 0}
+        member_count = (
+            session.query(TenantGroupUser)
+            .filter(TenantGroupUser.group_id == group_id, TenantGroupUser.delete_flag == "N")
+            .count()
+        )
+        if member_count > 0:
+            return {"deleted": False, "child_count": 0, "member_count": member_count}
+        if not remove_group(group_id, updated_by, db_session=session):
+            # Removed between the check and the update by a writer that takes
+            # no tenant lock, such as the tenant cascade.
+            raise NotFoundException(f"Group {group_id} not found")
+        return {"deleted": True, "child_count": 0, "member_count": 0}
 
 
 def remove_group_subtrees(group_ids: List[int], updated_by: Optional[str] = None) -> Dict[str, Any]:

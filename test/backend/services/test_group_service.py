@@ -480,16 +480,12 @@ def test_update_group_duplicate_name(mock_check_name, mock_query_groups, mock_ge
 
 @patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
 @patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.count_active_children')
-@patch('management.services.permission.identity.groups.count_group_users')
-@patch('management.services.permission.identity.groups.remove_group')
-def test_delete_group_success(mock_remove_group, mock_count_users, mock_count_children, mock_query_groups, mock_get_user, mock_user_info, mock_group_info):
+@patch('management.services.permission.identity.groups.remove_empty_group')
+def test_delete_group_success(mock_remove_empty, mock_query_groups, mock_get_user, mock_user_info, mock_group_info):
     """Test deleting an empty group (no active children, no members) successfully"""
     mock_get_user.return_value = mock_user_info
     mock_query_groups.return_value = mock_group_info
-    mock_count_children.return_value = 0
-    mock_count_users.return_value = 0
-    mock_remove_group.return_value = True
+    mock_remove_empty.return_value = {"deleted": True, "child_count": 0, "member_count": 0}
 
     result = delete_group(
         group_id=123,
@@ -497,7 +493,9 @@ def test_delete_group_success(mock_remove_group, mock_count_users, mock_count_ch
     )
 
     assert result is True
-    mock_remove_group.assert_called_once_with(
+    # Child and member checks run inside remove_empty_group under the tenant
+    # lock, so the service no longer counts them on its own.
+    mock_remove_empty.assert_called_once_with(
         group_id=123,
         updated_by="test_user"
     )
@@ -974,10 +972,12 @@ def test_update_group_members_group_not_found(mock_query_groups, mock_get_user, 
 
 
 @patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.query_groups')
 @patch('management.services.permission.identity.groups.remove_group_subtrees')
-def test_batch_delete_groups_success(mock_remove_subtrees, mock_get_user, mock_user_info):
+def test_batch_delete_groups_success(mock_remove_subtrees, mock_query_groups, mock_get_user, mock_user_info):
     """Batch delete cascades into subtrees and unbinds members instead of rejecting"""
     mock_get_user.return_value = mock_user_info
+    mock_query_groups.return_value = [{"group_id": 5, "tenant_id": "test_tenant"}]
     mock_remove_subtrees.return_value = {
         "deleted_group_ids": [5, 6, 7],
         "deleted_count": 3,
@@ -994,26 +994,29 @@ def test_batch_delete_groups_success(mock_remove_subtrees, mock_get_user, mock_u
 
 
 @patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.query_groups')
 @patch('management.services.permission.identity.groups.remove_group_subtrees')
-def test_batch_delete_groups_never_checks_children_or_members(mock_remove_subtrees, mock_get_user, mock_user_info):
-    """A batch delete must not consult count_active_children / count_group_users.
+def test_batch_delete_groups_never_checks_children_or_members(mock_remove_subtrees, mock_query_groups, mock_get_user, mock_user_info):
+    """A batch delete must not go through the single-delete guards.
 
-    Those guards exist so an ordinary single delete never silently drops data;
-    an explicit batch cascade is the opposite request, so calling them would
-    make the endpoint reject the very groups the user asked to remove.
+    Those guards (remove_empty_group and its child/member counts) exist so an
+    ordinary single delete never silently drops data; an explicit batch cascade
+    is the opposite request, so consulting them would make the endpoint reject
+    the very groups the user asked to remove.
     """
     mock_get_user.return_value = mock_user_info
+    mock_query_groups.return_value = [{"group_id": 1, "tenant_id": "test_tenant"}]
     mock_remove_subtrees.return_value = {
         "deleted_group_ids": [1],
         "deleted_count": 1,
         "unbound_member_count": 0,
     }
 
-    with patch('management.services.permission.identity.groups.count_active_children') as mock_children, \
+    with patch('management.services.permission.identity.groups.remove_empty_group') as mock_guarded_delete, \
          patch('management.services.permission.identity.groups.count_group_users') as mock_users:
         batch_delete_groups(group_ids=[1], user_id="test_user")
 
-    mock_children.assert_not_called()
+    mock_guarded_delete.assert_not_called()
     mock_users.assert_not_called()
 
 
@@ -1042,16 +1045,30 @@ def test_batch_delete_groups_unauthorized_role(mock_get_user, mock_user_info):
         batch_delete_groups(group_ids=[1], user_id="test_user")
 
 
+def _tenant_group(group_id, group_path, tenant_id="test_tenant"):
+    """Build a group row that carries the tenant of the mocked caller."""
+    return {"group_id": group_id, "group_path": group_path, "tenant_id": tenant_id}
+
+
+def _group_lookup(rows, parent=None):
+    """Answer query_groups for a batch selection (list) and for the new parent (int)."""
+    def _query(group_id):
+        if isinstance(group_id, int):
+            return parent
+        return [row for row in rows if row["group_id"] in group_id]
+
+    return _query
+
+
 @patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
 @patch('management.services.permission.identity.groups.query_groups')
 @patch('management.services.permission.identity.groups.move_group_subtree')
 def test_batch_move_groups_success(mock_move_subtree, mock_query_groups, mock_get_user, mock_user_info):
     """Every selected group moves under the same new parent"""
     mock_get_user.return_value = mock_user_info
-    mock_query_groups.return_value = [
-        {"group_id": 5, "group_path": "/5/"},
-        {"group_id": 6, "group_path": "/6/"},
-    ]
+    mock_query_groups.side_effect = _group_lookup(
+        [_tenant_group(5, "/5/"), _tenant_group(6, "/6/")], parent=_tenant_group(9, "/9/")
+    )
     mock_move_subtree.side_effect = [1, 3]
 
     result = batch_move_groups(group_ids=[5, 6], new_parent_id=9, user_id="test_user")
@@ -1075,7 +1092,7 @@ def test_batch_move_groups_success(mock_move_subtree, mock_query_groups, mock_ge
 def test_batch_move_groups_to_top_level(mock_move_subtree, mock_query_groups, mock_get_user, mock_user_info):
     """Explicit null parent moves every group to top level"""
     mock_get_user.return_value = mock_user_info
-    mock_query_groups.return_value = [{"group_id": 5, "group_path": "/5/"}]
+    mock_query_groups.side_effect = _group_lookup([_tenant_group(5, "/5/")])
     mock_move_subtree.return_value = 1
 
     result = batch_move_groups(group_ids=[5], new_parent_id=None, user_id="test_user")
@@ -1094,10 +1111,9 @@ def test_batch_move_groups_partial_failure(mock_move_subtree, mock_query_groups,
     must not strand the others that the backend already accepted.
     """
     mock_get_user.return_value = mock_user_info
-    mock_query_groups.return_value = [
-        {"group_id": 5, "group_path": "/5/"},
-        {"group_id": 6, "group_path": "/6/"},
-    ]
+    mock_query_groups.side_effect = _group_lookup(
+        [_tenant_group(5, "/5/"), _tenant_group(6, "/6/")], parent=_tenant_group(9, "/9/")
+    )
     mock_move_subtree.side_effect = [1, ValidationError("exceeds max level")]
 
     result = batch_move_groups(group_ids=[5, 6], new_parent_id=9, user_id="test_user")
@@ -1119,10 +1135,9 @@ def test_batch_move_groups_drops_redundant_descendant(mock_move_subtree, mock_qu
     a second time would target a stale path and fail for no reason.
     """
     mock_get_user.return_value = mock_user_info
-    mock_query_groups.return_value = [
-        {"group_id": 5, "group_path": "/5/"},
-        {"group_id": 12, "group_path": "/5/12/"},
-    ]
+    mock_query_groups.side_effect = _group_lookup(
+        [_tenant_group(5, "/5/"), _tenant_group(12, "/5/12/")], parent=_tenant_group(9, "/9/")
+    )
     mock_move_subtree.return_value = 2
 
     result = batch_move_groups(group_ids=[5, 12], new_parent_id=9, user_id="test_user")
@@ -1138,10 +1153,9 @@ def test_batch_move_groups_drops_redundant_descendant(mock_move_subtree, mock_qu
 def test_batch_move_groups_keeps_prefix_lookalike_sibling(mock_move_subtree, mock_query_groups, mock_get_user, mock_user_info):
     """'/1/5/' must not swallow '/1/50/': canonical paths end with a slash"""
     mock_get_user.return_value = mock_user_info
-    mock_query_groups.return_value = [
-        {"group_id": 5, "group_path": "/1/5/"},
-        {"group_id": 50, "group_path": "/1/50/"},
-    ]
+    mock_query_groups.side_effect = _group_lookup(
+        [_tenant_group(5, "/1/5/"), _tenant_group(50, "/1/50/")], parent=_tenant_group(9, "/9/")
+    )
     mock_move_subtree.return_value = 1
 
     result = batch_move_groups(group_ids=[5, 50], new_parent_id=9, user_id="test_user")

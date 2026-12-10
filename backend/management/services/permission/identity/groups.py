@@ -25,7 +25,6 @@ from management.db.identity.group import (
     add_user_to_group,
     check_sibling_name_exists,
     check_user_in_group,
-    count_active_children,
     count_group_users,
     count_users_by_group_ids,
     modify_group,
@@ -36,7 +35,7 @@ from management.db.identity.group import (
     query_groups,
     query_groups_by_tenant,
     query_groups_by_user,
-    remove_group,
+    remove_empty_group,
     remove_group_subtrees,
     remove_user_from_group,
 )
@@ -45,6 +44,89 @@ from management.services.permission.identity import tenants as tenant_service
 from management.services.permission.identity.display import enrich_cas_usernames
 
 logger = logging.getLogger(__name__)
+
+
+def _is_platform_admin(user_info: Dict[str, Any]) -> bool:
+    """SU is the platform administrator and may manage the groups of any tenant."""
+    return has_any_role(roles_from_record(user_info), {"SU"})
+
+
+def _require_group_in_tenant(
+    group: Dict[str, Any], user_info: Dict[str, Any], *, kind: str = "Group"
+) -> None:
+    """
+    Keep tenant administrators inside their own tenant.
+
+    A group outside the caller's tenant is reported as not found: the caller
+    must neither learn that another tenant's group exists nor receive a 401,
+    which the frontend treats as an expired session.
+
+    Args:
+        group (Dict[str, Any]): Active group row
+        user_info (Dict[str, Any]): Caller's user-tenant record
+        kind (str): Noun naming the group in the message, such as "Parent group"
+
+    Raises:
+        NotFoundException: When a caller other than SU addresses a group of
+            another tenant
+    """
+    if _is_platform_admin(user_info):
+        return
+    if str(group.get("tenant_id")) != str(user_info.get("tenant_id")):
+        raise NotFoundException(f"{kind} {group.get('group_id')} not found")
+
+
+def _require_groups_in_tenant(group_ids: List[int], user_info: Dict[str, Any]) -> None:
+    """
+    Require every requested group to exist and to belong to the caller's tenant.
+
+    The whole request is rejected before anything is written, so a selection
+    that mixes the caller's groups with foreign or missing IDs changes nothing.
+
+    Args:
+        group_ids (List[int]): Requested group IDs
+        user_info (Dict[str, Any]): Caller's user-tenant record
+
+    Raises:
+        NotFoundException: When a requested group is missing, or when a caller
+            other than SU requests a group of another tenant
+    """
+    if _is_platform_admin(user_info):
+        return
+    rows_by_id = {row.get("group_id"): row for row in query_groups(list(group_ids))}
+    for group_id in group_ids:
+        group = rows_by_id.get(group_id)
+        if group is None:
+            raise NotFoundException(f"Group {group_id} not found")
+        _require_group_in_tenant(group, user_info)
+
+
+def _raise_delete_rejection(group_id: int, child_count: int, member_count: int) -> None:
+    """
+    Raise the structured rejection for a delete refused inside the tenant lock.
+
+    The counts come from the locked check. Display names are read afterwards
+    because they only decorate the message.
+
+    Raises:
+        ValidationError: With payload reason HAS_CHILDREN or HAS_MEMBERS
+    """
+    if child_count > 0:
+        message = "Delete or move child groups first"
+        payload: Dict[str, Any] = {"reason": "HAS_CHILDREN", "message": message}
+    else:
+        members = get_group_users(group_id)
+        member_names = [member.get("username") or member.get("id") for member in members[:5]]
+        message = f"Group still has {member_count} members: {', '.join(member_names)}. Remove them first"
+        payload = {
+            "reason": "HAS_MEMBERS",
+            "member_count": member_count,
+            "member_names": member_names,
+            "message": message,
+        }
+    error = ValidationError(message)
+    error.payload = payload
+    raise error
 
 
 def get_group_info(group_id: Union[int, str, List[int]]) -> Union[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
@@ -336,7 +418,8 @@ def update_group(group_id: int, updates: Dict[str, Any], user_id: str) -> bool:
         bool: Whether update was successful
 
     Raises:
-        NotFoundException: When user or group not found
+        NotFoundException: When user or group not found, or when an ADMIN
+            addresses a group of another tenant
         UnauthorizedError: When user doesn't have permission
         ValidationError: When group name already exists under the same parent
     """
@@ -353,6 +436,7 @@ def update_group(group_id: int, updates: Dict[str, Any], user_id: str) -> bool:
     group = query_groups(group_id)
     if not group:
         raise NotFoundException(f"Group {group_id} not found")
+    _require_group_in_tenant(group, user_info)
 
     tenant_id = group.get("tenant_id")
 
@@ -383,6 +467,9 @@ def delete_group(group_id: int, user_id: str) -> bool:
 
     Structured rejections carry a .payload dict on the ValidationError so the
     API layer can return a machine-readable reason for frontend localization.
+    The child and member checks run in the same transaction as the delete,
+    under the tenant lock, so a child created concurrently cannot be left
+    behind under a deleted parent.
 
     Args:
         group_id (int): Group ID
@@ -392,7 +479,8 @@ def delete_group(group_id: int, user_id: str) -> bool:
         bool: Whether deletion was successful
 
     Raises:
-        NotFoundException: When user or group not found
+        NotFoundException: When user or group not found, or when an ADMIN
+            addresses a group of another tenant
         UnauthorizedError: When user doesn't have permission
         ValidationError: With payload reason HAS_CHILDREN or HAS_MEMBERS when
             the group still has active child groups or members
@@ -410,39 +498,15 @@ def delete_group(group_id: int, user_id: str) -> bool:
     group = query_groups(group_id)
     if not group:
         raise NotFoundException(f"Group {group_id} not found")
+    _require_group_in_tenant(group, user_info)
 
-    # Reject deletion while active child groups exist.
-    if count_active_children(group_id) > 0:
-        message = "Delete or move child groups first"
-        error = ValidationError(message)
-        error.payload = {"reason": "HAS_CHILDREN", "message": message}
-        raise error
+    outcome = remove_empty_group(group_id=group_id, updated_by=user_id)
+    if not outcome["deleted"]:
+        _raise_delete_rejection(group_id, outcome["child_count"], outcome["member_count"])
 
-    # Reject deletion while members remain; list up to five display names.
-    member_count = count_group_users(group_id)
-    if member_count > 0:
-        members = get_group_users(group_id)
-        member_names = [member.get("username") or member.get("id") for member in members[:5]]
-        message = f"Group still has {member_count} members: {', '.join(member_names)}. Remove them first"
-        error = ValidationError(message)
-        error.payload = {
-            "reason": "HAS_MEMBERS",
-            "member_count": member_count,
-            "member_names": member_names,
-            "message": message,
-        }
-        raise error
+    logger.info(f"Deleted group {group_id} by user {user_id}")
 
-    # Delete group
-    success = remove_group(
-        group_id=group_id,
-        updated_by=user_id
-    )
-
-    if success:
-        logger.info(f"Deleted group {group_id} by user {user_id}")
-
-    return success
+    return True
 
 
 def move_group(group_id: int, new_parent_id: Optional[int], user_id: str) -> Dict[str, Any]:
@@ -462,7 +526,8 @@ def move_group(group_id: int, new_parent_id: Optional[int], user_id: str) -> Dic
         Dict[str, Any]: group_id, parent_group_id, group_path and updated_count
 
     Raises:
-        NotFoundException: When user, group or new parent not found
+        NotFoundException: When user, group or new parent not found, or when an
+            ADMIN addresses a group of another tenant
         UnauthorizedError: When user doesn't have permission
         ValidationError: On cross-tenant parent, cycle, sibling name duplicate,
             or a move that would exceed the level limit
@@ -475,6 +540,14 @@ def move_group(group_id: int, new_parent_id: Optional[int], user_id: str) -> Dic
     user_role = roles_from_record(user_info)
     if not has_any_role(user_role, GROUP_MANAGE_ROLES):
         raise UnauthorizedError(f"User role {user_role} not authorized to move groups")
+
+    # An ADMIN may only move a group of their own tenant. The new parent is
+    # covered as well: move_group_subtree requires it to share the group's
+    # tenant.
+    group = query_groups(group_id)
+    if not group:
+        raise NotFoundException(f"Group {group_id} not found")
+    _require_group_in_tenant(group, user_info)
 
     updated_count = move_group_subtree(group_id=group_id, new_parent_id=new_parent_id, updated_by=user_id)
     group = query_groups(group_id) or {}
@@ -509,7 +582,8 @@ def batch_delete_groups(group_ids: List[int], user_id: str) -> Dict[str, Any]:
             and the requested_count that was asked for
 
     Raises:
-        NotFoundException: When the user or none of the requested groups exists
+        NotFoundException: When the user or none of the requested groups exists,
+            or when an ADMIN requests a missing group or a group of another tenant
         UnauthorizedError: When user doesn't have permission
         ValidationError: When no group ID is supplied
     """
@@ -524,6 +598,10 @@ def batch_delete_groups(group_ids: List[int], user_id: str) -> Dict[str, Any]:
     user_role = roles_from_record(user_info)
     if not has_any_role(user_role, GROUP_MANAGE_ROLES):
         raise UnauthorizedError(f"User role {user_role} not authorized to delete groups")
+
+    # A tenant administrator may only delete groups of their own tenant. The
+    # check precedes the cascade, which looks groups up by ID alone.
+    _require_groups_in_tenant(group_ids, user_info)
 
     result = remove_group_subtrees(group_ids=group_ids, updated_by=user_id)
 
@@ -561,7 +639,9 @@ def batch_move_groups(group_ids: List[int], new_parent_id: Optional[int], user_i
             group_id plus reason), moved_count and failed_count
 
     Raises:
-        NotFoundException: When the user does not exist
+        NotFoundException: When the user does not exist, or when an ADMIN
+            requests a missing group, a group of another tenant, or a missing
+            or foreign parent group
         UnauthorizedError: When user doesn't have permission
         ValidationError: When no group ID is supplied
     """
@@ -576,6 +656,18 @@ def batch_move_groups(group_ids: List[int], new_parent_id: Optional[int], user_i
     user_role = roles_from_record(user_info)
     if not has_any_role(user_role, GROUP_MANAGE_ROLES):
         raise UnauthorizedError(f"User role {user_role} not authorized to move groups")
+
+    # A tenant administrator may only move groups of their own tenant, and
+    # only under a parent of that tenant. move_group_subtree already requires
+    # the parent to share the moved group's tenant, so the groups alone would
+    # be enough; checking the parent here reports it before any group has
+    # moved instead of as one rejection per group.
+    _require_groups_in_tenant(group_ids, user_info)
+    if new_parent_id is not None and not _is_platform_admin(user_info):
+        parent = query_groups(new_parent_id)
+        if not parent:
+            raise NotFoundException(f"Parent group {new_parent_id} not found")
+        _require_group_in_tenant(parent, user_info, kind="Parent group")
 
     requested = query_groups(list(dict.fromkeys(group_ids)))
     requested_rows = requested if isinstance(requested, list) else []

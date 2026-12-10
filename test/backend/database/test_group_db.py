@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../.."))
 
 import pytest
 from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 
@@ -2163,22 +2164,26 @@ def _install_subtree_queries(session, roots, subtree, deleted, unbound):
     return delete_filtered, member_filtered
 
 
-def _forget_model_call_history():
-    """Clear call history on the module-level model mocks shared by every test in this file."""
+@pytest.fixture
+def model_mocks(monkeypatch):
+    """Install private model doubles and expose the SQLAlchemy calls they record.
+
+    The module-level doubles exist only when this file is imported on its own:
+    a file collected earlier may already have loaded the real module, whose
+    model class records nothing. Fresh doubles per test work in both orders.
+    """
     from management.db.identity import group as module
 
-    module.TenantGroupInfo.group_path.like.reset_mock()
-    module.TenantGroupInfo.group_id.in_.reset_mock()
-    module.TenantGroupUser.group_id.in_.reset_mock()
-    module.or_.reset_mock()
+    group_model, member_model, or_mock = MagicMock(), MagicMock(), MagicMock()
+    monkeypatch.setattr(module, "TenantGroupInfo", group_model)
+    monkeypatch.setattr(module, "TenantGroupUser", member_model)
+    monkeypatch.setattr(module, "or_", or_mock)
+    return SimpleNamespace(group=group_model, member=member_model, or_=or_mock)
 
 
-def test_remove_group_subtrees_cascades_and_unbinds_members(monkeypatch, mock_session):
+def test_remove_group_subtrees_cascades_and_unbinds_members(monkeypatch, mock_session, model_mocks):
     """Roots, every active descendant and their memberships are removed in one transaction."""
-    from management.db.identity import group as module
-
     session, _ = mock_session
-    _forget_model_call_history()
     root = _hierarchy_row(5, "/1/5/")
     child = _hierarchy_row(12, "/1/5/12/")
     grandchild = _hierarchy_row(13, "/1/5/12/13/")
@@ -2193,11 +2198,11 @@ def test_remove_group_subtrees_cascades_and_unbinds_members(monkeypatch, mock_se
     # Group lookup, subtree scan and group UPDATE read TenantGroupInfo; the
     # membership UPDATE switches to TenantGroupUser.
     assert [call.args[0] for call in session.query.call_args_list] == [
-        module.TenantGroupInfo, module.TenantGroupInfo, module.TenantGroupInfo, module.TenantGroupUser
+        model_mocks.group, model_mocks.group, model_mocks.group, model_mocks.member
     ]
     # Both UPDATE statements target the same collected groups.
-    assert module.TenantGroupInfo.group_id.in_.call_args.args[0] == [5, 12, 13]
-    assert module.TenantGroupUser.group_id.in_.call_args.args[0] == [5, 12, 13]
+    assert model_mocks.group.group_id.in_.call_args.args[0] == [5, 12, 13]
+    assert model_mocks.member.group_id.in_.call_args.args[0] == [5, 12, 13]
     for filtered in (delete_filtered, member_filtered):
         assert filtered.update.call_args.args[0] == {"delete_flag": "Y", "updated_by": "admin"}
         assert filtered.update.call_args.kwargs["synchronize_session"] is False
@@ -2230,12 +2235,9 @@ def test_remove_group_subtrees_orders_roots_before_descendants(monkeypatch, mock
     assert result["unbound_member_count"] == 0
 
 
-def test_remove_group_subtrees_builds_canonical_path_prefixes(monkeypatch, mock_session):
+def test_remove_group_subtrees_builds_canonical_path_prefixes(monkeypatch, mock_session, model_mocks):
     """Each root contributes one "<path>%" prefix; a root without a stored path uses "/<id>/"."""
-    from management.db.identity import group as module
-
     session, _ = mock_session
-    _forget_model_call_history()
     nested = _hierarchy_row(5, "/1/5/")
     lookalike = _hierarchy_row(50, "/1/50/")
     top_level = _hierarchy_row(3, "/3/")
@@ -2248,12 +2250,12 @@ def test_remove_group_subtrees_builds_canonical_path_prefixes(monkeypatch, mock_
 
     # The stored paths are used verbatim, so the look-alike keeps its own prefix
     # instead of being collected under "/1/5/".
-    assert [call.args[0] for call in module.TenantGroupInfo.group_path.like.call_args_list] == [
+    assert [call.args[0] for call in model_mocks.group.group_path.like.call_args_list] == [
         "/1/5/%", "/1/50/%", "/3/%", "/9/%"
     ]
     # One OR clause per root path, and the scan also keeps the requested IDs.
-    assert len(module.or_.call_args.args) == 4
-    assert module.TenantGroupInfo.group_id.in_.call_args_list[1].args[0] == [5, 50, 3, 9]
+    assert len(model_mocks.or_.call_args.args) == 4
+    assert model_mocks.group.group_id.in_.call_args_list[1].args[0] == [5, 50, 3, 9]
     # The fallback makes the legacy row a level-1 group ordered after root 3 by ID.
     assert result["deleted_group_ids"] == [3, 9, 5, 50]
 
