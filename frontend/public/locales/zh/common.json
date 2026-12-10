@@ -5295,6 +5295,7 @@
   "tenantResources.groups.selectedMemberCount": "已选择 {{count}} 个成员",
   "tenantResources.groups.batchRemoveConfirm": "确定把选中的 {{count}} 个成员移出「{{name}}」？",
   "tenantResources.groups.batchRemoveDone": "已移除 {{count}} 个成员",
+  "tenantResources.groups.batchRemovePartiallyDone": "已移除 {{removed}} 个成员，另有 {{skipped}} 个此前已被移除",
   "tenantResources.groups.clearSelection": "取消选择",
   "tenantResources.groups.targetGroups": "加入用户组",
   "tenantResources.groups.selectTargetGroups": "选择要加入的用户组",

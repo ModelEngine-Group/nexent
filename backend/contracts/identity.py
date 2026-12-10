@@ -297,6 +297,14 @@ class GroupMembersUpdateRequest(BaseModel):
     )
 
 
+class GroupMembersBatchRemoveRequest(BaseModel):
+    """Request model for removing several members from one group in one call"""
+
+    user_ids: List[str] = Field(
+        ..., min_length=1, description="User IDs to remove from the group"
+    )
+
+
 class SetDefaultGroupRequest(BaseModel):
     """Request model for setting tenant's default group"""
 

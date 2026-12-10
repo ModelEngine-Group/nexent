@@ -2,6 +2,7 @@
 """The management group router and the pre-login config route as seen by the Gateway."""
 
 import ast
+import hashlib
 import json
 from pathlib import Path
 
@@ -54,7 +55,7 @@ def _group_router_routes():
 
 def test_group_router_declares_the_expected_number_of_routes():
     """Guards the parametrized checks below against an empty route harvest."""
-    assert len(_group_router_routes()) == 16
+    assert len(_group_router_routes()) == 17
 
 
 @pytest.mark.parametrize("method,path", _group_router_routes())
@@ -79,6 +80,7 @@ def test_every_group_router_route_reaches_the_gateway(method, path):
 @pytest.mark.parametrize("method,path", [
     ("POST", "/api/groups/batch/delete"),
     ("PUT", "/api/groups/batch/parent"),
+    ("POST", "/api/groups/{group_id}/members/batch/delete"),
 ])
 def test_group_batch_routes_have_their_own_snapshot_rows(method, path):
     rows = _snapshot_rows(method, path)
@@ -88,6 +90,18 @@ def test_group_batch_routes_have_their_own_snapshot_rows(method, path):
     assert rows[0]["target"] == "management"
     assert rows[0]["source"] == "backend/management/api/identity/group.py"
     assert rows[0]["credential_kinds"] == ["session"]
+
+
+def test_batch_member_removal_row_is_the_digest_of_its_own_route():
+    """The row is keyed by its method, path and transport, like every other row.
+
+    A copied route_id from a neighbouring row would load a document with two
+    different routes under one ID only until the registry validates it.
+    """
+    rows = _snapshot_rows("POST", "/api/groups/{group_id}/members/batch/delete")
+    digest = hashlib.sha256(b"POST /api/groups/{group_id}/members/batch/delete http").hexdigest()
+
+    assert rows[0]["route_id"] == f"route-{digest[:16]}"
 
 
 def test_group_parent_template_still_matches_a_group_id():
@@ -119,6 +133,7 @@ def _gateway_app(*, identity_lookup=None, transport):
 @pytest.mark.parametrize("method,path,body", [
     ("POST", "/api/groups/batch/delete", {"group_ids": [7]}),
     ("PUT", "/api/groups/batch/parent", {"group_ids": [7], "parent_group_id": 9}),
+    ("POST", "/api/groups/7/members/batch/delete", {"user_ids": ["a"]}),
 ])
 @pytest.mark.asyncio
 async def test_group_batch_routes_need_a_session_instead_of_being_unknown(method, path, body):
@@ -171,3 +186,45 @@ async def test_deployment_version_is_forwarded_without_a_session():
     assert response.status_code == httpx.codes.OK
     assert response.json() == {"deployment_version": "full"}
     assert len(upstream_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_batch_member_removal_is_forwarded_to_management_for_a_session(monkeypatch):
+    """A signed-in request to the new route reaches Management with its selection in the body.
+
+    Without a row of its own the Gateway would answer 404 before the request
+    left it, whatever the Management router declares.
+    """
+    actor = {"kind": "session", "user_id": "admin-a", "tenant_id": "tenant-a", "roles": ["ADMIN"]}
+    forwarded = []
+
+    async def resolve(*args, **kwargs):
+        return actor
+
+    monkeypatch.setattr("gateway.application.resolve_identity", resolve)
+
+    async def upstream(request):
+        # The Gateway streams both bodies, so the request is read once here and
+        # the response is handed over as a stream that is still unread.
+        forwarded.append((request.method, request.url.path, await request.aread()))
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            stream=httpx.ByteStream(
+                b'{"message":"Group members removed successfully",'
+                b'"data":{"group_id":7,"removed_count":1,"requested_count":1}}'
+            ),
+        )
+
+    app = _gateway_app(identity_lookup=resolve, transport=httpx.MockTransport(upstream))
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/api/groups/7/members/batch/delete", json={"user_ids": ["a"]}
+            )
+
+    assert response.status_code == httpx.codes.OK
+    assert response.json()["data"]["removed_count"] == 1
+    assert forwarded == [("POST", "/api/groups/7/members/batch/delete", b'{"user_ids":["a"]}')]

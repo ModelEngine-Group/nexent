@@ -10,7 +10,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from starlette.responses import JSONResponse
 
-from contracts.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, GroupTreeRequest, GroupMoveRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest, GroupBatchDeleteRequest, GroupBatchMoveRequest
+from contracts.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, GroupTreeRequest, GroupMoveRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest, GroupMembersBatchRemoveRequest, GroupBatchDeleteRequest, GroupBatchMoveRequest
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
 from management.services.permission.identity.session import authenticate, get_current_user_id
 from management.utils.managed_read import managed_read
@@ -20,7 +20,7 @@ from management.services.permission.identity.groups import (
     add_user_to_single_group, remove_user_from_single_group, get_group_users,
     add_user_to_groups, get_tenant_default_group_id, set_tenant_default_group_id,
     get_groups_by_tenant, get_group_tree, update_group_members,
-    batch_delete_groups, batch_move_groups
+    batch_delete_groups, batch_move_groups, remove_group_members
 )
 from management.services.permission.identity.tenants import get_tenant_info
 from management.services.permission.identity.session import get_current_user_id
@@ -659,6 +659,72 @@ async def update_group_members_endpoint(
     except Exception as exc:
         logger.error(f"Unexpected error during group members update: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to update group members")
+
+
+@router.post("/{group_id}/members/batch/delete")
+async def remove_group_members_endpoint(
+    group_id: int,
+    request: GroupMembersBatchRemoveRequest,
+    http_request: Request,
+    authorization: Optional[str] = Header(None),
+) -> JSONResponse:
+    """
+    Remove the selected members of a group in one call.
+
+    Unlike the member update above, the request names only the users to
+    remove. Memberships that are not named stay as they are, so a member
+    added or removed by someone else while the caller was deciding is neither
+    dropped nor restored.
+
+    Args:
+        group_id: Group identifier
+        request: Request containing the user IDs to remove
+        authorization: Bearer token for authentication
+
+    Returns:
+        JSONResponse: Removed membership count and the number of users requested
+    """
+    try:
+        # Get current user ID from token
+        current_user_id, operator_tenant_id = get_current_user_id(authorization)
+
+        # Remove the selected members only
+        result = remove_group_members(
+            group_id=group_id, user_ids=request.user_ids, current_user_id=current_user_id
+        )
+
+        logger.info(f"Removed {result['removed_count']} selected members of group {group_id} by user {current_user_id}")
+
+        record_security_event(
+            "group_member_batch_remove",
+            request=http_request,
+            user_id=current_user_id,
+            tenant_id=operator_tenant_id,
+            details={
+                "group_id": group_id,
+                "requested_count": result["requested_count"],
+                "removed_count": result["removed_count"],
+                "user_ids": request.user_ids[:20],
+            },
+        )
+        return JSONResponse(
+            status_code=HTTPStatus.OK, content={"message": "Group members removed successfully", "data": result}
+        )
+
+    except NotFoundException as exc:
+        logger.warning(f"Group not found for batch member removal: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc))
+    except ValidationError as exc:
+        logger.warning(f"Batch member removal validation error: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
+    except UnauthorizedError as exc:
+        logger.warning(f"Unauthorized batch member removal attempt: {str(exc)}")
+        # A signed-in caller without the required role keeps their session:
+        # 401 would make the frontend treat it as expired.
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc))
+    except Exception as exc:
+        logger.error(f"Unexpected error during batch member removal: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to remove group members")
 
 
 @router.post("/members/batch")

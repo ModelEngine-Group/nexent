@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-709-rows",
+  "revision": "generated-710-rows",
   "routes": [
     {
       "method": "GET",
@@ -2869,6 +2869,17 @@
       "target": "management",
       "source": "backend/management/api/identity/group.py",
       "route_id": "route-ba52927e00b73335",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/groups/{group_id}/members/batch/delete",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-8230c52dbd028f34",
       "credential_kinds": [
         "session"
       ]

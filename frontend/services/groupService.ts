@@ -450,7 +450,12 @@ export async function batchMoveGroups(
 }
 
 /**
- * Update group members by setting the exact list of users
+ * Update group members by setting the exact list of users.
+ *
+ * This replaces the whole member list of the group. It must not be used to
+ * remove a selection: the callers only know the members they saw earlier, so
+ * a member added since then would be removed and one removed since then
+ * added back. Use removeGroupMembers for that.
  */
 export async function updateGroupMembers(
   groupId: number,
@@ -476,6 +481,44 @@ export async function updateGroupMembers(
       throw error;
     }
     throw new ApiError(500, "Failed to update group members");
+  }
+}
+
+/** Result of removing several selected members from one group. */
+export interface BatchRemoveGroupMembersResult {
+  group_id: number;
+  /** Memberships that ended. A selected user who was no longer a member is not counted. */
+  removed_count: number;
+  /** Distinct users the request named. */
+  requested_count: number;
+}
+
+/**
+ * Remove the selected members from a group in a single call.
+ *
+ * Only the selected user IDs are sent, so the members of the group that the
+ * caller did not select are neither read nor changed by this request.
+ */
+export async function removeGroupMembers(
+  groupId: number,
+  userIds: string[]
+): Promise<BatchRemoveGroupMembersResult> {
+  try {
+    const response = await fetchWithAuth(
+      API_ENDPOINTS.groups.batchRemoveMembers(groupId),
+      {
+        method: "POST",
+        body: JSON.stringify({ user_ids: userIds }),
+      }
+    );
+
+    const result = await response.json();
+    return result.data;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
+    throw new ApiError(500, "Failed to remove group members");
   }
 }
 

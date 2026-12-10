@@ -5357,6 +5357,7 @@
   "tenantResources.groups.selectedMemberCount": "{{count}} members selected",
   "tenantResources.groups.batchRemoveConfirm": "Remove the {{count}} selected members from \"{{name}}\"?",
   "tenantResources.groups.batchRemoveDone": "Removed {{count}} members",
+  "tenantResources.groups.batchRemovePartiallyDone": "Removed {{removed}} members. {{skipped}} others had already been removed",
   "tenantResources.groups.clearSelection": "Clear selection",
   "tenantResources.groups.targetGroups": "Join groups",
   "tenantResources.groups.selectTargetGroups": "Select the groups to join",

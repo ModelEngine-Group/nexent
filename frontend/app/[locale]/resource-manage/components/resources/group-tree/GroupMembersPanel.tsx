@@ -34,8 +34,8 @@ import { roleLabelKey } from "@/lib/roles";
 import {
   addUserToGroups,
   getGroupMembers,
+  removeGroupMembers,
   removeUserFromGroup,
-  updateGroupMembers,
   type Group,
 } from "@/services/groupService";
 import type { User } from "@/services/userService";
@@ -343,19 +343,20 @@ export default function GroupMembersPanel({
   /**
    * Unbind every selected member from this group in one request.
    *
-   * PUT /groups/{id}/members replaces the whole direct-member list, so sending
-   * the remaining ids removes the selection atomically instead of firing one
-   * DELETE per row.
+   * Only the selected user IDs are sent. The members shown in the table are a
+   * snapshot from when it was loaded, so they must not be used to work out
+   * who stays: someone else may have added or removed a member since then.
+   * Replacing the whole member list with the snapshot minus the selection
+   * would remove the one who was added and add back the one who was removed.
    */
   const handleBatchRemove = () => {
-    const removingIds = new Set(selectedMemberIds);
-    const remainingIds = members
-      .filter((member) => !removingIds.has(member.id))
-      .map((member) => member.id);
+    // The selection as the confirmation describes it, taken when the dialog
+    // opens rather than when it is confirmed.
+    const removingIds = [...selectedMemberIds];
     confirm({
       title: t("tenantResources.groups.batchRemoveConfirm", {
         name: group.group_name,
-        count: selectedMemberIds.length,
+        count: removingIds.length,
       }),
       content: "",
       okText: t("common.confirm"),
@@ -363,12 +364,26 @@ export default function GroupMembersPanel({
       onOk: async () => {
         setRemoving(true);
         try {
-          await updateGroupMembers(group.group_id, remainingIds);
-          message.success(
-            t("tenantResources.groups.batchRemoveDone", {
-              count: selectedMemberIds.length,
-            })
-          );
+          const {
+            removed_count: removedCount,
+            requested_count: requestedCount,
+          } = await removeGroupMembers(group.group_id, removingIds);
+          // The count comes from the backend: a selected member whom someone
+          // else already removed is not counted, and is not restored.
+          if (removedCount < requestedCount) {
+            message.info(
+              t("tenantResources.groups.batchRemovePartiallyDone", {
+                removed: removedCount,
+                skipped: requestedCount - removedCount,
+              })
+            );
+          } else {
+            message.success(
+              t("tenantResources.groups.batchRemoveDone", {
+                count: removedCount,
+              })
+            );
+          }
           setSelectedMemberIds([]);
           await refreshMembers();
           onChanged();

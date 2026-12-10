@@ -38,6 +38,7 @@ from management.db.identity.group import (
     remove_empty_group,
     remove_group_subtrees,
     remove_user_from_group,
+    remove_users_from_group,
 )
 from management.db.identity.user_tenant import get_user_tenant_by_user_id, get_user_tenant_in_tenant
 from management.services.permission.identity import tenants as tenant_service
@@ -841,6 +842,66 @@ def remove_user_from_single_group(group_id: int, user_id: str, current_user_id: 
         logger.info(f"Removed user {user_id} from group {group_id} by user {current_user_id}")
 
     return success
+
+
+def remove_group_members(group_id: int, user_ids: List[str], current_user_id: str) -> Dict[str, Any]:
+    """
+    Remove the selected members of a group and no other membership.
+
+    The request names the users to remove and nothing else, so it does not
+    depend on a member list read earlier. A member whom someone else added in
+    the meantime is not named and stays. A selected member whom someone else
+    already removed is not re-added, which a request that replaces the whole
+    member list would do. Memberships in other groups are never touched.
+
+    Args:
+        group_id (int): Group ID
+        user_ids (List[str]): Users to remove from the group
+        current_user_id (str): Current user ID performing the action
+
+    Returns:
+        Dict[str, Any]: group_id, removed_count (memberships that ended) and
+            requested_count (distinct users the request named)
+
+    Raises:
+        ValidationError: When no user ID is supplied
+        NotFoundException: When the user or the group is not found, or when an
+            ADMIN addresses a group of another tenant
+        UnauthorizedError: When user doesn't have permission
+    """
+    if not user_ids:
+        raise ValidationError("user_ids is required for batch member removal")
+
+    # Check user permission
+    user_info = get_user_tenant_by_user_id(current_user_id)
+    if not user_info:
+        raise NotFoundException(f"User {current_user_id} not found")
+
+    user_role = roles_from_record(user_info)
+    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+        raise UnauthorizedError(f"User role {user_role} not authorized to manage group memberships")
+
+    # An ADMIN may only change the members of a group of their own tenant.
+    group = query_groups(group_id)
+    if not group:
+        raise NotFoundException(f"Group {group_id} not found")
+    _require_group_in_tenant(group, user_info)
+
+    requested_count = len(set(user_ids))
+    removed_count = remove_users_from_group(
+        group_id=group_id, user_ids=list(user_ids), updated_by=current_user_id
+    )
+
+    logger.info(
+        f"Removed {removed_count} of {requested_count} selected members "
+        f"from group {group_id} by user {current_user_id}"
+    )
+
+    return {
+        "group_id": group_id,
+        "removed_count": removed_count,
+        "requested_count": requested_count,
+    }
 
 
 def get_group_users(group_id: int, *, tenant_id: str | None = None) -> List[Dict[str, Any]]:

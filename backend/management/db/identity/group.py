@@ -599,6 +599,44 @@ def remove_user_from_group(group_id: int, user_id: str, updated_by: Optional[str
         return result > 0
 
 
+def remove_users_from_group(
+    group_id: int, user_ids: List[str], updated_by: Optional[str] = None
+) -> int:
+    """
+    Soft delete the memberships of the selected users of one group.
+
+    Only the membership rows named in user_ids are written. The memberships
+    of other users, including users added after the caller read the group, are
+    neither read nor changed, and no membership is created: a listed user who
+    is not an active member simply contributes nothing to the result.
+
+    Args:
+        group_id (int): Group ID
+        user_ids (List[str]): Users whose membership of the group ends
+        updated_by (Optional[str]): User performing the removal
+
+    Returns:
+        int: Number of memberships removed; a user who was not an active
+            member is not counted
+    """
+    if not user_ids:
+        return 0
+    with get_db_session() as session:
+        update_data: Dict[str, Any] = {"delete_flag": "Y"}
+        if updated_by:
+            update_data["updated_by"] = updated_by
+
+        return (
+            session.query(TenantGroupUser)
+            .filter(
+                TenantGroupUser.group_id == group_id,
+                TenantGroupUser.user_id.in_(user_ids),
+                TenantGroupUser.delete_flag == "N",
+            )
+            .update(update_data, synchronize_session=False)
+        )
+
+
 def query_group_users(group_id: int) -> List[Dict[str, Any]]:
     """
     Query all users in a group

@@ -1001,6 +1001,8 @@ export const API_ENDPOINTS = {
     addMember: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/members`,
     removeMember: (groupId: number, userId: string) =>
       `${API_BASE_URL}/groups/${groupId}/members/${userId}`,
+    batchRemoveMembers: (groupId: number) =>
+      `${API_BASE_URL}/groups/${groupId}/members/batch/delete`,
     default: (tenantId: string) =>
       `${API_BASE_URL}/groups/tenants/${tenantId}/default`,
   },
