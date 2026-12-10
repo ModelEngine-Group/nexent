@@ -56,6 +56,7 @@ def test_ut_sdk_fps_007_loads_resources_by_actual_coordinates():
         (("zh", "../agent/manager"), ValueError),
         (("zh", "agent/../../secret"), ValueError),
         (("zh", "agent/missing"), FileNotFoundError),
+        (("zh", "core/nl2agent"), FileNotFoundError),
     ],
 )
 def test_ut_sdk_fps_007_invalid_coordinates_fail_explicitly(coordinates, error):
@@ -142,25 +143,6 @@ def test_ut_sdk_fps_010_meta_and_agent_paths_replace_old_layout():
             assert load_prompt(language, path) == yaml.safe_load(
                 (PROMPTS / language / f"{path}.yaml").read_text(encoding="utf-8")
             )
-
-
-@pytest.mark.parametrize("language", ["en", "zh"])
-def test_legacy_core_coordinates_read_the_reorganized_resources(language):
-    from nexent.core.prompts import load_prompt
-
-    for legacy, current in (
-        ("artifact", "shared/artifact"),
-        ("code_clarification", "shared/code_clarification"),
-        ("jiuwen", "jiuwen/chat"),
-        ("smolagents", "smolagents/chat"),
-    ):
-        assert load_prompt(language, f"core/{legacy}.yaml") == load_prompt(language, f"cores/{current}")
-    previous = load_prompt(language, "core/nl2agent")
-    assert previous == {
-        **load_prompt(language, "cores/jiuwen/nl2agent"),
-        **load_prompt(language, "cores/smolagents/nl2agent"),
-        **load_prompt(language, "cores/shared/nl2agent"),
-    }
 
 
 def test_ut_sdk_fps_011_languages_have_matching_paths_fields_and_jinja_variables():
