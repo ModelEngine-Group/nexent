@@ -107,21 +107,16 @@ def update_config_by_id(config_id: int, update_data: Dict[str, Any]) -> bool:
             return False
 
 
-def soft_delete_all_configs_by_user_id(user_id: str, actor: str) -> bool:
+def soft_delete_all_configs_by_user_id(user_id: str, actor: str, *, db_session=None) -> bool:
     """Soft-delete all memory user config records for a user."""
-    with get_db_session() as session:
-        try:
+    try:
+        with get_db_session(db_session) as session:
             session.query(MemoryUserConfig).filter(
                 MemoryUserConfig.user_id == user_id,
                 MemoryUserConfig.delete_flag == "N",
-            ).update(
-                {
-                    "delete_flag": "Y",
-                    "updated_by": actor,
-                }
-            )
-            session.commit()
-            return True
-        except Exception:
-            session.rollback()
-            return False
+            ).update({"delete_flag": "Y", "updated_by": actor})
+        return True
+    except Exception:
+        if db_session is not None:
+            raise
+        return False

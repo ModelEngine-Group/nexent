@@ -1,0 +1,50 @@
+schema_version: '1.0'
+stage: D2
+module: AUTH-IDENTITY
+case:
+  case_id: USER-IMPORT-D2-002
+  feature_id: USER-IMPORT
+  business_rule_ids:
+  - USER-IMPORT-RULE-001
+  - USER-IMPORT-RULE-002
+  - USER-IMPORT-RULE-006
+  - USER-IMPORT-RULE-008
+  - USER-IMPORT-RULE-009
+  title: Workbook template and read-only preview
+  type: API-IT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Workbook template and read-only preview.
+  preconditions:
+  - Synthetic tenant and administrator in a disposable PostgreSQL database.
+  test_data:
+    profile: Owned workbook fixtures and tenant-local accounts.
+  steps:
+  - order: 1
+    action: "Download a template and preview workbooks with valid, duplicate, unknown, and excessive input."
+    expected: "The template has five ordered columns. Preview identifies inserts, updates and each problem, and exports only problem rows. A workbook with 501 rows is rejected."
+  - order: 2
+    action: "Attempt execution of an invalid preview and access as a non-administrator or another administrator."
+    expected: "The service rejects invalid execution and denies access outside the owning administrator and tenant. No account or group memberships are written."
+  expected_results: &results
+  - "The template has five ordered columns. Preview identifies inserts, updates and each problem, and exports only problem rows. A workbook with 501 rows is rejected."
+  - "The service rejects invalid execution and denies access outside the owning administrator and tenant. No account or group memberships are written."
+  forbidden_side_effects:
+  - Existing accounts and data outside the synthetic fixture, and existing password values, stay unchanged.
+  acceptance:
+  - id: AC-01
+    description: "The template has five ordered columns. Preview identifies inserts, updates and each problem, and exports only problem rows. A workbook with 501 rows is rejected."
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: "The service rejects invalid execution and denies access outside the owning administrator and tenant. No account or group memberships are written."
+    steps: [2]
+    expected_results: [2]
+  contract:
+    protocol: HTTP API
+    request_expectations:
+    - "Download a template and preview workbooks with valid, duplicate, unknown, and excessive input."
+    - "Attempt execution of an invalid preview and access as a non-administrator or another administrator."
+    response_expectations: *results

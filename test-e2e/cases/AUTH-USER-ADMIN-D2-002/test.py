@@ -1,0 +1,168 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""D2: atomic managed-user deletion with real account and grant persistence."""
+
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from local_auth_http import bearer, native_runtime, runtime
+from managed_user_http import add_bulk_schema, create_user, user_admin
+
+pytestmark = [pytest.mark.case_id("AUTH-USER-ADMIN-D2-002"), pytest.mark.stage("D2")]
+TENANT = "tenant-native"
+BATCH = "/api/users/batch-delete"
+
+
+def selection(*uids):
+    return {"tenant_id": TENANT, "user_ids": list(uids)}
+
+
+def test_batch_rejects_invalid_selection_limit_and_busy_tenant(user_admin):
+    from management.db.identity.account import get_account
+    from management.services.permission.identity.managed_deletion import bulk_user_operation
+
+    actor, token = create_user(user_admin, "delete-su", "SU")
+    admin, _ = create_user(user_admin, "last-admin", "ADMIN")
+    regular, regular_token = create_user(user_admin, "delete-user")
+    owner, _ = create_user(user_admin, "delete-owner", "ASSET_OWNER")
+    second_su, _ = create_user(user_admin, "delete-second-su", "SU")
+    headers = bearer(token)
+
+    blocked = user_admin.post(BATCH, headers=headers, json=selection(actor, regular, owner, second_su))
+    assert blocked.status_code == 409
+    assert {x["user_id"]: x["reason"] for x in blocked.json()["details"]["users"]} == {
+        actor: "current_account", owner: "asset_owner", second_su: "super_admin",
+    }
+    assert user_admin.delete(f"/api/users/{owner}", headers=headers).status_code == 409
+    last_admin = user_admin.post(BATCH, headers=headers, json=selection(regular, admin))
+    assert last_admin.status_code == 409
+    assert last_admin.json()["code"] == "USER_LAST_ADMIN"
+    assert user_admin.post(BATCH, headers=headers, json=selection(*([regular] * 501))).status_code == 422
+    assert user_admin.post(BATCH, headers=bearer(regular_token), json=selection(actor)).status_code == 403
+    with bulk_user_operation(TENANT):
+        busy = user_admin.post(BATCH, headers=headers, json=selection(regular))
+        assert busy.status_code == 409
+        assert busy.json()["code"] == "USER_BULK_OPERATION_RUNNING"
+    assert get_account(admin) is not None and get_account(regular) is not None
+
+
+@pytest.mark.parametrize("use_aidp", [False, True], ids=["elasticsearch", "aidp"])
+def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partial_writes(
+    user_admin, monkeypatch, use_aidp,
+):
+    from sqlalchemy import text
+
+    from infrastructure.rdb.client import get_db_session
+    from management.db.identity.account import get_account
+    from management.db.identity.local_session import is_local_session_active
+    from management.services.knowledge_base.providers import shared_aidp
+    from management.services.permission.identity import managed_deletion
+    from management.services.permission.identity.session import extract_session_id_from_authorization
+
+    add_bulk_schema()
+    prefix = "aidp" if use_aidp else "es"
+    _, token = create_user(user_admin, f"{prefix}-cleanup-admin", "ADMIN")
+    first, first_access = create_user(user_admin, f"{prefix}-cleanup-first")
+    second, _ = create_user(user_admin, f"{prefix}-cleanup-second")
+    headers = bearer(token)
+    original = managed_deletion.delete_managed_user_records
+
+    def reject_second(user_id, actor, db):
+        original(user_id, actor, db)
+        if user_id == second:
+            raise RuntimeError("injected database failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(managed_deletion, "delete_managed_user_records", reject_second)
+        assert user_admin.post(BATCH, headers=headers, json=selection(first, second)).status_code == 500
+    assert get_account(first) is not None and get_account(second) is not None
+    assert user_admin.get("/api/user/session", headers=bearer(first_access)).status_code == 200
+    auth = bearer(first_access)
+    session_id = extract_session_id_from_authorization(auth["Authorization"])
+    assert is_local_session_active(session_id, first)
+
+    params = {"tenant": TENANT, "first": first, "second": second, "prefix": prefix, "offset": 10 if use_aidp else 0}
+    with get_db_session() as db:
+        db.execute(text("""
+            INSERT INTO nexent.knowledge_record_t
+                (knowledge_id, tenant_id, index_name, created_by, updated_by, delete_flag, ingroup_permission, group_ids)
+            VALUES (:offset + 1, :tenant, :prefix || '-kb-private', :first, :first, 'N', 'PRIVATE', '4'),
+                   (:offset + 2, :tenant, :prefix || '-kb-shared', :first, :first, 'N', 'PRIVATE', ''),
+                   (:offset + 3, :tenant, :prefix || '-kb-legacy-shared', :first, :first, 'N', 'EDIT', '4'),
+                   (:offset + 4, :tenant, :prefix || '-kb-private-two', :second, :second, 'N', 'PRIVATE', '')
+        """), params)
+        db.execute(text("""
+            INSERT INTO nexent.aidp_kb_permission_t
+                (tenant_id, kb_id, owner_user_id, ingroup_permission, group_ids, resource_status, delete_flag)
+            VALUES (:tenant, :prefix || '-aidp-private', :first, 'PRIVATE', '[]'::jsonb, 'ACTIVE', 'N'),
+                   (:tenant, :prefix || '-aidp-private-two', :second, 'PRIVATE', '[]'::jsonb, 'ACTIVE', 'N'),
+                   (:tenant, :prefix || '-aidp-legacy-shared', :second, 'READ_ONLY', '[4]'::jsonb, 'ACTIVE', 'N'),
+                   (:tenant, :prefix || '-aidp-unified-shared', :first, 'PRIVATE', '[]'::jsonb, 'ACTIVE', 'N')
+        """), params)
+        db.execute(text("""
+            INSERT INTO nexent.resource_grant_t (tenant_id, resource_type, resource_id)
+            VALUES (:tenant, 'kb', :prefix || '-kb-shared'), (:tenant, 'aidp_kb', :prefix || '-aidp-unified-shared')
+        """), params)
+        db.execute(text("""
+            INSERT INTO nexent.user_token_info_t (token_id, user_id, access_key, created_by, updated_by, delete_flag)
+            VALUES (:offset + 1, :first, :prefix || '-managed-fixture-key', :first, :first, 'N')
+        """), params)
+
+    monkeypatch.setattr(managed_deletion, "ENABLE_AIDP_KNOWLEDGE", use_aidp)
+    fetch_catalog = Mock(return_value={"value": [
+        {"kds_id": f"{prefix}-aidp-private"}, {"id": f"{prefix}-aidp-private-two"},
+        {"kds_id": f"{prefix}-aidp-legacy-shared"}, {"kds_id": f"{prefix}-aidp-unified-shared"},
+    ]})
+    monkeypatch.setattr(shared_aidp.aidp_service, "fetch_all_aidp_knowledge_bases_impl", fetch_catalog)
+    preview = user_admin.post(BATCH + "/preview", headers=headers, json=selection(first, second))
+    assert preview.json()["data"] == {"user_count": 2, "personal_kb_owner_count": 2, "personal_kb_count": 2}
+    if use_aidp:
+        fetch_catalog.assert_called_once()
+        fetch_catalog.side_effect = RuntimeError("AIDP catalog unavailable")
+        unavailable = user_admin.post(BATCH + "/preview", headers=headers, json=selection(first, second))
+        assert unavailable.status_code == 200
+        assert unavailable.json()["data"] == {
+            "user_count": 2, "personal_kb_owner_count": None, "personal_kb_count": None,
+        }
+    else:
+        fetch_catalog.assert_not_called()
+
+    def verify_committed(resource_id):
+        assert get_account(first) is None and get_account(second) is None
+        if not resource_id.endswith("-two"):
+            raise RuntimeError("injected individual cleanup failure")
+
+    async def delete_es(resource_id, *_args, **_kwargs):
+        verify_committed(resource_id)
+
+    def delete_aidp(_tenant_id, resource_id, _owner_id):
+        verify_committed(resource_id)
+        return True
+
+    remove_es = AsyncMock(side_effect=delete_es)
+    remove_aidp = Mock(side_effect=delete_aidp)
+    monkeypatch.setattr(managed_deletion, "get_vector_db_core", lambda: None)
+    monkeypatch.setattr(managed_deletion.KnowledgeBaseManagementService, "full_delete_knowledge_base", remove_es)
+    monkeypatch.setattr(shared_aidp, "delete_personal_aidp_kb", remove_aidp)
+    response = user_admin.post(BATCH, headers=headers, json=selection(first, second))
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["deleted_count"] == 2
+    assert get_account(first) is None and get_account(second) is None
+    assert not is_local_session_active(session_id, first)
+    assert user_admin.get("/api/user/session", headers=bearer(first_access)).status_code == 401
+    if use_aidp:
+        assert [args for args, _ in remove_aidp.call_args_list] == [
+            (TENANT, f"{prefix}-aidp-private", first), (TENANT, f"{prefix}-aidp-private-two", second),
+        ]
+        remove_es.assert_not_awaited()
+        assert fetch_catalog.call_count == 2
+    else:
+        assert [args[0] for args, _ in remove_es.await_args_list] == [f"{prefix}-kb-private", f"{prefix}-kb-private-two"]
+        assert all(kwargs == {"keep_agent_references": True} for _, kwargs in remove_es.await_args_list)
+        remove_aidp.assert_not_called()
+    with get_db_session() as db:
+        assert db.scalar(text("SELECT delete_flag FROM nexent.user_token_info_t WHERE user_id = :uid"),
+                         {"uid": first}) == "Y"
+        assert db.scalar(text(
+            "SELECT count(*) FROM nexent.resource_grant_t WHERE resource_id LIKE :prefix || '-%'",
+        ), params) == 2

@@ -1,0 +1,58 @@
+schema_version: '1.0'
+change:
+  change_id: AUTH-USER-ADMIN-20261207
+  requirement_id: AUTH-USER-ADMIN-20261207
+  change_type: requirement
+  title: Managed user credential and account lifecycle
+  description: Forced password change, single-user password reset, and managed single
+    or bulk deletion.
+  affected_features:
+    existing:
+    - AUTH-LOCAL
+    - GW-AUTH
+    added:
+    - AUTH-USER-ADMIN
+    modified: []
+    retired: []
+  affected_cases:
+    existing:
+    - AUTH-LOCAL-D2-001
+    - GW-AUTH-D3-001
+    added:
+    - AUTH-USER-ADMIN-D3-001
+    - AUTH-USER-ADMIN-D2-001
+    - AUTH-USER-ADMIN-D2-002
+    - AUTH-USER-ADMIN-D5-001
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Exact method/path restriction and API-key denial.
+    - Password reset authentication, role scope, policy and password generation.
+    - Batch preconditions, tenant lock conflict, rollback and best-effort personal
+      knowledge cleanup.
+    reason: Existing local account and Gateway tests predate account restrictions
+      and managed batch lifecycle. D2 and D3 verify real PostgreSQL and service boundaries.
+    test_selectors:
+    - test/backend/gateway/test_password_change_gate.py
+    - test/backend/services/test_managed_user_actions.py
+    - test/backend/services/test_native_authentication.py
+    - test/backend/services/test_native_authentication_flows.py
+    - test/backend/app/test_user_app.py
+  notes: Owner user_permissions. The D2/D3 suite previously passed on isolated PostgreSQL
+    15. The reconstructed 021 compatibility migration backfills resource grants and
+    group paths and adds the account flag. The present deployment still uses legacy
+    role permission codes and access columns. The catalog rewrite and legacy-column
+    removal belong to their respective application cutovers. Excel import and the
+    custom-role and group-tree application APIs are pending. Existing login has no
+    application level attempt counter to share. Browser review covered selection,
+    personal knowledge-base counts, both reset dialogs and forced-password-change
+    redirection. The updated handoff scenarios USER-BATCH-DEL-S004 and S015
+    use AUTH-USER-ADMIN-D2-002 for deployment-specific preview and cleanup,
+    with provider I/O controlled and a real isolated PostgreSQL transaction.
+    MUST-CHPWD-S007 and S008 extend AUTH-USER-ADMIN-D3-001 with restricted
+    logout and failed password change. Provider preview filtering is also
+    covered by test_managed_user_actions.py. Existing frontend component
+    coverage in casResourceIdentity.test.tsx exercises pagination,
+    unavailable counts and both password reset methods.

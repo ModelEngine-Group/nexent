@@ -57,7 +57,8 @@ def get_account_by_email(email: str, db_session=None):
 
 
 def create_account(
-    email: str | None, password_hash=None, *, user_id=None, db_session=None, api_only=False, created_by=None
+    email: str | None, password_hash=None, *, user_id=None, db_session=None, api_only=False, created_by=None,
+    must_change_password=False, display_name=None,
 ):
     """Create a login identity or an explicitly passwordless, email-free API identity."""
     user_id = user_id or str(uuid4())
@@ -72,6 +73,9 @@ def create_account(
         lock_account_keys(session, user_id, email)
         if get_account(user_id, session) or (email is not None and get_account_by_email(email, session)):
             raise AccountConflictError("Email already exists")
+        metadata = {"api_only": True} if api_only else {}
+        if display_name:
+            metadata["display_name"] = display_name
         account = UserAccount(
             user_id=user_id,
             user_email=email,
@@ -79,12 +83,13 @@ def create_account(
             password_hash=password_hash,
             password_hash_scheme=password_scheme(password_hash) if password_hash else None,
             password_login_enabled=bool(password_hash),
+            must_change_password=must_change_password,
             token_version=0,
             email_confirmed_at=None if api_only else datetime.utcnow(),
             created_by=created_by or user_id,
             updated_by=created_by or user_id,
             delete_flag="N",
-            source_metadata={"api_only": True} if api_only else {},
+            source_metadata=metadata,
         )
         session.add(account)
         session.flush()
@@ -120,7 +125,10 @@ def delete_account(user_id: str, db_session=None):
         )
 
 
-def change_password(user_id: str, expected_hash: str, password_hash: str, *, db_session=None):
+def change_password(
+    user_id: str, expected_hash: str, password_hash: str, *,
+    db_session=None, must_change_password: bool = False, actor_id: str | None = None,
+):
     """Compare-and-swap prevents overwriting a concurrent password change.
 
     An optional caller-owned db_session joins the update to a wider
@@ -139,8 +147,9 @@ def change_password(user_id: str, expected_hash: str, password_hash: str, *, db_
                 password_hash=password_hash,
                 password_hash_scheme=password_scheme(password_hash),
                 password_login_enabled=True,
+                must_change_password=must_change_password,
                 token_version=UserAccount.token_version + 1,
-                updated_by=user_id,
+                updated_by=actor_id or user_id,
                 update_time=datetime.utcnow(),
             )
         )

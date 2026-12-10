@@ -27,7 +27,7 @@ def search_db(monkeypatch):
     tables = {
         "UserTenant": Table("users", metadata,
             Column("user_id", String, primary_key=True), Column("tenant_id", String),
-            Column("user_email", String), Column("roles", SearchRoles),
+            Column("user_email", String), Column("display_name", String), Column("roles", SearchRoles),
             Column("create_time", Integer), Column("delete_flag", String)),
         "UserOAuthAccount": Table("bindings", metadata,
             Column("oauth_account_id", Integer, primary_key=True), Column("user_id", String),
@@ -55,6 +55,7 @@ def search_db(monkeypatch):
     with engine.begin() as connection:
         connection.execute(tables["UserTenant"].insert(), [
             {"user_id": key, "user_email": email, "roles": roles,
+             "display_name": "李娜" if key in {"b", "foreign", "deleted"} else None,
              "tenant_id": "other" if key == "foreign" else "tenant", "create_time": i,
              "delete_flag": "Y" if key == "deleted" else "N"}
             for i, (key, email, roles) in enumerate(user_rows)
@@ -97,6 +98,8 @@ def search_db(monkeypatch):
     ("bob", False, ["mail"]),
     ("alpha@", True, ["a"]),
     ("alpha@", False, ["a"]),
+    (" 李娜 ", False, ["b"]),
+    ("李娜", True, ["b"]),
     ("fallback@", True, ["blank"]),
     ("missing@", True, ["missing"]),
     ("no-such-name", True, []),

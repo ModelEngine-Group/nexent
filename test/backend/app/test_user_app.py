@@ -439,13 +439,10 @@ class TestDeleteUserEndpoint:
         """Test successful user deletion with complete cleanup"""
         with patch('management.api.identity.user.get_current_user_id') as mock_get_user_id, \
              patch('management.api.identity.user.get_user_tenant_by_user_id') as mock_get_tenant, \
-             patch('management.api.identity.user.delete_user_and_cleanup') as mock_cleanup:
+             patch('management.api.identity.user.delete_managed_users') as mock_cleanup:
 
             mock_get_user_id.return_value = ("deleter123", "tenant1")
-            mock_get_tenant.side_effect = [
-                {"tenant_id": "tenant1", "user_id": "user1", "user_roles": ["USER"]},
-                {"tenant_id": "tenant1", "user_id": "deleter123", "user_roles": ["ADMIN", "OPS"]},
-            ]
+            mock_get_tenant.return_value = {"tenant_id": "tenant1", "user_id": "user1", "user_roles": ["USER"]}
             mock_cleanup.return_value = None
 
             response = client.delete(
@@ -457,8 +454,8 @@ class TestDeleteUserEndpoint:
             data = response.json()
             assert data["message"] == "User deleted successfully"
             mock_get_user_id.assert_called_once_with("Bearer token123")
-            assert mock_get_tenant.call_args_list == [call("user1"), call("deleter123")]
-            mock_cleanup.assert_awaited_once_with("user1", "tenant1", actor_id="deleter123")
+            mock_get_tenant.assert_called_once_with("user1")
+            mock_cleanup.assert_awaited_once_with("deleter123", "tenant1", ["user1"])
 
     def test_delete_user_validation_error(self):
         """Test user deletion with user not found"""
@@ -481,13 +478,10 @@ class TestDeleteUserEndpoint:
         """Test user deletion with unexpected error"""
         with patch('management.api.identity.user.get_current_user_id') as mock_get_user_id, \
              patch('management.api.identity.user.get_user_tenant_by_user_id') as mock_get_tenant, \
-             patch('management.api.identity.user.delete_user_and_cleanup') as mock_cleanup:
+             patch('management.api.identity.user.delete_managed_users') as mock_cleanup:
 
             mock_get_user_id.return_value = ("deleter123", "tenant1")
-            mock_get_tenant.side_effect = [
-                {"tenant_id": "tenant1", "user_id": "user1", "user_roles": ["USER"]},
-                {"tenant_id": "tenant1", "user_id": "deleter123", "user_roles": ["ADMIN", "OPS"]},
-            ]
+            mock_get_tenant.return_value = {"tenant_id": "tenant1", "user_id": "user1", "user_roles": ["USER"]}
             mock_cleanup.side_effect = Exception("Database connection failed")
 
             response = client.delete(
@@ -498,20 +492,17 @@ class TestDeleteUserEndpoint:
             assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
             data = response.json()
             assert "Failed to delete user" in data["detail"]
-            assert "Database connection failed" in data["detail"]
+            assert "Database connection failed" not in data["detail"]
 
 
     def test_delete_user_success_records_audit_entry(self, caplog):
         """Test successful user deletion records a security audit entry with the target user/tenant"""
         with patch('management.api.identity.user.get_current_user_id') as mock_get_user, \
              patch('management.api.identity.user.get_user_tenant_by_user_id') as mock_get_user_tenant, \
-             patch('management.api.identity.user.delete_user_and_cleanup') as mock_delete:
+             patch('management.api.identity.user.delete_managed_users') as mock_delete:
 
             mock_get_user.return_value = ("admin-1", "operator-tenant")
-            mock_get_user_tenant.side_effect = [
-                {"user_id": "user-9", "tenant_id": "tenant-9", "user_roles": ["USER"]},
-                {"user_id": "admin-1", "tenant_id": "operator-tenant", "user_roles": ["SU"]},
-            ]
+            mock_get_user_tenant.return_value = {"user_id": "user-9", "tenant_id": "tenant-9", "user_roles": ["USER"]}
             mock_delete.return_value = None
 
             with caplog.at_level(logging.INFO, logger="audit.security"):

@@ -12,7 +12,7 @@ from management.db.models import TenantGroupInfo, TenantGroupUser
 from management.utils.serialization import convert_string_to_list
 from contracts.errors.exceptions import TenantResourceLimitError
 from infrastructure.system_configuration.runtime import get_config_snapshot
-from sqlalchemy import text
+from sqlalchemy import func, text
 
 def query_groups(group_id: Union[int, str, List[int]]) -> Union[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
     """
@@ -453,7 +453,7 @@ def remove_group_users(group_id: int, removed_by: Optional[str] = None) -> int:
         return result
 
 
-def remove_user_from_all_groups(user_id: str, removed_by: str) -> int:
+def remove_user_from_all_groups(user_id: str, removed_by: str, *, db_session=None) -> int:
     """
     Remove user from all groups (soft delete)
 
@@ -464,7 +464,7 @@ def remove_user_from_all_groups(user_id: str, removed_by: str) -> int:
     Returns:
         int: Number of group memberships removed
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) as session:
         result = (
             session.query(TenantGroupUser)
             .filter(TenantGroupUser.user_id == user_id, TenantGroupUser.delete_flag == "N")
@@ -472,7 +472,7 @@ def remove_user_from_all_groups(user_id: str, removed_by: str) -> int:
                 {
                     "delete_flag": "Y",
                     "updated_by": removed_by,
-                    "update_time": "NOW()",  # This will be handled by the database trigger
+                    "update_time": func.now(),
                 }
             )
         )

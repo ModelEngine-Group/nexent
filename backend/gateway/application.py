@@ -10,11 +10,12 @@ from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 
-from gateway.security.credentials import IdentityUnavailable, authorization_for, resolve_identity
+from gateway.security.credentials import IdentityUnavailable, PasswordChangeRequired, authorization_for, resolve_identity
 from gateway.security.delegation import DELEGATION_PATH, delegate_mcp
 from gateway.configuration import load_settings
 from gateway.exposure.middleware import ExposureMiddleware
 from gateway.exposure.registry import default_registry
+from gateway.identity.policy import PASSWORD_CHANGE_REQUIRED
 from gateway.identity.protocol import IDENTITY_HEADER, IdentityError, sign_identity
 from gateway.proxy.http import forward_http
 from gateway.proxy.websocket import forward_websocket
@@ -115,11 +116,19 @@ def create_gateway_app(*, settings=None, transport=None, upstreams=None, authent
                 headers.append(("authorization", authorization_for(connection)))
         return headers
 
+    def password_change_response():
+        return JSONResponse(
+            {"code": PASSWORD_CHANGE_REQUIRED, "message": "You must change your password before continuing"},
+            status_code=403,
+        )
+
     @app.post(DELEGATION_PATH)
     async def credential_delegation(request: Request):
         try:
             result = await delegate_mcp(request, settings=settings,
                                         identity_lookup=request.app.state.identity_lookup)
+        except PasswordChangeRequired:
+            return password_change_response()
         except IdentityError:
             return JSONResponse({"message": "Invalid or missing credentials"}, status_code=401)
         except IdentityUnavailable:
@@ -132,6 +141,8 @@ def create_gateway_app(*, settings=None, transport=None, upstreams=None, authent
         url = target_url(request, target)
         try:
             headers = await request_headers(request, target)
+        except PasswordChangeRequired:
+            return password_change_response()
         except IdentityError:
             return JSONResponse({"message": "Invalid or missing credentials"}, status_code=401)
         except IdentityUnavailable:
@@ -145,6 +156,9 @@ def create_gateway_app(*, settings=None, transport=None, upstreams=None, authent
         url = ("wss" if url.startswith("https:") else "ws") + url[url.index(":"):]
         try:
             headers = await request_headers(websocket, target)
+        except PasswordChangeRequired:
+            await websocket.close(code=1008, reason=PASSWORD_CHANGE_REQUIRED)
+            return
         except (IdentityError, IdentityUnavailable):
             await websocket.close(code=1008)
             return

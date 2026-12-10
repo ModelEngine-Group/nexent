@@ -19,9 +19,15 @@ const fixtures = vi.hoisted(() => ({
   updateUser: vi.fn(),
   updateGroup: vi.fn(),
   updateMembers: vi.fn(),
+  previewDeletion: vi.fn(),
+  deleteUsers: vi.fn(),
+  verifyReset: vi.fn(),
+  generateReset: vi.fn(),
+  completeReset: vi.fn(),
   refetch: vi.fn(),
   authRefetch: vi.fn(async () => undefined),
   viewerId: "viewer",
+  userTotal: 2,
   users: [
     {
       id: "a",
@@ -41,21 +47,37 @@ const fixtures = vi.hoisted(() => ({
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => ({
-    user: { id: fixtures.viewerId, authProvider: fixtures.provider },
+    user: {
+      id: fixtures.viewerId,
+      authProvider: fixtures.provider,
+      role: "ADMIN",
+      tenantId: "tenant",
+    },
     refetch: fixtures.authRefetch,
   }),
 }));
 vi.mock("react-i18next", () => ({
+  Trans: ({ i18nKey }: { i18nKey: string }) => i18nKey,
   useTranslation: () => ({
-    t: (key: string, values?: { name?: string }) =>
-      values?.name ? `${key}:${values.name}` : key,
+    t: (
+      key: string,
+      values?: {
+        name?: string;
+        count?: number;
+        owners?: number;
+        total?: number;
+      }
+    ) =>
+      [key, values?.name, values?.count, values?.owners, values?.total]
+        .filter((value) => value !== undefined)
+        .join(":"),
   }),
 }));
 vi.mock("@/hooks/user/useUserList", () => ({
   useUserList: (...args: unknown[]) => {
     fixtures.userList(...args);
     return {
-      data: { users: fixtures.users, total: 2 },
+      data: { users: fixtures.users, total: fixtures.userTotal },
       isLoading: false,
       refetch: fixtures.refetch,
     };
@@ -115,6 +137,11 @@ vi.mock("@/services/userService", () => ({
     reasons: {},
   })),
   deleteUser: vi.fn(),
+  previewUserDeletion: fixtures.previewDeletion,
+  deleteUsers: fixtures.deleteUsers,
+  verifyPasswordReset: fixtures.verifyReset,
+  generateResetPassword: fixtures.generateReset,
+  resetUserPassword: fixtures.completeReset,
 }));
 vi.mock("@/services/groupService", () => ({
   createGroup: vi.fn(),
@@ -128,7 +155,13 @@ vi.mock("@/services/groupService", () => ({
 beforeEach(() => {
   fixtures.provider = "cas";
   fixtures.viewerId = "viewer";
+  fixtures.userTotal = 2;
   vi.clearAllMocks();
+  fixtures.previewDeletion.mockReset().mockResolvedValue({
+    user_count: 1,
+    personal_kb_count: 0,
+    personal_kb_owner_count: 0,
+  });
 });
 function groupView() {
   return render(
@@ -138,14 +171,246 @@ function groupView() {
   );
 }
 describe("resource identity operations", () => {
-  it("keeps user search and rows visible in read-only mode", () => {
-    render(<UserList tenantId="tenant" readOnly />);
+  it.each([
+    ["cas", "tenantResources.users.searchUsernameOrEmail"],
+    ["local", "tenantResources.users.searchPlaceholder"],
+  ])(
+    "keeps the username column and search visible in read-only %s mode",
+    (provider, searchKey) => {
+      fixtures.provider = provider;
+      render(<UserList tenantId="tenant" readOnly />);
 
-    expect(screen.getByPlaceholderText("tenantResources.users.searchUsernameOrEmail")).toBeVisible();
-    expect(screen.getAllByText("同名用户")).toHaveLength(2);
-    expect(screen.queryByRole("button", { name: "tenantResources.users.editUser" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "tenantResources.users.deleteUser" })).toBeNull();
+      expect(
+        screen.getByRole("columnheader", { name: "common.username" })
+      ).toBeVisible();
+      expect(screen.getByPlaceholderText(searchKey)).toBeVisible();
+      expect(screen.getAllByRole("row")).toHaveLength(3);
+      if (provider === "cas") {
+        expect(screen.getAllByText("同名用户")).toHaveLength(2);
+      } else {
+        expect(screen.getByText("a@test")).toBeVisible();
+      }
+      expect(
+        screen.queryByRole("button", {
+          name: "tenantResources.userImport.title",
+        })
+      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "common.edit" })).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "common.delete" })
+      ).toBeNull();
+      expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", {
+          name: "tenantResources.users.resetPassword",
+        })
+      ).not.toBeInTheDocument();
+    }
+  );
+
+  it("clears the selected user and hides the bulk actions on pagination", async () => {
+    fixtures.userTotal = 22;
+    render(<UserList tenantId="tenant" />);
+    const row = screen.getAllByRole("row")[1];
+    const checkbox = within(row).getByRole("checkbox");
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+    expect(
+      screen.getByText("tenantResources.users.selectedCount")
+    ).toBeVisible();
+
+    fireEvent.click(screen.getByTitle("2"));
+    await waitFor(() =>
+      expect(fixtures.userList).toHaveBeenLastCalledWith(
+        "tenant",
+        2,
+        10,
+        expect.any(Object)
+      )
+    );
+    expect(checkbox).not.toBeChecked();
+    expect(
+      screen.queryByRole("button", {
+        name: "tenantResources.users.batchDelete",
+      })
+    ).not.toBeInTheDocument();
   });
+
+  it("shows unavailable knowledge counts and still lets the administrator confirm deletion", async () => {
+    fixtures.previewDeletion.mockResolvedValueOnce({
+      user_count: 1,
+      personal_kb_count: null,
+      personal_kb_owner_count: null,
+    });
+    fixtures.deleteUsers.mockResolvedValueOnce(1);
+    render(<UserList tenantId="tenant" />);
+    fireEvent.click(
+      within(screen.getAllByRole("row")[1]).getByRole("checkbox")
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "tenantResources.users.batchDelete" })
+    );
+
+    const dialog = within(await screen.findByRole("dialog"));
+    await dialog.findByText(
+      "tenantResources.users.personalKnowledgeCountUnavailable"
+    );
+    expect(
+      dialog.getByText("tenantResources.users.deletionUsers").nextElementSibling
+    ).toHaveTextContent(/^1$/);
+    expect(
+      dialog.getByText("tenantResources.users.deletionOwners")
+        .nextElementSibling
+    ).toHaveTextContent("—");
+    expect(
+      dialog.getByText("tenantResources.users.deletionKnowledgeBases")
+        .nextElementSibling
+    ).toHaveTextContent("—");
+    const confirm = dialog.getByRole("button", { name: "common.delete" });
+    expect(confirm).toBeEnabled();
+    expect(fixtures.deleteUsers).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(fixtures.deleteUsers).toHaveBeenCalledWith("tenant", ["a"])
+    );
+  });
+
+  it("shows the selected users separately from personal knowledge base owners and totals", async () => {
+    fixtures.previewDeletion.mockResolvedValueOnce({
+      user_count: 2,
+      personal_kb_count: 3,
+      personal_kb_owner_count: 1,
+    });
+    render(<UserList tenantId="tenant" />);
+    const [, first, second] = screen.getAllByRole("row");
+    fireEvent.click(within(first).getByRole("checkbox"));
+    fireEvent.click(within(second).getByRole("checkbox"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "tenantResources.users.batchDelete" })
+    );
+
+    const dialog = within(await screen.findByRole("dialog"));
+    await dialog.findByText("tenantResources.users.deletionImpactHint");
+    expect(
+      dialog.getByText("tenantResources.users.deletionUsers").nextElementSibling
+    ).toHaveTextContent(/^2$/);
+    expect(
+      dialog.getByText("tenantResources.users.deletionOwners")
+        .nextElementSibling
+    ).toHaveTextContent(/^1$/);
+    expect(
+      dialog.getByText("tenantResources.users.deletionKnowledgeBases")
+        .nextElementSibling
+    ).toHaveTextContent(/^3$/);
+    expect(fixtures.previewDeletion).toHaveBeenCalledWith("tenant", ["a", "b"]);
+    expect(fixtures.deleteUsers).not.toHaveBeenCalled();
+  });
+
+  it.each(["manual", "generated"])(
+    "verifies the administrator before using a %s password and shows the result",
+    async (mode) => {
+      const replacement = " NewFixturePassword42 ";
+      fixtures.verifyReset
+        .mockRejectedValueOnce(new ApiError("110104", "invalid credentials"))
+        .mockResolvedValueOnce("reset-proof");
+      fixtures.generateReset.mockResolvedValueOnce(replacement);
+      fixtures.completeReset.mockResolvedValueOnce(replacement);
+      render(<UserList tenantId="tenant" />);
+      fireEvent.click(
+        within(screen.getAllByRole("row")[1]).getByRole("button", {
+          name: "tenantResources.users.resetPassword",
+        })
+      );
+      const adminInput = await screen.findByLabelText(
+        "tenantResources.users.resetPasswordLoginPassword"
+      );
+      expect(
+        screen.getByText("tenantResources.users.resetPasswordTitle:a@test")
+      ).toBeInTheDocument();
+      fireEvent.change(adminInput, { target: { value: "wrong-password" } });
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "common.confirm",
+        })
+      );
+      await screen.findByText(
+        "tenantResources.users.resetPasswordInvalidCredentials"
+      );
+      expect(
+        screen.queryByLabelText("profile.newPassword")
+      ).not.toBeInTheDocument();
+      expect(fixtures.completeReset).not.toHaveBeenCalled();
+
+      fireEvent.change(adminInput, { target: { value: "correct-password" } });
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "common.confirm",
+        })
+      );
+      const newInput = await screen.findByLabelText("profile.newPassword");
+      const copyButton = () =>
+        screen.queryByRole("button", {
+          name: "tenantResources.users.resetPasswordCopy",
+        });
+      expect(copyButton()).not.toBeInTheDocument();
+      expect(
+        screen.getByText("tenantResources.users.resetPasswordTitle:a@test")
+      ).toBeInTheDocument();
+      if (mode === "manual") {
+        fireEvent.change(newInput, { target: { value: replacement } });
+      } else {
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: "tenantResources.users.resetPasswordGenerate",
+          })
+        );
+      }
+      await waitFor(() => expect(newInput).toHaveValue(replacement));
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "common.confirm",
+        })
+      );
+      await screen.findByText("tenantResources.users.resetPasswordSuccess");
+      expect(screen.getByLabelText("profile.newPassword")).toHaveValue(
+        replacement
+      );
+      expect(fixtures.completeReset).toHaveBeenCalledWith(
+        "a",
+        "reset-proof",
+        replacement
+      );
+
+      const writeText = vi.mocked(navigator.clipboard.writeText);
+      writeText.mockReset().mockResolvedValue(undefined);
+      try {
+        if (mode === "generated") {
+          writeText.mockRejectedValueOnce(
+            new DOMException("Permission denied", "NotAllowedError")
+          );
+          fireEvent.click(copyButton()!);
+          await screen.findByText(
+            "tenantResources.users.resetPasswordCopyFailed"
+          );
+          expect(screen.getByLabelText("profile.newPassword")).toHaveValue(
+            replacement
+          );
+          expect(
+            screen.queryByRole("button", { name: "common.copied" })
+          ).not.toBeInTheDocument();
+          writeText.mockClear();
+        }
+        fireEvent.click(copyButton()!);
+        await screen.findByRole("button", { name: "common.copied" });
+        expect(writeText).toHaveBeenCalledExactlyOnceWith(replacement);
+        expect(
+          screen.queryByText("tenantResources.users.resetPasswordCopyFailed")
+        ).not.toBeInTheDocument();
+      } finally {
+        writeText.mockReset().mockResolvedValue(undefined);
+      }
+    }
+  );
 
   it("keeps the editor open and does not refresh identity when saving roles fails", async () => {
     fixtures.viewerId = "a";
@@ -200,8 +465,25 @@ describe("resource identity operations", () => {
     await waitFor(() =>
       expect(fixtures.updateUser).toHaveBeenCalledWith("a", { roles: ["USER"] })
     );
-    fireEvent.click(within(row).getAllByRole("button")[1]);
-    expect(fixtures.confirm.mock.calls[0][0].title).toContain("同名用户");
+    fireEvent.click(within(row).getByRole("button", { name: "common.delete" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("tenantResources.users.deletionImpactHint");
+    expect(within(dialog).getByText("同名用户")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("tenantResources.users.deletionUsers")
+        .nextElementSibling
+    ).toHaveTextContent(/^1$/);
+    expect(
+      within(dialog).getByText("tenantResources.users.deletionOwners")
+        .nextElementSibling
+    ).toHaveTextContent(/^0$/);
+    expect(
+      within(dialog).getByText("tenantResources.users.deletionKnowledgeBases")
+        .nextElementSibling
+    ).toHaveTextContent(/^0$/);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "common.cancel" })
+    );
     const search = screen.getByPlaceholderText(
       "tenantResources.users.searchUsernameOrEmail"
     );
@@ -222,7 +504,7 @@ describe("resource identity operations", () => {
     fixtures.provider = "local";
     render(<UserList tenantId="tenant" />);
     expect(
-      screen.getByRole("columnheader", { name: "common.email" })
+      screen.getByRole("columnheader", { name: "common.username" })
     ).toBeInTheDocument();
     expect(screen.getByText("a@test")).toBeInTheDocument();
     expect(screen.queryByText("同名用户")).not.toBeInTheDocument();

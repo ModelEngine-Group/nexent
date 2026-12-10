@@ -8,7 +8,10 @@
  * - expires_at is readable from a non-HttpOnly cookie
  */
 import { API_ENDPOINTS } from "@/services/api";
-import { sessionService, withLocalSessionLock } from "@/services/sessionService";
+import {
+  sessionService,
+  withLocalSessionLock,
+} from "@/services/sessionService";
 
 import { Session, SessionResponse, AuthInfoResponse } from "@/types/auth";
 import { ASSET_OWNER_TENANT_ID, STATUS_CODES, USER_ROLES } from "@/const/auth";
@@ -163,6 +166,8 @@ export const authService = {
         id: data.data.user.id,
         email: data.data.user.email,
         role: data.data.user.role,
+        roles: data.data.user.roles,
+        mustChangePassword: data.data.user.must_change_password,
         avatarUrl: avatar_url,
       };
 
@@ -301,7 +306,10 @@ export const authService = {
     try {
       const response = await withLocalSessionLock(async () => {
         if (getSessionScope() !== scope) return null;
-        return fetch(API_ENDPOINTS.user.logout, { method: "POST", keepalive: true });
+        return fetch(API_ENDPOINTS.user.logout, {
+          method: "POST",
+          keepalive: true,
+        });
       });
       const data = await response?.json().catch(() => null);
       if (getSessionScope() !== scope) {
@@ -377,6 +385,7 @@ export const authService = {
           role: data.data.user.user_role,
           roles: data.data.user.roles ?? [data.data.user.user_role],
           authProvider: data.data.user.auth_provider,
+          mustChangePassword: data.data.user.must_change_password,
           avatarUrl: data.data.user.avatarUrl,
           permissions: data.data.user.permissions.map((permission: string) =>
             permission.toLowerCase()

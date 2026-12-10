@@ -17,6 +17,7 @@ import {
   getTokenExpiresAt,
 } from "@/lib/session";
 import { getEffectiveRoutePath } from "@/lib/auth";
+import { redirectToRequiredPasswordChange } from "@/lib/passwordChange";
 import {
   buildAuthenticationReturnPath,
   isAnonymousConversationSharePath,
@@ -143,6 +144,11 @@ export function useAuthenticationState(): AuthenticationStateReturn {
           // Update authentication state
           setSession(data.session);
           setIsAuthenticated(true);
+
+          if (data.user?.mustChangePassword) {
+            redirectToRequiredPasswordChange();
+            return;
+          }
 
           // Delay to ensure UI updates
           setTimeout(() => {

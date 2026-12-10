@@ -1,0 +1,210 @@
+/* Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved. */
+
+.list {
+  container: users-list / inline-size;
+  scrollbar-gutter: stable;
+}
+
+.toolbar {
+  --control-height: 32px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px;
+  border: 1px solid var(--color-border-separator);
+  border-radius: var(--radius-lg);
+}
+
+.query {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.query .search {
+  width: clamp(12rem, 26cqi, 17rem);
+  min-width: 0;
+}
+
+.searchIcon {
+  color: var(--color-text-secondary);
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: 9rem 11rem auto;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.toolbar .search,
+.toolbar .toolbarButton,
+.toolbar .roleFilter,
+.toolbar .groupFilter,
+.toolbar .clearFilters {
+  height: var(--control-height);
+}
+
+.roleFilter,
+.groupFilter {
+  width: 100%;
+  min-width: 0;
+}
+
+.toolbar .clearFilters {
+  padding-inline: 4px;
+}
+
+.selectionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--color-border-separator);
+  border-start-start-radius: calc(var(--radius-lg) - 1px);
+  border-start-end-radius: calc(var(--radius-lg) - 1px);
+  background: var(--color-select);
+}
+
+.selectionSummary,
+.selectionActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.selectionSummary {
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.selectionSummary > svg {
+  flex-shrink: 0;
+  color: var(--color-info-primary);
+}
+
+.selectionActions {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.selectionActions > :global(.ant-btn-text) {
+  gap: 6px;
+  padding-inline: 8px;
+}
+
+.selectionActions > :global(.ant-btn-text):hover {
+  background: var(--color-bg-2);
+}
+
+.selectionActions > .selectionDelete,
+.selectionActions > .selectionDelete:is(:hover, :active) {
+  color: var(--color-error-active);
+}
+
+.roleTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.roleTags .roleTag {
+  margin-inline-end: 0;
+  padding-inline: 10px;
+  border-radius: var(--radius-lg);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+.rowActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+
+.rowActions .rowAction {
+  padding-inline: 0;
+}
+
+.table :global(.ant-table-small .ant-table-tbody > tr.ant-table-row > td) {
+  padding-block: 10px;
+}
+
+.table :global(.ant-table) {
+  border: 1px solid var(--color-border-separator);
+  border-radius: var(--radius-lg);
+}
+
+.table :global(.ant-table-container) {
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.table :global(.ant-table-title + .ant-table-container) {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+
+.table :global(.ant-table-tbody > tr.ant-table-row-selected:hover > td),
+.table
+  :global(
+    .ant-table-tbody > tr.ant-table-row-selected > td.ant-table-cell-row-hover
+  ) {
+  background: color-mix(
+    in srgb,
+    var(--color-select) 95%,
+    var(--color-border-focus)
+  );
+}
+
+@container users-list (max-width: 42rem) {
+  .toolbar {
+    padding: 8px 0;
+    border-inline: 0;
+    border-radius: 0;
+  }
+
+  .query {
+    flex: 1 1 100%;
+  }
+
+  .query .search {
+    flex: 0 1 17rem;
+    width: 100%;
+  }
+
+  .filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+    width: 100%;
+    max-width: 25rem;
+  }
+}
+
+@container users-list (max-width: 20rem) {
+  .query {
+    flex-wrap: wrap;
+  }
+
+  .query .search {
+    flex-basis: 100%;
+  }
+
+  .filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .toolbar .clearFilters {
+    justify-self: start;
+  }
+
+  .selectionActions > :global(.ant-btn-text) {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+}

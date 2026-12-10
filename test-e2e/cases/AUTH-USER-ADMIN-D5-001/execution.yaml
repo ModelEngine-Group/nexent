@@ -1,0 +1,15 @@
+schema_version: '1.0'
+case_id: AUTH-USER-ADMIN-D5-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: AUTH-USER-ADMIN-D5-001
+acceptance_bindings:
+  AC-01:
+  - test_permission_schema_backfills_legacy_access_and_replays_safely
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained synthetic schema in a disposable PostgreSQL database via NEXENT_AUTH_TEST_DSN.

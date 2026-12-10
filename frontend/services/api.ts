@@ -2,6 +2,10 @@
 
 import { STATUS_CODES } from "@/const/auth";
 import { ErrorCode } from "@/const/errorCode";
+import {
+  PASSWORD_CHANGE_REQUIRED,
+  redirectToRequiredPasswordChange,
+} from "@/lib/passwordChange";
 import { withBasePath } from "@/lib/basePath";
 import { handleSessionExpired } from "@/lib/session";
 import log from "@/lib/logger";
@@ -899,6 +903,12 @@ export const API_ENDPOINTS = {
     personalSelf: `${API_BASE_URL}/capacity/personal/me`,
   },
   users: {
+    batchDelete: `${API_BASE_URL}/users/batch-delete`,
+    batchDeletePreview: `${API_BASE_URL}/users/batch-delete/preview`,
+    importWorkbook: (tenantId: string, path: string) =>
+      `${API_BASE_URL}/users/import/${path}?tenant_id=${encodeURIComponent(tenantId)}`,
+    passwordReset: (userId: string, step?: "verify" | "generate") =>
+      `${API_BASE_URL}/users/${encodeURIComponent(userId)}/password-reset${step ? `/${step}` : ""}`,
     assignableRoles: (userId: string) =>
       `${API_BASE_URL}/users/${encodeURIComponent(userId)}/assignable_roles`,
     list: `${API_BASE_URL}/users/list`,
@@ -990,7 +1000,7 @@ export const fetchWithErrorHandling = async (
     // Handle HTTP errors
     if (!response.ok) {
       // Try to parse JSON response for business error code first
-      let errorCode = response.status;
+      let errorCode: string | number = response.status;
       let errorMessage = `Request failed: ${response.status}`;
       let errorDetails: Record<string, unknown> | null | undefined;
       const errorText = await response.text();
@@ -1033,6 +1043,11 @@ export const fetchWithErrorHandling = async (
       } catch {
         // Not JSON, use text as message
         errorMessage = errorText || errorMessage;
+      }
+
+      if (errorCode === PASSWORD_CHANGE_REQUIRED) {
+        redirectToRequiredPasswordChange();
+        throw new ApiError(errorCode, errorMessage, errorDetails);
       }
 
       // Check if it's a session expiration error based on business error code

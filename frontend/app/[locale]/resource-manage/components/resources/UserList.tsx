@@ -3,7 +3,7 @@
 
 import { getRoleColor } from "@/lib/auth";
 import log from "@/lib/logger";
-import { roleLabelKey } from "@/lib/roles";
+import { hasRole, roleLabelKey } from "@/lib/roles";
 import { ApiError } from "@/services/api";
 import {
   getAssignableRoles,
@@ -11,32 +11,19 @@ import {
 } from "@/services/userService";
 
 import { UserIdentity } from "@/components/auth/UserIdentity";
-import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
 import { UserIdentityInput } from "@/components/auth/UserIdentityInput";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 
 import React, { useMemo, useState, useEffect, useRef } from "react";
-import { useTranslation } from "react-i18next";
-import {
-  Table,
-  Button,
-  Modal,
-  Form,
-  Input,
-  Select,
-  message,
-  Tag,
-  Tooltip,
-} from "antd";
-import { Edit, Trash2 } from "lucide-react";
+import { ListChecks, Search, Trash2, Upload, X } from "lucide-react";
+import { Trans, useTranslation } from "react-i18next";
+import { Table, Button, Modal, Form, Input, Select, message, Tag } from "antd";
 import { ColumnsType } from "antd/es/table";
 import { useUserList } from "@/hooks/user/useUserList";
 import { useGroupList } from "@/hooks/group/useGroupList";
-import { useConfirmModal } from "@/hooks/useConfirmModal";
 import {
   updateUser,
-  deleteUser,
   type User,
   type UpdateUserRequest,
 } from "@/services/userService";
@@ -48,6 +35,15 @@ import {
   type CreateGroupRequest,
 } from "@/services/groupService";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
+import UserDeletionDialog from "./UserDeletionDialog";
+import UserImportDrawer from "./UserImportDrawer";
+import UserPasswordResetDialog from "./UserPasswordResetDialog";
+import styles from "./UserList.module.css";
+
+const MAX_BULK_USERS = 500;
+const USER_TABLE_MIN_WIDTH = 700;
+const USER_SELECTION_COLUMN_WIDTH = 32;
+const USER_ACTION_COLUMN_WIDTH = 224;
 
 const ROLE_CONFLICT_KEYS = new Map([
   [
@@ -73,10 +69,14 @@ export default function UserList({
   readOnly?: boolean;
   refreshKey?: number;
 }) {
-  const { confirm } = useConfirmModal();
   const { t } = useTranslation("common");
   const displayName = useUserDisplayName();
   const { user, refetch: refreshAuthorization } = useAuthorizationContext();
+  const canManage =
+    !readOnly &&
+    (hasRole(user, "SU") ||
+      (hasRole(user, "ADMIN") && user?.tenantId === tenantId));
+  const isSuperAdmin = hasRole(user, "SU");
 
   // Pagination state
   const [page, setPage] = useState(1);
@@ -84,13 +84,20 @@ export default function UserList({
   const [keyword, setKeyword] = useState("");
   const [roleFilters, setRoleFilters] = useState<string[]>([]);
   const [groupFilters, setGroupFilters] = useState<number[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [deletion, setDeletion] = useState<{
+    userIds: string[];
+    singleUserName?: string;
+  } | null>(null);
+  const [resetTarget, setResetTarget] = useState<User | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   const { data, isLoading, refetch } = useUserList(tenantId, page, pageSize, {
     search: keyword,
     roles: roleFilters,
     groupIds: groupFilters,
   });
-  const { data: groupsData } = useGroupList(tenantId);
+  const { data: groupsData, refetch: refetchGroups } = useGroupList(tenantId);
 
   // Reset page to 1 when tenantId changes
   useEffect(() => {
@@ -98,10 +105,19 @@ export default function UserList({
     setKeyword("");
     setRoleFilters([]);
     setGroupFilters([]);
+    setSelectedIds([]);
+    setDeletion(null);
+    setResetTarget(null);
+    setImportOpen(false);
   }, [tenantId]);
 
-  const resetFilters = () => {
+  const resetPageSelection = () => {
     setPage(1);
+    setSelectedIds([]);
+  };
+
+  const resetFilters = () => {
+    resetPageSelection();
     setKeyword("");
     setRoleFilters([]);
     setGroupFilters([]);
@@ -173,14 +189,24 @@ export default function UserList({
     setModalVisible(true);
   };
 
-  const handleDelete = async (id: string) => {
-    try {
-      await deleteUser(id.toString());
-      message.success(t("tenantResources.users.deleted"));
-      refetch();
-    } catch (error) {
-      showUserError(error, "tenantResources.users.deleteFailed");
+  const handleDeleted = (deleted: string[]) => {
+    setDeletion(null);
+    message.success(
+      t("tenantResources.users.batchDeleted", { count: deleted.length })
+    );
+    const lastPage = Math.max(
+      1,
+      Math.ceil((total - deleted.length) / pageSize)
+    );
+    if (lastPage < page) {
+      setSelectedIds([]);
+      setPage(lastPage);
+    } else {
+      const removed = new Set(deleted);
+      setSelectedIds((selected) => selected.filter((id) => !removed.has(id)));
+      void refetch();
     }
+    void refetchGroups();
   };
 
   const handleSubmit = async () => {
@@ -261,110 +287,133 @@ export default function UserList({
     }
   };
 
+  const fixedColumnWidth = canManage
+    ? USER_SELECTION_COLUMN_WIDTH + USER_ACTION_COLUMN_WIDTH
+    : 0;
+  const dataColumnSpace = `max(${USER_TABLE_MIN_WIDTH}px, 100cqi) - ${fixedColumnWidth}px`;
+
   const columns: ColumnsType<User> = useMemo(
     () => [
       {
-        title: <UserIdentityLabel emailLabelKey="common.email" />,
+        title: t("common.username"),
         dataIndex: "username",
         key: "username",
+        width: `calc((${dataColumnSpace}) * 0.4)`,
         render: (value: string, record: User) => (
-          <UserIdentity
-            casUsername={record.cas_username}
-            fallback={value || "-"}
-          />
+          <div className="grid gap-0.5 [overflow-wrap:anywhere]">
+            <div className="font-medium">
+              <UserIdentity
+                casUsername={record.cas_username}
+                fallback={value || "-"}
+              />
+            </div>
+            {record.display_name && (
+              <div className="text-body-1 text-[var(--color-text-secondary)]">
+                {record.display_name}
+              </div>
+            )}
+          </div>
         ),
-        width: "30%",
       },
       {
         title: t("tenantResources.users.role"),
         dataIndex: "role",
         key: "role",
         render: (role: string, record: User) => (
-          <div className="flex flex-wrap gap-1">
+          <div className={styles.roleTags}>
             {(record.roles ?? [role]).map((value) => (
-              <Tag key={value} color={getRoleColor(value)}>
+              <Tag
+                key={value}
+                color={getRoleColor(value)}
+                className={styles.roleTag}
+              >
                 {t(roleLabelKey(value))}
               </Tag>
             ))}
           </div>
         ),
-        width: "20%",
+        width: `calc((${dataColumnSpace}) * 0.26)`,
       },
       {
         title: t("tenantResources.users.userGroup"),
         dataIndex: "group_names",
         key: "group_names",
-        render: (groupNames: string[] | undefined) => {
-          if (!groupNames || groupNames.length === 0) {
-            return "-";
-          }
-          return (
-            <div className="flex flex-wrap gap-1">
-              {groupNames.map((name) => (
-                <Tag key={name} color="geekblue">
-                  {name}
-                </Tag>
-              ))}
-            </div>
-          );
-        },
-        width: "20%",
+        render: (groupNames: string[] | undefined) => (
+          <span className="text-[var(--color-text-secondary)] [overflow-wrap:anywhere]">
+            {groupNames?.join(t("tenantResources.userImport.valueSeparator")) ||
+              "-"}
+          </span>
+        ),
+        width: `calc((${dataColumnSpace}) * 0.34)`,
       },
       {
         title: t("common.actions"),
         key: "actions",
-        render: (_, record) => (
-          <div className="flex items-center space-x-2">
-            <Tooltip title={t("tenantResources.users.editUser")}>
+        render: (_, record) => {
+          const roles = record.roles ?? [record.role];
+          const isSelf = record.id === user?.id;
+          const canDelete = !isSelf && !hasRole(roles, "SU", "ASSET_OWNER");
+          const canReset =
+            !isSelf &&
+            !hasRole(roles, "SU") &&
+            (isSuperAdmin || !hasRole(roles, "ADMIN", "ASSET_OWNER"));
+          return (
+            <div className={styles.rowActions}>
               <Button
-                type="text"
-                aria-label={t("tenantResources.users.editUser")}
-                icon={<Edit className="h-4 w-4" />}
-                disabled={(record.roles ?? [record.role]).some((role) =>
-                  ["SU", "ASSET_OWNER"].includes(role)
-                )}
-                onClick={() => openEdit(record)}
+                className={styles.rowAction}
+                type="link"
                 size="small"
-              />
-            </Tooltip>
-            <Tooltip title={t("tenantResources.users.deleteUser")}>
+                disabled={hasRole(roles, "SU", "ASSET_OWNER")}
+                onClick={() => void openEdit(record)}
+              >
+                {t("common.edit")}
+              </Button>
               <Button
-                type="text"
+                className={styles.rowAction}
+                type="link"
+                size="small"
+                disabled={!canReset}
+                onClick={() => setResetTarget(record)}
+              >
+                {t("tenantResources.users.resetPassword")}
+              </Button>
+              <Button
+                className={styles.rowAction}
+                type="link"
+                size="small"
                 danger
-                aria-label={t("tenantResources.users.deleteUser")}
-                disabled={
-                  record.id === user?.id ||
-                  (record.roles ?? [record.role]).some((role) =>
-                    ["SU", "ASSET_OWNER"].includes(role)
-                  )
-                }
-                icon={<Trash2 className="h-4 w-4" />}
-                size="small"
+                disabled={!canDelete}
                 onClick={() =>
-                  confirm({
-                    title: t("tenantResources.users.confirmDelete", {
-                      name: displayName(record.cas_username, record.username),
-                    }),
-                    content: "",
-                    okText: t("common.confirm"),
-                    cancelText: t("common.cancel"),
-                    onOk: () => handleDelete(record.id),
+                  setDeletion({
+                    userIds: [record.id],
+                    singleUserName: displayName(
+                      record.cas_username,
+                      record.username
+                    ),
                   })
                 }
-              />
-            </Tooltip>
-          </div>
-        ),
-        width: "30%",
+              >
+                {t("common.delete")}
+              </Button>
+            </div>
+          );
+        },
+        width: USER_ACTION_COLUMN_WIDTH,
       },
     ],
-    [displayName, t, user?.id]
+    [dataColumnSpace, displayName, isSuperAdmin, t, user?.id]
   );
-  const visibleColumns = readOnly
-    ? columns.filter((column) => column.key !== "actions")
-    : columns;
+  const visibleColumns = canManage
+    ? columns
+    : columns.filter((column) => column.key !== "actions");
+  const searchLabel = t(
+    user?.authProvider === "cas"
+      ? "tenantResources.users.searchUsernameOrEmail"
+      : "tenantResources.users.searchPlaceholder"
+  );
 
   const handlePageChange = (newPage: number, newPageSize: number) => {
+    setSelectedIds([]);
     setPage(newPage);
     if (newPageSize !== pageSize) {
       setPageSize(newPageSize);
@@ -373,65 +422,163 @@ export default function UserList({
   };
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
-      <div className="mb-4 flex items-center gap-3">
-        <Input.Search
-          allowClear
-          value={keyword}
-          onChange={(event) => {
-            setPage(1);
-            setKeyword(event.target.value);
-          }}
-          placeholder={t(
-            user?.authProvider === "cas"
-              ? "tenantResources.users.searchUsernameOrEmail"
-              : "tenantResources.users.searchPlaceholder"
+    <div
+      className={`${styles.list} flex h-full min-h-0 flex-col overflow-y-auto`}
+    >
+      <div className={`${styles.toolbar} mb-4 shrink-0`}>
+        <div className={styles.query}>
+          <Input
+            allowClear
+            prefix={
+              <Search size={16} className={styles.searchIcon} aria-hidden />
+            }
+            value={keyword}
+            onChange={(event) => {
+              resetPageSelection();
+              setKeyword(event.target.value);
+            }}
+            aria-label={searchLabel}
+            placeholder={searchLabel}
+            className={styles.search}
+          />
+          {canManage && (
+            <Button
+              className={styles.toolbarButton}
+              icon={<Upload size={16} aria-hidden />}
+              onClick={() => setImportOpen(true)}
+            >
+              {t("tenantResources.userImport.title")}
+            </Button>
           )}
-          className="w-56"
-        />
-        <Select
-          mode="multiple"
-          allowClear
-          value={roleFilters}
-          onChange={(values) => {
-            setPage(1);
-            setRoleFilters(values);
-          }}
-          options={[
-            { label: t("user.role.superAdmin"), value: "SU" },
-            { label: t("user.role.admin"), value: "ADMIN" },
-            { label: t("user.role.dev"), value: "DEV" },
-            { label: t("user.role.user"), value: "USER" },
-            { label: t("user.role.ops"), value: "OPS" },
-            { label: t("user.role.assetOwner"), value: "ASSET_OWNER" },
-          ]}
-          placeholder={t("tenantResources.users.filterRole")}
-          className="w-40"
-        />
-        <Select
-          mode="multiple"
-          allowClear
-          value={groupFilters}
-          onChange={(values) => {
-            setPage(1);
-            setGroupFilters(values);
-          }}
-          options={groups.map((group) => ({
-            label: group.group_name,
-            value: group.group_id,
-          }))}
-          placeholder={t("tenantResources.users.filterGroup")}
-          className="w-52"
-          showSearch
-          optionFilterProp="label"
-        />
-        {(keyword || roleFilters.length > 0 || groupFilters.length > 0) && (
-          <Button type="link" onClick={resetFilters}>
+        </div>
+        <div className={styles.filters}>
+          <Select
+            mode="multiple"
+            allowClear
+            maxTagCount={roleFilters.length > 1 ? 0 : 1}
+            maxTagTextLength={12}
+            maxTagPlaceholder={(selected) =>
+              `${t("tenantResources.users.role")} ${selected.length}`
+            }
+            aria-label={t("tenantResources.users.filterRole")}
+            value={roleFilters}
+            onChange={(values) => {
+              resetPageSelection();
+              setRoleFilters(values);
+            }}
+            options={[
+              { label: t("user.role.superAdmin"), value: "SU" },
+              { label: t("user.role.admin"), value: "ADMIN" },
+              { label: t("user.role.dev"), value: "DEV" },
+              { label: t("user.role.user"), value: "USER" },
+              { label: t("user.role.ops"), value: "OPS" },
+              { label: t("user.role.assetOwner"), value: "ASSET_OWNER" },
+            ]}
+            placeholder={t("tenantResources.users.role")}
+            className={styles.roleFilter}
+          />
+          <Select
+            mode="multiple"
+            allowClear
+            maxTagCount={groupFilters.length > 1 ? 0 : 1}
+            maxTagTextLength={12}
+            maxTagPlaceholder={(selected) =>
+              `${t("tenantResources.tabs.groups")} ${selected.length}`
+            }
+            aria-label={t("tenantResources.users.filterGroup")}
+            value={groupFilters}
+            onChange={(values) => {
+              resetPageSelection();
+              setGroupFilters(values);
+            }}
+            options={groups.map((group) => ({
+              label: group.group_name,
+              value: group.group_id,
+            }))}
+            placeholder={t("tenantResources.tabs.groups")}
+            className={styles.groupFilter}
+            showSearch
+            optionFilterProp="label"
+          />
+          <Button
+            className={styles.clearFilters}
+            type="link"
+            disabled={
+              !keyword && roleFilters.length === 0 && groupFilters.length === 0
+            }
+            onClick={resetFilters}
+          >
             {t("tenantResources.users.clearFilters")}
           </Button>
-        )}
+        </div>
       </div>
       <Table
+        className={styles.table}
+        styles={{
+          content: { containerType: "inline-size" },
+          title: { padding: 0 },
+        }}
+        size="small"
+        tableLayout="fixed"
+        title={
+          canManage && selectedIds.length > 0
+            ? () => (
+                <div className={styles.selectionBar}>
+                  <span className={styles.selectionSummary} role="status">
+                    <ListChecks size={16} aria-hidden />
+                    <span>
+                      <Trans
+                        t={t}
+                        i18nKey="tenantResources.users.selectedCount"
+                        count={selectedIds.length}
+                      />
+                    </span>
+                  </span>
+                  <div className={styles.selectionActions}>
+                    <Button
+                      type="text"
+                      icon={<X size={14} aria-hidden />}
+                      onClick={() => setSelectedIds([])}
+                    >
+                      {t("tenantResources.users.clearSelection")}
+                    </Button>
+                    <Button
+                      type="text"
+                      className={styles.selectionDelete}
+                      icon={<Trash2 size={14} aria-hidden />}
+                      onClick={() => setDeletion({ userIds: selectedIds })}
+                    >
+                      {t("tenantResources.users.batchDelete")}
+                    </Button>
+                  </div>
+                </div>
+              )
+            : undefined
+        }
+        rowSelection={
+          canManage
+            ? {
+                columnWidth: USER_SELECTION_COLUMN_WIDTH,
+                selectedRowKeys: selectedIds,
+                getCheckboxProps: (record) => ({
+                  disabled:
+                    record.id === user?.id ||
+                    hasRole(record.roles ?? [record.role], "SU", "ASSET_OWNER"),
+                }),
+                onChange: (keys) => {
+                  if (keys.length > MAX_BULK_USERS) {
+                    message.warning(
+                      t("tenantResources.users.bulkLimit", {
+                        count: MAX_BULK_USERS,
+                      })
+                    );
+                    return;
+                  }
+                  setSelectedIds(keys.map(String));
+                },
+              }
+            : undefined
+        }
         dataSource={users}
         columns={visibleColumns}
         rowKey={(r) => String(r.id)}
@@ -441,10 +588,38 @@ export default function UserList({
           pageSize: pageSize,
           total,
           onChange: handlePageChange,
+          style: { marginBlock: "8px 4px" },
         }}
-        className="flex-1 [&_.ant-table]:h-full"
-        scroll={{ y: "calc(100vh - 480px)" }}
+        scroll={{ x: USER_TABLE_MIN_WIDTH }}
       />
+      {canManage && tenantId && importOpen && (
+        <UserImportDrawer
+          key={tenantId}
+          tenantId={tenantId}
+          onClose={() => setImportOpen(false)}
+          onImported={() => {
+            setSelectedIds([]);
+            void refetch();
+            void refetchGroups();
+          }}
+        />
+      )}
+      {canManage && tenantId && deletion && (
+        <UserDeletionDialog
+          tenantId={tenantId}
+          userIds={deletion.userIds}
+          singleUserName={deletion.singleUserName}
+          onCancel={() => setDeletion(null)}
+          onDeleted={handleDeleted}
+        />
+      )}
+      {canManage && resetTarget && (
+        <UserPasswordResetDialog
+          userId={resetTarget.id}
+          targetEmail={resetTarget.email || resetTarget.username}
+          onClose={() => setResetTarget(null)}
+        />
+      )}
       <Modal
         title={t("tenantResources.users.editUser")}
         open={modalVisible}

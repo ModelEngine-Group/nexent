@@ -47,6 +47,7 @@ async def test_native_signin_checks_password_and_local_membership(monkeypatch, a
         "email": "user@example.com",
         "role": "DEV",
         "roles": ["DEV"],
+        "must_change_password": False,
     }
     assert data["data"]["session"]["refresh_token"] == "new-refresh"
     with pytest.raises(UnauthorizedError):

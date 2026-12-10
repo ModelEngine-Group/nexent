@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: USER-IMPORT-D2-002
+implementations:
+- framework: pytest
+  file: test.py
+  selector: USER-IMPORT-D2-002
+acceptance_bindings:
+  AC-01:
+  - test_workbook_template_and_preview_problems
+  AC-02:
+  - test_workbook_template_and_preview_problems
+  - test_preview_and_credentials_are_bound_to_the_administrator
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The fixture owns its workbook data and creates a disposable PostgreSQL database. It releases import-cache entries and drops the database at cleanup.

@@ -12,6 +12,7 @@ export interface User {
   roles?: UserRole[];
   avatarUrl?: string;
   tenantId?: string;
+  mustChangePassword?: boolean;
   authProvider?: "local" | "cas";
 }
 

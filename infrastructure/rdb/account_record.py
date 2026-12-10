@@ -67,6 +67,8 @@ class UserAccount(TableBase):
     password_hash_scheme = Column(String(30), comment="Password encoding scheme: scrypt or imported bcrypt")
     password_login_enabled = Column(Boolean, nullable=False, server_default=text("false"),
                                     comment="Whether this identity permits password authentication")
+    must_change_password = Column(Boolean, nullable=False, server_default=text("false"),
+                                  comment="Require a personal password after credential provisioning")
     token_version = Column(Integer, nullable=False, server_default=text("0"),
                            comment="Credential revision; password changes invalidate earlier JWTs")
     email_confirmed_at = Column(TIMESTAMP(timezone=False), comment="UTC email confirmation time, null if unconfirmed")
@@ -86,4 +88,10 @@ UserTenant.user_role = column_property(
 UserTenant.user_email = column_property(
     select(UserAccount.user_email).where(UserAccount.user_id == UserTenant.user_id,
                                        UserAccount.delete_flag == "N").correlate_except(UserAccount).scalar_subquery().label("user_email")
+)
+UserTenant.display_name = column_property(
+    select(UserAccount.source_metadata["display_name"].astext).where(
+        UserAccount.user_id == UserTenant.user_id,
+        UserAccount.delete_flag == "N",
+    ).correlate_except(UserAccount).scalar_subquery().label("display_name")
 )

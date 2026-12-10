@@ -1,0 +1,193 @@
+/* Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved. */
+
+.modal .container {
+  padding: 0;
+}
+
+.modal .header {
+  margin: 0;
+  padding: 20px 44px 20px 24px;
+  border-bottom: 1px solid var(--color-border-separator);
+  overflow-wrap: anywhere;
+}
+
+.modal .body {
+  max-height: 55vh;
+  padding: 24px;
+  overflow: auto;
+}
+
+.modal .footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0;
+  padding: 16px 24px;
+  border-top: 1px solid var(--color-border-separator);
+}
+
+.modal .footer :global(.ant-btn + .ant-btn) {
+  margin-inline-start: 0;
+}
+
+.stack {
+  display: grid;
+  gap: 16px;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.headingIcon {
+  display: grid;
+  flex: 0 0 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: var(--radius-lg);
+  color: var(--color-info-primary);
+  background: var(--color-info-primary-subtler);
+}
+
+.headingText {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.headingTitle {
+  font-size: 18px;
+  line-height: 1.35;
+}
+
+.headingSubtitle,
+.resetHint {
+  color: var(--palette-gray-70);
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 400;
+}
+
+.resetHint {
+  margin: 0;
+}
+
+.resetSteps {
+  margin-bottom: 4px;
+}
+
+.resetEntry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.resetCopyText {
+  display: grid;
+}
+
+.resetCopyText > span {
+  grid-area: 1 / 1;
+}
+
+.resetCopyText > [aria-hidden="true"] {
+  visibility: hidden;
+}
+
+.resetStack .resetEntry .resetCopied {
+  color: var(--palette-green-70);
+}
+
+.resetInputIcon {
+  color: var(--color-text-secondary);
+}
+
+.resetStack .resetNotice {
+  border-color: var(--color-info-primary-subtler);
+}
+
+.resetStack :global(.ant-form-item-label) {
+  padding-bottom: 6px;
+}
+
+.deletionIcon {
+  color: var(--palette-red-70);
+  background: var(--color-error-subtler);
+}
+
+.deletionImpact {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border-separator);
+  border-radius: var(--radius-lg);
+}
+
+.deletionImpact > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 8px;
+  text-align: center;
+}
+
+.deletionImpact > div + div {
+  border-inline-start: 1px solid var(--color-border-separator);
+}
+
+.deletionImpact dt {
+  color: var(--palette-gray-70);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.deletionImpact dd {
+  order: -1;
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.deletionNote {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: var(--palette-gray-70);
+}
+
+.deletionNote > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--color-info-primary);
+}
+
+@media (max-width: 575px) {
+  .modal .header {
+    padding-inline-start: 16px;
+  }
+
+  .modal .body,
+  .modal .footer {
+    padding-inline: 16px;
+  }
+}
+
+@media (max-width: 439px) {
+  .resetEntry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .resetEntry > button {
+    justify-self: start;
+  }
+}

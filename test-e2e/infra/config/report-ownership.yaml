@@ -161,6 +161,8 @@ feature_overrides:
   AGENT-REPO-SORT-MAIN-TAG: agent_repository
   AIDP-RETRIEVAL: aidp
   AUTH-LOCAL: user_permissions
+  AUTH-USER-ADMIN: user_permissions
+  USER-IMPORT: user_permissions
   CAS-USER-DISPLAY: user_permissions
   CHAT-AGENT-DISCOVERY: runtime
   CHAT-CLARIFICATION-HISTORY: runtime

@@ -1,0 +1,62 @@
+schema_version: '1.0'
+stage: D2
+module: AUTH-IDENTITY
+case:
+  case_id: AUTH-USER-ADMIN-D2-002
+  feature_id: AUTH-USER-ADMIN
+  business_rule_ids:
+  - AUTH-USER-ADMIN-RULE-03
+  title: Atomic managed user deletion
+  type: API-IT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Tenant-scoped managed deletion validates the whole selection and leaves
+    a built-in administrator. Account and database cleanup is atomic. Ungranted personal
+    knowledge bases are cleaned up individually after commit.
+  preconditions:
+  - Owned synthetic accounts in isolated PostgreSQL with user management schema applied.
+  test_data:
+    profile: Local isolated PostgreSQL with unique synthetic identities.
+  steps:
+  - order: 1
+    action: Attempt deletion with an invalid target, the last administrator, and a
+      held tenant lock.
+    expected: The selection is rejected without changes for each invalid operation.
+  - order: 2
+    action: Simulate a failure during database cleanup.
+    expected: The transaction restores all affected account and relationship rows.
+  - order: 3
+    action: Preview and delete the same selection in Elasticsearch and AIDP deployments.
+    expected: Each deployment counts and cleans up only its own ungranted personal
+      knowledge bases. AIDP preview failure returns unknown counts. Individual cleanup
+      errors after commit do not stop subsequent cleanup. Shared resources stay untouched.
+  expected_results: &id001
+  - The selection is rejected without changes for each invalid operation.
+  - The transaction restores all affected account and relationship rows.
+  - Each deployment counts and cleans up only its own ungranted personal knowledge
+    bases. AIDP preview failure returns unknown counts. Individual cleanup errors
+    after commit do not stop subsequent cleanup. Shared resources stay untouched.
+  forbidden_side_effects:
+  - Existing data outside the synthetic fixture must stay untouched.
+  acceptance:
+  - id: AC-01
+    description: Atomic managed user deletion
+    steps:
+    - 1
+    - 2
+    - 3
+    expected_results:
+    - 1
+    - 2
+    - 3
+    forbidden_side_effects:
+    - 1
+  contract:
+    protocol: HTTP API
+    request_expectations:
+    - Attempt deletion with an invalid target, the last administrator, and a held
+      tenant lock.
+    - Simulate a failure during database cleanup.
+    - Preview and delete the same selection in Elasticsearch and AIDP deployments.
+    response_expectations: *id001
