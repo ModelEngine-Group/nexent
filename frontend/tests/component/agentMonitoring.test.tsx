@@ -13,6 +13,7 @@ import { fetchWithAuth } from "@/lib/auth";
 import {
   getAgentMonitoringList,
   getAgentMonitoringRankings,
+  getAgentMonitoringStatuses,
   getAgentMonitoringSummary,
   getAgentMonitoringTrends,
 } from "@/services/agentMonitoringService";
@@ -164,6 +165,25 @@ describe("Agent monitoring requests", () => {
   } as const;
 
   beforeEach(() => fetch.mockReset());
+
+  it("reads the authorized status projection and rejects legacy directory rows", async () => {
+    const statuses = [{ agent_id: 8, enabled: false, is_available: null }];
+    fetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ data: statuses }))
+    );
+    await expect(getAgentMonitoringStatuses("a&b", signal)).resolves.toEqual(
+      statuses
+    );
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/agent/list?tenant_id=a%26b&monitoring_status_only=true",
+      { signal }
+    );
+
+    fetch.mockResolvedValueOnce(new Response(JSON.stringify(statuses)));
+    await expect(getAgentMonitoringStatuses("a&b", signal)).rejects.toThrow(
+      "Agent monitoring statuses are unavailable"
+    );
+  });
 
   it("sends the resource group independently of the caller group filter", async () => {
     fetch.mockResolvedValueOnce(new Response(JSON.stringify({ data: {} })));
