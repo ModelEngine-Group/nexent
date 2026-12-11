@@ -19,6 +19,7 @@ import {
 import type { ColumnsType } from "antd/es/table";
 import { UserIdentity } from "@/components/auth/UserIdentity";
 import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
+import { useCasEnabled } from "@/hooks/auth/useCasEnabled";
 import { useUserList } from "@/hooks/user/useUserList";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { groupNameRules, trimGroupName } from "@/hooks/group/groupNameRules";
@@ -114,6 +115,8 @@ export default function GroupCreateDrawer({
   const { data: userData, isLoading: usersLoading } = useUserList(
     open ? tenantId : null
   );
+  // The "Name" column shows a CAS name; without CAS sign-in there is none.
+  const showCasName = useCasEnabled();
   const allUsers = useMemo(() => userData?.users ?? [], [userData]);
 
   const filteredUsers = useMemo(() => {
@@ -180,15 +183,19 @@ export default function GroupCreateDrawer({
         key: "username",
         render: (value: string) => value || "-",
       },
-      {
-        title: t("tenantResources.groups.memberName"),
-        dataIndex: "cas_username",
-        key: "cas_username",
-        width: "18%",
-        render: (value: string | null | undefined) => (
-          <UserIdentity casUsername={value} fallback="-" />
-        ),
-      },
+      ...(showCasName
+        ? [
+            {
+              title: t("tenantResources.groups.memberName"),
+              dataIndex: "cas_username",
+              key: "cas_username",
+              width: "18%",
+              render: (value: string | null | undefined) => (
+                <UserIdentity casUsername={value} fallback="-" />
+              ),
+            } as ColumnsType<User>[number],
+          ]
+        : []),
       {
         title: t("tenantResources.users.role"),
         dataIndex: "role",
@@ -205,7 +212,7 @@ export default function GroupCreateDrawer({
         ),
       },
     ],
-    [t]
+    [t, showCasName]
   );
 
   return (

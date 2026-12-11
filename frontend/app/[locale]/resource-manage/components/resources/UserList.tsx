@@ -16,8 +16,15 @@ import { UserIdentityInput } from "@/components/auth/UserIdentityInput";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 
-import React, { useMemo, useState, useEffect, useRef } from "react";
+import React, {
+  useMemo,
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+} from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Table,
   Button,
@@ -80,6 +87,7 @@ export default function UserList({
   const { confirm } = useConfirmModal();
   const { t } = useTranslation("common");
   const displayName = useUserDisplayName();
+  const queryClient = useQueryClient();
   const { user, refetch: refreshAuthorization } = useAuthorizationContext();
 
   // Pagination state
@@ -111,6 +119,14 @@ export default function UserList({
     () => new Set(groupTreeFlat.map((group) => group.group_id)),
     [groupTreeFlat]
   );
+
+  // A removed user or a changed membership also changes what the Groups tab
+  // shows: the member count of every group in the tree and the member lists.
+  // Those are separate queries that this tab's own refetch does not touch.
+  const invalidateGroupQueries = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ["group-tree"] });
+    queryClient.invalidateQueries({ queryKey: ["group-members"] });
+  }, [queryClient]);
 
   // Reset page to 1 when tenantId changes
   useEffect(() => {
@@ -194,6 +210,7 @@ export default function UserList({
       await deleteUser(id.toString());
       message.success(t("tenantResources.users.deleted"));
       refetch();
+      invalidateGroupQueries();
     } catch (error) {
       showUserError(error, "tenantResources.users.deleteFailed");
     }
@@ -226,10 +243,16 @@ export default function UserList({
           (id) => !selectedGroupIds.includes(id) && liveGroupIds.has(id)
         );
 
-        await Promise.all([
-          ...toAdd.map((gid) => addUserToGroup(gid, eu.id)),
-          ...toRemove.map((gid) => removeUserFromGroup(gid, eu.id)),
-        ]);
+        try {
+          await Promise.all([
+            ...toAdd.map((gid) => addUserToGroup(gid, eu.id)),
+            ...toRemove.map((gid) => removeUserFromGroup(gid, eu.id)),
+          ]);
+        } finally {
+          // The requests run together: when one of them fails the others may
+          // still have changed a membership, which the Groups tab must show.
+          invalidateGroupQueries();
+        }
 
         message.success(t("tenantResources.users.updated"));
       }

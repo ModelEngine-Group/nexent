@@ -6,6 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/services/api";
@@ -42,6 +43,13 @@ const fixtures = vi.hoisted(() => ({
       group_ids: [],
     },
   ],
+}));
+// These scenarios run in a CAS deployment, which is what decides whether the
+// tables of the group pages carry a "Name" column at all.
+vi.mock("@/services/casService", () => ({
+  casService: {
+    getConfig: vi.fn(async () => ({ enabled: true, login_mode: "button" })),
+  },
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => ({
@@ -172,6 +180,13 @@ beforeEach(() => {
       }))
   );
 });
+// The resource components mark shared queries as outdated through the query client.
+function renderInClient(ui: ReactElement) {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>
+  );
+}
+
 function groupView() {
   return render(
     <QueryClientProvider client={new QueryClient()}>
@@ -181,7 +196,7 @@ function groupView() {
 }
 describe("resource identity operations", () => {
   it("keeps user search and rows visible in read-only mode", () => {
-    render(<UserList tenantId="tenant" readOnly />);
+    renderInClient(<UserList tenantId="tenant" readOnly />);
 
     expect(
       screen.getByPlaceholderText("tenantResources.users.searchUsernameOrEmail")
@@ -199,7 +214,7 @@ describe("resource identity operations", () => {
     fixtures.viewerId = "a";
     const detail = "Cannot remove the last active tenant administrator";
     fixtures.updateUser.mockRejectedValueOnce(new ApiError(409, detail));
-    render(<UserList tenantId="tenant" />);
+    renderInClient(<UserList tenantId="tenant" />);
     fireEvent.click(
       within(screen.getAllByRole("row")[1]).getAllByRole("button")[0]
     );
@@ -215,7 +230,7 @@ describe("resource identity operations", () => {
     "refreshes the current identity only when saving that viewer's own roles (%s)",
     async (viewerId) => {
       fixtures.viewerId = viewerId;
-      render(<UserList tenantId="tenant" />);
+      renderInClient(<UserList tenantId="tenant" />);
       fireEvent.click(
         within(screen.getAllByRole("row")[1]).getAllByRole("button")[0]
       );
@@ -236,7 +251,7 @@ describe("resource identity operations", () => {
   );
 
   it("shows names in user rows, edit and confirmation but saves original user ID and role", async () => {
-    render(<UserList tenantId="tenant" />);
+    renderInClient(<UserList tenantId="tenant" />);
     expect(
       screen.getByRole("columnheader", { name: "common.username" })
     ).toBeInTheDocument();
@@ -268,7 +283,7 @@ describe("resource identity operations", () => {
   });
   it("retains local email display", () => {
     fixtures.provider = "local";
-    render(<UserList tenantId="tenant" />);
+    renderInClient(<UserList tenantId="tenant" />);
     expect(
       screen.getByRole("columnheader", { name: "common.email" })
     ).toBeInTheDocument();

@@ -2,7 +2,7 @@
 
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -22,6 +22,7 @@ import { UserIdentity } from "@/components/auth/UserIdentity";
 import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import SelectionActionBar from "./SelectionActionBar";
+import { useCasEnabled } from "@/hooks/auth/useCasEnabled";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useUserList } from "@/hooks/user/useUserList";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
@@ -68,6 +69,11 @@ interface GroupMembersPanelProps {
   onSelectGroup?: (groupId: number) => void;
   /** Notify the owner to refresh tree counts and user rows after a change. */
   onChanged: () => void;
+  /**
+   * Report how many distinct members the selected group and its child groups
+   * hold, once the member lists have been read.
+   */
+  onSubtreeMemberCount?: (groupId: number, count: number) => void;
 }
 
 const { Text } = Typography;
@@ -128,9 +134,12 @@ export default function GroupMembersPanel({
   flatGroups,
   onSelectGroup,
   onChanged,
+  onSubtreeMemberCount,
 }: GroupMembersPanelProps) {
   const { t } = useTranslation("common");
   const displayName = useUserDisplayName();
+  // The "Name" column shows a CAS name; without CAS sign-in there is none.
+  const showCasName = useCasEnabled();
   const { confirm } = useConfirmModal();
   const queryClient = useQueryClient();
   const [addOpen, setAddOpen] = useState(false);
@@ -227,6 +236,9 @@ export default function GroupMembersPanel({
     });
     return Array.from(byUser.values());
   }, [subtreeMembersQuery, subtreeGroupIds, group.group_id]);
+  useEffect(() => {
+    onSubtreeMemberCount?.(group.group_id, memberRows.length);
+  }, [group.group_id, memberRows.length, onSubtreeMemberCount]);
   // Disambiguated labels: two departments may share a name under different
   // parents, and a bare name would make the tags ambiguous.
   const displayNameMap = useMemo(
@@ -445,14 +457,21 @@ export default function GroupMembersPanel({
         width: "34%",
         render: (_: unknown, record) => record.user.username || "-",
       },
-      {
-        title: t("tenantResources.groups.memberName"),
-        key: "cas_username",
-        width: "10%",
-        render: (_: unknown, record) => (
-          <UserIdentity casUsername={record.user.cas_username} fallback="-" />
-        ),
-      },
+      ...(showCasName
+        ? [
+            {
+              title: t("tenantResources.groups.memberName"),
+              key: "cas_username",
+              width: "10%",
+              render: (_: unknown, record) => (
+                <UserIdentity
+                  casUsername={record.user.cas_username}
+                  fallback="-"
+                />
+              ),
+            } as ColumnsType<MemberRow>[number],
+          ]
+        : []),
       {
         title: t("tenantResources.users.role"),
         key: "role",
@@ -554,7 +573,15 @@ export default function GroupMembersPanel({
         : []),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, canManage, group.group_id, displayName, displayNameMap, onSelectGroup]
+    [
+      t,
+      canManage,
+      group.group_id,
+      displayName,
+      displayNameMap,
+      onSelectGroup,
+      showCasName,
+    ]
   );
 
   // Picker columns: same fields as the member table minus the row actions.
@@ -566,15 +593,19 @@ export default function GroupMembersPanel({
         key: "username",
         render: (value: string) => value || "-",
       },
-      {
-        title: t("tenantResources.groups.memberName"),
-        dataIndex: "cas_username",
-        key: "cas_username",
-        width: "22%",
-        render: (value: string | null | undefined) => (
-          <UserIdentity casUsername={value} fallback="-" />
-        ),
-      },
+      ...(showCasName
+        ? [
+            {
+              title: t("tenantResources.groups.memberName"),
+              dataIndex: "cas_username",
+              key: "cas_username",
+              width: "22%",
+              render: (value: string | null | undefined) => (
+                <UserIdentity casUsername={value} fallback="-" />
+              ),
+            } as ColumnsType<User>[number],
+          ]
+        : []),
       {
         title: t("tenantResources.users.role"),
         dataIndex: "role",
@@ -591,7 +622,7 @@ export default function GroupMembersPanel({
         ),
       },
     ],
-    [t]
+    [t, showCasName]
   );
 
   const hasSelection = selectedMemberIds.length > 0;

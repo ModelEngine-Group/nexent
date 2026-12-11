@@ -2,7 +2,7 @@
 
 "use client";
 
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -38,6 +38,7 @@ import {
   Folder,
   ListChecks,
   Plus,
+  RefreshCw,
   Trash2,
   X,
 } from "lucide-react";
@@ -259,13 +260,21 @@ function GroupTreeBox({
  * targets, so a stray click or drag can never reorder or batch-delete
  * anything. The per-node actions (create child, edit, move, delete) stay
  * available in both modes because they are deliberate, single-target clicks.
+ *
+ * The Users tab changes memberships and therefore the member counts shown
+ * here without going through this component. The owner therefore raises
+ * `refreshKey` every time the Groups tab is activated, and the refresh button
+ * asks for the same data; both re-read the tree and every member list.
  */
 export default function GroupList({
   tenantId,
   readOnly = false,
+  refreshKey,
 }: {
   tenantId: string | null;
   readOnly?: boolean;
+  /** Changes whenever the owner wants the tree and the member lists re-read. */
+  refreshKey?: number;
 }) {
   const { t } = useTranslation("common");
   const { token } = theme.useToken();
@@ -274,6 +283,33 @@ export default function GroupList({
   const canManage = !readOnly && hasRole(user, "ADMIN", "SU");
 
   const { flat, tree, byId, isLoading, refetch } = useGroupTree(tenantId);
+
+  const refreshGroups = useCallback(() => {
+    refetch();
+    // Member lists are one query per group and are not derived from the tree.
+    queryClient.invalidateQueries({ queryKey: ["group-members"] });
+    queryClient.invalidateQueries({ queryKey: ["groups"] });
+  }, [refetch, queryClient]);
+
+  // Re-read when the owner activates this tab or when the tenant changes
+  // under a standing refresh request.
+  useEffect(() => {
+    if (refreshKey && tenantId) refreshGroups();
+  }, [refreshKey, tenantId, refreshGroups]);
+
+  // Distinct members of the selected group and its child groups, as counted
+  // by the member panel. The panel counts them only once it has loaded, so
+  // the value is kept with the group it belongs to and shown for that group
+  // alone; otherwise a freshly selected group would display the previous
+  // group's number for a moment.
+  const [subtreeMembers, setSubtreeMembers] = useState<{
+    groupId: number;
+    count: number;
+  } | null>(null);
+  const reportSubtreeMembers = useCallback(
+    (groupId: number, count: number) => setSubtreeMembers({ groupId, count }),
+    []
+  );
 
   const [keyword, setKeyword] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -477,6 +513,16 @@ export default function GroupList({
             })}
           </Text>
         </Text>
+        {/* Without child groups the subtree is the group itself, so the direct
+            count already is the total and a second number would repeat it. */}
+        {childCount > 0 &&
+          subtreeMembers?.groupId === selectedGroup.group_id && (
+            <Text type="secondary">
+              {t("tenantResources.groups.subtreeMembersLabel", {
+                count: subtreeMembers.count,
+              })}
+            </Text>
+          )}
         <Text type="secondary">
           {t("tenantResources.groups.childGroupsLabel")}:{" "}
           <Text>
@@ -499,6 +545,7 @@ export default function GroupList({
                 flatGroups={flat}
                 onSelectGroup={setSelectedId}
                 onChanged={invalidateGroupData}
+                onSubtreeMemberCount={reportSubtreeMembers}
               />
             ),
           },
@@ -590,15 +637,23 @@ export default function GroupList({
             onChange={(event) => setKeyword(event.target.value)}
             placeholder={t("tenantResources.groups.searchPlaceholder")}
           />
-          {canManage && (
+          <div className="flex items-center gap-2">
             <Button
-              type="primary"
-              icon={<Plus className="h-4 w-4" />}
-              onClick={() => setCreateState({ open: true, parentId: null })}
+              icon={<RefreshCw className="h-4 w-4" />}
+              onClick={refreshGroups}
             >
-              {t("tenantResources.groups.createNew")}
+              {t("tenantResources.groups.refresh")}
             </Button>
-          )}
+            {canManage && (
+              <Button
+                type="primary"
+                icon={<Plus className="h-4 w-4" />}
+                onClick={() => setCreateState({ open: true, parentId: null })}
+              >
+                {t("tenantResources.groups.createNew")}
+              </Button>
+            )}
+          </div>
         </ConfigProvider>
       </div>
 
