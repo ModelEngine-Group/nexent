@@ -20,7 +20,25 @@ from infrastructure.rdb.agent_execution import ActiveExecutionError, RunIdentity
 from management.services.agent import admission, control
 from management.services.conversation import creator_execution as execution
 from management.services.conversation import creator_runtime as runtime
-from nexent.core.concurrency.errors import ThreadManagerDraining
+from nexent.core.concurrency.errors import ThreadManagerDraining, ThreadQueueTimedOut
+
+
+@pytest.mark.asyncio
+async def test_management_creator_reservation_preserves_queue_timeout(mocker):
+    failure = ThreadQueueTimedOut("control-io", 2.5)
+    coordination = mocker.patch.object(admission, "_run_coordination", side_effect=failure)
+    worker = Mock()
+    run_id = "a" * 32
+
+    with pytest.raises(RuntimeQueueTimeoutError) as error:
+        await admission.reserve_agent_scope("nl2agent_main", 42, "actor", "tenant", worker, run_id=run_id)
+
+    assert error.value.__cause__ is failure
+    assert (error.value.code, error.value.timeout_seconds, error.value.retry_after_seconds) == (
+        "THREAD_POOL_QUEUE_TIMEOUT", 2.5, 3,
+    )
+    coordination.assert_awaited_once_with(admission._reserve, RunIdentity("tenant", "actor", 42, run_id), "nl2agent_main")
+    assert worker.mock_calls == []
 
 
 @pytest.fixture

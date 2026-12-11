@@ -216,6 +216,30 @@ async def test_stopped_first_stream_reports_stop_without_opening_replay(store, m
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("failure", "code", "message"), [
+    (ThreadCapacityExceeded("control-io", 48, 32), "THREAD_POOL_CAPACITY_FULL",
+     "The thread pool is at capacity. Please reconnect shortly."),
+    (ThreadQueueTimedOut("control-io", 3), "THREAD_POOL_QUEUE_TIMEOUT", "Thread pool queue wait timed out."),
+])
+async def test_first_stream_can_reconnect_after_thread_pool_failure(store, mocker, failure, code, message):
+    _, _, receipt = store
+    resume = mocker.patch.object(first_conversation, "resume_run", side_effect=failure)
+    project = mocker.patch.object(first_conversation, "project_conversation")
+
+    frames = [
+        frame async for frame in first_conversation._first_events({**receipt, "status": "admitted"}, ACTOR, KEY)
+    ]
+
+    assert len(frames) == 2
+    assert json.loads(frames[0].removeprefix("data: "))["type"] == "conversation_created"
+    assert json.loads(frames[1].removeprefix("data: ")) == {
+        "type": "error", "content": message, "code": code, "retryable": True,
+    }
+    resume.assert_awaited_once_with(AgentResume(conversation_id=7, run_id=RUN_ID), ACTOR)
+    project.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [None, HTTPException(503)])
 async def test_rejected_replay_returns_safe_stream_error(store, monkeypatch, failure):
     _, _, receipt = store
