@@ -6,7 +6,6 @@ import json
 import re
 from typing import Any
 
-from infrastructure.official_email_skill import ready_email_tool_refs
 
 def selection_values(value: Any) -> list[str]:
     """Read local arrays and legacy AIDP JSON/CSV ranges without losing IDs."""
@@ -222,6 +221,9 @@ def verified_binding_facts(catalog, tools, skills, *, config_ready=_bound_config
         pair = resource.get("paired_tool_ref")
         operations = {}
         if email := resource.get("email_tool_refs"):
+            # Ops imports the catalog formatting helpers without email binding dependencies.
+            from infrastructure.official_email_skill import ready_email_tool_refs
+
             ready = ready_email_tool_refs(resource, bound_tools, instance.get("selected_tool_ids"))
             if not instance.get("uses_shared_tool_config") or not ready:
                 continue

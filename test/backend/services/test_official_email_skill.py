@@ -8,6 +8,7 @@ import pytest
 from contracts.constants import environment
 from contracts.errors.exceptions import ValidationError
 from infrastructure.agent_preparation_tools import merge_runtime_tool_records
+from infrastructure.nl2agent_binding_facts import verified_binding_facts, verified_binding_refs
 from infrastructure.nl2agent_catalog import recommendation_catalogs
 from infrastructure.nl2agent_resource_flow import ResourceSources, _authorized_batch_result, _candidate, _candidate_is_bound, coverage_rows
 from infrastructure.nl2agent_semantic_retrieval import resource_revision
@@ -96,6 +97,23 @@ def test_email_runtime_only_uses_explicitly_selected_tool_instance():
     assert "get_email" in description
     assert "send_email" not in description
     assert "read_skill_md" not in description
+
+
+def test_email_binding_facts_report_only_the_configured_selected_operation():
+    catalog = [
+        {"candidate_ref": "tool:11", "name": "get_email", "description": "Read mail", "config": [],
+         "inputs": {"days": "integer", "password": "string"}},
+        {"candidate_ref": "skill:2", "name": "email-utils", "description": "Read and send mail",
+         "email_tool_refs": {"get_email": "tool:11", "send_email": "tool:12"}},
+    ]
+    tools = [{"tool_id": 11, "params": {field["name"]: field["default"] for field in GET_EMAIL["params"]}}]
+    skills = [{"skill_id": 2, "selected_tool_ids": [11], "uses_shared_tool_config": True}]
+
+    facts = verified_binding_facts(catalog, tools, skills)
+    assert verified_binding_refs(facts) == {"skill:2", "skill:2:get_email"}
+    assert facts[0]["email_operations"] == {
+        "get_email": [{"name": "days", "type": "integer", "required": False}],
+    }
 
 
 @pytest.mark.asyncio
