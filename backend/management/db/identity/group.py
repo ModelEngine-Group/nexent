@@ -673,6 +673,91 @@ def add_user_to_group(group_id: int, user_id: str, created_by: Optional[str] = N
         return group_user.group_user_id
 
 
+def replace_group_members(group_id: int, user_ids: List[str], operator_id: Optional[str] = None) -> Dict[str, int]:
+    """
+    Set the member list of one group to exactly user_ids, in one transaction.
+
+    The member limit is compared against the requested list instead of the
+    current member count, so a group that already holds MAX_GROUP_MEMBERS
+    members can still swap one member for another. The removals and the
+    additions are decided and written inside the tenant advisory lock, so no
+    other writer can change the memberships in between and the group is never
+    left holding a part of the requested list.
+
+    Args:
+        group_id (int): Group ID
+        user_ids (List[str]): The complete list of users the group should hold
+        operator_id (Optional[str]): User performing the change
+
+    Returns:
+        Dict[str, int]: added_count and removed_count of the memberships written
+
+    Raises:
+        NotFoundException: When the group is not active, including when it was
+            deleted while this call waited for the lock
+        TenantResourceLimitError: When the requested list holds more users
+            than MAX_GROUP_MEMBERS
+    """
+    limit = get_config_snapshot().get("MAX_GROUP_MEMBERS")
+    target_user_ids = set(user_ids)
+    with get_db_session() as session:
+        # The lock is keyed by tenant, so the row is read once before locking.
+        # Only tenant_id is taken from this first read.
+        group = (
+            session.query(TenantGroupInfo)
+            .filter(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
+            .first()
+        )
+        if group is None:
+            raise NotFoundException(f"Group {group_id} not found")
+        _lock_tenant_groups(session, group.tenant_id)
+        # Decide on the row as committed before the lock was granted: a delete
+        # of this group may have committed while this call waited for the lock.
+        session.refresh(group)
+        if group.delete_flag != "N":
+            raise NotFoundException(f"Group {group_id} not found")
+
+        # The requested list is the outcome, so the limit is checked against
+        # its length before anything is written. A list that fits is applied
+        # as a whole, whatever the group holds at this moment.
+        if len(target_user_ids) > limit:
+            raise group_member_limit_error(len(target_user_ids), limit)
+
+        current_user_ids = {
+            row[0]
+            for row in session.query(TenantGroupUser.user_id)
+            .filter(TenantGroupUser.group_id == group_id, TenantGroupUser.delete_flag == "N")
+            .all()
+        }
+        users_to_add = target_user_ids - current_user_ids
+        users_to_remove = current_user_ids - target_user_ids
+
+        removed_count = 0
+        if users_to_remove:
+            update_data: Dict[str, Any] = {"delete_flag": "Y"}
+            if operator_id:
+                update_data["updated_by"] = operator_id
+            removed_count = (
+                session.query(TenantGroupUser)
+                .filter(
+                    TenantGroupUser.group_id == group_id,
+                    TenantGroupUser.user_id.in_(list(users_to_remove)),
+                    TenantGroupUser.delete_flag == "N",
+                )
+                .update(update_data, synchronize_session=False)
+            )
+
+        for user_id in users_to_add:
+            session.add(
+                TenantGroupUser(
+                    group_id=group_id, user_id=user_id, created_by=operator_id, updated_by=operator_id
+                )
+            )
+        session.flush()
+
+        return {"added_count": len(users_to_add), "removed_count": removed_count}
+
+
 def remove_user_from_group(group_id: int, user_id: str, updated_by: Optional[str] = None) -> bool:
     """
     Remove user from group

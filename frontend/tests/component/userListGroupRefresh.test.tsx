@@ -220,8 +220,8 @@ describe("changes made on the Users tab reach the Groups tab", () => {
   });
 
   it("still marks them as outdated when one of the membership requests fails", async () => {
-    // The requests run together. The removal may have succeeded while the
-    // addition was refused, so the Groups tab must not keep its old counts.
+    // The additions that already ran may have changed a membership, so the
+    // Groups tab must not keep its old counts.
     addUser.mockRejectedValue(new ApiError(429, "Group member limit reached"));
     const { invalidate } = renderWithClient(<UserList tenantId="tenant" />);
     const editor = await openEditorOfFirstUser();
@@ -238,6 +238,22 @@ describe("changes made on the Users tab reach the Groups tab", () => {
         ["group-members"],
       ])
     );
+  });
+
+  it("keeps the groups the user had when a target group refuses the addition", async () => {
+    // The removal must not be sent at all: the user keeps "研发部" (7).
+    addUser.mockRejectedValue(new ApiError(429, "Group member limit reached"));
+    renderWithClient(<UserList tenantId="tenant" />);
+    const editor = await openEditorOfFirstUser();
+    fireEvent.click(
+      within(editor).getByRole("button", { name: "pick-platform-group" })
+    );
+    fireEvent.click(
+      within(editor).getByRole("button", { name: "common.confirm" })
+    );
+
+    await waitFor(() => expect(addUser).toHaveBeenCalledWith(8, "a"));
+    expect(removeUser).not.toHaveBeenCalled();
   });
 
   it("does not report the group queries as outdated when nothing was saved", async () => {

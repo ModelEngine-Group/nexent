@@ -2,7 +2,12 @@
 import types
 import importlib.machinery
 from contextlib import contextmanager
-from contracts.errors.exceptions import NotFoundException, UnauthorizedError, ValidationError
+from contracts.errors.exceptions import (
+    NotFoundException,
+    TenantResourceLimitError,
+    UnauthorizedError,
+    ValidationError,
+)
 import sys
 import pytest
 from unittest.mock import patch, MagicMock
@@ -74,9 +79,12 @@ def mock_group_info():
 
 @pytest.fixture(autouse=True)
 def _default_member_limit(monkeypatch):
-    """Group member writes read their limit from the managed system configuration."""
+    """Group member writes read their limit from the managed system configuration.
+
+    The limit is applied by the database layer, so the snapshot is installed there.
+    """
     monkeypatch.setattr(
-        "management.services.permission.identity.groups.get_config_snapshot",
+        "management.db.identity.group.get_config_snapshot",
         lambda: system_config_snapshot(),
     )
 
@@ -879,13 +887,9 @@ def test_remove_user_from_single_group_group_not_found(mock_query_groups, mock_g
 
 @patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
 @patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.get_group_users')
-@patch('management.services.permission.identity.groups.add_user_to_single_group')
-@patch('management.services.permission.identity.groups.remove_user_from_single_group')
+@patch('management.services.permission.identity.groups.replace_group_members')
 def test_update_group_members_success(
-    mock_remove_user,
-    mock_add_user,
-    mock_get_members,
+    mock_replace_members,
     mock_query_groups,
     mock_get_user,
     mock_user_info
@@ -894,15 +898,8 @@ def test_update_group_members_success(
     mock_get_user.return_value = mock_user_info
     mock_query_groups.return_value = {"group_id": 123, "group_name": "Test Group"}
 
-    # Current members: user1, user2
-    mock_get_members.return_value = [
-        {"id": "user1", "username": "User 1"},
-        {"id": "user2", "username": "User 2"}
-    ]
-
     # Target members: user2, user3 (remove user1, add user3)
-    mock_remove_user.return_value = True
-    mock_add_user.return_value = {"group_user_id": 1, "group_id": 123, "user_id": "user3"}
+    mock_replace_members.return_value = {"added_count": 1, "removed_count": 1}
 
     result = update_group_members(
         group_id=123,
@@ -917,10 +914,86 @@ def test_update_group_members_success(
         "total_members": 2
     }
 
-    # Should add user3
-    mock_add_user.assert_called_once_with(123, "user3", "test_user")
-    # Should remove user1
-    mock_remove_user.assert_called_once_with(123, "user1", "test_user")
+    # The whole list is applied by one database call, so the counts it reports
+    # are the counts of the list that was requested.
+    mock_replace_members.assert_called_once_with(123, ["user2", "user3"], operator_id="test_user")
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.permission.identity.groups.replace_group_members')
+def test_update_group_members_counts_a_repeated_user_once(
+    mock_replace_members,
+    mock_query_groups,
+    mock_get_user,
+    mock_user_info
+):
+    """Naming the same user twice does not use up two places."""
+    mock_get_user.return_value = mock_user_info
+    mock_query_groups.return_value = {"group_id": 123, "group_name": "Test Group"}
+    mock_replace_members.return_value = {"added_count": 2, "removed_count": 0}
+
+    result = update_group_members(
+        group_id=123,
+        user_ids=["user1", "user2", "user1"],
+        current_user_id="test_user"
+    )
+
+    assert result["total_members"] == 2
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.permission.identity.groups.replace_group_members')
+def test_update_group_members_unauthorized_role(mock_replace_members, mock_query_groups, mock_get_user):
+    """A caller without a group management role writes nothing.
+
+    The memberships are written by one database call, so the caller has to be
+    authorized here rather than inside a per-member write.
+    """
+    mock_get_user.return_value = {
+        "user_tenant_id": 2,
+        "user_id": "plain_user",
+        "tenant_id": "test_tenant",
+        "user_role": "USER"
+    }
+
+    with pytest.raises(UnauthorizedError, match="not authorized to manage group memberships"):
+        update_group_members(
+            group_id=123,
+            user_ids=["user1", "user2"],
+            current_user_id="plain_user"
+        )
+
+    mock_replace_members.assert_not_called()
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.permission.identity.groups.replace_group_members')
+def test_update_group_members_reports_the_limit_of_the_requested_list(
+    mock_replace_members,
+    mock_query_groups,
+    mock_get_user,
+    mock_user_info
+):
+    """A list the database layer refuses is not turned into a partial result."""
+    mock_get_user.return_value = mock_user_info
+    mock_query_groups.return_value = {"group_id": 123, "group_name": "Test Group"}
+    mock_replace_members.side_effect = TenantResourceLimitError(
+        "Group member limit reached: maximum 2 members per group",
+        resource="group_members",
+        scope="group",
+        limit=2,
+        current_count=3,
+    )
+
+    with pytest.raises(TenantResourceLimitError):
+        update_group_members(
+            group_id=123,
+            user_ids=["user1", "user2", "user3"],
+            current_user_id="test_user"
+        )
 
 
 @patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')

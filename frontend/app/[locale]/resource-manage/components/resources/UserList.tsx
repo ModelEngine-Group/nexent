@@ -244,13 +244,16 @@ export default function UserList({
         );
 
         try {
-          await Promise.all([
-            ...toAdd.map((gid) => addUserToGroup(gid, eu.id)),
-            ...toRemove.map((gid) => removeUserFromGroup(gid, eu.id)),
-          ]);
+          // The additions are completed before any removal starts: a target
+          // group that is full refuses the addition, and the user must then
+          // keep every group they had.
+          await Promise.all(toAdd.map((gid) => addUserToGroup(gid, eu.id)));
+          await Promise.all(
+            toRemove.map((gid) => removeUserFromGroup(gid, eu.id))
+          );
         } finally {
-          // The requests run together: when one of them fails the others may
-          // still have changed a membership, which the Groups tab must show.
+          // Any request that ran may have changed a membership, so the Groups
+          // tab must not keep its old counts.
           invalidateGroupQueries();
         }
 

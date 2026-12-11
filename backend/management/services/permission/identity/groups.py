@@ -26,7 +26,6 @@ from management.db.identity.group import (
     add_user_to_group,
     check_user_in_group,
     count_users_by_group_ids,
-    group_member_limit_error,
     modify_group,
     move_group_subtree,
     query_group_ids_by_user,
@@ -39,11 +38,11 @@ from management.db.identity.group import (
     remove_group_subtrees,
     remove_user_from_group,
     remove_users_from_group,
+    replace_group_members,
 )
 from management.db.identity.user_tenant import get_user_tenant_by_user_id, get_user_tenant_in_tenant
 from management.services.permission.identity import tenants as tenant_service
 from management.services.permission.identity.display import enrich_cas_usernames
-from infrastructure.system_configuration.runtime import get_config_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -987,6 +986,12 @@ def update_group_members(group_id: int, user_ids: List[str], current_user_id: st
     """
     Update group members by setting the exact list of users that should be in the group.
 
+    The whole list is applied by one transaction that takes the tenant lock, so
+    the member limit is compared against the requested list rather than the
+    current member count. A group that already holds MAX_GROUP_MEMBERS members
+    can therefore still swap one member for another, and a list that is refused
+    leaves the group exactly as it was.
+
     Args:
         group_id (int): Group ID
         user_ids (List[str]): List of user IDs that should be in the group
@@ -999,65 +1004,34 @@ def update_group_members(group_id: int, user_ids: List[str], current_user_id: st
         NotFoundException: When group not found
         UnauthorizedError: When user doesn't have permission
         TenantResourceLimitError: When the requested list holds more users
-            than MAX_GROUP_MEMBERS, or when another writer fills the group
-            while the list is being applied
+            than MAX_GROUP_MEMBERS
     """
     # Check current user permission
     user_info = get_user_tenant_by_user_id(current_user_id)
     if not user_info:
         raise UnauthorizedError(f"User {current_user_id} not found")
 
+    # The memberships are written by one call, so the caller is authorized here
+    # instead of inside a per-member write.
+    user_role = roles_from_record(user_info)
+    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+        raise UnauthorizedError(f"User role {user_role} not authorized to manage group memberships")
+
     # Check if group exists
     group = query_groups(group_id)
     if not group:
         raise NotFoundException(f"Group {group_id} not found")
 
-    # Get current group members
-    current_members = get_group_users(group_id)
-    current_user_ids = {str(member["id"]) for member in current_members}
+    written = replace_group_members(group_id, user_ids, operator_id=current_user_id)
 
-    # Convert target user_ids to set for comparison
-    target_user_ids = set(user_ids)
-
-    # The request names the complete member list. A list longer than the
-    # member limit can never be the outcome, so it is refused before any
-    # membership is changed instead of being cut off at the limit.
-    limit = get_config_snapshot().get("MAX_GROUP_MEMBERS")
-    if len(target_user_ids) > limit:
-        raise group_member_limit_error(len(target_user_ids), limit)
-
-    # Find users to add and remove
-    users_to_add = target_user_ids - current_user_ids
-    users_to_remove = current_user_ids - target_user_ids
-
-    added_count = 0
-    removed_count = 0
-
-    # Add new members
-    for user_id in users_to_add:
-        try:
-            add_user_to_single_group(group_id, user_id, current_user_id)
-            added_count += 1
-        except TenantResourceLimitError:
-            # Another writer filled the group after the check above. A count
-            # smaller than requested would present a partial list as the result.
-            raise
-        except Exception as e:
-            logger.error(f"Failed to add user {user_id} to group {group_id}: {str(e)}")
-
-    # Remove old members
-    for user_id in users_to_remove:
-        try:
-            remove_user_from_single_group(group_id, user_id, current_user_id)
-            removed_count += 1
-        except Exception as e:
-            logger.error(f"Failed to remove user {user_id} from group {group_id}: {str(e)}")
-
-    logger.info(f"Updated group {group_id} members: added {added_count}, removed {removed_count} by user {current_user_id}")
+    logger.info(
+        f"Updated group {group_id} members: added {written['added_count']}, "
+        f"removed {written['removed_count']} by user {current_user_id}"
+    )
 
     return {
         "group_id": group_id,
-        "added_count": added_count,
-        "removed_count": removed_count,
-        "total_members": len(target_user_ids)
+        "added_count": written["added_count"],
+        "removed_count": written["removed_count"],
+        "total_members": len(set(user_ids)),
     }
