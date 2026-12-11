@@ -18,7 +18,8 @@ def resource_inventory(user, tenant_id=None, page=1, page_size=20):
     definitions = (
         (ModelRecord, ModelRecord.model_id, ModelRecord.model_name, "model", None),
         (McpRecord, McpRecord.mcp_id, McpRecord.mcp_name, "mcp", None),
-        (AgentInfo, AgentInfo.agent_id, AgentInfo.name, "agent", AgentInfo.group_ids),
+        (AgentInfo, AgentInfo.agent_id,
+         func.coalesce(func.nullif(AgentInfo.display_name, ""), AgentInfo.name), "agent", AgentInfo.group_ids),
         (KnowledgeRecord, KnowledgeRecord.knowledge_id, KnowledgeRecord.knowledge_name, "knowledge", None),
     )
     statements = []

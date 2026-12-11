@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Button, Popover } from "antd";
+import { Popover } from "antd";
 import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ModelParameterSettingsControl } from "@/types/modelParameterSettings";
@@ -64,6 +64,7 @@ function ParameterLevel({
         schema={schema}
         disabled={disabled}
         showAllowedRange
+        allowClear={value !== undefined || (draft !== null && draft !== inheritedValue)}
         onChange={setDraft}
         onCommit={commit}
       />
@@ -183,11 +184,9 @@ export function ModelSamplingFields(
   }
 ) {
   const { t } = useTranslation();
-  const [resetVersion, setResetVersion] = useState(0);
   return (
     <>
       <ParameterLevel
-        key={`temperature-${resetVersion}`}
         label={t("workbench.controls.temperature", "温度")}
         value={control.value.temperature}
         inheritedValue={control.inheritedValue?.temperature}
@@ -206,7 +205,6 @@ export function ModelSamplingFields(
         }
       />
       <ParameterLevel
-        key={`top-p-${resetVersion}`}
         label="Top P"
         value={control.value.top_p}
         inheritedValue={control.inheritedValue?.top_p}
@@ -223,29 +221,6 @@ export function ModelSamplingFields(
       <p className="text-xs text-muted-foreground">
         {t("modelParams.samplingInheritanceHint")}
       </p>
-      <Button
-        size="small"
-        htmlType="button"
-        disabled={control.disabled}
-        onPointerDown={(event) => event.preventDefault()}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          const keys = (["temperature", "top_p"] as const).filter(
-            (key) => !control.disabledFields?.includes(key)
-          );
-          const reset = { ...control.value };
-          for (const key of keys) {
-            const value = control.defaultValue[key];
-            if (value === undefined) delete reset[key];
-            else reset[key] = value;
-          }
-          control.onChange(reset, keys);
-          setResetVersion((value) => value + 1);
-        }}
-      >
-        {t("workbench.controls.restore", "恢复默认")}
-      </Button>
     </>
   );
 }

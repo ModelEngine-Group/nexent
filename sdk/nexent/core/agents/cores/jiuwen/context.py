@@ -11,12 +11,14 @@ from types import SimpleNamespace
 
 from nexent.core.agents.context import ContextItem, ContextManager, ContextManagerConfig
 from nexent.core.agents.context.maintenance import complete_agent_context as complete_context
-from nexent.core.agents.context.maintenance import finish_agent_context
+from nexent.core.agents.context.maintenance import deferred_history_receipt, finish_agent_context
+from nexent.core.agents.context.request_recovery import AgentRequestRecovery
 from nexent.core.agents.context.models import CurrentActionContextItem
 from nexent.core.agents.context.usage import ContextUsageBaseline
 from nexent.core.agents.contracts.context import ContextItemInput
 from nexent.core.agents.contracts.output import ContextCapacityObservation
 from nexent.core.agents.cores.jiuwen.messages import _mapping, resource_view
+from nexent.core.agents.prompt.user_context import render_runtime_metadata
 from nexent.core.concurrency import ManagedTaskSpec
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.concurrency.errors import ThreadCapacityExceeded
@@ -40,6 +42,11 @@ class SummaryModel:
         self.model = model
         self.model_id = model.profile.identity.request_model_id
 
+    @property
+    def supports_native_summary(self):
+        return (not self.model.text_protocol and self.model.converter.native
+                and self.model.profile.capabilities.tools.status == "supported")
+
     def __call__(self, messages, *, stop_sequences=None, max_tokens=None):
         if self.model.scope.cancelled:
             raise RunTerminated()
@@ -53,7 +60,9 @@ class SummaryModel:
             "role": getattr(message.role, "value", message.role), "content": message.content,
         } for message in messages]
         view = resource_view(normalized, [])
-        request = self.model.converter.convert(view, profile, stream=False, run_id=self.model.run_id).request
+        request = self.model.converter.convert(
+            view, profile, stream=False, purpose="history_summary", run_id=self.model.run_id,
+        ).request
         message = self.model.service.invoke(request, profile, scope=self.model.scope, deadline=self.model.deadline)
         if self.model.scope.cancelled:
             raise RunTerminated()
@@ -105,6 +114,8 @@ class JiuwenContextBridge:
         self._finalization_blocked = False
         self._current_items = []
         self._tools = []
+        self._active_recovery = None
+        self.recoverable_tool_results = {}
         base = list(items)
         # Direct SDK callers have no database snapshot; preserve their completed turns.
         if info.context_input is None:
@@ -152,8 +163,11 @@ class JiuwenContextBridge:
                     )))
             elif value["role"] == "user" and not task_seen:
                 task_seen = True
+                task = self.info.query
+                if self.info.runtime_metadata:
+                    task += render_runtime_metadata(self.info.observer.lang, self.info.runtime_metadata)
                 current.append(ContextItem.from_input(ContextItemInput(
-                    id="jiuwen-current-task", type="current_task", content={"text": self.info.query},
+                    id="jiuwen-current-task", type="current_task", content={"text": task},
                     source=("current_user_request",),
                 )))
             else:
@@ -200,10 +214,63 @@ class JiuwenContextBridge:
         body = OpenAIChatAdapter().prepare_http_request(request, model.profile).json_body
         return self.context_manager._message_tokens(body["messages"]) + self.context_manager._tools_tokens(body.get("tools"))
 
+    def bind_request_recovery(self, request, *, continuation=False):
+        model = self.summary_model.model
+        if not continuation and self._active_recovery is not None:
+            self._active_recovery.clear()
+        if not continuation:
+            self._active_recovery = AgentRequestRecovery(
+                self.context_manager, model._agent_context, self.summary_model,
+                cancelled=lambda: self.scope.cancelled, deadline=model.deadline,
+                native_results=self.recoverable_tool_results,
+            )
+        recovery = self._active_recovery
+        if recovery is None or recovery.request_id is not None:
+            return None
+
+        def convert_history(messages):
+            # The full request owns the text protocol instructions. The history
+            # match must contain only the messages that recovery may replace.
+            view = resource_view(messages, [])
+            return model.converter.convert(view, model.profile, run_id=model.run_id).request.messages
+
+        async def rebuild(error):
+            execution = self.manager.submit(
+                "model-tool-io", ManagedTaskSpec(task_name="jiuwen-context-recovery", owner=__name__,
+                    run_id=model.run_id, deadline_monotonic=model.deadline),
+                recovery.rebuild, request, error, convert_history,
+            )
+            self.executions.append(execution)
+            try:
+                candidate = await asyncio.wrap_future(execution.future)
+            except asyncio.CancelledError:
+                self.manager.cancel(execution.execution_id, reason="Context recovery cancelled", wait_timeout=0,
+                                    mark_stuck_on_timeout=False)
+                raise
+            rebuild.recovery_deadline = recovery.cutoff
+            return candidate
+
+        rebuild.bounded_agent_recovery = True
+        return rebuild
+
+    def clear_request_recovery(self):
+        if self._active_recovery is not None:
+            self._active_recovery.clear()
+            self._active_recovery = None
+
+    def continuation_prefix(self, message):
+        return self._active_recovery.continuation_prefix(message) if self._active_recovery is not None else None
+
+    def continuation_base(self, request):
+        recovery = self._active_recovery
+        return (recovery.rebuilt_request, recovery.cutoff) if recovery and recovery.rebuilt_request else (request, None)
+
     def accepted_response(self, message, native_message):
         """Remember accepted usage; wait for every matching native tool result."""
         if self.scope.cancelled:
             return
+        if self._active_recovery is not None:
+            self._active_recovery.accept(message)
         self._pending_usage = message.usage.input_tokens if message.usage.origin == "provider" else None
         self._accepted_context_response = message
         self._pending_calls = list(native_message.tool_calls or ())
@@ -241,13 +308,17 @@ class JiuwenContextBridge:
         if self.scope.cancelled:
             return
         response, usage = self._accepted_context_response, self._pending_usage
+        result_count = len(self._completed_tool_ids)
+        tool_results = self.context_manager.build_context_messages(self._current_items[-result_count:]) if result_count else []
+
         def work():
             try:
                 if self.scope.cancelled:
                     return
                 self.usage_baseline.accept(usage)
                 self.last_run_local_summary = complete_context(manager=self.context_manager, response=response,
-                    model=self.summary_model, cancelled=lambda: self.scope.cancelled)
+                    model=self.summary_model, cancelled=lambda: self.scope.cancelled,
+                    display=bool(response.tool_calls), completed_tool_results=tool_results)
                 if self.last_run_local_summary is not None:
                     self.usage_baseline.invalidate()
             finally:
@@ -257,6 +328,8 @@ class JiuwenContextBridge:
         if self.info.model_deadline is not None:
             self._maintenance_deadline = min(self._maintenance_deadline, self.info.model_deadline)
         self._pending_maintenance = work
+        if self.context_manager.config.defer_completed_turn_compaction:
+            return
         if not self._submit_maintenance():
             logger.warning("event=jiuwen_context_maintenance_deferred lane=model-tool-io reason=capacity")
 
@@ -344,7 +417,10 @@ class JiuwenContextBridge:
         """Finalize through the owned bounded lane after all native work completed."""
         if self._finalization_blocked or self._pending_calls or self.scope.cancelled:
             return None
+        if self.context_manager.config.defer_completed_turn_compaction:
+            return deferred_history_receipt(self.context_manager, lambda: self.scope.cancelled)
         abandoned = False
+
         def work():
             return finish_agent_context(manager=self.context_manager, run_context=self.run_context,
                 current_items=self._current_items, final_output=final_output, model=self.summary_model,
@@ -366,7 +442,11 @@ class JiuwenContextBridge:
 
     def close(self):
         if self._pending_maintenance is not None:
-            self._finalization_blocked = True
+            if self.context_manager.config.defer_completed_turn_compaction:
+                complete_context(manager=self.context_manager, response=self._accepted_context_response,
+                    model=self.summary_model, cancelled=lambda: self.scope.cancelled, defer_to_next_turn=True)
+            else:
+                self._finalization_blocked = True
         self._pending_maintenance = None
         if self._maintenance_execution is not None and not self.scope.cancelled:
             try:

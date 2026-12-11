@@ -164,7 +164,7 @@ import {
 } from "../adapter/remote-chat-model-adapter";
 
 type HistorySummaryData = {
-  status?: "compacting" | "accepted";
+  status?: "compacting" | "ready" | "accepted";
   summary?: { markdown?: string } | string;
   covered_through_message_id?: number;
 };
