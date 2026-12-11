@@ -86,23 +86,24 @@ export default function ResourceRepositoryPage() {
       pendingChanges.current = { ...pendingChanges.current, ...changes };
       if (scheduled) return;
       queueMicrotask(() => {
+        const batch = pendingChanges.current;
+        pendingChanges.current = null;
+        if (!batch) return;
+
         const current = new URL(window.location.href);
         const next = current.searchParams;
         const previous = next.toString();
-        Object.entries(pendingChanges.current || {}).forEach(([key, value]) =>
+        Object.entries(batch).forEach(([key, value]) =>
           value === null ? next.delete(key) : next.set(key, value)
         );
-        pendingChanges.current = null;
         const query = next.toString();
         if (query === previous) return;
-        window.history[replace ? "replaceState" : "pushState"](
-          null,
-          "",
-          `${current.pathname}${query ? `?${query}` : ""}${current.hash}`
-        );
+        const href = `${current.pathname}${query ? `?${query}` : ""}${current.hash}`;
+        if (replace) router.replace(href);
+        else router.push(href);
       });
     },
-    []
+    [router]
   );
   const presentation = useMemo(
     () => ({
@@ -153,8 +154,10 @@ export default function ResourceRepositoryPage() {
       : REPOSITORY_OWNERSHIP_FILTERS;
   const activeFilter =
     filterValues.find((value) => value === params.get(filterKey)) ?? "all";
-  const navigate = (next: ResourceRepositoryTarget) =>
+  const navigate = (next: ResourceRepositoryTarget) => {
+    pendingChanges.current = null;
     router.push(buildResourceRepositoryHref(locale || "en", next));
+  };
   const icons = {
     agent: <Bot size={16} />,
     mcp: <Puzzle size={16} />,

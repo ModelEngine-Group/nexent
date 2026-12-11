@@ -9,8 +9,9 @@ import {
 } from "@testing-library/react";
 import { App, ConfigProvider } from "antd";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { KnowledgeBase } from "@/types/knowledgeBase";
+import type { Document, KnowledgeBase } from "@/types/knowledgeBase";
 import DataConfigWrapper from "@/app/knowledges/KnowledgeBaseConfiguration";
+import { useDocumentContext } from "@/app/knowledges/contexts/DocumentContext";
 
 const knowledgeBaseService = vi.hoisted(() => ({
   getKnowledgeBasesInfo: vi.fn(),
@@ -24,12 +25,13 @@ const knowledgeBaseService = vi.hoisted(() => ({
   testDataMateConnection: vi.fn(),
   syncDataMateAndCreateRecords: vi.fn(),
   checkKnowledgeBaseNameExists: vi.fn(),
+  updateSummaryFrequency: vi.fn(),
 }));
 
-// The page reads the address on every render, like the router does after a
-// native history update.
+const routerSnapshot = vi.hoisted(() => ({ search: null as string | null }));
 vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(window.location.search),
+  useSearchParams: () =>
+    new URLSearchParams(routerSnapshot.search ?? window.location.search),
 }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
@@ -88,9 +90,38 @@ vi.mock("@/app/knowledges/components/knowledge/KnowledgeBaseList", () => ({
   ),
 }));
 vi.mock("@/app/knowledges/components/document/DocumentList", () => ({
-  default: ({ knowledgeBaseId }: { knowledgeBaseId: string }) => (
-    <div>document-list:{knowledgeBaseId}</div>
-  ),
+  default: ({
+    knowledgeBaseId,
+    documents,
+    onRefresh,
+    onSummaryFrequencyChange,
+  }: {
+    knowledgeBaseId: string;
+    documents: Document[];
+    onRefresh: () => void;
+    onSummaryFrequencyChange: (frequency: string) => void;
+  }) => {
+    const { state } = useDocumentContext();
+    const loading =
+      state.isLoadingDocuments || state.loadingKbIds.has(knowledgeBaseId);
+    return (
+      <>
+        <div>document-list:{knowledgeBaseId}</div>
+        <div role="status">
+          {loading ? "loading" : documents.map((file) => file.name).join(",")}
+        </div>
+        {state.loadErrorsByKbId?.[knowledgeBaseId] && (
+          <div role="alert">Load failed</div>
+        )}
+        <button onClick={onRefresh} disabled={loading}>
+          Refresh documents
+        </button>
+        <button onClick={() => onSummaryFrequencyChange("disabled")}>
+          Change summary frequency
+        </button>
+      </>
+    );
+  },
 }));
 vi.mock("@/components/knowledge-base/KnowledgeBaseDeleteNotice", () => ({
   default: () => null,
@@ -128,6 +159,7 @@ function renderKnowledgePage() {
 }
 
 beforeEach(() => {
+  routerSnapshot.search = null;
   window.history.replaceState(null, "", "/");
   knowledgeBaseService.getKnowledgeBasesInfo.mockResolvedValue({
     knowledgeBases: [first, second],
@@ -183,6 +215,36 @@ test("reopens the knowledge base named in the address on load", async () => {
   expect(
     screen.queryByRole("button", { name: "open-kb-1" })
   ).not.toBeInTheDocument();
+});
+
+test("loads documents after clicking a catalog card without a polling event", async () => {
+  knowledgeBaseService.getAllFiles.mockResolvedValueOnce([
+    { id: "file-1", name: "first.pdf" },
+  ]);
+  renderKnowledgePage();
+
+  fireEvent.click(await screen.findByRole("button", { name: "open-kb-1" }));
+
+  await waitFor(() =>
+    expect(screen.getByRole("status")).toHaveTextContent("first.pdf")
+  );
+  expect(screen.getByRole("button", { name: "Refresh documents" })).toBeEnabled();
+});
+
+test("allows retry after loading documents for a catalog card fails", async () => {
+  knowledgeBaseService.getAllFiles
+    .mockRejectedValueOnce(new Error("File list timed out"))
+    .mockResolvedValueOnce([{ id: "file-1", name: "first.pdf" }]);
+  renderKnowledgePage();
+
+  fireEvent.click(await screen.findByRole("button", { name: "open-kb-1" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Load failed");
+  fireEvent.click(screen.getByRole("button", { name: "Refresh documents" }));
+
+  await waitFor(() =>
+    expect(screen.getByRole("status")).toHaveTextContent("first.pdf")
+  );
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 test("returns to the list and clears the address for a knowledge base that is not visible", async () => {
@@ -260,4 +322,45 @@ test("closes the open knowledge base when the address no longer names one", asyn
     expect(screen.getByRole("button", { name: "open-kb-1" })).toBeVisible()
   );
   expect(screen.queryByText("document-list:kb-1")).not.toBeInTheDocument();
+});
+
+test("opens the first card even when the SPA router still reports the previous knowledge base", async () => {
+  window.history.replaceState({ idx: 2 }, "", "/?kb=kb-2");
+  routerSnapshot.search = "?kb=kb-2";
+  knowledgeBaseService.getKnowledgeBase.mockResolvedValue(second);
+  renderKnowledgePage();
+  await screen.findByText("document-list:kb-2");
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /knowledgeBase\.page\.back/ })
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "open-kb-1" }));
+
+  await waitFor(() => expect(window.location.search).toBe("?kb=kb-1"));
+  expect(screen.getByText("document-list:kb-1")).toBeVisible();
+  expect(screen.queryByText("document-list:kb-2")).not.toBeInTheDocument();
+  expect(window.history.state).toEqual({ idx: 2 });
+});
+
+test("a save from the previous knowledge base cannot reopen it after switching cards", async () => {
+  let completeSave!: () => void;
+  knowledgeBaseService.updateSummaryFrequency.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      completeSave = resolve;
+    })
+  );
+  renderKnowledgePage();
+  fireEvent.click(await screen.findByRole("button", { name: "open-kb-2" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Change summary frequency" })
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /knowledgeBase\.page\.back/ })
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "open-kb-1" }));
+
+  await act(async () => completeSave());
+
+  expect(screen.getByText("document-list:kb-1")).toBeVisible();
+  expect(window.location.search).toBe("?kb=kb-1");
 });

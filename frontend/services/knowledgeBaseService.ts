@@ -1286,6 +1286,7 @@ class KnowledgeBaseService {
   // Get all files from a knowledge base, regardless of the existence of index
   async getAllFiles(kbId: string, kbSource?: string): Promise<Document[]> {
     try {
+      const signal = AbortSignal.timeout(30_000);
       let response: Response;
       let result: any;
 
@@ -1294,12 +1295,14 @@ class KnowledgeBaseService {
         // Call DataMate files API
         response = await fetch(API_ENDPOINTS.datamate.files(kbId), {
           headers: getAuthHeaders(),
+          signal,
         });
         result = await response.json();
       } else {
         // Call Elasticsearch files API (default behavior)
         response = await fetch(API_ENDPOINTS.knowledgeBase.listFiles(kbId), {
           headers: getAuthHeaders(),
+          signal,
         });
         result = await response.json();
       }

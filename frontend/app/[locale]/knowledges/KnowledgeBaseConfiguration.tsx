@@ -26,10 +26,7 @@ import {
 } from "antd";
 import { ArrowLeft, FolderOpen, FolderPlus } from "lucide-react";
 import { ExclamationCircleFilled, WarningFilled } from "@ant-design/icons";
-import {
-  DOCUMENT_ACTION_TYPES,
-  KNOWLEDGE_BASE_ACTION_TYPES,
-} from "@/const/knowledgeBase";
+import { KNOWLEDGE_BASE_ACTION_TYPES } from "@/const/knowledgeBase";
 import { ErrorCode } from "@/const/errorCode";
 import { getKnowledgeResourceLimitMessage } from "@/const/errorMessageI18n";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
@@ -65,6 +62,12 @@ import { useUIContext, UIProvider } from "./contexts/UIStateContext";
 const EMBEDDING_MODEL_OPTION_DELIMITER = "::";
 // Address parameter that keeps the open knowledge base across refreshes.
 const KNOWLEDGE_BASE_URL_PARAM = "kb";
+
+function readBrowserKnowledgeBaseId() {
+  return new URLSearchParams(window.location.search).get(
+    KNOWLEDGE_BASE_URL_PARAM
+  );
+}
 const normalizeEmbeddingModelType = (type: string) =>
   (type || "").trim().toLowerCase();
 
@@ -281,7 +284,6 @@ function DataConfig({ isActive }: DataConfigProps) {
     fetchDocuments,
     uploadDocuments,
     deleteDocument,
-    dispatch: docDispatch,
   } = useDocumentContext();
 
   const { state: uiState, setDragging, dispatch: uiDispatch } = useUIContext();
@@ -367,7 +369,12 @@ function DataConfig({ isActive }: DataConfigProps) {
   // The open knowledge base is mirrored into the address (`?kb=<id>`) so that
   // a refresh or a shared link reopens it instead of falling back to the list.
   const searchParams = useSearchParams();
-  const urlKnowledgeBaseId = searchParams.get(KNOWLEDGE_BASE_URL_PARAM);
+  // The router notifies us of navigation, but native history updates do not
+  // immediately update its query snapshot.
+  const urlKnowledgeBaseId =
+    typeof window === "undefined"
+      ? searchParams.get(KNOWLEDGE_BASE_URL_PARAM)
+      : readBrowserKnowledgeBaseId();
   const activeKnowledgeBaseId = kbState.activeKnowledgeBase?.id ?? null;
   // Last values this effect has already reacted to. The address starts as
   // `undefined` so that an id present on load counts as a change.
@@ -387,7 +394,7 @@ function DataConfig({ isActive }: DataConfigProps) {
     }
     const query = url.searchParams.toString();
     window.history.replaceState(
-      null,
+      window.history.state,
       "",
       `${url.pathname}${query ? `?${query}` : ""}${url.hash}`
     );
@@ -395,6 +402,15 @@ function DataConfig({ isActive }: DataConfigProps) {
     // later external address change are told apart.
     handledUrlKnowledgeBaseIdRef.current = id;
   }, []);
+
+  const selectKnowledgeBase = useCallback(
+    (knowledgeBase: KnowledgeBase | null) => {
+      restoreRequestIdRef.current += 1;
+      writeUrlKnowledgeBaseId(knowledgeBase?.id ?? null);
+      setActiveKnowledgeBase(knowledgeBase);
+    },
+    [setActiveKnowledgeBase, writeUrlKnowledgeBaseId]
+  );
 
   useEffect(() => {
     const urlChanged =
@@ -419,13 +435,18 @@ function DataConfig({ isActive }: DataConfigProps) {
             urlKnowledgeBaseId,
             dataMateEndpoint
           );
-          if (requestId !== restoreRequestIdRef.current) return;
-          if (knowledgeBase) {
+          if (
+            requestId !== restoreRequestIdRef.current ||
+            readBrowserKnowledgeBaseId() !== urlKnowledgeBaseId
+          ) {
+            return;
+          }
+          if (knowledgeBase?.id === urlKnowledgeBaseId) {
             setActiveKnowledgeBase(knowledgeBase);
             void fetchDocuments(knowledgeBase.id, false, knowledgeBase.source);
           } else {
             // Deleted or not visible to the current user: show the list.
-            writeUrlKnowledgeBaseId(null);
+            selectKnowledgeBase(null);
           }
         } catch (error) {
           if (requestId !== restoreRequestIdRef.current) return;
@@ -451,6 +472,7 @@ function DataConfig({ isActive }: DataConfigProps) {
     activeKnowledgeBaseId,
     setActiveKnowledgeBase,
     fetchDocuments,
+    selectKnowledgeBase,
     writeUrlKnowledgeBaseId,
     dataMateEndpoint,
   ]);
@@ -566,7 +588,7 @@ function DataConfig({ isActive }: DataConfigProps) {
       if (knowledgeBase) {
         setIsCreatingMode(false);
         setHasClickedUpload(false);
-        setActiveKnowledgeBase(knowledgeBase);
+        selectKnowledgeBase(knowledgeBase);
         fetchDocuments(knowledgeBase.id, false, knowledgeBase.source);
       }
     };
@@ -584,7 +606,7 @@ function DataConfig({ isActive }: DataConfigProps) {
     };
   }, [
     kbState.knowledgeBases,
-    setActiveKnowledgeBase,
+    selectKnowledgeBase,
     fetchDocuments,
     setIsCreatingMode,
     setHasClickedUpload,
@@ -633,7 +655,7 @@ function DataConfig({ isActive }: DataConfigProps) {
 
     // If switching knowledge base, update active state and clear newly created flag
     if (isChangingKB) {
-      setActiveKnowledgeBase(kb);
+      selectKnowledgeBase(kb);
       // Clear newly created flag when switching to a different knowledge base
       if (newlyCreatedKbId !== null && newlyCreatedKbId !== kb.id) {
         setNewlyCreatedKbId(null);
@@ -643,46 +665,11 @@ function DataConfig({ isActive }: DataConfigProps) {
     // Set active knowledge base ID to polling service
     knowledgeBasePollingService.setActiveKnowledgeBase(kb.id);
 
-    // Call knowledge base switch handling function
-    handleKnowledgeBaseChange(kb);
-  };
-
-  // Handle knowledge base change event
-  const handleKnowledgeBaseChange = async (kb: KnowledgeBase) => {
-    try {
-      // Set loading state before fetching documents
-      docDispatch({
-        type: DOCUMENT_ACTION_TYPES.SET_LOADING_DOCUMENTS,
-        payload: true,
-      });
-
-      // Get latest document data
-      const documents = await knowledgeBaseService.getAllFiles(
-        kb.id,
-        kb.source
+    void fetchDocuments(kb.id, true, kb.source)
+      .then(() => fetchKnowledgeBases(false, true))
+      .catch((error) =>
+        log.error("Failed to refresh the knowledge base catalog:", error)
       );
-
-      // Trigger document update event
-      knowledgeBasePollingService.triggerDocumentsUpdate(kb.id, documents);
-
-      // Background update knowledge base statistics, but don't duplicate document fetching
-      setTimeout(async () => {
-        try {
-          // Directly call fetchKnowledgeBases to update knowledge base list data
-          await fetchKnowledgeBases(false, true);
-        } catch (error) {
-          log.error("鑾峰彇鐭ヨ瘑搴撴渶鏂版暟鎹け璐?", error);
-        }
-      }, 100);
-    } catch (error) {
-      log.error("鑾峰彇鏂囨。鍒楄〃澶辫触:", error);
-      message.error(t("knowledgeBase.message.getDocumentsFailed"));
-      docDispatch({
-        type: "ERROR",
-        kbId: kb.id,
-        payload: t("knowledgeBase.message.getDocumentsFailed"),
-      });
-    }
   };
 
   // Add a drag and drop upload related handler function
@@ -942,7 +929,7 @@ function DataConfig({ isActive }: DataConfigProps) {
   const handleCreateNew = () => {
     // Clear active knowledge base selection when entering create mode
     // This prevents issues with chunk loading from previously selected KB
-    setActiveKnowledgeBase(null);
+    selectKnowledgeBase(null);
 
     // Generate the default name without probing hidden tenant knowledge bases.
     const defaultName = generateVisibleKbName(kbState.knowledgeBases);
@@ -1055,7 +1042,7 @@ function DataConfig({ isActive }: DataConfigProps) {
         knowledgeBasePollingService.triggerKnowledgeBaseListUpdate(true);
 
         setIsCreatingMode(false);
-        setActiveKnowledgeBase(newKB);
+        selectKnowledgeBase(newKB);
         knowledgeBasePollingService.setActiveKnowledgeBase(newKB.id);
         setHasClickedUpload(false);
         setNewlyCreatedKbId(filesToUpload.length > 0 ? newKB.id : null); // Mark this KB as newly created when files need processing
@@ -1075,7 +1062,7 @@ function DataConfig({ isActive }: DataConfigProps) {
             0,
             filesToUpload.length,
             (populatedKB) => {
-              if (handledActiveKnowledgeBaseIdRef.current === newKB.id) {
+              if (readBrowserKnowledgeBaseId() === newKB.id) {
                 setActiveKnowledgeBase(populatedKB);
               }
               knowledgeBasePollingService.triggerKnowledgeBaseListUpdate(true);
@@ -1457,7 +1444,7 @@ function DataConfig({ isActive }: DataConfigProps) {
                   aria-label={t("knowledgeBase.page.back")}
                   title={t("knowledgeBase.page.back")}
                   onClick={() => {
-                    setActiveKnowledgeBase(null);
+                    selectKnowledgeBase(null);
                     setIsCreatingMode(false);
                     setHasClickedUpload(false);
                     setUploadFiles([]);
@@ -1485,7 +1472,9 @@ function DataConfig({ isActive }: DataConfigProps) {
                   }
                   onCatalogKnowledgeBaseChange={(updatedKnowledgeBase) => {
                     updateKnowledgeBase(updatedKnowledgeBase);
-                    setActiveKnowledgeBase(updatedKnowledgeBase);
+                    if (readBrowserKnowledgeBaseId() === updatedKnowledgeBase.id) {
+                      setActiveKnowledgeBase(updatedKnowledgeBase);
+                    }
                   }}
                   quotaStatus={activeKnowledgeBaseQuota}
                   knowledgeBaseModel={
@@ -1525,7 +1514,9 @@ function DataConfig({ isActive }: DataConfigProps) {
                             summaryFrequency: frequency,
                           };
                           updateKnowledgeBase(updatedKB);
-                          setActiveKnowledgeBase(updatedKB);
+                          if (readBrowserKnowledgeBaseId() === updatedKB.id) {
+                            setActiveKnowledgeBase(updatedKB);
+                          }
                         })
                         .catch((error) => {
                           log.error(

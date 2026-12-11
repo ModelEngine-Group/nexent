@@ -224,6 +224,9 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     const [isFileOverList, setIsFileOverList] = useState(false);
     const isDataMate = (knowledgeBaseSource || "").toLowerCase() === "datamate";
     const { state: docState } = useDocumentContext();
+    const isFetchingDocuments = knowledgeBaseId
+      ? Boolean(docState.loadingKbIds?.has(knowledgeBaseId))
+      : false;
     const documentLoadError = knowledgeBaseId
       ? docState.loadErrorsByKbId?.[knowledgeBaseId]
       : undefined;
@@ -961,9 +964,11 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                 )}
                 {onRefresh && (
                   <Button
-                    icon={<ReloadOutlined spin={isUploading} />}
+                    icon={
+                      <ReloadOutlined spin={isUploading || isFetchingDocuments} />
+                    }
                     onClick={onRefresh}
-                    disabled={isUploading || docState.isLoadingDocuments}
+                    disabled={isUploading || isFetchingDocuments}
                   >
                     {t("common.refresh")}
                   </Button>
@@ -1092,6 +1097,20 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
               onDragEnd={() => setIsFileOverList(false)}
               onDrop={handleDocumentDrop}
             >
+              {!showChunk &&
+                !isCreatingMode &&
+                !isFetchingDocuments &&
+                documentLoadError && (
+                  <Alert
+                    type="error"
+                    title={documentLoadError}
+                    action={
+                      <Button onClick={onRefresh}>
+                        {t("repository.common.retry")}
+                      </Button>
+                    }
+                  />
+                )}
               {showChunk ? (
                 <div className="flex h-[65vh] min-h-96 flex-col">
                   <div className="min-h-0 flex-1">
@@ -1106,9 +1125,10 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                     />
                   </div>
                 </div>
-              ) : docState.isLoadingDocuments ||
-                (knowledgeBaseId && docState.loadingKbIds?.has(knowledgeBaseId)) ||
-                isNewlyCreatedAndWaiting ? (
+              ) : !sortedDocuments.length &&
+                (docState.isLoadingDocuments ||
+                  isFetchingDocuments ||
+                  isNewlyCreatedAndWaiting) ? (
                 <div className="flex items-center justify-center h-full border border-gray-200 rounded-md">
                   <div className="text-center">
                     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500 mx-auto mb-2"></div>
@@ -1120,15 +1140,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                   </div>
                 </div>
               ) : !isCreatingMode && documentLoadError && !sortedDocuments.length ? (
-                <Alert
-                  type="error"
-                  title={documentLoadError}
-                  action={
-                    <Button onClick={onRefresh}>
-                      {t("repository.common.retry")}
-                    </Button>
-                  }
-                />
+                null
               ) : isCreatingMode ? (
                 <div className="flex flex-col">
                   {hasDocuments ||

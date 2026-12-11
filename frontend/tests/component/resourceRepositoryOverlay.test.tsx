@@ -9,17 +9,13 @@ import {
 } from "@testing-library/react";
 import { ConfigProvider, Drawer, Modal } from "antd";
 import { useState } from "react";
+import { createBrowserRouter, RouterProvider } from "react-router";
 import { expect, test, vi } from "vitest";
 import ResourceRepositoryPage from "@/app/resource-space/page";
+import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 
-const navigation = vi.hoisted(() => ({ search: "tab=agent", push: vi.fn() }));
+vi.mock("@/base-path.mjs", () => ({ BASE_PATH: "/team/web" }));
 
-vi.mock("next/navigation", () => ({
-  useParams: () => ({ locale: "en" }),
-  usePathname: () => "/en/resource-space",
-  useRouter: () => ({ push: navigation.push }),
-  useSearchParams: () => new URLSearchParams(navigation.search),
-}));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));
@@ -38,10 +34,28 @@ vi.mock("@/app/resource-space/skill-space", () => ({
 }));
 vi.mock("@/app/resource-space/my-skill", () => ({ MySkill: () => null }));
 vi.mock("@/app/resource-space/mcp-space", () => ({
-  McpSpace: () => null,
+  McpSpace: () => {
+    const presentation = useRepositoryPresentation();
+    return (
+      <>
+        <div>
+          MCP repository: {presentation?.query?.get("deployment") ?? "all"}
+        </div>
+        <button
+          onClick={() =>
+            presentation?.updateQuery?.({ search: "example" }, true)
+          }
+        >
+          Search MCP
+        </button>
+      </>
+    );
+  },
   useMcpSpaceController: () => ({ mineProps: {}, repositoryProps: {} }),
 }));
-vi.mock("@/app/resource-space/my-mcp", () => ({ MyMcp: () => null }));
+vi.mock("@/app/resource-space/my-mcp", () => ({
+  MyMcp: () => <div>My MCP view</div>,
+}));
 vi.mock("@/app/resource-space/components/ResourceReviewCenter", () => ({
   default: () => null,
 }));
@@ -71,47 +85,77 @@ vi.mock("@/app/resource-space/agent-space", () => ({
   },
 }));
 
-test("repository overlays close from the backdrop under the app defaults", async () => {
-  render(
-    <ConfigProvider
-      drawer={{ mask: { closable: false } }}
-      modal={{ mask: { closable: false } }}
-    >
-      <ResourceRepositoryPage />
-    </ConfigProvider>
+function renderRepository(search: string) {
+  const initialUrl = window.location.href;
+  const initialState = window.history.state;
+  window.history.replaceState(
+    null,
+    "",
+    `/team/web/en/resource-space?${search}#results`
   );
-  const insideDrawer = await screen.findByRole("button", {
-    name: "Inside drawer",
-  });
-  fireEvent.click(insideDrawer);
-  expect(insideDrawer).toBeVisible();
-  fireEvent.click(document.querySelector(".ant-drawer-mask")!);
-  expect(
-    screen.queryByRole("dialog", { name: "Repository drawer" })
-  ).toBeNull();
+  const router = createBrowserRouter(
+    [
+      {
+        path: "/:locale/resource-space",
+        element: (
+          <ConfigProvider
+            drawer={{ mask: { closable: false } }}
+            modal={{ mask: { closable: false } }}
+          >
+            <ResourceRepositoryPage />
+          </ConfigProvider>
+        ),
+      },
+    ],
+    { basename: "/team/web" }
+  );
+  const { unmount } = render(<RouterProvider router={router} />);
+  return {
+    router,
+    cleanup: () => {
+      unmount();
+      router.dispose();
+      window.history.replaceState(initialState, "", initialUrl);
+    },
+  };
+}
 
-  fireEvent.click(screen.getByRole("button", { name: "Open dialog" }));
-  const insideDialog = await screen.findByRole("button", {
-    name: "Inside dialog",
-  });
-  await waitFor(() => expect(insideDialog).toBeVisible());
-  fireEvent.click(insideDialog);
-  expect(insideDialog).toBeVisible();
-  const backdrop = document.querySelector(".ant-modal-wrap")!;
-  fireEvent.mouseDown(backdrop);
-  fireEvent.click(backdrop);
-  expect(
-    screen.queryByRole("dialog", { name: "Repository dialog" })
-  ).toBeNull();
+test("repository overlays close from the backdrop under the app defaults", async () => {
+  const { cleanup } = renderRepository("tab=agent");
+  try {
+    const insideDrawer = await screen.findByRole("button", {
+      name: "Inside drawer",
+    });
+    fireEvent.click(insideDrawer);
+    expect(insideDrawer).toBeVisible();
+    fireEvent.click(document.querySelector(".ant-drawer-mask")!);
+    expect(
+      screen.queryByRole("dialog", { name: "Repository drawer" })
+    ).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open dialog" }));
+    const insideDialog = await screen.findByRole("button", {
+      name: "Inside dialog",
+    });
+    await waitFor(() => expect(insideDialog).toBeVisible());
+    fireEvent.click(insideDialog);
+    expect(insideDialog).toBeVisible();
+    const backdrop = document.querySelector(".ant-modal-wrap")!;
+    fireEvent.mouseDown(backdrop);
+    fireEvent.click(backdrop);
+    expect(
+      screen.queryByRole("dialog", { name: "Repository dialog" })
+    ).toBeNull();
+  } finally {
+    cleanup();
+  }
 });
 
 test.each(["mcp", "skill"])(
   "places %s view tabs below the main resource tabs",
   async (tab) => {
-    navigation.search = `tab=${tab}&view=repository`;
-    navigation.push.mockClear();
+    const { cleanup } = renderRepository(`tab=${tab}&view=repository`);
     try {
-      render(<ResourceRepositoryPage />);
       const [resources, views] = await screen.findAllByRole("tablist");
       expect(
         within(resources).getByRole("tab", {
@@ -124,11 +168,14 @@ test.each(["mcp", "skill"])(
       fireEvent.click(
         within(views).getByRole("tab", { name: "resourceCenter.mine" })
       );
-      expect(navigation.push).toHaveBeenCalledWith(
-        expect.stringContaining(`tab=${tab}&view=mine`)
+      await waitFor(() =>
+        expect(
+          within(views).getByRole("tab", { name: "resourceCenter.mine" })
+        ).toHaveAttribute("aria-selected", "true")
       );
+      expect(window.location.search).toContain(`tab=${tab}&view=mine`);
     } finally {
-      navigation.search = "tab=agent";
+      cleanup();
     }
   }
 );
@@ -140,15 +187,8 @@ test.each([
 ])(
   "sets the %s quick filter and resets the page without dropping the deployment prefix",
   async (tab, key, value, label) => {
-    navigation.search = `tab=${tab}&page=3&search=test`;
-    const initialUrl = window.location.href;
-    window.history.replaceState(
-      null,
-      "",
-      `/team/web/en/resource-space?${navigation.search}#results`
-    );
+    const { cleanup } = renderRepository(`tab=${tab}&page=3&search=test`);
     try {
-      render(<ResourceRepositoryPage />);
       const filter = await screen.findByRole("tab", { name: label });
       expect(
         screen.getByRole("tab", {
@@ -164,10 +204,53 @@ test.each([
         expect(params.get(key)).toBe(value);
         expect(params.get("page")).toBeNull();
         expect(params.get("search")).toBe("test");
+        expect(filter).toHaveAttribute("aria-selected", "true");
       });
+      if (tab === "mcp") {
+        expect(screen.getByText("MCP repository: container")).toBeVisible();
+      }
     } finally {
-      navigation.search = "tab=agent";
-      window.history.replaceState(null, "", initialUrl);
+      cleanup();
     }
   }
 );
+
+test("switches MCP views and filters after a routed search update", async () => {
+  const { router, cleanup } = renderRepository("tab=mcp&view=repository");
+  try {
+    const remoteLink = await screen.findByRole("tab", {
+      name: "mcpTools.deploymentType.remoteLink",
+    });
+    fireEvent.click(remoteLink);
+    expect(
+      await screen.findByText("MCP repository: remote_link")
+    ).toBeVisible();
+
+    const api = await screen.findByRole("tab", {
+      name: "mcpTools.deploymentType.api",
+    });
+    fireEvent.click(api);
+    expect(await screen.findByText("MCP repository: api")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Search MCP" }));
+    await waitFor(() =>
+      expect(router.state.location.search).toContain("search=example")
+    );
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(router.state.location.search).toContain("deployment=api");
+
+    fireEvent.click(
+      screen.getByRole("tab", { name: "repository.mine.filter.all" })
+    );
+    expect(await screen.findByText("MCP repository: all")).toBeVisible();
+    await router.navigate(-1);
+    expect(await screen.findByText("MCP repository: api")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("tab", { name: "resourceCenter.mine" }));
+    expect(await screen.findByText("My MCP view")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "resourceCenter.all" }));
+    expect(await screen.findByText("MCP repository: all")).toBeVisible();
+  } finally {
+    cleanup();
+  }
+});

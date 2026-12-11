@@ -24,6 +24,7 @@ const groupAccess = vi.hoisted(() => ({
   getAccessibleGroupIds: () => [1, 2],
   getTenantDefaultGroupId: vi.fn().mockResolvedValue(1),
 }));
+const documentLoading = vi.hoisted(() => ({ kbIds: new Set<string>() }));
 
 vi.mock("react-i18next", () => {
   const t = (key: string) => key;
@@ -61,7 +62,9 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
   }),
 }));
 vi.mock("@/app/knowledges/contexts/DocumentContext", () => ({
-  useDocumentContext: () => ({ state: { isLoadingDocuments: false } }),
+  useDocumentContext: () => ({
+    state: { isLoadingDocuments: false, loadingKbIds: documentLoading.kbIds },
+  }),
 }));
 vi.mock("@/hooks/useTagManagement", () => ({
   useTagLibraries: () => ({ data: [], loading: false }),
@@ -183,6 +186,17 @@ function renderDetail(
     </App>
   );
 }
+
+it("keeps cached document rows visible while refreshing them", () => {
+  documentLoading.kbIds.add("test-kb");
+  try {
+    renderDetail();
+    expect(screen.getByText("Alpha.pdf")).toBeVisible();
+    expect(screen.queryByText("document.status.loadingList")).toBeNull();
+  } finally {
+    documentLoading.kbIds.clear();
+  }
+});
 
 function CreateFields({
   onQuotaChange,

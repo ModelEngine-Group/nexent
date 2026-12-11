@@ -29,6 +29,7 @@ change:
     - frontend/tests/component/knowledgeChunks.test.tsx
     - frontend/tests/component/knowledgeCreateDrawer.test.tsx
     - frontend/tests/component/knowledgeDetail.test.tsx
+    - frontend/tests/component/knowledgeDetailUrlRestore.test.tsx
     - frontend/tests/component/resourceRepositoryOverlay.test.tsx
     - test/backend/app/test_vectordatabase_app.py
     - test/backend/management/test_resource_review_api.py
@@ -36,7 +37,10 @@ change:
     - test/backend/test_cluster_summarization.py
     behaviors:
     - Preserve saved access and retention settings independently of upload success.
+    - Opening a catalog card completes document loading without a polling event and a failed request can be retried.
+    - Selecting a knowledge base keeps its identity across stale router snapshots and late saves for a previously open knowledge base.
     - Keep the catalog usable on a rejected deletion and report failed writes without persisting model errors as content.
     - Preserve the deployment prefix, return precise failure statuses and expose the true scope of chunk searches.
+    - Resource repository filters, search and view switches update React Router and the visible results together under a deployment prefix.
     reason: Existing component and backend boundaries can exercise the reproducible regressions without relying on live tenants or providers.
   notes: The linked D4 cases retain their original journey scope. They do not prove every review finding. The companion SPEC checkout was unavailable locally.
