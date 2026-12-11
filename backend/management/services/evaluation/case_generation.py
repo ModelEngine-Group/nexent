@@ -6,7 +6,12 @@ from typing import Any
 
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import MAX_TURNS_PER_SESSION
-from contracts.errors.exceptions import AppException
+from contracts.errors.exceptions import (
+    AppException,
+    RuntimeServiceTimeoutError,
+    RuntimeServiceUnavailableError,
+    RuntimeUpstreamError,
+)
 from management.services.evaluation.common import (
     _QUERY_FORMAT_ERR_MSG,
     logger,
@@ -137,6 +142,15 @@ def _generate_test_queries(
             user_id=user_id,
             tenant_id=tenant_id,
         )
+    except (
+        RuntimeUpstreamError,
+        RuntimeServiceTimeoutError,
+        RuntimeServiceUnavailableError,
+    ) as exc:
+        # Runtime transport failures carry a status/body contract the caller
+        # must classify; re-raise unwrapped so the exception type survives.
+        logger.error("LLM call failed for test query generation: %s", exc)
+        raise
     except Exception as exc:
         logger.error("LLM call failed for test query generation: %s", exc)
         raise AppException(

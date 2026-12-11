@@ -1,0 +1,105 @@
+schema_version: '1.0'
+change:
+  change_id: EVALUATION-NO-SET-GEN-ERROR-MESSAGE-20261204
+  change_type: bugfix
+  bug_id: BUG-EVAL-NOSET-GEN-OPAQUE-ERROR
+  title: Classify no-set generation failures into bilingual messages with safe runtime diagnostics
+  description: >-
+    Field reports showed no-set evaluation runs failing with "Failed to generate test queries:
+    AppException: Runtime service returned HTTP 502" and "... AgentOS request timed out". The
+    persisted error_message leaked an internal class name, was English-only regardless of run
+    language, never named the generation model (whose judge-to-newest-LLM fallback rule is not
+    user-visible), and gave no actionable guidance. On the Runtime side the model invoke failure
+    log recorded only the exception type name without model_id, tenant or a redacted cause, so
+    support could not localize masked 502 failures. Query-generation errors are now re-raised
+    with their transport type intact, classified into bilingual stage-specific messages that
+    follow the run language and name the resolved generation model, and the AgentOS model
+    routers log operation, model_id, tenant and a redacted exception detail via
+    model_error_diagnostics while the 502 MODEL_REQUEST_FAILED response body stays masked.
+  observed_behavior: >-
+    A no-set run whose model invocation failed at the provider persisted
+    "Failed to generate test queries: AppException: <raw english error>" and the runtime log
+    carried only "AgentOS model request failed (<exception type>)" with no routing context
+    (field cases: 502 MODEL_REQUEST_FAILED and 180s management wait timeout, 2026-12-02).
+  expected_behavior: >-
+    A no-set evaluation run that fails during AI query generation persists a bilingual,
+    actionable error_message: model wait-timeout (180s limit), provider model-service failure,
+    runtime unreachable, or model format/empty output classes, each naming the resolved
+    generation model when it can be loaded and following the run's language; internal class
+    names and the masked upstream body stay out of the message, and the full traceback remains
+    in the server log. Runtime-side model request failures log operation, model_id, tenant,
+    error_type and a credential-redacted detail while the response body keeps the fixed
+    MODEL_REQUEST_FAILED code and 502 status.
+  escaped_stage: D1
+  coverage_gap:
+    type: missing_assertion
+    description: >-
+      The prior fix's UT pinned the raw English suffix format ("Failed to generate test queries"
+      + type + detail) but no test drove the runtime-transport failure classes, the run-language
+      selection, the generation-model naming or the masked 502 logging, so the classification
+      gap escaped review. The AgentOS model dispatch masking branch had no UT at all.
+  feature_contract_changed: false
+  affected_features:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+      - Runtime transport failures (RuntimeUpstreamError, RuntimeServiceTimeoutError,
+        RuntimeServiceUnavailableError) escape _generate_test_queries with their type instead of
+        being masked into AppException, while other failures keep the
+        AGENT_EVALUATION_QUERY_GENERATION_FAILED wrap.
+      - No-set generation failures persist a bilingual message selected by the run language that
+        distinguishes model wait-timeout (180s), provider 502 model-service failure, runtime
+        unreachable, and AppException format/empty outputs, without leaking "AppException",
+        "AgentOS", the HTTP status or the masked body code.
+      - The failure message names the actual generation model (judge model when it is an LLM,
+        otherwise the newest tenant LLM) when display/model name is resolvable, and omits the
+        model note gracefully when it is not.
+      - Generation-stage failures keep expected_status=PENDING and the dispatch-stage
+        RuntimeUpstreamError branch still persists the Runtime dispatch failed detail with the
+        HTTP status and body excerpt.
+      - Failures in later setup steps after generation (virtual set materialization and beyond)
+        persist the stage-neutral bilingual fallback, not the generation template.
+      - AgentOS model invoke/get and model administration failures return the unchanged masked
+        502 MODEL_REQUEST_FAILED body while the log line carries operation, model_id, tenant,
+        error_type and a credential-redacted exception detail.
+    test_selectors:
+      - test/backend/services/test_agent_evaluation_service.py::TestGenerateTestQueries::test_runtime_transport_errors_propagate_unwrapped
+      - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_failure_marks_run_failed_with_exception_detail
+      - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_timeout_failure_persists_bilingual_zh_message
+      - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_timeout_failure_persists_english_message
+      - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_provider_502_failure_persists_model_failure_message
+      - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_provider_502_message_uses_fallback_generation_model_name
+      - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_timeout_message_omits_model_name_when_unresolved
+      - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_runtime_unavailable_failure_persists_unreachable_message
+      - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_generation_failure_message_classifications
+      - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_setup_stage_failure_persists_stage_neutral_message
+      - test/backend/services/test_agent_evaluation_service.py::TestSetupNoSetAndExecute::test_runtime_upstream_failure_reports_dispatch_detail
+      - test/backend/app/test_agentos_model_dispatch.py
+      - test/backend/services/test_agentos_profile_probe.py::test_administration_generic_failure_returns_masked_502_and_logs_context
+    reason: >-
+      The defect is error-classification and log-masking behavior at service boundaries with
+      fully controllable failure fixtures; deterministic UT proves every failure class, both
+      languages and the redaction guarantee, which no higher formal stage can observe more
+      directly. The visible run lifecycle itself is unchanged.
+  no_case_change_reason: >-
+    The change alters persisted message wording and server-side log detail only; no Feature or
+    Case contract, route, payload or response schema changes. Existing D4 PW-EVAL-RUN-01 already
+    owns the visible run lifecycle, so no new formal Case is manufactured and no existing Case
+    assertion is affected.
+  notes: >-
+    Baseline develop fe9a8c27a, branch dc-fix-eval-gen-error-1204. Scope was confirmed with the
+    requester as the core package: case-level/run-level _generate_friendly_error_message wording
+    and an AgentOS MODEL_REQUEST_TIMEOUT body code were explicitly deferred. Log redaction
+    reuses sdk/nexent/core/model_errors.py model_error_diagnostics (introduced by #4530).
+    Known unrelated pre-existing interference: running test/backend/app/test_agent_evaluation_app.py
+    and test/backend/services/test_agentos_proxy_service.py in one pytest process fails on develop
+    too (29 failures, verified by stash); run them separately.
