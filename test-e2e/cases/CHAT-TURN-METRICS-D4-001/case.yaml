@@ -26,12 +26,12 @@
     "steps": [
       {
         "order": 1,
-        "action": "Send a message that triggers compression, open its statistics, and reload saved history containing cards with and without estimates.",
-        "expected": "Token usage matches after reload, zero and unknown differ, and compression estimates appear on the right of the matching card header both live and after reload."
+        "action": "Send a message that triggers compression, expand and collapse its summary card, open its statistics, and reload saved history containing cards with and without estimates.",
+        "expected": "Token usage matches after reload and zero and unknown differ. Both live and historical cards show a chevron reflecting expansion and display available compression estimates on the right of the header."
       }
     ],
     "expected_results": [
-      "Token usage matches after reload, zero and unknown differ, and compression estimates appear on the right of the matching card header both live and after reload."
+      "Token usage matches after reload and zero and unknown differ. Both live and historical cards show a chevron reflecting expansion and display available compression estimates on the right of the header."
     ],
     "forbidden_side_effects": [
       "No compression result in the token popover, no card based on turn metrics alone, no duplicate or cross-run metrics, and no invented missing estimates."
@@ -49,7 +49,7 @@
     "acceptance": [
       {
         "id": "AC-01",
-        "description": "Token usage matches after reload, zero and unknown differ, and only cards with valid compression estimates show before and after counts and percentage reduction on the right of the header.",
+        "description": "Token usage matches after reload and zero and unknown differ. The card's chevron reflects its expanded or collapsed state even when estimates are absent. Valid before and after counts and percentage reduction appear alongside the chevron.",
         "steps": [
           1
         ],

@@ -102,6 +102,7 @@ import {
 } from "../ui/sources-panel-context";
 import {
   CheckIcon,
+  ChevronDownIcon,
   CopyIcon,
   DownloadIcon,
   FileTextIcon,
@@ -195,8 +196,8 @@ const HistorySummaryCard: FC<{ data: HistorySummaryData }> = ({ data }) => {
     before > after;
   const numberFormat = new Intl.NumberFormat(i18n.language);
   return (
-    <details className="my-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm">
-      <summary className="flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 font-medium">
+    <details className="group/history-summary my-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 font-medium [&::-webkit-details-marker]:hidden">
         <FileTextIcon className="size-4 shrink-0" aria-hidden="true" />
         {t("taskWindow.historySummary.title")}
         {typeof data.covered_through_message_id === "number" && (
@@ -206,18 +207,24 @@ const HistorySummaryCard: FC<{ data: HistorySummaryData }> = ({ data }) => {
             })}
           </span>
         )}
-        {hasCompressionEstimate && (
-          <span className="ml-auto text-right text-xs text-muted-foreground tabular-nums">
-            {t("taskWindow.historySummary.compressionEstimate", {
-              before: numberFormat.format(before),
-              after: numberFormat.format(after),
-              percent: new Intl.NumberFormat(i18n.language, {
-                style: "percent",
-                maximumFractionDigits: 1,
-              }).format((before - after) / before),
-            })}
-          </span>
-        )}
+        <span className="ml-auto flex items-center gap-2 text-muted-foreground">
+          {hasCompressionEstimate && (
+            <span className="text-right text-xs tabular-nums">
+              {t("taskWindow.historySummary.compressionEstimate", {
+                before: numberFormat.format(before),
+                after: numberFormat.format(after),
+                percent: new Intl.NumberFormat(i18n.language, {
+                  style: "percent",
+                  maximumFractionDigits: 1,
+                }).format((before - after) / before),
+              })}
+            </span>
+          )}
+          <ChevronDownIcon
+            className="size-4 shrink-0 group-open/history-summary:rotate-180 motion-safe:transition-transform"
+            aria-hidden="true"
+          />
+        </span>
       </summary>
       <div className="mt-3 whitespace-pre-wrap border-t pt-3 text-muted-foreground">
         {markdown}
