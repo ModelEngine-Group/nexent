@@ -1,11 +1,11 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Prepare evaluation snapshots and score Runtime observations under a signed actor."""
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from contracts.agentos import MAX_REQUEST_BYTES, EvaluationAgentRun, ManagementOperation
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException
+from contracts.errors.exceptions import AppException, WorkbenchError
 from contracts.evaluation_trial import EvaluationTrialPreparation, EvaluationTrialScore, PreparedEvaluationTrial
 from management.api.agentos_request import read_agentos_callback
 from management.services.agent.preparation.evaluation_snapshot import prepare_evaluation_snapshot
@@ -28,7 +28,11 @@ async def prepare_trial(request: Request) -> PreparedEvaluationTrial:
         )
         evaluators = list(loaded)
     agent = EvaluationAgentRun(agent_id=trial.agent_id, version_no=trial.agent_version_no, query=trial.query)
-    snapshot = await prepare_evaluation_snapshot(agent, actor.user_id, actor.tenant_id)
+    try:
+        snapshot = await prepare_evaluation_snapshot(agent, actor.user_id, actor.tenant_id)
+    except WorkbenchError as exc:
+        # Keep the run boundary's own status, for example 403 for an Agent without a grant.
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
     if snapshot is None:
         raise AppException(ErrorCode.SYSTEM_INTERNAL_ERROR, "Failed to run trial evaluation")
     return PreparedEvaluationTrial(snapshot=snapshot, evaluator_ids=evaluators)

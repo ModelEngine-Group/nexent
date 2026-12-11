@@ -8,10 +8,11 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
+from contracts.errors.exceptions import AgentDraftEditError
 from contracts.nl2agent_configuration import PATCH_MODELS
 from contracts.tag import AuthenticatedCaller
 from infrastructure.nl2agent_configuration_fields import _guardrail_changes
-from management.utils.serialization import convert_list_to_string
+from permissions.grants import GrantAction
 from services import nl2agent_configuration as service
 
 
@@ -28,29 +29,28 @@ def blocking(mocker):
     mocker.patch.object(service, "run_blocking", new=run)
 
 
-@pytest.mark.parametrize("system,owner,admin,groups,allowed,code", [
-    (True, "user", True, [], [7], "system_agent_read_only"),
-    (False, "user", False, [], [7], None),
-    (False, "other", True, [], [7], None),
-    (False, "other", False, [7], [7], None),
-    (False, "other", False, [8], [7], "agent_read_only"),
-])
-def test_draft_rechecks_system_and_group_edit_rights(mocker, system, owner, admin, groups, allowed, code):
-    caller = AuthenticatedCaller("user", "tenant", can_edit_all=admin)
-    draft = {"created_by": owner, "group_ids": convert_list_to_string(allowed)}
+@pytest.mark.parametrize("system,code", [(True, "system_agent_read_only"), (False, None)])
+def test_draft_rejects_system_agents_after_the_edit_grant(mocker, system, code):
+    caller = AuthenticatedCaller("user", "tenant")
+    draft = {"created_by": "other"}
     authorize = mocker.patch.object(service, "require_agent_draft_edit", return_value=draft)
     mocker.patch.object(service, "is_system_agent", return_value=system)
-    query = mocker.patch.object(service, "query_group_ids_by_user_in_tenant", return_value=groups)
     if code:
         with pytest.raises(service.ConfigurationError, match=code):
             service._draft(caller, 42)
     else:
         assert service._draft(caller, 42) is draft
     authorize.assert_called_once_with(agent_id=42, tenant_id="tenant", user_id="user")
-    if not system and not admin and owner != "user":
-        query.assert_called_once_with("user", "tenant")
-    else:
-        query.assert_not_called()
+
+
+def test_draft_stops_at_a_missing_edit_grant(mocker, caller):
+    """An Agent without an editing grant is refused before any row is inspected."""
+    authorize = mocker.patch.object(service, "require_agent_draft_edit", side_effect=AgentDraftEditError("agent_read_only"))
+    system = mocker.patch.object(service, "is_system_agent")
+    with pytest.raises(AgentDraftEditError, match="agent_read_only"):
+        service._draft(caller, 42)
+    authorize.assert_called_once_with(agent_id=42, tenant_id="tenant", user_id="user")
+    system.assert_not_called()
 
 
 def test_model_options_include_only_available_llms_and_safe_names(mocker):
@@ -64,22 +64,26 @@ def test_model_options_include_only_available_llms_and_safe_names(mocker):
     query.assert_called_once_with({"model_type": "llm"}, "tenant")
 
 
-@pytest.mark.parametrize("admin,expected", [(False, [2, 3]), (True, [2, 3, 4, 5])])
-def test_collaborator_options_filter_self_system_and_inaccessible_agents(mocker, admin, expected):
-    mocker.patch.object(service, "query_group_ids_by_user_in_tenant", return_value=[7])
+def test_collaborator_options_follow_the_grant_of_each_agent(mocker):
     rows = [
         {"agent_id": 1}, {"agent_id": 6, "agent_origin": "SYSTEM"},
         {"agent_id": 2, "created_by": "user"},
-        {"agent_id": 3, "created_by": "other", "ingroup_permission": "READ_ONLY", "group_ids": "7"},
-        {"agent_id": 4, "created_by": "other", "ingroup_permission": "PRIVATE", "group_ids": "7"},
-        {"agent_id": 5, "created_by": "other", "ingroup_permission": "EDIT", "group_ids": "8"},
+        {"agent_id": 3, "created_by": "other"},
+        {"agent_id": 4, "created_by": "other"},
+        {"agent_id": 5, "created_by": "other"},
     ]
     rows = [{"name": str(row["agent_id"]), **row} for row in rows]
     rows[2]["display_name"] = "Owned"
     query = mocker.patch.object(service, "query_all_agent_info_by_tenant_id", return_value=rows)
-    result = service._visible_collaborators(AuthenticatedCaller("user", "tenant", can_edit_all=admin), 1)
-    assert [row["agent_id"] for row in result] == expected
+    caller = AuthenticatedCaller("user", "tenant", role="USER")
+    grants = mocker.patch.object(service, "resolve_agent_grants", return_value={
+        2: GrantAction.EDIT, 3: GrantAction.VIEW, 4: None, 5: None,
+    })
+    result = service._visible_collaborators(caller, 1)
+    # The Agent itself and built-in Agents never take part; grants decide the rest.
+    assert [row["agent_id"] for row in result] == [2, 3]
     assert result[0]["name"] == "Owned" and result[1]["name"] == "3"
+    grants.assert_called_once_with(rows[2:], user_id="user", user_role="USER")
     query.assert_called_once_with("tenant")
 
 
@@ -116,6 +120,7 @@ async def test_read_configuration_returns_section_options(mocker, blocking, call
     groups = mocker.patch.object(service, "query_groups_by_tenant", return_value={"groups": [
         {"group_id": 7, "group_name": "Team"},
     ]})
+    mocker.patch.object(service, "_agent_grants", return_value=[{"group_id": 7, "action": "edit"}])
     mocker.patch.object(service, "_tag_options", return_value=[{"value_id": 9}])
     tags = mocker.patch.object(service.TagManagementService, "get_resource_assignments", new=AsyncMock(
         return_value={"assignments": [{"value_id": 9}]},
@@ -128,9 +133,10 @@ async def test_read_configuration_returns_section_options(mocker, blocking, call
                           "options": [{"agent_id": 3, "name": "Peer", "versions": [3]}]}
         assert [call.args for call in versions.call_args_list] == [(3, "tenant"), (4, "tenant")]
     elif section == "permissions":
-        assert result == {"group_ids": [7], "ingroup_permission": "EDIT", "is_main_agent": True, "is_a2a": False,
-                          "groups": [{"group_id": 7, "name": "Team"}],
-                          "permission_options": ["PRIVATE", "READ_ONLY", "EDIT"]}
+        # The group columns of the draft are not reported; the grant table is the source.
+        assert result == {"grant": {"scope": "groups", "items": [{"group_id": 7, "action": "edit"}]},
+                          "is_main_agent": True, "is_a2a": False,
+                          "groups": [{"group_id": 7, "name": "Team"}]}
         groups.assert_called_once_with("tenant", page=None)
     elif section == "tags":
         assert result == {"options": [{"value_id": 9}], "assignments": [{"value_id": 9}]}
@@ -144,8 +150,11 @@ async def test_read_configuration_returns_section_options(mocker, blocking, call
 @pytest.mark.parametrize("section,patch,code", [
     ("model", {"model_ids": [1, 1]}, "invalid_model_selection"),
     ("model", {"model_ids": [99]}, "invalid_model_selection"),
-    ("permissions", {"group_ids": [7, 7]}, "invalid_permission_groups"),
-    ("permissions", {"group_ids": [99]}, "invalid_permission_groups"),
+    ("permissions", {"grant": {"scope": "groups", "items": [{"group_id": 99, "action": "edit"}]}},
+     "invalid_permission_groups"),
+    ("permissions", {"grant": {"scope": "groups", "items": [
+        {"group_id": 7, "action": "view"}, {"group_id": 99, "action": "edit"},
+    ]}}, "invalid_permission_groups"),
 ])
 def test_invalid_selection_is_rejected_without_write(mocker, caller, section, patch, code):
     mocker.patch.object(service, "_available_models", return_value=[{"model_id": 1}])
@@ -156,20 +165,29 @@ def test_invalid_selection_is_rejected_without_write(mocker, caller, section, pa
     persist.assert_not_called()
 
 
-@pytest.mark.parametrize("section,patch,expected", [
-    ("model", {"model_ids": [1]}, {"model_ids": [1]}),
-    ("permissions", {"group_ids": [7], "ingroup_permission": "EDIT"}, {"group_ids": "7", "ingroup_permission": "EDIT"}),
-    ("permissions", {"group_ids": [7], "ingroup_permission": "PRIVATE"}, {"group_ids": "", "ingroup_permission": "PRIVATE"}),
+@pytest.mark.parametrize("section,patch,fields,items", [
+    ("model", {"model_ids": [1]}, {"model_ids": [1]}, None),
+    ("permissions", {"grant": {"scope": "groups", "items": [{"group_id": 7, "action": "edit"}]}}, {}, [(7, "edit")]),
+    ("permissions", {"grant": {"scope": "groups", "items": [{"group_id": 7, "action": "view"}]},
+                     "is_main_agent": True}, {"is_main_agent": True}, [(7, "view")]),
+    ("permissions", {"grant": {"scope": "groups", "items": []}}, {}, []),
+    # Without ``grant`` the group grants stay untouched.
+    ("permissions", {"is_a2a": True}, {"is_a2a": True}, None),
 ])
-def test_apply_writes_validated_values_with_expected_snapshot(mocker, caller, section, patch, expected):
+def test_apply_writes_validated_values_with_expected_snapshot(mocker, caller, section, patch, fields, items):
     mocker.patch.object(service, "_available_models", return_value=[{"model_id": 1}])
     mocker.patch.object(service, "_groups", return_value=[{"group_id": 7}])
     persist = mocker.patch.object(service, "update_agent_draft_fields", return_value=1)
     draft = {"model_ids": [2], "group_ids": "8", "ingroup_permission": "READ_ONLY"}
-    assert set(service._apply(caller, 42, section, patch, draft)) == set(expected)
-    persist.assert_called_once_with(42, "tenant", {**expected, "updated_by": "user"}, expected_fields={
-        key: draft.get(key) for key in {*expected, "group_ids", "ingroup_permission"}
-    })
+    assert set(service._apply(caller, 42, section, patch, draft)) == (
+        set(fields) | ({"grant"} if items is not None else set())
+    )
+    # ``grant`` never reaches the row; it replaces the grants next to the row update.
+    persist.assert_called_once_with(
+        42, "tenant", {**fields, "updated_by": "user"},
+        expected_fields={key: draft.get(key) for key in {*fields, "group_ids", "ingroup_permission"}},
+        grant_items=items,
+    )
 
 
 def test_optimistic_write_conflict_is_reported(mocker, caller):
@@ -228,6 +246,27 @@ def test_guardrail_rule_merge_preserves_other_rules_and_verification_settings():
         {"name": "keep", "pattern": "keep"}, {"name": "replace", "pattern": "new"},
     ]}
     assert draft == before
+
+
+@pytest.mark.parametrize("changes", [
+    {"group_ids": [7]}, {"ingroup_permission": "EDIT"}, {"grant": None},
+    {"grant": {"scope": "all", "items": []}}, {"grant": {"scope": "groups"}},
+    {"grant": {"scope": "groups", "items": [{"group_id": 7}]}},
+    {"grant": {"scope": "groups", "items": [{"group_id": 7, "action": "edit"}, {"group_id": 7, "action": "view"}]}},
+])
+def test_permissions_patch_accepts_only_an_explicit_group_grant(changes):
+    """The legacy group columns are no longer an input of the permissions section."""
+    with pytest.raises(ValidationError):
+        PATCH_MODELS["permissions"].model_validate(changes)
+
+
+def test_permissions_patch_dumps_the_grant_and_keeps_unset_fields_out():
+    patch = PATCH_MODELS["permissions"].model_validate(
+        {"grant": {"scope": "groups", "items": [{"group_id": 7, "action": "view"}]}, "is_a2a": False},
+    )
+    assert patch.model_dump(mode="json", exclude_unset=True) == {
+        "grant": {"scope": "groups", "items": [{"group_id": 7, "action": "view"}]}, "is_a2a": False,
+    }
 
 
 @pytest.mark.parametrize("changes", [None, [], {}, {"max_steps": None}])

@@ -9,7 +9,6 @@ from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from infrastructure.rdb.account_record import TenantGroupInfo, UserTenant
 from infrastructure.rdb.base import TableBase
 from infrastructure.rdb.resource_grants import ResourceGrant
-from permissions.grant_storage import list_for_resources
 from permissions.grants import GrantScope, ResourceType
 
 
@@ -73,7 +72,10 @@ def read_knowledge_search_records(tenant_id: str, index_names: list[str]) -> lis
 
 
 def attach_knowledge_grants(records: list[dict], *, session=None) -> list[dict]:
+    # Both imports stay inside the function so that importing the table
+    # definitions alone does not load the database client.
     from infrastructure.rdb.client import get_db_session
+    from permissions.grant_storage import list_for_resources
 
     by_tenant: dict[str, list[dict]] = {}
     for record in records:

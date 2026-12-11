@@ -1,0 +1,144 @@
+schema_version: '1.0'
+stage: D3
+module: AUTH-IDENTITY
+case:
+  case_id: MCP-GRANT-D3-001
+  feature_id: GRANT-SDK
+  requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
+  business_rule_ids: [GRANT-SDK-RULE-017]
+  title: MCP service grants agree across management routes and the Agent configuration
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Prove that grants saved through the MCP management routes decide the list, the record, the changes, the tool routes, the container routes, the service selection, the tool palette and the tool binding of the Agent configuration and the grant list of every kind of caller, behind the Gateway identity boundary of the Management service.
+  preconditions:
+  - Dedicated PostgreSQL test database with permission to manage the case-owned schema.
+  test_data: {profile: mock, actors: [creator, editor group member, viewer group member, unrelated member, tenant admin, role with a declared full-scope permission point, role with a declared inventory permission point, administrator of another tenant], groups: [two tenant groups, one group of another tenant], requests: [one Gateway signature per request, bound to the method, path and query of that request]}
+  steps:
+  - order: 1
+    action: Send reading requests to the MCP management routes and to the grant list route with a session header but no Gateway signature, with a signature of another method, path or query, and with a signature issued for another service. Then send requests that combine the session header of one account with the signature of another.
+    expected: Requests without a signature of the Management service that belongs to that exact request are refused with 401 and the Gateway message before any route runs. A correctly signed request is served for the signed account only, so the unrelated member is denied, the administrator of another tenant receives the not found error and the creator may read and change.
+  - order: 2
+    action: Create MCP services with a grant, with the two legacy fields of an older client and without a grant. Then read the list, the record and the grant list of each service as every case account, ask for both selection reads of the Agent configuration, and try to change and to switch each service.
+    expected: Creator, editor group member, tenant admin and the role with the declared full-scope point may edit, the viewer group member may only view, and the unrelated member is denied with the product error on the record and on the grant list. Every list and both selection reads name the same services, and the grant list reports the stored grants with their group names and counts. The legacy fields store a grant of the same kind, a service without a grant reaches its creator and the callers with full scope only, and an administrator of another tenant receives the not found error.
+  - order: 3
+    action: Change the grants of an MCP service as a viewer, as an unrelated member, as an editor group member and as the creator, then read the service and its grant list as every case account and request the grants of an unknown service.
+    expected: The viewer and the unrelated member are denied and the stored grants stay unchanged. The editor and the creator can replace and clear the grants, the change is visible at once in the list, the record, the selection reads and the grant list, and a caller downgraded to view can no longer change the service or its grants. A change without a grant field leaves the stored grants untouched. A request for an unknown service is reported as missing by both routes.
+  - order: 4
+    action: Submit a grant that names a group of another tenant with a create request and with update requests of the creator, an editor group member and the tenant admin. Then let the administrator of another tenant read, change and list the grants of the service, and list the services, also with the tenant parameter of the management routes.
+    expected: Each grant request is rejected with 400 before any write. The administrator of another tenant receives the not found error and an empty list, and the service, its grants and the access of every reader stay as they were.
+  - order: 5
+    action: Delete a shared MCP service as its creator by its ID, then read the record, the list, the selection reads and the grant list as every case account and try to change the deleted service and an unknown service. Then delete two services that run in containers, one by each delete route.
+    expected: The service records are soft-deleted and their grants are removed, the tool catalog no longer offers their tools, and the containers are stopped. No caller can read, list or select the deleted services any more, both routes report the deleted service and the unknown service as missing, and no grant is written for either.
+  - order: 6
+    action: Store a service the way an earlier release did, without a group restriction, together with the tenant-wide grant the upgrade writes for it. Let every member of the tenant read, list, change and select the service. Then try to create such a grant, change the service without a grant field, and replace the tenant-wide grant with a group grant.
+    expected: Every member of the tenant edits the service and the grant list reports the tenant-wide grant, while the administrator of another tenant receives the not found error. The everyone scope is refused with 422 before the route runs and nothing is stored. A change without a grant field leaves the tenant-wide grant in place, and a group grant replaces it, so that only the granted group keeps access.
+  - order: 7
+    action: Let the role with the declared full-scope point list and change services it holds no grant for, and read their grants. Let the role with the declared inventory point list the services, read their tools, refresh their tools and check their health while the MCP endpoint is up and while it is down, and try to read a record, list grants, change and switch a service.
+    expected: The role with the full-scope point edits every service and the grant list reports the stored grants. The role with the inventory point lists every service read-only and without credentials, and its tool, refresh and health routes serve every service of the tenant; a failing endpoint is reported and the stored state of the service is not written. The inventory point is no grant, so the record route, the grant list and the changes keep their not found answers and the Agent configuration offers no service.
+  - order: 8
+    action: Read the tools, refresh the tools and check the health of a shared service as every case account, and ask the same for an unknown service. Store a service that runs in a container and grant it to a group, then list the containers and read the logs as every case account. Finally clear the grant and read both again.
+    expected: The tool, refresh and health routes answer 200 for every reader and the not found error for a caller without a grant, and a refused request never reaches the MCP endpoint. The container list names the container for every member of the tenant and gives the edit permission for the editors of its service only. The logs are read by the readers of the service and by the inventory reader only. After the grant is cleared the container is read-only and its logs are not found for the former reader.
+  - order: 9
+    action: Create a shared service and a personal service, read the tool palette of the Agent configuration as every case account, save the Agent draft of a viewer group member, of an editor group member, of the creator and of a caller with full scope together with a tool of these services, and switch a bound tool through the tool configuration route.
+    expected: The palette offers every tool and marks only the tools of the services the caller holds neither a grant nor full scope for. Any grant, view or edit, lets its holder bind a tool of the service when a draft is saved and through the tool configuration route, and the creator and a caller with full scope bind the tools of a service that holds no grant for them.
+  - order: 10
+    action: As an unrelated member, read the palette, save an Agent draft with the tool of the shared service and a changed display name, send the same selection in a request that creates an Agent, and switch the tool on through the tool configuration route. Then send both routes as the administrator of another tenant with the draft of the creator, and read the palette as that administrator.
+    expected: The palette still names the tool and marks it as not bindable. The Agent save answers 400 with the binding code and the tool route answers 404 with the answer it gives for an unknown tool, each before any write, so the draft keeps its display name and no tool instance and no Agent is stored. The administrator of another tenant finds no tool of this tenant in the palette, and both routes answer 404 and bind nothing.
+  - order: 11
+    action: Let a viewer group member bind the tool of a shared service through each route that binds. Clear the grant after each binding, then read the palette, switch the bound tool off and on, save the draft with the bound tool, unselect the tool, select it again, and grant the service again.
+    expected: The palette marks the tool as soon as the grant is cleared. A bound tool is kept when the draft is saved again and can still be switched off or unselected without a grant. Binding it again is refused by both routes with the answers of the unrelated member, and a new grant restores the right to bind.
+  - order: 12
+    action: Let the role with the declared inventory point read the palette and bind the tool of a shared service and of a personal service through both routes. Store a service with the tenant-wide grant of the upgrade and let a viewer group member and the unrelated member bind its tool.
+    expected: The inventory reader lists both services, but the palette marks both tools and both routes refuse to bind them. The tenant-wide grant lets every member of the tenant bind the tool of that service.
+  - order: 13
+    action: Store an API-type service with a grant for the viewer group, a regular service whose name starts like the name of the API-type service, one tool that the tenant MCP server serves for the API-type service and one platform tool that the same server serves. Read the palette as a viewer group member and as the unrelated member, and bind both tools as each of them.
+    expected: The palette marks the tool of the service for the unrelated member only and marks no platform tool. A viewer group member binds both tools. The unrelated member binds the platform tool, and the tool route refuses the tool of the service with the answer it gives for an unknown tool. The regular service does not take part in the attribution of the tool.
+  expected_results:
+  - The Management routes serve a request only for the account of its Gateway signature, and only when the signature belongs to that request.
+  - A saved grant is the only source of group access and gives the same answer in the list, the record, the tool routes, the selection reads of the Agent configuration and the grant list.
+  - Only a caller with edit permission changes grants, and every change applies to later requests at once.
+  - A grant naming a group of another tenant is rejected before any write, and an MCP service stays inside its tenant.
+  - Deleting an MCP service ends every access to it and leaves no grant behind.
+  - A service that the whole tenant used before grants existed keeps that access from one tenant-wide grant until an editor replaces it.
+  - A declared full-scope point edits every service, and a declared inventory point reads them without becoming a grant.
+  - The container of a service follows the grants of that service, and a container of another tenant is not found.
+  - A tool of an MCP service is bound only by a caller that holds a grant for the service, has full scope or created the service, on the Agent save and on the tool configuration route alike.
+  - A caller without a grant finds the tool marked in the palette and binds it on no route, and the refusal stores no Agent, no tool instance and no other field of the request.
+  - After a grant is revoked the tools of the service can no longer be bound, while a bound tool is kept and can still be removed.
+  forbidden_side_effects:
+  - A rejected request creates or changes no MCP service, grant or service field.
+  - A caller without access reads or changes nothing, and no data is written outside the case-owned schema.
+  - A refused binding writes no Agent, no tool instance and no other field of the request.
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  acceptance:
+  - id: AC-01
+    description: Each request is served for the account of its Gateway signature and only when the signature belongs to that request.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [2]
+  - id: AC-02
+    description: A saved grant takes effect for every kind of caller and gives the same access in the list, the record, the tool routes, the selection reads and the grant list.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [2]
+  - id: AC-03
+    description: Revoking a grant ends access at once and only a caller with edit permission changes grants.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [2]
+  - id: AC-04
+    description: A grant naming a group of another tenant is rejected before any write, and an administrator of another tenant changes nothing.
+    steps: [4]
+    expected_results: [4]
+    forbidden_side_effects: [1, 2]
+  - id: AC-05
+    description: Deleting an MCP service removes its grants and ends every access to it.
+    steps: [5]
+    expected_results: [5]
+    forbidden_side_effects: [2]
+  - id: AC-06
+    description: A service public before the upgrade stays editable by every member of the tenant until an editor replaces its tenant-wide grant.
+    steps: [6]
+    expected_results: [6]
+    forbidden_side_effects: [1, 2]
+  - id: AC-07
+    description: A declared full-scope point edits every service and a declared inventory point reads them without a grant.
+    steps: [7]
+    expected_results: [7]
+    forbidden_side_effects: [2]
+  - id: AC-08
+    description: The tool, health, container and log routes answer like the list, and a container of another tenant is not found.
+    steps: [8]
+    expected_results: [8]
+    forbidden_side_effects: [2]
+  - id: AC-09
+    description: Any grant for an MCP service, full scope or being its creator lets a caller bind its tools on the Agent save and on the tool configuration route.
+    steps: [9]
+    expected_results: [9]
+    forbidden_side_effects: [3]
+  - id: AC-10
+    description: A caller without a grant binds no tool of the service and finds the tool marked in the palette, and a refused binding writes nothing.
+    steps: [10]
+    expected_results: [10]
+    forbidden_side_effects: [1, 3]
+  - id: AC-11
+    description: Revoking a grant ends the right to bind the tools of the service at once, keeps the tools already bound and leaves them removable.
+    steps: [11]
+    expected_results: [11]
+    forbidden_side_effects: [3]
+  - id: AC-12
+    description: An inventory reader binds no tool, and a tenant-wide grant lets every member of the tenant bind.
+    steps: [12]
+    expected_results: [9, 10]
+    forbidden_side_effects: [3]
+  - id: AC-13
+    description: The tools an API-type service serves through the tenant MCP server follow the grants of that service, and the platform tools stay bindable.
+    steps: [13]
+    expected_results: [9, 10]
+    forbidden_side_effects: [3]
+  integration_boundary: [MCP management routes, the Agent save route, the tool routes, the resource grant list route, the MCP service, the Agent save, the tool configuration, the record layer, the selection reads and the tool palette of the Agent configuration and the resource grant SDK through real PostgreSQL behind the Gateway identity middleware of the Management service, with the MCP endpoint and the Docker daemon replaced by fakes inside the test process.]
+  observations: [HTTP status and body of each route response, service records, stored grants, grant list items, container permissions, the tool catalog, the marks of the tool palette, the stored tool instances, the requests that reached the MCP endpoint and the containers the case asked the daemon to stop.]
+  cleanup: [Drop the generated schema and close the test database pool.]

@@ -1,6 +1,11 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Unit regression for complete-resource Skill precedence and snapshot safety."""
+"""Unit regression for complete-resource Skill precedence and snapshot safety.
+
+A skill mounted from the caller's tenant needs a grant for the caller; a
+default skill the platform published needs none. The grant resolver is the
+real one and reads an in-memory grant table.
+"""
 
 from copy import deepcopy
 from types import SimpleNamespace
@@ -8,23 +13,35 @@ from unittest.mock import Mock
 
 import pytest
 
+import permissions.rbac as rbac
 from contracts.agentos import EvaluationSkillTool
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import WorkbenchError
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent import workbench
+from management.services.skill import permission as skill_policy
+from permissions.grants import GrantAction
 from runtime.agentos import prepared_skills
+from test.common.skill_grants import SkillGrants
 
 
 DEFAULT_NAMES = ("pdf", "docx", "xlsx", "pptx", "canvas-design", "analyze-image")
 
 
+@pytest.fixture(autouse=True)
+def grants(mocker, monkeypatch):
+    """Serve full scope from an in-memory catalog and grants from memory; the real lookups run."""
+    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
+    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    return SkillGrants(mocker, full_scope_roles=None)
+
+
 @pytest.fixture
-def catalog(monkeypatch):
+def catalog(monkeypatch, mocker, grants):
     rows = {
-        1: {"skill_id": 1, "name": "analyze-image", "tool_ids": [10],
+        1: {"skill_id": 1, "name": "analyze-image", "tool_ids": [10], "tenant_id": "tenant", "created_by": "owner",
             "config_schemas": [{"name": "region", "type": "string"}], "config_values": {"region": "default"}},
-        2: {"skill_id": 2, "name": "analyze-image", "tool_ids": [20],
+        2: {"skill_id": 2, "name": "analyze-image", "tool_ids": [20], "tenant_id": "tenant", "created_by": "owner",
             "config_schemas": [{"name": "region", "type": "string"}], "config_values": {"region": "tenant"}},
     }
     capture = Mock(side_effect=lambda name, owner: (("SKILL.md", owner.encode()),))
@@ -38,15 +55,16 @@ def catalog(monkeypatch):
     monkeypatch.setattr(workbench.skill_db, "get_skill_by_id", lambda skill_id, owner: deepcopy(rows.get(skill_id)))
     monkeypatch.setattr(workbench, "_capture_skill_file_snapshot", capture)
     monkeypatch.setattr(workbench, "query_tools_by_ids", tools)
-    monkeypatch.setattr(workbench, "_get_user_role", lambda user: "USER")
-    monkeypatch.setattr(workbench, "query_group_ids_by_user", lambda user: [])
-    monkeypatch.setattr(workbench, "can_view_skill", lambda **kwargs: True)
+    # The mount check resolves the caller's role in the tenant that owns the mounted skills.
+    mocker.patch.object(skill_policy, "get_user_role_by_tenant", return_value="USER")
+    # The viewer holds a grant on the tenant skill it mounts explicitly.
+    grants.grant(2, GrantAction.VIEW, tenant_id="tenant", user_id="viewer")
     return rows, capture, definitions, tools
 
 
-def resolve(mounts=(), defaults=({"skill_id": 1},)):
+def resolve(mounts=(), defaults=({"skill_id": 1},), **kwargs):
     return workbench._resolve_skill_mounts(
-        mounts, "tenant", defaults, user_id="viewer", published_tenant_id=ASSET_OWNER_TENANT_ID,
+        mounts, "tenant", defaults, user_id="viewer", published_tenant_id=ASSET_OWNER_TENANT_ID, **kwargs,
     )
 
 
@@ -81,7 +99,9 @@ def test_same_identity_preserves_existing_configuration_precedence(catalog):
 
 
 @pytest.mark.parametrize("explicit", [True, False])
-def test_same_priority_same_name_is_rejected_before_capture(catalog, explicit):
+def test_same_priority_same_name_is_rejected_before_capture(catalog, grants, explicit):
+    # Both same-priority skills are mounted, so the viewer holds a grant on each.
+    grants.grant(1, GrantAction.VIEW, tenant_id="tenant", user_id="viewer")
     _, capture, _, tools = catalog
     with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_NAME_CONFLICT"):
         resolve(({"skill_id": 1}, {"skill_id": 2}) if explicit else (),
@@ -90,11 +110,105 @@ def test_same_priority_same_name_is_rejected_before_capture(catalog, explicit):
     tools.assert_not_called()
 
 
-def test_unauthorized_override_cannot_fall_back_to_default(catalog, monkeypatch):
-    monkeypatch.setattr(workbench, "can_view_skill", lambda **kwargs: False)
+def test_unauthorized_override_cannot_fall_back_to_default(catalog, grants):
+    """Once the viewer's grant is revoked the mounted skill is refused; the default is not used instead."""
+    assert [s.skill_id for s in resolve(({"skill_id": 2},))] == [2]
+    catalog[1].reset_mock()
+    catalog[3].reset_mock()
+    grants.revoke(2, tenant_id="tenant")
     with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_FORBIDDEN"):
         resolve(({"skill_id": 2},))
     catalog[1].assert_not_called()
+    catalog[3].assert_not_called()
+
+
+class TestMountAccess:
+    """Access to a mounted skill comes from the grant table; the group columns grant nothing."""
+
+    def test_a_platform_default_needs_no_grant(self, catalog, grants):
+        assert [s.skill_id for s in resolve()] == [1]
+        grants.list_for_resources.assert_not_called()
+        grants.groups_of_user.assert_not_called()
+
+    @pytest.mark.parametrize("grant", [GrantAction.VIEW, GrantAction.EDIT])
+    def test_any_grant_authorizes_a_tenant_mount(self, catalog, grants, grant):
+        grants.revoke(2, tenant_id="tenant")
+        grants.grant(2, grant, tenant_id="tenant", user_id="viewer")
+
+        assert [s.skill_id for s in resolve(({"skill_id": 2},))] == [2]
+
+    def test_a_tenant_mount_without_a_grant_is_refused_before_any_file_is_read(self, catalog, grants):
+        grants.revoke(2, tenant_id="tenant")
+
+        with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_FORBIDDEN") as refused:
+            resolve(({"skill_id": 2},))
+        assert refused.value.status_code == 403
+        catalog[1].assert_not_called()
+        catalog[3].assert_not_called()
+
+    def test_the_legacy_group_columns_do_not_authorize_a_mount(self, catalog, grants):
+        grants.revoke(2, tenant_id="tenant")
+        catalog[0][2].update(group_ids="7", ingroup_permission="EDIT")
+        grants.join("viewer", 7, tenant_id="tenant")
+
+        with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_FORBIDDEN"):
+            resolve(({"skill_id": 2},))
+
+    def test_a_grant_kept_in_another_tenant_does_not_authorize_the_mount(self, catalog, grants):
+        grants.revoke(2, tenant_id="tenant")
+        grants.grant(2, GrantAction.EDIT, tenant_id="other", user_id="viewer")
+
+        with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_FORBIDDEN"):
+            resolve(({"skill_id": 2},))
+
+    def test_the_creator_of_a_tenant_skill_mounts_it_without_a_grant(self, catalog, grants):
+        grants.revoke(2, tenant_id="tenant")
+        catalog[0][2]["created_by"] = "viewer"
+
+        assert [s.skill_id for s in resolve(({"skill_id": 2},))] == [2]
+        grants.list_for_resources.assert_not_called()
+
+    def test_a_default_published_from_the_callers_own_tenant_needs_a_grant(self, catalog, grants):
+        grants.revoke(2, tenant_id="tenant")
+        published = ({"skill_id": 2, "config_values": {"region": "published"}},)
+
+        with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_FORBIDDEN"):
+            workbench._resolve_skill_mounts(
+                (), "tenant", published, user_id="viewer", published_tenant_id="tenant",
+            )
+        grants.grant(2, GrantAction.VIEW, tenant_id="tenant", user_id="viewer")
+        result = workbench._resolve_skill_mounts(
+            (), "tenant", published, user_id="viewer", published_tenant_id="tenant",
+        )
+        assert [(s.skill_id, s.config_values) for s in result] == [(2, {"region": "published"})]
+
+    def test_the_grant_is_read_once_for_every_mounted_skill_of_the_tenant(self, catalog, grants):
+        catalog[0][3] = {**catalog[0][2], "skill_id": 3, "name": "other", "tool_ids": [20]}
+        grants.grant(3, GrantAction.EDIT, tenant_id="tenant", user_id="viewer")
+
+        assert [s.skill_id for s in resolve(({"skill_id": 2}, {"skill_id": 3}))] == [2, 3]
+
+        reads = grants.list_for_resources.call_args_list
+        assert [(read.kwargs["tenant_id"], read.kwargs["resource_ids"]) for read in reads] == [("tenant", ["2", "3"])]
+        assert grants.groups_of_user.call_count == 1
+        assert grants.groups_of_user.call_args.kwargs == {"tenant_id": "tenant", "user_id": "viewer"}
+
+    def test_a_trusted_call_without_a_user_id_skips_the_grant_check(self, catalog, grants):
+        grants.revoke(2, tenant_id="tenant")
+
+        result = workbench._resolve_skill_mounts(
+            ({"skill_id": 2},), "tenant", (), user_id=None, published_tenant_id=ASSET_OWNER_TENANT_ID,
+        )
+
+        assert [s.skill_id for s in result] == [2]
+        grants.list_for_resources.assert_not_called()
+
+    def test_a_failed_grant_lookup_is_not_turned_into_access(self, catalog, grants):
+        grants.list_for_resources.side_effect = RuntimeError("grant table unavailable")
+
+        with pytest.raises(RuntimeError, match="grant table unavailable"):
+            resolve(({"skill_id": 2},))
+        catalog[1].assert_not_called()
 
 
 def test_unavailable_effective_dependency_is_rejected(catalog):

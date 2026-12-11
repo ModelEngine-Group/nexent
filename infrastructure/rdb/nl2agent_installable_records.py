@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
 from contracts.roles import has_any_role
 
-from infrastructure.mcp_visibility import filter_visible_mcp_records
+from infrastructure.mcp_access import resolve_mcp_grants
 from sqlalchemy import and_, func, or_, select
 
 from infrastructure.rdb.account_access import (
@@ -93,16 +93,18 @@ def read_creator_installable_records(agent_id: int, tenant_id: str, user_id: str
 
 
 def read_visible_creator_repository_mcps(agent_id: int, tenant_id: str, user_id: str, market_ids: set[int]):
+    """Return the installed repository MCP services the caller holds a grant for."""
     with get_db_session() as session:
         _owned_editable_draft(session, agent_id, tenant_id, user_id)
-        groups = query_group_ids_by_user_in_tenant(user_id, tenant_id, session_factory=lambda: nullcontext(session))
+        role = get_user_role_by_tenant(user_id, tenant_id, session_factory=lambda: nullcontext(session))
         mcp = McpRecord
-        rows = session.execute(select(
-            mcp.market_id, mcp.mcp_name, mcp.enabled, mcp.created_by, mcp.user_id, mcp.group_ids, mcp.ingroup_permission,
+        rows = [dict(row) for row in session.execute(select(
+            mcp.mcp_id, mcp.market_id, mcp.mcp_name, mcp.enabled, mcp.created_by, mcp.user_id,
         ).where(
             mcp.market_id.in_(market_ids), mcp.tenant_id == tenant_id, mcp.delete_flag != "Y",
-        )).mappings()
-        return filter_visible_mcp_records([dict(row) for row in rows], user_id, [str(group) for group in groups])
+        )).mappings()]
+        grants = resolve_mcp_grants(rows, tenant_id=tenant_id, user_id=user_id, user_role=role, session=session)
+        return [row for row in rows if grants.get(row["mcp_id"]) is not None]
 
 
 def read_creator_repository_mcp_states(agent_id: int, tenant_id: str, user_id: str, market_ids: set[int]):

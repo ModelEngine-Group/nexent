@@ -6,8 +6,11 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
+from infrastructure.agent_debug_access import resolve_agent_grants
 from management.db.agent import repository, version
 from management.db.agent.models import AgentInfo
+from permissions.grants import GrantAction
+from test.common.agent_grants import AgentGrants
 
 
 @pytest.fixture
@@ -48,6 +51,9 @@ def catalog(mocker):
             "INSERT INTO ag_tenant_agent_version_t VALUES "
             "('tenant', 1, 1, 'N'), ('tenant', 1, 2, 'N'), ('tenant', 1, 3, 'Y'), ('other', 1, 4, 'N')"
         ))
+        connection.execute(text(
+            "UPDATE ag_tenant_agent_t SET created_by = 'author-' || agent_id WHERE version_no = 0"
+        ))
 
     @contextmanager
     def session():
@@ -64,6 +70,27 @@ def test_discovery_candidates_are_published_visible_drafts_with_stable_order(cat
     rows = repository.query_published_discovery_candidates("tenant")
     assert [(row["agent_id"], row["current_version_no"]) for row in rows] == [(2, 1), (1, 2)]
     assert "description" not in rows[0]
+
+
+def test_discovery_candidates_carry_the_tenant_and_creator_the_grant_resolver_reads(catalog):
+    """The Agent grant resolver reads a row's grants under the tenant it names.
+
+    Rows without ``tenant_id`` left group members without their granted
+    Agents on the chat discovery page.
+    """
+    rows = repository.query_published_discovery_candidates("tenant")
+    assert [(row["tenant_id"], row["created_by"]) for row in rows] == [
+        ("tenant", "author-2"), ("tenant", "author-1"),
+    ]
+
+
+def test_discovery_candidates_resolve_the_grants_of_group_members(catalog, mocker):
+    """A group member is granted the Agents of that group as the discovery page resolves them."""
+    grants = AgentGrants(mocker)
+    grants.grant(2, GrantAction.VIEW, tenant_id="tenant")
+    rows = repository.query_published_discovery_candidates("tenant")
+
+    assert resolve_agent_grants(rows, user_id="reader", user_role="USER") == {1: None, 2: GrantAction.VIEW}
 
 
 def test_version_numbers_are_scoped_and_ordered_for_fallback(catalog):

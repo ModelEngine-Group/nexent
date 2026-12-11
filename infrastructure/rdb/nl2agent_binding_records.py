@@ -5,18 +5,15 @@ from contextlib import nullcontext
 
 from sqlalchemy import select
 
-from infrastructure.mcp_visibility import filter_visible_mcp_records
-from infrastructure.rdb.account_access import (
-    get_user_role_by_tenant,
-    query_group_ids_by_user_in_tenant,
-)
+from infrastructure.mcp_access import resolve_mcp_grants
+from infrastructure.rdb.account_access import get_user_role_by_tenant
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.mcp_execution_records import McpRecord, ToolInfo, ToolInstance
 from infrastructure.rdb.nl2agent_drafts import _owned_editable_draft
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance
 from infrastructure.resource_denylist import load_tool_denylist
-from infrastructure.workbench_skill_execution import can_view_skill
+from infrastructure.skill_access import resolve_skill_grants
 
 
 def _instances(session, model, agent_id, tenant_id) -> list[dict]:
@@ -35,54 +32,57 @@ def _tool_catalog(session, tenant_id, *, tool_ids=None):
     return [as_dict(row) for row in session.scalars(statement)]
 
 
-def _visible_mcp(session, catalog, tenant_id, user_id, groups):
+def _visible_mcp(session, catalog, tenant_id, user_id, role):
+    """Return the names of the used MCP services the caller holds a grant for."""
     names = {row["usage"] for row in catalog if row["source"] == "mcp" and row["is_available"] is True}
     if not names:
         return set()
-    servers = session.execute(select(
-        McpRecord.mcp_name, McpRecord.group_ids, McpRecord.ingroup_permission, McpRecord.created_by, McpRecord.user_id,
+    servers = [dict(row) for row in session.execute(select(
+        McpRecord.mcp_id, McpRecord.mcp_name, McpRecord.created_by, McpRecord.user_id,
     ).where(
         McpRecord.tenant_id == tenant_id, McpRecord.delete_flag != "Y", McpRecord.enabled.is_(True),
         McpRecord.mcp_name.in_(names),
-    )).mappings()
-    return {
-        row["mcp_name"]
-        for row in filter_visible_mcp_records([dict(row) for row in servers], user_id, [str(group) for group in groups])
-    }
+    )).mappings()]
+    grants = resolve_mcp_grants(servers, tenant_id=tenant_id, user_id=user_id, user_role=role, session=session)
+    return {row["mcp_name"] for row in servers if grants.get(row["mcp_id"]) is not None}
 
 
-def _skill_catalog(session, tenant_id, user_id, role, groups, *, skill_ids=None):
+def _skill_catalog(session, tenant_id, user_id, role, *, skill_ids=None):
     statement = select(SkillInfo).where(SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag != "Y")
     if skill_ids is not None:
         if not skill_ids:
             return []
         statement = statement.where(SkillInfo.skill_id.in_(skill_ids))
+    rows = [(row, as_dict(row)) for row in session.scalars(statement)]
+    # Access comes from the unified grant table; the group columns grant nothing.
+    grants = resolve_skill_grants(
+        [skill for _, skill in rows], user_id=user_id, user_role=role, session=session
+    )
     catalog = []
-    for row in session.scalars(statement):
-        skill = as_dict(row)
-        if can_view_skill(skill=skill, user_id=user_id, user_role=role, user_group_ids=groups):
-            tags = [row.skill_tags] if isinstance(row.skill_tags, str) else row.skill_tags or []
-            normalized_tags = (
-                [tag.strip() for tag in tags if isinstance(tag, str) and tag.strip()]
-                if isinstance(tags, list) else []
-            )
-            catalog.append({
-                **skill, "name": row.skill_name, "description": row.skill_description,
-                "tags": normalized_tags,
-                "content": row.skill_content or "",
-            })
+    for row, skill in rows:
+        if skill.get("skill_id") not in grants:
+            continue
+        tags = [row.skill_tags] if isinstance(row.skill_tags, str) else row.skill_tags or []
+        normalized_tags = (
+            [tag.strip() for tag in tags if isinstance(tag, str) and tag.strip()]
+            if isinstance(tags, list) else []
+        )
+        catalog.append({
+            **skill, "name": row.skill_name, "description": row.skill_description,
+            "tags": normalized_tags,
+            "content": row.skill_content or "",
+        })
     return catalog
 
 
 def _catalog_records(session, tenant_id, user_id, *, tool_ids=None, skill_ids=None):
     role = get_user_role_by_tenant(user_id, tenant_id, session_factory=lambda: nullcontext(session))
-    groups = set(query_group_ids_by_user_in_tenant(user_id, tenant_id, session_factory=lambda: nullcontext(session)))
     tools = _tool_catalog(session, tenant_id, tool_ids=tool_ids)
-    skills = _skill_catalog(session, tenant_id, user_id, role, groups, skill_ids=skill_ids)
+    skills = _skill_catalog(session, tenant_id, user_id, role, skill_ids=skill_ids)
     return {
         "tool_catalog": tools,
         "skill_catalog": skills,
-        "mcp_names": _visible_mcp(session, tools, tenant_id, user_id, groups),
+        "mcp_names": _visible_mcp(session, tools, tenant_id, user_id, role),
         "policy": load_tool_denylist(tenant_id, session=session) if tools or skills else None,
     }
 

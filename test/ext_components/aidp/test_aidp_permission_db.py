@@ -13,9 +13,12 @@ The tests cover:
 * Active uniqueness on ``kb_id`` is reported via ``IntegrityError`` propagation.
 * Soft delete sets ``delete_flag='Y'`` and ``resource_status='DELETE_PENDING'``.
 * Group IDs are normalised into a JSONB-safe list of ints.
+* A helper given ``db_session`` joins the caller's transaction and never
+  commits, rolls back or closes that session.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 from pathlib import Path
@@ -353,6 +356,64 @@ class TestWriteHelpers:
             aidp_permission_db.update_resource_status(
                 kb_id="kb-1", tenant_id="tenant-a", status=""
             )
+
+
+# ---------------------------------------------------------------------------
+# Caller-owned sessions
+# ---------------------------------------------------------------------------
+
+
+class TestCallerOwnedSession:
+    """A helper given ``db_session`` joins the caller's transaction."""
+
+    @pytest.fixture
+    def caller_session(self, monkeypatch, aidp_permission_db):
+        session = _FakeSession()
+        session.execute_result.rowcount = 1
+
+        @contextlib.contextmanager
+        def passthrough(db_session=None):
+            # Fail when a helper opens its own session although the caller passed one.
+            assert db_session is session
+            yield session
+
+        monkeypatch.setattr(aidp_permission_db, "get_db_session", passthrough)
+        return session
+
+    def test_write_helpers_leave_the_commit_to_the_caller(self, aidp_permission_db, caller_session):
+        aidp_permission_db.create_permission(
+            kb_id="kb-1", owner_user_id="user-1", tenant_id="tenant-a", db_session=caller_session,
+        )
+        assert aidp_permission_db.update_permission(
+            kb_id="kb-1", tenant_id="tenant-a", updated_by="user-2", db_session=caller_session,
+        ) is True
+        assert aidp_permission_db.soft_delete_permission(
+            kb_id="kb-1", tenant_id="tenant-a", db_session=caller_session,
+        ) is True
+        assert aidp_permission_db.update_resource_status(
+            kb_id="kb-1", tenant_id="tenant-a", status="UNAVAILABLE", db_session=caller_session,
+        ) is True
+
+        assert len(caller_session.added) == 1
+        assert len(caller_session.executed) == 3
+        assert not (caller_session.committed or caller_session.rolled_back or caller_session.closed)
+
+    def test_a_failed_insert_leaves_the_rollback_to_the_caller(self, aidp_permission_db, caller_session):
+        from sqlalchemy.exc import IntegrityError
+
+        caller_session.flush_raises = IntegrityError("INSERT", {}, Exception("dup"))
+
+        with pytest.raises(IntegrityError):
+            aidp_permission_db.create_permission(
+                kb_id="kb-1", owner_user_id="user-1", tenant_id="tenant-a", db_session=caller_session,
+            )
+
+        assert not (caller_session.committed or caller_session.rolled_back or caller_session.closed)
+
+    def test_owned_session_is_still_committed_by_the_session_scope(self, aidp_permission_db, fake_session):
+        assert aidp_permission_db.update_permission(kb_id="kb-1", tenant_id="tenant-a", updated_by="user-2") is True
+
+        assert fake_session.committed
 
 
 # ---------------------------------------------------------------------------

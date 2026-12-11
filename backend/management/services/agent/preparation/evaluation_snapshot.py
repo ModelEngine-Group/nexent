@@ -19,10 +19,12 @@ from contracts.errors.exceptions import (
 from contracts.knowledge import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields, validate_runtime_metadata
 from infrastructure.agent_attachments import validate_attachment_references
+from infrastructure.agent_debug_access import require_agent_runnable
 from infrastructure.agent_snapshot import compile_snapshot as compile_snapshot
 from infrastructure.agent_snapshot_input import build_evaluation_input as build_evaluation_input
 from infrastructure.agent_snapshot_input import export_conversation_history
 from infrastructure.agent_snapshot_models import export_model_binding as _export_model
+from infrastructure.rdb.account_access import get_user_role_by_tenant
 from management.db.conversation.repository import get_conversation, get_historical_context
 from management.services.agent.context import prepend_current_time
 from management.services.configuration.user.memory import get_memory_switch
@@ -32,9 +34,31 @@ if TYPE_CHECKING:
     from management.services.agent.workbench import PreparedWorkbench
 
 
+def _require_agent_runnable(agent_id: int, tenant_id: str, version_no: int | None, user_id: str) -> None:
+    """Deny a native run when the caller holds no grant to the Agent.
+
+    The row is read at the version the run compiles, so the decision covers
+    the same Agent that ``create_agent_run_info`` uses.
+    """
+    from management.db.agent.repository import search_agent_info_by_agent_id
+    from management.services.knowledge_base.scope import resolve_root_version
+
+    agent = search_agent_info_by_agent_id(
+        agent_id, tenant_id, resolve_root_version(agent_id, tenant_id, version_no, False),
+    )
+    require_agent_runnable(
+        agent, user_id=user_id, user_role=get_user_role_by_tenant(user_id=user_id, tenant_id=tenant_id),
+    )
+
+
 async def prepare_evaluation_snapshot(request: EvaluationAgentRun, user_id: str, tenant_id: str):
     from management.services.agent.preparation.run import create_agent_run_info
 
+    # An evaluation case is a run of the Agent, so it needs a grant like a chat turn.
+    await run_blocking(
+        "snapshot-evaluation-grant", _require_agent_runnable,
+        request.agent_id, tenant_id, request.version_no, user_id, lane="control-io", owner="management",
+    )
     history = AgentRequest(
         agent_id=request.agent_id, query=request.query, history=request.history, is_debug=True,
     ).history
@@ -306,6 +330,12 @@ async def prepare_conversation_snapshot(
         request.agent_id is None or request.entrypoint == "workbench" or conversation.get("workbench_config") is not None
     )):
         return None
+    if workbench is None:
+        # Workbench runs are authorized while their Agent mounts are resolved.
+        await run_blocking(
+            "snapshot-conversation-grant", _require_agent_runnable,
+            request.agent_id, tenant_id, request.version_no, user_id, lane="control-io", owner="management",
+        )
     if workbench is None and native_knowledge is None and (
         request.knowledge_scope is not None or isinstance(conversation.get("knowledge_scope"), dict)
     ):

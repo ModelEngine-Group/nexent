@@ -472,7 +472,6 @@ export function SuggestedResourceInstallationCard({
           market_id: marketId,
           skip_health_check: true,
           enabled: true,
-          group_ids: "",
         });
       } else {
         const port = await ensureAvailablePort(draft.containerPort);

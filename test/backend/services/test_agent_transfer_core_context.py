@@ -25,7 +25,6 @@ def boundary(monkeypatch):
     monkeypatch.setattr(transfer, "query_sub_agents_id_list", lambda **_: [])
     monkeypatch.setattr(transfer, "create_tool_config_list", AsyncMock(return_value=[]))
     monkeypatch.setattr(transfer.skill_db, "query_skill_instances_by_agent_id", lambda **_: [])
-    monkeypatch.setattr(transfer, "_get_user_group_ids", lambda *_: "")
     monkeypatch.setattr(transfer, "query_all_agent_info_by_tenant_id", lambda *_: [])
     monkeypatch.setattr(transfer, "_resolve_model_ids_with_fallback", lambda **_: [])
     monkeypatch.setattr(transfer, "query_all_tools", lambda **_: [])

@@ -43,6 +43,7 @@ from management.db.mcp.remote import (
     update_mcp_record_manage_fields_by_id,
     update_mcp_record_market_id_by_id,
 )
+from management.services.mcp.access import require_mcp_edit
 from management.services.notification.service import (
     create_repository_pending_review_notification,
     create_repository_review_notification,
@@ -384,11 +385,10 @@ async def publish_community_mcp_service(
     """Submit a local MCP service for review.
 
     Creates a market record with status=pending_review directly (no separate review table).
-    Returns the new market_id.
+    Returns the new market_id. The caller must be able to edit the source service,
+    whose content is copied into the listing.
     """
-    source_record = get_mcp_record_by_id_and_tenant(mcp_id=mcp_id, tenant_id=tenant_id)
-    if not source_record:
-        raise McpNotFoundError("MCP record not found")
+    source_record = require_mcp_edit(mcp_id=mcp_id, tenant_id=tenant_id, user_id=user_id)
 
     source_registry_json = (
         source_record.get("registry_json")
@@ -486,6 +486,10 @@ async def update_community_mcp_service(
     current = get_mcp_market_record_by_id(market_id=market_id)
     if not current:
         raise McpNotFoundError("Market MCP record not found")
+
+    # The update also writes the sharing flags onto the source service, which needs edit access to it.
+    if shared_fields is not None and current.get("source_mcp_id"):
+        require_mcp_edit(mcp_id=current["source_mcp_id"], tenant_id=tenant_id, user_id=user_id)
 
     existing_config_json = (
         current.get("config_json") if isinstance(current.get("config_json"), dict) else None

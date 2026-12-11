@@ -615,8 +615,11 @@ async def test_management_prepares_evaluation_with_nonlocal_deployment_setting(m
     mocker.patch.object(environment, "NEXENT_SANDBOX_DEFAULT_LEVEL", "docker")
     mocker.patch.object(evaluation_snapshot, "NEXENT_SANDBOX_DEFAULT_LEVEL", "docker", create=True)
     compiler = mocker.patch("management.services.agent.preparation.run.create_agent_run_info")
+    grant = mocker.patch.object(evaluation_snapshot, "_require_agent_runnable")
     request = EvaluationAgentRun(agent_id=7, version_no=2, query="hello", conversation_id=-42)
     assert await evaluation_snapshot.prepare_evaluation_snapshot(request, "user-a", "tenant-a") is compiler.return_value
+    # An evaluation case runs the Agent, so the grant is checked first.
+    grant.assert_called_once_with(7, "tenant-a", 2, "user-a")
     compiler.assert_awaited_once()
     assert compiler.call_args.kwargs["is_debug"] is True
     assert compiler.call_args.kwargs["override_version_no"] == 2

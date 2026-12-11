@@ -28,7 +28,7 @@ from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ForbiddenError, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
 from contracts.agent import NL2AgentRunRequest
-from contracts.errors.exceptions import AgentDraftEditError, AgentRunAlreadyActiveError
+from contracts.errors.exceptions import AgentDraftEditError, AgentRunAlreadyActiveError, ResourceBindingError
 from management.services.agent.nl2agent import Nl2AgentDraftSaveError
 from infrastructure.agentos_identity import ServicePrincipal
 # Load the Runtime dependencies before the local SDK stubs.
@@ -807,7 +807,7 @@ def test_search_agent_info_api_success(mocker, mock_auth_header):
     mock_get_user_id.assert_called_once_with(mock_auth_header["Authorization"])
     # Should use auth tenant_id when query parameter is not provided, and default version_no=0
     mock_get_agent_info.assert_called_once_with(
-        123, "auth_tenant_id", 0, "user_id")
+        123, "auth_tenant_id", 0, "user_id", inventory_read=False)
     assert response.json()["agent_id"] == 123
     assert response.json()["name"] == "Test Agent"
 
@@ -837,7 +837,7 @@ def test_search_agent_info_api_with_explicit_tenant_id(mocker, mock_auth_header)
     mock_get_user_id.assert_called_once_with(mock_auth_header["Authorization"])
     # Should use explicit tenant_id when provided, not auth tenant_id, and default version_no=0
     mock_get_agent_info.assert_called_once_with(
-        456, explicit_tenant_id, 0, "user_id")
+        456, explicit_tenant_id, 0, "user_id", inventory_read=False)
     assert response.json()["agent_id"] == 456
 
 
@@ -858,7 +858,7 @@ def test_search_agent_info_api_exception(mocker, mock_auth_header):
     assert response.status_code == 500
     mock_get_user_id.assert_called_once_with(mock_auth_header["Authorization"])
     mock_get_agent_info.assert_called_once_with(
-        123, "auth_tenant_id", 0, "user_id")
+        123, "auth_tenant_id", 0, "user_id", inventory_read=False)
     assert "Agent search info error" in response.json()["detail"]
 
 
@@ -914,7 +914,7 @@ def test_search_agent_info_api_exception_with_explicit_tenant_id(mocker, mock_au
     mock_get_user_id.assert_called_once_with(mock_auth_header["Authorization"])
     # Should use explicit tenant_id even when exception occurs, and default version_no=0
     mock_get_agent_info.assert_called_once_with(
-        789, explicit_tenant_id, 0, "user_id")
+        789, explicit_tenant_id, 0, "user_id", inventory_read=False)
     assert "Agent search info error" in response.json()["detail"]
 
 
@@ -935,7 +935,7 @@ def test_search_agent_info_api_with_version_no(mocker, mock_auth_header):
 
     assert response.status_code == 200
     mock_get_agent_info.assert_called_once_with(
-        123, "auth_tenant_id", 2, "user_id")
+        123, "auth_tenant_id", 2, "user_id", inventory_read=False)
 
 
 def test_search_agent_info_api_masks_asset_owner_prompts(mocker, mock_auth_header):
@@ -1145,6 +1145,42 @@ def test_update_agent_info_api_returns_agent_quota_error(mocker, mock_auth_heade
     assert response.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert response.json() == tenant_resource_limit_error_payload(limit_error)
     mock_update_agent.assert_called_once()
+
+
+def test_update_agent_info_api_answers_a_rejected_grant_as_a_validation_error(mocker, mock_auth_header):
+    """A grant that names an unusable group is a request error, not a server failure."""
+    mocker.patch(
+        "management.api.agent.agent.update_agent_info_impl", new_callable=AsyncMock,
+        side_effect=ValidationError("Grant groups must be active and belong to the resource tenant"),
+    )
+    grant = {"scope": "groups", "items": [{"group_id": 7, "action": "edit"}]}
+
+    response = config_client.post(
+        "/agent/update",
+        json={"agent_id": 123, "name": "updated_agent", "grant": grant},
+        headers=mock_auth_header,
+    )
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert response.json() == {"detail": {"code": "VALIDATION_ERROR"}}
+
+
+def test_update_agent_info_api_passes_the_grant_of_the_request(mocker, mock_auth_header):
+    """The route accepts ``grant`` and leaves its validation to the service."""
+    mock_update_agent = mocker.patch(
+        "management.api.agent.agent.update_agent_info_impl", new_callable=AsyncMock, return_value=None,
+    )
+    grant = {"scope": "groups", "items": [{"group_id": 7, "action": "edit"}, {"group_id": 8, "action": "view"}]}
+
+    response = config_client.post(
+        "/agent/update",
+        json={"agent_id": 123, "name": "updated_agent", "grant": grant},
+        headers=mock_auth_header,
+    )
+
+    assert response.status_code == 200
+    request = mock_update_agent.call_args.args[0]
+    assert [(item.group_id, item.action) for item in request.grant.items] == [(7, "edit"), (8, "view")]
 
 
 # delete_agent_api Tests
@@ -1491,6 +1527,63 @@ def test_import_agent_api_returns_agent_quota_error(mocker, mock_auth_header):
     assert response.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert response.json() == tenant_resource_limit_error_payload(limit_error)
     mock_import_agent.assert_called_once()
+
+
+def test_import_agent_api_answers_a_rejected_grant_as_a_validation_error(mocker, mock_auth_header):
+    """A grant that names an unusable group is a request error, not a server failure."""
+    mocker.patch(
+        "management.api.agent.agent.import_agent_impl", new_callable=AsyncMock,
+        side_effect=ValidationError("Grant groups must be active and belong to the resource tenant"),
+    )
+
+    response = config_client.post(
+        "/agent/import",
+        json={
+            "agent_info": {"agent_id": 123, "agent_info": {}, "mcp_info": []},
+            "grant": {"scope": "groups", "items": [{"group_id": 7, "action": "edit"}]},
+        },
+        headers=mock_auth_header,
+    )
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert response.json() == {"detail": {"code": "VALIDATION_ERROR"}}
+
+
+def test_import_agent_api_answers_a_tool_of_an_invisible_service_as_a_request_error(mocker, mock_auth_header):
+    """A bundle that enables a tool of an MCP service the importer cannot use is refused, not a server failure."""
+    mocker.patch(
+        "management.api.agent.agent.import_agent_impl", new_callable=AsyncMock,
+        side_effect=ResourceBindingError("resource_not_visible"),
+    )
+
+    response = config_client.post(
+        "/agent/import",
+        json={"agent_info": {"agent_id": 123, "agent_info": {}, "mcp_info": []}},
+        headers=mock_auth_header,
+    )
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert response.json() == {"detail": {"code": "resource_not_visible"}}
+
+
+def test_import_agent_api_passes_the_grant_to_the_imported_agent_tree(mocker, mock_auth_header):
+    """``grant`` of the import request reaches the import service; it applies it to every imported Agent."""
+    mock_import_agent = mocker.patch(
+        "management.api.agent.agent.import_agent_impl", new_callable=AsyncMock, return_value={123: 456},
+    )
+    grant = {"scope": "groups", "items": [{"group_id": 7, "action": "edit"}]}
+
+    response = config_client.post(
+        "/agent/import",
+        json={
+            "agent_info": {"agent_id": 123, "agent_info": {}, "mcp_info": []},
+            "grant": grant,
+        },
+        headers=mock_auth_header,
+    )
+
+    assert response.status_code == 200
+    assert mock_import_agent.call_args.kwargs["grant_items"] == [(7, "edit")]
 
 
 def test_import_agent_api_success_with_skills(mocker, mock_auth_header):

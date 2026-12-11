@@ -7,6 +7,7 @@ from sqlalchemy.orm import aliased
 
 from infrastructure.rdb.agent_snapshot_records import read_child_agent_relations, resolve_child_agent_version
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id as search_agent_info_by_agent_id
+from infrastructure.agent_debug_access import agent_grant_summary, replace_agent_grant
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.nl2agent_drafts import agent_draft_operation_lock as _shared_agent_draft_operation_lock
 from infrastructure.rdb.orm import as_dict, filter_property
@@ -15,6 +16,8 @@ from management.db.agent.version import query_current_version_no
 from management.db.tool.repository import query_tool_knowledge_references
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.constants.environment import MAX_AGENTS_PER_TENANT
+from permissions import grant_storage
+from permissions.grants import ResourceType
 from contracts.errors.exceptions import AgentNotFoundError, TenantResourceLimitError
 from management.utils.serialization import convert_list_to_string
 
@@ -243,12 +246,14 @@ def mark_agents_as_new(agent_ids: list[int], tenant_id: str, user_id: str, versi
         )
 
 
-def create_agent(agent_info, tenant_id: str, user_id: str):
+def create_agent(agent_info, tenant_id: str, user_id: str, *, grant_items=None):
     """
     Create a new agent in the database (draft version, version_no=0).
     :param agent_info: Dictionary containing agent information
     :param tenant_id:
     :param user_id:
+    :param grant_items: Optional ``(group_id, action)`` pairs saved as the Agent's
+        grants in the same transaction; ``None`` leaves the Agent without grants
     :return: Created agent object
     """
     info_with_metadata = dict(agent_info)
@@ -278,8 +283,15 @@ def create_agent(agent_info, tenant_id: str, user_id: str):
             _enforce_tenant_agent_limit(session, tenant_id)
         new_agent = AgentInfo(**filter_property(info_with_metadata, AgentInfo))
         new_agent.delete_flag = "N"
+        # The group columns are only a summary; access comes from the grant rows.
+        if grant_items is not None:
+            new_agent.group_ids, new_agent.ingroup_permission = agent_grant_summary(grant_items)
         session.add(new_agent)
         session.flush()
+        if grant_items is not None:
+            replace_agent_grant(
+                session, agent_id=new_agent.agent_id, tenant_id=tenant_id, actor_id=user_id, items=grant_items,
+            )
 
         # Directly extract agent_id and return as dict
         result = {
@@ -358,6 +370,8 @@ def update_agent(
     user_id,
     version_no: int = 0,
     allow_system: bool = False,
+    *,
+    grant_items=None,
 ):
     """
     Update an existing agent in the database.
@@ -369,16 +383,20 @@ def update_agent(
         tenant_id: Tenant ID
         user_id: Optional user ID
         version_no: Version number to filter. Default 0 = draft/editing state
+        grant_items: Optional ``(group_id, action)`` pairs that replace the
+            Agent's grants in the same transaction; ``None`` leaves them untouched
     Returns:
         Updated agent object
     """
     with get_db_session() as session:
         # update ag_tenant_agent_t
-        agent = (
-            session.query(AgentInfo)
-            .filter(AgentInfo.agent_id == agent_id, AgentInfo.version_no == version_no, AgentInfo.delete_flag != "Y")
-            .first()
+        query = session.query(AgentInfo).filter(
+            AgentInfo.agent_id == agent_id, AgentInfo.version_no == version_no, AgentInfo.delete_flag != "Y"
         )
+        if grant_items is not None:
+            # Lock the row before the grant lock, the order every Agent grant writer keeps.
+            query = query.with_for_update()
+        agent = query.first()
         if not agent:
             raise ValueError("ag_tenant_agent_t Agent not found")
         if getattr(agent, "agent_origin", "USER") == "SYSTEM" and not allow_system:
@@ -396,6 +414,10 @@ def update_agent(
                 value = convert_list_to_string(value)
             setattr(agent, key, value)
         agent.updated_by = user_id
+        if grant_items is not None:
+            agent.group_ids, agent.ingroup_permission = replace_agent_grant(
+                session, agent_id=agent_id, tenant_id=agent.tenant_id, actor_id=user_id, items=grant_items,
+            )
 
 
 def update_agent_icon(agent_id: int, tenant_id: str, icon_url: str, user_id: str) -> None:
@@ -455,12 +477,19 @@ def update_agent_draft_fields(
     fields: dict,
     *,
     expected_fields: dict | None = None,
+    grant_items=None,
 ) -> int:
-    """Update only explicit AgentInfo draft fields within one tenant."""
+    """Update only explicit AgentInfo draft fields within one tenant.
+
+    ``grant_items`` also replaces the Agent's grants in the same transaction,
+    but only once the row matched; the group columns then hold the summary.
+    """
     if not fields:
         return 0
 
     values = filter_property(fields, AgentInfo)
+    if grant_items is not None:
+        values.update(zip(("group_ids", "ingroup_permission"), agent_grant_summary(grant_items)))
     with get_db_session() as session:
         result = session.execute(
             update(AgentInfo)
@@ -473,6 +502,12 @@ def update_agent_draft_fields(
             )
             .values(**values)
         )
+        if result.rowcount == 1 and grant_items is not None:
+            # The row lock is held first, the same order every Agent grant writer keeps.
+            replace_agent_grant(
+                session, agent_id=agent_id, tenant_id=tenant_id,
+                actor_id=fields.get("updated_by") or "", items=grant_items,
+            )
         return result.rowcount
 
 
@@ -497,6 +532,10 @@ def delete_agent_by_id(agent_id, tenant_id: str, user_id: str, *, protect_publis
             sqlalchemy_update(AgentInfo)
             .where(AgentInfo.agent_id == agent_id, AgentInfo.tenant_id == tenant_id)
             .values(delete_flag="Y", updated_by=user_id)
+        )
+        # The Agent's grants end with it.
+        grant_storage.delete(
+            session, tenant_id=tenant_id, resource_type=ResourceType.AGENT, resource_id=str(agent_id),
         )
         # Soft delete all tool instances (all versions)
         session.execute(
@@ -576,11 +615,15 @@ def query_agent_info_by_ids(tenant_id: str, agent_ids: list[int]) -> list[dict]:
 
 
 def query_published_discovery_candidates(tenant_id: str) -> list[dict]:
-    """Read visibility and version pointers without loading draft configuration."""
+    """Read visibility and version pointers without loading draft configuration.
+
+    ``tenant_id`` and ``created_by`` travel with every row: the Agent grant
+    resolver reads the grants of a row under the tenant it names.
+    """
     with get_db_session() as session:
         rows = (
             session.query(
-                AgentInfo.agent_id, AgentInfo.created_by, AgentInfo.group_ids,
+                AgentInfo.agent_id, AgentInfo.tenant_id, AgentInfo.created_by, AgentInfo.group_ids,
                 AgentInfo.enabled, AgentInfo.current_version_no,
             )
             .filter(

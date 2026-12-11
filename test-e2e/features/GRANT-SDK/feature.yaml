@@ -26,8 +26,16 @@ feature:
     description: Ordinary knowledge bases enforce stored grants consistently in management and the shared Runtime search catalog.
   - rule_id: GRANT-SDK-RULE-014
     description: The knowledge grant form applies dialog changes only at resource save and the group panel lists directly granted resources.
+  - rule_id: GRANT-SDK-RULE-015
+    description: AIDP knowledge bases resolve access, listing and retrieval scope from the stored grants, keep their error codes, accept grants only for groups of the tenant and lose their grants when they are deleted.
+  - rule_id: GRANT-SDK-RULE-016
+    description: Agents resolve the detail permission, the draft lists, the published lists, chat selection and the run entry check from the stored grants, accept grants only for groups of the Agent tenant, keep built-in Agents read-only and asset tenant Agents read-only for every role but the asset owner, and lose their grants when they are deleted.
+  - rule_id: GRANT-SDK-RULE-017
+    description: MCP services resolve the list, the record, the changes, the tool routes, the containers and their logs, the service selection of the Agent configuration and the right to bind a tool of the service from the stored grants, accept grants only for groups of the service tenant, let any grant, full scope or being the creator bind the tools of a service while an inventory point alone binds none, keep a service that the whole tenant used before grants existed editable through one tenant-wide grant, let a declared full-scope point edit every service and a declared inventory point read them without a grant, and lose their grants when they are deleted.
+  - rule_id: GRANT-SDK-RULE-018
+    description: Skill grants govern visibility and binding, are removed with the skill, and can only be changed by the creator or a caller with full scope. A group-level edit grant permits editing content while leaving grant management to those callers.
   required_test_stages: [D2, D3, D4, D5]
   source:
     requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
     spec_path: sdd/resource-grant/management-grant-sdk-api/specs/management-grant-sdk-api/spec.md
-    notes: Resource authorization handoff for configuration, access rules, grant persistence and knowledge base payload validation. Binding the payload to resource writes is a later increment.
+    notes: Resource authorization handoff for configuration, access rules, grant persistence and knowledge base payload validation. AIDP knowledge base routes bind grants to their create, update and delete requests. Agent routes and run entry points read the same grant table. MCP service routes, the service selection and the tool binding of the Agent configuration and the container log route read the same grant table.

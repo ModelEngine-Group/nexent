@@ -5,7 +5,7 @@ import logging
 
 from contracts.agentos import PreparedEvaluationRun
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, SnapshotCompilationError
+from contracts.errors.exceptions import AppException, SnapshotCompilationError, WorkbenchError
 from contracts.evaluation import AgentEvaluationTrialRunRequest
 from nexent.core.concurrency import run_blocking
 from runtime.agentos.persisted_agent_preparation import compile_persisted_snapshot
@@ -19,9 +19,12 @@ async def prepare_trial_snapshot(trial: AgentEvaluationTrialRunRequest, actor: S
     try:
         return await run_blocking(
             "evaluation-trial-snapshot", compile_persisted_snapshot,
-            trial.agent_id, trial.agent_version_no, trial.query, actor,
+            trial.agent_id, trial.agent_version_no, trial.query, actor, require_grant=True,
             lane="control-io", owner="runtime",
         )
+    except WorkbenchError as exc:
+        # The trial runs for the caller, so an Agent without a grant is forbidden, not invalid.
+        raise AppException(ErrorCode.COMMON_FORBIDDEN) from exc
     except SnapshotCompilationError as exc:
         logger.warning(
             "evaluation_trial_snapshot_failed stage=%s category=%s error_type=%s",

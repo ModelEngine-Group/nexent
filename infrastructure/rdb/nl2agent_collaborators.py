@@ -6,8 +6,10 @@ from collections import deque
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from sqlalchemy import func, select, text
 
-from infrastructure.nl2agent_configuration_fields import ConfigurationError, group_ids
+from infrastructure.agent_debug_access import resolve_agent_grants
+from infrastructure.nl2agent_configuration_fields import ConfigurationError
 from infrastructure.rdb.agent_record import AgentInfo, AgentRelation
+from infrastructure.rdb.orm import as_dict
 
 
 def lock_creator_relation_graph(session, tenant_id):
@@ -25,21 +27,19 @@ def _relations(session, tenant_id, agent_id, version_no=0):
     )))
 
 
-def _visible_candidates(session, tenant_id, user_id, agent_id, groups, elevated):
-    return [
-        row for row in session.scalars(select(AgentInfo).where(
-            AgentInfo.agent_id != agent_id, AgentInfo.tenant_id == tenant_id,
-            AgentInfo.version_no == 0, AgentInfo.delete_flag != "Y",
-            AgentInfo.agent_origin.is_distinct_from("SYSTEM"),
-        ).order_by(AgentInfo.create_time.desc()))
-        if elevated or row.created_by == user_id or (
-            row.ingroup_permission in {"READ_ONLY", "EDIT"} and groups.intersection(group_ids(row.group_ids))
-        )
-    ]
+def _visible_candidates(session, tenant_id, user_id, agent_id, role):
+    """Return the tenant's other non-built-in drafts the caller may see, by grant."""
+    rows = list(session.scalars(select(AgentInfo).where(
+        AgentInfo.agent_id != agent_id, AgentInfo.tenant_id == tenant_id,
+        AgentInfo.version_no == 0, AgentInfo.delete_flag != "Y",
+        AgentInfo.agent_origin.is_distinct_from("SYSTEM"),
+    ).order_by(AgentInfo.create_time.desc())))
+    grants = resolve_agent_grants([as_dict(row) for row in rows], user_id=user_id, user_role=role, session=session)
+    return [row for row in rows if grants.get(row.agent_id) is not None]
 
 
-def read_creator_collaborators(session, tenant_id, user_id, agent_id, groups, elevated):
-    candidates = _visible_candidates(session, tenant_id, user_id, agent_id, groups, elevated)
+def read_creator_collaborators(session, tenant_id, user_id, agent_id, role):
+    candidates = _visible_candidates(session, tenant_id, user_id, agent_id, role)
     return {
         "related_agents": [
             {"agent_id": row.selected_agent_id, "version_no": row.selected_agent_version_no}
@@ -92,13 +92,13 @@ def _validate_graph(session, tenant_id, parent_id, links):
         )
 
 
-def save_creator_collaborators(session, tenant_id, user_id, agent_id, groups, elevated, patch):
+def save_creator_collaborators(session, tenant_id, user_id, agent_id, role, patch):
     additions = {row["agent_id"]: row.get("version_no") for row in patch.get("add", [])}
     removals = set(patch.get("remove", []))
     if (not additions and not removals) or len(additions) != len(patch.get("add", [])) or additions.keys() & removals:
         raise ConfigurationError("invalid_collaborators")
     visible = {row.agent_id: row.current_version_no
-               for row in _visible_candidates(session, tenant_id, user_id, agent_id, groups, elevated)}
+               for row in _visible_candidates(session, tenant_id, user_id, agent_id, role)}
     if not additions.keys() <= visible.keys():
         raise ConfigurationError("invalid_collaborators")
 

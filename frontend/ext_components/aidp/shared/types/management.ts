@@ -1,5 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import type { GrantPayload } from "@/types/resourceGrant";
+
 export interface AidpKbDetail {
   kds_id: string;
   kds_name: string;
@@ -11,7 +13,12 @@ export interface AidpKbDetail {
   created_at?: string;
   updated_at?: string | null;
   permission?: "EDIT" | "READ_ONLY" | null;
+  /**
+   * Summary of the stored grants: ``PRIVATE`` when no group is granted,
+   * ``EDIT`` when every granted group may edit, otherwise ``READ_ONLY``.
+   */
   ingroup_permission?: "EDIT" | "READ_ONLY" | "PRIVATE";
+  /** IDs of the groups that hold a grant. */
   group_ids?: number[];
   resource_status?:
     "ACTIVE" | "CREATING" | "DELETE_PENDING" | "ORPHANED" | "UNAVAILABLE";
@@ -199,14 +206,10 @@ export interface AidpCreateKbPayload {
    */
   graph_config?: AidpGraphConfig;
   /**
-   * Nexent-side in-group permission. ``PRIVATE`` forces an empty
-   * ``group_ids``; ``READ_ONLY`` / ``EDIT`` require a non-empty group list.
-   * Never forwarded to AIDP — the backend writes it to
-   * ``aidp_kb_permission_t``.
+   * Groups that may use the knowledge base. Never forwarded to AIDP — the
+   * backend stores it as resource grants.
    */
-  ingroup_permission?: "EDIT" | "READ_ONLY" | "PRIVATE";
-  /** Group IDs granted the in-group permission. */
-  group_ids?: number[];
+  grant?: GrantPayload;
 }
 
 /**
@@ -243,12 +246,14 @@ export interface AidpUpdateKbPayload {
   is_exist_graph?: boolean;
   /** Partial structured graph configuration update; merged into the stored AIDP config. */
   graph_config?: AidpGraphConfigUpdate;
+  /** Replaces the stored grants; omit to leave them unchanged. */
+  grant?: GrantPayload;
 }
 
 /** Body for PATCH /aidp-mgmt/aidp-permissions/{kds_id}. */
 export interface AidpSetPermissionPayload {
-  ingroup_permission: "EDIT" | "READ_ONLY" | "PRIVATE";
-  group_ids?: number[];
+  /** Replaces the stored grants. */
+  grant: GrantPayload;
   /** Only include metadata fields when their values have changed. */
   name?: string;
   description?: string;

@@ -17,6 +17,8 @@ from contracts.constants.constants import ASSET_OWNER_ROLE, ASSET_OWNER_TENANT_I
 PROMPTS_HIDDEN_FLAG = "prompts_hidden"
 from contracts.errors.exceptions import ValidationError
 from management.services.permission import asset_owner as aov
+from permissions.grants import GrantAction
+from test.common.agent_grants import AgentGrants
 
 ASSET_OWNER_RESOURCES_ROUTE = aov.ASSET_OWNER_RESOURCES_ROUTE
 OWNER_MANAGE_ROUTE = aov.OWNER_MANAGE_ROUTE
@@ -61,45 +63,60 @@ class TestCanViewSkill:
 
 
 class TestResolveAgentListPermission:
-    def test_asset_owner_agent_read_only_for_non_asset_owner_role(self):
-        agent = {"tenant_id": ASSET_OWNER_TENANT_ID, "created_by": "user1", "ingroup_permission": PERMISSION_EDIT}
-        result = aov.resolve_agent_list_permission(
-            user_role="ADMIN",
-            agent=agent,
-            user_id="user1",
-            can_edit_all=True,
-        )
+    """Agent list permissions come from the grant table; the group columns are not read."""
+
+    @pytest.fixture(autouse=True)
+    def grants(self, mocker):
+        # No role has full scope here, so every answer comes from the grant table.
+        grants = AgentGrants(mocker, full_scope_roles=())
+        # "user1" is a member of the group that receives the grants below.
+        grants.join("user1", 7, tenant_id=ASSET_OWNER_TENANT_ID)
+        grants.join("user1", 7, tenant_id="tenant_a")
+        return grants
+
+    def test_asset_owner_agent_read_only_for_non_asset_owner_role(self, grants):
+        agent = {"agent_id": 9, "tenant_id": ASSET_OWNER_TENANT_ID, "created_by": "user1"}
+        grants.grant(9, GrantAction.EDIT, tenant_id=ASSET_OWNER_TENANT_ID)
+        result = aov.resolve_agent_list_permission(user_role="ADMIN", agent=agent, user_id="user1")
+        # The role is not an Asset Owner, so the editing grant is capped at READ_ONLY.
         assert result == PERMISSION_READ
 
-    def test_asset_owner_role_creator_gets_edit_on_asset_owner_agent(self):
-        agent = {"tenant_id": ASSET_OWNER_TENANT_ID, "created_by": "user1", "ingroup_permission": PERMISSION_READ}
-        result = aov.resolve_agent_list_permission(
-            user_role=ASSET_OWNER_ROLE,
-            agent=agent,
-            user_id="user1",
-            can_edit_all=False,
-        )
-        assert result == PERMISSION_EDIT
+    def test_asset_owner_agent_without_a_grant_stays_read_only_for_non_asset_owner_role(self, grants):
+        """Every role but the Asset Owner read such an Agent before the grant table existed; the rule is kept."""
+        agent = {"agent_id": 9, "tenant_id": ASSET_OWNER_TENANT_ID, "created_by": "user2"}
 
-    def test_regular_agent_creator_gets_edit(self):
-        agent = {"tenant_id": "tenant_a", "created_by": "user1", "ingroup_permission": PERMISSION_READ}
-        result = aov.resolve_agent_list_permission(
-            user_role="USER",
-            agent=agent,
-            user_id="user1",
-            can_edit_all=False,
-        )
-        assert result == PERMISSION_EDIT
+        result = aov.resolve_agent_list_permission(user_role="USER", agent=agent, user_id="user1")
 
-    def test_regular_agent_uses_ingroup_permission_when_not_creator(self):
-        agent = {"tenant_id": "tenant_a", "created_by": "other", "ingroup_permission": PERMISSION_READ}
-        result = aov.resolve_agent_list_permission(
-            user_role="USER",
-            agent=agent,
-            user_id="user1",
-            can_edit_all=False,
-        )
         assert result == PERMISSION_READ
+        grants.list_for_resource.assert_not_called()
+
+    def test_asset_owner_role_creator_gets_edit_on_asset_owner_agent(self, grants):
+        agent = {"agent_id": 9, "tenant_id": ASSET_OWNER_TENANT_ID, "created_by": "user1"}
+        result = aov.resolve_agent_list_permission(user_role=ASSET_OWNER_ROLE, agent=agent, user_id="user1")
+        assert result == PERMISSION_EDIT
+
+    def test_regular_agent_creator_gets_edit(self, grants):
+        agent = {"agent_id": 9, "tenant_id": "tenant_a", "created_by": "user1"}
+        result = aov.resolve_agent_list_permission(user_role="USER", agent=agent, user_id="user1")
+        assert result == PERMISSION_EDIT
+        # The creator needs no grant row and no group membership.
+        grants.list_for_resource.assert_not_called()
+        grants.groups_of_user.assert_not_called()
+
+    @pytest.mark.parametrize("grant,expected", [
+        (GrantAction.VIEW, PERMISSION_READ), (GrantAction.EDIT, PERMISSION_EDIT), (None, None),
+    ])
+    def test_regular_agent_uses_grant_when_not_creator(self, grants, grant, expected):
+        # The legacy column claims READ; it grants nothing on its own.
+        agent = {
+            "agent_id": 9, "tenant_id": "tenant_a", "created_by": "other", "ingroup_permission": PERMISSION_READ,
+        }
+        if grant is not None:
+            grants.grant(9, grant, tenant_id="tenant_a")
+        result = aov.resolve_agent_list_permission(user_role="USER", agent=agent, user_id="user1")
+        assert result == expected
+        if grant is None:
+            grants.list_for_resource.assert_called_once()
 
 
 class TestApplyAgentDetailPromptVisibility:

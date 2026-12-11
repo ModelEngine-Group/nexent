@@ -1,10 +1,10 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import React from "react";
-import { QuestionCircleOutlined } from "@ant-design/icons";
-import { Button, Form, Input, Select, Tooltip } from "antd";
+import { Button, Form, Input } from "antd";
 import type { TFunction } from "i18next";
 
 import { AIDP_KNOWLEDGE_BASE_NAME_PATTERN } from "@/ext_components/aidp/shared/const/knowledge";
-import type { AidpGroupOption } from "@/ext_components/aidp/shared/hooks/useAidpGroupOptions";
 
 export const AIDP_MODAL_STYLES = {
   container: { overflow: "hidden", borderRadius: 16, padding: 0 },
@@ -93,99 +93,6 @@ export const AidpKnowledgeBaseBasicFields: React.FC<
       <Input.TextArea
         rows={3}
         placeholder={t("aidpKnowledge.kbDescriptionPlaceholder")}
-      />
-    </Form.Item>
-  </>
-);
-
-interface AidpPermissionFieldsProps {
-  t: TFunction;
-  groupOptions: AidpGroupOption[];
-  ingroupPermission?: string;
-  showSearch?: boolean;
-  groupsLoading?: boolean;
-  groupsUnavailable?: boolean;
-}
-
-const hasRequiredGroupIds = (permission: string, value: unknown) =>
-  permission === "PRIVATE" || (Array.isArray(value) && value.length > 0);
-
-export const AidpKnowledgeBasePermissionFields: React.FC<
-  AidpPermissionFieldsProps
-> = ({
-  t,
-  groupOptions,
-  ingroupPermission,
-  showSearch = false,
-  groupsLoading = false,
-  groupsUnavailable = false,
-}) => (
-  <>
-    <Form.Item
-      name="ingroup_permission"
-      label={
-        <span className="inline-flex items-center">
-          {t("aidpKnowledge.createIngroupPermission")}
-          <Tooltip title={t("aidpKnowledge.createIngroupPermissionHint")}>
-            <QuestionCircleOutlined
-              className="ml-1 cursor-help text-gray-400"
-              aria-label={t("aidpKnowledge.createIngroupPermissionHint")}
-            />
-          </Tooltip>
-        </span>
-      }
-      rules={[
-        {
-          required: true,
-          message: t("aidpKnowledge.createIngroupPermissionRequired"),
-        },
-      ]}
-    >
-      <Select
-        options={[
-          {
-            value: "EDIT",
-            label: t("aidpKnowledge.createIngroupPermissionEdit"),
-          },
-          {
-            value: "READ_ONLY",
-            label: t("aidpKnowledge.createIngroupPermissionRead"),
-          },
-          {
-            value: "PRIVATE",
-            label: t("aidpKnowledge.createIngroupPermissionPrivate"),
-          },
-        ]}
-      />
-    </Form.Item>
-    <Form.Item
-      name="group_ids"
-      label={t("aidpKnowledge.createAccessGroups")}
-      required={ingroupPermission !== "PRIVATE"}
-      dependencies={["ingroup_permission"]}
-      rules={[
-        ({ getFieldValue }) => ({
-          validator(_rule, value) {
-            const permission =
-              getFieldValue("ingroup_permission") || "READ_ONLY";
-            return hasRequiredGroupIds(permission, value)
-              ? Promise.resolve()
-              : Promise.reject(
-                  new Error(t("aidpKnowledge.createAccessGroupsRequired"))
-                );
-          },
-        }),
-      ]}
-    >
-      <Select
-        mode="multiple"
-        showSearch={showSearch ? { optionFilterProp: "label" } : undefined}
-        placeholder={t("aidpKnowledge.createAccessGroupsPlaceholder")}
-        loading={groupsLoading}
-        disabled={
-          ingroupPermission === "PRIVATE" || groupsLoading || groupsUnavailable
-        }
-        options={groupOptions}
       />
     </Form.Item>
   </>

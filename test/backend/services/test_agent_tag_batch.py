@@ -13,6 +13,8 @@ from management.db.agent.repository import query_agent_info_by_ids
 from management.db.tag.repository import TagManagementDB
 from management.services.tag.library import TagManagementService
 from management.services.tag.resources import AuthenticatedCaller
+from permissions.grants import GrantAction
+from test.common.agent_grants import AgentGrants
 
 
 @pytest.mark.parametrize("ids", [[], [0], [-1], [2**63], list(range(1, 502))])
@@ -38,11 +40,14 @@ def test_batch_http_identity_deduplication_and_validation(monkeypatch):
         service.assert_called_once()
 
 
-def test_agent_batch_preserves_read_permissions_and_never_resolves_individually(monkeypatch):
+def test_agent_batch_preserves_read_permissions_and_never_resolves_individually(mocker, monkeypatch):
+    grants = AgentGrants(mocker)
+    # Agent 1 is shared with the reader's group; Agent 3 has no grant and stays invisible.
+    grants.grant(1, GrantAction.VIEW, tenant_id="tenant-a")
     agents = MagicMock(return_value=[
-        {"agent_id": 1, "tenant_id": "tenant-a", "created_by": "other", "ingroup_permission": "READ_ONLY"},
-        {"agent_id": 2, "tenant_id": "tenant-a", "created_by": "reader", "ingroup_permission": "NONE"},
-        {"agent_id": 3, "tenant_id": "tenant-a", "created_by": "other", "ingroup_permission": "NONE"},
+        {"agent_id": 1, "tenant_id": "tenant-a", "created_by": "other"},
+        {"agent_id": 2, "tenant_id": "tenant-a", "created_by": "reader"},
+        {"agent_id": 3, "tenant_id": "tenant-a", "created_by": "other"},
     ])
     assignments = MagicMock(return_value={"2": [{"value_id": 9}], "1": []})
     monkeypatch.setattr("management.services.tag.library.query_agent_info_by_ids", agents)
@@ -57,6 +62,9 @@ def test_agent_batch_preserves_read_permissions_and_never_resolves_individually(
     assert result[1]["assignments"] == []
     assert TagManagementService.get_agent_assignments_batch(caller, []) == []
     agents.assert_called_once()
+    # The whole batch is decided by one grant read, never one read per Agent.
+    grants.list_for_resources.assert_called_once()
+    grants.list_for_resource.assert_not_called()
 
 
 def test_agent_batch_query_is_tenant_draft_active_and_one_in_query(monkeypatch):

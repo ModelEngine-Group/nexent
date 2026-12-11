@@ -15,6 +15,7 @@ import {
 import { API_ENDPOINTS, fetchWithErrorHandling } from "@/services/api";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 import { InstallableSkill } from "@/types/agentConfig";
+import type { GrantPayload } from "@/types/resourceGrant";
 import {
   THINKING_STEPS_ZH,
   THINKING_STEPS_EN,
@@ -32,8 +33,7 @@ export interface SkillData {
   source: string;
   tags: string[];
   content: string;
-  group_ids?: number[];
-  ingroup_permission?: "EDIT" | "READ_ONLY" | "PRIVATE";
+  grant?: GrantPayload;
   files?: SkillFileContent[];
 }
 
@@ -272,8 +272,7 @@ export const submitSkillForm = async (
         source: values.source,
         tags: values.tags,
         content: values.content,
-        group_ids: values.group_ids,
-        ingroup_permission: values.ingroup_permission,
+        grant: values.grant,
         files: values.files,
       });
     } else {
@@ -283,8 +282,7 @@ export const submitSkillForm = async (
         source: values.source,
         tags: values.tags,
         content: values.content,
-        group_ids: values.group_ids,
-        ingroup_permission: values.ingroup_permission,
+        grant: values.grant,
         files: values.files,
       });
     }
@@ -323,12 +321,20 @@ export const submitSkillFromFile = async (
   onCancel: () => void,
   t: (key: string, options?: Record<string, unknown>) => string,
   onSaved?: (id: number) => void,
+  grant?: GrantPayload
 ): Promise<boolean> => {
   try {
-    const result = await createSkillFromFile(skillName.trim(), file, false);
+    const result = await createSkillFromFile(
+      skillName.trim(),
+      file,
+      false,
+      grant
+    );
 
     if (result.success) {
-      const savedId = Number(result.data?.skill_id ?? result.data?.data?.skill_id);
+      const savedId = Number(
+        result.data?.skill_id ?? result.data?.data?.skill_id
+      );
       if (Number.isSafeInteger(savedId) && savedId > 0) onSaved?.(savedId);
       message.success(t("skillManagement.message.createSuccess"));
       onSuccess();

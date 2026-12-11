@@ -8,11 +8,14 @@ from contracts.agent import AgentInfoRequest
 from contracts.errors.exceptions import AgentRelationConflict
 from contracts.nl2agent_configuration import ConfigurationSection, PATCH_MODELS
 from contracts.tag import AuthenticatedCaller
+from infrastructure.agent_debug_access import read_agent_grant_items, resolve_agent_grants
 from infrastructure.nl2agent_configuration_fields import (
     ConfigurationError as ConfigurationError,
+    permission_grant_items,
     prepare_direct_patch,
     read_direct_section,
 )
+from infrastructure.rdb.client import get_db_session
 from management.db.agent.repository import (
     is_system_agent,
     query_all_agent_info_by_tenant_id,
@@ -21,23 +24,19 @@ from management.db.agent.repository import (
     update_related_agents,
 )
 from management.db.agent.version import query_current_version_no
-from management.db.identity.group import query_group_ids_by_user_in_tenant, query_groups_by_tenant
+from management.db.identity.group import query_groups_by_tenant
 from management.db.model.repository import get_model_records
 from management.services.agent.authorization import require_agent_draft_edit
 from management.services.agent.service import _validate_agent_relationships
 from management.services.tag.library import TagManagementService
-from management.utils.serialization import convert_string_to_list
 
 
 def _draft(caller: AuthenticatedCaller, agent_id: int) -> dict:
+    # ``require_agent_draft_edit`` already required an editing grant.
     draft = require_agent_draft_edit(agent_id=agent_id, tenant_id=caller.authenticated_tenant_id,
                                     user_id=caller.user_id)
     if is_system_agent(agent_id, caller.authenticated_tenant_id):
         raise ConfigurationError("system_agent_read_only")
-    if not caller.can_edit_all and draft.get("created_by") != caller.user_id:
-        groups = query_group_ids_by_user_in_tenant(caller.user_id, caller.authenticated_tenant_id)
-        if not set(groups).intersection(convert_string_to_list(draft.get("group_ids"))):
-            raise ConfigurationError("agent_read_only")
     return draft
 
 
@@ -50,18 +49,22 @@ def _available_models(tenant_id: str) -> list[dict]:
 
 
 def _visible_collaborators(caller: AuthenticatedCaller, agent_id: int) -> list[dict]:
+    """Return the tenant's other Agents the caller may see, decided by grant."""
     tenant = caller.authenticated_tenant_id
-    groups = set(query_group_ids_by_user_in_tenant(caller.user_id, tenant))
+    rows = [
+        row for row in query_all_agent_info_by_tenant_id(tenant)
+        if row["agent_id"] != agent_id and row.get("agent_origin") != "SYSTEM"
+    ]
+    grants = resolve_agent_grants(rows, user_id=caller.user_id, user_role=caller.role)
     return [
         {"agent_id": row["agent_id"], "name": row.get("display_name") or row["name"]}
-        for row in query_all_agent_info_by_tenant_id(tenant)
-        if row["agent_id"] != agent_id and row.get("agent_origin") != "SYSTEM" and (
-            caller.can_edit_all or row.get("created_by") == caller.user_id or (
-                row.get("ingroup_permission") in {"READ_ONLY", "EDIT"}
-                and groups.intersection(convert_string_to_list(row.get("group_ids")))
-            )
-        )
+        for row in rows if grants.get(row["agent_id"]) is not None
     ]
+
+
+def _agent_grants(agent_id: int, tenant_id: str) -> list[dict]:
+    with get_db_session() as session:
+        return read_agent_grant_items(session, tenant_id=tenant_id, agent_id=agent_id)
 
 
 def _relations(tenant_id: str, agent_id: int) -> dict[int, int | None]:
@@ -104,6 +107,7 @@ def _read_section(caller: AuthenticatedCaller, agent_id: int, section: Configura
         return {"options": _tag_options(tenant)}
     return read_direct_section(
         section, draft, models=lambda: _available_models(tenant), groups=lambda: _groups(tenant),
+        grants=lambda: _agent_grants(agent_id, tenant),
     )
 
 
@@ -162,15 +166,19 @@ def _apply(
     if section == "collaborators":
         _update_collaboration(caller, agent_id, patch)
         return ["related_agents"]
-    patch = prepare_direct_patch(
+    grant_items = permission_grant_items(patch, groups=lambda: _groups(tenant)) if section == "permissions" else None
+    row_fields = prepare_direct_patch(
         section, patch, draft, models=lambda: _available_models(tenant), groups=lambda: _groups(tenant),
     )
-    expected = {key: draft.get(key) for key in {*patch, "group_ids", "ingroup_permission"}}
-    count = update_agent_draft_fields(agent_id, tenant, {**patch, "updated_by": caller.user_id},
-                                      expected_fields=expected)
+    expected = {key: draft.get(key) for key in {*row_fields, "group_ids", "ingroup_permission"}}
+    count = update_agent_draft_fields(
+        agent_id, tenant, {**row_fields, "updated_by": caller.user_id},
+        expected_fields=expected, grant_items=grant_items,
+    )
     if count != 1:
         raise ConfigurationError("configuration_changed")
-    return list(patch)
+    # Report the row fields that changed and ``grant`` when the grants were replaced.
+    return [*row_fields, *(["grant"] if grant_items is not None else [])]
 
 
 async def save_configuration(

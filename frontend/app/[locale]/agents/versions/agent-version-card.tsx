@@ -498,7 +498,10 @@ export function VersionCardItem({
                       children: (
                         <Flex wrap gap={6}>
                           {agentVersionDetail.tools.map((tool) => {
-                            const fullTool = toolList.find((t: Tool) => t.id === String(tool.tool_id));
+                            // The tool list is empty until it has loaded.
+                            const fullTool = toolList?.find(
+                              (t: Tool) => t.id === String(tool.tool_id)
+                            );
                             return (
                               <Tag key={tool.tool_id} color="blue">
                                 {fullTool?.name}

@@ -23,6 +23,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import log from "@/lib/logger";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
+import { getResourceNotVisibleMessage } from "@/lib/resourceBindingError";
 
 export interface AgentImportWizardProps {
   visible: boolean;
@@ -919,7 +920,8 @@ export default function AgentImportWizard({
           : [];
         if (conflicts.length === 0) {
           message.error(
-            getTenantResourceLimitMessage(result.error, t) ||
+            getResourceNotVisibleMessage(result.error, t) ||
+              getTenantResourceLimitMessage(result.error, t) ||
               result.message ||
               t("market.install.error.installFailed", "Failed to install agent")
           );
@@ -940,7 +942,8 @@ export default function AgentImportWizard({
         ));
       } else {
         message.error(
-          getTenantResourceLimitMessage(result.error, t) ||
+          getResourceNotVisibleMessage(result.error, t) ||
+            getTenantResourceLimitMessage(result.error, t) ||
             result.message ||
             t("market.install.error.installFailed", "Failed to install agent")
         );

@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createInstance } from "i18next";
 import { useState, type ReactElement } from "react";
 import { I18nextProvider, initReactI18next } from "react-i18next";
@@ -307,6 +307,80 @@ describe("resource grant dialog", () => {
     fireEvent.click(screen.getByRole("button", { name: label("关闭") }));
     expect(onConfirm).not.toHaveBeenCalled();
   });
+
+  it("narrows a stored tenant-wide grant to groups without offering the way back", async () => {
+    const onConfirm = vi.fn();
+    // The grant was stored while the resource still offered the tenant-wide
+    // scope; its options now only offer groups and default to "view".
+    const initial: GrantDraft = { scope: "all", items: [], action: "edit" };
+    await show(
+      <ResourceGrantDialog
+        config={KB_CONFIG}
+        groups={GROUPS}
+        initial={initial}
+        readOnly={false}
+        onCancel={vi.fn()}
+        onConfirm={onConfirm}
+      />
+    );
+
+    // The stored action is shown, not the default action of the resource.
+    expect(screen.getByText("所有人可编辑")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "所有人" })).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: "指定的用户组" }));
+
+    // The tenant-wide scope is offered only while the draft still is tenant-wide.
+    expect(
+      screen.queryByRole("radio", { name: "所有人" })
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("授权范围")).not.toBeInTheDocument();
+    check("内科");
+    fireEvent.click(screen.getByRole("button", { name: label("确定") }));
+
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(toGrantPayload(onConfirm.mock.calls[0][0])).toEqual({
+      scope: "groups",
+      items: [{ group_id: 2, action: "view" }],
+    });
+  });
+
+  it("keeps a tenant-wide grant and its action when it is confirmed unchanged", async () => {
+    const onConfirm = vi.fn();
+    await show(
+      <ResourceGrantDialog
+        config={KB_CONFIG}
+        groups={GROUPS}
+        initial={{ scope: "all", items: [], action: "edit" }}
+        readOnly={false}
+        onCancel={vi.fn()}
+        onConfirm={onConfirm}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: label("确定") }));
+
+    expect(onConfirm).toHaveBeenCalledWith({
+      scope: "all",
+      items: [],
+      action: "edit",
+    });
+  });
+
+  it("does not let a viewer narrow a tenant-wide grant", async () => {
+    await show(
+      <ResourceGrantDialog
+        config={KB_CONFIG}
+        groups={GROUPS}
+        initial={{ scope: "all", items: [], action: "edit" }}
+        readOnly
+        onCancel={vi.fn()}
+        onConfirm={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole("radio", { name: "所有人" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "指定的用户组" })).toBeDisabled();
+  });
 });
 
 const SUMMARY_CASES: [
@@ -337,6 +411,13 @@ const SUMMARY_CASES: [
     "kb",
     EDIT_FOR_EVERYONE_CONFIG,
     "所有人可编辑",
+  ],
+  [
+    "a tenant-wide grant that was loaded with its own action",
+    { scope: "all", items: [], action: "use" },
+    "kb",
+    KB_CONFIG,
+    "所有人可用",
   ],
   [
     "a new model that starts as everyone",
@@ -407,6 +488,31 @@ describe("resource grant summary", () => {
     ).toBeVisible();
     // Without a change handler the summary is for viewers only.
     expect(screen.getByRole("button", { name: "查看授权" })).toBeEnabled();
+  });
+
+  it.each([
+    [false, "查看授权"],
+    [true, "设置授权"],
+  ])("uses the skill grant-management decision %s", async (canManage, text) => {
+    mocks.getGrantConfig.mockResolvedValue(KB_CONFIG);
+    mocks.getResourceGrants.mockResolvedValue({
+      scope: "groups",
+      items: [granted(2, "edit", "内科")],
+      can_manage_grants: canManage,
+    } satisfies GrantDraft);
+    await show(
+      <ResourceGrantField
+        resourceType="skill"
+        resourceId="7"
+        tenantId="tenant-a"
+        onChange={vi.fn()}
+      />
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: text })).toBeEnabled()
+    );
+    expect(mocks.getResourceGrants).toHaveBeenCalledWith("skill", "7");
   });
 
   it.each([

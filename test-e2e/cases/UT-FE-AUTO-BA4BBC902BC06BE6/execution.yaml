@@ -6,18 +6,18 @@ implementations:
   selector: UT-FE-AUTO-BA4BBC902BC06BE6
 acceptance_bindings:
   AC-01:
-  - UT-FE-AUTO-BA4BBC902BC06BE6 > required fields block requests and USER submits
-    private defaults once
-  - UT-FE-AUTO-BA4BBC902BC06BE6 > shared READ_ONLY creation requires groups and submits
-    the selected group
-  - UT-FE-AUTO-BA4BBC902BC06BE6 > shared EDIT creation requires groups and submits
-    the selected group
+  - UT-FE-AUTO-BA4BBC902BC06BE6 > required fields block requests and the create
+    payload carries no grant by default
+  - UT-FE-AUTO-BA4BBC902BC06BE6 > USER role submits the confirmed view grant in
+    the create payload
+  - UT-FE-AUTO-BA4BBC902BC06BE6 > ADMIN role submits the confirmed edit grant in
+    the create payload
   AC-02:
   - UT-FE-AUTO-BA4BBC902BC06BE6 > typed models and language/domain templates reach
     the create payload
   AC-03:
-  - UT-FE-AUTO-BA4BBC902BC06BE6 > required fields block requests and USER submits
-    private defaults once
+  - UT-FE-AUTO-BA4BBC902BC06BE6 > required fields block requests and the create
+    payload carries no grant by default
   AC-04:
   - UT-FE-AUTO-BA4BBC902BC06BE6 > missing VLM cannot submit a fabricated model
   - UT-FE-AUTO-BA4BBC902BC06BE6 > create business error is translated and does not
@@ -27,10 +27,13 @@ acceptance_bindings:
   - UT-FE-AUTO-BA4BBC902BC06BE6 > graph-template fetch failure blocks creation with
     its business error
   AC-05:
-  - UT-FE-AUTO-BA4BBC902BC06BE6 > update preserves no-change and metadata failure
-    behavior
-  - UT-FE-AUTO-BA4BBC902BC06BE6 > permission-only update clears groups without submitting
-    metadata
+  - UT-FE-AUTO-BA4BBC902BC06BE6 > update sends nothing when nothing changed and
+    saves a metadata edit alone
+  - UT-FE-AUTO-BA4BBC902BC06BE6 > a confirmed grant is saved with the changed metadata
+    and a failed metadata update keeps the original
+  - UT-FE-AUTO-BA4BBC902BC06BE6 > permission-only update replaces the grants without
+    submitting metadata
+  - UT-FE-AUTO-BA4BBC902BC06BE6 > a viewer sees the grants but cannot change them
   AC-06:
   - UT-FE-AUTO-BA4BBC902BC06BE6 > upload preserves multipart, progress, partial errors
     and successful file size

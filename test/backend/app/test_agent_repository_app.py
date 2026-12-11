@@ -1113,6 +1113,24 @@ def test_import_tool_parameter_error_returns_400(mocker, mock_auth_header):
     assert "Incompatible tool parameter" in response.json()["detail"]
 
 
+def test_import_of_a_tool_without_a_grant_for_its_service_returns_400(mocker, mock_auth_header):
+    """A listing that enables a tool of an MCP service the installer cannot use is refused as a request error."""
+    from contracts.errors.exceptions import ResourceBindingError
+
+    mocker.patch(
+        "management.api.agent.agent_repository.get_current_user_info",
+        return_value=("user", "test_tenant_id", "en"),
+    )
+    mocker.patch(
+        "management.api.agent.agent_repository.import_agent_from_repository_impl",
+        new_callable=AsyncMock,
+        side_effect=ResourceBindingError("resource_not_visible"),
+    )
+    response = client.post("/repository/agent/42/import", headers=mock_auth_header)
+    assert response.status_code == 400
+    assert response.json()["detail"] == {"code": "resource_not_visible"}
+
+
 def test_import_agent_from_repository_api_with_skill_resolutions(
     mocker,
     mock_auth_header,

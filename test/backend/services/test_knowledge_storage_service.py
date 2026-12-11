@@ -5,7 +5,9 @@ from unittest.mock import patch
 
 import pytest
 
+from infrastructure.rdb import knowledge_search_records
 from management.services.knowledge_base import storage as storage_service
+from permissions.grants import GrantAction, GrantRecord, GrantScope
 
 KnowledgeStorageContext = storage_service.KnowledgeStorageContext
 commit_uploaded_object = storage_service.commit_uploaded_object
@@ -40,6 +42,16 @@ def storage_context():
     )
 
 
+def grant_lookup(**grants):
+    """Stand-in for the grant-table read: only the given knowledge bases have a grant."""
+    def attach(records, **_kwargs):
+        for record in records:
+            record["knowledge_grants"] = grants.get(record["index_name"], [])
+        return records
+
+    return attach
+
+
 def test_resolve_storage_context_requires_tenant_owned_kb():
     with patch.object(
         storage_service,
@@ -49,19 +61,38 @@ def test_resolve_storage_context_requires_tenant_owned_kb():
             "knowledge_id": 7,
             "index_name": "kb-a",
         },
-    ) as get_record:
+    ) as get_record, patch.object(
+        knowledge_search_records, "attach_knowledge_grants", grant_lookup(),
+    ):
         result = resolve_storage_context("kb-a", "tenant-a")
 
+    # Ordinary tenant knowledge without a grant is personal.
     assert result == KnowledgeStorageContext(
         tenant_id="tenant-a",
         knowledge_id=7,
         index_name="kb-a",
         bucket_name=storage_service.MINIO_DEFAULT_BUCKET,
+        ingroup_permission="PRIVATE",
     )
     get_record.assert_called_once_with({
         "index_name": "kb-a",
         "tenant_id": "tenant-a",
     })
+
+
+def test_resolve_storage_context_leaves_knowledge_with_a_grant_shared():
+    with patch.object(
+        storage_service,
+        "get_knowledge_record",
+        return_value={"tenant_id": "tenant-a", "knowledge_id": 7, "index_name": "kb-a"},
+    ), patch.object(
+        knowledge_search_records,
+        "attach_knowledge_grants",
+        grant_lookup(**{"kb-a": [GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 9)]}),
+    ):
+        result = resolve_storage_context("kb-a", "tenant-a")
+
+    assert result.ingroup_permission is None
 
 
 @pytest.mark.parametrize(

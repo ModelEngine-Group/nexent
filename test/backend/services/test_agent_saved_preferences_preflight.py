@@ -18,6 +18,8 @@ async def test_saved_controls_precede_model_selection(mocker, explicit):
     request = AgentRequest(agent_id=7, query="fixture", conversation_id=11, model_id=explicit)
     reference = AgentRunReference(conversation_id=11, run_id="a" * 32)
     preferences = {"42": {"temperature": 0, "enable_thinking": False}}
+    # The Agent grant is decided before the model preflight; its denial has its own tests.
+    mocker.patch.object(evaluation_snapshot, "_require_agent_runnable")
     mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=False)
     ownership = mocker.patch.object(evaluation_snapshot, "get_conversation", return_value={
         "selected_model_id": 42, "model_parameter_preferences": preferences,

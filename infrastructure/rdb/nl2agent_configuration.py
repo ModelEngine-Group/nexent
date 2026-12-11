@@ -4,20 +4,17 @@
 from contextlib import nullcontext
 from functools import partial
 
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID, CAN_EDIT_ALL_USER_ROLES
-from contracts.roles import has_any_role
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from sqlalchemy import func, select
 
+from infrastructure.agent_debug_access import read_agent_grant_items, replace_agent_grant
 from infrastructure.nl2agent_configuration_fields import (
     ConfigurationError,
-    group_ids,
     prepare_direct_patch,
+    permission_grant_items,
     read_direct_section,
 )
-from infrastructure.rdb.account_access import (
-    get_user_role_by_tenant,
-    query_group_ids_by_user_in_tenant,
-)
+from infrastructure.rdb.account_access import get_user_role_by_tenant
 from infrastructure.rdb.account_record import TenantGroupInfo
 from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.client import get_db_session
@@ -56,23 +53,13 @@ def _configuration_draft(session, agent_id, tenant_id, user_id, *, for_update):
         AgentInfo.agent_origin == "SYSTEM", AgentInfo.delete_flag != "Y",
     ).limit(1)) is not None:
         raise ConfigurationError("system_agent_read_only")
-    if row.created_by != user_id:
-        sessions = lambda: nullcontext(session)
-        roles = get_user_role_by_tenant(user_id, tenant_id, session_factory=sessions)
-        if not has_any_role(roles, CAN_EDIT_ALL_USER_ROLES):
-            groups = query_group_ids_by_user_in_tenant(user_id, tenant_id, session_factory=sessions)
-            if not set(groups).intersection(group_ids(row.group_ids)):
-                raise ConfigurationError("agent_read_only")
+    # ``_owned_editable_draft`` already required an editing grant.
     return row
 
 
 def _collaboration_scope(session, tenant_id, user_id):
-    def sessions():
-        return nullcontext(session)
-
-    groups = set(query_group_ids_by_user_in_tenant(user_id, tenant_id, session_factory=sessions))
-    roles = get_user_role_by_tenant(user_id, tenant_id, session_factory=sessions)
-    return groups, has_any_role(roles, CAN_EDIT_ALL_USER_ROLES)
+    """Return the caller's role in the tenant, the only input of grant resolution."""
+    return get_user_role_by_tenant(user_id, tenant_id, session_factory=lambda: nullcontext(session))
 
 
 def read_draft_configuration(agent_id, tenant_id, user_id, section):
@@ -82,10 +69,11 @@ def read_draft_configuration(agent_id, tenant_id, user_id, section):
             return read_creator_tags(session, tenant_id, agent_id)
         if section == "collaborators":
             return read_creator_collaborators(
-                session, tenant_id, user_id, agent_id, *_collaboration_scope(session, tenant_id, user_id),
+                session, tenant_id, user_id, agent_id, _collaboration_scope(session, tenant_id, user_id),
             )
         return read_direct_section(
             section, as_dict(draft), models=partial(_models, session, tenant_id), groups=partial(_groups, session, tenant_id),
+            grants=partial(read_agent_grant_items, session, tenant_id=tenant_id, agent_id=agent_id),
         )
 
 
@@ -97,13 +85,20 @@ def save_draft_configuration(agent_id, tenant_id, user_id, section, patch):
         if section == "tags":
             return save_creator_tags(session, tenant_id, agent_id, user_id, patch)
         if section == "collaborators":
-            groups, elevated = _collaboration_scope(session, tenant_id, user_id)
-            return save_creator_collaborators(session, tenant_id, user_id, agent_id, groups, elevated, patch)
-        changes = prepare_direct_patch(
-            section, patch, as_dict(row), models=partial(_models, session, tenant_id), groups=partial(_groups, session, tenant_id),
-        )
+            return save_creator_collaborators(
+                session, tenant_id, user_id, agent_id, _collaboration_scope(session, tenant_id, user_id), patch,
+            )
+        groups = partial(_groups, session, tenant_id)
+        grant_items = permission_grant_items(patch, groups=groups) if section == "permissions" else None
+        changes = prepare_direct_patch(section, patch, as_dict(row), models=partial(_models, session, tenant_id), groups=groups)
         for key, value in changes.items():
             setattr(row, key, value)
         row.updated_by = user_id
         row.update_time = func.now()
-    return list(changes)
+        if grant_items is not None:
+            # The draft row is locked, so the grants are replaced on the same lock order.
+            row.group_ids, row.ingroup_permission = replace_agent_grant(
+                session, agent_id=agent_id, tenant_id=tenant_id, actor_id=user_id, items=grant_items,
+            )
+    # Report the row fields that changed and ``grant`` when the grants were replaced.
+    return [*changes, *(["grant"] if grant_items is not None else [])]

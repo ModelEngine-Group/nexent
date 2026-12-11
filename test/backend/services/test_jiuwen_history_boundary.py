@@ -13,6 +13,8 @@ from management.services.agent.preparation import evaluation_snapshot, run
 @pytest.mark.asyncio
 @pytest.mark.parametrize("saved_turn", [False, True])
 async def test_unavailable_history_boundary_rejects_before_prepared_compilation(mocker, saved_turn):
+    # The Agent grant is decided before the history boundary; its denial has its own tests.
+    mocker.patch.object(evaluation_snapshot, "_require_agent_runnable")
     mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=False)
     load = mocker.patch.object(evaluation_snapshot, "get_historical_context", return_value=None)
     compile_run = mocker.patch.object(run, "create_agent_run_info")

@@ -9,6 +9,7 @@ import {
   type McpServiceStatus,
   type McpTransportType,
 } from "@/const/mcpTools";
+import type { GrantDraft, GrantPayload } from "@/types/resourceGrant";
 
 export type FilterAll = typeof FILTER_ALL;
 
@@ -216,8 +217,7 @@ export interface AddMcpServicePayload {
   registry_json?: Record<string, unknown>;
   enabled?: boolean;
   market_id?: number;
-  group_ids?: string;
-  ingroup_permission?: string;
+  grant?: GrantPayload;
   shared_fields?: Record<string, boolean>;
   skip_health_check?: boolean;
   ssl_verify?: boolean;
@@ -234,8 +234,11 @@ export interface UpdateMcpServicePayload {
   config_json?: Record<string, unknown>;
   version?: string;
   community_id?: number;
-  group_ids?: string;
-  ingroup_permission?: string;
+  /**
+   * The grants the editor confirmed. Left out when the caller did not change
+   * them, so the service keeps its stored grants.
+   */
+  grant?: GrantPayload;
   shared_fields?: Record<string, boolean>;
   ssl_verify?: boolean;
 }
@@ -283,8 +286,8 @@ export interface LocalAddMcpDraft {
   uploadImageFile?: File | null;
   tags: string[];
   version?: string;
-  groupIds?: number[];
-  ingroupPermission?: "EDIT" | "READ_ONLY" | "PRIVATE";
+  /** The grant confirmed in the shared grant dialog; absent when none was set. */
+  grant?: GrantDraft;
   sharedFields?: Record<string, boolean>;
   sslVerify?: boolean;
 }

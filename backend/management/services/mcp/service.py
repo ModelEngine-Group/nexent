@@ -13,11 +13,7 @@ from typing import Awaitable, Callable
 from fastmcp import Client
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 
-from contracts.constants.constants import (
-    CAN_EDIT_ALL_USER_ROLES,
-    PERMISSION_EDIT,
-    PERMISSION_READ,
-)
+from contracts.constants.constants import PERMISSION_READ
 from contracts.constants.environment import NEXENT_MCP_DOCKER_IMAGE
 from contracts.errors.exceptions import (
     MCPConnectionError,
@@ -28,12 +24,16 @@ from contracts.errors.exceptions import (
     McpPortConflictError,
     McpValidationError,
 )
-from contracts.roles import has_any_role, roles_from_record
 from contracts.tool import MCPConfigRequest
 from backend.http.client import create_httpx_client
-from infrastructure.mcp_visibility import filter_visible_mcp_records
-from management.db.identity.group import query_group_ids_by_user
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from infrastructure.mcp_access import (
+    mcp_created_by,
+    mcp_grant_items,
+    mcp_permission_from_grant,
+    resolve_mcp_grant,
+    resolve_mcp_grants,
+)
+from infrastructure.rdb.account_access import get_user_role_by_tenant
 from management.db.mcp.market import (
     get_mcp_market_record_by_source_mcp_id,
     update_mcp_market_record,
@@ -58,6 +58,7 @@ from management.db.mcp.remote import (
 )
 from management.db.tag.repository import TagManagementDB
 from management.db.tool.repository import set_mcp_tools_unavailable
+from management.services.mcp.access import require_mcp_edit
 from management.services.mcp.common import (
     logger,
 )
@@ -95,6 +96,7 @@ from management.services.tool.configuration import (
     _refresh_openapi_services_in_mcp,
     delete_openapi_service,
 )
+from permissions.grants import GrantAction
 
 
 async def update_remote_mcp_server_list(
@@ -159,6 +161,7 @@ def update_mcp_service(
     ingroup_permission: str | None = None,
     shared_fields: dict | None = None,
     ssl_verify: bool | None = None,
+    grant=None,
 ) -> None:
     """Update an MCP service record by ID.
 
@@ -174,17 +177,20 @@ def update_mcp_service(
         config_json: MCP configuration JSON
         tags: MCP tags
         market_id: Linked market record ID
-        group_ids: Comma-separated group IDs that can access this MCP
-        ingroup_permission: Permission level: EDIT, READ_ONLY, PRIVATE
+        group_ids: Legacy comma-separated group IDs; converted into grants
+        ingroup_permission: Legacy permission level: EDIT, READ_ONLY, PRIVATE
         ssl_verify: Whether to verify the remote MCP server TLS certificate;
             None keeps the stored value
+        grant: Explicit grants of the service; wins over the two legacy fields.
+            A request without ``grant`` and without the legacy fields keeps the
+            stored grants.
 
     Raises:
-        McpNotFoundError: If MCP record is not found
+        McpNotFoundError: If MCP record is not found, or the caller holds no grant
+        ForbiddenError: If the caller may only view the MCP service
+        ValidationError: If the requested grants are not valid
     """
-    current_record = get_mcp_record_by_id_and_tenant(mcp_id=mcp_id, tenant_id=tenant_id)
-    if not current_record:
-        raise McpNotFoundError("MCP record not found")
+    current_record = require_mcp_edit(mcp_id=mcp_id, tenant_id=tenant_id, user_id=user_id)
 
     if _is_container_record(current_record) and not (server_url or "").strip():
         server_url = current_record.get("mcp_server") or server_url
@@ -206,6 +212,11 @@ def update_mcp_service(
         market_id if market_id is not None else current_record.get("market_id")
     )
 
+    # ``grant`` wins over the legacy fields; neither present leaves the stored grants untouched.
+    grant_items = mcp_grant_items(
+        {"grant": grant, "group_ids": group_ids, "ingroup_permission": ingroup_permission}, current_record,
+    )
+
     update_mcp_record_manage_fields_by_id(
         mcp_id=mcp_id,
         tenant_id=tenant_id,
@@ -223,6 +234,7 @@ def update_mcp_service(
         ingroup_permission=ingroup_permission,
         shared_fields=shared_fields,
         ssl_verify=ssl_verify,
+        grant_items=grant_items,
     )
 
 
@@ -242,14 +254,13 @@ async def update_mcp_service_enabled(
         enabled: True to enable, False to disable
 
     Raises:
-        McpNotFoundError: If MCP record is not found
+        McpNotFoundError: If MCP record is not found, or the caller holds no grant
+        ForbiddenError: If the caller may only view the MCP service
         McpNameConflictError: If an enabled service with the same name exists
         McpPortConflictError: If the container port is not available
         MCPConnectionError: If MCP connection fails
     """
-    current_record = get_mcp_record_by_id_and_tenant(mcp_id=mcp_id, tenant_id=tenant_id)
-    if not current_record:
-        raise McpNotFoundError("MCP record not found")
+    current_record = require_mcp_edit(mcp_id=mcp_id, tenant_id=tenant_id, user_id=user_id)
 
     if enabled:
         current_name = current_record.get("mcp_name")
@@ -582,29 +593,50 @@ async def delete_mcp_by_container_id(
         )
 
 
+def load_visible_mcp_records(
+    tenant_id: str, user_id: str | None, *, strict: bool = False,
+) -> tuple[list[dict], dict]:
+    """Return the tenant's MCP records with a map of ``mcp_id`` to the caller's access.
+
+    ``user_id=None`` is the inventory read and returns every record with an
+    empty access map. Otherwise a record is returned only when the caller
+    holds a grant, and the map holds that grant. When the grant lookup fails,
+    ``strict`` re-raises and otherwise only the caller's own records are kept.
+    """
+    mcp_records = get_mcp_records_by_tenant(tenant_id=tenant_id)
+    if not user_id:
+        return mcp_records, {}
+    try:
+        user_role = get_user_role_by_tenant(user_id=user_id, tenant_id=tenant_id)
+        grants = resolve_mcp_grants(
+            mcp_records, tenant_id=tenant_id, user_id=user_id, user_role=user_role,
+        )
+    except Exception:
+        if strict:
+            raise
+        logger.warning(
+            f"[MCP grant lookup] failed for user_id={user_id} in tenant {tenant_id}, "
+            f"keeping only the caller's own records",
+            exc_info=True,
+        )
+        grants = {
+            record.get("mcp_id"): GrantAction.EDIT
+            for record in mcp_records if mcp_created_by(record) == user_id
+        }
+    return [record for record in mcp_records if grants.get(record.get("mcp_id")) is not None], grants
+
+
 def list_visible_mcp_records(
     tenant_id: str, user_id: str | None, *, strict: bool = False,
 ) -> tuple[list[dict], list[str] | None]:
-    """Load MCP records and group membership without querying container status."""
-    mcp_records = get_mcp_records_by_tenant(tenant_id=tenant_id)
-    user_groups: list[str] | None = None
-    if user_id:
-        try:
-            raw_groups = query_group_ids_by_user(user_id) or []
-            user_groups = [str(g) for g in raw_groups]
-        except Exception:
-            if strict:
-                raise
-            user_groups = []
+    """Load the MCP records a user may see, without querying container status.
 
-    if user_groups is not None:
-        filtered_records = filter_visible_mcp_records(mcp_records, user_id, user_groups)
-        logger.info(
-            f"[MCP group filter] user_id={user_id}, groups={user_groups}, "
-            f"total={len(mcp_records)}, filtered={len(filtered_records)}"
-        )
-        mcp_records = filtered_records
-    return mcp_records, user_groups
+    Access comes from the unified grant table. The second element is kept for
+    older callers and is always ``None``: group membership no longer decides
+    visibility on its own.
+    """
+    records, _ = load_visible_mcp_records(tenant_id, user_id, strict=strict)
+    return records, None
 
 
 async def get_remote_mcp_server_list(
@@ -612,13 +644,11 @@ async def get_remote_mcp_server_list(
     user_id: str | None = None,
     is_need_auth: bool = True,
 ) -> list[dict]:
-    """Get visible remote MCP servers with connection and container details."""
-    can_edit_all = False
-    if user_id:
-        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
-        user_role = roles_from_record(user_tenant_record)
-        can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
-    mcp_records, user_groups = list_visible_mcp_records(tenant_id, user_id)
+    """Get visible remote MCP servers with connection and container details.
+
+    ``user_id=None`` is the inventory read: every record of the tenant, read-only.
+    """
+    mcp_records, grants = load_visible_mcp_records(tenant_id, user_id)
     mcp_records_list = []
 
     container_status_map = {}
@@ -637,29 +667,11 @@ async def get_remote_mcp_server_list(
         logger.warning(f"Failed to load container runtime status: {exc}")
 
     for record in mcp_records:
-        created_by = record.get("created_by") or record.get("user_id")
         if user_id is None:
             permission = PERMISSION_READ
         else:
-            permission = (
-                PERMISSION_EDIT
-                if can_edit_all or str(created_by) == str(user_id)
-                else PERMISSION_READ
-            )
-        # Public MCPs (NULL group_ids) are editable by all users
-        if record.get("group_ids") is None:
-            permission = PERMISSION_EDIT
-        # For group-shared MCPs, respect ingroup_permission
-        if permission == PERMISSION_READ and user_groups:
-            record_group_ids = (record.get("group_ids") or "").strip()
-            if record_group_ids:
-                allowed = [g.strip() for g in record_group_ids.split(",") if g.strip()]
-                if any(g in allowed for g in user_groups):
-                    ingroup_perm = (
-                        record.get("ingroup_permission") or "READ_ONLY"
-                    ).upper()
-                    if ingroup_perm == "EDIT":
-                        permission = PERMISSION_EDIT
+            # The list holds granted services only, so every record has an entry in the grant map.
+            permission = mcp_permission_from_grant(grants.get(record.get("mcp_id")))
 
         config_json = record.get("config_json")
         container_id = record.get("container_id")
@@ -714,48 +726,51 @@ def attach_mcp_container_permissions(
 ) -> list[dict]:
     """Attach permission (EDIT/READ) to each MCP container entry.
 
+    Every container of the tenant is listed. A container whose MCP service the
+    caller may edit gets ``EDIT``; a container without a service record, or
+    with a service the caller cannot see or only view, gets ``READ_ONLY``.
+
     Args:
         containers: List of container records
         tenant_id: Tenant ID
-        user_id: User ID for permission checking
+        user_id: User ID for permission checking; ``None`` is the inventory read
 
     Returns:
         List of containers with permission field added
     """
     if not containers:
         return []
-    can_edit_all = False
-    if user_id:
-        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
-        user_role = roles_from_record(user_tenant_record)
-        can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
 
-    created_by_by_container_id = {}
+    records_by_container_id: dict[str, dict] = {}
     try:
         for record in get_mcp_records_by_tenant(tenant_id=tenant_id) or []:
             cid = record.get("container_id")
-            if not cid:
-                continue
-            created_by_by_container_id[str(cid)] = str(
-                record.get("created_by") or record.get("user_id") or ""
-            )
+            if cid:
+                records_by_container_id.setdefault(str(cid), record)
     except Exception as e:
         logger.warning(f"Failed to load MCP records for permission mapping: {e}")
+
+    if user_id is None:
+        return [{**container, "permission": PERMISSION_READ} for container in containers]
+
+    records = list(records_by_container_id.values())
+    try:
+        user_role = get_user_role_by_tenant(user_id=user_id, tenant_id=tenant_id)
+        grants = resolve_mcp_grants(
+            records, tenant_id=tenant_id, user_id=user_id, user_role=user_role,
+        )
+    except Exception as e:
+        # Keep listing the containers, but grant no edit right when the lookup fails.
+        logger.warning(f"Failed to resolve MCP grants for container permissions: {e}")
+        grants = {}
 
     enriched = []
     for container in containers:
         container_id = str(container.get("container_id") or "")
-        created_by = created_by_by_container_id.get(container_id, "")
-
-        if user_id is None:
-            permission = PERMISSION_READ
-        else:
-            permission = (
-                PERMISSION_EDIT
-                if can_edit_all or (created_by and str(created_by) == str(user_id))
-                else PERMISSION_READ
-            )
-
+        record = records_by_container_id.get(container_id)
+        permission = PERMISSION_READ
+        if record is not None:
+            permission = mcp_permission_from_grant(grants.get(record.get("mcp_id"))) or PERMISSION_READ
         enriched.append({**container, "permission": permission})
 
     return enriched
@@ -782,13 +797,9 @@ async def get_mcp_record_by_id(
         return None
 
     if user_id is not None:
-        visible_records = await get_remote_mcp_server_list(
-            tenant_id=tenant_id,
-            user_id=user_id,
-            is_need_auth=False,
-        )
-        visible_ids = {record.get("mcp_id") for record in visible_records}
-        if mcp_id not in visible_ids:
+        # Same rule as the list: a service without a grant is not found for this caller.
+        user_role = get_user_role_by_tenant(user_id=user_id, tenant_id=tenant_id)
+        if resolve_mcp_grant(mcp_record, user_id=user_id, user_role=user_role) is None:
             return None
 
     return {

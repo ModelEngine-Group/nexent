@@ -54,6 +54,8 @@ async def test_stream_captures_query_before_runtime_time(mocker, runtime, query,
     row = model_record(tenant_id=ACTOR.tenant_id)
     model = create_model_config_from_record(row)
     mocker.patch.object(run, "_ensure_agent_reasoning_snapshot")
+    # The run grant has its own tests; this one is about the captured query.
+    mocker.patch.object(evaluation_snapshot, "_require_agent_runnable")
     mocker.patch.object(run, "create_model_config_list", return_value=[model])
     mocker.patch.object(run, "search_agent_info_by_agent_id", return_value={})
     mocker.patch.object(run, "create_agent_config", return_value=AgentConfig(

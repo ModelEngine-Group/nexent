@@ -23,6 +23,12 @@ export interface GrantRow extends GrantItem {
 export interface GrantDraft {
   scope: GrantScope;
   items: GrantRow[];
+  can_manage_grants?: boolean;
+  /**
+   * The action of a stored tenant-wide grant. Group grants and a draft that was
+   * never loaded leave it out.
+   */
+  action?: GrantAction;
 }
 
 interface GrantOption<T> {

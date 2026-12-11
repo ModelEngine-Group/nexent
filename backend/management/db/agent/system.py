@@ -52,8 +52,7 @@ def write_system_agent_release(
         "system_key": system_key,
         "system_revision": revision,
         "model_ids": [],
-        "group_ids": "",
-        "ingroup_permission": "PRIVATE",
+        # Built-in Agents take no part in grants, so the two group columns stay unset.
         "is_new": False,
         "updated_by": "system",
         "delete_flag": "N",

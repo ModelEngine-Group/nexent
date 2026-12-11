@@ -33,6 +33,7 @@ import {
   getRepositoryRequirementTypeOrder,
 } from "@/lib/agentRepositoryLabels";
 import log from "@/lib/logger";
+import { getResourceNotVisibleMessage } from "@/lib/resourceBindingError";
 import type {
   AgentRepositoryListingItem,
   RepositoryImportRequirementItem,
@@ -307,7 +308,10 @@ export function AgentRepositoryCopyDialog({
         return;
       }
       log.error("Failed to import agent from repository:", error);
-      message.error(t("agentRepository.copy.failed"));
+      message.error(
+        getResourceNotVisibleMessage(error, t) ||
+          t("agentRepository.copy.failed")
+      );
     }
   };
 

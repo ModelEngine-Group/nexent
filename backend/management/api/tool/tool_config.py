@@ -43,9 +43,10 @@ async def list_tools_api(
     List all system tools from PG dataset, optionally filtered by labels.
     """
     try:
-        _, tenant_id = get_current_user_id(authorization)
+        user_id, tenant_id = get_current_user_id(authorization)
         label_list = [lbl.strip() for lbl in labels.split(",") if lbl.strip()] if labels else None
-        return await list_all_tools(tenant_id=tenant_id, labels=label_list)
+        # The caller decides which tools of MCP services it holds no grant for.
+        return await list_all_tools(tenant_id=tenant_id, labels=label_list, user_id=user_id)
     except TokenExpiredError as e:
         logging.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))

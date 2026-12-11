@@ -21,6 +21,8 @@ async def test_model_preflight_rejection_precedes_conversation_writes(mocker, fl
     operations, _, client, _ = flow
     request = AgentRequest.model_validate({**PAYLOAD.request, "model_id": 9})
     mocker.patch.object(prepared_turn, "prepare_conversation_snapshot", evaluation_snapshot.prepare_conversation_snapshot)
+    # The Agent grant is decided before the model preflight; its denial has its own tests.
+    mocker.patch.object(evaluation_snapshot, "_require_agent_runnable")
     mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=False)
     mocker.patch.object(prepared_turn, "reject_unstaged_turn", new_callable=AsyncMock)
     compile_run = mocker.patch.object(run, "create_agent_run_info")

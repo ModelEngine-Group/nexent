@@ -22,12 +22,19 @@ from infrastructure.agent_model_config import create_model_config_from_record, c
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent import runtime_client, workbench
 from management.services.agent.preparation import compiler, evaluation_snapshot, run
+from permissions.grants import GrantAction, ResourceType
 from test.common.local_agent_tools import create_local_tool
 from nexent.core.concurrency import LanePolicy, ThreadManager
 from runtime.agentos import prepared_evaluation
 
 from test.backend.app.test_agentos_prepared_evaluation import evaluation_payload, model_record
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
+
+
+@pytest.fixture(autouse=True)
+def native_run_grant(mocker):
+    """The compiler tests stub the Agent grant; its own tests cover the denial."""
+    return mocker.patch.object(evaluation_snapshot, "_require_agent_runnable")
 
 
 @pytest_asyncio.fixture
@@ -323,7 +330,9 @@ async def test_workbench_debug_checks_root_metadata_policy_before_dispatch(mocke
                  "workbench_metadata", "workbench_first_metadata", "workbench_metadata_denied", "a2a", "debug_planning")
     for persisted_parameters in (False, True)
 ] + [("a2a_default_model", False)])
-async def test_production_compiler_routes_root_and_child_parallel_executor_to_runtime(mocker, persisted_parameters, kind):
+async def test_production_compiler_routes_root_and_child_parallel_executor_to_runtime(
+    mocker, native_run_grant, persisted_parameters, kind,
+):
     legacy_default = kind == "a2a_default_model"
     if legacy_default:
         kind = "a2a"
@@ -595,6 +604,12 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
         payload = PreparedEvaluationRun.model_validate_json(prepared.model_dump_json())
         info = prepared_evaluation.prepare_evaluation_run(payload, ServicePrincipal(user, tenant))
 
+    if kind == "evaluation" or (kind not in {"a2a", "debug_planning"} and not use_workbench):
+        # A native run is authorized by the Agent grant before anything is compiled.
+        native_run_grant.assert_called_once_with(7, tenant, 2 if kind == "evaluation" else request.version_no, user)
+    else:
+        # Workbench runs are authorized with their mounts, A2A is a publication and debug is authorized separately.
+        native_run_grant.assert_not_called()
     assert [call.kwargs["portable_evaluation"] for call in compile_tools.await_args_list] == [True, True]
     assert compile_builtin_tools.call_count == 2
     assert all(call.kwargs["runtime_file_context"] is None for call in compile_builtin_tools.call_args_list)
@@ -873,23 +888,25 @@ async def test_a2a_metadata_requires_permission_on_published_version(mocker):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scoped", [False, True])
 @pytest.mark.parametrize("correlation_id", [None, 42])
-@pytest.mark.parametrize(("version", "member_group", "permission", "allowed"), [
-    (0, 9, "EDIT", True),
-    (0, 8, "EDIT", False),
-    (0, 9, "READ_ONLY", False),
-    (2, 9, "READ_ONLY", True),
+@pytest.mark.parametrize(("version", "grant", "allowed"), [
+    (0, GrantAction.EDIT, True),
+    (0, GrantAction.VIEW, False),
+    (0, None, False),
+    (2, GrantAction.VIEW, True),
 ])
-async def test_debug_snapshot_uses_the_tenant_group_and_version_before_compilation(
-    mocker, version, member_group, permission, allowed, scoped, correlation_id,
+async def test_debug_snapshot_uses_the_agent_grant_and_version_before_compilation(
+    mocker, version, grant, allowed, scoped, correlation_id,
 ):
+    """A draft needs an editing grant; a published version runs with any grant."""
     from contracts.errors.exceptions import ForbiddenError
     from infrastructure import agent_debug_access
-    from test.backend.app.test_agentos_prepared_evaluation import evaluation_payload
 
-    draft = {"tenant_id": "tenant-a", "created_by": "someone-else", "group_ids": "9", "ingroup_permission": permission}
+    draft = {"agent_id": 7, "tenant_id": "tenant-a", "created_by": "someone-else"}
     read = mocker.patch.object(agent_debug_access, "search_agent_info_by_agent_id", return_value=draft)
     mocker.patch.object(agent_debug_access, "get_user_role_by_tenant", return_value="MEMBER")
-    groups = mocker.patch.object(agent_debug_access, "query_group_ids_by_user_in_tenant", return_value=[member_group])
+    mocker.patch.object(agent_debug_access, "has_full_scope", return_value=False)
+    grants = mocker.patch.object(agent_debug_access, "grant_storage")
+    grants.access.return_value = grant
     memory = mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=True)
     conversation = mocker.patch.object(evaluation_snapshot, "get_conversation")
     mocker.patch("management.services.model.run_controls.preflight_turn_controls")
@@ -948,7 +965,11 @@ async def test_debug_snapshot_uses_the_tenant_group_and_version_before_compilati
         tree.assert_not_called()
         resolve.assert_not_called()
     read.assert_called_once_with(7, "tenant-a", version)
-    groups.assert_called_once_with("actor", "tenant-a")
+    grants.access.assert_called_once()
+    assert grants.access.call_args.kwargs == {
+        "tenant_id": "tenant-a", "resource_type": ResourceType.AGENT, "resource_id": "7",
+        "user_id": "actor", "created_by": "someone-else", "has_full_scope": False,
+    }
     memory.assert_not_called()
     conversation.assert_not_called()
 

@@ -8,7 +8,6 @@ import {
   Form,
   Input,
   InputNumber,
-  Select,
   Space,
   Tabs,
   Upload,
@@ -20,9 +19,8 @@ import { McpDeploymentType, McpTransportType } from "@/const/mcpTools";
 import type { LocalAddMcpDraft } from "@/types/mcpTools";
 import { useMcpAddLocal } from "@/hooks/mcpTools/useMcpAddLocal";
 import { useMcpFormRules } from "@/hooks/mcpTools/useMcpFormRules";
-import { useGroupList } from "@/hooks/group/useGroupList";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { Can } from "@/components/permission/Can";
+import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
 import McpContainerLogsModal from "@/components/mcp/McpContainerLogsModal";
 
 /** Maps the shared add-server tabs (mirroring the MCP config modal) to deployment types. */
@@ -105,8 +103,6 @@ const createInitialDraft = (): LocalAddMcpDraft => ({
   containerPort: undefined,
   uploadImageFile: null,
   tags: [],
-  groupIds: [],
-  ingroupPermission: "READ_ONLY",
   sslVerify: true,
 });
 
@@ -141,8 +137,6 @@ export default function AddMcpServiceLocalSection({
   const [logsOpen, setLogsOpen] = useState(false);
   const { user } = useAuthorizationContext();
   const tenantId = user?.tenantId || null;
-  const { data: groupData } = useGroupList(tenantId);
-  const groups = groupData?.groups || [];
   const { submit, submitting } = useMcpAddLocal({
     enableOnCreate,
     onSuccess: (name, mcpId) => {
@@ -186,12 +180,8 @@ export default function AddMcpServiceLocalSection({
         nextType === McpDeploymentType.LOCAL_IMAGE
           ? draft.uploadImageFile
           : null,
-      groupIds: draft.groupIds,
-      ingroupPermission: "READ_ONLY" as "EDIT" | "READ_ONLY" | "PRIVATE",
     });
     setDeploymentType(nextType);
-    form.setFieldValue("ingroup_permission", "READ_ONLY");
-    form.setFieldValue("group_ids", []);
     form.setFieldValue("transportType", nextTransport);
   };
 
@@ -220,15 +210,6 @@ export default function AddMcpServiceLocalSection({
       form.setFieldValue(key as string, next);
     },
   });
-
-  const handlePermissionChange = (value: string) => {
-    const permission = value as "EDIT" | "READ_ONLY" | "PRIVATE";
-    patchDraft({ ingroupPermission: permission });
-    if (permission === "PRIVATE") {
-      patchDraft({ groupIds: [] });
-      form.setFieldValue("group_ids", []);
-    }
-  };
 
   const handleSubmit = async () => {
     try {
@@ -264,9 +245,7 @@ export default function AddMcpServiceLocalSection({
 
   if (!active) return null;
 
-  const isApi = deploymentType === McpDeploymentType.API;
   const isLocalImage = deploymentType === McpDeploymentType.LOCAL_IMAGE;
-  const isGroupSelectDisabled = draft.ingroupPermission === "PRIVATE" || isApi;
 
   return (
     <div className="flex flex-col">
@@ -684,71 +663,15 @@ export default function AddMcpServiceLocalSection({
           }))}
         />
 
-        <Can permission="group:read">
-          <div className="mt-8 grid grid-cols-2 gap-4">
-            <Form.Item
-              name="group_ids"
-              label={t("tenantResources.knowledgeBase.groupNames")}
-              className="mb-0"
-              help={
-                isApi ? (
-                  <span style={{ fontSize: 12, color: "rgba(0,0,0,0.45)" }}>
-                    {t("mcpTools.detail.groupPermissionUnsupported")}
-                  </span>
-                ) : undefined
-              }
-            >
-              <Select
-                mode="multiple"
-                showSearch={{ optionFilterProp: "label" }}
-                placeholder={
-                  isGroupSelectDisabled
-                    ? t("knowledgeBase.create.permission.groupPlaceholder")
-                    : t("tenantResources.knowledgeBase.groupNames")
-                }
-                value={isGroupSelectDisabled ? [] : draft.groupIds}
-                options={groups.map(
-                  (group: { group_id: number; group_name: string }) => ({
-                    label: group.group_name,
-                    value: group.group_id,
-                  })
-                )}
-                disabled={isGroupSelectDisabled}
-                onChange={(values: number[]) =>
-                  patchDraft({ groupIds: values })
-                }
-                className="rounded-md"
-              />
-            </Form.Item>
-            <Can permission="kb.groups:read">
-              <Form.Item
-                name="ingroup_permission"
-                label={t("tenantResources.knowledgeBase.permission")}
-                className="mb-0"
-              >
-                <Select
-                  value={draft.ingroupPermission ?? "READ_ONLY"}
-                  onChange={handlePermissionChange}
-                  disabled={isApi}
-                  options={[
-                    {
-                      value: "READ_ONLY",
-                      label: t("knowledgeBase.ingroup.permission.READ_ONLY"),
-                    },
-                    {
-                      value: "EDIT",
-                      label: t("knowledgeBase.ingroup.permission.EDIT"),
-                    },
-                    {
-                      value: "PRIVATE",
-                      label: t("knowledgeBase.ingroup.permission.PRIVATE"),
-                    },
-                  ]}
-                />
-              </Form.Item>
-            </Can>
-          </div>
-        </Can>
+        <div className="mt-8">
+          <ResourceGrantField
+            resourceType="mcp"
+            tenantId={tenantId}
+            value={draft.grant}
+            onChange={(grant) => patchDraft({ grant })}
+            help={t("resourceGrant.mcpHelp")}
+          />
+        </div>
       </Form>
 
       <div className="flex items-center justify-between border-t border-slate-100 bg-white px-6 py-4">

@@ -19,6 +19,9 @@ const state = vi.hoisted(() => ({
   updateTools: vi.fn(),
   merge: vi.fn<(tool: Tool) => Promise<ToolParam[] | null>>(async () => []),
   servers: [] as McpServer[],
+  // What `useToolList` still returns for display: it also holds the tools the
+  // user may not add, such as those of an MCP service without a grant.
+  availableTools: [] as Tool[],
   confirm: vi.fn(),
   tools: [
     {
@@ -65,7 +68,11 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 vi.mock("@/hooks/agent/useToolList", () => ({
-  useToolList: () => ({ selectableTools: state.tools, invalidate: vi.fn() }),
+  useToolList: () => ({
+    selectableTools: state.tools,
+    availableTools: state.availableTools,
+    invalidate: vi.fn(),
+  }),
 }));
 vi.mock("@/hooks/mcp/useMcpServerList", () => ({
   useMcpServerList: () => ({ serverList: state.servers }),
@@ -530,17 +537,57 @@ describe("ToolDrawer MCP service groups", () => {
     expect(groupCheckbox()).toHaveAttribute("aria-checked", "false");
   });
 
-  it("retains permission filtering and shows tools whose service metadata is missing", async () => {
+  it("offers the tools of every service in the server list whatever its legacy permission summary says", async () => {
+    // Access is decided by grants, so the summary fields no longer hide a
+    // service. ``PRIVATE`` without groups is the summary that used to hide one;
+    // it lies outside the current type because the service no longer sends it.
     state.servers = [
       { ...service("charts"), permission: "PRIVATE" } as unknown as McpServer,
+      { ...service("files"), permission: "READ_ONLY", group_ids: "" },
     ];
     showPicker();
-    await screen.findByRole("button", { name: "files" });
-    expect(screen.queryByRole("button", { name: "charts" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "charts" }));
+    expect(
+      screen.getByRole("option", { name: "bar_chart" })
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "files" }));
     expect(
       screen.getByRole("option", { name: "read_file" })
     ).toBeInTheDocument();
+  });
+
+  it("shows tools whose service has no entry in the server list", async () => {
+    state.servers = [service("files")];
+    showPicker();
+    fireEvent.click(await screen.findByRole("button", { name: "charts" }));
+    expect(
+      screen.getByRole("option", { name: "bar_chart" })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "line_chart" })
+    ).toBeInTheDocument();
+  });
+
+  it("keeps a selected tool of a service without a grant as a chip and saves it unchanged", async () => {
+    const retained = mcpTool("17", "pie_chart");
+    const previous = {
+      tools: state.editedAgent.tools,
+      catalog: state.availableTools,
+    };
+    state.editedAgent.tools = [retained];
+    // Only the tool list knows that the user may not add the tool again.
+    state.availableTools = [{ ...retained, mcp_grant_missing: true }];
+    state.updateTools.mockClear();
+    try {
+      showPicker();
+      await screen.findByRole("button", { name: "charts" });
+      expect(screen.getByText("pie_chart")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "确认" }));
+      expect(state.updateTools).toHaveBeenCalledWith([retained]);
+    } finally {
+      state.editedAgent.tools = previous.tools;
+      state.availableTools = previous.catalog;
+    }
   });
 
   it("does not add a partial batch when an existing configuration lookup returns no data", async () => {
@@ -609,5 +656,86 @@ it("warns before removing a blocked existing tool chip and keeps the Agent uncha
     expect(state.updateTools).not.toHaveBeenCalled();
   } finally {
     state.editedAgent.tools = previous;
+  }
+});
+
+it("asks before removing a tool whose MCP service the user holds no grant for, taking the mark from the tool list", async () => {
+  // An Agent detail does not carry the mark; only the tool list does.
+  const retained: Tool = {
+    id: "retained-without-grant",
+    name: "retained",
+    description: "Existing binding",
+    source: "mcp",
+    usage: "charts",
+    initParams: [],
+  };
+  const previous = {
+    tools: state.editedAgent.tools,
+    catalog: state.availableTools,
+  };
+  state.editedAgent.tools = [retained];
+  state.availableTools = [{ ...retained, mcp_grant_missing: true }];
+  state.confirm.mockClear();
+  state.updateTools.mockClear();
+  try {
+    render(
+      <App>
+        <ToolDrawer open onClose={vi.fn()} />
+      </App>
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "resourcePicker.remove" })
+    );
+    expect(state.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: "toolPool.mcpGrantMissingRemoveWarning",
+      })
+    );
+    expect(state.updateTools).not.toHaveBeenCalled();
+    act(() => state.confirm.mock.calls[0][0].onOk());
+    expect(
+      screen.queryByRole("button", { name: "resourcePicker.remove" })
+    ).not.toBeInTheDocument();
+    expect(state.updateTools).not.toHaveBeenCalled();
+  } finally {
+    state.editedAgent.tools = previous.tools;
+    state.availableTools = previous.catalog;
+  }
+});
+
+it("removes a selected tool without a confirmation when its service is granted", async () => {
+  const previous = {
+    tools: state.editedAgent.tools,
+    catalog: state.availableTools,
+  };
+  const granted: Tool = {
+    id: "granted",
+    name: "granted",
+    description: "Existing binding",
+    source: "mcp",
+    usage: "charts",
+    initParams: [],
+  };
+  state.editedAgent.tools = [granted];
+  state.availableTools = [{ ...granted, mcp_grant_missing: false }];
+  state.confirm.mockClear();
+  state.updateTools.mockClear();
+  try {
+    render(
+      <App>
+        <ToolDrawer open onClose={vi.fn()} />
+      </App>
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "resourcePicker.remove" })
+    );
+    expect(state.confirm).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "resourcePicker.remove" })
+    ).not.toBeInTheDocument();
+    expect(state.updateTools).not.toHaveBeenCalled();
+  } finally {
+    state.editedAgent.tools = previous.tools;
+    state.availableTools = previous.catalog;
   }
 });

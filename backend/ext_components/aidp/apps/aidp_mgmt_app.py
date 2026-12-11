@@ -34,8 +34,8 @@ from starlette.background import BackgroundTask
 import management.services.permission.identity.session as auth_utils_module
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, UnauthorizedError
-from contracts.roles import has_any_role
+from contracts.errors.exceptions import AppException, UnauthorizedError, ValidationError
+from contracts.resource_grant import ResourceGrantRequest
 from ext_components.aidp.consts.aidp_exceptions import (
     AidpGroupValidationError,
     AidpKbNotFoundError,
@@ -78,7 +78,6 @@ from ext_components.aidp.services.aidp_service import (
 )
 from management.services.knowledge_base.providers.shared_aidp import delete_aidp_kb_impl, get_bound_agents
 import management.services.permission.identity.session as auth_utils_module
-from management.db.identity.user_tenant import get_user_role_by_tenant
 from management.services.permission.identity.display import enrich_cas_usernames
 from management.services.tag.library import TagManagementService
 from nexent.core.concurrency import run_blocking
@@ -190,14 +189,21 @@ class CreateKbRequest(BaseModel):
             "AIDP graph_config string; it is omitted entirely when the graph is disabled."
         ),
     )
-    # Nexent-side permission payload. Never forwarded to AIDP.
+    # Nexent-side grants. Never forwarded to AIDP. A request without them
+    # creates a knowledge base that only its creator and full-scope roles reach.
+    grant: Optional[ResourceGrantRequest] = Field(
+        None,
+        description="Resource grants (scope + items). An empty item list creates no grant.",
+    )
+    # Older callers send these two fields instead of ``grant``. They are read
+    # only when ``grant`` is absent.
     ingroup_permission: Optional[str] = Field(
-        "READ_ONLY",
-        description="Permission level for authorised groups: EDIT / READ_ONLY / PRIVATE",
+        None,
+        description="Deprecated in favour of grant: EDIT / READ_ONLY / PRIVATE",
     )
     group_ids: Optional[List[int]] = Field(
         None,
-        description="Group IDs granted the in-group permission. Empty/ignored when PRIVATE.",
+        description="Deprecated in favour of grant: group IDs granted the in-group permission.",
     )
 
 
@@ -256,6 +262,12 @@ class UpdateKbRequest(BaseModel):
             "graph_config string; requires the graph to be enabled."
         ),
     )
+    # Grants are saved before the AIDP metadata update. A request that carries
+    # only ``grant`` is rejected, as is one without any field.
+    grant: Optional[ResourceGrantRequest] = Field(
+        None,
+        description="Resource grants (scope + items) replacing the current grants.",
+    )
 
     @model_validator(mode="after")
     def validate_chunk_settings(self):
@@ -269,15 +281,28 @@ class UpdateKbRequest(BaseModel):
 
 
 class SetPermissionRequest(BaseModel):
-    """Save permissions and optionally synchronize explicitly changed metadata."""
+    """Save grants and optionally synchronize explicitly changed metadata."""
 
     name: Optional[str] = Field(None, min_length=1, description="Changed KB name; omit when unchanged")
     description: Optional[str] = Field(None, description="Changed description; omit when unchanged")
-    ingroup_permission: str = Field(..., description="EDIT / READ_ONLY / PRIVATE")
+    grant: Optional[ResourceGrantRequest] = Field(
+        None,
+        description="Resource grants (scope + items) replacing the current grants.",
+    )
+    # Older callers send these two fields instead of ``grant``.
+    ingroup_permission: Optional[str] = Field(
+        None, description="Deprecated in favour of grant: EDIT / READ_ONLY / PRIVATE",
+    )
     group_ids: Optional[List[int]] = Field(
         None,
-        description="Group IDs granted the in-group permission. Ignored when PRIVATE.",
+        description="Deprecated in favour of grant: group IDs granted the in-group permission.",
     )
+
+    @model_validator(mode="after")
+    def require_grant_fields(self):
+        if self.grant is None and self.ingroup_permission is None and self.group_ids is None:
+            raise ValueError("Either grant or ingroup_permission is required")
+        return self
 
 
 class RemoveAidpDocumentsRequest(BaseModel):
@@ -424,19 +449,82 @@ def _raise_aidp_conflict(exc: IntegrityError) -> None:
     )
 
 
+def _rollback_created_kb(server_url: str, api_key: str, kds_id: str, tenant_id: str, user_id: str) -> None:
+    """Delete an AIDP knowledge base whose local registry row could not be saved."""
+    try:
+        delete_aidp_kb_impl(server_url, api_key, kds_id)
+    except Exception as rollback_err:
+        logger.critical(
+            "AIDP rollback failed for kds_id=%s (orphan remains): %s",
+            kds_id, rollback_err,
+        )
+        perms.update_resource_status(
+            kb_id=kds_id, tenant_id=tenant_id, status="ORPHANED",
+            updated_by=user_id,
+        )
+
+
 def _credentials() -> tuple[str, str]:
     return AIDP_SERVER_URL, AIDP_API_KEY
 
 
-def _is_user_role(user_id: str, tenant_id: str) -> bool:
-    """Return whether the caller is a regular USER in the current tenant.
+def _grant_items(
+    grant: ResourceGrantRequest | None,
+    ingroup_permission: str | None,
+    group_ids: List[int] | None,
+    tenant_id: str,
+) -> list[tuple[int, str]]:
+    """Return validated ``(group_id, action)`` pairs for a create or update request.
 
-    Missing tenant-role data is treated as USER so an authenticated caller
-    cannot bypass the personal-KB boundary while its tenant context is being
-    provisioned.
+    ``grant`` wins when it is present. Otherwise the deprecated fields are
+    converted: ``EDIT`` grants ``edit``, ``READ_ONLY`` grants ``view`` and
+    ``PRIVATE`` grants nothing. A create request that carries neither leaves
+    the knowledge base without grants. Groups are checked before any side
+    effect, so an invalid grant is rejected before AIDP is called.
     """
-    role = get_user_role_by_tenant(user_id, tenant_id)
-    return has_any_role(role, {"USER"}) and not has_any_role(role, {"DEV", "ADMIN", "SU", "ASSET_OWNER"})
+    if grant is not None:
+        group_ids = [item.group_id for item in grant.items]
+        actions = {item.group_id: item.action for item in grant.items}
+    elif group_ids is None and ingroup_permission is None:
+        return []
+    else:
+        level = ingroup_permission or READ_ONLY
+        if level not in {EDIT, READ_ONLY, PRIVATE}:
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST,
+                detail=f"Unsupported ingroup_permission: {level!r}",
+            )
+        if level == PRIVATE:
+            return []
+        if not group_ids:
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST,
+                detail="group_ids is required when ingroup_permission is READ_ONLY or EDIT",
+            )
+        group_ids = list(dict.fromkeys(group_ids))
+        actions = {group_id: "edit" if level == EDIT else "view" for group_id in group_ids}
+    try:
+        valid_group_ids = perms._validate_group_ids_strict(group_ids, tenant_id)
+    except AidpGroupValidationError as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST,
+            detail=str(exc),
+        )
+    return [(group_id, actions[group_id]) for group_id in valid_group_ids]
+
+
+def _replace_grants(
+    kds_id: str,
+    user_id: str,
+    tenant_id: str,
+    grant: ResourceGrantRequest | None,
+    ingroup_permission: str | None,
+    group_ids: List[int] | None,
+) -> None:
+    """Replace the grants of one knowledge base for the caller, or raise 404."""
+    grants = _grant_items(grant, ingroup_permission, group_ids, tenant_id)
+    if not perms.replace_grants(kb_id=kds_id, tenant_id=tenant_id, grants=grants, actor_id=user_id):
+        raise AidpKbNotFoundError(kb_id=kds_id, tenant_id=tenant_id)
 
 
 def _current_accessible_rows(
@@ -717,40 +805,11 @@ async def create_knowledge_base(
 ) -> JSONResponse:
     """Create a KB. Idempotent via ``kds_id`` unique-index backstop."""
     user_id, tenant_id = await _auth(request)
-
-    ingroup = body.ingroup_permission or READ_ONLY
-    is_user = _is_user_role(user_id, tenant_id)
-    if is_user:
-        # Personal KB is the only KB type a USER may create. Normalize rather
-        # than trusting the client, so direct API callers cannot create a
-        # shared AIDP KB by sending EDIT/READ_ONLY and group_ids.
-        ingroup = PRIVATE
-        valid_group_ids: list[int] = []
-    elif ingroup not in {EDIT, READ_ONLY, PRIVATE}:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail=f"Unsupported ingroup_permission: {ingroup!r}",
-        )
-
-    elif ingroup != PRIVATE:
-        if not body.group_ids:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail="group_ids is required when ingroup_permission is READ_ONLY or EDIT",
-            )
-        try:
-            valid_group_ids = perms._validate_group_ids_strict(body.group_ids, tenant_id)
-        except AidpGroupValidationError as exc:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail=str(exc),
-            )
-    else:
-        valid_group_ids = []
+    grants = _grant_items(body.grant, body.ingroup_permission, body.group_ids, tenant_id)
 
     server_url, api_key = _credentials()
     aidp_payload = body.model_dump(
-        exclude={"ingroup_permission", "group_ids"},
+        exclude={"grant", "ingroup_permission", "group_ids"},
         exclude_none=True,
     )
     try:
@@ -787,31 +846,28 @@ async def create_knowledge_base(
         )
 
     try:
-        perms.create_permission(
+        # The registry row and its grants are written in one transaction.
+        perms.create_permission_with_grants(
             kb_id=kds_id,
             kds_name=body.name or aidp_result.get("kds_name") or aidp_result.get("name") or "",
             owner_user_id=user_id,
             tenant_id=tenant_id,
-            ingroup_permission=ingroup,
-            group_ids=valid_group_ids,
-            resource_status="CREATING",
+            grants=grants,
             created_by=user_id,
         )
     except IntegrityError as exc:
         _raise_aidp_conflict(exc)
+    except ValidationError as db_err:
+        # A group stopped being usable between the up-front check and the write.
+        logger.warning("Rejected grants for new AIDP KB %s: %s", kds_id, db_err)
+        _rollback_created_kb(server_url, api_key, kds_id, tenant_id, user_id)
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST,
+            detail=str(db_err),
+        )
     except Exception as db_err:
         logger.error("Failed to save KB permission, rolling back AIDP: %s", db_err)
-        try:
-            delete_aidp_kb_impl(server_url, api_key, kds_id)
-        except Exception as rollback_err:
-            logger.critical(
-                "AIDP rollback failed for kds_id=%s (orphan remains): %s",
-                kds_id, rollback_err,
-            )
-            perms.update_resource_status(
-                kb_id=kds_id, tenant_id=tenant_id, status="ORPHANED",
-                updated_by=user_id,
-            )
+        _rollback_created_kb(server_url, api_key, kds_id, tenant_id, user_id)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Failed to save knowledge base permission record",
@@ -825,6 +881,93 @@ async def create_knowledge_base(
     aidp_result = dict(aidp_result or {})
     aidp_result["permission"] = EDIT
     return JSONResponse(status_code=HTTPStatus.OK, content=aidp_result)
+
+
+class KnowledgeBaseBatchReadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kds_ids: list[str] = Field(..., min_length=1, max_length=100)
+
+    @field_validator("kds_ids")
+    @classmethod
+    def normalize_ids(cls, values: list[str]) -> list[str]:
+        deduped: list[str] = []
+        for value in values:
+            stripped = value.strip()
+            if stripped and stripped not in deduped:
+                deduped.append(stripped)
+        if not deduped:
+            raise ValueError("kds_ids must contain at least one non-empty id")
+        return deduped
+
+
+@aidp_mgmt_router.post("/knowledge-bases/batch-read")
+async def batch_read_knowledge_bases(
+    request: Request,
+    body: KnowledgeBaseBatchReadRequest,
+) -> JSONResponse:
+    """Resolve KB names/descriptions for a bounded list of ids.
+
+    AIDP's own KB list has no ids filter, so this Nexent-side proxy intersects
+    the caller's accessible catalog with the requested ids and reuses the same
+    permission-aware detail loader as the normal list. It is a batch query for
+    Nexent callers, not a claim that upstream AIDP provides one.
+    """
+    user_id, tenant_id = await _auth(request)
+    server_url, api_key = _credentials()
+    rows = await run_blocking(
+        "aidp-kb-batch-access",
+        _current_accessible_rows,
+        user_id,
+        tenant_id,
+        lane="control-io",
+        owner="config",
+    )
+    row_map = {row["kb_id"]: row for row in rows}
+    semaphore = asyncio.Semaphore(5)
+
+    async def resolve(kb_id: str) -> dict | None:
+        row = row_map.get(kb_id)
+        if row is None:
+            return None
+        detail: dict = {}
+        resource_status = "ACTIVE"
+        if not _has_kb_card_metadata(row):
+            async with semaphore:
+                try:
+                    detail = await run_blocking(
+                        "aidp-kb-batch-detail",
+                        _load_cached_kb_detail,
+                        server_url,
+                        api_key,
+                        kb_id,
+                        lane="control-io",
+                        owner="config",
+                    )
+                except AppException as exc:
+                    logger.warning(
+                        "AIDP batch KB detail failed for %s: %s", kb_id, exc
+                    )
+                    resource_status = "UNAVAILABLE"
+        return {
+            "kds_id": kb_id,
+            "kds_name": detail.get("kds_name")
+            or detail.get("name")
+            or row.get("kds_name")
+            or row.get("name")
+            or "",
+            "description": detail.get("description")
+            or row.get("description")
+            or "",
+            "created_at": _timestamp_to_iso(row.get("create_time")),
+            "resource_status": resource_status,
+        }
+
+    results = await asyncio.gather(*(resolve(kb_id) for kb_id in body.kds_ids))
+    return JSONResponse(
+        status_code=HTTPStatus.OK,
+        content={"value": [item for item in results if item is not None]},
+    )
 
 
 @aidp_mgmt_router.get("/knowledge-bases/{kds_id}")
@@ -874,8 +1017,13 @@ async def get_knowledge_base(
         "aidp-detail-permission", aidp_permission_db.get_permission_by_kb_id,
         kds_id, tenant_id, lane="control-io", owner="config",
     ) or {}
-    detail["ingroup_permission"] = permission_record.get("ingroup_permission")
-    detail["group_ids"] = permission_record.get("group_ids") or []
+    # Grants are read from the grant table; the two legacy fields are a summary.
+    summary = await run_blocking(
+        "aidp-detail-grants", perms.get_grant_summary,
+        kds_id, tenant_id, lane="control-io", owner="config",
+    )
+    detail["ingroup_permission"] = summary["ingroup_permission"]
+    detail["group_ids"] = summary["group_ids"]
     detail["created_by"] = permission_record.get("owner_user_id")
     detail["creator_name"] = permission_record.get("creator_name")
 
@@ -895,14 +1043,13 @@ async def update_knowledge_base(
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
 
-    payload = body.model_dump(exclude_none=True)
+    payload = body.model_dump(exclude_none=True, exclude={"grant"})
     if not payload:
         raise HTTPException(
             status_code=HTTPStatus.BAD_REQUEST,
             detail="At least one supported knowledge base field must be provided for update",
         )
     server_url, api_key = _credentials()
-
     if "is_exist_graph" in payload or "graph_config" in payload:
         # The graph switch is one-way: disabling keeps the stored graph data
         # but the flag can never return to enabled, and the configuration is
@@ -936,6 +1083,11 @@ async def update_knowledge_base(
             # confirmed enabled above, so echoing the flag is
             # safe and is not a re-enable attempt.
             payload["is_exist_graph"] = True
+
+    if body.grant is not None:
+        # Every check above rejects the request before anything is stored;
+        # the grants are stored before the AIDP metadata update.
+        _replace_grants(kds_id, user_id, tenant_id, body.grant, None, None)
 
     result = update_aidp_kb_impl(server_url, api_key, kds_id, payload)
 
@@ -988,7 +1140,8 @@ async def delete_knowledge_base(
     server_url, api_key = _credentials()
     success = delete_aidp_kb_impl(server_url, api_key, kds_id)
     if success:
-        perms.soft_delete_permission(
+        # The registry row and its grants are removed in one transaction.
+        perms.delete_permission_with_grants(
             kb_id=kds_id, tenant_id=tenant_id, updated_by=user_id,
         )
         invalidate_aidp_catalog_cache(server_url, api_key)
@@ -1374,38 +1527,11 @@ async def set_permission(
     kds_id: Annotated[str, Path(description="Knowledge base ID")],
     body: SetPermissionRequest,
 ) -> JSONResponse:
-    """Save local permissions first, then synchronize supplied metadata changes."""
+    """Save grants first, then synchronize supplied metadata changes."""
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
 
-    if _is_user_role(user_id, tenant_id) and body.ingroup_permission != PRIVATE:
-        raise HTTPException(
-            status_code=HTTPStatus.FORBIDDEN,
-            detail="USER role can only manage PRIVATE personal knowledge bases",
-        )
-
-    if body.ingroup_permission not in {EDIT, READ_ONLY, PRIVATE}:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail=f"Unsupported ingroup_permission: {body.ingroup_permission!r}",
-        )
-
-    if body.ingroup_permission == PRIVATE:
-        final_group_ids: list[int] = []
-    else:
-        if not body.group_ids:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail="group_ids is required when ingroup_permission is READ_ONLY or EDIT",
-            )
-        try:
-            final_group_ids = perms._validate_group_ids_strict(body.group_ids, tenant_id)
-        except AidpGroupValidationError as exc:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail=str(exc),
-            )
-
+    grants = _grant_items(body.grant, body.ingroup_permission, body.group_ids, tenant_id)
     metadata = body.model_dump(include={"name", "description"}, exclude_none=True)
     if "name" in metadata:
         metadata["name"] = metadata["name"].strip()
@@ -1416,8 +1542,7 @@ async def set_permission(
         kb_id=kds_id,
         tenant_id=tenant_id,
         user_id=user_id,
-        ingroup_permission=body.ingroup_permission,
-        group_ids=final_group_ids,
+        grants=grants,
         metadata=metadata,
         server_url=AIDP_SERVER_URL,
         api_key=AIDP_API_KEY,

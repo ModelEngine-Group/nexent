@@ -6,14 +6,32 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+import permissions.rbac as rbac
 from contracts.errors.exceptions import ValidationError, WorkbenchConfigVersionConflict
 from contracts.agent import SystemAgentRef, WorkbenchSessionConfig
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.services.agent import workbench as workbench_service
+from management.services.skill import permission as skill_policy
+from permissions.grants import GrantAction
+from test.common.agent_grants import AgentGrants
+from test.common.skill_grants import SkillGrants
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.contracts.config import ToolConfig
 from threading import local
 from types import SimpleNamespace
+
+
+@pytest.fixture(autouse=True)
+def _in_memory_permission_catalog(monkeypatch):
+    """Full scope is answered from an empty catalog instead of the role tables."""
+    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
+    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+
+
+def _ordinary_member(mocker):
+    """The caller is an ordinary member of the tenant; no role lookup reaches the database."""
+    mocker.patch.object(workbench_service, "get_user_role_by_tenant", return_value="USER")
+    mocker.patch.object(skill_policy, "get_user_role_by_tenant", return_value="USER")
 
 
 def test_runtime_copy_preserves_live_clients_and_isolates_nested_configuration():
@@ -380,9 +398,13 @@ def test_ut_be_wb_005_missing_pinned_version_has_no_fallback(mocker):
 
 def test_ut_be_wb_013_unreadable_agent_stops_before_skill_resolution(mocker):
     """UT-BE-WB-013: Agent authorization fails before resource resolution."""
-    mocker.patch.object(workbench_service, "search_agent_info_by_agent_id", return_value={"name": "Secret", "created_by": "other", "ingroup_permission": "PRIVATE"})
-    mocker.patch.object(workbench_service, "_get_user_role", return_value="USER")
-    mocker.patch.object(workbench_service, "query_group_ids_by_user", return_value=[1])
+    grants = AgentGrants(mocker)
+    # A membership in a group named by the legacy column grants nothing without a grant row.
+    grants.join("user", 1, tenant_id="tenant")
+    mocker.patch.object(workbench_service, "search_agent_info_by_agent_id", return_value={
+        "name": "Secret", "tenant_id": "tenant", "created_by": "other", "group_ids": "1", "ingroup_permission": "EDIT",
+    })
+    mocker.patch.object(workbench_service, "get_user_role_by_tenant", return_value="USER")
     skills = mocker.patch.object(workbench_service.skill_db, "get_skill_by_id")
     with pytest.raises(workbench_service.WorkbenchError) as error:
         workbench_service.resolve_workbench_config(_config(3, [{"skill_id": 2}]), tenant_id="tenant", user_id="user")
@@ -391,11 +413,20 @@ def test_ut_be_wb_013_unreadable_agent_stops_before_skill_resolution(mocker):
     skills.assert_not_called()
 
 
-def test_ut_be_wb_014_same_tenant_private_skill_is_not_authorized(mocker):
+def _mounted_secret_skill(mocker, grants):
+    """The caller's own Agent mounts a skill of the same tenant that was shared through the legacy columns only."""
+    grants.join("user", 1, tenant_id="tenant")
     mocker.patch.object(workbench_service, "search_agent_info_by_agent_id", return_value={"created_by": "user"})
-    mocker.patch.object(workbench_service, "_get_user_role", return_value="USER")
-    mocker.patch.object(workbench_service, "query_group_ids_by_user", return_value=[1])
-    mocker.patch.object(workbench_service.skill_db, "get_skill_by_id", return_value={"name": "Secret", "created_by": "other", "ingroup_permission": "PRIVATE"})
+    _ordinary_member(mocker)
+    mocker.patch.object(
+        workbench_service.skill_db, "get_skill_by_id",
+        return_value={"skill_id": 2, "name": "Secret", "tenant_id": "tenant", "created_by": "other",
+                      "group_ids": "1", "ingroup_permission": "EDIT"},
+    )
+
+
+def test_ut_be_wb_014_same_tenant_private_skill_is_not_authorized(mocker):
+    _mounted_secret_skill(mocker, SkillGrants(mocker))
     with pytest.raises(workbench_service.WorkbenchError) as error:
         workbench_service.resolve_workbench_config(_config(3, [{"skill_id": 2}]), tenant_id="tenant", user_id="user")
     assert error.value.code == "RUNTIME_SKILL_FORBIDDEN"
@@ -403,17 +434,80 @@ def test_ut_be_wb_014_same_tenant_private_skill_is_not_authorized(mocker):
     assert "Secret" not in str(error.value)
 
 
-def test_preview_revalidates_published_default_skill_before_disclosure(mocker):
-    mocker.patch.object(workbench_service, "search_agent_info_by_agent_id", return_value={"created_by": "user", "enabled": True})
-    mocker.patch.object(workbench_service, "get_agent_knowledge_capabilities", return_value={"version_no": 3})
-    mocker.patch.object(workbench_service.SkillService, "get_enabled_skills_for_agent", return_value=[{"skill_id": 11, "name": "Secret", "description": "hidden"}])
-    mocker.patch.object(workbench_service.skill_db, "get_skill_by_id", return_value={"skill_id": 11, "created_by": "other", "ingroup_permission": "PRIVATE"})
-    mocker.patch.object(workbench_service, "_get_user_role", return_value="USER")
-    mocker.patch.object(workbench_service, "query_group_ids_by_user", return_value=[])
+def test_same_tenant_skill_becomes_mountable_through_a_grant_and_is_closed_again_after_revocation(mocker):
+    """The three checks of a grant on a mounted skill: effect, removal after revocation and the tenant boundary."""
+    grants = SkillGrants(mocker)
+    _mounted_secret_skill(mocker, grants)
+    capture = mocker.patch.object(workbench_service, "_capture_skill_file_snapshot", return_value=(("SKILL.md", b"x"),))
+    mocker.patch.object(workbench_service, "query_tools_by_ids", return_value=[])
+    config = _config(3, [{"skill_id": 2}])
+
+    # A grant kept for another tenant is rejected.
+    grants.grant(2, GrantAction.EDIT, tenant_id="other", user_id="user")
     with pytest.raises(workbench_service.WorkbenchError) as error:
-        workbench_service.build_workbench_capability_preview(agent_id=7, version_no=3, tenant_id="tenant", user_id="user")
+        workbench_service.resolve_workbench_config(config, tenant_id="tenant", user_id="user")
+    assert error.value.code == "RUNTIME_SKILL_FORBIDDEN"
+
+    # A grant of the owning tenant takes effect.
+    grants.grant(2, GrantAction.VIEW, tenant_id="tenant", user_id="user")
+    _, tree = workbench_service.resolve_workbench_config(config, tenant_id="tenant", user_id="user")
+    assert [skill.skill_id for skill in tree.root_skills] == [2]
+
+    # Access is gone once the grant is revoked.
+    grants.revoke(2, tenant_id="tenant")
+    with pytest.raises(workbench_service.WorkbenchError) as error:
+        workbench_service.resolve_workbench_config(config, tenant_id="tenant", user_id="user")
+    assert error.value.code == "RUNTIME_SKILL_FORBIDDEN"
+
+
+def _preview_of_default_skill(mocker):
+    """Build the capability preview of an Agent whose published default skill is another user's private skill."""
+    mocker.patch.object(
+        workbench_service, "search_agent_info_by_agent_id", return_value={"created_by": "user", "enabled": True}
+    )
+    mocker.patch.object(workbench_service, "get_agent_knowledge_capabilities", return_value={"version_no": 3})
+    mocker.patch.object(
+        workbench_service.SkillService, "get_enabled_skills_for_agent",
+        return_value=[{"skill_id": 11, "name": "Secret", "description": "hidden"}],
+    )
+    mocker.patch.object(
+        workbench_service.skill_db, "get_skill_by_id",
+        return_value={"skill_id": 11, "tenant_id": "tenant", "created_by": "other", "ingroup_permission": "PRIVATE"},
+    )
+    _ordinary_member(mocker)
+    return workbench_service.build_workbench_capability_preview(
+        agent_id=7, version_no=3, tenant_id="tenant", user_id="user"
+    )
+
+
+def test_preview_revalidates_published_default_skill_before_disclosure(mocker):
+    SkillGrants(mocker)
+
+    with pytest.raises(workbench_service.WorkbenchError) as error:
+        _preview_of_default_skill(mocker)
     assert error.value.code == "RUNTIME_SKILL_FORBIDDEN"
     assert "Secret" not in str(error.value)
+
+
+@pytest.mark.parametrize("grant", [GrantAction.VIEW, GrantAction.EDIT])
+def test_preview_discloses_a_default_skill_the_caller_holds_a_grant_for(mocker, grant):
+    grants = SkillGrants(mocker)
+    grants.grant(11, grant, tenant_id="tenant", user_id="user")
+
+    result = _preview_of_default_skill(mocker)
+
+    assert [mount["skill_id"] for mount in result["default_skill_mounts"]] == [11]
+
+
+def test_preview_does_not_disclose_a_default_skill_whose_grant_was_revoked(mocker):
+    grants = SkillGrants(mocker)
+    grants.grant(11, GrantAction.VIEW, tenant_id="tenant", user_id="user")
+    assert _preview_of_default_skill(mocker)["default_skill_mounts"] == [{"skill_id": 11, "config_values": {}}]
+
+    grants.revoke(11, tenant_id="tenant")
+    with pytest.raises(workbench_service.WorkbenchError) as error:
+        _preview_of_default_skill(mocker)
+    assert error.value.code == "RUNTIME_SKILL_FORBIDDEN"
 
 
 def test_generic_chat_resolves_tenant_system_agent_as_root(mocker):
@@ -440,7 +534,7 @@ def test_generic_chat_resolves_tenant_system_agent_as_root(mocker):
 
 
 def test_multi_agent_chat_mounts_locked_agents_under_system_root(mocker):
-    mocker.patch.object(workbench_service, "_get_user_role", return_value="ADMIN")
+    mocker.patch.object(workbench_service, "get_user_role_by_tenant", return_value="ADMIN")
     mocker.patch.object(
         workbench_service.system_agent_provider,
         "get_workbench_main_ref",

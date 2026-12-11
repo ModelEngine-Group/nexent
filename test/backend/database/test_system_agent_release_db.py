@@ -95,7 +95,9 @@ def test_release_writes_draft_snapshot_metadata_and_copies_each_active_binding()
         assert values["model_ids"] == []
         assert values["agent_origin"] == "SYSTEM"
         assert values["system_revision"] == "2.8.2"
-        assert values["ingroup_permission"] == "PRIVATE"
+        # Built-in Agents take no part in grants: the legacy group columns are left unset.
+        assert "ingroup_permission" not in values
+        assert "group_ids" not in values
     assert compiled(snapshot).params["agent_id"] == 77
     assert compiled(snapshot).params["version_no"] == 3
     assert compiled(metadata).params["status"] == "RELEASED"

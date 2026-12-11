@@ -3,16 +3,11 @@
 
 from contextlib import contextmanager
 
-from contracts.constants.constants import (
-    ASSET_OWNER_ROLE,
-    ASSET_OWNER_TENANT_ID,
-    CAN_EDIT_ALL_USER_ROLES,
-    PERMISSION_EDIT,
-)
 from contracts.errors.exceptions import AgentDraftEditError
-from contracts.roles import has_any_role
+from permissions.grants import GrantAction
 from sqlalchemy import func, select, text
 
+from infrastructure.agent_debug_access import resolve_agent_grant
 from infrastructure.nl2agent_draft_fields import AgentDraftFields
 from infrastructure.nl2agent_draft_validation import (
     Nl2AgentDraftSaveError,
@@ -39,19 +34,14 @@ def _owned_editable_draft(session, agent_id: int, tenant_id: str, user_id: str, 
     if row.delete_flag == "Y":
         raise AgentDraftEditError("agent_deleted")
     role = get_user_role_by_tenant(user_id, tenant_id, session_factory=lambda: get_db_session(session))
-    if not can_edit_draft(as_dict(row), user_id, role):
+    if not can_edit_draft(as_dict(row), user_id, role, session=session):
         raise AgentDraftEditError("agent_read_only")
     return row
 
 
-def can_edit_draft(agent: dict, user_id: str, role) -> bool:
-    if agent.get("tenant_id") == ASSET_OWNER_TENANT_ID and not has_any_role(role, {ASSET_OWNER_ROLE}):
-        return False
-    return (
-        has_any_role(role, CAN_EDIT_ALL_USER_ROLES)
-        or str(agent.get("created_by")) == user_id
-        or agent.get("ingroup_permission") == PERMISSION_EDIT
-    )
+def can_edit_draft(agent: dict, user_id: str, role, *, session=None) -> bool:
+    """Return whether the caller holds an editing grant on the Agent draft."""
+    return resolve_agent_grant(agent, user_id=user_id, user_role=role, session=session) == GrantAction.EDIT
 
 
 def save_creator_draft_fields(agent_id: int, fields: AgentDraftFields, tenant_id: str, user_id: str) -> dict:

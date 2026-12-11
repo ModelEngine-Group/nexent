@@ -14,6 +14,7 @@ from contracts.model import WorkbenchGenerationConfig as WorkbenchGenerationConf
 from contracts.skill import SkillResolution, SkillZipEntry
 from contracts.tool import ToolParamsRequest
 from contracts.agent_prompt import normalize_imported_agent_bundle
+from contracts.resource_grant import ResourceGrantRequest
 from nexent.core.agent_names import validate_agent_name
 from nexent.core.agents.contracts.config import AgentVerificationConfig, ToolConfig
 from pydantic import (
@@ -436,8 +437,10 @@ class AgentInfoRequest(BaseModel):
     related_agents: Optional[List[RelatedAgentInfo]] = None  # Related agents with pinned versions
     expected_related_agents: Optional[List[RelatedAgentInfo]] = None
     related_external_agent_ids: Optional[List[int]] = None
+    # Legacy grant fields, still accepted; ``grant`` wins when both are sent.
     group_ids: Optional[List[int]] = None
     ingroup_permission: Optional[str] = None
+    grant: Optional[ResourceGrantRequest] = None
     enable_context_manager: Optional[bool] = None
     enable_memory: Optional[bool] = Field(default=None, strict=True)
     enable_protocol_repair_retry: Optional[bool] = None
@@ -778,6 +781,8 @@ class AgentImportRequest(BaseModel):
     force_import: bool = False
     skills: Optional[List[SkillZipEntry]] = None
     skill_resolutions: Optional[List[SkillResolution]] = None
+    # Grants saved for every imported Agent; omitted means no grants.
+    grant: Optional[ResourceGrantRequest] = None
 
 
 class AgentNameBatchRegenerateItem(BaseModel):

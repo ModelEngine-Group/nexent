@@ -51,6 +51,8 @@ def preparation(mocker):
     policy = {"allow_chat_metadata": True, "allow_mcp_header_passthrough": True}
     mocker.patch.object(repository, "search_agent_info_by_agent_id", return_value=policy)
     agent_policy = mocker.patch.object(mcp_snapshot_headers, "search_agent_info_by_agent_id", return_value=policy)
+    # These tests route headers; the Agent grant of a native run has its own tests.
+    mocker.patch.object(evaluation_snapshot, "_require_agent_runnable")
     mocker.patch.object(run, "_ensure_agent_reasoning_snapshot")
     mocker.patch.object(run, "search_agent_info_by_agent_id", return_value={})
     mocker.patch.object(run, "create_model_config_list", return_value=[model])

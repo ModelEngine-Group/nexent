@@ -5,6 +5,7 @@ import i18n from 'i18next';
 import { ErrorCode } from '@/const/errorCode';
 import { API_ENDPOINTS } from './api';
 import log from "@/lib/logger";
+import type { GrantPayload } from "@/types/resourceGrant";
 
 // Translation function
 const t = (key: string, options?: any): string => {
@@ -791,7 +792,15 @@ export const streamMcpContainerLogs = async (
 /**
  * Upload MCP image and start container
  */
-export const uploadMcpImage = async (file: File, port: number, serviceName?: string, envVars?: string, tenantId?: string | null, groupIds?: string, ingroupPermission?: string, sharedFields?: string) => {
+export const uploadMcpImage = async (
+  file: File,
+  port: number,
+  serviceName?: string,
+  envVars?: string,
+  tenantId?: string | null,
+  grant?: GrantPayload,
+  sharedFields?: string
+) => {
   try {
     const formData = new FormData();
     formData.append('file', file);
@@ -802,11 +811,9 @@ export const uploadMcpImage = async (file: File, port: number, serviceName?: str
     if (envVars) {
       formData.append('env_vars', envVars);
     }
-    if (groupIds) {
-      formData.append('group_ids', groupIds);
-    }
-    if (ingroupPermission) {
-      formData.append('ingroup_permission', ingroupPermission);
+    // A multipart request carries the grant as one JSON form field.
+    if (grant) {
+      formData.append("grant", JSON.stringify(grant));
     }
     if (sharedFields) {
       formData.append('shared_fields', sharedFields);
@@ -866,8 +873,7 @@ export const uploadMcpImageStream = async (
   serviceName: string | undefined,
   envVars: string | undefined,
   tenantId: string | null | undefined,
-  groupIds: string | undefined,
-  ingroupPermission: string | undefined,
+  grant: GrantPayload | undefined,
   sharedFields: string | undefined,
   onContainerStarted: (containerId: string) => void,
 ) => {
@@ -878,8 +884,8 @@ export const uploadMcpImageStream = async (
     if (serviceName) formData.append("service_name", serviceName);
     if (envVars) formData.append("env_vars", envVars);
     if (tenantId) formData.append("tenant_id", tenantId);
-    if (groupIds) formData.append("group_ids", groupIds);
-    if (ingroupPermission) formData.append("ingroup_permission", ingroupPermission);
+    // A multipart request carries the grant as one JSON form field.
+    if (grant) formData.append("grant", JSON.stringify(grant));
     if (sharedFields) formData.append("shared_fields", sharedFields);
 
     const { "Content-Type": _, ...headers } = getAuthHeaders();

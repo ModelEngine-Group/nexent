@@ -33,6 +33,8 @@ async def test_prepared_profile_round_trip_keeps_child_model_defaults(mocker, se
         return [base.model_copy(deep=True)]
 
     mocker.patch.object(run, "_ensure_agent_reasoning_snapshot")
+    # The run grant has its own tests; this one is about the model profile.
+    mocker.patch.object(evaluation_snapshot, "_require_agent_runnable")
     mocker.patch.object(run, "create_model_config_list", new=AsyncMock(side_effect=models))
     mocker.patch.object(run, "search_agent_info_by_agent_id", return_value={"model_params_override": {}})
     mocker.patch.object(run, "create_agent_config", new=AsyncMock(return_value=AgentConfig(

@@ -10,12 +10,15 @@ from fastapi import APIRouter, Header, HTTPException, UploadFile, File, Form, Qu
 from fastapi.responses import JSONResponse, StreamingResponse
 from http import HTTPStatus
 from nexent.core.concurrency import run_blocking
+from pydantic import ValidationError as PydanticValidationError
 
 from contracts.constants.environment import ENABLE_UPLOAD_IMAGE
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, MCPConnectionError, MCPNameIllegal, MCPContainerError, McpNotFoundError, McpValidationError, McpNameConflictError, McpPortConflictError, UnauthorizedError, TenantResourceLimitError
+from contracts.errors.exceptions import AppException, MCPConnectionError, MCPNameIllegal, MCPContainerError, McpNotFoundError, McpValidationError, McpNameConflictError, McpPortConflictError, UnauthorizedError, TenantResourceLimitError, ForbiddenError, ValidationError
+from contracts.resource_grant import ResourceGrantRequest
 from contracts.tool import MCPConfigRequest, AddMcpServiceRequest, AddContainerMcpServiceRequest, UpdateMcpServiceRequest, EnableMcpServiceRequest, DisableMcpServiceRequest, HealthcheckMcpServiceRequest, TestMcpConnectionRequest, ListMcpServicesQuery
 from permissions.resource_access import resource_read_tenant
+from management.services.mcp.access import load_visible_mcp_record, require_visible_container
 from management.services.mcp.service import get_remote_mcp_server_list, check_mcp_health_and_update_db, delete_mcp_by_container_id, upload_and_start_mcp_image, update_remote_mcp_server_list, attach_mcp_container_permissions, get_mcp_record_by_id, list_mcp_service_tools_by_id, refresh_mcp_service_tool_count, add_container_mcp_service, update_mcp_service, update_mcp_service_enabled, delete_mcp_service, check_mcp_service_health, test_mcp_connection, check_container_port_conflict, suggest_container_port
 from management.services.mcp.registration import add_mcp_service
 from management.services.mcp.service import list_visible_mcp_records
@@ -39,6 +42,28 @@ def _as_mcp_resource_limit_exception(error: TenantResourceLimitError) -> AppExce
     )
 
 
+def _require_visible_mcp(mcp_id: int, tenant_id: str, user_id: str, http_request) -> None:
+    """Refuse a service the caller holds no grant for, answering ``McpNotFoundError``.
+
+    Access comes from the unified grant table. A reader of the whole tenant
+    inventory (``resource.inventory:read``) keeps reading every service, as
+    the list route already does.
+    """
+    if resource_read_tenant(http_request, shared=True):
+        return
+    load_visible_mcp_record(mcp_id, tenant_id, user_id)
+
+
+def _form_grant(grant: str | None) -> ResourceGrantRequest | None:
+    """Validate the JSON ``grant`` field of a multipart request like a JSON body field."""
+    if not grant:
+        return None
+    try:
+        return ResourceGrantRequest.model_validate_json(grant)
+    except PydanticValidationError as exc:
+        raise HTTPException(status_code=HTTPStatus.UNPROCESSABLE_ENTITY, detail=json.loads(exc.json())) from exc
+
+
 # ---------------------------------------------------------------------------
 # Tools Endpoint
 # ---------------------------------------------------------------------------
@@ -52,7 +77,8 @@ async def get_tools_from_mcp(
     Get tools from MCP server by MCP ID.
     """
     try:
-        _, tenant_id, _ = get_current_user_info(authorization, http_request)
+        user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
+        _require_visible_mcp(mcp_id, tenant_id, user_id, http_request)
 
         tools_info = await list_mcp_service_tools_by_id(
             tenant_id=tenant_id,
@@ -90,6 +116,8 @@ async def refresh_mcp_tools_endpoint(
     """Connect to the MCP server, fetch tool names, and persist them to the record."""
     try:
         user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
+        # Refreshing only re-reads derived tool names, so a viewer may do it.
+        _require_visible_mcp(mcp_id, tenant_id, user_id, http_request)
         await refresh_mcp_service_tool_count(
             tenant_id=tenant_id,
             user_id=user_id,
@@ -147,6 +175,7 @@ async def add_mcp_service_endpoint(
             shared_fields=payload.shared_fields,
             skip_health_check=payload.skip_health_check if payload.skip_health_check is not None else False,
             ssl_verify=payload.ssl_verify,
+            grant=payload.grant,
         )
 
         # Credential-bearing fields (authorization_token, custom_headers,
@@ -182,6 +211,9 @@ async def add_mcp_service_endpoint(
         raise _as_mcp_resource_limit_exception(e) from e
     except McpValidationError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
+    except ValidationError as e:
+        # A grant names a group that is inactive or belongs to another tenant.
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": "VALIDATION_ERROR"}) from e
     except Exception as e:
         logger.error(f"Failed to add MCP service: {e}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to add MCP service")
@@ -213,6 +245,7 @@ async def add_container_mcp_service_endpoint(
             group_ids=payload.group_ids,
             ingroup_permission=payload.ingroup_permission,
             shared_fields=payload.shared_fields,
+            grant=payload.grant,
         )
 
         # mcp_config may carry credentials via env blocks and never reaches the log.
@@ -259,6 +292,9 @@ async def add_container_mcp_service_endpoint(
     except TenantResourceLimitError as e:
         logger.warning("Container MCP creation rejected by tenant resource limit: %s", e)
         raise _as_mcp_resource_limit_exception(e) from e
+    except ValidationError as e:
+        # A grant names a group that is inactive or belongs to another tenant.
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": "VALIDATION_ERROR"}) from e
     except Exception as e:
         logger.error(f"Failed to add container MCP service: {e}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to add container MCP service")
@@ -298,6 +334,7 @@ async def add_container_mcp_service_stream_endpoint(
                 shared_fields=payload.shared_fields,
                 wait_for_ready=False,
                 on_container_started=on_container_started,
+                grant=payload.grant,
             )
         )
 
@@ -383,6 +420,7 @@ async def update_mcp_service_endpoint(
             ingroup_permission=payload.ingroup_permission,
             shared_fields=payload.shared_fields,
             ssl_verify=payload.ssl_verify,
+            grant=payload.grant,
         )
 
         # authorization_token/custom_headers/config_json never reach the log;
@@ -401,10 +439,15 @@ async def update_mcp_service_endpoint(
 
     except McpNotFoundError as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))
+    except ForbiddenError as e:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(e)) from e
     except McpNameConflictError as e:
         raise HTTPException(status_code=HTTPStatus.CONFLICT, detail=str(e))
     except McpValidationError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
+    except ValidationError as e:
+        # A grant names a group that is inactive or belongs to another tenant.
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": "VALIDATION_ERROR"}) from e
     except Exception as e:
         logger.error(f"Failed to update MCP service: {e}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to update MCP service")
@@ -649,11 +692,21 @@ async def get_container_logs(
             logger.error(f"Failed to initialize container manager: {e}")
             raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail="Docker service unavailable")
 
-        if inventory_tenant and not any(
+        # The daemon serves every tenant. A container it does not report for the tenant of the request is
+        # not found for the caller, whoever asks. An inventory reader may then read the logs of every
+        # container of the tenant.
+        if not any(
             container.get("container_id") == container_id
             for container in container_manager.list_mcp_containers(tenant_id=effective_tenant_id)
         ):
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="MCP container not found")
+
+        if not inventory_tenant:
+            # A container without an MCP record is not a granted resource. One with a
+            # record the caller cannot see is answered like a missing container.
+            require_visible_container(
+                tenant_id=effective_tenant_id, container_id=container_id, user_id=user_id,
+            )
 
         async def generate_log_stream():
             """Generate SSE stream of container logs."""
@@ -685,6 +738,8 @@ async def get_container_logs(
         )
     except HTTPException:
         raise
+    except McpNotFoundError:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="MCP container not found")
     except Exception as e:
         logger.error(f"Failed to get container logs: {e}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Failed to get container logs.")
@@ -698,6 +753,8 @@ async def check_mcp_health(
     try:
         user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
         read_only = bool(resource_read_tenant(http_request, shared=True))
+        # An inventory reader checks every service; anyone else needs a grant.
+        _require_visible_mcp(mcp_id, tenant_id, user_id, http_request)
 
         health_status = await check_mcp_service_health(
             tenant_id=tenant_id,
@@ -833,6 +890,8 @@ async def enable_mcp_service(
         return JSONResponse(status_code=HTTPStatus.OK, content={"status": "success"})
     except McpNotFoundError as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))
+    except ForbiddenError as e:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(e)) from e
     except McpNameConflictError as e:
         raise HTTPException(status_code=HTTPStatus.CONFLICT, detail=str(e))
     except McpPortConflictError as e:
@@ -873,6 +932,8 @@ async def disable_mcp_service(
         return JSONResponse(status_code=HTTPStatus.OK, content={"status": "success"})
     except McpNotFoundError as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))
+    except ForbiddenError as e:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(e)) from e
     except McpValidationError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
     except Exception as e:
@@ -895,6 +956,7 @@ if ENABLE_UPLOAD_IMAGE:
         group_ids: Optional[str] = Form(None),
         ingroup_permission: Optional[str] = Form(None),
         shared_fields: Optional[str] = Form(None),
+        grant: Optional[str] = Form(None, description="Explicit grants of this MCP service, as JSON"),
         tenant_id: Optional[str] = Form(None),
         authorization: Optional[str] = Header(None),
         http_request: Request = None,
@@ -902,6 +964,7 @@ if ENABLE_UPLOAD_IMAGE:
         """Upload an MCP image while streaming container creation state."""
         user_id, auth_tenant_id, _ = get_current_user_info(authorization, http_request)
         effective_tenant_id = tenant_id or auth_tenant_id
+        grant_payload = _form_grant(grant)
         content = await file.read()
 
         async def generate_deployment_stream():
@@ -925,6 +988,7 @@ if ENABLE_UPLOAD_IMAGE:
                     shared_fields=json.loads(shared_fields) if shared_fields else None,
                     wait_for_ready=False,
                     on_container_started=on_container_started,
+                    grant=grant_payload,
                 )
             )
             try:
@@ -977,6 +1041,9 @@ if ENABLE_UPLOAD_IMAGE:
         group_ids: Optional[str] = Form(None, description="Comma-separated group IDs that can access this MCP"),
         ingroup_permission: Optional[str] = Form(None, description="Permission level: EDIT, READ_ONLY, PRIVATE"),
         shared_fields: Optional[str] = Form(None, description="JSON string of field-level sharing flags"),
+        grant: Optional[str] = Form(
+            None, description="Explicit grants of this MCP service, as JSON"
+        ),
         tenant_id: Optional[str] = Form(None, description="Tenant ID for filtering (uses auth if not provided)"),
         authorization: Optional[str] = Header(None),
         http_request: Request = None,
@@ -1003,6 +1070,7 @@ if ENABLE_UPLOAD_IMAGE:
                 group_ids=group_ids,
                 ingroup_permission=ingroup_permission,
                 shared_fields=json.loads(shared_fields) if shared_fields else None,
+                grant=_form_grant(grant),
             )
 
             # env_vars may carry credentials and never reaches the log; the
@@ -1017,9 +1085,15 @@ if ENABLE_UPLOAD_IMAGE:
 
             return JSONResponse(status_code=HTTPStatus.OK, content=result)
 
+        except HTTPException:
+            # An invalid ``grant`` form field is already answered with 422.
+            raise
         except (ValueError, McpValidationError) as e:
             logger.error(f"Validation error: {e}")
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
+        except ValidationError as e:
+            # A grant names a group that is inactive or belongs to another tenant.
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": "VALIDATION_ERROR"}) from e
         except MCPNameIllegal as e:
             logger.error(f"MCP name conflict: {e}")
             raise HTTPException(status_code=HTTPStatus.CONFLICT, detail=str(e))

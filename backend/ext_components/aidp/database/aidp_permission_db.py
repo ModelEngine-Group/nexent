@@ -5,6 +5,8 @@
 Design contract (see aidp-knowledge-permission-implementation-plan-v7.1 §4.4):
 * Every read filters on ``tenant_id`` AND ``delete_flag != 'Y'`` so callers
   cannot accidentally read soft-deleted rows or cross tenant boundaries.
+* A helper commits only on a session it opened itself. Pass ``db_session``
+  to join the caller's transaction; nothing is committed on that session.
 * Writes are explicit per row; ``create_permission`` does not deduplicate and
   relies on the caller having already checked ``get_permission_by_kb_id`` and
   on the partial unique index in PostgreSQL as the final backstop.
@@ -204,6 +206,8 @@ def create_permission(
 
     Raises ``IntegrityError`` when a duplicate active ``kb_id`` exists; the
     caller is responsible for translating that into HTTP 409.
+
+    With ``db_session`` the row is only flushed; the caller commits.
     """
     if not kb_id or not owner_user_id or not tenant_id:
         raise ValueError("kb_id, owner_user_id and tenant_id are required")
@@ -233,9 +237,8 @@ def create_permission(
                 exc,
             )
             raise
-        new_id = record.id
-        session.commit()
-        return int(new_id)
+        # ``get_db_session`` commits and closes a session it opened itself.
+        return int(record.id)
 
 
 def update_permission(
@@ -252,6 +255,8 @@ def update_permission(
 
     Returns ``True`` when a row was modified, ``False`` when no active row
     matched (caller should treat as 404).
+
+    With ``db_session`` the caller commits the change.
     """
     if not kb_id or not tenant_id:
         raise ValueError("kb_id and tenant_id are required")
@@ -283,7 +288,6 @@ def update_permission(
     )
     with get_db_session(db_session) as session:
         result = session.execute(stmt)
-        session.commit()
         return bool(result.rowcount)
 
 
@@ -320,7 +324,6 @@ def soft_delete_permission(
     )
     with get_db_session(db_session) as session:
         result = session.execute(stmt)
-        session.commit()
         return bool(result.rowcount)
 
 
@@ -352,7 +355,6 @@ def update_resource_status(
     )
     with get_db_session(db_session) as session:
         result = session.execute(stmt)
-        session.commit()
         return bool(result.rowcount)
 
 

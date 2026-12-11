@@ -4,6 +4,8 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from contracts.resource_grant import ResourceGrantRequest
+
 
 class SkillInstanceInfoRequest(BaseModel):
     """Request model for skill instance update.
@@ -95,8 +97,11 @@ class SkillCreateRequest(BaseModel):
     tool_names: Optional[List[str]] = []
     tags: Optional[List[str]] = []
     source: Optional[str] = "custom"
+    # ``grant`` states the initial grants. The two legacy fields are still
+    # accepted for older clients; ``grant`` wins when a request carries both.
     group_ids: Optional[List[int]] = None
     ingroup_permission: Optional[str] = None
+    grant: Optional[ResourceGrantRequest] = None
     config_schemas: Optional[Dict[str, Any]] = None
     config_values: Optional[Dict[str, Any]] = None
     files: Optional[List[Dict[str, str]]] = Field(
@@ -132,8 +137,10 @@ class SkillUpdateRequest(BaseModel):
     tool_names: Optional[List[str]] = None
     tags: Optional[List[str]] = None
     source: Optional[str] = None
+    # An update without any of the three fields leaves the grants untouched.
     group_ids: Optional[List[int]] = None
     ingroup_permission: Optional[str] = None
+    grant: Optional[ResourceGrantRequest] = None
     config_schemas: Optional[Dict[str, Any]] = None
     config_values: Optional[Dict[str, Any]] = None
     files: Optional[List[SkillFileData]] = Field(

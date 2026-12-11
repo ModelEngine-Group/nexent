@@ -28,6 +28,7 @@ patch('infrastructure.object_storage.client.minio_client', minio_mock).start()
 patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 
 from contracts.errors.exceptions import McpNotFoundError, McpValidationError, McpNameConflictError, UnauthorizedError
+from contracts.errors.exceptions import ForbiddenError
 from fastapi.testclient import TestClient
 from fastapi import FastAPI
 from http import HTTPStatus
@@ -39,12 +40,14 @@ mgmt_app.McpNotFoundError = McpNotFoundError
 mgmt_app.McpValidationError = McpValidationError
 mgmt_app.McpNameConflictError = McpNameConflictError
 mgmt_app.UnauthorizedError = UnauthorizedError
+mgmt_app.ForbiddenError = ForbiddenError
 
 app = FastAPI()
 app.include_router(router)
 client = TestClient(app)
 
 AUTH_HEADER = {"Authorization": "Bearer test_token"}
+EDIT_REFUSED = "No permission to edit this MCP service"
 
 
 # ============================================================================
@@ -365,6 +368,22 @@ class TestCommunityPublish:
 
     @patch('management.api.mcp.mcp_management.get_current_user_info')
     @patch('management.api.mcp.mcp_management.publish_community_mcp_service')
+    def test_publish_refuses_a_viewer_of_the_source_service(self, mock_publish, mock_auth):
+        """Publishing copies the service content, so a caller who may only view it is refused."""
+        mock_auth.return_value = ("uid", "tid", "en")
+        mock_publish.side_effect = ForbiddenError(EDIT_REFUSED)
+        resp = client.post("/mcp-tools/community/publish", json={
+            "mcp_id": 1, "name": "svc", "description": "d",
+            "tags": [], "mcp_server": "http://srv", "config_json": None,
+        }, headers=AUTH_HEADER)
+        assert resp.status_code == HTTPStatus.FORBIDDEN
+        assert resp.json()["detail"] == EDIT_REFUSED
+        # The edit right is decided for the caller, the tenant and the service of this request.
+        arguments = mock_publish.call_args.kwargs
+        assert (arguments["user_id"], arguments["tenant_id"], arguments["mcp_id"]) == ("uid", "tid", 1)
+
+    @patch('management.api.mcp.mcp_management.get_current_user_info')
+    @patch('management.api.mcp.mcp_management.publish_community_mcp_service')
     def test_publish_name_conflict(self, mock_publish, mock_auth):
         """Test publishing fails on name conflict."""
         mock_auth.return_value = ("uid", "tid", "en")
@@ -447,6 +466,22 @@ class TestCommunityUpdate:
             "registry_json": None,
         }, headers=AUTH_HEADER)
         assert resp.status_code == HTTPStatus.NOT_FOUND
+
+    @patch('management.api.mcp.mcp_management.get_current_user_info')
+    @patch('management.api.mcp.mcp_management.update_community_mcp_service')
+    def test_update_of_the_sharing_flags_refuses_a_viewer_of_the_source_service(self, mock_update, mock_auth):
+        """The sharing flags are written onto the source service, which needs the edit right."""
+        mock_auth.return_value = ("uid", "tid", "en")
+        mock_update.side_effect = ForbiddenError(EDIT_REFUSED)
+        resp = client.put("/mcp-tools/community/update", json={
+            "market_id": 5, "name": "x",
+            "description": "d", "tags": [],
+            "registry_json": None, "shared_fields": {"serverUrl": True},
+        }, headers=AUTH_HEADER)
+        assert resp.status_code == HTTPStatus.FORBIDDEN
+        assert resp.json()["detail"] == EDIT_REFUSED
+        arguments = mock_update.call_args.kwargs
+        assert (arguments["user_id"], arguments["tenant_id"], arguments["market_id"]) == ("uid", "tid", 5)
 
     @patch('management.api.mcp.mcp_management.get_current_user_info')
     @patch('management.api.mcp.mcp_management.update_community_mcp_service')
@@ -650,6 +685,21 @@ class TestCreateCommunity:
 
     @patch('management.api.mcp.mcp_management.get_current_user_info')
     @patch('management.api.mcp.mcp_management.publish_community_mcp_service')
+    def test_create_refuses_a_viewer_of_the_source_service(self, mock_publish, mock_auth):
+        """A listing is a copy of the service content, so its creation needs the edit right."""
+        mock_auth.return_value = ("uid", "tid", "en")
+        mock_publish.side_effect = ForbiddenError(EDIT_REFUSED)
+        resp = client.post("/mcp-tools/community", json={
+            "mcp_id": 1, "name": "svc", "description": "d",
+            "tags": [], "mcp_server": "http://srv", "config_json": None,
+        }, headers=AUTH_HEADER)
+        assert resp.status_code == HTTPStatus.FORBIDDEN
+        assert resp.json()["detail"] == EDIT_REFUSED
+        arguments = mock_publish.call_args.kwargs
+        assert (arguments["user_id"], arguments["tenant_id"], arguments["mcp_id"]) == ("uid", "tid", 1)
+
+    @patch('management.api.mcp.mcp_management.get_current_user_info')
+    @patch('management.api.mcp.mcp_management.publish_community_mcp_service')
     def test_create_validation_error(self, mock_publish, mock_auth):
         """Test create fails with validation error."""
         mock_auth.return_value = ("uid", "tid", "en")
@@ -729,6 +779,21 @@ class TestUpdateCommunityByMarketId:
             "registry_json": None,
         }, headers=AUTH_HEADER)
         assert resp.status_code == HTTPStatus.NOT_FOUND
+
+    @patch('management.api.mcp.mcp_management.get_current_user_info')
+    @patch('management.api.mcp.mcp_management.update_community_mcp_service')
+    def test_update_by_market_id_refuses_a_viewer_of_the_source_service(self, mock_update, mock_auth):
+        """The sharing flags are written onto the source service, which needs the edit right."""
+        mock_auth.return_value = ("uid", "tid", "en")
+        mock_update.side_effect = ForbiddenError(EDIT_REFUSED)
+        resp = client.put("/mcp-tools/community/5", json={
+            "market_id": 5, "name": "x", "description": "d", "tags": [],
+            "registry_json": None, "shared_fields": {"serverUrl": True},
+        }, headers=AUTH_HEADER)
+        assert resp.status_code == HTTPStatus.FORBIDDEN
+        assert resp.json()["detail"] == EDIT_REFUSED
+        arguments = mock_update.call_args.kwargs
+        assert (arguments["user_id"], arguments["tenant_id"], arguments["market_id"]) == ("uid", "tid", 5)
 
     @patch('management.api.mcp.mcp_management.get_current_user_info')
     @patch('management.api.mcp.mcp_management.update_community_mcp_service')

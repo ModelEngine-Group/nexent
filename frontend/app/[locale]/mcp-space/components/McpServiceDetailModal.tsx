@@ -11,7 +11,6 @@ import {
   Input,
   InputNumber,
   Modal,
-  Select,
   Space,
 } from "antd";
 import {
@@ -33,9 +32,8 @@ import type { McpServiceItem } from "@/types/mcpTools";
 import { resolveDeploymentType, toPrettyRegistryJson } from "@/lib/mcpTools";
 import { useMcpFormRules } from "@/hooks/mcpTools/useMcpFormRules";
 import { useMcpServiceDetail } from "@/hooks/mcpTools/useMcpServiceDetail";
-import { useGroupList } from "@/hooks/group/useGroupList";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { Can } from "@/components/permission/Can";
+import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
 import McpContainerLogsModal from "@/components/mcp/McpContainerLogsModal";
 import McpToolListModal from "@/components/mcp/McpToolListModal";
 import ContainerPortField from "./shared/ContainerPortField";
@@ -107,8 +105,6 @@ export default function McpServiceDetailModal({
   const detail = useMcpServiceDetail({ selectedService, onClose });
   const { user } = useAuthorizationContext();
   const tenantId = user?.tenantId || null;
-  const { data: groupData } = useGroupList(tenantId);
-  const groups = groupData?.groups || [];
   const { draft, setDraft } = detail;
 
   const originalDeploymentType = useMemo(
@@ -148,10 +144,6 @@ export default function McpServiceDetailModal({
       openApiJson: toPrettyRegistryJson(draft.configJson),
       containerConfigJson: toPrettyRegistryJson(draft.configJson),
       containerPort: draft.containerPort,
-      group_ids: draft.groupIds
-        ? draft.groupIds.split(",").map(Number).filter(Boolean)
-        : undefined,
-      ingroup_permission: draft.ingroupPermission || "READ_ONLY",
     });
   }, [draft, form]);
 
@@ -886,94 +878,22 @@ export default function McpServiceDetailModal({
               ) : null}
             </div>
 
-            <Can permission="group:read">
-              <div className="mt-8 grid grid-cols-2 gap-4">
-                <Form.Item
-                  name="group_ids"
-                  label={t("tenantResources.knowledgeBase.groupNames")}
-                  className="mb-0"
-                  help={
-                    isApi ? (
-                      <span style={{ fontSize: 12, color: "rgba(0,0,0,0.45)" }}>
-                        {t("mcpTools.detail.groupPermissionUnsupported")}
-                      </span>
-                    ) : undefined
-                  }
-                >
-                  <Select
-                    mode="multiple"
-                    showSearch={{ optionFilterProp: "label" }}
-                    placeholder={t("tenantResources.knowledgeBase.groupNames")}
-                    disabled={isReadOnly || isApi}
-                    value={
-                      draft.groupIds
-                        ? draft.groupIds.split(",").map(Number)
-                        : []
-                    }
-                    options={groups.map(
-                      (g: { group_id: number; group_name: string }) => ({
-                        label: g.group_name,
-                        value: g.group_id,
-                      })
-                    )}
-                    notFoundContent={
-                      t("knowledgeBase.create.permission.groupPlaceholder") ||
-                      t("mcpTools.detail.noGroups")
-                    }
-                    onChange={(values: number[]) => {
-                      const next = values.join(",");
-                      setDraft((prev) =>
-                        prev ? { ...prev, groupIds: next } : prev
-                      );
-                      form.setFieldValue("group_ids", values);
-                    }}
-                    className="rounded-md"
-                  />
-                </Form.Item>
-                <Can permission="kb.groups:read">
-                  <Form.Item
-                    name="ingroup_permission"
-                    label={t("tenantResources.knowledgeBase.permission")}
-                    className="mb-0"
-                  >
-                    <Select
-                      value={draft.ingroupPermission ?? "READ_ONLY"}
-                      disabled={isReadOnly || isApi}
-                      onChange={(value) => {
-                        setDraft((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                ingroupPermission: value as
-                                  | "EDIT"
-                                  | "READ_ONLY"
-                                  | "PRIVATE",
-                              }
-                            : prev
-                        );
-                        form.setFieldValue("ingroup_permission", value);
-                      }}
-                      options={[
-                        {
-                          value: "READ_ONLY",
-                          label: t(
-                            "knowledgeBase.ingroup.permission.READ_ONLY"
-                          ),
-                        },
-                        {
-                          value: "EDIT",
-                          label: t("knowledgeBase.ingroup.permission.EDIT"),
-                        },
-                        {
-                          value: "PRIVATE",
-                          label: t("knowledgeBase.ingroup.permission.PRIVATE"),
-                        },
-                      ]}
-                    />
-                  </Form.Item>
-                </Can>
-              </div>
-            </Can>
+            {/* Without a change handler the field only views the grants. A tenant-wide
+                grant that is confirmed unchanged stays as it is: the service no
+                longer offers that scope for a new grant. */}
+            <ResourceGrantField
+              resourceType="mcp"
+              resourceId={String(selectedService.mcpId)}
+              tenantId={tenantId}
+              value={detail.grant ?? undefined}
+              onChange={
+                isReadOnly
+                  ? undefined
+                  : (next) =>
+                      detail.setGrant(next.scope === "groups" ? next : null)
+              }
+              help={t("resourceGrant.mcpHelp")}
+            />
             <Form.Item label={t("mcpTools.detail.tags")} className="mb-2">
               <div className="flex min-w-0 items-center gap-2">
                 <div className="min-w-0 flex-1 overflow-hidden whitespace-nowrap">

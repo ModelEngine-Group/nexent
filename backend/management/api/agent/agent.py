@@ -47,6 +47,7 @@ from management.services.agent.service import (
 )
 from management.services.agent.prompt_generation import generate_guardrail_rules_impl
 from management.services.agent.policy import prepare_import_retrieval_params
+from infrastructure.agent_debug_access import agent_grant_items
 from management.services.knowledge_base.scope import get_agent_knowledge_capabilities
 from management.services.agent.workbench import (
     build_workbench_capability_preview,
@@ -195,7 +196,9 @@ async def search_agent_info_api(
         inventory_tenant = resource_read_tenant(request, shared=True)
         if inventory_tenant and effective_tenant_id != inventory_tenant:
             raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Resource reads are limited to your tenant")
-        agent_info = await get_agent_info_impl(agent_id, effective_tenant_id, version_no, user_id)
+        agent_info = await get_agent_info_impl(
+            agent_id, effective_tenant_id, version_no, user_id, inventory_read=bool(inventory_tenant),
+        )
         if inventory_tenant:
             if agent_info.get("tenant_id") != auth_tenant_id:
                 raise AgentNotFoundError("Agent not found")
@@ -291,6 +294,9 @@ async def update_agent_info_api(
             status_code=HTTPStatus.TOO_MANY_REQUESTS,
             content=tenant_resource_limit_error_payload(exc),
         )
+    except ValidationError as exc:
+        # A grant names a group that is inactive or belongs to another tenant.
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": "VALIDATION_ERROR"}) from exc
     except (AppException, HTTPException):
         raise
     except Exception as e:
@@ -523,6 +529,8 @@ async def import_agent_api(
     }
     try:
         prepare_import_retrieval_params(request.agent_info)
+        # ``grant`` is saved for every Agent of the imported tree.
+        grant_items = agent_grant_items(request)
         if request.skills:
             import_user_id, import_tenant_id, language = get_current_user_info(authorization, http_request)
             agent_id_mapping = await import_agent_with_skills_impl(
@@ -532,10 +540,12 @@ async def import_agent_api(
                 force_import=request.force_import,
                 skill_resolutions=request.skill_resolutions,
                 language=language,
+                grant_items=grant_items,
             )
         else:
             agent_id_mapping = await import_agent_impl(
-                request.agent_info, AuthenticatedIdentity(*get_current_user_id(authorization)), force_import=request.force_import
+                request.agent_info, AuthenticatedIdentity(*get_current_user_id(authorization)), force_import=request.force_import,
+                grant_items=grant_items,
             )
         record_security_event(
             "agent_import", request=http_request, user_id=user_id, tenant_id=tenant_id, details=audit_details
@@ -559,6 +569,12 @@ async def import_agent_api(
             status_code=HTTPStatus.TOO_MANY_REQUESTS,
             content=tenant_resource_limit_error_payload(exc),
         )
+    except ResourceBindingError as exc:
+        # A tool of the bundle belongs to an MCP service the importer cannot use.
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": exc.code}) from exc
+    except ValidationError as exc:
+        # A grant names a group that is inactive or belongs to another tenant.
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": "VALIDATION_ERROR"}) from exc
     except Exception as e:
         logger.error(f"Agent import error: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Agent import error.")

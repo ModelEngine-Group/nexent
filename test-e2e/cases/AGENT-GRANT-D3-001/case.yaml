@@ -1,0 +1,82 @@
+schema_version: '1.0'
+stage: D3
+module: AUTH-IDENTITY
+case:
+  case_id: AGENT-GRANT-D3-001
+  feature_id: GRANT-SDK
+  requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
+  business_rule_ids: [GRANT-SDK-RULE-016]
+  title: Agent grants agree across management routes and the run entry check
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Prove that grants saved through the Agent management routes decide the detail permission, the draft lists, the published lists, chat selection, the run entry check and the grant list of every kind of caller, behind the Gateway identity boundary of the Management service.
+  preconditions:
+  - Dedicated PostgreSQL test database with permission to manage the case-owned schema.
+  test_data: {profile: mock, actors: [creator, editor group member, viewer group member, unrelated member, tenant admin, role with a declared full-scope permission point, administrator of another tenant, asset owner], groups: [two tenant groups, one group of another tenant], requests: [one Gateway signature per request, bound to the method, path and query of that request]}
+  steps:
+  - order: 1
+    action: Send reading requests to the Agent management routes and to the grant list route with a session header but no Gateway signature, with a signature of another method, path or query, and with a signature issued for another service. Then send requests that combine the session header of one account with the signature of another.
+    expected: Requests without a signature of the Management service that belongs to that exact request are refused with 401 and the Gateway message before any route runs. A correctly signed request is served for the signed account only, so the unrelated member is denied, the administrator of another tenant receives the not found error and the creator may read and change.
+  - order: 2
+    action: Create Agents with and without a grant, then read the detail, the draft lists, the published lists, chat selection, the run entry check and the grant list as each case account. Publish one shared Agent and read the same routes again.
+    expected: Creator, editor group member, tenant admin and the role with the declared permission point may edit, the viewer group member may only view, and the unrelated member is denied with the product error on the detail and on the grant list. Every draft list and every published list name the same Agents, chat selection and the run entry check answer the same, the grant list reports the stored grants with their group names and counts, and an administrator of another tenant receives the not found error.
+  - order: 3
+    action: Change the grants of an Agent as a viewer, as an unrelated member, as an editor group member and as the creator, then read the Agent and its grant list as every case account and request the grants of an unknown Agent.
+    expected: The viewer and the unrelated member are denied and the stored grants stay unchanged. The editor and the creator can replace and clear the grants, the change is visible at once in the detail, the lists, chat selection, the run entry check and the grant list, and a caller downgraded to view can no longer change the Agent or its grants. A request for an unknown Agent is reported as missing by both routes.
+  - order: 4
+    action: Submit a grant that names a group of another tenant with a create request and with update requests of the creator, an editor group member and the tenant admin. Then let the administrator of another tenant read, change, list the grants of and delete the Agent.
+    expected: Each grant request is rejected with 400 before any write. The administrator of another tenant receives the not found error, and the delete request changes nothing, so the Agent, its grants and the access of every reader stay as they were.
+  - order: 5
+    action: Delete a shared and published Agent as its creator, then read the detail, the draft lists, the published lists, the run entry check and the grant list as every case account and try to change the deleted Agent and an unknown Agent.
+    expected: The Agent rows are soft-deleted and its grants are removed. No caller can read, list, select, run or change it any more, both routes report the deleted Agent and the unknown Agent as missing, and no grant is written for either.
+  - order: 6
+    action: Let the asset owner create an Agent without a grant. Then read its detail and its grant list, try to change it and to grant it, and read the draft lists and the run entry check as every other case account, the administrator of another tenant included. Finally let the asset owner change it.
+    expected: Every account but the asset owner reads the detail and the grant list with the view permission, and each is refused to change the Agent or its grants. No grant is stored. Accounts without full scope do not find the Agent in a list and cannot run it, accounts with full scope list it read-only and can run it, and the asset owner changes it.
+  expected_results:
+  - The Management routes serve a request only for the account of its Gateway signature, and only when the signature belongs to that request.
+  - A saved grant is the only source of group access and gives the same answer in the detail, the draft lists, the published lists, chat selection, the run entry check and the grant list.
+  - Only a caller with edit permission changes grants, and every change applies to later requests at once.
+  - A grant naming a group of another tenant is rejected before any write, and an Agent stays inside its tenant.
+  - Deleting an Agent ends every access to it and leaves no grant behind.
+  - An Agent of the asset tenant stays read-only for every role but the asset owner, and the grant table decides the lists and the runs of the other accounts.
+  forbidden_side_effects:
+  - A rejected request creates or changes no Agent, grant or Agent field.
+  - A caller without access reads or changes nothing, and no data is written outside the case-owned schema.
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  acceptance:
+  - id: AC-01
+    description: Each request is served for the account of its Gateway signature and only when the signature belongs to that request.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [2]
+  - id: AC-02
+    description: A saved grant takes effect for every kind of caller and gives the same access in the detail, the lists, chat selection, the run entry check and the grant list.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [2]
+  - id: AC-03
+    description: Revoking a grant ends access at once and only a caller with edit permission changes grants.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [2]
+  - id: AC-04
+    description: A grant naming a group of another tenant is rejected before any write, and an administrator of another tenant changes nothing.
+    steps: [4]
+    expected_results: [4]
+    forbidden_side_effects: [1, 2]
+  - id: AC-05
+    description: Deleting an Agent removes its grants and ends every access to it.
+    steps: [5]
+    expected_results: [5]
+    forbidden_side_effects: [2]
+  - id: AC-06
+    description: An Agent of the asset tenant is read-only for every role but the asset owner, and the grant table decides its lists and runs.
+    steps: [6]
+    expected_results: [6]
+    forbidden_side_effects: [2]
+  integration_boundary: [Agent management routes, the resource grant list route, the Agent service, the Agent repository and the resource grant SDK through real PostgreSQL behind the Gateway identity middleware of the Management service, and the run entry check on the Agent row, the caller role and the grant table of the case.]
+  observations: [HTTP status and body of each route response, Agent rows, stored grants, grant list items, draft list items, published list items, chat selection and the result of the run entry check.]
+  cleanup: [Drop the generated schema and close the test database pool.]

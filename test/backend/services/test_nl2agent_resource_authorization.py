@@ -9,6 +9,7 @@ from management.services.agent import nl2agent as service
 from infrastructure import nl2agent_resource_flow as shared_flow
 from services import nl2agent_resource_flow as management_flow
 from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from test.common.mcp_grants import McpGrants
 
 
 @pytest.fixture
@@ -24,14 +25,22 @@ def sources(mocker):
     mocker.patch("management.services.tool.configuration.list_all_tools", new=AsyncMock(return_value=tools))
     mocker.patch("management.services.skill.service.SkillService.list_visible_skills", return_value=[])
     from management.services.mcp import service as mcp
+    # The group columns are the summary written before this upgrade; they decide nothing.
     mocker.patch.object(mcp, "get_mcp_records_by_tenant", return_value=[
-        {"mcp_name": "shared", "enabled": True, "group_ids": None},
-        {"mcp_name": "private-a", "enabled": True, "group_ids": "", "created_by": "a"},
-        {"mcp_name": "private-b", "enabled": True, "group_ids": "", "created_by": "b"},
-        {"mcp_name": "disabled", "enabled": False, "group_ids": None},
+        {"mcp_id": 1, "tenant_id": "tenant", "mcp_name": "shared", "enabled": True, "group_ids": None},
+        {"mcp_id": 2, "tenant_id": "tenant", "mcp_name": "private-a", "enabled": True, "group_ids": "",
+         "created_by": "a"},
+        {"mcp_id": 3, "tenant_id": "tenant", "mcp_name": "private-b", "enabled": True, "group_ids": "",
+         "created_by": "b"},
+        {"mcp_id": 4, "tenant_id": "tenant", "mcp_name": "disabled", "enabled": False, "group_ids": None},
     ])
-    groups = mocker.patch.object(mcp, "query_group_ids_by_user", return_value=[])
-    return groups
+    # The catalog is read by an ordinary member of the tenant, so no role widens the result.
+    mocker.patch.object(mcp, "get_user_role_by_tenant", return_value=("USER",))
+    # The real resolver decides from the grant table; the two public services are shared with the tenant.
+    grants = McpGrants(mocker)
+    grants.share_with_tenant(1, tenant_id="tenant")
+    grants.share_with_tenant(4, tenant_id="tenant")
+    return grants
 
 
 async def test_private_mcp_tools_are_user_scoped_before_retrieval(sources):
@@ -39,6 +48,17 @@ async def test_private_mcp_tools_are_user_scoped_before_retrieval(sources):
     b = await service._load_installed_resource_catalog(tenant_id="tenant", user_id="b")
     assert {r["candidate_ref"] for r in a} == {"tool:1", "tool:2"}
     assert {r["candidate_ref"] for r in b} == {"tool:1", "tool:3"}
+
+
+async def test_a_public_column_without_a_grant_opens_the_catalog_to_nobody(sources):
+    """A service that was public before the upgrade leaves every catalog once its grant is gone."""
+    sources.revoke(1, tenant_id="tenant")
+
+    a = await service._load_installed_resource_catalog(tenant_id="tenant", user_id="a")
+    b = await service._load_installed_resource_catalog(tenant_id="tenant", user_id="b")
+
+    assert {r["candidate_ref"] for r in a} == {"tool:2"}
+    assert {r["candidate_ref"] for r in b} == {"tool:3"}
 
 
 async def test_denylist_excludes_visible_tool_before_retrieval(sources):
@@ -49,8 +69,14 @@ async def test_denylist_excludes_visible_tool_before_retrieval(sources):
     assert {row["candidate_ref"] for row in a} == {"tool:2"}
 
 
-async def test_permission_lookup_failure_never_uses_tenant_catalog(sources):
-    sources.side_effect = RuntimeError("permissions unavailable")
+@pytest.mark.parametrize("lookup", ["role", "grant"])
+async def test_permission_lookup_failure_never_uses_tenant_catalog(sources, mocker, lookup):
+    """A failing role or grant lookup is raised for the catalog instead of answering with every service."""
+    if lookup == "role":
+        from management.services.mcp import service as mcp
+        mocker.patch.object(mcp, "get_user_role_by_tenant", side_effect=RuntimeError("permissions unavailable"))
+    else:
+        sources.list_for_resources.side_effect = RuntimeError("permissions unavailable")
     with pytest.raises(RuntimeError, match="permissions unavailable"):
         await service._load_installed_resource_catalog(tenant_id="tenant", user_id="a")
 

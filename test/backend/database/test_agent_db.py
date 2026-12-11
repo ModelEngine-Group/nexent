@@ -723,8 +723,14 @@ def test_delete_agent_by_id_success(monkeypatch, mock_session):
 
     delete_agent_by_id(1, "tenant1", "user1")
 
-    # 验证调用了两次execute（一次更新AgentInfo，一次更新ToolInstance）
-    assert mock_execute.call_count == 2
+    # Two soft deletes (Agent and tool instances) plus the lock and the delete of the Agent's grants.
+    statements = [call.args[0] for call in mock_execute.call_args_list]
+    assert len(statements) == 4
+    grant_deletes = [statement for statement in statements if "resource_grant_t" in str(statement)]
+    assert len(grant_deletes) == 1
+    grant_delete = str(grant_deletes[0])
+    assert "tenant_id" in grant_delete and "resource_id" in grant_delete and "resource_type" in grant_delete
+    assert "pg_advisory_xact_lock" in str(statements[1])
 
 def test_query_all_agent_info_by_tenant_id(monkeypatch, mock_session):
     """测试查询所有agent信息"""

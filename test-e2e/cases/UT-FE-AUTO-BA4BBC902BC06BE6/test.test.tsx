@@ -1,14 +1,17 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import React from "react";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import {
   base,
   chooseFiles,
   deferred,
+  detailPath,
   expandSection,
   fillBasic,
+  grantListPath,
+  groupTreePath,
   identity,
   kb,
   matching,
@@ -57,9 +60,78 @@ const importFiles = () =>
       onClose={() => {}}
     />,
   );
+/** The summary that the grant field shows for the confirmed or saved grants. */
+const summary = (count: number, names: string, edit: number, view: number) =>
+  t("resourceGrant.summary", { count, names }) +
+  t("resourceGrant.actionCounts", { edit, view });
+/** The saved grants of the knowledge base: Group A may view it. */
+const grantList = () => ({
+  data: {
+    scope: "groups",
+    total: 1,
+    total_edit: 0,
+    total_view: 1,
+    items: [
+      {
+        group_id: 1,
+        group_name: "Group A",
+        group_path: "Group A",
+        action: "view",
+      },
+    ],
+  },
+});
+/** Choose one option of the antd select that owns `combobox`. */
+async function choose(combobox: HTMLElement, option: string) {
+  fireEvent.mouseDown(combobox);
+  const matches = await waitFor(() => {
+    const found = [
+      ...document
+        .querySelector(".ant-select-dropdown:not(.ant-select-dropdown-hidden)")!
+        .querySelectorAll(".ant-select-item-option-content"),
+    ].filter((element) => element.textContent === option);
+    expect(found).toHaveLength(1);
+    return found;
+  });
+  fireEvent.click(matches[0]);
+  await settle();
+}
+async function openGrantDialog() {
+  fireEvent.click(screen.getByRole("button", { name: t("resourceGrant.edit") }));
+  return screen.findByRole("tree");
+}
+function check(tree: HTMLElement, name: string) {
+  fireEvent.click(
+    within(tree)
+      .getByText(name)
+      .closest(".ant-tree-treenode")!
+      .querySelector(".ant-tree-checkbox")!,
+  );
+}
+// The grant dialog may sit inside another modal, so only its own footer is used.
+function confirmGrantDialog(tree: HTMLElement) {
+  fireEvent.click(
+    within(tree.closest('[role="dialog"]') as HTMLElement).getByRole("button", {
+      name: t("common.confirm"),
+    }),
+  );
+}
+const updateModal = (
+  mode: "metadata" | "permissions",
+  knowledgeBase: typeof kb,
+  results: (typeof kb)[],
+) => (
+  <AidpUpdateKbModal
+    open
+    mode={mode}
+    knowledgeBase={knowledgeBase}
+    onCancel={() => {}}
+    onSuccess={(value) => results.push(value)}
+  />
+);
 
 describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
-  it("required fields block requests and USER submits private defaults once", async () => {
+  it("required fields block requests and the create payload carries no grant by default", async () => {
     const pending = deferred<Response>();
     const original = server.handler;
     server.handler = (request) =>
@@ -68,9 +140,13 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     submit();
     await screen.findByText(t("aidpKnowledge.createKbNameRequired"));
     expect(matching(base, "POST")).toHaveLength(0);
+    // The common grant field replaces the former group-permission form items.
+    expect(await screen.findByText(t("resourceGrant.empty"))).toBeInTheDocument();
     expect(
-      screen.queryByText(t("aidpKnowledge.createIngroupPermission")),
-    ).toBeNull();
+      screen.getByRole("button", { name: t("resourceGrant.edit") }),
+    ).toBeEnabled();
+    expect(document.getElementById("ingroup_permission")).toBeNull();
+    expect(document.getElementById("group_ids")).toBeNull();
     fillBasic();
     enableGraph();
     await waitFor(() =>
@@ -104,9 +180,14 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       caption_enable: 0,
       vlm_model: "",
       is_exist_graph: false,
-      ingroup_permission: "PRIVATE",
-      group_ids: [],
     });
+    // Without a confirmed grant the knowledge base is created without one;
+    // the deprecated group fields are no longer sent.
+    expect(matching(base, "POST")[0].body).not.toHaveProperty("grant");
+    expect(matching(base, "POST")[0].body).not.toHaveProperty(
+      "ingroup_permission",
+    );
+    expect(matching(base, "POST")[0].body).not.toHaveProperty("group_ids");
     expect(matching(base, "POST")[0].body.graph_config).toBeUndefined();
     await act(async () =>
       pending.resolve(reply({ ...kb, kds_id: "created-kb" })),
@@ -117,30 +198,51 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       ),
     );
   });
-  it.each(["READ_ONLY", "EDIT"])(
-    "shared %s creation requires groups and submits the selected group",
-    async (permission) => {
-      identity.user!.role = "SU";
+  it.each([
+    ["USER", "view"],
+    ["ADMIN", "edit"],
+  ])(
+    "%s role submits the confirmed %s grant in the create payload",
+    async (role, action) => {
+      identity.user!.role = role;
       const original = server.handler;
       server.handler = (request) =>
-        request.method === "POST" ? reply(kb) : original(request);
+        request.url.pathname === base && request.method === "POST"
+          ? reply(kb)
+          : original(request);
       await createReady();
       fillBasic();
-      if (permission === "EDIT")
-        await select(
-          "ingroup_permission",
-          t("aidpKnowledge.createIngroupPermissionEdit"),
+      const tree = await openGrantDialog();
+      // The groups of the caller's tenant are offered when the dialog opens.
+      expect(matching(groupTreePath, "POST")[0].body).toEqual({
+        tenant_id: "tenant-a",
+      });
+      check(tree, "Group A");
+      if (action === "edit")
+        await choose(
+          screen.getByRole("combobox", {
+            name: t("resourceGrant.permissionFor", { name: "Group A" }),
+          }),
+          t("resourceGrant.actions.edit"),
         );
-      submit();
-      await screen.findByText(t("aidpKnowledge.createAccessGroupsRequired"));
+      confirmGrantDialog(tree);
+      // The confirmed grant is summarised at once; nothing is stored yet.
+      expect(
+        await screen.findByText(
+          summary(1, "Group A", action === "edit" ? 1 : 0, action === "edit" ? 0 : 1),
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("tree")).toBeNull();
       expect(matching(base, "POST")).toHaveLength(0);
-      await select("group_ids", "Group A");
       submit();
       await waitFor(() => expect(matching(base, "POST")).toHaveLength(1));
       expect(matching(base, "POST")[0].body).toMatchObject({
-        ingroup_permission: permission,
-        group_ids: [1],
+        grant: { scope: "groups", items: [{ group_id: 1, action }] },
       });
+      expect(matching(base, "POST")[0].body).not.toHaveProperty(
+        "ingroup_permission",
+      );
+      expect(matching(base, "POST")[0].body).not.toHaveProperty("group_ids");
     },
   );
   it("typed models and language/domain templates reach the create payload", async () => {
@@ -285,71 +387,212 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       expect(matching(base, "POST")).toHaveLength(0);
     },
   );
-  it("update preserves no-change and metadata failure behavior", async () => {
+  it("update sends nothing when nothing changed and saves a metadata edit alone", async () => {
     const results: (typeof kb)[] = [];
-    const modal = () => (
-      <AidpUpdateKbModal
-        open
-        mode="metadata"
-        knowledgeBase={kb}
-        onCancel={() => {}}
-        onSuccess={(value) => results.push(value)}
-      />
-    );
-    const view = mount(modal());
+    const view = mount(updateModal("metadata", kb, results));
     fireEvent.click(screen.getByRole("button", { name: t("common.confirm") }));
     await waitFor(() => expect(results).toHaveLength(1));
     expect(matching(permissionPath, "PATCH")).toHaveLength(0);
+    expect(matching(detailPath, "PUT")).toHaveLength(0);
     expect(results[0]).toEqual(kb);
     view.unmount();
-    server.handler = () =>
-      reply({ metadata_status: "failed", permissions_saved: true });
-    mount(modal());
+    const original = server.handler;
+    server.handler = (request) =>
+      request.url.pathname === detailPath && request.method === "PUT"
+        ? reply({ ...kb, kds_name: "ChangedName" })
+        : original(request);
+    mount(updateModal("metadata", kb, results));
+    await screen.findByText(t("resourceGrant.empty"));
     fireEvent.change(
       screen.getByPlaceholderText(t("aidpKnowledge.kbNamePlaceholder")),
       { target: { value: "ChangedName" } },
     );
     fireEvent.click(screen.getByRole("button", { name: t("common.confirm") }));
     await waitFor(() => expect(results).toHaveLength(2));
-    expect(matching(permissionPath, "PATCH")[0].body).toEqual({
+    // A metadata edit alone uses the knowledge base update and carries only
+    // the changed field.
+    expect(matching(detailPath, "PUT")[0].body).toEqual({
       name: "ChangedName",
-      ingroup_permission: "PRIVATE",
-      group_ids: [],
+    });
+    expect(matching(permissionPath, "PATCH")).toHaveLength(0);
+    expect(results[1]).toMatchObject({
+      kds_name: "ChangedName",
+      description: kb.description,
+      resource_status: "ACTIVE",
+    });
+    await screen.findByText(t("aidpKnowledge.updateKbSuccess"));
+  });
+  it("a confirmed grant is saved with the changed metadata and a failed metadata update keeps the original", async () => {
+    const results: (typeof kb)[] = [];
+    const original = server.handler;
+    let metadataStatus = "updated";
+    server.handler = (request) =>
+      request.url.pathname === permissionPath && request.method === "PATCH"
+        ? reply({
+            success: true,
+            permissions_saved: true,
+            metadata_status: metadataStatus,
+            metadata: { ...kb, kds_name: "ChangedName" },
+          })
+        : original(request);
+    const view = mount(updateModal("metadata", kb, results));
+    await screen.findByText(t("resourceGrant.empty"));
+    fireEvent.change(
+      screen.getByPlaceholderText(t("aidpKnowledge.kbNamePlaceholder")),
+      { target: { value: "ChangedName" } },
+    );
+    const tree = await openGrantDialog();
+    check(tree, "Group A");
+    await choose(
+      screen.getByRole("combobox", {
+        name: t("resourceGrant.permissionFor", { name: "Group A" }),
+      }),
+      t("resourceGrant.actions.edit"),
+    );
+    confirmGrantDialog(tree);
+    expect(
+      await screen.findByText(summary(1, "Group A", 1, 0)),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: t("common.confirm") }));
+    await waitFor(() => expect(results).toHaveLength(1));
+    // The grant and the changed metadata are saved together through the
+    // permissions endpoint.
+    expect(matching(permissionPath, "PATCH")[0].body).toEqual({
+      grant: { scope: "groups", items: [{ group_id: 1, action: "edit" }] },
+      name: "ChangedName",
+    });
+    expect(matching(detailPath, "PUT")).toHaveLength(0);
+    expect(results[0]).toMatchObject({
+      kds_name: "ChangedName",
+      ingroup_permission: "EDIT",
+      group_ids: [1],
+      resource_status: "ACTIVE",
+    });
+    await screen.findByText(t("aidpKnowledge.updateKbSuccess"));
+    view.unmount();
+
+    // When AIDP rejects the metadata, the grant is still saved and the
+    // original name and description stay in place.
+    metadataStatus = "failed";
+    mount(updateModal("metadata", kb, results));
+    await screen.findByText(t("resourceGrant.empty"));
+    fireEvent.change(
+      screen.getByPlaceholderText(t("aidpKnowledge.kbNamePlaceholder")),
+      { target: { value: "ChangedName" } },
+    );
+    const second = await openGrantDialog();
+    check(second, "Group B");
+    confirmGrantDialog(second);
+    expect(
+      await screen.findByText(summary(1, "Group B", 0, 1)),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: t("common.confirm") }));
+    await waitFor(() => expect(results).toHaveLength(2));
+    expect(matching(permissionPath, "PATCH")[1].body).toEqual({
+      grant: { scope: "groups", items: [{ group_id: 2, action: "view" }] },
+      name: "ChangedName",
     });
     expect(results[1]).toMatchObject({
       kds_name: kb.kds_name,
       description: kb.description,
+      ingroup_permission: "READ_ONLY",
+      group_ids: [2],
+      resource_status: kb.resource_status,
     });
     await screen.findByText(t("aidpKnowledge.updateKbMetadataFailed"));
   });
-  it("permission-only update clears groups without submitting metadata", async () => {
-    identity.user!.role = "SU";
+  it("permission-only update replaces the grants without submitting metadata", async () => {
     const results: (typeof kb)[] = [];
-    server.handler = () =>
-      reply({ metadata_status: "not_requested", permissions_saved: true });
+    const original = server.handler;
+    server.handler = (request) => {
+      if (request.url.pathname === grantListPath) return reply(grantList());
+      if (request.url.pathname === permissionPath && request.method === "PATCH")
+        return reply({
+          success: true,
+          permissions_saved: true,
+          metadata_status: "unchanged",
+        });
+      return original(request);
+    };
     mount(
-      <AidpUpdateKbModal
-        open
-        mode="permissions"
-        knowledgeBase={{
-          ...kb,
-          ingroup_permission: "READ_ONLY",
-          group_ids: [1],
-        }}
-        onCancel={() => {}}
-        onSuccess={(value) => results.push(value)}
-      />,
+      updateModal(
+        "permissions",
+        { ...kb, ingroup_permission: "READ_ONLY", group_ids: [1] },
+        results,
+      ),
     );
-    await select(
-      "ingroup_permission",
-      t("aidpKnowledge.createIngroupPermissionPrivate"),
-    );
+    // The saved grants come from the grant list and are summarised.
+    expect(
+      await screen.findByText(summary(1, "Group A", 0, 1)),
+    ).toBeInTheDocument();
+    const tree = await openGrantDialog();
+    expect(within(tree).getAllByText("Group A")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: t("resourceGrant.remove") }));
+    confirmGrantDialog(tree);
+    expect(
+      await screen.findByText(t("resourceGrant.empty")),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: t("common.confirm") }));
     await waitFor(() => expect(results).toHaveLength(1));
+    // Revoking every grant sends the empty grant and no metadata field.
     expect(matching(permissionPath, "PATCH")[0].body).toEqual({
+      grant: { scope: "groups", items: [] },
+    });
+    expect(matching(detailPath, "PUT")).toHaveLength(0);
+    expect(results[0]).toMatchObject({
+      kds_name: kb.kds_name,
+      description: kb.description,
       ingroup_permission: "PRIVATE",
       group_ids: [],
     });
+  });
+  it("a viewer sees the grants but cannot change them", async () => {
+    const results: (typeof kb)[] = [];
+    const original = server.handler;
+    server.handler = (request) =>
+      request.url.pathname === grantListPath
+        ? reply(grantList())
+        : original(request);
+    mount(
+      updateModal(
+        "permissions",
+        { ...kb, permission: "READ_ONLY", group_ids: [1] },
+        results,
+      ),
+    );
+    expect(
+      await screen.findByText(summary(1, "Group A", 0, 1)),
+    ).toBeInTheDocument();
+    // Without edit permission on the knowledge base the grant can only be
+    // viewed and the modal cannot be submitted.
+    expect(
+      screen.getByRole("button", { name: t("common.confirm") }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: t("resourceGrant.view") }));
+    const tree = await screen.findByRole("tree");
+    expect(
+      within(tree)
+        .getByText("Group A")
+        .closest(".ant-tree-treenode")!
+        .querySelector(".ant-tree-checkbox"),
+    ).toHaveClass("ant-tree-checkbox-disabled");
+    expect(
+      screen.getByText(t("resourceGrant.actions.view")),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: t("resourceGrant.remove") }),
+    ).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    fireEvent.click(
+      within(tree.closest('[role="dialog"]') as HTMLElement).getByRole(
+        "button",
+        { name: t("common.close") },
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("tree")).toBeNull());
+    expect(matching(permissionPath, "PATCH")).toHaveLength(0);
+    expect(matching(detailPath, "PUT")).toHaveLength(0);
+    expect(results).toHaveLength(0);
   });
   it("upload preserves multipart, progress, partial errors and successful file size", async () => {
     const closes: number[] = [];

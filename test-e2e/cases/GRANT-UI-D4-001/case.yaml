@@ -5,16 +5,17 @@ case:
   case_id: GRANT-UI-D4-001
   feature_id: GRANT-SDK
   requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
-  business_rule_ids: [GRANT-SDK-RULE-014]
-  title: Configure and inspect knowledge grants in the browser
+  business_rule_ids: [GRANT-SDK-RULE-014, GRANT-SDK-RULE-015, GRANT-SDK-RULE-016, GRANT-SDK-RULE-017, GRANT-SDK-RULE-018]
+  title: Configure and inspect resource grants in the browser
   type: E2E
   priority: P1
   status: active
   automation: manual
-  objective: Verify knowledge creation and edit grants, direct group membership, and the grant list.
+  objective: Verify creation and edit grants, direct group membership, and the grant list in the resource management and selection flows.
   preconditions:
   - Deploy the knowledge grant and group hierarchy changes with the permission migration.
   - Prepare disposable creator and viewer identities, a knowledge base and nested groups.
+  - Deploy the AIDP Mock and prepare a disposable Agent, an MCP service, and an editor group for the skill check.
   test_data: {groups: [parent, child, unrelated], actions: [view, edit]}
   steps:
   - order: 1
@@ -26,9 +27,16 @@ case:
   - order: 3
     action: Sign in as the viewer and open the grant dialog. Open the direct user group grant panel.
     expected: The viewer can inspect the grants without changing them. The group panel shows the granted resource and its action.
+  - order: 4
+    action: Set and save group grants in the AIDP knowledge base, Agent and MCP forms. Sign in as a group member and then as an unrelated tenant member and compare the resource selectors.
+    expected: The group member can select the shared resources at the assigned level and the unrelated member cannot select them. Reopening the forms shows the stored actions.
+  - order: 5
+    action: Create a skill and upload a skill package using separate edit and view group grants. Edit an existing skill as a member of the edit group, inspect its grants, then clear the grants as the creator.
+    expected: Both creation paths save the per-group actions. The editor can save content and inspect the grants in read-only mode. Only the creator or a full-scope caller can clear the grants, and former group members can no longer select the skill.
   expected_results:
   - Draft interactions and resource save have the specified boundaries.
   - Browser group path, resource name and action reflect the saved grants.
+  - The resource selectors and skill grant controls reflect the permissions of the signed-in caller.
   forbidden_side_effects: [Cancelling or confirming the dialog alone performs no resource write.]
   actor: Creator and viewer in the disposable test tenant
   journey: [Open authorized knowledge form, Set group permissions, Save knowledge form, Inspect viewer and group]
@@ -44,3 +52,7 @@ case:
     description: Read-only access and group resource entries display persisted authorization.
     steps: [3]
     expected_results: [2]
+  - id: AC-03
+    description: The AIDP, Agent, MCP and skill pages save grants and the selectors honor them. The skill page distinguishes editing content from managing grants.
+    steps: [4, 5]
+    expected_results: [3]

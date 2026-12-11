@@ -13,6 +13,7 @@ import {
   parseContainerMcpConfigJson,
 } from "@/services/mcpToolsService";
 import { getMcpAddErrorMessage } from "@/lib/mcpTools";
+import { toGrantPayload } from "@/services/resourceGrantService";
 import { checkContainerPortAvailable } from "./useContainerPortAvailability";
 import { McpDeploymentType, McpSource, MCP_TOOLS_QUERY_KEYS } from "@/const/mcpTools";
 import { MCP_SERVERS_QUERY_KEY } from "@/hooks/mcp/useMcpServerList";
@@ -99,6 +100,9 @@ export function useMcpAddLocal({ onSuccess, onContainerStarted, enableOnCreate }
     setSubmitting(true);
     try {
       let mcpId: number | undefined;
+      // Every way of adding a service sends the grant confirmed in the shared
+      // dialog. Without one the service stays with its creator only.
+      const grant = draft.grant ? toGrantPayload(draft.grant) : undefined;
       // Embed creator identity so the "我的" card can display the developer
       const registryJson: Record<string, unknown> = {};
       if (user?.email) {
@@ -126,7 +130,7 @@ export function useMcpAddLocal({ onSuccess, onContainerStarted, enableOnCreate }
 
         const result = await uploadMcpImageStream(
           file, draft.containerPort, trimmedName, envVars,
-          undefined, draft.groupIds?.join(","), draft.ingroupPermission,
+          undefined, grant,
           draft.sharedFields ? JSON.stringify(draft.sharedFields) : undefined,
           (containerId) => onContainerStarted?.(containerId),
         );
@@ -149,8 +153,7 @@ export function useMcpAddLocal({ onSuccess, onContainerStarted, enableOnCreate }
           registry_json: registryJson,
           port: draft.containerPort as number,
           mcp_config: mcpConfig,
-          group_ids: draft.groupIds?.join(",") ?? undefined,
-          ingroup_permission: draft.ingroupPermission ?? undefined,
+          grant,
           shared_fields: draft.sharedFields ?? undefined,
         }, (result) => {
           if (result.container_id) onContainerStarted?.(result.container_id);
@@ -167,8 +170,7 @@ export function useMcpAddLocal({ onSuccess, onContainerStarted, enableOnCreate }
           config_json: configJson,
           registry_json: registryJson,
           enabled: enableOnCreate,
-          group_ids: draft.groupIds?.join(",") ?? undefined,
-          ingroup_permission: draft.ingroupPermission ?? undefined,
+          grant,
           shared_fields: draft.sharedFields ?? undefined,
           ssl_verify: draft.sslVerify ?? true,
         });

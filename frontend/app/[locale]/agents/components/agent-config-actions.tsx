@@ -7,7 +7,12 @@ import { useParams, usePathname, useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { App, Button, Dropdown, Modal, Tooltip, type MenuProps } from "antd";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import {
   Copy,
   FileOutput,
@@ -24,7 +29,10 @@ import A2AServerSettingsPanel from "./a2a/A2AServerSettingsPanel";
 import AgentCallRelationshipModal from "@/components/agent/AgentCallRelationshipModal";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { useAgentInfo } from "@/hooks/agent/useAgentInfo";
+import { TOOLS_QUERY_KEY, fetchToolList } from "@/hooks/agent/useToolList";
 import { getAgentDeleteErrorMessage } from "@/lib/agentDeleteError";
+import { isMcpGrantMissing } from "@/lib/mcpToolGrant";
+import { getResourceNotVisibleMessage } from "@/lib/resourceBindingError";
 import log from "@/lib/logger";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 import { a2aClientService } from "@/services/a2aService";
@@ -46,6 +54,29 @@ import type {
 import { isCurrentVersionListed } from "@/lib/agentRepositoryMine";
 import { useCreateAgentRepositoryListing } from "@/hooks/agentRepository/useAgentRepositoryListings";
 import { AgentApplyListingModal } from "@/components/agent/AgentApplyListingModal";
+
+/**
+ * Ids of the tools of MCP services the user holds no grant for. The Agent
+ * detail does not carry that mark; the tool list does. Empty when the list
+ * cannot be read: the server then refuses the binding and the copy fails.
+ */
+async function loadUnbindableToolIds(
+  queryClient: QueryClient
+): Promise<Set<string>> {
+  try {
+    const catalog = await queryClient.fetchQuery({
+      queryKey: TOOLS_QUERY_KEY,
+      queryFn: fetchToolList,
+      staleTime: 60_000,
+    });
+    return new Set(
+      catalog.filter(isMcpGrantMissing).map((tool) => String(tool.id))
+    );
+  } catch (error) {
+    log.warn("Skip the tool grant check because the tool list failed", error);
+    return new Set();
+  }
+}
 
 export default function AgentConfigActions({
   agent,
@@ -179,9 +210,14 @@ export default function AgentConfigActions({
       }
       const detail = detailResult.data;
       const tools = Array.isArray(detail.tools) ? detail.tools : [];
-      const unavailableTools = tools.filter(
-        (tool: any) => tool && tool.is_available === false
-      );
+      // A tool the user cannot bind to the copy is left out with a warning:
+      // an unavailable one, or one of an MCP service the user holds no grant for.
+      const unbindableIds = await loadUnbindableToolIds(queryClient);
+      const isLeftOut = (tool: any) =>
+        !tool ||
+        tool.is_available === false ||
+        unbindableIds.has(String(tool.id));
+      const unavailableTools = tools.filter(isLeftOut);
       const unavailableToolNames = unavailableTools
         .map(
           (tool: any) =>
@@ -189,7 +225,7 @@ export default function AgentConfigActions({
         )
         .filter((name: string) => Boolean(name));
       const enabledToolIds = tools
-        .filter((tool: any) => tool && tool.is_available !== false)
+        .filter((tool: any) => !isLeftOut(tool))
         .map((tool: any) => Number(tool.id))
         .filter((id: number) => Number.isFinite(id));
       const subAgentIds = (
@@ -268,7 +304,8 @@ export default function AgentConfigActions({
 
       if (!createResult.success || !createResult.data?.agent_id) {
         message.error(
-          getTenantResourceLimitMessage(createResult.error, t) ||
+          getResourceNotVisibleMessage(createResult.error, t) ||
+            getTenantResourceLimitMessage(createResult.error, t) ||
             createResult.message ||
             t("agentConfig.agents.copyFailed")
         );
@@ -277,7 +314,7 @@ export default function AgentConfigActions({
       const newAgentId = Number(createResult.data.agent_id);
 
       for (const tool of tools) {
-        if (!tool || tool.is_available === false) continue;
+        if (isLeftOut(tool)) continue;
         const params =
           tool.initParams?.reduce((acc: Record<string, any>, param: any) => {
             acc[param.name] = param.value;

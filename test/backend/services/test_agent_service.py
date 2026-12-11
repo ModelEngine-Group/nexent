@@ -644,9 +644,11 @@ from management.services.agent.service import (
     _resolve_model_ids_with_fallback,
     clear_agent_new_mark_impl,
 )
-from contracts.constants.constants import STREAM_STATUS_EVENT
+from contracts.constants.constants import PERMISSION_EDIT, PERMISSION_PRIVATE, PERMISSION_READ, STREAM_STATUS_EVENT
 from contracts.constants.environment import RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS
 from contracts.errors.exceptions import AgentRunConcurrencyExceededError, RuntimeCapacityExceededError, RuntimeQueueTimeoutError
+from permissions.grants import GrantAction
+from test.common.agent_grants import AgentGrants
 from test.backend.services.agent_legacy_helpers import (
     delete_related_agent_impl,
     insert_related_agent_impl,
@@ -714,6 +716,10 @@ def test_projection_ignores_malformed_sources_and_keeps_only_valid_automation_pr
 def apply_default_agent_request_fields(request):
     """Populate optional fields used by Agent configuration service logic."""
     request.enabled_skill_ids = None
+    # No grant information at all: existing grants stay untouched.
+    request.grant = None
+    request.group_ids = None
+    request.ingroup_permission = None
     if not hasattr(request, "related_agent_ids"):
         request.related_agent_ids = None
     if not hasattr(request, "related_agents"):
@@ -725,6 +731,15 @@ def apply_default_agent_request_fields(request):
     if not hasattr(request, "greeting_message"):
         request.greeting_message = None
     return request
+
+
+def grant_all(action):
+    """Resolver stub for list tests: every candidate Agent gets the same grant."""
+
+    def resolve(agents, **_kwargs):
+        return {agent["agent_id"]: action for agent in agents}
+
+    return resolve
 
 
 @pytest.mark.asyncio
@@ -957,7 +972,7 @@ async def test_update_agent_info_impl_success(mock_update_agent, mock_query_all_
     request.enabled_tool_ids = None
     apply_default_agent_request_fields(request)
     await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
-    mock_update_agent.assert_called_once_with(123, request, 'test_user')
+    mock_update_agent.assert_called_once_with(123, request, 'test_user', grant_items=None)
 
 
 @pytest.mark.asyncio
@@ -989,7 +1004,7 @@ async def test_cmsr_006_editable_agent_can_disable_protocol_repair_policy():
     with patch('management.services.agent.service.search_agent_info_by_agent_id', return_value={'agent_id': 123, 'tenant_id': 'test_tenant'}), patch('management.services.agent.service.get_user_tenant_by_user_id', return_value={'user_role': 'USER'}), patch('management.services.agent.service.resolve_agent_list_permission', return_value='EDIT'), patch('management.services.agent.service.update_agent') as mock_update:
         result = await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result['agent_id'] == 123
-    mock_update.assert_called_once_with(123, request, 'test_user')
+    mock_update.assert_called_once_with(123, request, 'test_user', grant_items=None)
 
 
 @patch("management.services.agent.management.delete_tools_by_agent_id")
@@ -1389,85 +1404,16 @@ async def test_delete_agent_impl_exception_handling(mock_delete_agent):
     assert "Failed to delete agent" in str(context.value)
 
 
-@patch("management.services.agent.transfer.query_group_ids_by_user")
-def test_get_user_group_ids_success(mock_get_group_ids):
-    """
-    Test successful retrieval of user's group IDs as comma-separated string.
-
-    This test verifies that:
-    1. The _get_user_group_ids function calls get_group_ids_by_user
-    2. Returns a comma-separated string of group IDs
-    3. Uses convert_list_to_string utility function
-    """
-    # Setup
-    from management.services.agent.service import _get_user_group_ids
-
-    mock_get_group_ids.return_value = [1, 2, 3]
-
-    # Execute
-    result = _get_user_group_ids("test_user", "test_tenant")
-
-    # Assert
-    assert result == "1,2,3"
-    mock_get_group_ids.assert_called_once_with("test_user")
-
-
-@patch("management.services.agent.transfer.query_group_ids_by_user")
-def test_get_user_group_ids_empty_groups(mock_get_group_ids):
-    """
-    Test _get_user_group_ids with empty group list.
-
-    This test verifies that:
-    1. When user has no groups, returns empty string
-    """
-    # Setup
-    from management.services.agent.service import _get_user_group_ids
-
-    mock_get_group_ids.return_value = []
-
-    # Execute
-    result = _get_user_group_ids("test_user", "test_tenant")
-
-    # Assert
-    assert result == ""
-    mock_get_group_ids.assert_called_once_with("test_user")
-
-
-@patch("management.services.agent.transfer.query_group_ids_by_user")
-def test_get_user_group_ids_exception_handling(mock_get_group_ids):
-    """
-    Test _get_user_group_ids exception handling.
-
-    This test verifies that:
-    1. When get_group_ids_by_user raises exception, logs warning and returns empty string
-    """
-    # Setup
-    from management.services.agent.service import _get_user_group_ids
-
-    mock_get_group_ids.side_effect = Exception("Database error")
-
-    # Execute
-    result = _get_user_group_ids("test_user", "test_tenant")
-
-    # Assert
-    assert result == ""
-    mock_get_group_ids.assert_called_once_with("test_user")
-
-
-@patch('management.services.agent.transfer.query_group_ids_by_user')
 @patch('management.services.agent.service.create_agent')
 @pytest.mark.asyncio
-async def test_update_agent_info_impl_create_agent_auto_group_ids(mock_create_agent, mock_get_group_ids):
+async def test_update_agent_info_impl_create_agent_without_grant_writes_no_grant(mock_create_agent):
     """
-    Test creating a new agent with automatic group_ids assignment.
+    A new Agent gets no default grant.
 
-    This test verifies that:
-    1. When agent_id is None, a new agent is created
-    2. The group_ids are automatically set to the current user's groups
-    3. The create_agent function is called with the correct parameters including group_ids
+    Creating an Agent no longer shares it with the creator's own groups;
+    ``grant`` on the request is the only source of grants.
     """
     from management.services.agent.service import update_agent_info_impl
-    mock_get_group_ids.return_value = [1, 2, 3]
     mock_create_agent.return_value = {'agent_id': 456}
     request = MagicMock()
     request.agent_id = None
@@ -1486,26 +1432,27 @@ async def test_update_agent_info_impl_create_agent_auto_group_ids(mock_create_ag
     request.enabled_tool_ids = None
     request.related_agent_ids = None
     request.group_ids = None
+    request.ingroup_permission = None
     apply_default_agent_request_fields(request)
     result = await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result['agent_id'] == 456
-    mock_get_group_ids.assert_called_once_with('test_user')
     mock_create_agent.assert_called_once()
-    call_args = mock_create_agent.call_args[1]['agent_info']
-    assert call_args['group_ids'] == '1,2,3'
+    call_kwargs = mock_create_agent.call_args[1]
+    # No grant information in the request means no grant and no group summary on the row.
+    assert call_kwargs['grant_items'] is None
+    assert 'group_ids' not in call_kwargs['agent_info']
+    assert 'ingroup_permission' not in call_kwargs['agent_info']
 
 
 @patch('management.services.agent.service.query_all_agent_info_by_tenant_id')
-@patch('management.services.agent.transfer.query_group_ids_by_user')
 @patch('management.services.agent.service.create_agent')
 @pytest.mark.asyncio
-async def test_update_agent_info_impl_create_agent_resolves_duplicate_names(mock_create_agent, mock_get_group_ids, mock_query_all_agents):
+async def test_update_agent_info_impl_create_agent_resolves_duplicate_names(mock_create_agent, mock_query_all_agents):
     """
     Creating an agent through update_agent_info_impl with a duplicate
     name/display_name must fall back to a unique numeric suffix so the new
     agent stays publishable (same rule as the repository import link).
     """
-    mock_get_group_ids.return_value = []
     mock_create_agent.return_value = {'agent_id': 457}
     mock_query_all_agents.return_value = [{'agent_id': 1, 'name': 'javis_copy', 'display_name': 'Javis副本'}]
     request = MagicMock()
@@ -1809,6 +1756,74 @@ async def test_get_agent_info_impl_converts_group_ids_when_present(
 
     assert result["group_ids"] == [1, 2]
     mock_convert_string_to_list.assert_called_once_with("1,2")
+
+
+def agent_of_another_creator():
+    return {
+        "agent_id": 123, "tenant_id": "test_tenant", "created_by": "other",
+        "group_ids": "7", "ingroup_permission": "EDIT",
+    }
+
+
+def serve_agent_detail(mocker):
+    """Serve the Agent row and its relations without a database."""
+    mocker.patch.object(agent_service, "get_user_tenant_by_user_id", return_value={"user_role": "USER"})
+    mocker.patch.object(agent_service, "search_agent_info_by_agent_id", return_value=agent_of_another_creator())
+    mocker.patch.object(agent_service, "search_tools_for_sub_agent", return_value=[])
+    mocker.patch.object(agent_service, "query_sub_agents_id_list", return_value=[])
+    mocker.patch.object(agent_service, "query_sub_agent_relations", return_value=[])
+
+
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_denies_an_agent_without_a_grant(mocker):
+    """An Agent without a grant is not readable; the legacy group column grants nothing."""
+    grants = AgentGrants(mocker)
+    grants.join("reader", 7, tenant_id="test_tenant")
+    serve_agent_detail(mocker)
+    tools = mocker.patch.object(agent_service, "search_tools_for_sub_agent")
+
+    with pytest.raises(agent_service.ForbiddenError, match="Agent is not accessible"):
+        await get_agent_info_impl(agent_id=123, tenant_id="test_tenant", user_id="reader")
+
+    tools.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grant,expected", [(GrantAction.VIEW, PERMISSION_READ), (GrantAction.EDIT, PERMISSION_EDIT)])
+async def test_get_agent_info_impl_reports_the_grant_of_the_reader(mocker, grant, expected):
+    grants = AgentGrants(mocker)
+    grants.grant(123, grant, tenant_id="test_tenant", user_id="reader")
+    serve_agent_detail(mocker)
+
+    result = await get_agent_info_impl(agent_id=123, tenant_id="test_tenant", user_id="reader")
+
+    assert result["permission"] == expected
+
+
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_inventory_read_opens_every_agent_of_the_tenant(mocker):
+    """The read-only inventory mode reads an Agent without a grant; the route decides who holds it."""
+    grants = AgentGrants(mocker)
+    serve_agent_detail(mocker)
+
+    result = await get_agent_info_impl(
+        agent_id=123, tenant_id="test_tenant", user_id="reader", inventory_read=True,
+    )
+
+    assert result["permission"] == PERMISSION_READ
+    grants.list_for_resource.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_grant_lookup_failure_is_not_an_unchecked_read(mocker):
+    """A failed grant lookup propagates; the Agent is never returned without a permission."""
+    serve_agent_detail(mocker)
+    mocker.patch.object(
+        agent_service, "resolve_agent_list_permission", side_effect=RuntimeError("grant table unavailable"),
+    )
+
+    with pytest.raises(RuntimeError, match="grant table unavailable"):
+        await get_agent_info_impl(agent_id=123, tenant_id="test_tenant", user_id="reader")
 
 
 @patch("management.services.agent.service.SkillService")
@@ -2847,7 +2862,10 @@ async def test_list_agent_page_repository_review_visibility(
     monkeypatch.setattr(
         agent_management, "get_user_tenant_by_user_id", lambda _user_id: {"user_role": role}
     )
-    monkeypatch.setattr(agent_management, "query_group_ids_by_user", lambda _user_id: [])
+    monkeypatch.setattr(
+        agent_management, "resolve_agent_grants",
+        lambda agents, **_kwargs: {agent["agent_id"]: GrantAction.EDIT for agent in agents},
+    )
     monkeypatch.setattr(
         agent_management, "query_agent_list_candidates_by_tenant_id",
         lambda tenant_id, **_kwargs: [
@@ -3086,7 +3104,14 @@ async def test_list_agent_page_filters_visibility_before_count_and_enrichment(mo
         agent_management, "get_user_tenant_by_user_id",
         lambda _user_id: {"user_role": "USER"},
     )
-    monkeypatch.setattr(agent_management, "query_group_ids_by_user", lambda _user_id: [2])
+    # Agents 1 and 2 carry a grant; Agents 3 and 4 have none.
+    monkeypatch.setattr(
+        agent_management, "resolve_agent_grants",
+        lambda agents, **_kwargs: {
+            agent["agent_id"]: {1: GrantAction.EDIT, 2: GrantAction.VIEW}.get(agent["agent_id"])
+            for agent in agents
+        },
+    )
     monkeypatch.setattr(
         agent_management,
         "convert_string_to_list",
@@ -3306,11 +3331,11 @@ def test_order_agents_by_publish_time_degrades_when_version_lookup_fails(monkeyp
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_success(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -3367,7 +3392,7 @@ async def test_list_all_agent_info_impl_success(
     # Configure mocks
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.side_effect = lambda x: (
         [] if not x else [int(i) for i in x.split(",")]
     )
@@ -3412,11 +3437,11 @@ async def test_list_all_agent_info_impl_success(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_emits_is_main_agent(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -3437,7 +3462,7 @@ async def test_list_all_agent_info_impl_emits_is_main_agent(
 
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.side_effect = lambda x: (
         [] if not x else [int(i) for i in x.split(",")]
     )
@@ -3458,11 +3483,11 @@ async def test_list_all_agent_info_impl_emits_is_main_agent(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_is_published_field(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -3516,7 +3541,7 @@ async def test_list_all_agent_info_impl_is_published_field(
     # Configure mocks
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.side_effect = lambda x: (
         [] if not x else [int(i) for i in x.split(",")]
     )
@@ -3550,11 +3575,11 @@ async def test_list_all_agent_info_impl_is_published_field(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_model_cache_miss_fetches_model(
     mock_query_all,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -3576,7 +3601,7 @@ async def test_list_all_agent_info_impl_model_cache_miss_fetches_model(
     ]
 
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.return_value = []
     # Do not mutate model_cache here so that the "model_id not in model_cache" branch runs.
     mock_check_availability.side_effect = lambda *args, **kwargs: (True, [])
@@ -3598,11 +3623,11 @@ async def test_list_all_agent_info_impl_model_cache_miss_fetches_model(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_with_unavailable_tools(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -3641,7 +3666,7 @@ async def test_list_all_agent_info_impl_with_unavailable_tools(
 
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.side_effect = lambda x: (
         [] if not x else [int(i) for i in x.split(",")]
     )
@@ -3701,11 +3726,11 @@ async def test_list_all_agent_info_impl_query_error(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_model_unavailable(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -3728,7 +3753,7 @@ async def test_list_all_agent_info_impl_model_unavailable(
 
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.side_effect = lambda x: (
         [] if not x else [int(i) for i in x.split(",")]
     )
@@ -3754,11 +3779,11 @@ async def test_list_all_agent_info_impl_model_unavailable(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_duplicate_names(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -3789,7 +3814,7 @@ async def test_list_all_agent_info_impl_duplicate_names(
 
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.side_effect = lambda x: (
         [] if not x else [int(i) for i in x.split(",")]
     )
@@ -3822,17 +3847,17 @@ async def test_list_all_agent_info_impl_duplicate_names(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_user_permission_read_only(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
     mock_get_model,
 ):
-    """Test that regular users get READ_ONLY permission for agents they didn't create."""
+    """A regular user gets READ_ONLY for an Agent granted for viewing and EDIT for an editing grant."""
     mock_agents = [
         {
             "agent_id": 1,
@@ -3858,7 +3883,8 @@ async def test_list_all_agent_info_impl_user_permission_read_only(
 
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "USER"}  # Regular user, not admin
-    mock_query_groups.return_value = [1]  # User is in group 1, so can see both agents
+    # Agent 1 is granted for viewing; Agent 2 carries an editing grant.
+    mock_grants.return_value = {1: GrantAction.VIEW, 2: GrantAction.EDIT}
 
     # Mock convert_string_to_list to handle both empty strings and comma-separated values
     # This should match the actual implementation in management.utils.serialization
@@ -3885,10 +3911,10 @@ async def test_list_all_agent_info_impl_user_permission_read_only(
     )
 
     assert len(result) == 2
-    # Agent created by user1 - current_user should have READ_ONLY
+    # A viewing grant is reported as READ_ONLY
     agent1 = next(a for a in result if a["agent_id"] == 1)
     assert agent1["permission"] == "READ_ONLY"
-    # Agent created by current_user - should have EDIT
+    # An editing grant is reported as EDIT
     agent2 = next(a for a in result if a["agent_id"] == 2)
     assert agent2["permission"] == "EDIT"
 
@@ -3898,17 +3924,17 @@ async def test_list_all_agent_info_impl_user_permission_read_only(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
-async def test_list_all_agent_info_impl_group_filtering(
+async def test_list_all_agent_info_impl_grant_filtering(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
     mock_get_model,
 ):
-    """Test that regular users only see agents whose group_ids overlap with their groups."""
+    """Regular users only see the Agents the grant table makes visible."""
     mock_agents = [
         {
             "agent_id": 1,
@@ -3944,14 +3970,12 @@ async def test_list_all_agent_info_impl_group_filtering(
 
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "USER"}  # Regular user
-    mock_query_groups.return_value = [1, 2]  # User is in groups 1 and 2
+    # Agents 1 and 3 carry a grant; Agent 2 has none, whatever its group columns say.
+    mock_grants.return_value = {1: GrantAction.VIEW, 3: GrantAction.VIEW}
 
-    # Mock convert_string_to_list to handle both empty strings and comma-separated values
-    # This should match the actual implementation in management.utils.serialization
     def convert_side_effect(x):
         if not x or (isinstance(x, str) and x.strip() == ""):
             return []
-        # Handle comma-separated string like "1" or "1,2"
         parts = str(x).split(",")
         result = []
         for part in parts:
@@ -3970,8 +3994,7 @@ async def test_list_all_agent_info_impl_group_filtering(
         tenant_id="test_tenant", user_id="regular_user"
     )
 
-    # Should only see Agent 1 (overlaps with user's groups 1,2) and Agent 3 (overlaps with group 1)
-    # Agent 2 should be filtered out (groups 3,4 don't overlap with user's groups 1,2)
+    # Agents 1 and 3 are visible through their grants; Agent 2 has no grant.
     assert len(result) == 2
     agent_ids = [a["agent_id"] for a in result]
     assert 1 in agent_ids
@@ -3984,100 +4007,11 @@ async def test_list_all_agent_info_impl_group_filtering(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
-async def test_list_all_agent_info_impl_creator_can_see_own_agent_without_group_overlap(
-    mock_query_agents,
-    mock_query_groups,
-    mock_get_user_tenant,
-    mock_convert_list,
-    mock_check_availability,
-    mock_get_model,
-):
-    """Test that users can see agents they created even if group_ids don't overlap."""
-    mock_agents = [
-        {
-            "agent_id": 1,
-            "name": "Agent 1",
-            "display_name": "Display Agent 1",
-            "description": "Agent created by current_user, but in different groups",
-            "enabled": True,
-            "group_ids": "5,6",  # Different groups from user's groups [1, 2]
-            "created_by": "current_user",  # User is the creator
-            "create_time": 1,
-        },
-        {
-            "agent_id": 2,
-            "name": "Agent 2",
-            "display_name": "Display Agent 2",
-            "description": "Agent not created by current_user, no group overlap",
-            "enabled": True,
-            "group_ids": "7,8",  # Different groups from user's groups [1, 2]
-            "created_by": "other_user",  # User is NOT the creator
-            "create_time": 2,
-        },
-        {
-            "agent_id": 3,
-            "name": "Agent 3",
-            "display_name": "Display Agent 3",
-            "description": "Agent with group overlap",
-            "enabled": True,
-            "group_ids": "1,9",  # Overlaps with user's group 1
-            "created_by": "another_user",
-            "create_time": 3,
-        },
-    ]
-
-    mock_query_agents.return_value = mock_agents
-    mock_get_user_tenant.return_value = {"user_role": "USER"}  # Regular user
-    mock_query_groups.return_value = [1, 2]  # User is in groups 1 and 2
-
-    # Mock convert_string_to_list to handle both empty strings and comma-separated values
-    def convert_side_effect(x):
-        if not x or (isinstance(x, str) and x.strip() == ""):
-            return []
-        parts = str(x).split(",")
-        result = []
-        for part in parts:
-            stripped = part.strip()
-            if stripped and stripped.isdigit():
-                result.append(int(stripped))
-        return result
-
-    mock_convert_list.side_effect = convert_side_effect
-
-    # Mock check_agent_availability to return (is_available, unavailable_reasons)
-    mock_check_availability.return_value = (True, [])
-    mock_get_model.return_value = None
-
-    result = await list_all_agent_info_impl(
-        tenant_id="test_tenant", user_id="current_user"
-    )
-
-    # Should see:
-    # - Agent 1: created by current_user (creators can always see their own agents, even without group overlap)
-    # - Agent 3: groups overlap (1 is in both user's groups and agent's groups)
-    # Should NOT see:
-    # - Agent 2: not created by current_user AND groups don't overlap
-    assert len(result) == 2
-    agent_ids = [a["agent_id"] for a in result]
-    assert 1 in agent_ids, "Agent 1 should be visible because user is the creator"
-    assert 3 in agent_ids, "Agent 3 should be visible because groups overlap"
-    assert 2 not in agent_ids, (
-        "Agent 2 should be filtered out (not creator and no group overlap)"
-    )
-
-
-@pytest.mark.asyncio
-@patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_disabled_agents_filtered(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -4109,8 +4043,7 @@ async def test_list_all_agent_info_impl_disabled_agents_filtered(
 
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    # For admin users, query_group_ids_by_user is not called, but we still need to mock it
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.return_value = []
     # Mock check_agent_availability to return (is_available, unavailable_reasons)
     mock_check_availability.return_value = (True, [])
@@ -4131,115 +4064,26 @@ async def test_list_all_agent_info_impl_disabled_agents_filtered(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
-async def test_list_all_agent_info_impl_group_query_error_handled(
+async def test_list_all_agent_info_impl_grant_lookup_failure_fails_closed(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
     mock_get_model,
 ):
-    """Test that group query errors are handled gracefully - admin users are not affected."""
-    mock_agents = [
-        {
-            "agent_id": 1,
-            "name": "Agent 1",
-            "display_name": "Display Agent 1",
-            "description": "Test agent",
-            "enabled": True,
-            "group_ids": "",
-            "created_by": "user1",
-            "create_time": 1,
-        }
+    """A failed grant lookup raises instead of listing Agents whose access is unknown."""
+    mock_query_agents.return_value = [
+        {"agent_id": 1, "name": "Agent 1", "enabled": True, "created_by": "user1", "create_time": 1},
     ]
-
-    mock_query_agents.return_value = mock_agents
-    # Use ADMIN user - group query errors don't affect admin users since they bypass group filtering
-    mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    # For admin users, query_group_ids_by_user is not called (can_edit_all is True)
-    # But if it were called and failed, it should be handled gracefully
-    mock_query_groups.side_effect = Exception("Database error")  # Simulate error
-    mock_convert_list.return_value = []
-    # Mock check_agent_availability to return (is_available, unavailable_reasons)
-    mock_check_availability.return_value = (True, [])
-    mock_get_model.return_value = None
-
-    # Should not raise exception, but should handle gracefully
-    # Admin users bypass group filtering, so they should see all agents
-    result = await list_all_agent_info_impl(
-        tenant_id="test_tenant", user_id="admin_user"
-    )
-
-    # Admin users should still see agents even if group query fails
-    assert len(result) == 1
-    assert result[0]["agent_id"] == 1
-
-
-@pytest.mark.asyncio
-@patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
-async def test_list_all_agent_info_impl_group_query_error_for_user_role(
-    mock_query_agents,
-    mock_query_groups,
-    mock_get_user_tenant,
-    mock_convert_list,
-    mock_check_availability,
-    mock_get_model,
-):
-    """Test that group query errors are handled gracefully for USER/DEV roles - covers lines 1274-1278."""
-    mock_agents = [
-        {
-            "agent_id": 1,
-            "name": "Agent 1",
-            "display_name": "Display Agent 1",
-            "description": "Test agent",
-            "enabled": True,
-            "group_ids": "1,2",
-            "created_by": "other_user",  # Different from user_id to test filtering logic
-            "create_time": 1,
-        }
-    ]
-
-    mock_query_agents.return_value = mock_agents
-    # Use USER role - group query errors should be handled gracefully
     mock_get_user_tenant.return_value = {"user_role": "USER"}
-    # Simulate exception when querying group IDs - this should trigger lines 1274-1278
-    mock_query_groups.side_effect = Exception("Database connection error")
+    mock_grants.side_effect = RuntimeError("grant store unavailable")
 
-    # Mock convert_string_to_list to handle comma-separated values
-    def convert_side_effect(x):
-        if not x or (isinstance(x, str) and x.strip() == ""):
-            return []
-        parts = str(x).split(",")
-        result = []
-        for part in parts:
-            stripped = part.strip()
-            if stripped and stripped.isdigit():
-                result.append(int(stripped))
-        return result
-
-    mock_convert_list.side_effect = convert_side_effect
-
-    # Mock check_agent_availability to return (is_available, unavailable_reasons)
-    mock_check_availability.return_value = (True, [])
-    mock_get_model.return_value = None
-
-    # Should not raise exception, but should handle gracefully
-    # When group query fails, user_group_ids is set to empty set
-    # Agent is not created by user1, so it should be filtered out (no group overlap and not creator)
-    result = await list_all_agent_info_impl(tenant_id="test_tenant", user_id="user1")
-
-    # Since user_group_ids is empty set (due to exception) and user is not the creator,
-    # agent should be filtered out according to line 1328 logic
-    assert len(result) == 0
-    # Verify that query_group_ids_by_user was called (to trigger the exception)
-    mock_query_groups.assert_called_once_with("user1")
+    with pytest.raises(ValueError, match="Failed to query all agent info"):
+        await list_all_agent_info_impl(tenant_id="test_tenant", user_id="user1")
+    mock_convert_list.assert_not_called()
 
 
 @patch("management.services.agent.transfer.query_sub_agents_id_list")
@@ -5181,11 +5025,11 @@ def test_insert_related_agent_impl_failure_returns_400():
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_with_disabled_agents(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -5234,7 +5078,7 @@ async def test_list_all_agent_info_impl_with_disabled_agents(
 
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.side_effect = lambda x: (
         [] if not x else [int(i) for i in x.split(",")]
     )
@@ -5269,11 +5113,11 @@ async def test_list_all_agent_info_impl_with_disabled_agents(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_all_disabled_agents(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -5312,7 +5156,7 @@ async def test_list_all_agent_info_impl_all_disabled_agents(
 
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.return_value = []
     mock_check_availability.return_value = (True, [])
     mock_get_model.return_value = None
@@ -5739,7 +5583,7 @@ async def test_import_agent_model_name_consistency(
     # Track what was passed to create_agent
     captured_agent_info = {}
 
-    def capture_agent_info(agent_info, tenant_id, user_id):
+    def capture_agent_info(agent_info, tenant_id, user_id, **kwargs):
         captured_agent_info.update(agent_info)
         return {"agent_id": 888}
 
@@ -6550,7 +6394,7 @@ async def test_import_agent_all_model_fields_in_database(
     mock_get_model_id.side_effect = [5, 4]
 
     # Mock create_agent to return the agent info as it would be inserted
-    def mock_create_agent_impl(agent_info, tenant_id, user_id):
+    def mock_create_agent_impl(agent_info, tenant_id, user_id, **kwargs):
         return {
             "agent_id": 666,
             **agent_info,  # Simulate returning all fields that were passed in
@@ -6718,7 +6562,7 @@ async def test_import_agent_impl_dfs_import_order(monkeypatch):
     export_data = ExportAndImportDataFormat(agent_id=1, agent_info={'1': root_agent, '2': child_agent}, mcp_info=[])
     imported_ids = []
 
-    async def fake_import_agent_by_agent_id(import_agent_info, tenant_id, user_id, skip_duplicate_regeneration=False, resolve_name_conflicts=False):
+    async def fake_import_agent_by_agent_id(import_agent_info, tenant_id, user_id, skip_duplicate_regeneration=False, resolve_name_conflicts=False, **kwargs):
         new_id = 100 + import_agent_info.agent_id
         imported_ids.append(import_agent_info.agent_id)
         return new_id
@@ -8120,19 +7964,23 @@ async def test_clear_agent_new_mark_impl_with_special_characters():
         )
 
 
-# Tests for ingroup_permission and group_ids functionality
+# The legacy group fields of a create request are converted into grants.
 @patch('management.services.agent.service.create_or_update_tool_by_tool_info')
 @patch('management.db.tool.repository.query_tool_instances_by_id')
 @patch('management.services.agent.transfer.query_all_tools')
 @patch('management.services.agent.service.create_agent')
-@patch('management.services.agent.service.convert_list_to_string')
-@patch('management.services.agent.service._get_user_group_ids')
 @pytest.mark.asyncio
-async def test_update_agent_info_impl_create_agent_with_ingroup_permission(mock_get_user_group_ids, mock_convert_list_to_string, mock_create_agent, mock_query_all_tools, mock_query_tool_instances_by_id, mock_create_or_update_tool):
-    """Test creating agent with ingroup_permission set."""
-    from contracts.constants.constants import PERMISSION_READ, PERMISSION_EDIT, PERMISSION_PRIVATE
-    mock_get_user_group_ids.return_value = '1,2,3'
-    mock_convert_list_to_string.return_value = '1,2'
+@pytest.mark.parametrize(("group_ids", "permission", "expected"), [
+    ([1, 2], PERMISSION_READ, [(1, "view"), (2, "view")]),
+    ([3], PERMISSION_EDIT, [(3, "edit")]),
+    (None, None, None),
+])
+async def test_update_agent_info_impl_create_agent_converts_legacy_group_fields(
+    mock_create_agent, mock_query_all_tools, mock_query_tool_instances_by_id,
+    mock_create_or_update_tool, group_ids, permission, expected,
+):
+    """``group_ids`` with ``ingroup_permission`` of a create request become its grants."""
+    from management.services.agent.service import update_agent_info_impl
     mock_create_agent.return_value = {'agent_id': 123}
     request = MagicMock()
     request.agent_id = None
@@ -8151,51 +7999,28 @@ async def test_update_agent_info_impl_create_agent_with_ingroup_permission(mock_
     request.enabled = True
     request.enabled_tool_ids = None
     request.related_agent_ids = None
-    request.group_ids = [1, 2]
-    request.ingroup_permission = PERMISSION_READ
     apply_default_agent_request_fields(request)
+    # The legacy group fields are the only grant information in this request.
+    request.group_ids = group_ids
+    request.ingroup_permission = permission
     result = await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result['agent_id'] == 123
-    call_args = mock_create_agent.call_args[1]['agent_info']
-    assert call_args['ingroup_permission'] == PERMISSION_READ
-    assert call_args['group_ids'] == '1,2'
+    assert mock_create_agent.call_args[1]['grant_items'] == expected
 
 
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
-@patch('management.db.tool.repository.query_tool_instances_by_id')
-@patch('management.services.agent.transfer.query_all_tools')
-@patch('management.services.agent.service.create_agent')
-@patch('management.services.agent.service._get_user_group_ids')
-@pytest.mark.asyncio
-async def test_update_agent_info_impl_create_agent_with_ingroup_permission_none(mock_get_user_group_ids, mock_create_agent, mock_query_all_tools, mock_query_tool_instances_by_id, mock_create_or_update_tool):
-    """Test creating agent with ingroup_permission None."""
-    mock_get_user_group_ids.return_value = '1,2,3'
-    mock_create_agent.return_value = {'agent_id': 456}
-    request = MagicMock()
-    request.agent_id = None
-    request.name = 'Test Agent'
-    request.display_name = 'Test Display'
-    request.description = 'Test description'
-    request.business_description = None
-    request.author = None
-    request.model_id = None
-    request.model_name = None
-    request.business_logic_model_id = None
-    request.business_logic_model_name = None
-    request.max_steps = None
-    request.provide_run_summary = None
-    request.prompt = None
-    request.enabled = True
-    request.enabled_tool_ids = None
-    request.related_agent_ids = None
-    request.group_ids = None
-    request.ingroup_permission = None
-    apply_default_agent_request_fields(request)
-    result = await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
-    assert result['agent_id'] == 456
-    call_args = mock_create_agent.call_args[1]['agent_info']
-    assert call_args['ingroup_permission'] is None
-    assert call_args['group_ids'] == '1,2,3'
+def _list_agent(agent_id, created_by, **extra):
+    """One enabled Agent row; the legacy group columns are only data for the list."""
+    return {
+        "agent_id": agent_id, "name": f"Agent {agent_id}", "display_name": f"Display Agent {agent_id}",
+        "description": "", "enabled": True, "group_ids": "1,2", "ingroup_permission": PERMISSION_EDIT,
+        "created_by": created_by, "create_time": agent_id, **extra,
+    }
+
+
+def _prepare_agent_list(mock_convert_list, mock_check_availability, mock_get_model):
+    mock_convert_list.side_effect = lambda value: [int(part) for part in value.split(",") if part]
+    mock_check_availability.return_value = (True, [])
+    mock_get_model.return_value = None
 
 
 @pytest.mark.asyncio
@@ -8203,122 +8028,46 @@ async def test_update_agent_info_impl_create_agent_with_ingroup_permission_none(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
-async def test_list_all_agent_info_impl_creator_with_private_permission_no_group_overlap(
+async def test_list_all_agent_info_impl_visibility_and_permission_follow_the_grant_table(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
     mock_get_model,
 ):
-    """Test that creators cannot see their own agents if no group overlap, even with PRIVATE permission."""
-    from contracts.constants.constants import PERMISSION_PRIVATE
+    """Only the grant table decides which Agents are visible and with which permission.
 
-    mock_agents = [
-        {
-            "agent_id": 1,
-            "name": "Agent 1",
-            "display_name": "Display Agent 1",
-            "description": "Agent with PRIVATE permission, created by current_user, but no group overlap",
-            "enabled": True,
-            "group_ids": "5,6",  # No overlap with user's groups [1, 2]
-            "ingroup_permission": PERMISSION_PRIVATE,
-            "created_by": "current_user",
-            "create_time": 1,
-        },
+    The legacy ``group_ids`` and ``ingroup_permission`` columns of the rows claim
+    that members of groups 1 and 2 may edit; the list does not consult them.
+    """
+    mock_query_agents.return_value = [
+        _list_agent(1, "other_user", group_ids="5,6", ingroup_permission=PERMISSION_PRIVATE),
+        _list_agent(2, "other_user"),
+        _list_agent(3, "other_user"),
+        _list_agent(4, "current_user"),
+        _list_agent(5, "current_user"),
     ]
-
-    mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "USER"}
-    mock_query_groups.return_value = [1, 2]
+    mock_grants.return_value = {
+        1: GrantAction.EDIT, 2: GrantAction.VIEW, 3: None, 4: GrantAction.EDIT, 5: None,
+    }
+    _prepare_agent_list(mock_convert_list, mock_check_availability, mock_get_model)
 
-    def convert_side_effect(x):
-        if not x or (isinstance(x, str) and x.strip() == ""):
-            return []
-        parts = str(x).split(",")
-        result = []
-        for part in parts:
-            stripped = part.strip()
-            if stripped and stripped.isdigit():
-                result.append(int(stripped))
-        return result
+    result = await list_all_agent_info_impl(tenant_id="test_tenant", user_id="current_user")
 
-    mock_convert_list.side_effect = convert_side_effect
-
-    mock_check_availability.return_value = (True, [])
-    mock_get_model.return_value = None
-
-    result = await list_all_agent_info_impl(
-        tenant_id="test_tenant", user_id="current_user"
-    )
-
-    # Creator can see their own agent even if no group overlap and permission is PRIVATE
-    assert len(result) == 1
-    agent_ids = [a["agent_id"] for a in result]
-    assert 1 in agent_ids, "Agent 1 should be visible because user is the creator"
-
-
-@pytest.mark.asyncio
-@patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
-async def test_list_all_agent_info_impl_creator_with_private_permission_with_group_overlap(
-    mock_query_agents,
-    mock_query_groups,
-    mock_get_user_tenant,
-    mock_convert_list,
-    mock_check_availability,
-    mock_get_model,
-):
-    """Test that creators can see their own agents with PRIVATE permission if there is group overlap."""
-    from contracts.constants.constants import PERMISSION_PRIVATE
-
-    mock_agents = [
-        {
-            "agent_id": 1,
-            "name": "Agent 1",
-            "display_name": "Display Agent 1",
-            "description": "Agent with PRIVATE permission, created by current_user, with group overlap",
-            "enabled": True,
-            "group_ids": "1,6",  # Overlaps with user's group 1
-            "ingroup_permission": PERMISSION_PRIVATE,
-            "created_by": "current_user",
-            "create_time": 1,
-        },
+    # An editing grant is EDIT, a viewing grant READ_ONLY and no grant means hidden,
+    # whoever created the Agent and whatever the group columns say.
+    assert [(agent["agent_id"], agent["permission"]) for agent in result] == [
+        (1, PERMISSION_EDIT), (2, PERMISSION_READ), (4, PERMISSION_EDIT),
     ]
-
-    mock_query_agents.return_value = mock_agents
-    mock_get_user_tenant.return_value = {"user_role": "USER"}
-    mock_query_groups.return_value = [1, 2]
-
-    def convert_side_effect(x):
-        if not x or (isinstance(x, str) and x.strip() == ""):
-            return []
-        parts = str(x).split(",")
-        result = []
-        for part in parts:
-            stripped = part.strip()
-            if stripped and stripped.isdigit():
-                result.append(int(stripped))
-        return result
-
-    mock_convert_list.side_effect = convert_side_effect
-
-    mock_check_availability.return_value = (True, [])
-    mock_get_model.return_value = None
-
-    result = await list_all_agent_info_impl(
-        tenant_id="test_tenant", user_id="current_user"
-    )
-
-    # Creator can see their own agent with PRIVATE permission if there is group overlap
-    assert len(result) == 1
-    assert result[0]["agent_id"] == 1
+    # The group columns are still reported as data, but they grant nothing.
+    assert [agent["group_ids"] for agent in result] == [[5, 6], [1, 2], [1, 2]]
+    call = mock_grants.call_args
+    assert [agent["agent_id"] for agent in call.args[0]] == [1, 2, 3, 4, 5]
+    assert call.kwargs == {"user_id": "current_user", "user_role": ("USER",)}
 
 
 @pytest.mark.asyncio
@@ -8326,320 +8075,28 @@ async def test_list_all_agent_info_impl_creator_with_private_permission_with_gro
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
-async def test_list_all_agent_info_impl_non_creator_with_private_permission_hidden(
-    mock_query_agents,
-    mock_query_groups,
-    mock_get_user_tenant,
-    mock_convert_list,
-    mock_check_availability,
-    mock_get_model,
-):
-    """Test that non-creators cannot see agents with PRIVATE permission even with group overlap."""
-    from contracts.constants.constants import PERMISSION_PRIVATE
-
-    mock_agents = [
-        {
-            "agent_id": 1,
-            "name": "Agent 1",
-            "display_name": "Display Agent 1",
-            "description": "Agent with PRIVATE permission, not created by current_user",
-            "enabled": True,
-            "group_ids": "1,2",  # Overlaps with user's groups [1, 2]
-            "ingroup_permission": PERMISSION_PRIVATE,
-            "created_by": "other_user",
-            "create_time": 1,
-        },
-    ]
-
-    mock_query_agents.return_value = mock_agents
-    mock_get_user_tenant.return_value = {"user_role": "USER"}
-    mock_query_groups.return_value = [1, 2]
-
-    def convert_side_effect(x):
-        if not x or (isinstance(x, str) and x.strip() == ""):
-            return []
-        parts = str(x).split(",")
-        result = []
-        for part in parts:
-            stripped = part.strip()
-            if stripped and stripped.isdigit():
-                result.append(int(stripped))
-        return result
-
-    mock_convert_list.side_effect = convert_side_effect
-
-    mock_check_availability.return_value = (True, [])
-    mock_get_model.return_value = None
-
-    result = await list_all_agent_info_impl(
-        tenant_id="test_tenant", user_id="current_user"
-    )
-
-    # Non-creator should NOT see agent with PRIVATE permission even with group overlap
-    assert len(result) == 0
-
-
-@pytest.mark.asyncio
-@patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
-async def test_list_all_agent_info_impl_permission_assignment_creator_gets_edit(
-    mock_query_agents,
-    mock_query_groups,
-    mock_get_user_tenant,
-    mock_convert_list,
-    mock_check_availability,
-    mock_get_model,
-):
-    """Test that creators get PERMISSION_EDIT regardless of ingroup_permission."""
-    from contracts.constants.constants import PERMISSION_READ, PERMISSION_EDIT
-
-    mock_agents = [
-        {
-            "agent_id": 1,
-            "name": "Agent 1",
-            "display_name": "Display Agent 1",
-            "description": "Agent created by current_user",
-            "enabled": True,
-            "group_ids": "1,2",
-            "ingroup_permission": PERMISSION_READ,  # Even with READ permission
-            "created_by": "current_user",
-            "create_time": 1,
-        },
-    ]
-
-    mock_query_agents.return_value = mock_agents
-    mock_get_user_tenant.return_value = {"user_role": "USER"}
-    mock_query_groups.return_value = [1, 2]
-
-    def convert_side_effect(x):
-        if not x or (isinstance(x, str) and x.strip() == ""):
-            return []
-        parts = str(x).split(",")
-        result = []
-        for part in parts:
-            stripped = part.strip()
-            if stripped and stripped.isdigit():
-                result.append(int(stripped))
-        return result
-
-    mock_convert_list.side_effect = convert_side_effect
-
-    mock_check_availability.return_value = (True, [])
-    mock_get_model.return_value = None
-
-    result = await list_all_agent_info_impl(
-        tenant_id="test_tenant", user_id="current_user"
-    )
-
-    assert len(result) == 1
-    assert result[0]["permission"] == PERMISSION_EDIT  # Creator gets EDIT
-
-
-@pytest.mark.asyncio
-@patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
-async def test_list_all_agent_info_impl_permission_assignment_non_creator_uses_ingroup_permission(
-    mock_query_agents,
-    mock_query_groups,
-    mock_get_user_tenant,
-    mock_convert_list,
-    mock_check_availability,
-    mock_get_model,
-):
-    """Test that non-creators use ingroup_permission when set."""
-    from contracts.constants.constants import PERMISSION_READ, PERMISSION_EDIT
-
-    mock_agents = [
-        {
-            "agent_id": 1,
-            "name": "Agent 1",
-            "display_name": "Display Agent 1",
-            "description": "Agent not created by current_user",
-            "enabled": True,
-            "group_ids": "1,2",
-            "ingroup_permission": PERMISSION_EDIT,  # Set to EDIT
-            "created_by": "other_user",
-            "create_time": 1,
-        },
-        {
-            "agent_id": 2,
-            "name": "Agent 2",
-            "display_name": "Display Agent 2",
-            "description": "Agent with READ permission",
-            "enabled": True,
-            "group_ids": "1,2",
-            "ingroup_permission": PERMISSION_READ,  # Set to READ
-            "created_by": "other_user",
-            "create_time": 2,
-        },
-        {
-            "agent_id": 3,
-            "name": "Agent 3",
-            "display_name": "Display Agent 3",
-            "description": "Agent with None permission",
-            "enabled": True,
-            "group_ids": "1,2",
-            "ingroup_permission": None,  # None should default to READ
-            "created_by": "other_user",
-            "create_time": 3,
-        },
-    ]
-
-    mock_query_agents.return_value = mock_agents
-    mock_get_user_tenant.return_value = {"user_role": "USER"}
-    mock_query_groups.return_value = [1, 2]
-
-    def convert_side_effect(x):
-        if not x or (isinstance(x, str) and x.strip() == ""):
-            return []
-        parts = str(x).split(",")
-        result = []
-        for part in parts:
-            stripped = part.strip()
-            if stripped and stripped.isdigit():
-                result.append(int(stripped))
-        return result
-
-    mock_convert_list.side_effect = convert_side_effect
-
-    mock_check_availability.return_value = (True, [])
-    mock_get_model.return_value = None
-
-    result = await list_all_agent_info_impl(
-        tenant_id="test_tenant", user_id="current_user"
-    )
-
-    assert len(result) == 3
-    agent1 = next(a for a in result if a["agent_id"] == 1)
-    agent2 = next(a for a in result if a["agent_id"] == 2)
-    agent3 = next(a for a in result if a["agent_id"] == 3)
-    assert agent1["permission"] == PERMISSION_EDIT
-    assert agent2["permission"] == PERMISSION_READ
-    assert agent3["permission"] == PERMISSION_READ  # None defaults to READ
-
-
-@pytest.mark.asyncio
-@patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
-async def test_list_all_agent_info_impl_admin_gets_edit_permission(
-    mock_query_agents,
-    mock_query_groups,
-    mock_get_user_tenant,
-    mock_convert_list,
-    mock_check_availability,
-    mock_get_model,
-):
-    """Test that admin users (can_edit_all) get PERMISSION_EDIT regardless of ingroup_permission."""
-    from contracts.constants.constants import PERMISSION_READ, PERMISSION_EDIT
-
-    mock_agents = [
-        {
-            "agent_id": 1,
-            "name": "Agent 1",
-            "display_name": "Display Agent 1",
-            "description": "Agent with READ permission",
-            "enabled": True,
-            "group_ids": "1,2",
-            "ingroup_permission": PERMISSION_READ,
-            "created_by": "other_user",
-            "create_time": 1,
-        },
-    ]
-
-    mock_query_agents.return_value = mock_agents
-    mock_get_user_tenant.return_value = {"user_role": "ADMIN"}  # Admin role
-    mock_query_groups.return_value = []
-
-    def convert_side_effect(x):
-        if not x or (isinstance(x, str) and x.strip() == ""):
-            return []
-        parts = str(x).split(",")
-        result = []
-        for part in parts:
-            stripped = part.strip()
-            if stripped and stripped.isdigit():
-                result.append(int(stripped))
-        return result
-
-    mock_convert_list.side_effect = convert_side_effect
-
-    mock_check_availability.return_value = (True, [])
-    mock_get_model.return_value = None
-
-    result = await list_all_agent_info_impl(
-        tenant_id="test_tenant", user_id="admin_user"
-    )
-
-    assert len(result) == 1
-    assert result[0]["permission"] == PERMISSION_EDIT  # Admin gets EDIT
-
-
-@pytest.mark.asyncio
-@patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_asset_owner_agent_read_only_for_admin(
     mock_query_agents,
-    mock_query_groups,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
     mock_get_model,
 ):
-    """ASSET_OWNER-scoped agents are READ_ONLY for non-ASSET_OWNER roles even when admin."""
-    from contracts.constants.constants import ASSET_OWNER_TENANT_ID, PERMISSION_EDIT, PERMISSION_READ
+    """An Agent of the asset tenant is READ_ONLY for an ADMIN, who otherwise edits everything.
 
-    mock_agents = [
-        {
-            "agent_id": 99,
-            "name": "Asset Agent",
-            "display_name": "Asset Agent",
-            "description": "Asset owner scoped",
-            "enabled": True,
-            "group_ids": "1",
-            "ingroup_permission": PERMISSION_EDIT,
-            "created_by": "admin_user",
-            "tenant_id": ASSET_OWNER_TENANT_ID,
-            "create_time": 1,
-        },
-    ]
+    The real resolver is used: ADMIN has full scope and never reads the grant table,
+    and the asset rule still caps the result.
+    """
+    from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 
-    mock_query_agents.return_value = mock_agents
+    mock_query_agents.return_value = [_list_agent(99, "admin_user", tenant_id=ASSET_OWNER_TENANT_ID)]
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = [1]
+    _prepare_agent_list(mock_convert_list, mock_check_availability, mock_get_model)
 
-    def convert_side_effect(x):
-        if not x or (isinstance(x, str) and x.strip() == ""):
-            return []
-        return [int(p.strip()) for p in str(x).split(",") if p.strip().isdigit()]
+    result = await list_all_agent_info_impl(tenant_id=ASSET_OWNER_TENANT_ID, user_id="admin_user")
 
-    mock_convert_list.side_effect = convert_side_effect
-    mock_check_availability.return_value = (True, [])
-    mock_get_model.return_value = None
-
-    result = await list_all_agent_info_impl(
-        tenant_id=ASSET_OWNER_TENANT_ID, user_id="admin_user"
-    )
-
-    assert len(result) == 1
-    assert result[0]["permission"] == PERMISSION_READ
+    assert [(agent["agent_id"], agent["permission"]) for agent in result] == [(99, PERMISSION_READ)]
 
 
 def _mock_get_agent_info_impl_dependencies(
@@ -8685,13 +8142,12 @@ async def test_get_agent_info_impl_asset_owner_agent_read_only_for_admin(
     mock_skill_service,
 ):
     """ASSET_OWNER-scoped agent detail is READ_ONLY for ADMIN viewers."""
-    from contracts.constants.constants import ASSET_OWNER_TENANT_ID, PERMISSION_EDIT, PERMISSION_READ
+    from contracts.constants.constants import ASSET_OWNER_TENANT_ID, PERMISSION_READ
 
     agent_info = {
         "agent_id": 99,
         "tenant_id": ASSET_OWNER_TENANT_ID,
         "created_by": "admin_user",
-        "ingroup_permission": PERMISSION_EDIT,
     }
     _mock_get_agent_info_impl_dependencies(
         mock_search_agent_info,
@@ -8732,15 +8188,20 @@ async def test_get_agent_info_impl_asset_owner_agent_read_only_for_dev(
     mock_check_availability,
     mock_query_external_sub_agents,
     mock_skill_service,
+    mocker,
 ):
-    """ASSET_OWNER-scoped agent detail is READ_ONLY for DEV even with ingroup EDIT."""
-    from contracts.constants.constants import ASSET_OWNER_TENANT_ID, PERMISSION_EDIT, PERMISSION_READ
+    """ASSET_OWNER-scoped agent detail is READ_ONLY for DEV even with an editing grant."""
+    from contracts.constants.constants import ASSET_OWNER_TENANT_ID, PERMISSION_READ
+    from infrastructure import agent_debug_access
 
+    mocker.patch.object(agent_debug_access, "has_full_scope", return_value=False)
+    mocker.patch.object(agent_debug_access, "has_any_role", return_value=False)
+    # The DEV user holds an editing grant through the grant table.
+    mocker.patch.object(agent_debug_access.grant_storage, "access", return_value=GrantAction.EDIT)
     agent_info = {
         "agent_id": 99,
         "tenant_id": ASSET_OWNER_TENANT_ID,
         "created_by": "asset_owner_user",
-        "ingroup_permission": PERMISSION_EDIT,
     }
     _mock_get_agent_info_impl_dependencies(
         mock_search_agent_info,
@@ -8783,13 +8244,12 @@ async def test_get_agent_info_impl_asset_owner_role_gets_edit(
     mock_skill_service,
 ):
     """ASSET_OWNER role creator retains EDIT on ASSET_OWNER-scoped agent detail."""
-    from contracts.constants.constants import ASSET_OWNER_ROLE, ASSET_OWNER_TENANT_ID, PERMISSION_EDIT, PERMISSION_READ
+    from contracts.constants.constants import ASSET_OWNER_ROLE, ASSET_OWNER_TENANT_ID, PERMISSION_EDIT
 
     agent_info = {
         "agent_id": 99,
         "tenant_id": ASSET_OWNER_TENANT_ID,
         "created_by": "asset_owner_user",
-        "ingroup_permission": PERMISSION_READ,
     }
     _mock_get_agent_info_impl_dependencies(
         mock_search_agent_info,
@@ -8810,124 +8270,6 @@ async def test_get_agent_info_impl_asset_owner_role_gets_edit(
     )
 
     assert result["permission"] == PERMISSION_EDIT
-
-
-@pytest.mark.asyncio
-@patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
-async def test_list_all_agent_info_impl_non_creator_no_group_overlap_hidden(
-    mock_query_agents,
-    mock_query_groups,
-    mock_get_user_tenant,
-    mock_convert_list,
-    mock_check_availability,
-    mock_get_model,
-):
-    """Test that non-creators without group overlap are hidden."""
-    mock_agents = [
-        {
-            "agent_id": 1,
-            "name": "Agent 1",
-            "display_name": "Display Agent 1",
-            "description": "Agent not created by current_user, no group overlap",
-            "enabled": True,
-            "group_ids": "5,6",  # No overlap with user's groups [1, 2]
-            "ingroup_permission": None,
-            "created_by": "other_user",
-            "create_time": 1,
-        },
-    ]
-
-    mock_query_agents.return_value = mock_agents
-    mock_get_user_tenant.return_value = {"user_role": "USER"}
-    mock_query_groups.return_value = [1, 2]
-
-    def convert_side_effect(x):
-        if not x or (isinstance(x, str) and x.strip() == ""):
-            return []
-        parts = str(x).split(",")
-        result = []
-        for part in parts:
-            stripped = part.strip()
-            if stripped and stripped.isdigit():
-                result.append(int(stripped))
-        return result
-
-    mock_convert_list.side_effect = convert_side_effect
-
-    mock_check_availability.return_value = (True, [])
-    mock_get_model.return_value = None
-
-    result = await list_all_agent_info_impl(
-        tenant_id="test_tenant", user_id="current_user"
-    )
-
-    # Non-creator without group overlap should be hidden (no group overlap hides it)
-    assert len(result) == 0
-
-
-@pytest.mark.asyncio
-@patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
-async def test_list_all_agent_info_impl_creator_no_group_overlap_hidden(
-    mock_query_agents,
-    mock_query_groups,
-    mock_get_user_tenant,
-    mock_convert_list,
-    mock_check_availability,
-    mock_get_model,
-):
-    """Test that creators cannot see their own agents if no group overlap."""
-    mock_agents = [
-        {
-            "agent_id": 1,
-            "name": "Agent 1",
-            "display_name": "Display Agent 1",
-            "description": "Agent created by current_user, but no group overlap",
-            "enabled": True,
-            "group_ids": "5,6",  # No overlap with user's groups [1, 2]
-            "ingroup_permission": None,
-            "created_by": "current_user",
-            "create_time": 1,
-        },
-    ]
-
-    mock_query_agents.return_value = mock_agents
-    mock_get_user_tenant.return_value = {"user_role": "USER"}
-    mock_query_groups.return_value = [1, 2]
-
-    def convert_side_effect(x):
-        if not x or (isinstance(x, str) and x.strip() == ""):
-            return []
-        parts = str(x).split(",")
-        result = []
-        for part in parts:
-            stripped = part.strip()
-            if stripped and stripped.isdigit():
-                result.append(int(stripped))
-        return result
-
-    mock_convert_list.side_effect = convert_side_effect
-
-    mock_check_availability.return_value = (True, [])
-    mock_get_model.return_value = None
-
-    result = await list_all_agent_info_impl(
-        tenant_id="test_tenant", user_id="current_user"
-    )
-
-    # Creator can see their own agent even if no group overlap
-    assert len(result) == 1
-    agent_ids = [a["agent_id"] for a in result]
-    assert 1 in agent_ids, "Agent 1 should be visible because user is the creator"
 
 
 # Deprecated tests for mark_agents_as_new_impl have been removed as the API is cleaned up.
@@ -10381,41 +9723,6 @@ def test_safe_agent_stream_error_chunk():
     assert "\n\n" in result
 
 
-def test_get_user_group_ids_success():
-    """_get_user_group_ids should return comma-separated group IDs."""
-    from management.services.agent.service import _get_user_group_ids
-
-    with patch(
-        "management.services.agent.transfer.query_group_ids_by_user",
-        return_value=[1, 2, 3],
-    ):
-        result = _get_user_group_ids("user1", "tenant1")
-        assert result == "1,2,3"
-
-
-def test_get_user_group_ids_empty():
-    """_get_user_group_ids should return empty string when no groups."""
-    from management.services.agent.service import _get_user_group_ids
-
-    with patch(
-        "management.services.agent.transfer.query_group_ids_by_user", return_value=[]
-    ):
-        result = _get_user_group_ids("user1", "tenant1")
-        assert result == ""
-
-
-def test_get_user_group_ids_exception():
-    """_get_user_group_ids should return empty string on exception."""
-    from management.services.agent.service import _get_user_group_ids
-
-    with patch(
-        "management.services.agent.transfer.query_group_ids_by_user",
-        side_effect=Exception("DB error"),
-    ):
-        result = _get_user_group_ids("user1", "tenant1")
-        assert result == ""
-
-
 # ============================================================================
 # Additional tests for process_skill_file_uploads coverage
 # ============================================================================
@@ -11538,11 +10845,11 @@ class TestNormalizeAgentOutputReserve:
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_filters_deleted_models(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -11571,7 +10878,7 @@ async def test_list_all_agent_info_impl_filters_deleted_models(
     ]
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.return_value = []
 
     # Mock get_valid_model_ids to filter out model_id=2 (deleted)
@@ -11608,11 +10915,11 @@ async def test_list_all_agent_info_impl_filters_deleted_models(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_all_models_deleted(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -11641,7 +10948,7 @@ async def test_list_all_agent_info_impl_all_models_deleted(
     ]
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.return_value = []
 
     # All models were deleted
@@ -11666,11 +10973,11 @@ async def test_list_all_agent_info_impl_all_models_deleted(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_empty_model_ids(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -11693,7 +11000,7 @@ async def test_list_all_agent_info_impl_empty_model_ids(
     ]
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.return_value = []
 
     # get_valid_model_ids should be called with empty list
@@ -12125,46 +11432,6 @@ class TestSafeAgentStreamErrorChunk:
         assert "Agent execution failed" in result
 
 
-class TestGetUserGroupIds:
-    """Tests for _get_user_group_ids function."""
-
-    @patch("management.services.agent.transfer.query_group_ids_by_user")
-    def test_get_user_group_ids_success(self, mock_query_groups):
-        """Test _get_user_group_ids returns comma-separated group IDs."""
-        from management.services.agent.service import _get_user_group_ids
-
-        mock_query_groups.return_value = ["1", "2", "3"]
-
-        result = _get_user_group_ids("user123", "tenant456")
-
-        assert result == "1,2,3"
-        mock_query_groups.assert_called_once_with("user123")
-
-    @patch("management.services.agent.transfer.query_group_ids_by_user")
-    def test_get_user_group_ids_empty(self, mock_query_groups):
-        """Test _get_user_group_ids returns empty string when no groups."""
-        from management.services.agent.service import _get_user_group_ids
-
-        mock_query_groups.return_value = []
-
-        result = _get_user_group_ids("user123", "tenant456")
-
-        assert result == ""
-
-    @patch("management.services.agent.transfer.query_group_ids_by_user")
-    @patch("management.services.agent.transfer.logger")
-    def test_get_user_group_ids_exception(self, mock_logger, mock_query_groups):
-        """Test _get_user_group_ids returns empty string on exception."""
-        from management.services.agent.service import _get_user_group_ids
-
-        mock_query_groups.side_effect = Exception("Database error")
-
-        result = _get_user_group_ids("user123", "tenant456")
-
-        assert result == ""
-        mock_logger.warning.assert_called_once()
-
-
 class TestResolveModelIdsWithFallback:
     """Tests for _resolve_model_ids_with_fallback function."""
 
@@ -12426,11 +11693,11 @@ class TestInsertRelatedAgentImpl:
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_filters_deleted_models(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -12459,7 +11726,7 @@ async def test_list_all_agent_info_impl_filters_deleted_models(
     ]
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.return_value = []
 
     # Mock get_valid_model_ids to filter out model_id=2 (deleted)
@@ -12496,11 +11763,11 @@ async def test_list_all_agent_info_impl_filters_deleted_models(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_all_models_deleted(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -12529,7 +11796,7 @@ async def test_list_all_agent_info_impl_all_models_deleted(
     ]
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.return_value = []
 
     # All models were deleted
@@ -12554,11 +11821,11 @@ async def test_list_all_agent_info_impl_all_models_deleted(
 @patch("management.services.agent.management.check_agent_availability")
 @patch("management.services.agent.management.convert_string_to_list")
 @patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
+@patch("management.services.agent.management.resolve_agent_grants")
 @patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_empty_model_ids(
     mock_query_agents,
-    mock_query_groups,
+    mock_grants,
     mock_get_user_tenant,
     mock_convert_list,
     mock_check_availability,
@@ -12581,7 +11848,7 @@ async def test_list_all_agent_info_impl_empty_model_ids(
     ]
     mock_query_agents.return_value = mock_agents
     mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
+    mock_grants.side_effect = grant_all(GrantAction.EDIT)
     mock_convert_list.return_value = []
 
     # get_valid_model_ids should be called with empty list
@@ -13050,15 +12317,6 @@ async def test_update_agent_info_impl_with_related_agents_objects(mock_update_ag
     mock_update_related_agents.assert_called_once_with(parent_agent_id=123, tenant_id='test_tenant', user_id='test_user', related_agents=[{'agent_id': 456, 'version_no': 2}, {'agent_id': 789, 'version_no': None}])
 
 
-@patch(
-    "management.services.agent.transfer.query_group_ids_by_user",
-    side_effect=RuntimeError("db unavailable"),
-)
-def test_get_user_group_ids_returns_empty_string_on_query_failure(mock_query_group_ids):
-    assert agent_service._get_user_group_ids("user-1", "tenant-1") == ""
-    mock_query_group_ids.assert_called_once_with("user-1")
-
-
 def test_inject_user_timezone_time_with_valid_timezone():
     """Should prepend [Current time: ...] when X-User-Timezone header is present."""
     from datetime import timezone
@@ -13296,7 +12554,6 @@ def rebase_import_context(mocker):
     query = mocker.patch.object(management, 'query_all_agent_info_by_tenant_id', side_effect=lambda tenant: list(catalog))
     mocker.patch.object(management, 'query_all_tools', return_value=[])
     mocker.patch.object(management, '_resolve_model_ids_with_fallback', return_value=[])
-    mocker.patch.object(management, '_get_user_group_ids', return_value='')
     mocker.patch.object(management, 'publish_version_impl', new_callable=AsyncMock)
     relations = mocker.patch.object(agent_transfer, 'insert_related_agent')
     llm = mocker.patch.object(naming, 'invoke_chat_prompt')

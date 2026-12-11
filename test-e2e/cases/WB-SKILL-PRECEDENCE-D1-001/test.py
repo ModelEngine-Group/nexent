@@ -12,11 +12,13 @@ import pytest
 from contracts.agentos import EvaluationSkillTool, ToolBinding, WorkbenchSkillBinding
 from contracts.constants import environment
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from infrastructure.agent_snapshot import _workbench_skill_row
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.skill_execution import skill_execution_revision
 from management.services.agent import resource_resolver, workbench
-from management.services.agent.preparation.evaluation_snapshot import _workbench_skill_row
+from management.services.skill import permission as skill_policy
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
+from permissions import rbac
 from runtime.agentos import prepared_evaluation, prepared_skills
 
 
@@ -59,8 +61,11 @@ def test_effective_skill_identity_survives_component_chain(monkeypatch, tmp_path
     monkeypatch.setattr(workbench, "query_tools_by_ids", lambda ids: [deepcopy(tools[i]) for i in ids])
     monkeypatch.setattr(workbench.SkillService, "load_skill_directory", source_directory)
     monkeypatch.setattr(workbench.tempfile, "gettempdir", lambda: str(tmp_path))
-    monkeypatch.setattr(workbench, "_get_user_role", lambda user: "USER")
-    monkeypatch.setattr(workbench, "query_group_ids_by_user", lambda user: [])
+    # Both fixture rows belong to the caller, so the mount needs no grant. The
+    # role and the permission catalog behind that decision are read from metadata.
+    monkeypatch.setattr(skill_policy, "get_user_role_by_tenant", lambda user_id, tenant_id: "USER")
+    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
+    monkeypatch.setattr(rbac, "_INITIALIZED", True)
     monkeypatch.setattr(resource_resolver, "search_tools_for_sub_agent", lambda *args, **kwargs: [])
     monkeypatch.setattr(prepared_skills, "fetch_workbench_skill_mounts", lambda *_: {})
 

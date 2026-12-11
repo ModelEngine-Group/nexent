@@ -11,7 +11,7 @@ different tenant.
 from __future__ import annotations
 
 import inspect
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol, TypeVar
 
@@ -43,6 +43,7 @@ from ext_components.aidp.services.aidp_permission_service import (
     require_permission,
 )
 from ext_components.aidp.services.aidp_service import list_aidp_docs_impl
+from infrastructure.skill_access import resolve_skill_list_permission
 from management.db.agent.catalog import get_agent_repository_by_id
 from management.db.agent.repository import search_agent_info_by_agent_id
 from management.db.knowledge_base.repository import get_knowledge_record
@@ -88,6 +89,7 @@ class ResourceAdapterDependencies:
     get_agent_repository: Callable[..., Mapping[str, Any] | None] = get_agent_repository_by_id
     resolve_agent_permission: Callable[..., str | None] = resolve_agent_list_permission
     get_skill: Callable[..., Mapping[str, Any] | None] = get_skill_by_id
+    resolve_skill_permission: Callable[..., str | None] = resolve_skill_list_permission
     get_tools: Callable[..., list[Mapping[str, Any]]] = query_all_tools
     resolve_tool_edit_permission: Callable[..., bool] | None = None
     get_local_mcp: Callable[..., Mapping[str, Any] | None] = get_mcp_record_by_id_and_tenant
@@ -293,37 +295,6 @@ def _display(record: Mapping[str, Any], *name_fields: str) -> ResourceDisplayMet
     )
 
 
-def _group_ids(value: Any) -> frozenset[str]:
-    if value is None:
-        return frozenset()
-    if isinstance(value, str):
-        return frozenset(item.strip() for item in value.split(",") if item.strip())
-    if isinstance(value, Collection):
-        return frozenset(str(item) for item in value if str(item))
-    return frozenset()
-
-
-def _tenant_scoped_capabilities(record: Mapping[str, Any], caller: AuthenticatedCaller) -> ResourceCapabilities:
-    """Use existing tenant-scoped records without elevating tag-library management."""
-
-    if caller.can_edit_all:
-        return ResourceCapabilities(can_read=True, can_edit=True)
-
-    owner = record.get("created_by") or record.get("user_id")
-    if owner is not None and str(owner) == str(caller.user_id):
-        return ResourceCapabilities(can_read=True, can_edit=True)
-
-    allowed_groups = _group_ids(record.get("group_ids"))
-    if not allowed_groups:
-        return ResourceCapabilities(can_read=True, can_edit=True)
-
-    if not (allowed_groups & caller.normalized_group_ids()):
-        return ResourceCapabilities()
-
-    permission = str(record.get("ingroup_permission") or PERMISSION_READ).upper()
-    return _permission_capabilities(permission)
-
-
 class TagResourceAdapter(Protocol):
     resource_type: ResourceType
 
@@ -396,7 +367,6 @@ class AgentTagResourceAdapter(_BaseAdapter):
             caller.role,
             dict(agent),
             caller.user_id,
-            caller.can_edit_all,
         )
 
         return self._resolved(
@@ -420,12 +390,21 @@ class SkillTagResourceAdapter(_BaseAdapter):
         if not _tenant_matches(skill, caller.authenticated_tenant_id):
             return ResolvedTagResource.not_found()
 
+        # The caller's grant decides, as for Agents; the group columns on the
+        # skill row grant nothing.
+        permission = await _call(
+            self._dependencies.resolve_skill_permission,
+            caller.role,
+            dict(skill),
+            caller.user_id,
+        )
+
         return self._resolved(
             self.resource_type,
             str(skill_id),
             caller.authenticated_tenant_id,
             _display(skill, "skill_name", "name"),
-            _tenant_scoped_capabilities(skill, caller),
+            _permission_capabilities(permission),
         )
 
 

@@ -49,7 +49,6 @@ interface AidpKnowledgeDetailInformationProps {
   detail: AidpKbDetail;
   graphConfig: Record<string, unknown>;
   groupNames: string[];
-  canConfigureGroupPermissions: boolean;
   /** Friendly embedding model label resolved from AIDP ModelService. */
   embeddingModelLabel?: string;
   llmModelLabel?: string;
@@ -68,7 +67,6 @@ const AidpKnowledgeDetailInformation = ({
   detail,
   graphConfig,
   groupNames,
-  canConfigureGroupPermissions,
   embeddingModelLabel,
   llmModelLabel,
   vlmModelLabel,
@@ -275,7 +273,8 @@ const AidpKnowledgeDetailInformation = ({
           <h2 className="text-lg font-semibold leading-7 text-gray-800">
             {t("aidpKnowledge.detailPermissions")}
           </h2>
-          {canEdit && canConfigureGroupPermissions && (
+          {/* A user who may edit the knowledge base may also change its grants. */}
+          {canEdit && (
             <Tooltip title={t("common.edit")}>
               <Button
                 type="text"

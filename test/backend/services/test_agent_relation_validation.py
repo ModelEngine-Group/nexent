@@ -8,12 +8,15 @@ from contracts.agent import AgentInfoRequest
 from contracts.authentication import AuthenticatedIdentity
 from contracts.errors.exceptions import AgentNotFoundError, AgentRelationConflict, AgentRelationValidationError, ForbiddenError
 from management.services.agent import service
+from test.common.agent_grants import AgentGrants
 
 
 @pytest.fixture
 def boundary(mocker):
     mocker.patch.object(service, 'is_system_agent', return_value=False)
     mocker.patch.object(service, 'get_user_tenant_by_user_id', return_value={})
+    # Only the creator may edit here: no other grant exists and no role has full scope.
+    AgentGrants(mocker, full_scope_roles=())
     lookup = mocker.patch.object(
         service, 'search_agent_info_by_agent_id', return_value={'agent_id': 1, 'created_by': 'user'}
     )

@@ -1,5 +1,4 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import { hasRole } from "@/lib/roles";
 import { useMemo } from "react";
 
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
@@ -11,12 +10,16 @@ export interface AidpGroupOption {
   label: string;
 }
 
+/**
+ * Group names for the scope summary that the AIDP list and detail pages show.
+ *
+ * Grants themselves are read and edited through the common grant field, which
+ * loads the group tree on its own.
+ */
 export const useAidpGroupOptions = () => {
   const { user } = useAuthorizationContext();
   const { can, isReady } = usePermission();
   const canReadGroups = can("group:read");
-  const isUser = hasRole(user, "USER");
-  const canConfigureGroupPermissions = Boolean(user) && !isUser;
   const tenantId = user?.tenantId ?? null;
   const groupQuery = useGroupList(canReadGroups ? tenantId : null);
   const groupListData = groupQuery.data;
@@ -30,8 +33,6 @@ export const useAidpGroupOptions = () => {
   );
 
   return {
-    isUser,
-    canConfigureGroupPermissions,
     canReadGroups,
     groupOptions,
     groupsLoading: !isReady || groupQuery.isFetching,

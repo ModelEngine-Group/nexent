@@ -1208,6 +1208,8 @@ class TestListSkillPermissionSummaries:
         row = MagicMock(
             skill_id=1,
             created_by="user-1",
+            source="custom",
+            tenant_id="tenant1",
             group_ids="10,20",
             ingroup_permission="READ_ONLY",
         )
@@ -1223,9 +1225,12 @@ class TestListSkillPermissionSummaries:
 
         result = list_skill_permission_summaries("tenant1")
 
+        # The grant resolver needs the owner and the source of a skill next to the summary columns.
         assert result == [{
             "skill_id": 1,
             "created_by": "user-1",
+            "source": "custom",
+            "tenant_id": "tenant1",
             "group_ids": [10, 20],
             "ingroup_permission": "READ_ONLY",
         }]

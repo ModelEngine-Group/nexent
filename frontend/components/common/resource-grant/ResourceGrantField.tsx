@@ -37,7 +37,7 @@ export function ResourceGrantField({
   const existing = useQuery({
     queryKey: grantQueryKeys.resource(resourceType, resourceId),
     queryFn: () => getResourceGrants(resourceType, resourceId!),
-    enabled: Boolean(resourceId) && !value,
+    enabled: Boolean(resourceId) && (!value || resourceType === "skill"),
     retry: false,
   });
   const draft = value ?? existing.data;
@@ -54,7 +54,11 @@ export function ResourceGrantField({
     enabled: open && Boolean(tenantId),
     retry: false,
   });
-  const readOnly = !onChange;
+  const readOnly =
+    !onChange ||
+    (resourceType === "skill" &&
+      !!resourceId &&
+      existing.data?.can_manage_grants !== true);
   const label = t(readOnly ? "resourceGrant.view" : "resourceGrant.edit");
   const close = () => setOpen(false);
   let summary = t("resourceGrant.empty");
@@ -63,7 +67,10 @@ export function ResourceGrantField({
     (!draft && !resourceId && config.data?.default_scope === "all")
   ) {
     summary = t(
-      config.data?.default_action === "use"
+      // A stored tenant-wide grant carries its own action; a new resource starts
+      // from the configured one.
+      ((draft?.scope === "all" ? draft.action : undefined) ??
+        config.data?.default_action) === "use"
         ? "resourceGrant.allUse"
         : "resourceGrant.allEdit"
     );
@@ -120,7 +127,7 @@ export function ResourceGrantField({
             readOnly={readOnly}
             onCancel={close}
             onConfirm={(next) => {
-              onChange?.(next);
+              if (!readOnly) onChange?.(next);
               close();
             }}
           />

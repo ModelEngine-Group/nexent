@@ -16,7 +16,6 @@ from contracts.constants.constants import (
     OWNERSHIP_CREATED,
     OWNERSHIP_OTHERS,
     PERMISSION_PRIVATE,
-    PERMISSION_READ,
     RESOURCE_TYPE_SKILL_REPOSITORY,
     STATUS_NOT_SHARED,
     STATUS_PENDING_REVIEW,
@@ -881,13 +880,14 @@ def install_skill_from_repository_impl(
         )
 
     try:
+        # The installed skill is a new skill of the caller and starts without a
+        # grant, like every other new skill; the caller decides who else may use it.
         created_skill = SkillService(tenant_id=tenant_id).create_skill_from_zip_bytes(
             zip_bytes=zip_bytes,
             skill_name=copy_skill_name,
             source="repository",
             user_id=user_id,
             tenant_id=tenant_id,
-            ingroup_permission=PERMISSION_READ,
         )
     except SkillException as exc:
         message = str(exc)

@@ -1,90 +1,137 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Skill visibility, editing and access-change policy."""
+"""Skill visibility, editing and access-change policy.
+
+Access comes from the unified grant table only. The two group columns on the
+skill row hold a summary of the grants for older clients and grant nothing.
+"""
 
 from typing import Any, Dict, Optional
 
-from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT
-from contracts.errors.exceptions import ForbiddenError
-from infrastructure.workbench_skill_execution import (
-    _to_group_id_set as _to_group_id_set,
-    can_view_skill as can_view_skill,
-    resolve_skill_permission as resolve_skill_permission,
+from contracts.errors.exceptions import ForbiddenError, SkillException
+from infrastructure.rdb.account_access import get_user_role_by_tenant
+from infrastructure.skill_access import (
+    is_skill_creator,
+    legacy_skill_grant_summary,
+    load_skill_grant_items,
+    resolve_skill_grant,
+    resolve_skill_grants,
+    same_skill_grant_items,
+    skill_grant_items,
+    skill_request_carries_grant,
 )
-from contracts.roles import has_any_role, roles_from_record
-from management.db.identity.group import query_group_ids_by_user
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.utils.serialization import convert_list_to_string
+from permissions.full_scope import has_full_scope
+from permissions.grants import GrantAction, ResourceType
 
+SKILL_UPDATE_FORBIDDEN_MESSAGE = "Not authorized to update this skill"
 _SKILL_ACCESS_UPDATE_FORBIDDEN_MESSAGE = "Not authorized to update skill access"
 
 
-def _apply_default_skill_permission_fields(
-    skill_data: Dict[str, Any],
-    user_id: Optional[str],
+def _skill_tenant_id(skill: Dict[str, Any], tenant_id: Optional[str] = None) -> str:
+    """Return the tenant that owns the skill; a caller may supply it for a partial record."""
+    return tenant_id or skill.get("tenant_id") or ""
+
+
+def _skill_role(skill: Dict[str, Any], user_id: str, tenant_id: Optional[str] = None):
+    """Return the caller's roles within the tenant that owns the skill.
+
+    The lookup is tenant-scoped, so a role held in another tenant grants
+    nothing here.
+    """
+    return get_user_role_by_tenant(user_id=user_id, tenant_id=_skill_tenant_id(skill, tenant_id))
+
+
+def skill_access(skill: Dict[str, Any], user_id: Optional[str], tenant_id: Optional[str] = None):
+    """Return the caller's access to a skill: ``EDIT``, ``VIEW`` or ``None`` when it may not see it."""
+    if not user_id:
+        return None
+    return resolve_skill_grant(skill, user_id=user_id, user_role=_skill_role(skill, user_id, tenant_id))
+
+
+def skill_access_map(skills, *, user_id: Optional[str], tenant_id: str) -> dict:
+    """Resolve many skills of one tenant with one grant query.
+
+    Returns a map of ``skill_id`` to the caller's access. A skill the caller
+    may not see is left out of the map. The caller's roles are read within
+    ``tenant_id``, so a role held in another tenant grants nothing here.
+    """
+    if not user_id:
+        return {}
+    user_role = get_user_role_by_tenant(user_id=user_id, tenant_id=tenant_id)
+    return resolve_skill_grants(skills, user_id=user_id, user_role=user_role)
+
+
+def _can_edit_skill(skill: Dict[str, Any], user_id: Optional[str], tenant_id: Optional[str] = None) -> bool:
+    """Return whether the caller may change the content of a skill."""
+    return skill_access(skill, user_id, tenant_id) == GrantAction.EDIT
+
+
+def _require_editable_skill(
+    skill: Dict[str, Any], identifier, user_id: Optional[str], tenant_id: Optional[str] = None
 ) -> None:
-    """Default user-created skills to the creator's groups with edit permission."""
-    if not user_id:
-        return
-    if skill_data.get("group_ids") is None:
-        skill_data["group_ids"] = convert_list_to_string(
-            query_group_ids_by_user(user_id)
-        )
-    if not skill_data.get("ingroup_permission"):
-        skill_data["ingroup_permission"] = PERMISSION_EDIT
+    """Refuse an update of a skill the caller may not edit.
+
+    Raises:
+        SkillException: The caller may not see the skill, answered as not found
+            the same way the list leaves it out.
+        ForbiddenError: The caller may only view the skill.
+    """
+    access = skill_access(skill, user_id, tenant_id)
+    if access is None:
+        raise SkillException(f"Skill not found: {identifier}")
+    if access != GrantAction.EDIT:
+        raise ForbiddenError(SKILL_UPDATE_FORBIDDEN_MESSAGE)
 
 
-def _get_user_role(user_id: Optional[str]) -> str:
-    if not user_id:
-        return "USER"
-    user_tenant = get_user_tenant_by_user_id(user_id)
-    if not user_tenant:
-        return "USER"
-    return roles_from_record(user_tenant)
+def _can_manage_skill_access(skill: Dict[str, Any], user_id: Optional[str], tenant_id: Optional[str] = None) -> bool:
+    """Return whether the caller may change who may use a skill.
 
-
-def _can_edit_skill(skill: Dict[str, Any], user_id: Optional[str]) -> bool:
-    if not user_id:
-        return False
-    user_role = _get_user_role(user_id)
-    user_group_ids = set(query_group_ids_by_user(user_id) or [])
-    return (
-        resolve_skill_permission(
-            skill=skill,
-            user_id=user_id,
-            user_role=user_role,
-            user_group_ids=user_group_ids,
-        )
-        == PERMISSION_EDIT
-    )
-
-
-def _can_manage_skill_access(skill: Dict[str, Any], user_id: Optional[str]) -> bool:
+    Only the creator and a full-scope role may. A user who holds an ``edit``
+    grant may change the content but not the grants.
+    """
     if not user_id:
         return False
-    return str(skill.get("created_by")) == str(user_id) or has_any_role(
-        _get_user_role(user_id), CAN_EDIT_ALL_USER_ROLES
+    return is_skill_creator(user_id, skill) or has_full_scope(
+        _skill_role(skill, user_id, tenant_id), ResourceType.SKILL
     )
 
 
 def _has_skill_access_changes(
-    existing: Dict[str, Any], skill_data: Dict[str, Any]
+    existing: Dict[str, Any], skill_data, tenant_id: Optional[str] = None
 ) -> bool:
-    if "group_ids" in skill_data and _to_group_id_set(
-        skill_data.get("group_ids")
-    ) != _to_group_id_set(existing.get("group_ids")):
-        return True
-    return "ingroup_permission" in skill_data and skill_data.get(
-        "ingroup_permission"
-    ) != existing.get("ingroup_permission")
+    """Return whether an update would change the grants of a skill.
+
+    A request that repeats the stored grants is not an access change: the
+    caller is not refused and the grant table is left untouched, so an older
+    form that echoes the two summary columns cannot downgrade a grant.
+    """
+    requested = skill_grant_items(skill_data, existing)
+    if requested is None:
+        return False
+    if skill_request_carries_grant(skill_data):
+        stored = load_skill_grant_items(
+            tenant_id=_skill_tenant_id(existing, tenant_id), skill_id=existing["skill_id"]
+        )
+    else:
+        summary_group_ids, summary_permission = legacy_skill_grant_summary(existing)
+        stored = skill_grant_items({"group_ids": summary_group_ids, "ingroup_permission": summary_permission})
+    return not same_skill_grant_items(requested, stored)
 
 
-def _validate_skill_access_update(
-    existing: Dict[str, Any], skill_data: Dict[str, Any], user_id: Optional[str]
-) -> None:
-    if (
-        user_id
-        and _has_skill_access_changes(existing, skill_data)
-        and not _can_manage_skill_access(existing, user_id)
-    ):
+def _resolve_skill_access_update(
+    existing: Dict[str, Any], skill_data, user_id: Optional[str] = None, tenant_id: Optional[str] = None
+) -> Optional[list]:
+    """Check the grant part of an update and return the grants it writes.
+
+    ``None`` means the grant table is left untouched: the request carries no
+    grant information, or it repeats the stored grants.
+
+    Raises:
+        ForbiddenError: The update changes the grants and the caller may only
+            edit the skill.
+    """
+    if not _has_skill_access_changes(existing, skill_data, tenant_id):
+        return None
+    if user_id and not _can_manage_skill_access(existing, user_id, tenant_id):
         raise ForbiddenError(_SKILL_ACCESS_UPDATE_FORBIDDEN_MESSAGE)
+    return skill_grant_items(skill_data, existing)

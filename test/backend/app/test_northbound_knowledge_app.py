@@ -295,6 +295,30 @@ class TestGetListIndices:
 
 
 class TestCreateIndex:
+    def test_creates_index_with_group_grants(self, client, mock_northbound_context):
+        mock_northbound_context.return_value = ASSET_CTX
+        grant = {"scope": "groups", "items": [{"group_id": 7, "action": "view"}]}
+        with patch(
+            "management.api.northbound.ElasticSearchService.create_knowledge_base",
+            return_value={"index_name": "kb"},
+        ) as create:
+            response = client.post(
+                "/nb/v1/knowledge/indices/kb",
+                json={"embedding_model_id": 1, "grant": grant},
+            )
+        assert response.status_code == 200
+        assert create.call_args.kwargs["grant"].model_dump(mode="json") == grant
+
+    def test_rejects_invalid_grants_before_creating_index(self, client, mock_northbound_context):
+        mock_northbound_context.return_value = ASSET_CTX
+        with patch("management.api.northbound.ElasticSearchService.create_knowledge_base") as create:
+            response = client.post(
+                "/nb/v1/knowledge/indices/kb",
+                json={"embedding_model_id": 1, "grant": {"scope": "all", "items": []}},
+            )
+        assert response.status_code == 400
+        create.assert_not_called()
+
     @pytest.mark.asyncio
     async def test_app_exception_is_propagated(self, mock_northbound_context):
         """Structured knowledge-limit errors must not be converted to generic errors."""

@@ -1294,5 +1294,200 @@ def test_update_mcp_record_registry_json_by_id(monkeypatch, mock_session):
     })
 
 
+# ============================================================================
+# Grants written next to the record
+# ============================================================================
+
+from contracts.constants.constants import PERMISSION_EDIT, PERMISSION_PRIVATE, PERMISSION_READ
+from infrastructure.mcp_access import mcp_grant_summary
+from permissions.grants import ResourceType
+from types import SimpleNamespace
+
+
+class GrantRejected(Exception):
+    """The grant table refused the groups of a request."""
+
+
+class TestGrantsNextToTheRecord:
+    """The grant rows follow the record: written with it and removed with it, in the same transaction."""
+
+    ITEMS = [(7, "edit"), (8, "view")]
+
+    @pytest.fixture
+    def table(self, monkeypatch, mock_session):
+        """One session of the caller; the grant writers record what the table layer hands them."""
+        session, query = mock_session
+        self.session, self.query = session, query
+        self.context = MagicMock()
+        self.context.__enter__.return_value = session
+        self.context.__exit__.return_value = None
+        # The row the update locks before it writes a grant; it exists unless a test says otherwise.
+        self.locked_row = self.query.filter.return_value.with_for_update.return_value
+        self.locked_row.first.return_value = object()
+        # The writer reports the summary of the items it is handed, as the real one does.
+        self.replace = MagicMock(side_effect=lambda _session, *, items, **_options: mcp_grant_summary(items))
+        self.share = MagicMock()
+        self.remove_grant = MagicMock()
+        self.monkeypatch = monkeypatch
+        monkeypatch.setattr(remote_mcp_db, "get_db_session", lambda: self.context)
+        monkeypatch.setattr(remote_mcp_db, "replace_mcp_grant", self.replace)
+        monkeypatch.setattr(remote_mcp_db, "share_mcp_with_tenant", self.share)
+        monkeypatch.setattr(remote_mcp_db.grant_storage, "delete", self.remove_grant)
+        return self
+
+    def create(self, grant_items=None, **options):
+        """Create a record that receives id 42 when it is flushed; return the columns written for it."""
+        self.fields = {}
+        record = MagicMock(mcp_id=None)
+        self.session.add = MagicMock()
+        self.session.flush.side_effect = lambda: setattr(record, "mcp_id", 42)
+
+        def new_record(**columns):
+            self.fields.update(columns)
+            return record
+
+        self.monkeypatch.setattr(remote_mcp_db, "McpRecord", new_record)
+        create_mcp_record(
+            {"mcp_name": "svc", "mcp_server": "http://srv/mcp"}, "tenant1", "user1", grant_items, **options,
+        )
+        return self.fields
+
+    def update(self, **options):
+        """Update record 7; return the columns of the update."""
+        arguments = {
+            "mcp_id": 7, "tenant_id": "tid", "user_id": "uid", "name": "svc", "server_url": "http://srv/mcp",
+            "description": None, "tags": None, "source": "local", "authorization_token": None,
+            "custom_headers": None, "config_json": None, "market_id": None,
+        }
+        update = self.query.filter.return_value.update
+        update_mcp_record_manage_fields_by_id(**{**arguments, **options})
+        return update.call_args[0][0] if update.call_args else None
+
+    def removed_grants(self):
+        return [call.kwargs["resource_id"] for call in self.remove_grant.call_args_list]
+
+    # --- create ---
+
+    def test_a_record_created_without_grant_information_gets_no_grant(self, table):
+        fields = self.create()
+
+        assert not {"group_ids", "ingroup_permission"} & fields.keys()
+        self.replace.assert_not_called()
+        self.share.assert_not_called()
+
+    def test_group_grants_are_written_in_the_transaction_of_the_new_record(self, table):
+        fields = self.create(grant_items=self.ITEMS)
+
+        # The record has its id when its grants are written, and the caller is the grant actor.
+        self.replace.assert_called_once_with(
+            self.session, mcp_id=42, tenant_id="tenant1", actor_id="user1", items=self.ITEMS,
+        )
+        self.share.assert_not_called()
+        assert (fields["group_ids"], fields["ingroup_permission"]) == ("7,8", PERMISSION_READ)
+
+    def test_an_empty_grant_leaves_the_new_record_private(self, table):
+        fields = self.create(grant_items=[])
+
+        self.replace.assert_called_once_with(self.session, mcp_id=42, tenant_id="tenant1", actor_id="user1", items=[])
+        assert (fields["group_ids"], fields["ingroup_permission"]) == ("", PERMISSION_PRIVATE)
+
+    def test_a_platform_service_is_shared_with_its_tenant_instead_of_groups(self, table):
+        fields = self.create(grant_items=self.ITEMS, tenant_wide=True)
+
+        self.share.assert_called_once_with(self.session, mcp_id=42, tenant_id="tenant1", actor_id="user1")
+        self.replace.assert_not_called()
+        assert (fields["group_ids"], fields["ingroup_permission"]) == ("7,8", PERMISSION_READ)
+
+    def test_a_refused_grant_ends_the_create_with_an_error(self, table):
+        self.replace.side_effect = GrantRejected("unknown group")
+
+        with pytest.raises(GrantRejected, match="unknown group"):
+            self.create(grant_items=self.ITEMS)
+
+        # The session's context manager receives the error, which rolls the record back with the grant.
+        assert isinstance(self.context.__exit__.call_args.args[1], GrantRejected)
+
+    # --- update ---
+
+    def test_an_update_without_grant_information_leaves_the_grants_alone(self, table):
+        fields = self.update(group_ids="2,4", ingroup_permission="EDIT")
+
+        self.query.with_for_update.assert_not_called()
+        self.replace.assert_not_called()
+        assert (fields["group_ids"], fields["ingroup_permission"]) == ("2,4", "EDIT")
+
+    def test_the_grants_are_replaced_after_the_row_is_locked(self, table):
+        steps = MagicMock()
+        steps.attach_mock(self.locked_row.first, "lock_row")
+        steps.attach_mock(self.replace, "write_grant")
+
+        fields = self.update(grant_items=[(9, "edit")])
+
+        assert [name for name, _args, _kwargs in steps.mock_calls] == ["lock_row", "write_grant"]
+        assert self.replace.call_args.kwargs == {
+            "mcp_id": 7, "tenant_id": "tid", "actor_id": "uid", "items": [(9, "edit")],
+        }
+        assert self.replace.call_args.args == (self.session,)
+        assert (fields["group_ids"], fields["ingroup_permission"]) == ("9", PERMISSION_EDIT)
+
+    def test_the_grant_summary_replaces_the_legacy_fields_of_the_same_request(self, table):
+        fields = self.update(grant_items=[(9, "view")], group_ids="2,4", ingroup_permission="EDIT")
+
+        assert (fields["group_ids"], fields["ingroup_permission"]) == ("9", PERMISSION_READ)
+
+    def test_no_grant_is_written_for_a_record_that_does_not_exist(self, table):
+        self.locked_row.first.return_value = None
+
+        assert self.update(grant_items=[(9, "edit")]) is None
+
+        self.replace.assert_not_called()
+        self.query.filter.return_value.update.assert_not_called()
+
+    def test_a_refused_grant_changes_no_field_of_the_record(self, table):
+        self.replace.side_effect = GrantRejected("unknown group")
+
+        with pytest.raises(GrantRejected, match="unknown group"):
+            self.update(grant_items=self.ITEMS)
+
+        self.query.filter.return_value.update.assert_not_called()
+
+    # --- delete ---
+
+    def test_deleting_a_record_removes_its_grants(self, table):
+        delete_mcp_record_by_id(mcp_id=7, tenant_id="tid", user_id="uid")
+
+        self.remove_grant.assert_called_once_with(
+            self.session, tenant_id="tid", resource_type=ResourceType.MCP, resource_id="7",
+        )
+        self.query.filter.return_value.update.assert_called_once_with({"delete_flag": "Y", "updated_by": "uid"})
+
+    def test_deleting_by_name_and_url_removes_the_grants_of_every_matching_record(self, table):
+        rows = self.query.filter.return_value
+        rows.all.return_value = [SimpleNamespace(mcp_id=3), SimpleNamespace(mcp_id=5)]
+
+        delete_mcp_record_by_name_and_url("svc", "http://srv/mcp", "tid", "uid")
+
+        assert self.removed_grants() == ["3", "5"]
+        assert all(call.kwargs["tenant_id"] == "tid" for call in self.remove_grant.call_args_list)
+        rows.update.assert_called_once_with({"delete_flag": "Y", "updated_by": "uid"})
+
+    def test_deleting_by_container_removes_the_grants_of_every_matching_record(self, table):
+        rows = self.query.filter.return_value
+        rows.all.return_value = [SimpleNamespace(mcp_id=3), SimpleNamespace(mcp_id=5)]
+
+        delete_mcp_record_by_container_id("cid", "tid", "uid")
+
+        assert self.removed_grants() == ["3", "5"]
+        rows.update.assert_called_once_with({"delete_flag": "Y", "updated_by": "uid"})
+
+    def test_a_delete_that_matches_no_record_removes_no_grant(self, table):
+        self.query.filter.return_value.all.return_value = []
+
+        delete_mcp_record_by_name_and_url("svc", "http://srv/mcp", "tid", "uid")
+        delete_mcp_record_by_container_id("cid", "tid", "uid")
+
+        self.remove_grant.assert_not_called()
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

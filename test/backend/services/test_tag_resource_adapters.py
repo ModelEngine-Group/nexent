@@ -5,6 +5,8 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
+
+import permissions.rbac as rbac
 from management.services.tag.resources import (
     AIDP_DOCUMENT_PROVIDER,
     AgentTagResourceAdapter,
@@ -22,6 +24,9 @@ from management.services.tag.resources import (
     ToolTagResourceAdapter,
     _encode_document_resource_id,
 )
+from permissions.grants import GrantAction
+from test.common.agent_grants import AgentGrants
+from test.common.skill_grants import SkillGrants
 
 
 def caller(*, tenant_id="tenant-a", role="USER"):
@@ -29,15 +34,6 @@ def caller(*, tenant_id="tenant-a", role="USER"):
         user_id="user-1",
         authenticated_tenant_id=tenant_id,
         role=role,
-    )
-
-
-def caller_with_group(group_id):
-    return AuthenticatedCaller(
-        user_id="user-1",
-        authenticated_tenant_id="tenant-a",
-        role="USER",
-        group_ids=(group_id,),
     )
 
 
@@ -251,7 +247,6 @@ def test_agent_marketplace_uses_publisher_tenant_and_resource_manager_role_is_no
         "RESOURCE_MANAGER",
         get_agent.return_value,
         "user-1",
-        False,
     )
 
 
@@ -576,47 +571,6 @@ def test_display_prefers_first_present_field():
     assert _display({"knowledge_describe": "only kb"}, "missing").description == "only kb"
 
 
-def test_group_ids_handles_none_string_and_collection():
-    from management.services.tag.resources import _group_ids
-
-    assert _group_ids(None) == frozenset()
-    assert _group_ids("g1, g2,,g3") == frozenset({"g1", "g2", "g3"})
-    assert _group_ids(["g1", "g2"]) == frozenset({"g1", "g2"})
-    assert _group_ids(42) == frozenset()
-
-
-def test_tenant_scoped_capabilities_variants():
-    from management.services.tag.resources import _tenant_scoped_capabilities
-
-    admin = caller(role="ADMIN")
-    # can_edit_all path
-    admin_caps = _tenant_scoped_capabilities({"created_by": "someone"}, admin)
-    assert (admin_caps.can_read, admin_caps.can_edit) == (True, True)
-
-    regular = caller()
-    # owner path
-    owner_caps = _tenant_scoped_capabilities({"created_by": "user-1"}, regular)
-    assert (owner_caps.can_read, owner_caps.can_edit) == (True, True)
-    # no groups -> allow
-    no_groups = _tenant_scoped_capabilities({"created_by": "x", "group_ids": None}, regular)
-    assert (no_groups.can_read, no_groups.can_edit) == (True, True)
-    # group intersection empty -> deny
-    denied = _tenant_scoped_capabilities({"group_ids": ["other-group"]}, regular)
-    assert (denied.can_read, denied.can_edit) == (False, False)
-    # group intersection present, ingroup_permission READ -> read-only
-    read_only = _tenant_scoped_capabilities(
-        {"group_ids": ["g1"], "ingroup_permission": "READ_ONLY"},
-        caller_with_group("g1"),
-    )
-    assert (read_only.can_read, read_only.can_edit) == (True, False)
-    # group intersection present, ingroup_permission EDIT -> editable
-    editable = _tenant_scoped_capabilities(
-        {"group_ids": ["g1"], "ingroup_permission": "EDIT"},
-        caller_with_group("g1"),
-    )
-    assert (editable.can_read, editable.can_edit) == (True, True)
-
-
 # ---------- agent adapter ----------
 
 def test_agent_invalid_id_or_origin_is_not_found():
@@ -718,8 +672,54 @@ def test_agent_resolves_and_uses_display_and_permission():
         "USER",
         {"agent_id": 5, "tenant_id": "tenant-a", "display_name": "My Agent", "description": "desc"},
         "user-1",
-        False,
     )
+
+
+@pytest.mark.parametrize(
+    "grant,expected",
+    [(None, (False, False)), (GrantAction.VIEW, (True, False)), (GrantAction.EDIT, (True, True))],
+)
+def test_agent_capabilities_come_from_the_grant_table(mocker, grant, expected):
+    """The default resolver reads the unified grant table; a legacy group column grants nothing."""
+    grants = AgentGrants(mocker)
+    if grant is not None:
+        grants.grant(5, grant, tenant_id="tenant-a", user_id="user-1")
+    # The caller belongs to the group named by the legacy column, which has no grant row.
+    grants.join("user-1", 1, tenant_id="tenant-a")
+    adapter = AgentTagResourceAdapter(
+        ResourceAdapterDependencies(
+            get_agent=lambda *_args: {
+                "agent_id": 5,
+                "tenant_id": "tenant-a",
+                "created_by": "other",
+                "display_name": "My Agent",
+                "group_ids": "1",
+                "ingroup_permission": "EDIT",
+            },
+        )
+    )
+
+    result = asyncio.run(adapter.resolve(ResourceReference(ResourceType.AGENT, 5), caller()))
+
+    assert result.found is True
+    assert (result.capabilities.can_read, result.capabilities.can_edit) == expected
+
+
+def test_an_agent_of_another_tenant_reads_no_grant(mocker):
+    """An Agent of another tenant is not found before any grant is read."""
+    grants = AgentGrants(mocker)
+    grants.grant(5, GrantAction.EDIT, tenant_id="tenant-a", user_id="user-1")
+    adapter = AgentTagResourceAdapter(
+        ResourceAdapterDependencies(
+            get_agent=lambda *_args: {"agent_id": 5, "tenant_id": "tenant-b", "created_by": "other"},
+        )
+    )
+
+    result = asyncio.run(adapter.resolve(ResourceReference(ResourceType.AGENT, 5), caller()))
+
+    # The tenant mismatch is refused before any grant is read.
+    assert result == ResolvedTagResource.not_found()
+    grants.list_for_resource.assert_not_called()
 
 
 # ---------- skill adapter ----------
@@ -767,6 +767,70 @@ def test_skill_resolves_name_and_owner_capabilities():
     assert result.display.name == "Skill A"
     assert (result.capabilities.can_read, result.capabilities.can_edit) == (True, True)
     assert result.identity.resource_id == "7"
+
+
+@pytest.fixture
+def skill_grants(mocker, monkeypatch):
+    """Serve full scope from an in-memory catalog and grants from memory; the real lookups run."""
+    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
+    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    return SkillGrants(mocker, full_scope_roles=None)
+
+
+def resolve_skill(who, record):
+    adapter = SkillTagResourceAdapter(ResourceAdapterDependencies(get_skill=lambda *_args: record))
+    return asyncio.run(adapter.resolve(ResourceReference(ResourceType.SKILL, 7), who))
+
+
+def capabilities(result):
+    return result.found, result.capabilities.can_read, result.capabilities.can_edit
+
+
+def test_skill_access_follows_the_grant_through_effect_revocation_and_the_tenant_boundary(skill_grants):
+    record = {"skill_id": 7, "tenant_id": "tenant-a", "skill_name": "Skill A", "created_by": "other", "source": "custom"}
+    # Membership in a group named by the legacy columns grants nothing without a grant row.
+    skill_grants.join("user-1", 7, tenant_id="tenant-a")
+    assert capabilities(resolve_skill(caller(), {**record, "group_ids": "7", "ingroup_permission": "EDIT"})) == (
+        True, False, False,
+    )
+
+    skill_grants.grant(7, GrantAction.VIEW, tenant_id="tenant-a", user_id="user-1")
+    assert capabilities(resolve_skill(caller(), record)) == (True, True, False)
+
+    skill_grants.revoke(7, tenant_id="tenant-a")
+    assert capabilities(resolve_skill(caller(), record)) == (True, False, False)
+
+
+def test_skill_with_an_edit_grant_is_editable(skill_grants):
+    skill_grants.grant(7, GrantAction.EDIT, tenant_id="tenant-a", user_id="user-1")
+
+    assert capabilities(resolve_skill(caller(), {"skill_id": 7, "tenant_id": "tenant-a", "created_by": "other"})) == (
+        True, True, True,
+    )
+
+
+def test_skill_grant_of_another_tenant_is_rejected(skill_grants):
+    skill_grants.grant(7, GrantAction.EDIT, tenant_id="tenant-other", user_id="user-1")
+
+    assert capabilities(resolve_skill(caller(), {"skill_id": 7, "tenant_id": "tenant-a", "created_by": "other"})) == (
+        True, False, False,
+    )
+
+
+def test_skill_permission_dependency_is_called_with_the_record_and_the_caller():
+    """The adapter resolves the permission through its dependency, in the default case the grant resolver."""
+    resolve = MagicMock(return_value="READ_ONLY")
+    adapter = SkillTagResourceAdapter(
+        ResourceAdapterDependencies(
+            get_skill=lambda *_args: {"skill_id": 7, "tenant_id": "tenant-a", "skill_name": "Skill A"},
+            resolve_skill_permission=resolve,
+        )
+    )
+
+    result = asyncio.run(adapter.resolve(ResourceReference(ResourceType.SKILL, 7), caller()))
+
+    resolve.assert_called_once_with("USER", {"skill_id": 7, "tenant_id": "tenant-a", "skill_name": "Skill A"}, "user-1")
+    assert (result.capabilities.can_read, result.capabilities.can_edit) == (True, False)
 
 
 # ---------- MCP adapter ----------
@@ -951,10 +1015,6 @@ def test_adapter_helper_paths_cover_invalid_references_and_async_callbacks(monke
     asyncio.run(adapters.run_tag_assignment_cleanup(object(), async_cleanup))
     assert asyncio.run(adapters._call(lambda: async_value())) == "completed"
     assert len(sync_calls) == 2
-
-    assert adapters._tenant_scoped_capabilities(
-        {}, AuthenticatedCaller(user_id="user", authenticated_tenant_id="tenant", can_edit_all=True)
-    ).can_edit is True
 
     registry = TagResourceAdapterRegistry()
     registry._adapters.pop(ResourceType.TOOL)

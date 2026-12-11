@@ -4,9 +4,9 @@ change:
   change_type: requirement
   requirement_id: RESOURCE-GRANT-CONFIG-20261209
   title: Resource grant configuration and access rules
-  description: Add grant configuration, tenant-scoped persistence, the resource grant migration, ordinary knowledge base grants, and group resource lookup and cleanup.
+  description: Add grant configuration, tenant-scoped persistence, the resource grant migration, group resource lookup and cleanup, and grants for ordinary knowledge bases, AIDP knowledge bases, Agents, MCP services, and skills.
   affected_features: {existing: [], added: [GRANT-SDK], modified: [], retired: []}
-  affected_cases: {existing: [], added: [GRANT-SDK-D2-001, GRANT-SDK-D3-002, KB-GRANT-D3-001, GRANT-UI-D4-001, SCHEMA-MIGRATION-D5-012], modified: [], retired: []}
+  affected_cases: {existing: [], added: [GRANT-SDK-D2-001, GRANT-SDK-D3-002, KB-GRANT-D3-001, GRANT-UI-D4-001, SCHEMA-MIGRATION-D5-012, KB-GRANT-D3-004, KB-GRANT-D2-007, AGENT-GRANT-D3-001, AGENT-GRANT-D2-001, MCP-GRANT-D3-001, MCP-GRANT-D2-001, SKILL-GRANT-D3-001], modified: [UT-FE-AUTO-BA4BBC902BC06BE6, UT-BE-AUTO-C41A646DB91F8B53, API-AUTO-3B8A8FB947806F0E, API-AUTO-22F6CB69A36D094D, API-AUTO-0A1F1A158A053D79, AOS-TRANSPORT-D3-001], retired: []}
   traditional_ut:
     decision: add
     behaviors:
@@ -19,7 +19,24 @@ change:
     - Group removal invokes tenant-scoped cleanup only after the group row changes.
     - Group deletion keeps the tenant check, and group resource lookup returns only the caller tenant's active resources while rejecting cross-tenant, unknown and invalid group requests.
     - The grant dialog applies confirmed selections and keeps viewer settings unchanged, and the summary field and group resource tab follow configuration options and offer a retry after load failures.
-    reason: Unit tests cover rules, payloads and knowledge repository and service behavior. D2 proves configuration HTTP behavior and D3 proves the PostgreSQL write, authorization and Runtime read boundary.
+    - AIDP knowledge base access follows stored grants and a declared full-scope permission point, keeps its error codes, and applies the same rules to the list, batch read, retrieval whitelist, and grant list.
+    - AIDP create, metadata update and grant update accept the grant field ahead of the older fields, reject groups of another tenant before any write, and remove the grants together with the knowledge base.
+    - The grant list route reports AIDP knowledge base grants with group names and counts to readers only.
+    - Agent access comes from the grant table, where the creator and a full-scope role edit, a group grant gives edit or view, the older group columns grant nothing, built-in Agents are read-only and an asset tenant Agent is read-only for every role but the asset owner.
+    - Agent create, update and import store the grant field ahead of the older fields, reject groups of another tenant before any write, and deleting an Agent removes its grants.
+    - The draft lists, the published lists and chat selection name only Agents the caller holds a grant for, the detail and update routes refuse a caller without a grant, and the grant list route reports Agent grants to readers only.
+    - Chat, background, automation, evaluation and trial runs require a grant to the Agent, and the Creator permissions section accepts only the grant field.
+    - The chat discovery query returns the tenant and the creator of each published Agent that the grant resolver reads.
+    - The Agent form sends the grant field through the common grant dialog, shows the stored grants and refreshes them after a save.
+    - MCP service access comes from the grant table, where the creator and a full-scope role edit, a group grant gives edit or view, the older group columns grant nothing, a service without a grant reaches its creator and full-scope roles only, and a declared inventory point reads every service of the tenant without becoming a grant.
+    - MCP create and update store the grant field ahead of the older fields, reject groups of another tenant before any write, leave the grants untouched when a request carries no grant field, and every delete removes the grants together with the service.
+    - The MCP list, record, update, enable and disable routes, the tool, refresh and health routes, the container list and the container logs answer with the grant of the caller, the grant list route reports MCP grants to readers only, and a container the daemon does not report for the tenant of the request is not found.
+    - The service selection reads of the Agent configuration name only MCP services the caller holds a grant for.
+    - The tool palette marks the tools of MCP services the caller holds no grant for, a tool belongs to the service that its usage or its name prefix names, and the Agent save and the tool configuration route refuse to bind such a tool before any write while a bound tool is kept and can still be removed.
+    - The Agent form, the copy flow, the file import wizard and the repository copy dialog of the frontend leave out or explain the tools of MCP services the caller holds no grant for.
+    - Skill grant management is available to the creator and callers with full scope, while users with only a group grant may read grants and edit content at their assigned level.
+    - Skill creation, editing and upload submit confirmed group grants with the skill. An unchanged draft omits the grant, while explicit clearing submits an empty scope.
+    reason: Unit tests cover rules, payloads, knowledge repository and service behavior, and the AIDP routes and services on the real grant tables. D2 proves configuration HTTP behavior, D3 proves the PostgreSQL write, authorization and Runtime read boundary, and the AIDP D3 case proves the routes behind the Gateway identity boundary. Agent unit tests cover the resolver, the grant writers, the list and run checks and the routes with the grant table stubbed; the Agent D2 case proves the routes through the Gateway and the Agent D3 case proves them behind the Gateway identity boundary on real PostgreSQL. MCP unit tests cover the resolver, the grant writers, the record layer and the routes with the grant table stubbed, and the tool binding unit tests cover the attribution of tools to services, the palette annotation and every route that binds with the grant table stubbed; the MCP D3 case proves the routes, the selection reads, the tool binding and the container routes behind the Gateway identity boundary on real PostgreSQL, and the MCP D2 case proves the routes through the Gateway.
     test_selectors:
     - test/backend/permissions/test_grants.py
     - test/backend/permissions/test_grant_storage.py
@@ -34,3 +51,42 @@ change:
     - test/backend/app/test_permission_utils.py
     - test/backend/services/test_group_service.py
     - frontend/tests/component/resourceGrant.test.tsx
+    - test/backend/permissions/test_full_scope.py
+    - test/backend/permissions/test_resource_grants.py
+    - test/ext_components/aidp/test_aidp_mgmt_app.py
+    - test/ext_components/aidp/test_aidp_permission_service.py
+    - test/ext_components/aidp/test_aidp_permission_db.py
+    - test/ext_components/aidp/test_aidp_cas_display.py
+    - test/backend/permissions/test_agent_grants.py
+    - test/backend/database/test_agent_grant_db.py
+    - test/backend/database/test_agent_discovery_queries.py
+    - test/backend/app/test_agent_run_grant.py
+    - test/backend/runtime/test_agent_run_grant.py
+    - test/backend/runtime/test_creator_permissions_grant.py
+    - test/backend/services/test_agent_service.py
+    - test/backend/services/test_agent_version_service.py
+    - test/backend/services/test_asset_owner_visibility.py
+    - test/backend/services/test_tag_resource_adapters.py
+    - test/backend/services/test_agent_tag_batch.py
+    - frontend/tests/component/agentGrantField.test.tsx
+    - frontend/tests/component/agentGrantStore.test.tsx
+    - frontend/tests/component/resourceAgentListGrant.test.tsx
+    - test/backend/permissions/test_mcp_grants.py
+    - test/backend/database/test_remote_mcp_db.py
+    - test/backend/services/test_remote_mcp_service.py
+    - test/backend/services/test_mcp_management_service.py
+    - test/backend/app/test_remote_mcp_app.py
+    - test/backend/app/test_mcp_management_app.py
+    - test/backend/services/test_nl2agent_resource_authorization.py
+    - test/backend/permissions/test_mcp_tool_binding.py
+    - test/backend/services/test_mcp_tool_binding_sites.py
+    - frontend/tests/component/mcpServiceGrant.test.tsx
+    - frontend/tests/component/toolGrantMark.test.tsx
+    - frontend/tests/component/selectedMcpTools.test.tsx
+    - frontend/tests/component/toolDrawer.test.tsx
+    - frontend/tests/component/agentCopyToolGrant.test.tsx
+    - test/backend/permissions/test_skill_grants.py
+    - test/backend/services/test_skill_grant_policy.py
+    - test/backend/app/test_skill_grant_app.py
+    - test/backend/app/test_northbound_knowledge_app.py::TestCreateIndex
+    - frontend/tests/component/skillGrantRequests.test.tsx

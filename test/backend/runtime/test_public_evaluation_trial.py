@@ -277,7 +277,24 @@ async def test_snapshot_export_failure_retains_trial_error_contract(mocker):
     assert error.value.error_code == ErrorCode.SYSTEM_INTERNAL_ERROR
     offload.assert_awaited_once_with(
         "evaluation-trial-snapshot", preparation.compile_persisted_snapshot, 7, 1, "question", ACTOR,
-        lane="control-io", owner="runtime",
+        require_grant=True, lane="control-io", owner="runtime",
+    )
+
+
+@pytest.mark.asyncio
+async def test_trial_without_an_agent_grant_is_forbidden(mocker):
+    """A trial runs for its caller, so the Agent grant applies to it."""
+    trial = AgentEvaluationTrialRunRequest(agent_id=7, query="question", judge_model_id=9)
+    offload = mocker.patch.object(
+        preparation, "run_blocking", side_effect=WorkbenchError("AGENT_NOT_RUNNABLE", status_code=403),
+    )
+    with pytest.raises(AppException) as error:
+        await preparation.prepare_trial_snapshot(trial, ACTOR)
+    assert error.value.error_code == ErrorCode.COMMON_FORBIDDEN
+    assert error.value.http_status == 403
+    offload.assert_awaited_once_with(
+        "evaluation-trial-snapshot", preparation.compile_persisted_snapshot, 7, 1, "question", ACTOR,
+        require_grant=True, lane="control-io", owner="runtime",
     )
 
 

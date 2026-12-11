@@ -541,6 +541,8 @@ async def _install_mcp_servers(
             registry_json=None,
             skip_health_check=True,
             enabled=True,
+            # An official server is shared by the whole tenant, as it was before grants existed.
+            tenant_wide=True,
         )
         logger.info(
             "Installed official MCP server '%s' for tenant %s",

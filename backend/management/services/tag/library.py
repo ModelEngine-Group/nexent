@@ -14,13 +14,13 @@ from management.db.tool.repository import query_tenant_tools_by_ids
 from management.db.skill.repository import get_skills_for_tag_read
 from management.db.knowledge_base.repository import get_knowledge_records_for_tag_read
 from management.services.knowledge_base.permission import resolve_knowledge_base_permissions
-from management.services.permission.asset_owner import resolve_agent_list_permission
+from infrastructure.agent_debug_access import resolve_agent_grants
+from infrastructure.skill_access import resolve_skill_grants
 from management.services.tag.resources import (
     DEFAULT_RESOURCE_LIBRARY_CODE,
     DEFAULT_TAG_RESOURCE_ADAPTER_REGISTRY,
     AuthenticatedCaller,
     ResourceReference,
-    _tenant_scoped_capabilities,
     _encode_document_resource_id,
 )
 from sqlalchemy.exc import DBAPIError, IntegrityError
@@ -310,8 +310,10 @@ class TagManagementService:
     def get_skill_assignments_batch(cls, caller: AuthenticatedCaller, skill_ids: list[int]) -> list[dict]:
         ids = list(dict.fromkeys(skill_ids))
         records = get_skills_for_tag_read(caller.authenticated_tenant_id, ids)
-        visible = {int(record["skill_id"]) for record in records
-                   if _tenant_scoped_capabilities(record, caller).can_read}
+        # One grant query decides the visibility of the whole batch; the group
+        # columns on the skill rows grant nothing.
+        grants = resolve_skill_grants(records, user_id=caller.user_id, user_role=caller.role)
+        visible = {int(record["skill_id"]) for record in records if record["skill_id"] in grants}
         return cls._read_batch_assignments(caller, "skill", [str(i) for i in ids if i in visible])
 
     @classmethod
@@ -329,13 +331,9 @@ class TagManagementService:
         if not agent_ids:
             return []
         agents = query_agent_info_by_ids(caller.authenticated_tenant_id, agent_ids)
-        visible_ids = {
-            int(agent["agent_id"])
-            for agent in agents
-            if str(resolve_agent_list_permission(
-                caller.role, agent, caller.user_id, caller.can_edit_all
-            )).upper() in {PERMISSION_READ, PERMISSION_EDIT, "CREATOR"}
-        }
+        # One grant query per tenant decides the visibility of the whole batch.
+        grants = resolve_agent_grants(agents, user_id=caller.user_id, user_role=caller.role)
+        visible_ids = {int(agent["agent_id"]) for agent in agents if grants.get(agent.get("agent_id")) is not None}
         resource_ids = [str(agent_id) for agent_id in agent_ids if agent_id in visible_ids]
         assignments = TagManagementDB.list_resource_assignments_batch(
             caller.authenticated_tenant_id, "agent", resource_ids, DEFAULT_RESOURCE_LIBRARY_CODE

@@ -17,7 +17,7 @@ import type { FormInstance } from "antd";
 import { DownOutlined, QuestionCircleOutlined } from "@ant-design/icons";
 
 import { AIDP_KNOWLEDGE_BASE_NAME_PATTERN } from "@/ext_components/aidp/shared/const/knowledge";
-import { AidpKnowledgeBasePermissionFields } from "@/ext_components/aidp/shared/components/AidpKnowledgeBaseModalParts";
+import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
 import AidpChunkModeChoices from "@/ext_components/aidp/shared/components/AidpChunkModeChoices";
 import AidpSliderNumberField from "@/ext_components/aidp/pages/knowledge-create/AidpSliderNumberField";
 import {
@@ -28,7 +28,7 @@ import {
 } from "@/ext_components/aidp/shared/utils/aidpChunking";
 import styles from "@/ext_components/aidp/pages/knowledge-create/AidpCreateKbSections.module.css";
 import typography from "@/ext_components/aidp/shared/styles/aidpKnowledgeTypography.module.css";
-import type { AidpGroupOption } from "@/ext_components/aidp/shared/hooks/useAidpGroupOptions";
+import type { GrantDraft } from "@/types/resourceGrant";
 import type { AidpModelOption } from "@/ext_components/aidp/pages/knowledge-create/types";
 import type { AidpGraphTemplate } from "@/ext_components/aidp/shared/types/graph";
 import {
@@ -41,12 +41,12 @@ const GRAPH_PROMPT_MAX_CHARS = 4096;
 interface AidpCreateKbSectionsProps {
   form: FormInstance;
   invalidFields: string[];
-  groupsLoading: boolean;
-  groupsUnavailable: boolean;
+  /** Tenant whose groups can be granted; the grant dialog stays closed without it. */
+  tenantId: string | null;
+  /** Grant chosen in the dialog; undefined until the user confirms one. */
+  grant?: GrantDraft;
+  onGrantChange: (grant: GrantDraft) => void;
   t: TFunction;
-  canConfigureGroupPermissions: boolean;
-  groupOptions: AidpGroupOption[];
-  ingroupPermission?: string;
   llmModelOptions: AidpModelOption[];
   llmModelsLoading: boolean;
   vlmModelOptions: AidpModelOption[];
@@ -62,12 +62,10 @@ type CollapsibleSection = "graph" | "chunk" | "vector" | "retrieval";
 const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
   form,
   invalidFields,
-  groupsLoading,
-  groupsUnavailable,
+  tenantId,
+  grant,
+  onGrantChange,
   t,
-  canConfigureGroupPermissions,
-  groupOptions,
-  ingroupPermission,
   llmModelOptions,
   llmModelsLoading,
   vlmModelOptions,
@@ -247,23 +245,15 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
               placeholder={t("aidpKnowledge.kbDescriptionPlaceholder")}
             />
           </Form.Item>
-          {canConfigureGroupPermissions && (
-            <>
-              <div
-                className={`${typography.muted} mb-2 mt-1 text-xs leading-5 md:col-span-2`}
-              >
-                {t("aidpKnowledge.createSectionPermission")}
-              </div>
-              <AidpKnowledgeBasePermissionFields
-                t={t}
-                groupOptions={groupOptions}
-                ingroupPermission={ingroupPermission}
-                showSearch
-                groupsLoading={groupsLoading}
-                groupsUnavailable={groupsUnavailable}
-              />
-            </>
-          )}
+          <div className={`${styles.fullSpan} mt-1`}>
+            <ResourceGrantField
+              resourceType="aidp_kb"
+              tenantId={tenantId}
+              value={grant}
+              onChange={onGrantChange}
+              help={t("resourceGrant.aidpKnowledgeHelp")}
+            />
+          </div>
         </div>
       </section>
 

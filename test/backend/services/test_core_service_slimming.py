@@ -373,7 +373,12 @@ def test_ac012_permission_requirements_share_resolver(monkeypatch):
         IS_SPEED_MODE=False,
         PERMISSION_EDIT="EDIT",
     )
-    dependency(monkeypatch, "management.db.knowledge_base.repository", get_knowledge_record=lambda query: {})
+    dependency(
+        monkeypatch,
+        "management.db.knowledge_base.repository",
+        get_knowledge_record=lambda query: {},
+        get_knowledge_metadata_by_index_names=lambda index_names: [],
+    )
     dependency(monkeypatch, "management.db.identity.group", query_group_ids_by_user=lambda user_id: [])
     dependency(monkeypatch, "management.db.identity.user_tenant", get_user_tenant_by_user_id=lambda user_id: {})
     dependency(monkeypatch, "permissions.models", Resource=object)
@@ -384,11 +389,11 @@ def test_ac012_permission_requirements_share_resolver(monkeypatch):
         "backend/management/services/knowledge_base/permission.py",
         "slimming_knowledge_permission",
     )
-    monkeypatch.setattr(module, "resolve_knowledge_base_permission", lambda *args: "READ_ONLY")
+    monkeypatch.setattr(module, "resolve_knowledge_base_permission", lambda *args, **kwargs: "READ_ONLY")
     assert module.require_knowledge_base_read_permission("kb", "user") == "READ_ONLY"
     with pytest.raises(PermissionError, match="modify"):
         module.require_knowledge_base_edit_permission("kb", "user")
-    monkeypatch.setattr(module, "resolve_knowledge_base_permission", lambda *args: "CREATOR")
+    monkeypatch.setattr(module, "resolve_knowledge_base_permission", lambda *args, **kwargs: "CREATOR")
     assert module.require_knowledge_base_edit_permission("kb", "user") == "CREATOR"
 
 

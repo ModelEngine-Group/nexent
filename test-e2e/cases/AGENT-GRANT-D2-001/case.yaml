@@ -1,0 +1,72 @@
+schema_version: '1.0'
+stage: D2
+module: AUTH-IDENTITY
+case:
+  case_id: AGENT-GRANT-D2-001
+  feature_id: GRANT-SDK
+  requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
+  business_rule_ids: [GRANT-SDK-RULE-016]
+  title: Agent routes accept the grant field and keep their status codes
+  type: API-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: Verify the Agent routes through the Gateway, proving that the grant field decides access, that the older fields yield to it, and that the error status codes and bodies are unchanged.
+  preconditions:
+  - Gateway and Management are running, and temporary tenants and accounts can be created.
+  test_data: {profile: mock, identities: [tenant_a_admin, tenant_a_user, tenant_a_dev, tenant_a_user2, tenant_b_admin], groups: [editor group, viewer group, group of another tenant]}
+  steps:
+  - order: 1
+    action: Create an Agent with a grant for an editor group and a viewer group. Then read its detail, its grants and both draft lists as each group member and as a member without a grant, and read its detail and its grants as an administrator of another tenant and as the creator for an unknown ID.
+    expected: The creator receives 200 with the edit permission and reads the requested grants. The editor group member reads EDIT and the viewer group member READ_ONLY in the detail and in both draft lists, and both read the stored grants. The member without a grant receives 403 with the unchanged error body on the detail and on the grant list and finds the Agent in neither draft list. The foreign administrator and the unknown ID receive 404 with the unchanged error body of each route.
+  - order: 2
+    action: Create Agents with the grant field together with the two older fields, with the older fields only, and with neither. Then read the detail of each Agent as a group member.
+    expected: Each creation returns 200. Only the grant field is stored when both are present, the older fields are converted to the equivalent grants when they are sent alone, and the Agent without any grant field has no grant and denies other members with 403.
+  - order: 3
+    action: Send update requests that change the Agent and its grants as a viewer group member and as an editor group member. Then send an update with a grant for a group of another tenant, an update with a grant scope the Agent does not support and an update for an unknown Agent as the creator.
+    expected: The viewer receives 403 with the unchanged error body for every change. The editor group member replaces the grants and, after downgrading its own group to view, receives 403 as well. A grant for a group of another tenant receives 400 with the unchanged error body, an unsupported grant scope receives 422 and an update for an unknown Agent receives 404. Every rejected request changes no grant.
+  - order: 4
+    action: Delete the Agent as its creator, then read its detail, its grants and both draft lists again as the creator and as a group member.
+    expected: The deletion returns 200 with an empty body. Each later read of the detail and of the grants receives 404 with the unchanged error body of that route, and neither draft list names the Agent.
+  expected_results:
+  - The grant field is accepted and decides who may edit, who may only view and who is denied, in the detail and in the draft lists.
+  - The older fields yield to the grant field, are converted when sent alone, and are no longer required.
+  - Update requests keep their status codes and error bodies, and a rejected request changes nothing.
+  - Deleting an Agent also removes its grants.
+  forbidden_side_effects:
+  - A denied or rejected request changes no Agent, no grant and no group.
+  - The case leaves no Agent and no group in the temporary tenants.
+  contract:
+    protocol: HTTP JSON
+    request_expectations:
+    - Session authentication on every request.
+    - Create and update requests carry the grant field, the two older fields or none of them.
+    - Grant list requests carry the resource type agent and the Agent ID.
+    response_expectations:
+    - 200 with the Agent ID for a create or update request, and with the permission of the caller in the detail.
+    - 403 with the unchanged message of the detail, update or grant list route for a caller without access.
+    - 404 with the unchanged message of that route for an unknown Agent or an Agent of another tenant.
+    - 400 with the validation error code for a grant naming a group of another tenant, and 422 for a grant scope the Agent does not support.
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  acceptance:
+  - id: AC-01
+    description: The grant field is accepted and decides access for every kind of caller.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: The older fields yield to the grant field and an Agent can be created without any grant.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1, 2]
+  - id: AC-03
+    description: Update requests keep their status codes and error bodies.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]
+  - id: AC-04
+    description: Deleting an Agent removes its grants and keeps its status codes.
+    steps: [4]
+    expected_results: [4]
+    forbidden_side_effects: [1, 2]

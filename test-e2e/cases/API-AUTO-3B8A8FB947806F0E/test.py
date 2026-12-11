@@ -11,7 +11,10 @@ from shared.auth import sign_in
 from shared.config import load_yaml
 from shared.http import assert_status, client, response_message
 from management.db.identity import group as group_db
-from ext_components.aidp.database import aidp_permission_db
+from infrastructure.rdb.account_access import query_group_ids_by_user_in_tenant
+from infrastructure.rdb.client import get_db_session
+from permissions import grant_storage
+from permissions.grants import ResourceType
 from shared.factories.aidp_permission import create_owned_permission, delete_owned_permission
 from shared.factories.tenant import isolated_accounts
 from shared.asset_registry import AssetDependencyError
@@ -36,7 +39,9 @@ async def isolated_aidp_users():
             detail='ENABLE_AIDP_KNOWLEDGE is disabled in this deployment; AIDP management routes are absent',
         )
     assert_status(probe, 200)
-    async with isolated_accounts(('tenant_a_user', 'tenant_a_user2', 'tenant_a_admin')) as users:
+    async with isolated_accounts(
+        ('tenant_a_user', 'tenant_a_user2', 'tenant_a_admin', 'tenant_b_admin')
+    ) as users:
         yield users
 
 
@@ -82,6 +87,30 @@ def _discover_group_id(tenant_id):
     raise RuntimeError(f'tenant {tenant_id!r} has no group to use as g_dev')
 
 
+def _discover_member_group_id(user_id, tenant_id):
+    """Return the first active group of ``tenant_id`` that ``user_id`` belongs to."""
+    groups = query_group_ids_by_user_in_tenant(user_id, tenant_id)
+    if not groups:
+        raise RuntimeError(f'user {user_id!r} belongs to no group of tenant {tenant_id!r}')
+    return int(groups[0])
+
+
+def _stored_grants(kds_id, tenant_id):
+    """Read the persisted grants of one knowledge base from the grant table."""
+    with get_db_session() as session:
+        rows = grant_storage.list_for_resource(
+            session, tenant_id=tenant_id, resource_type=ResourceType.AIDP_KB, resource_id=kds_id,
+        )
+    return sorted((row.group_id, row.action.value) for row in rows)
+
+
+def _assert_permission_denied(response, required):
+    assert_status(response, 403)
+    body = response.json()
+    assert body.get('code') == 'AIDP_PERMISSION_DENIED'
+    assert body.get('required') == required
+
+
 def _assert_no_data_leak(response):
     try:
         payload = response.json()
@@ -99,12 +128,15 @@ async def test_aidp_mgmt_auth_and_permission_surface(isolated_aidp_users):
     user_a = isolated_aidp_users['tenant_a_user']
     user_b = isolated_aidp_users['tenant_a_user2']
     management = isolated_aidp_users['tenant_a_admin']
+    foreign = isolated_aidp_users['tenant_b_admin']
 
     assert user_a.tenant_id == user_b.tenant_id, 'UserA/UserB must share a tenant'
     assert user_a.tenant_id == management.tenant_id, 'management role must share UserA tenant'
+    assert foreign.tenant_id != user_a.tenant_id, 'the foreign group must belong to another tenant'
 
     tenant_id = user_a.tenant_id
-    group_id = _discover_group_id(tenant_id)
+    group_id = _discover_member_group_id(user_b.user_id, tenant_id)
+    foreign_group_id = _discover_group_id(foreign.tenant_id)
 
     suffix = uuid.uuid4().hex[:12]
     kb_private = f'kb-private-{suffix}'
@@ -125,6 +157,10 @@ async def test_aidp_mgmt_auth_and_permission_surface(isolated_aidp_users):
             tenant_id=tenant_id, ingroup_permission='READ_ONLY', group_ids=[group_id],
         )
         owned_rows.append((kb_shared, shared_row_id))
+        # Sharing lives in the grant table only: the personal knowledge base has
+        # no grant row, the shared one lets UserB's group view it.
+        assert _stored_grants(kb_private, tenant_id) == []
+        assert _stored_grants(kb_shared, tenant_id) == [(group_id, 'view')]
         create_body = await create_payload(management, 'auth-sweep', ingroup_permission='PRIVATE')
         async with client('config') as anon:
             for method, path, kwargs in _management_endpoints(missing_kds_id, create_body):
@@ -168,29 +204,80 @@ async def test_aidp_mgmt_auth_and_permission_surface(isolated_aidp_users):
             assert_status(response, 403)
             responses.append(response)
 
-        async with client('config', token=user_a.access_token) as api:
+            # Changing the grants of a personal knowledge base needs EDIT too.
             response = await api.patch(
-                f'/aidp-mgmt/aidp-permissions/{kb_shared}',
+                f'/aidp-mgmt/aidp-permissions/{kb_private}',
                 json={'ingroup_permission': 'EDIT', 'group_ids': [group_id]},
             )
-            assert_status(response, 403)
-            assert response_message(response) == 'USER role can only manage PRIVATE personal knowledge bases'
+            _assert_permission_denied(response, 'EDIT')
             responses.append(response)
 
-        async with client('config', token=management.access_token) as api:
-            response = await api.patch(
-                f'/aidp-mgmt/aidp-permissions/{kb_shared}',
-                json={'ingroup_permission': 'EDIT', 'group_ids': [group_id]},
-            )
-            assert_status(response, 200)
-            payload = response.json()
-            assert payload.get('permissions_saved') is True
-            responses.append(response)
+        assert _stored_grants(kb_private, tenant_id) == []
 
-        row = aidp_permission_db.get_permission_by_kb_id(kb_shared, tenant_id)
-        assert row is not None, 'kb_shared permission row missing after PATCH'
-        assert row['ingroup_permission'] == 'EDIT'
-        assert int(group_id) in [int(g) for g in row['group_ids']]
+        async def detail(identity):
+            async with client('config', token=identity.access_token) as api:
+                return await api.get(f'/aidp-mgmt/knowledge-bases/{kb_shared}')
+
+        async def save_grants(identity, payload):
+            async with client('config', token=identity.access_token) as api:
+                return await api.patch(f'/aidp-mgmt/aidp-permissions/{kb_shared}', json=payload)
+
+        # The view grant lets UserB read the knowledge base, but not change its grants.
+        response = await detail(user_b)
+        assert_status(response, 200)
+        shared_detail = response.json()
+        assert (shared_detail.get('permission'), shared_detail.get('ingroup_permission'),
+                shared_detail.get('group_ids')) == ('READ_ONLY', 'READ_ONLY', [group_id])
+        responses.append(response)
+
+        response = await save_grants(user_b, {'ingroup_permission': 'EDIT', 'group_ids': [group_id]})
+        _assert_permission_denied(response, 'EDIT')
+        responses.append(response)
+        assert _stored_grants(kb_shared, tenant_id) == [(group_id, 'view')]
+
+        # The owner shares with the deprecated fields: one group may now edit.
+        response = await save_grants(user_a, {'ingroup_permission': 'EDIT', 'group_ids': [group_id]})
+        assert_status(response, 200)
+        assert response.json().get('permissions_saved') is True
+        assert response.json().get('metadata_status') == 'unchanged'
+        responses.append(response)
+        assert _stored_grants(kb_shared, tenant_id) == [(group_id, 'edit')]
+        response = await detail(user_b)
+        assert_status(response, 200)
+        assert response.json().get('permission') == 'EDIT'
+        responses.append(response)
+
+        # A management role narrows the grant through the grant field: view only.
+        response = await save_grants(management, {
+            'grant': {'scope': 'groups', 'items': [{'group_id': group_id, 'action': 'view'}]},
+        })
+        assert_status(response, 200)
+        assert response.json().get('permissions_saved') is True
+        responses.append(response)
+        assert _stored_grants(kb_shared, tenant_id) == [(group_id, 'view')]
+        response = await detail(user_b)
+        assert_status(response, 200)
+        assert response.json().get('permission') == 'READ_ONLY'
+        responses.append(response)
+
+        # The owner revokes the grant: UserB loses access at once.
+        response = await save_grants(user_a, {'grant': {'scope': 'groups', 'items': []}})
+        assert_status(response, 200)
+        assert response.json().get('permissions_saved') is True
+        responses.append(response)
+        assert _stored_grants(kb_shared, tenant_id) == []
+        response = await detail(user_b)
+        _assert_permission_denied(response, 'READ')
+        responses.append(response)
+
+        # A group of another tenant is rejected and nothing is written.
+        response = await save_grants(user_a, {
+            'grant': {'scope': 'groups', 'items': [{'group_id': foreign_group_id, 'action': 'view'}]},
+        })
+        assert_status(response, 400)
+        assert 'are not part of tenant' in response_message(response)
+        responses.append(response)
+        assert _stored_grants(kb_shared, tenant_id) == []
 
         for identity in (user_a, user_b, management):
             for secret in (identity.access_token, identity.password):

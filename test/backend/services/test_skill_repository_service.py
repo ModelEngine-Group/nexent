@@ -679,7 +679,9 @@ def test_install_skill_from_repository_success_increments_downloads():
 
     assert result["name"] == "Skill A Copy"
     assert result["source"] == "repository"
-    assert create_kwargs["ingroup_permission"] == "READ_ONLY"
+    # A skill installed from the repository gets no grant: it is visible to its installer only.
+    assert "ingroup_permission" not in create_kwargs
+    assert "grant_items" not in create_kwargs
     _skill_db_mock.get_skill_by_name.assert_not_called()
     _skill_repo_db_mock.increment_skill_repository_downloads.assert_called_once_with(
         repository_id=1,

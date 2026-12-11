@@ -5,6 +5,7 @@
 import re
 from typing import Annotated, Literal
 
+from contracts.resource_grant import ResourceGrantRequest
 from nexent.core.agents.contracts.config import GuardrailRule
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
@@ -40,8 +41,9 @@ class CollaborationPatch(ConfigPatch):
 
 
 class PermissionPatch(ConfigPatch):
-    group_ids: list[Id] | None = Field(default=None, max_length=100)
-    ingroup_permission: Literal["PRIVATE", "READ_ONLY", "EDIT"] | None = None
+    # ``grant`` replaces the group grants of the Agent; an empty ``items`` list
+    # removes every group grant. Omitting it leaves the grants untouched.
+    grant: ResourceGrantRequest | None = None
     is_main_agent: StrictBool | None = None
     is_a2a: StrictBool | None = None
 

@@ -111,7 +111,6 @@ const graphSettingInitialValue = (
 interface AidpKnowledgeInformationTabProps {
   detail: AidpKbDetail;
   groupNames: string[];
-  canConfigureGroupPermissions: boolean;
   detailFetching: boolean;
   onEditPermissions: () => void;
   onRefreshDetail: () => Promise<unknown>;
@@ -128,7 +127,6 @@ const AidpKnowledgeInformationTab: React.FC<
 > = ({
   detail,
   groupNames,
-  canConfigureGroupPermissions,
   detailFetching,
   onEditPermissions,
   onRefreshDetail,
@@ -452,7 +450,6 @@ const AidpKnowledgeInformationTab: React.FC<
           detail={detail}
           graphConfig={graphConfig}
           groupNames={groupNames}
-          canConfigureGroupPermissions={canConfigureGroupPermissions}
           embeddingModelLabel={embeddingModelLabel}
           llmModelLabel={llmModelLabel}
           vlmModelLabel={vlmModelLabel}

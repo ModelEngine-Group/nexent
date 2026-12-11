@@ -8,10 +8,7 @@ from sqlalchemy import select, text, tuple_
 from sqlalchemy.orm import aliased
 
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.rdb.account_access import (
-    get_user_role_by_tenant,
-    query_group_ids_by_user_in_tenant,
-)
+from infrastructure.rdb.account_access import get_user_role_by_tenant
 from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_state import tenant_membership_matches
@@ -22,9 +19,9 @@ from infrastructure.rdb.skill_execution_records import (
     SkillInstance,
     SkillToolRelation,
 )
+from infrastructure.skill_access import resolve_skill_grants
 from infrastructure.skill_execution import merge_skill_tool_parameters
 from infrastructure.workbench_skill_execution import (
-    can_view_skill,
     resolve_skill_config,
     select_workbench_skill_ids,
 )
@@ -104,18 +101,14 @@ def resolve_workbench_skill_rows(
 
         tenant_mount_ids = mounts.keys() - published.keys()
         if tenant_mount_ids:
-            groups = set(query_group_ids_by_user_in_tenant(
-                actor.user_id, actor.tenant_id, session_factory=lambda: nullcontext(session),
-            ))
+            # A skill mounted from the caller's tenant needs a grant for the
+            # caller. Access comes from the unified grant table; the group
+            # columns on the skill row grant nothing.
             role = get_user_role_by_tenant(actor.user_id, actor.tenant_id, session_factory=lambda: nullcontext(session))
-            for skill_id in tenant_mount_ids:
-                skill = catalog[skill_id]
-                if not can_view_skill(
-                    skill={"source": skill.source, "created_by": skill.created_by, "group_ids": skill.group_ids,
-                           "ingroup_permission": skill.ingroup_permission},
-                    user_id=actor.user_id, user_role=role, user_group_ids=groups,
-                ):
-                    return None
+            mounted = [as_dict(catalog[skill_id]) for skill_id in tenant_mount_ids]
+            grants = resolve_skill_grants(mounted, user_id=actor.user_id, user_role=role, session=session)
+            if any(skill["skill_id"] not in grants for skill in mounted):
+                return None
 
         names = {skill_id: catalog[skill_id].skill_name for skill_id in dict.fromkeys([*published, *mounts])}
         selected = select_workbench_skill_ids(names, mounts)

@@ -50,6 +50,23 @@ export function ResourceGrantDialog({
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Key[]>([]);
   const [bulkAction, setBulkAction] = useState<GrantAction>();
+  // A stored tenant-wide grant can be narrowed to groups even when the options
+  // of the resource no longer offer the tenant-wide scope. It is offered only
+  // while the draft still is tenant-wide, so the change cannot be undone here.
+  const narrowable =
+    initial.scope === "all" &&
+    !config.scopes.some((item) => item.code === "all");
+  const scopeOptions = [
+    ...(narrowable && scope === "all" ? [{ code: "all" as const }] : []),
+    ...config.scopes,
+  ].map((item) => ({
+    value: item.code,
+    label: item.code === "all" ? t("resourceGrant.everyone") : name(item),
+  }));
+  const everyoneAction =
+    initial.scope === "all"
+      ? (initial.action ?? config.default_action)
+      : config.default_action;
   const { byId, roots, children, paths } = useMemo(() => {
     const byId = new Map(groups.map((group) => [group.group_id, group]));
     const children = new Map<number, Group[]>();
@@ -237,7 +254,16 @@ export function ResourceGrantDialog({
       width="min(960px, calc(100vw - 24px))"
       title={t(readOnly ? "resourceGrant.view" : "resourceGrant.edit")}
       onCancel={onCancel}
-      onOk={() => onConfirm({ scope, items: scope === "groups" ? items : [] })}
+      onOk={() =>
+        onConfirm({
+          scope,
+          items: scope === "groups" ? items : [],
+          // A tenant-wide grant keeps the action it was loaded with.
+          ...(scope === "all" && initial.scope === "all" && initial.action
+            ? { action: initial.action }
+            : {}),
+        })
+      }
       okText={t("common.confirm")}
       cancelText={t("common.cancel")}
       footer={
@@ -246,15 +272,12 @@ export function ResourceGrantDialog({
         ) : undefined
       }
     >
-      {config.scopes.length > 1 && (
+      {scopeOptions.length > 1 && (
         <Flex gap="middle" align="center" className="mb-4">
           <span>{t("resourceGrant.scope")}</span>
           <Radio.Group
             disabled={readOnly}
-            options={config.scopes.map((item) => ({
-              value: item.code,
-              label: name(item),
-            }))}
+            options={scopeOptions}
             value={scope}
             onChange={(event) => setScope(event.target.value)}
           />
@@ -263,7 +286,7 @@ export function ResourceGrantDialog({
       {scope === "all" ? (
         <p>
           {t(
-            config.default_action === "use"
+            everyoneAction === "use"
               ? "resourceGrant.allUse"
               : "resourceGrant.allEdit"
           )}

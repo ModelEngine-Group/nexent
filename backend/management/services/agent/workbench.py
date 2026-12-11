@@ -28,11 +28,7 @@ from infrastructure.workbench_plan import (
     runtime_skill_snapshot as runtime_skill_snapshot,
 )
 from infrastructure.workbench_skill_execution import resolve_skill_config, select_workbench_skill_ids
-from contracts.constants.constants import (
-    ASSET_OWNER_TENANT_ID,
-    CAN_EDIT_ALL_USER_ROLES,
-    PERMISSION_PRIVATE,
-)
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import (
     RuntimeMetadataVersionConflict,
     ValidationError,
@@ -40,10 +36,10 @@ from contracts.errors.exceptions import (
     WorkbenchError,
 )
 from contracts.knowledge import ConversationKnowledgeScopeRequest
-from contracts.roles import has_any_role
+from infrastructure.agent_debug_access import require_agent_runnable
+from infrastructure.rdb.account_access import get_user_role_by_tenant
 from management.services.agent.runtime_config import clone_runtime_config
 from management.db.agent.repository import search_agent_info_by_agent_id
-from management.db.identity.group import query_group_ids_by_user
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import query_tools_by_ids
 from management.services.agent.system import (
@@ -55,11 +51,7 @@ from management.services.knowledge_base.scope import (
     resolve_executable_knowledge_scope,
     resolve_root_version,
 )
-from management.services.skill.permission import (
-    _get_user_role,
-    _to_group_id_set,
-    can_view_skill,
-)
+from management.services.skill.permission import skill_access_map
 from management.services.skill.service import SkillService
 
 
@@ -159,19 +151,24 @@ def _resolve_skill_mounts(
         published.setdefault(int(instance["skill_id"]), instance.get("config_values") or {})
 
     candidates: Dict[int, tuple[Dict[str, Any], str]] = {}
-    role = _get_user_role(user_id) if user_id else None
-    groups = set(query_group_ids_by_user(user_id) or []) if user_id else set()
     for skill_id in dict.fromkeys([*published, *runtime_mounts]):
         resource_owner = (published_tenant_id or tenant_id) if skill_id in published else tenant_id
         skill = skill_db.get_skill_by_id(skill_id, resource_owner)
         if skill is None:
             raise WorkbenchError("RUNTIME_SKILL_FORBIDDEN", status_code=403)
-        platform_default = skill_id in published and resource_owner == ASSET_OWNER_TENANT_ID
-        if not platform_default and user_id and not can_view_skill(
-            skill=skill, user_id=user_id, user_role=role, user_group_ids=groups,
-        ):
-            raise WorkbenchError("RUNTIME_SKILL_FORBIDDEN", status_code=403)
         candidates[skill_id] = skill, resource_owner
+
+    # A default skill the platform published on the Workbench root stays
+    # available to every member of the tenant. Every other mounted skill needs
+    # a grant for the caller; access comes from the unified grant table.
+    platform_defaults = {
+        skill_id for skill_id in published if candidates[skill_id][1] == ASSET_OWNER_TENANT_ID
+    }
+    mounted = [skill for skill_id, (skill, _) in candidates.items() if skill_id not in platform_defaults]
+    if user_id and mounted:
+        access = skill_access_map(mounted, user_id=user_id, tenant_id=tenant_id)
+        if any(skill.get("skill_id") not in access for skill in mounted):
+            raise WorkbenchError("RUNTIME_SKILL_FORBIDDEN", status_code=403)
 
     names = {skill_id: str(skill.get("name") or skill_id) for skill_id, (skill, _) in candidates.items()}
     resolved = []
@@ -314,7 +311,7 @@ def resolve_workbench_config(
     canonical, child_mounts = resolve_workbench_agent_mounts(
         config, tenant_id=tenant_id, is_debug=is_debug,
         resolve_version=resolve_root_version, read_agent=search_agent_info_by_agent_id,
-        authorize=(lambda snapshot: authorize_workbench_agent(snapshot, user_id)) if user_id else None,
+        authorize=(lambda snapshot: authorize_workbench_agent(snapshot, user_id, tenant_id)) if user_id else None,
     )
     try:
         system_ref = system_agent_provider.get_workbench_main_ref(tenant_id)
@@ -342,14 +339,21 @@ def resolve_workbench_config(
     )
 
 
-def authorize_workbench_agent(snapshot: Mapping[str, Any], user_id: str) -> None:
-    """Apply the Agent list's creator/group visibility rules before resolving resources."""
-    role = _get_user_role(user_id)
-    if has_any_role(role, CAN_EDIT_ALL_USER_ROLES) or str(snapshot.get("created_by")) == str(user_id):
-        return
-    groups = set(query_group_ids_by_user(user_id) or [])
-    if snapshot.get("ingroup_permission") == PERMISSION_PRIVATE or not groups.intersection(_to_group_id_set(snapshot.get("group_ids"))):
-        raise WorkbenchError("AGENT_NOT_RUNNABLE", status_code=403)
+def authorize_workbench_agent(
+    snapshot: Mapping[str, Any], user_id: str, tenant_id: Optional[str] = None
+) -> None:
+    """Apply the Agent grant before resolving resources; an invisible Agent cannot run.
+
+    The caller's roles are read within the tenant that owns the Agent (``tenant_id``
+    when supplied, else the snapshot), so a role held in another tenant grants nothing.
+    """
+    require_agent_runnable(
+        snapshot,
+        user_id=user_id,
+        user_role=get_user_role_by_tenant(
+            user_id=user_id, tenant_id=tenant_id or snapshot.get("tenant_id") or ""
+        ),
+    )
 
 
 def build_workbench_capability_preview(
@@ -366,7 +370,7 @@ def build_workbench_capability_preview(
         snapshot = search_agent_info_by_agent_id(agent_id, tenant_id, locked_version)
     except ValueError as exc:
         raise WorkbenchError("AGENT_VERSION_UNAVAILABLE") from exc
-    authorize_workbench_agent(snapshot, user_id)
+    authorize_workbench_agent(snapshot, user_id, tenant_id)
     if snapshot.get("enabled") is False:
         raise WorkbenchError("AGENT_NOT_RUNNABLE")
     capabilities = get_agent_knowledge_capabilities(
@@ -383,16 +387,15 @@ def build_workbench_capability_preview(
         tenant_id=tenant_id,
         version_no=locked_version,
     )
-    role = _get_user_role(user_id)
-    groups = set(query_group_ids_by_user(user_id) or [])
-    for skill in default_skills:
-        authorized_skill = skill_db.get_skill_by_id(int(skill["skill_id"]), tenant_id)
-        if not authorized_skill or not can_view_skill(
-            skill=authorized_skill,
-            user_id=user_id,
-            user_role=role,
-            user_group_ids=groups,
-        ):
+    # Every default skill of the root must be one the caller holds a grant for.
+    authorized_skills = [
+        skill_db.get_skill_by_id(int(skill["skill_id"]), tenant_id) for skill in default_skills
+    ]
+    access = skill_access_map(
+        [skill for skill in authorized_skills if skill], user_id=user_id, tenant_id=tenant_id
+    )
+    for skill in authorized_skills:
+        if not skill or skill.get("skill_id") not in access:
             raise WorkbenchError("RUNTIME_SKILL_FORBIDDEN", status_code=403)
     return {
         "agent_id": int(agent_id),

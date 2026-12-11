@@ -11,15 +11,15 @@ class ConfigurationError(ValueError):
 DIRECT_SECTIONS = frozenset({"model", "permissions", "guardrails", "advanced"})
 
 
-def read_direct_section(section, draft, *, models, groups) -> dict:
+def read_direct_section(section, draft, *, models, groups, grants) -> dict:
     if section == "model":
         return {"model_ids": draft.get("model_ids") or [], "options": models()}
     if section == "permissions":
+        # Grants come from the grant table; the group columns are only a summary.
         return {
-            "group_ids": group_ids(draft.get("group_ids")),
-            "ingroup_permission": draft.get("ingroup_permission"),
+            "grant": {"scope": "groups", "items": grants()},
             "is_main_agent": draft.get("is_main_agent"), "is_a2a": draft.get("is_a2a"),
-            "groups": groups(), "permission_options": ["PRIVATE", "READ_ONLY", "EDIT"],
+            "groups": groups(),
         }
     verification_config = draft.get("verification_config") or {}
     if section == "guardrails":
@@ -55,26 +55,31 @@ def _guardrail_changes(draft: dict, patch: dict) -> dict:
     return {"verification_config": verification}
 
 
+def permission_grant_items(patch, *, groups) -> list[tuple[int, str]] | None:
+    """Return the validated ``(group_id, action)`` pairs a permissions patch asks for.
 
-
-def group_ids(value: str | None) -> list[int]:
-    return [int(part.strip()) for part in (value or "").split(",") if part.strip().isdigit()]
+    ``None`` means the patch carries no ``grant``, so the grants stay untouched.
+    """
+    grant = patch.get("grant")
+    if grant is None:
+        return None
+    known = {row["group_id"] for row in groups()}
+    items = [(item["group_id"], item["action"]) for item in grant.get("items") or []]
+    if any(group_id not in known for group_id, _ in items):
+        raise ConfigurationError("invalid_permission_groups")
+    return items
 
 
 def prepare_direct_patch(section, patch, draft, *, models, groups) -> dict:
+    """Return the draft-row fields of a patch; grants are written elsewhere."""
     patch = dict(patch)
     if section == "model":
         ids = patch["model_ids"]
         if len(ids) != len(set(ids)) or not set(ids) <= {row["model_id"] for row in models()}:
             raise ConfigurationError("invalid_model_selection")
     if section == "permissions":
-        if "group_ids" in patch:
-            ids = patch["group_ids"]
-            if len(ids) != len(set(ids)) or not set(ids) <= {row["group_id"] for row in groups()}:
-                raise ConfigurationError("invalid_permission_groups")
-            patch["group_ids"] = ",".join(map(str, ids))
-        if patch.get("ingroup_permission") == "PRIVATE":
-            patch["group_ids"] = ""
+        # ``grant`` is saved through permission_grant_items, never on the row.
+        patch.pop("grant", None)
     if section == "guardrails":
         patch = _guardrail_changes(draft, patch)
     if section == "advanced" and "self_verification_enabled" in patch:

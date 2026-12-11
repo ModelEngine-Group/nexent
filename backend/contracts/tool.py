@@ -5,6 +5,8 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from contracts.resource_grant import ResourceGrantRequest
+
 
 class AgentToolParamsRequest(BaseModel):
     """Request-scoped tool parameter overrides for a single agent."""
@@ -170,6 +172,10 @@ class AddMcpServiceRequest(BaseModel):
     ingroup_permission: Optional[str] = Field(
         None, description="Permission level: EDIT, READ_ONLY, PRIVATE"
     )
+    # Explicit grants; ``grant`` wins when it is sent with the two legacy fields above.
+    grant: Optional[ResourceGrantRequest] = Field(
+        None, description="Explicit grants of this MCP service"
+    )
     shared_fields: Optional[Dict[str, Any]] = Field(
         None, description="JSON object of field-level sharing flags"
     )
@@ -211,6 +217,10 @@ class AddContainerMcpServiceRequest(BaseModel):
     ingroup_permission: Optional[str] = Field(
         None, description="Permission level: EDIT, READ_ONLY, PRIVATE"
     )
+    # Explicit grants; ``grant`` wins when it is sent with the two legacy fields above.
+    grant: Optional[ResourceGrantRequest] = Field(
+        None, description="Explicit grants of this MCP service"
+    )
     shared_fields: Optional[Dict[str, Any]] = Field(
         None, description="JSON object of field-level sharing flags"
     )
@@ -247,6 +257,10 @@ class UpdateMcpServiceRequest(BaseModel):
     )
     ingroup_permission: Optional[str] = Field(
         None, description="Permission level: EDIT, READ_ONLY, PRIVATE"
+    )
+    # Explicit grants; ``grant`` wins when it is sent with the two legacy fields above.
+    grant: Optional[ResourceGrantRequest] = Field(
+        None, description="Explicit grants of this MCP service"
     )
     shared_fields: Optional[Dict[str, Any]] = Field(
         None, description="JSON object of field-level sharing flags"

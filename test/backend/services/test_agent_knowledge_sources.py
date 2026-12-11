@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from management.services.knowledge_base import scope
+from permissions.grants import GrantAction
 
 
 @pytest.mark.parametrize(
@@ -59,7 +60,12 @@ def test_published_list_projects_sources_and_keeps_agents_with_invalid_dependenc
     invalid_draft = {**draft, "agent_id": 8, "name": "unavailable_mcp_agent"}
     invalid_snapshot = {**snapshot, "agent_id": 8, "name": "unavailable_mcp_agent", "version_no": 4}
     mocker.patch.object(versions, "get_user_tenant_by_user_id", return_value={})
-    mocker.patch.object(versions, "has_any_role", return_value=True)
+    mocker.patch.object(versions, "enrich_cas_usernames")
+    # Both Agents carry a grant; the published list reports them as READ_ONLY.
+    mocker.patch.object(
+        versions, "resolve_agent_grants",
+        side_effect=lambda agents, **_kwargs: {agent["agent_id"]: GrantAction.VIEW for agent in agents},
+    )
     mocker.patch.object(versions, "query_all_agent_info_by_tenant_id", return_value=[invalid_draft, draft])
     mocker.patch.object(
         versions, "query_version_lists", return_value={7: [{"version_no": 3}], 8: [{"version_no": 4}]},
@@ -72,8 +78,6 @@ def test_published_list_projects_sources_and_keeps_agents_with_invalid_dependenc
     ))
     mocker.patch.object(versions, "check_agent_availability", return_value=(True, []))
     mocker.patch.object(versions, "apply_duplicate_name_availability_rules")
-    mocker.patch.object(versions, "enrich_cas_usernames")
-    mocker.patch.object(versions, "resolve_agent_list_permission", return_value="READ_ONLY")
     mocker.patch.object(versions, "project_authorized_resource_tags", side_effect=lambda agents, **_: agents)
     def resolve_sources(agent_id, *_):
         if agent_id == 8:
@@ -86,6 +90,7 @@ def test_published_list_projects_sources_and_keeps_agents_with_invalid_dependenc
 
     agents = {agent["agent_id"]: agent for agent in result}
     assert set(agents) == {7, 8}
+    assert {agent["permission"] for agent in agents.values()} == {"READ_ONLY"}
     assert agents[7]["knowledge_sources"] == {"local": True, "aidp": False}
     assert agents[7]["current_version_no"] == 3
     assert agents[8]["knowledge_sources"] == {"local": False, "aidp": False}

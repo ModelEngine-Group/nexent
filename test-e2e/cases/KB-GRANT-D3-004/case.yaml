@@ -1,0 +1,74 @@
+schema_version: '1.0'
+stage: D3
+module: AUTH-IDENTITY
+case:
+  case_id: KB-GRANT-D3-004
+  feature_id: GRANT-SDK
+  requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
+  business_rule_ids: [GRANT-SDK-RULE-015]
+  title: AIDP knowledge base grants agree across management routes and the retrieval whitelist
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Prove that grants saved through the AIDP management routes decide the detail permission, the knowledge base list, the retrieval whitelist and the grant list of every kind of caller, behind the Gateway identity boundary of the Management service.
+  preconditions:
+  - Dedicated PostgreSQL test database with permission to manage the case-owned schema.
+  - The repository AIDP mock can listen on a loopback port of the test machine.
+  test_data: {profile: mock, actors: [creator, editor group member, viewer group member, unrelated member, tenant admin, role with a declared full-scope permission point, administrator of another tenant], groups: [two tenant groups, one group of another tenant], requests: [one Gateway signature per request, bound to the method, path and query of that request]}
+  steps:
+  - order: 1
+    action: Send reading requests to the AIDP management routes and to the grant list route with a session header but no Gateway signature, with a signature of another method, path or query, and with a signature issued for another service. Then send requests that combine the session header of one account with the signature of another.
+    expected: Requests without a signature of the Management service that belongs to that exact request are refused with 401 and the Gateway message before any route runs. A correctly signed request is served for the signed account only, so the unrelated member is denied, the administrator of another tenant receives the not found error and the creator may read.
+  - order: 2
+    action: Create AIDP knowledge bases with and without a grant, then read the detail, the list, the retrieval whitelist and the grant list as each case account. Batch-read a granted and an unregistered ID together.
+    expected: Creator, editor group member, tenant admin and the role with the declared permission point may edit, the viewer group member may only view, and the unrelated member is denied with the product error on the detail and on the grant list. The grant list reports the stored grants with their group names and counts and serves them one page at a time on request. List and retrieval whitelist name the same knowledge bases, an administrator of another tenant receives the not found error, and a catalog entry without a registry row stays invisible. Batch read returns only the granted ID and deduplicates it.
+  - order: 3
+    action: Change the grants of a knowledge base as a viewer, as an editor group member and as the creator, then read the knowledge base and its grant list as every case account and request the grants of an unknown knowledge base.
+    expected: The viewer is denied and the stored grants stay unchanged. The editor and the creator can replace and clear the grants, the change is visible at once in the detail, the list, batch read, the retrieval whitelist and the grant list, and a caller downgraded to view can no longer change metadata or grants. A request for an unknown knowledge base is reported as missing by both routes.
+  - order: 4
+    action: Submit a grant that names a group of another tenant with a create request, a metadata update and a grant update.
+    expected: Each request is rejected with 400. AIDP receives no create or update, and no registry row, grant or metadata is written.
+  - order: 5
+    action: Store a retrieval tool configuration that names a knowledge base, delete the knowledge base as a viewer and as an editor group member, then read it, its grant list and the list as every case account and try to delete an unknown and an unregistered catalog knowledge base as the tenant admin.
+    expected: The viewer is denied and nothing changes. The editor deletes the knowledge base; its registry row is soft-deleted, its grants and its reference in the tool configuration are removed, and no caller can read, list or retrieve it any more. The two remaining delete requests are reported as missing and leave the catalog unchanged.
+  expected_results:
+  - The Management routes serve a request only for the account of its Gateway signature, and only when the signature belongs to that request.
+  - A saved grant is the only source of group access and gives the same answer in the detail, the list, the retrieval whitelist and the grant list.
+  - Only a caller with edit permission changes grants, and every change applies to later requests at once.
+  - A grant naming a group of another tenant is rejected before any write.
+  - Deleting a knowledge base ends every access to it and leaves no grant and no tool reference behind.
+  forbidden_side_effects:
+  - A rejected request creates or changes no knowledge base, grant or metadata.
+  - A caller without access reads or changes nothing, and no data is written outside the case-owned schema.
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  integration_boundary: [AIDP management routes, the resource grant list route and the resource grant SDK through real PostgreSQL behind the Gateway identity middleware of the Management service, and the AIDP protocol client against the repository AIDP mock over loopback HTTP.]
+  observations: [HTTP status and body of each route response, registry rows, stored grants, grant list items, list items, retrieval whitelist and name map, retrieval tool configuration, AIDP mock catalog.]
+  cleanup: [Stop the AIDP mock, drop the generated schema and close the test database pool.]
+  acceptance:
+  - id: AC-01
+    description: Each request is served for the account of its Gateway signature and only when the signature belongs to that request.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [2]
+  - id: AC-02
+    description: A saved grant takes effect for every kind of caller and gives the same access in the detail, the list, the retrieval whitelist and the grant list.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [2]
+  - id: AC-03
+    description: Revoking a grant ends access at once and only a caller with edit permission changes grants.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [2]
+  - id: AC-04
+    description: A grant naming a group of another tenant is rejected before any write.
+    steps: [4]
+    expected_results: [4]
+    forbidden_side_effects: [1, 2]
+  - id: AC-05
+    description: Deleting a knowledge base removes its registry row, its grants and its tool reference and ends every access.
+    steps: [5]
+    expected_results: [5]
+    forbidden_side_effects: [2]

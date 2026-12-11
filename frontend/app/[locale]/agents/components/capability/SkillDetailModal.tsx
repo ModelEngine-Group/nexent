@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Form, Modal, Spin } from "antd";
 import { useTranslation } from "react-i18next";
 
+import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
 import { Skill } from "@/types/agentConfig";
 import type {
   SkillFileContent,
@@ -85,6 +86,7 @@ function SkillDetailContent({ skill }: { skill: Skill }) {
   const [fileTreeError, setFileTreeError] = useState<Error | null>(null);
   const inFlightPaths = useRef(new Set<string>());
   const skillName = detail.name?.trim() || summary.name;
+  const tenantId = detail.tenant_id ?? summary.tenant_id;
   const activeFile = skillTabs.find((tab) => tab.path === activeSkillTab);
   const pendingPath =
     activeFile && activeFile.status === undefined ? activeFile.path : undefined;
@@ -216,6 +218,15 @@ function SkillDetailContent({ skill }: { skill: Skill }) {
             isActiveFileLoading={!!pendingPath}
             onRetryFile={retryFile}
             readOnly
+            grantField={
+              tenantId && summary.skill_id != null ? (
+                <ResourceGrantField
+                  resourceType="skill"
+                  resourceId={String(summary.skill_id)}
+                  tenantId={tenantId}
+                />
+              ) : undefined
+            }
           />
         </div>
       </Spin>

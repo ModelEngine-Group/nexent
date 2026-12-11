@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import permissions.rbac as rbac
 from management.api.tag import tag_management as tag_management_app
 from management.db.skill.repository import get_skills_for_tag_read
 from management.db.knowledge_base.repository import get_knowledge_records_for_tag_read
@@ -13,6 +14,24 @@ from management.db.tag.repository import TagManagementDB
 from management.services.knowledge_base import permission
 from management.services.tag.library import TagManagementService
 from management.services.tag.resources import AuthenticatedCaller
+from permissions import dac
+from permissions.grants import GrantAction, GrantRecord, GrantScope
+from test.common.skill_grants import SkillGrants
+
+
+@pytest.fixture(autouse=True)
+def isolate_knowledge_grant_reads(monkeypatch):
+    """Grant rows come with the records; neither the grant table nor the role table is read."""
+    def attach(records, **_kwargs):
+        for record in records:
+            record.setdefault("knowledge_grants", [])
+        return records
+
+    def role_permissions(roles):
+        return {"kb:read", "kb:update"} if set(roles) & {"USER", "DEV", "ADMIN", "SU", "ASSET_OWNER"} else set()
+
+    monkeypatch.setattr(permission, "attach_knowledge_grants", attach)
+    monkeypatch.setattr(dac, "get_role_permissions", role_permissions)
 
 
 @pytest.mark.parametrize("resource,field,valid,invalid", [
@@ -38,60 +57,103 @@ def test_batch_http_validation_and_authenticated_scope(monkeypatch, resource, fi
         service.assert_called_once()
 
 
-def test_skill_batch_preserves_group_restrictions_and_uses_one_record_read(monkeypatch):
+def test_skill_batch_reads_the_grants_once_and_hides_skills_without_a_grant(mocker, monkeypatch):
+    """The batch is decided by one grant query; the group columns on the rows grant nothing."""
+    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
+    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    grants = SkillGrants(mocker, full_scope_roles=None)
     records = MagicMock(return_value=[
-        {"skill_id": 1, "created_by": "reader", "group_ids": [9]},
-        {"skill_id": 2, "created_by": "other", "group_ids": [9]},
-        {"skill_id": 3, "created_by": "other", "group_ids": []},
+        {"skill_id": 1, "created_by": "reader", "tenant_id": "tenant-a", "source": "custom", "group_ids": [9]},
+        {"skill_id": 2, "created_by": "other", "tenant_id": "tenant-a", "source": "custom", "group_ids": [9],
+         "ingroup_permission": "EDIT"},
+        {"skill_id": 3, "created_by": "other", "tenant_id": "tenant-a", "source": "custom", "group_ids": []},
     ])
     monkeypatch.setattr("management.services.tag.library.get_skills_for_tag_read", records)
+    # The reader belongs to the group the legacy columns name; only a grant row counts.
+    grants.join("reader", 9, tenant_id="tenant-a")
+    grants.grant(3, GrantAction.VIEW, tenant_id="tenant-a", user_id="reader")
     assignments = MagicMock(return_value={"3": [], "1": [{"value_id": 8}]})
     monkeypatch.setattr(TagManagementDB, "list_resource_assignments_batch", assignments)
     caller = AuthenticatedCaller("reader", "tenant-a", role="DEV")
     result = TagManagementService.get_skill_assignments_batch(caller, [3, 2, 1, 99, 3])
     records.assert_called_once_with("tenant-a", [3, 2, 1, 99])
+    # The reader's own skill and the granted one are read; the skill shared through the columns is not.
     assignments.assert_called_once_with("tenant-a", "skill", ["3", "1"], "default_resource")
     assert [x["assignment_count"] for x in result] == [0, 1]
+    assert grants.list_for_resources.call_count == 1
+    assert grants.list_for_resources.call_args.kwargs["resource_ids"] == ["2", "3"]
+
+
+def test_skill_batch_answer_follows_a_revoked_or_foreign_grant(mocker, monkeypatch):
+    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
+    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    grants = SkillGrants(mocker, full_scope_roles=None)
+    records = MagicMock(return_value=[{"skill_id": 2, "created_by": "other", "tenant_id": "tenant-a", "source": "custom"}])
+    monkeypatch.setattr("management.services.tag.library.get_skills_for_tag_read", records)
+    # The record store answers one entry for every skill it is asked about.
+    assignments = MagicMock(side_effect=lambda _tenant, _type, ids, _code: {rid: [] for rid in ids})
+    monkeypatch.setattr(TagManagementDB, "list_resource_assignments_batch", assignments)
+    caller = AuthenticatedCaller("reader", "tenant-a", role="DEV")
+
+    # A grant kept for another tenant is rejected.
+    grants.grant(2, GrantAction.EDIT, tenant_id="tenant-b", user_id="reader")
+    assert TagManagementService.get_skill_assignments_batch(caller, [2]) == []
+    assignments.assert_called_once_with("tenant-a", "skill", [], "default_resource")
+
+    # A grant of the owning tenant takes effect, and stops doing so once it is revoked.
+    grants.grant(2, GrantAction.EDIT, tenant_id="tenant-a", user_id="reader")
+    assert [x["resource_id"] for x in TagManagementService.get_skill_assignments_batch(caller, [2])] == ["2"]
+    assignments.assert_called_with("tenant-a", "skill", ["2"], "default_resource")
+
+    grants.revoke(2, tenant_id="tenant-a")
+    assert TagManagementService.get_skill_assignments_batch(caller, [2]) == []
+    assignments.assert_called_with("tenant-a", "skill", [], "default_resource")
 
 
 def test_knowledge_batch_uses_real_access_rules_with_one_context_read(monkeypatch):
     records = [
         {"index_name": "owned", "tenant_id": "tenant-a", "created_by": "reader"},
-        {"index_name": "group", "tenant_id": "tenant-a", "created_by": "other", "group_ids": [9], "ingroup_permission": "READ_ONLY"},
-        {"index_name": "denied", "tenant_id": "tenant-a", "created_by": "other", "group_ids": [8]},
+        {"index_name": "group", "tenant_id": "tenant-a", "created_by": "other",
+         "knowledge_grants": [GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 9)]},
+        {"index_name": "denied", "tenant_id": "tenant-a", "created_by": "other"},
     ]
     record_read = MagicMock(return_value=records)
     monkeypatch.setattr("management.services.tag.library.get_knowledge_records_for_tag_read", record_read)
     role = MagicMock(return_value={"tenant_id": "tenant-a", "user_role": "DEV"})
     groups = MagicMock(return_value=[9])
     monkeypatch.setattr(permission, "get_user_tenant_by_user_id", role)
-    monkeypatch.setattr(permission, "query_group_ids_by_user", groups)
+    monkeypatch.setattr(permission, "query_group_ids_by_user_in_tenant", groups)
     assignments = MagicMock(return_value={"owned": [], "group": []})
     monkeypatch.setattr(TagManagementDB, "list_resource_assignments_batch", assignments)
     result = TagManagementService.get_knowledge_assignments_batch(
         AuthenticatedCaller("reader", "tenant-a", role="DEV"), ["owned", "denied", "missing", "group"]
     )
+    # The reader created "owned" and holds a view grant on "group"; "denied" has no grant.
     assert [x["resource_id"] for x in result] == ["owned", "group"]
     record_read.assert_called_once()
     role.assert_called_once_with("reader")
-    groups.assert_called_once_with("reader")
+    groups.assert_called_once_with("reader", "tenant-a")
     assignments.assert_called_once_with("tenant-a", "knowledge_base", ["owned", "group"], "default_resource")
     monkeypatch.setattr(permission, "get_knowledge_record", lambda _: records[0])
     assert permission.resolve_knowledge_base_permission("owned", "reader", "tenant-a") == "CREATOR"
 
 
-@pytest.mark.parametrize("user_id,roles,expected", [
-    ("tenant-a", ["USER"], None),
-    ("reader", ["ADMIN", "OPS"], "EDIT"),
+@pytest.mark.parametrize("user_id,roles,grants,expected", [
+    # Knowledge without a grant is personal: a management role cannot open somebody else's (KB-GRANT-S003).
+    ("tenant-a", ["USER"], [], None),
+    ("reader", ["ADMIN", "OPS"], [], None),
+    # Once the creator grants it to any group, the account role array decides the access level.
+    ("reader", ["ADMIN", "OPS"], [GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 9)], "EDIT"),
 ])
-def test_knowledge_batch_uses_account_roles_for_admin_access(monkeypatch, user_id, roles, expected):
+def test_knowledge_batch_uses_account_roles_for_admin_access(monkeypatch, user_id, roles, grants, expected):
     monkeypatch.setattr(
         permission, "get_user_tenant_by_user_id",
         lambda _: {"tenant_id": "tenant-a", "user_roles": roles},
     )
-    monkeypatch.setattr(permission, "query_group_ids_by_user", lambda _: [])
+    monkeypatch.setattr(permission, "query_group_ids_by_user_in_tenant", lambda *_args: [])
     result = permission.resolve_knowledge_base_permissions(
-        [{"index_name": "kb", "tenant_id": "tenant-a", "created_by": "other"}], user_id, "tenant-a"
+        [{"index_name": "kb", "tenant_id": "tenant-a", "created_by": "other", "knowledge_grants": grants}],
+        user_id, "tenant-a",
     )
     assert result["kb"] == expected
 
@@ -99,7 +161,7 @@ def test_knowledge_batch_uses_account_roles_for_admin_access(monkeypatch, user_i
 def test_knowledge_without_user_membership_denies_without_group_lookup(monkeypatch):
     monkeypatch.setattr(permission, "get_user_tenant_by_user_id", lambda _: None)
     group_read = MagicMock()
-    monkeypatch.setattr(permission, "query_group_ids_by_user", group_read)
+    monkeypatch.setattr(permission, "query_group_ids_by_user_in_tenant", group_read)
     assert permission.resolve_knowledge_base_permissions([{"index_name": "kb"}], "reader", "t") == {"kb": None}
     group_read.assert_not_called()
 

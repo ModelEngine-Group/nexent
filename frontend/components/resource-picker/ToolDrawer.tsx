@@ -21,6 +21,7 @@ import { useConfig } from "@/hooks/useConfig";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { TOOL_SOURCE_TYPES } from "@/const/agentConfig";
 import { isManagedKnowledgeTool } from "@/lib/managedKnowledgeTools";
+import { getToolRemovalWarningKey } from "@/lib/mcpToolGrant";
 import { cn } from "@/lib/utils";
 import type { Tool, ToolParam } from "@/types/agentConfig";
 import ToolConfigModal from "@/app/agents/components/capability/tool/ToolConfigModal";
@@ -132,25 +133,6 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
     () => new Map(rawServers.map((server) => [server.service_name, server])),
     [rawServers]
   );
-  const allMcpServerNames = useMemo(
-    () => new Set(rawServers.map((s) => s.service_name)),
-    [rawServers]
-  );
-  const visibleMcpNames = useMemo(
-    () =>
-      new Set(
-        rawServers
-          .filter(
-            (s) =>
-              !s.permission ||
-              s.permission === "EDIT" ||
-              s.permission === "READ_ONLY" ||
-              s.group_ids
-          )
-          .map((s) => s.service_name)
-      ),
-    [rawServers]
-  );
   const { prefetchKnowledgeBases } = usePrefetchKnowledgeBases();
   const {
     isImageUnderstandingAvailable,
@@ -193,23 +175,15 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
     };
   }, [open]);
 
-  // Tools available in the active source tab (MCP tools filtered by visible server).
+  // Tools the user may add in the active source tab. The tool list already
+  // leaves out the tools of MCP services the user holds no grant for.
   const activeTabTools = useMemo(() => {
     const tab = SOURCE_TABS.find((item) => item.key === activeTab);
     if (!tab) return [];
-    const sourceTools = selectableTools.filter(
+    return selectableTools.filter(
       (tool: Tool) => tool.source === tab.sourceValue
     );
-    if (tab.key === "mcp") {
-      return sourceTools.filter(
-        (tool: Tool) =>
-          !tool.usage ||
-          !allMcpServerNames.has(tool.usage) ||
-          visibleMcpNames.has(tool.usage)
-      );
-    }
-    return sourceTools;
-  }, [activeTab, allMcpServerNames, selectableTools, visibleMcpNames]);
+  }, [activeTab, selectableTools]);
 
   const resourceTags = useResourceTagFilter(
     open,
@@ -365,16 +339,9 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
   const tabItems = useMemo(
     () =>
       SOURCE_TABS.filter((tab) =>
-        selectableTools.some(
-          (tool: Tool) =>
-            tool.source === tab.sourceValue &&
-            (tab.key !== "mcp" ||
-              !tool.usage ||
-              !allMcpServerNames.has(tool.usage) ||
-              visibleMcpNames.has(tool.usage))
-        )
+        selectableTools.some((tool: Tool) => tool.source === tab.sourceValue)
       ).map((tab) => ({ key: tab.key, label: t(tab.labelKey) })),
-    [allMcpServerNames, selectableTools, t, visibleMcpNames]
+    [selectableTools, t]
   );
 
   useEffect(() => {
@@ -563,10 +530,11 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
       const tool =
         availableTools?.find((item) => String(item.id) === id) ??
         draftTools.find((item) => String(item.id) === id);
-      if (tool?.blocked_by_denylist) {
+      const warningKey = tool ? getToolRemovalWarningKey(tool) : null;
+      if (warningKey) {
         confirm({
           title: t("toolPool.remove"),
-          content: t("resourceDenylist.removeWarning"),
+          content: t(warningKey),
           onOk: remove,
         });
       } else remove();

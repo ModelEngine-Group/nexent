@@ -6,10 +6,9 @@ from contextlib import nullcontext
 from sqlalchemy import func, select
 
 from contracts.clarification import ClarificationResponse
-from contracts.constants.constants import PERMISSION_EDIT
 from contracts.conversation import ConversationTarget
 
-from infrastructure.rdb.account_access import get_user_role_by_tenant, query_group_ids_by_user_in_tenant
+from infrastructure.rdb.account_access import get_user_role_by_tenant
 from infrastructure.rdb.account_record import RolePermission
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
@@ -17,7 +16,8 @@ from infrastructure.rdb.conversation_state import tenant_membership_matches
 from infrastructure.rdb.nl2agent_drafts import _owned_editable_draft
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.skill_execution_records import SkillInfo
-from infrastructure.workbench_skill_execution import resolve_skill_permission
+from infrastructure.skill_access import resolve_skill_grants
+from permissions.grants import GrantAction
 
 
 def may_create_resource(user_id: str, tenant_id: str, kind: str) -> bool:
@@ -78,8 +78,11 @@ def authorize_creator_target(target, user_id: str, tenant_id: str) -> dict:
                 raise PermissionError("Skill target is not editable")
             sessions = lambda: nullcontext(session)
             roles = get_user_role_by_tenant(user_id, tenant_id, session_factory=sessions)
-            groups = set(query_group_ids_by_user_in_tenant(user_id, tenant_id, session_factory=sessions))
-            if resolve_skill_permission(skill=as_dict(skill), user_id=user_id, user_role=roles,
-                                        user_group_ids=groups) != PERMISSION_EDIT:
+            # Editing a Creator target needs an ``edit`` grant; the group columns
+            # on the skill row grant nothing.
+            grants = resolve_skill_grants(
+                [as_dict(skill)], user_id=user_id, user_role=roles, session=sessions()
+            )
+            if grants.get(skill.skill_id) != GrantAction.EDIT:
                 raise PermissionError("Skill target is not editable")
     return target

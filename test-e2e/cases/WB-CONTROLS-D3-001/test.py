@@ -12,14 +12,20 @@ from sqlalchemy.orm import Session
 from contracts.agentos import AgentRunReference, EvaluationSkillTool
 from contracts.constants import environment
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from infrastructure import skill_access
+from infrastructure.agent_snapshot import _export_resource
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb import workbench_skill_records
+from infrastructure.rdb.account_record import TenantGroupInfo
+from infrastructure.rdb.resource_grants import ResourceGrant
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
 from infrastructure.skill_execution import capture_skill_files
 from management.services.agent import workbench
-from management.services.agent.preparation.evaluation_snapshot import _export_resource
+from management.services.skill import permission as skill_policy
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
+from permissions import grant_storage, rbac
+from permissions.grants import GrantAction, GrantScope, ResourceType
 from runtime.agentos import prepared_evaluation, prepared_skills
 
 
@@ -49,7 +55,8 @@ def catalog(tmp_path, monkeypatch):
             # PostgreSQL's partial uniqueness indexes are outside this read-path fixture.
             skill_table = SkillInfo.__table__.to_metadata(MetaData())
             skill_table.indexes.clear()
-            for table in (skill_table, SkillInstance.__table__, SkillToolRelation.__table__):
+            for table in (skill_table, SkillInstance.__table__, SkillToolRelation.__table__,
+                          TenantGroupInfo.__table__, ResourceGrant.__table__):
                 table.create(connection)
             for skill_id, owner, label in (
                 (DEFAULT_ID, ASSET_OWNER_TENANT_ID, "platform"), (OVERRIDE_ID, ACTOR.tenant_id, "tenant"),
@@ -67,6 +74,15 @@ def catalog(tmp_path, monkeypatch):
                 (directory / f"{label}-only.md").write_text(f"{label} reference", encoding="utf-8")
                 (directory / "config").mkdir()
                 (directory / "config" / "config.yaml").write_text(f"label: {label} default\n", encoding="utf-8")
+            # Mount access is a grant of the caller's tenant. The group columns on the skill rows
+            # only summarise it for older clients and grant nothing by themselves.
+            connection.execute(insert(TenantGroupInfo).values(
+                group_id=4, tenant_id=ACTOR.tenant_id, group_name="Report readers", group_path="/4/", delete_flag="N",
+            ))
+            connection.execute(insert(ResourceGrant).values(
+                tenant_id=ACTOR.tenant_id, resource_type=ResourceType.SKILL, resource_id=str(OVERRIDE_ID),
+                scope=GrantScope.GROUPS, group_id=4, action=GrantAction.VIEW, delete_flag="N",
+            ))
             connection.execute(insert(SkillInstance).values(
                 skill_instance_id=1, skill_id=DEFAULT_ID, agent_id=ROOT_ID, version_no=ROOT_VERSION,
                 tenant_id=ASSET_OWNER_TENANT_ID, enabled=True, config_values={"label": "published"},
@@ -79,6 +95,7 @@ def catalog(tmp_path, monkeypatch):
                         SkillInfo.skill_id == skill_id, SkillInfo.tenant_id == owner, SkillInfo.delete_flag == "N",
                     ))
                     return {
+                        "skill_id": skill.skill_id, "tenant_id": skill.tenant_id,
                         "name": skill.skill_name, "description": skill.skill_description, "source": skill.source,
                         "created_by": skill.created_by, "group_ids": skill.group_ids,
                         "ingroup_permission": skill.ingroup_permission, "config_schemas": skill.config_schemas,
@@ -86,13 +103,18 @@ def catalog(tmp_path, monkeypatch):
                     } if skill else None
 
             monkeypatch.setattr(workbench_skill_records, "get_db_session", lambda: Session(connection))
+            # The Management mount check opens its own session for the same catalog.
+            monkeypatch.setattr(skill_access, "get_db_session", lambda session=None: Session(connection))
             monkeypatch.setattr(workbench_skill_records, "tenant_membership_matches",
                                 lambda _, user, tenant: (user, tenant) == (ACTOR.user_id, ACTOR.tenant_id))
+            # The caller is an ordinary member of one tenant group; no role holds a full-scope permission.
             monkeypatch.setattr(workbench_skill_records, "get_user_role_by_tenant", lambda *args, **kwargs: ("USER",))
-            monkeypatch.setattr(workbench_skill_records, "query_group_ids_by_user_in_tenant", lambda *args, **kwargs: [4])
+            monkeypatch.setattr(skill_policy, "get_user_role_by_tenant", lambda user_id, tenant_id: "USER")
+            monkeypatch.setattr(grant_storage, "query_group_ids_by_user_in_tenant",
+                                lambda user_id, tenant_id, **_: [4] if (user_id, tenant_id) == (ACTOR.user_id, ACTOR.tenant_id) else [])
+            monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
+            monkeypatch.setattr(rbac, "_INITIALIZED", True)
             monkeypatch.setattr(workbench.skill_db, "get_skill_by_id", read_management_skill)
-            monkeypatch.setattr(workbench, "_get_user_role", lambda _: "USER")
-            monkeypatch.setattr(workbench, "query_group_ids_by_user", lambda _: [4])
             monkeypatch.setattr(workbench, "_capture_skill_file_snapshot",
                                 lambda name, owner: tuple(capture_skill_files(owner, name).items()))
             monkeypatch.setattr(environment, "CONTAINER_SKILLS_PATH", str(sources))
@@ -171,7 +193,11 @@ def test_workbench_skill_snapshot_rejects_changes(catalog, monkeypatch, tmp_path
     if change == "file":
         (tmp_path / "sources" / ASSET_OWNER_TENANT_ID / NAME / "SKILL.md").write_text("drift", encoding="utf-8")
     if change == "visibility":
-        catalog.execute(update(SkillInfo).where(SkillInfo.skill_id == OVERRIDE_ID).values(ingroup_permission="PRIVATE"))
+        # Withdrawing the grant revokes the mount; the summary columns on the skill row stay as they are.
+        catalog.execute(update(ResourceGrant).where(
+            ResourceGrant.tenant_id == ACTOR.tenant_id, ResourceGrant.resource_type == ResourceType.SKILL,
+            ResourceGrant.resource_id == str(OVERRIDE_ID),
+        ).values(delete_flag="Y"))
     if change == "root":
         catalog.execute(text("UPDATE nexent.ag_tenant_agent_t SET delete_flag = 'Y'"))
     if change == "unbound_platform":

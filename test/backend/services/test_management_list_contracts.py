@@ -8,6 +8,8 @@ import pytest
 
 from contracts.agent import AgentUnavailableReason as Reason
 from management.services.agent import management, read, versions
+from permissions.grants import GrantAction
+from test.common.agent_grants import AgentGrants
 
 
 def agent(number, **overrides):
@@ -31,8 +33,13 @@ def sources(mocker):
     ]
     for module in [management, versions]:
         mocker.patch.object(module, "query_all_agent_info_by_tenant_id", side_effect=lambda **kw: deepcopy(agents))
-        mocker.patch.object(module, "query_group_ids_by_user", return_value=[7])
         mocker.patch.object(module, "enrich_cas_usernames")
+    # The reader may edit Agents 1 and 2 and view Agent 3; Agent 6 carries no grant,
+    # whatever the legacy group columns of the rows claim.
+    grants = AgentGrants(mocker)
+    grants.grant(1, GrantAction.EDIT)
+    grants.grant(2, GrantAction.EDIT)
+    grants.grant(3, GrantAction.VIEW)
     mocker.patch.object(management, "get_server_agent_ids", return_value={1})
     mocker.patch.object(management.TagManagementDB, "list_resource_assignment_display_values_by_ids", return_value={})
     mocker.patch.object(management, "query_version_labels", return_value={1: "Release three", 2: "Release one"})
@@ -53,14 +60,20 @@ def sources(mocker):
     batch_models = mocker.patch.object(read, "get_model_records_by_ids", side_effect=lambda ids: {
         mid: models[mid] for mid in ids if mid in models
     })
-    return agents, batch_versions, batch_snapshots, batch_tools, batch_models
+    return agents, batch_versions, batch_snapshots, batch_tools, batch_models, grants
 
 
-@pytest.mark.parametrize("role,expected_ids", [("ADMIN", [1, 2, 3, 6]), ("USER", [1, 2])])
-def test_draft_list_visibility_deletion_duplicates_and_metadata(mocker, sources, role, expected_ids):
+@pytest.mark.parametrize(
+    "role,expected_ids,expected_permissions",
+    [("ADMIN", [1, 2, 3, 6], ["EDIT"] * 4), ("USER", [1, 2, 3], ["EDIT", "EDIT", "READ_ONLY"])],
+)
+def test_draft_list_visibility_deletion_duplicates_and_metadata(
+    mocker, sources, role, expected_ids, expected_permissions,
+):
     mocker.patch.object(management, "get_user_tenant_by_user_id", return_value={"user_role": role})
     result = management._list_all_agent_info_sync("a", "reader")
     assert [row["agent_id"] for row in result] == expected_ids
+    assert [row["permission"] for row in result] == expected_permissions
     assert result[0]["model_ids"] == [1]
     assert result[0]["model_names"] == ["LLM"]
     assert result[0]["is_a2a_server"] is True
@@ -112,7 +125,8 @@ def test_opt_in_label_changes_only_optional_metadata(mocker, sources):
 
 
 @pytest.mark.parametrize("role,expected_ids", [("ADMIN", [1, 2, 3, 6]), ("USER", [1, 2, 3])])
-def test_published_list_preserves_fallback_and_its_distinct_visibility(mocker, sources, role, expected_ids):
+def test_published_list_preserves_fallback_and_grant_based_visibility(mocker, sources, role, expected_ids):
+    """The published list shows the same granted Agents as the draft list."""
     mocker.patch.object(versions, "get_user_tenant_by_user_id", return_value={"user_role": role})
     knowledge_sources = mocker.patch.object(
         versions,
@@ -179,7 +193,9 @@ async def test_discovery_search_excludes_duplicates_and_sub_agents_before_enrich
 ):
     sources[0][1]["description"] = "Department finance duplicate"
     sources[0][2]["author"] = "Finance owner"
-    sources[0][5].update(group_ids="7", is_main_agent=False, description="Finance assistant")
+    # Agent 6 is granted but configured as a sub-agent, so discovery leaves it out.
+    sources[5].grant(6)
+    sources[0][5].update(is_main_agent=False, description="Finance assistant")
     tag_projection = mocker.patch.object(
         versions, "project_authorized_resource_tags", side_effect=RuntimeError("tags unavailable"),
     )

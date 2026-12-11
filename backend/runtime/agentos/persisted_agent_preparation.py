@@ -52,6 +52,7 @@ from infrastructure.agent_context_policy import (
     read_tenant_context_policy,
 )
 from infrastructure.agent_core_policy import apply_agent_core_policy
+from infrastructure.agent_debug_access import require_agent_runnable
 from infrastructure.agent_knowledge_scope import (
     build_runtime_knowledge_resources,
     resolve_runtime_workbench_knowledge,
@@ -95,6 +96,7 @@ from infrastructure.agent_tool_config import (
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.knowledge_search import MANAGED_KNOWLEDGE_TOOL_CLASSES
 from infrastructure.rdb.a2a_execution_records import read_external_agent_bindings
+from infrastructure.rdb.account_access import get_user_role_by_tenant
 from infrastructure.rdb.agent_snapshot_records import (
     read_child_agent_relations,
     resolve_child_agent_version,
@@ -125,12 +127,27 @@ class InteractiveAgentOptions:
     context_policy: dict | None = None
 
 
+def _require_agent_runnable(agent, actor: ServicePrincipal) -> None:
+    """Deny a run when the caller holds no grant to the Agent."""
+    require_agent_runnable(
+        agent, user_id=actor.user_id, user_role=get_user_role_by_tenant(user_id=actor.user_id, tenant_id=actor.tenant_id),
+    )
+
+
 def compile_persisted_snapshot(
     agent_id: int, version_no: int, query: str, actor: ServicePrincipal, *,
-    history: list[HistoryItem] | None = None, metadata: dict | None = None,
+    history: list[HistoryItem] | None = None, metadata: dict | None = None, require_grant: bool = False,
 ) -> PreparedEvaluationRun:
+    """Compile one persisted Agent version.
+
+    ``require_grant`` applies the Agent grant for callers that run on their own
+    behalf, such as evaluation trials. A2A endpoints leave it off: an enabled
+    endpoint with a published version is an explicit publication.
+    """
     preparation = _PersistedAgentPreparation(actor)
     root_info = preparation.read_agent(agent_id, version_no)
+    if require_grant:
+        _require_agent_runnable(root_info, actor)
     if metadata is not None and not root_info.get("allow_chat_metadata", False):
         raise ValidationError("Agent does not allow runtime metadata")
     root, models, overrides, versions = preparation.compile_tree(agent_id, version_no)
@@ -233,6 +250,9 @@ def compile_native_conversation_snapshot(
     preferences = _snapshot_model_preferences(model_parameter_preferences)
     preparation = _PersistedAgentPreparation(actor, language, tool_params=tool_params, authorized_tools=authorized_tools)
     root_info = authorized_agent if authorized_agent is not None else preparation.read_agent(agent_id, version)
+    if authorized_agent is None:
+        # Conversation and automation runs share this compilation; debug passes an authorized Agent.
+        _require_agent_runnable(root_info, actor)
     if model_id is not None:
         validate_selected_record(preparation.read_model(model_id))
         configured = root_info.get("model_ids") or []

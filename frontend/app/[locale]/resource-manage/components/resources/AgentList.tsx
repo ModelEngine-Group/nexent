@@ -34,6 +34,7 @@ import { deleteAgent, searchAgentInfo } from "@/services/agentConfigService";
 import { useResourceAgentVersions } from "@/hooks/agent/useResourceAgentVersions";
 import { Agent } from "@/types/agentConfig";
 import ExpandEditModal from "@/components/common/ExpandEditModal";
+import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
 import { getAgentDeleteErrorMessage } from "@/lib/agentDeleteError";
 import { getUnavailableReasonLabels } from "@/lib/agentLabelMapper";
 import ManageOfficialAgentsModal from "@/components/agent/ManageOfficialAgentsModal";
@@ -209,7 +210,6 @@ export default function AgentList({
           display_name: detail.display_name,
           description: detail.description,
           prompt: detail.prompt,
-          group_ids: detail.group_ids || [],
         });
       } else {
         message.error(res.message || t("common.unknownError"));
@@ -667,33 +667,15 @@ export default function AgentList({
               )}
             </Form.Item>
 
-            <Form.Item name="group_ids" label={t("agent.userGroup")}>
-              <Select
-                mode="multiple"
-                placeholder={t("agent.userGroup")}
-                options={groups.map((group) => ({
-                  label: group.group_name,
-                  value: group.group_id,
-                }))}
-                open={false}
-                onDropdownVisibleChange={() => false}
-                onClick={(e) => e.preventDefault()}
-                onFocus={(e) => e.target.blur()}
-                tagRender={(props) => {
-                  const { label } = props;
-                  return (
-                    <Tag
-                      style={{
-                        margin: "2px",
-                        border: "1px solid #d9d9d9",
-                      }}
-                    >
-                      {label}
-                    </Tag>
-                  );
-                }}
+            {/* Grants are read per Agent; the list column only shows group names. */}
+            {editingAgent && (
+              <ResourceGrantField
+                key={String(editingAgent.id)}
+                resourceType="agent"
+                resourceId={String(editingAgent.id)}
+                tenantId={tenantId}
               />
-            </Form.Item>
+            )}
           </Form>
         </Spin>
       </Modal>

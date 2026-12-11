@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 from contracts.errors.exceptions import MCPConnectionError, MCPNameIllegal
+from infrastructure.mcp_access import mcp_grant_items
 from management.db.mcp.remote import check_mcp_name_exists, create_mcp_record
 from management.services.mcp.common import logger
 from management.services.mcp.health import _mcp_protocol_health_check
@@ -19,6 +20,7 @@ async def add_remote_mcp_server_list(
     group_ids: str | None = None,
     ingroup_permission: str | None = None,
     shared_fields: dict | None = None,
+    grant=None,
 ) -> int:
     """Add a remote MCP server to the list.
 
@@ -30,6 +32,10 @@ async def add_remote_mcp_server_list(
         container_id: Docker container ID (optional)
         authorization_token: Authorization token (optional)
         custom_headers: Custom HTTP headers (optional)
+        group_ids: Legacy comma-separated group IDs; converted into grants
+        ingroup_permission: Legacy permission level: EDIT, READ_ONLY, PRIVATE
+        grant: Explicit grants of the service; wins over the two legacy fields.
+            Without either, the service is created without a grant
 
     Raises:
         MCPNameIllegal: If MCP name already exists
@@ -63,7 +69,13 @@ async def add_remote_mcp_server_list(
         "ingroup_permission": ingroup_permission,
         "shared_fields": shared_fields,
     }
-    return create_mcp_record(mcp_data=insert_mcp_data, tenant_id=tenant_id, user_id=user_id)
+    # ``grant`` wins over the legacy fields; neither present creates the service without a grant.
+    grant_items = mcp_grant_items(
+        {"grant": grant, "group_ids": group_ids, "ingroup_permission": ingroup_permission}
+    )
+    return create_mcp_record(
+        mcp_data=insert_mcp_data, tenant_id=tenant_id, user_id=user_id, grant_items=grant_items,
+    )
 
 
 def _build_mcp_headers(
@@ -123,6 +135,8 @@ async def add_mcp_service(
     shared_fields: dict | None = None,
     skip_health_check: bool = False,
     ssl_verify: bool = True,
+    grant=None,
+    tenant_wide: bool = False,
 ) -> int:
     """Add an MCP service record.
 
@@ -143,9 +157,13 @@ async def add_mcp_service(
         enabled: Whether the MCP is enabled
         container_id: Docker container ID
         container_port: Container port
-        group_ids: Comma-separated group IDs that can access this MCP
-        ingroup_permission: Permission level: EDIT, READ_ONLY, PRIVATE
+        group_ids: Legacy comma-separated group IDs that can access this MCP
+        ingroup_permission: Legacy permission level: EDIT, READ_ONLY, PRIVATE
         ssl_verify: Whether to verify the remote MCP server TLS certificate
+        grant: Explicit grants of the service; wins over the two legacy fields.
+            Without either, the service is created without a grant
+        tenant_wide: Give every user of the tenant edit access, for
+            platform-managed services; wins over ``grant``
     """
     status: bool | None = None
     normalized_container_id = (
@@ -219,6 +237,10 @@ async def add_mcp_service(
     if enabled:
         status = True
 
+    # ``grant`` wins over the legacy fields; neither present creates the service without a grant.
+    grant_items = mcp_grant_items(
+        {"grant": grant, "group_ids": group_ids, "ingroup_permission": ingroup_permission}
+    )
     return create_mcp_record(
         mcp_data={
             "mcp_name": name,
@@ -242,4 +264,6 @@ async def add_mcp_service(
         },
         tenant_id=tenant_id,
         user_id=user_id,
+        grant_items=grant_items,
+        tenant_wide=tenant_wide,
     )

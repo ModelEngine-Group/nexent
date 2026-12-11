@@ -14,7 +14,6 @@ from management.services.agent import service
 @pytest.fixture
 def create_boundary(monkeypatch):
     monkeypatch.setattr(service, "build_reasoning_snapshot", lambda **_: None)
-    monkeypatch.setattr(service, "_get_user_group_ids", lambda *_: "")
     monkeypatch.setattr(service, "query_all_agent_info_by_tenant_id", lambda *_: [])
     create = MagicMock(return_value={"agent_id": 42})
     monkeypatch.setattr(service, "create_agent", create)

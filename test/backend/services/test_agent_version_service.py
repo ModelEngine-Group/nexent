@@ -201,6 +201,15 @@ from management.services.agent.versions import (
     update_version_impl,
     update_version_status_impl,
 )
+from permissions.grants import GrantAction
+from test.common.agent_grants import AgentGrants
+
+
+def published_grants(monkeypatch, *grants):
+    """Serve the grant decision of a published list; the decision itself has its own tests."""
+    monkeypatch.setattr(
+        agent_version_service_module, "resolve_agent_grants", MagicMock(return_value=dict(grants)),
+    )
 
 
 def test_publish_rejects_platform_managed_system_agent(monkeypatch):
@@ -1730,7 +1739,7 @@ def test_list_published_agents_impl_success(monkeypatch):
     monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
     ))
-    monkeypatch.setattr(agent_version_service_module, "query_group_ids_by_user", MagicMock(return_value=[1, 2]))
+    published_grants(monkeypatch, (1, GrantAction.EDIT))
 
     monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(
@@ -1814,16 +1823,20 @@ def test_list_published_agents_impl_disabled_agent(monkeypatch):
     assert len(result) == 0  # Should be filtered out
 
 
-def test_list_published_agents_impl_no_group_overlap(monkeypatch):
-    """Test listing when agent has no group overlap with user"""
+def test_list_published_agents_impl_without_a_grant(mocker, monkeypatch):
+    """An Agent without a grant for the caller is not listed"""
+    grants = AgentGrants(mocker)
+    # A membership in one of the Agent's legacy groups grants nothing without a grant row.
+    grants.join("user1", 5, tenant_id="tenant1")
     monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
                 "enabled": True,
                 "current_version_no": 1,
-                "group_ids": "5,6",  # Different groups
-                "created_by": "user2",  # Different creator to test group filtering
+                "group_ids": "5,6",  # Legacy column; no grant row exists for these groups
+                "created_by": "user2",
+                "tenant_id": "tenant1",
                 "name": "Test Agent",
             }
         ]
@@ -1832,9 +1845,8 @@ def test_list_published_agents_impl_no_group_overlap(monkeypatch):
     monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "USER"}  # Not ADMIN
     ))
-    monkeypatch.setattr(agent_version_service_module, "query_group_ids_by_user", MagicMock(return_value=[1, 2]))
 
-    # Mock query_agent_snapshot - though it should not be called since agent is filtered by groups
+    # Mock query_agent_snapshot - though it should not be called since the Agent is invisible
     monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=({}, [], [])
     ))
@@ -1872,16 +1884,19 @@ def test_list_published_agents_impl_snapshot_not_found(monkeypatch):
     assert len(result) == 0  # Should be filtered out
 
 
-def test_list_published_agents_impl_user_with_groups(monkeypatch):
-    """Test listing with non-admin user that has group permissions"""
+def test_list_published_agents_impl_user_with_groups(mocker, monkeypatch):
+    """Test listing with a non-admin user that holds a view grant"""
+    grants = AgentGrants(mocker)
+    grants.grant(1, GrantAction.VIEW, tenant_id="tenant1", user_id="user1")
     monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
                 "enabled": True,
                 "current_version_no": 1,
-                "group_ids": "1,2",  # Matches user's groups
-                "created_by": "user2",  # Different creator
+                "group_ids": "1,2",  # Legacy column; the grant row above is what grants access
+                "created_by": "user2",
+                "tenant_id": "tenant1",
                 "name": "Test Agent",
                 "display_name": "Test Agent",
                 "description": "Test",
@@ -1893,7 +1908,6 @@ def test_list_published_agents_impl_user_with_groups(monkeypatch):
     monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "USER"}  # Not ADMIN
     ))
-    monkeypatch.setattr(agent_version_service_module, "query_group_ids_by_user", MagicMock(return_value=[1, 2]))
 
     monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(
@@ -1984,8 +1998,8 @@ def test_list_published_agents_impl_model_cache(monkeypatch):
     assert result[1]["model_names"] == ["Test Model"]
 
 
-def test_list_published_agents_impl_group_ids_query_exception(monkeypatch):
-    """Test listing when group_ids query raises exception - exception is caught and logged"""
+def test_list_published_agents_impl_grant_lookup_failure_is_not_an_empty_list(monkeypatch):
+    """A failed grant lookup propagates instead of listing nothing"""
     monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
@@ -2002,21 +2016,18 @@ def test_list_published_agents_impl_group_ids_query_exception(monkeypatch):
     monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "USER"}  # Not ADMIN - triggers line 721
     ))
-    # query_group_ids_by_user raises exception - triggers line 724-728
-    monkeypatch.setattr(agent_version_service_module, "query_group_ids_by_user", MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "resolve_agent_grants", MagicMock(
         side_effect=RuntimeError("Database error")
     ))
 
-    # Mock query_agent_snapshot - though it should not be called since agent is filtered by groups
+    # Mock query_agent_snapshot - though it should not be called since the list stops at the grant lookup
     monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=({}, [], [])
     ))
 
-    result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
-
-    # Exception is caught, user_group_ids becomes empty set
-    # Agent has empty group_ids, intersection is empty, agent is filtered out
-    assert len(result) == 0
+    # The list fails closed: the failure reaches the caller instead of becoming an empty list.
+    with pytest.raises(ValueError, match="Failed to list published agents: Database error"):
+        asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
 
 def test_list_published_agents_impl_is_available_false(monkeypatch):
@@ -3266,7 +3277,7 @@ def test_list_published_agents_impl_multiple_models(monkeypatch):
     monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
     ))
-    monkeypatch.setattr(agent_version_service_module, "query_group_ids_by_user", MagicMock(return_value=[1, 2]))
+    published_grants(monkeypatch, (1, GrantAction.EDIT))
 
     monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(
@@ -3371,7 +3382,7 @@ def test_list_published_agents_impl_model_ids_empty(monkeypatch):
     monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
     ))
-    monkeypatch.setattr(agent_version_service_module, "query_group_ids_by_user", MagicMock(return_value=[1, 2]))
+    published_grants(monkeypatch, (1, GrantAction.EDIT))
 
     monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(
@@ -3434,7 +3445,7 @@ def test_list_published_agents_impl_filters_deleted_models(monkeypatch):
     monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
     ))
-    monkeypatch.setattr(agent_version_service_module, "query_group_ids_by_user", MagicMock(return_value=[1, 2]))
+    published_grants(monkeypatch, (1, GrantAction.EDIT))
 
     monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(

@@ -52,7 +52,7 @@ from contracts.constants.environment import MINIO_ENDPOINT
 from contracts.conversation import GenerateTitleRequest
 from contracts.errors.exceptions import AppException, ConversationNotFoundError, ForbiddenError, LimitExceededError, NotFoundException, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
 from contracts.identity import ApiKeyTargetRequest, ApiUserBatchCreateRequest
-from contracts.knowledge import HybridSearchRequest, ProcessParams, VectorDatabaseType
+from contracts.knowledge import HybridSearchRequest, KnowledgeBaseGrantRequest, ProcessParams, VectorDatabaseType
 from contracts.tool import ToolParamsRequest
 from management.db.identity.user_tenant import get_user_role_by_tenant
 from management.db.knowledge_base.repository import get_index_name_by_knowledge_name
@@ -805,11 +805,14 @@ async def create_new_index(
         group_ids = None
         embedding_model_id = None
         preserve_source_file = None
+        grant = None
         if body:
             ingroup_permission = body.get("ingroup_permission")
             group_ids = body.get("group_ids")
             embedding_model_id = body.get("embedding_model_id")
             preserve_source_file = body.get("preserve_source_file")
+            if body.get("grant") is not None:
+                grant = KnowledgeBaseGrantRequest.model_validate(body["grant"])
 
         if isinstance(embedding_model_id, bool) or not isinstance(embedding_model_id, int):
             raise ValueError("embedding_model_id must be an integer")
@@ -824,6 +827,7 @@ async def create_new_index(
             group_ids=group_ids,
             embedding_model_id=embedding_model_id,
             preserve_source_file=preserve_source_file,
+            grant=grant,
         )
     except AppException:
         # Preserve the standard error code/details for knowledge resource limits.

@@ -1,0 +1,35 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+"""Request shape of the ``grant`` field shared by resource create and update requests."""
+
+from __future__ import annotations
+
+from typing import List, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class ResourceGrantItem(BaseModel):
+    """One group and its requested action for a resource."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    group_id: int = Field(strict=True, gt=0)
+    # The grant service handles unsupported action codes when replacing grants.
+    action: str = Field(min_length=1)
+
+
+class ResourceGrantRequest(BaseModel):
+    """Explicit grants of one resource. An empty list removes every group grant."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["groups"]
+    items: List[ResourceGrantItem]
+
+    @field_validator("items")
+    @classmethod
+    def require_distinct_groups(cls, items: List[ResourceGrantItem]) -> List[ResourceGrantItem]:
+        if len({item.group_id for item in items}) != len(items):
+            raise ValueError("group_id must be unique within a resource grant")
+        return items

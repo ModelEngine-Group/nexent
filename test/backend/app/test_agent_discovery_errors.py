@@ -42,7 +42,7 @@ def test_discovery_classifies_errors_without_disclosure(mocker, client, lookup, 
         response = client.post(
             "/agent/search_info", json={"agent_id": 42, "version_no": 0}
         )
-        service.assert_awaited_once_with(42, "tenant-b", 0, "user-b")
+        service.assert_awaited_once_with(42, "tenant-b", 0, "user-b", inventory_read=False)
     else:
         service = mocker.patch("management.api.agent.agent.get_agent_by_name_impl", side_effect=error)
         response = client.get("/agent/by-name/missing")

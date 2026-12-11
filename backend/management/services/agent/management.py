@@ -12,8 +12,6 @@ from typing import (
 )
 
 from contracts.constants.constants import (
-    CAN_EDIT_ALL_USER_ROLES,
-    PERMISSION_PRIVATE,
     PERMISSION_READ,
     STATUS_PENDING_REVIEW,
     STATUS_REJECTED,
@@ -23,6 +21,10 @@ from contracts.constants.constants import (
 from contracts.errors.exceptions import AgentRelationConflict, ForbiddenError
 from contracts.roles import has_any_role, roles_from_record
 from contracts.tool import ToolSourceEnum
+from infrastructure.agent_debug_access import (
+    agent_permission_from_grant,
+    resolve_agent_grants,
+)
 from management.db.a2a.repository import get_server_agent_ids
 from management.db.agent.catalog import list_agent_repository_by_agent_ids
 from management.db.automation import repository as automation_db
@@ -39,7 +41,6 @@ from management.db.agent.repository import (
     search_agent_info_by_agent_id,
 )
 from management.db.agent.version import batch_search_version_names, query_version_labels, query_version_list
-from management.db.identity.group import query_group_ids_by_user
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.db.skill import repository as skill_db
 from management.db.tag.repository import TagManagementDB
@@ -53,9 +54,6 @@ from management.services.agent.read import (
     check_agent_availability,
     project_agent_models,
     load_agent_list_context,
-)
-from management.services.permission.asset_owner import (
-    resolve_agent_list_permission,
 )
 from management.services.permission.identity.display import enrich_cas_usernames
 from management.services.tag.library import TagManagementService
@@ -231,19 +229,6 @@ def _list_all_agent_info_sync(
         user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
         user_role = roles_from_record(user_tenant_record)
 
-        can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
-
-        # For DEV/USER, restrict visible agents to those whose group_ids overlap user's groups.
-        user_group_ids: set[int] = set()
-        if not (can_edit_all or inventory_read):
-            try:
-                user_group_ids = set(query_group_ids_by_user(user_id) or [])
-            except Exception as e:
-                logger.warning(
-                    f"Failed to query user group ids for filtering: user_id={user_id}, err={str(e)}"
-                )
-                user_group_ids = set()
-
         agent_list = (
             query_agent_info_by_ids(tenant_id, agent_ids)
             if agent_ids is not None
@@ -255,26 +240,20 @@ def _list_all_agent_info_sync(
 
         enriched_agents: list[dict] = []
 
-        visible_agents = []
-        for agent in agent_list:
-            if agent.get("agent_origin") == "SYSTEM" or agent.get("system_key"):
-                continue
-            if not agent["enabled"]:
-                continue
-
-            # Apply visibility filter for DEV/USER based on group overlap
-            if not (can_edit_all or inventory_read):
-                agent_group_ids = set(convert_string_to_list(agent.get("group_ids")))
-                ingroup_permission = agent.get("ingroup_permission")
-                is_creator = str(agent.get("created_by")) == str(user_id)
-                # Hide agent if: no group overlap OR (ingroup_permission is PRIVATE AND user is not creator)
-                if not is_creator and (
-                    len(user_group_ids.intersection(agent_group_ids)) == 0
-                    or ingroup_permission == PERMISSION_PRIVATE
-                ):
-                    continue
-
-            visible_agents.append(agent)
+        candidates = [
+            agent for agent in agent_list
+            if agent["enabled"]
+            and not (agent.get("agent_origin") == "SYSTEM" or agent.get("system_key"))
+        ]
+        # The inventory mode lists every Agent of the tenant read-only; otherwise
+        # only Agents the unified grant table makes visible are returned.
+        grants = {} if inventory_read else resolve_agent_grants(
+            candidates, user_id=user_id, user_role=user_role,
+        )
+        visible_agents = [
+            agent for agent in candidates
+            if inventory_read or grants.get(agent["agent_id"]) is not None
+        ]
 
         read_context = load_agent_list_context(visible_agents, tenant_id)
         model_cache = read_context.model_cache()
@@ -345,12 +324,11 @@ def _list_all_agent_info_sync(
             model_names = agent["model_names"]
             first_model_name = agent["model_name"]
 
-            # Permission logic (ASSET_OWNER-scoped + non-ASSET_OWNER role => READ_ONLY first):
-            permission = PERMISSION_READ if inventory_read else resolve_agent_list_permission(
-                user_role=user_role,
-                agent=agent,
-                user_id=user_id,
-                can_edit_all=can_edit_all,
+            # The inventory mode reports every Agent as read-only; otherwise the
+            # permission follows the unified grant table.
+            permission = (
+                PERMISSION_READ if inventory_read
+                else agent_permission_from_grant(grants.get(agent["agent_id"]))
             )
 
             simple_agent_list.append(
@@ -432,13 +410,6 @@ async def list_agent_page_impl(
 
     user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
     user_role = roles_from_record(user_tenant_record)
-    can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
-    user_group_ids: set[int] = set()
-    if not can_edit_all:
-        try:
-            user_group_ids = set(query_group_ids_by_user(user_id) or [])
-        except Exception as error:
-            logger.warning("Failed to query user group ids for filtering: %s", error)
 
     agents: list[dict] = []
     duplicate_reasons: dict[tuple[str, int], list[str]] = {}
@@ -446,31 +417,22 @@ async def list_agent_page_impl(
     if additional_tenant_id:
         tenant_ids.append(additional_tenant_id)
     for scope_tenant_id in tenant_ids:
-        candidates = query_agent_list_candidates_by_tenant_id(
-            scope_tenant_id, include_description=bool(search and search.strip())
-        )
+        candidates = [
+            candidate for candidate in query_agent_list_candidates_by_tenant_id(
+                scope_tenant_id, include_description=bool(search and search.strip())
+            )
+            if candidate.get("enabled") is not False
+        ]
+        for candidate in candidates:
+            candidate.setdefault("tenant_id", scope_tenant_id)
+        # Only Agents the unified grant table makes visible are returned.
+        grants = resolve_agent_grants(candidates, user_id=user_id, user_role=user_role)
         visible: list[dict] = []
         for candidate in candidates:
-            if candidate.get("enabled") is False:
+            grant = grants.get(candidate["agent_id"])
+            if grant is None:
                 continue
-            if not can_edit_all:
-                agent_group_ids = set(
-                    convert_string_to_list(candidate.get("group_ids"))
-                )
-                is_creator = str(candidate.get("created_by")) == str(user_id)
-                if not is_creator and (
-                    not user_group_ids.intersection(agent_group_ids)
-                    or candidate.get("ingroup_permission") == PERMISSION_PRIVATE
-                ):
-                    continue
-            candidate.setdefault("tenant_id", scope_tenant_id)
-            if "permission" not in candidate:
-                candidate["permission"] = resolve_agent_list_permission(
-                    user_role=user_role,
-                    agent=candidate,
-                    user_id=user_id,
-                    can_edit_all=can_edit_all,
-                )
+            candidate.setdefault("permission", agent_permission_from_grant(grant))
             visible.append(candidate)
 
         duplicate_entries = [

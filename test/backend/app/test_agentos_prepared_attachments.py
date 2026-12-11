@@ -137,6 +137,7 @@ async def test_evaluation_compiler_exports_history_refs_without_pre_rendering_li
     mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch.object(run, "_ensure_agent_reasoning_snapshot")
+    mocker.patch.object(evaluation_snapshot, "_require_agent_runnable")
     mocker.patch.object(run, "search_agent_info_by_agent_id", return_value={})
     mocker.patch.object(run, "create_model_config_list", return_value=[model])
     compile_agent = mocker.patch.object(run, "create_agent_config", return_value=config)

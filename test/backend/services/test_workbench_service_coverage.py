@@ -3,10 +3,27 @@ from types import SimpleNamespace
 
 import pytest
 
+import permissions.rbac as rbac
 from contracts.errors.exceptions import ValidationError, WorkbenchError
 from contracts.agent import SystemAgentRef, WorkbenchSessionConfig
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.services.agent import workbench as workbench_service
+from management.services.skill import permission as skill_policy
+from permissions.grants import GrantAction
+from test.common.skill_grants import SkillGrants
+
+
+@pytest.fixture(autouse=True)
+def _in_memory_permission_catalog(monkeypatch):
+    """Full scope is answered from an empty catalog instead of the role tables."""
+    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
+    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+
+
+def _ordinary_member(monkeypatch):
+    """The caller is an ordinary member of the tenant; no role lookup reaches the database."""
+    monkeypatch.setattr(workbench_service, "get_user_role_by_tenant", lambda **_kwargs: "USER")
+    monkeypatch.setattr(skill_policy, "get_user_role_by_tenant", lambda **_kwargs: "USER")
 
 
 def _config(**updates):
@@ -225,7 +242,7 @@ def test_capability_preview_rejects_empty_capability_version(monkeypatch):
         "get_agent_knowledge_capabilities",
         lambda **_kwargs: {"version_no": 0},
     )
-    monkeypatch.setattr(workbench_service, "_get_user_role", lambda _user_id: "USER")
+    _ordinary_member(monkeypatch)
 
     with pytest.raises(ValidationError, match="no published version"):
         workbench_service.build_workbench_capability_preview(
@@ -251,8 +268,7 @@ def test_capability_preview_rejects_inaccessible_default_skill(monkeypatch):
         lambda *_args, **_kwargs: [{"skill_id": 11}],
     )
     monkeypatch.setattr(workbench_service.skill_db, "get_skill_by_id", lambda *_args: None)
-    monkeypatch.setattr(workbench_service, "_get_user_role", lambda _user_id: "USER")
-    monkeypatch.setattr(workbench_service, "query_group_ids_by_user", lambda _user_id: [])
+    _ordinary_member(monkeypatch)
 
     with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_FORBIDDEN"):
         workbench_service.build_workbench_capability_preview(
@@ -281,7 +297,7 @@ def test_capability_preview_rejects_disabled_agent(monkeypatch):
         "search_agent_info_by_agent_id",
         lambda *_args: {"agent_id": 7, "created_by": "user-a", "enabled": False},
     )
-    monkeypatch.setattr(workbench_service, "_get_user_role", lambda _user_id: "USER")
+    _ordinary_member(monkeypatch)
 
     with pytest.raises(WorkbenchError, match="AGENT_NOT_RUNNABLE"):
         workbench_service.build_workbench_capability_preview(
@@ -320,8 +336,7 @@ def test_capability_preview_returns_authorized_defaults(monkeypatch, display_nam
         "get_enabled_skills_for_agent",
         lambda *_args, **_kwargs: [],
     )
-    monkeypatch.setattr(workbench_service, "_get_user_role", lambda _user_id: "USER")
-    monkeypatch.setattr(workbench_service, "query_group_ids_by_user", lambda _user_id: [])
+    _ordinary_member(monkeypatch)
 
     result = workbench_service.build_workbench_capability_preview(
         agent_id=7, version_no=3, tenant_id="tenant-a", user_id="user-a"
@@ -332,6 +347,75 @@ def test_capability_preview_returns_authorized_defaults(monkeypatch, display_nam
     assert result["display_name"] == expected_display_name
     assert result["default_skill_mounts"] == []
     assert result["knowledge"]["local"]["enabled"] is True
+
+
+class TestCapabilityPreviewDefaultSkillAccess:
+    """A default skill is disclosed only to a caller who holds a grant for it."""
+
+    SECRET = {"skill_id": 11, "tenant_id": "tenant-a", "created_by": "other", "name": "Secret"}
+
+    @pytest.fixture(autouse=True)
+    def grants(self, mocker):
+        return SkillGrants(mocker, full_scope_roles=None)
+
+    @pytest.fixture
+    def preview(self, monkeypatch):
+        """Build the capability preview of an Agent whose default skill is the given record."""
+        monkeypatch.setattr(workbench_service, "resolve_root_version", lambda *_args: 3)
+        monkeypatch.setattr(
+            workbench_service,
+            "search_agent_info_by_agent_id",
+            lambda *_args: {"agent_id": 7, "created_by": "user-a", "enabled": True},
+        )
+        monkeypatch.setattr(
+            workbench_service, "get_agent_knowledge_capabilities", lambda **_kwargs: {"version_no": 3}
+        )
+        monkeypatch.setattr(
+            workbench_service.SkillService,
+            "get_enabled_skills_for_agent",
+            lambda *_args, **_kwargs: [{"skill_id": 11, "name": "Secret"}],
+        )
+        _ordinary_member(monkeypatch)
+
+        def build(skill):
+            monkeypatch.setattr(workbench_service.skill_db, "get_skill_by_id", lambda *_args: skill)
+            return workbench_service.build_workbench_capability_preview(
+                agent_id=7, version_no=3, tenant_id="tenant-a", user_id="user-a"
+            )
+
+        return build
+
+    def test_a_default_skill_with_a_grant_is_disclosed(self, grants, preview):
+        grants.grant(11, GrantAction.VIEW, tenant_id="tenant-a", user_id="user-a")
+
+        result = preview(self.SECRET)
+
+        assert [mount["skill_id"] for mount in result["default_skill_mounts"]] == [11]
+
+    def test_a_default_skill_without_a_grant_is_not_disclosed(self, grants, preview):
+        with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_FORBIDDEN") as refused:
+            preview(self.SECRET)
+        assert refused.value.status_code == 403
+
+    def test_the_legacy_group_columns_do_not_disclose_a_default_skill(self, grants, preview):
+        grants.join("user-a", 7, tenant_id="tenant-a")
+
+        with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_FORBIDDEN"):
+            preview({**self.SECRET, "group_ids": "7", "ingroup_permission": "EDIT"})
+
+    def test_a_grant_of_another_tenant_does_not_disclose_a_default_skill(self, grants, preview):
+        grants.grant(11, GrantAction.EDIT, tenant_id="other", user_id="user-a")
+
+        with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_FORBIDDEN"):
+            preview(self.SECRET)
+
+    def test_a_revoked_grant_no_longer_discloses_a_default_skill(self, grants, preview):
+        grants.grant(11, GrantAction.EDIT, tenant_id="tenant-a", user_id="user-a")
+        assert preview(self.SECRET)["default_skill_mounts"] == [{"skill_id": 11, "config_values": {}}]
+
+        grants.revoke(11, tenant_id="tenant-a")
+        with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_FORBIDDEN"):
+            preview(self.SECRET)
 
 
 def test_attach_runtime_knowledge_tree_returns_immutable_copy():

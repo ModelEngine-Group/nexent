@@ -22,6 +22,7 @@ import type {
   UpdateMcpServicePayload,
 } from "@/types/mcpTools";
 import type { McpTool } from "@/types/agentConfig";
+import type { GrantPayload } from "@/types/resourceGrant";
 
 export type McpToolsApiResult<T> = {
   success: boolean;
@@ -49,8 +50,7 @@ type AddContainerMcpToolPayload = {
   market_id?: number;
   port: number;
   mcp_config: McpContainerConfigPayload;
-  group_ids?: string;
-  ingroup_permission?: string;
+  grant?: GrantPayload;
   shared_fields?: Record<string, boolean>;
 };
 

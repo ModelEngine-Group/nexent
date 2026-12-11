@@ -3,6 +3,7 @@
 // Agent Configuration Types
 import type { Dispatch, SetStateAction } from "react";
 import type { MyAgentRepositoryInfoItem } from "@/types/agentRepository";
+import type { GrantDraft } from "./resourceGrant";
 
 import { ChatMessageType } from "./chat";
 
@@ -29,8 +30,7 @@ export type AgentConfigUpdate = Partial<
     | "business_logic_model_id"
     | "business_logic_model_name"
     | "verification_config"
-    | "group_ids"
-    | "ingroup_permission"
+    | "grant"
     | "is_a2a"
     | "greeting_message"
     | "example_questions"
@@ -231,8 +231,14 @@ export interface Agent {
     current_published_version_name?: string | null;
   }>;
   external_sub_agent_id_list?: number[]; // External A2A agent IDs
+  /** Summary of the group grants; the list shows it as group names. */
   group_ids?: number[];
   ingroup_permission?: "EDIT" | "READ_ONLY" | "PRIVATE";
+  /**
+   * Group grants being edited. Responses do not include it; read the stored
+   * grants with `getResourceGrants` and send a change as `grant` of an update.
+   */
+  grant?: GrantDraft;
   /**
    * Per-agent permission returned by /agent/list.
    * EDIT: editable, READ_ONLY: read-only.
@@ -261,6 +267,12 @@ export interface Tool {
   is_available?: boolean;
   is_user_selectable?: boolean;
   blocked_by_denylist?: boolean;
+  /**
+   * The caller holds no grant for the MCP service this tool belongs to, so it
+   * cannot be added to an Agent. Set by the tool list only; a tool already
+   * selected on an Agent stays listed so that it can be removed.
+   */
+  mcp_grant_missing?: boolean;
   create_time?: string;
   usage?: string;
   inputs?: string;

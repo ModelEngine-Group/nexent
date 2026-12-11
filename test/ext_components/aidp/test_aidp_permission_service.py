@@ -2,9 +2,10 @@
 
 """Unit tests for ``aidp_permission_service``.
 
-Exercises the v7.1 permission matrix by stubbing the local DB helpers
-(``aidp_permission_db``, ``user_tenant_db``, ``group_db``). This lets us
-verify the resolution order without standing up a real database.
+Access is resolved against a temporary SQLite database that holds the grant
+tables and the AIDP registry (fixture ``aidp_grant_db``), so the grant SDK and
+the registry helpers run their real SQL. Only the advisory lock, the tenant
+role lookup and the PostgreSQL-only column types are replaced.
 """
 from __future__ import annotations
 
@@ -52,504 +53,551 @@ if "nexent" not in sys.modules:
 sys.modules.pop("ext_components.aidp.services.aidp_permission_service", None)
 sys.modules.pop("ext_components.aidp.database.aidp_permission_db", None)
 
-from ext_components.aidp.services import aidp_permission_service as svc  # noqa: E402
+from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES  # noqa: E402
+from contracts.errors.exceptions import ValidationError  # noqa: E402
 from ext_components.aidp.consts.aidp_exceptions import (  # noqa: E402
+    AidpGroupValidationError,
     AidpKbNotFoundError,
     AidpKbPermissionDeniedError,
-    AidpGroupValidationError,
 )
-from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
+from ext_components.aidp.services import aidp_permission_service as svc  # noqa: E402
+from infrastructure.rdb.resource_grants import ResourceGrant  # noqa: E402
+from permissions.grants import GrantAction, GrantRecord, GrantScope  # noqa: E402
+
+TENANT = "tenant"
+OTHER_TENANT = "other"
+EDIT = "edit"
+VIEW = "view"
 
 
 # --- Helpers --------------------------------------------------------------
 
 
-def _record(**overrides) -> dict:
-    base = {
-        "kb_id": "kb-1",
-        "tenant_id": "tenant-a",
-        "owner_user_id": "owner",
-        "ingroup_permission": "READ_ONLY",
-        "group_ids": [1, 2],
-        "resource_status": "ACTIVE",
-    }
-    base.update(overrides)
-    return base
-
-
 @pytest.fixture
-def patched(monkeypatch):
-    """Patch every external collaborator on the permission service."""
-    get_role = MagicMock(return_value="USER")
-    get_groups = MagicMock(return_value=[])
-    get_perm = MagicMock(return_value=None)
+def scene(aidp_grant_db):
+    """Groups 1 to 3 of the tenant and one knowledge base created by ``owner``."""
+    for group_id in (1, 2, 3):
+        aidp_grant_db.group(group_id)
+    aidp_grant_db.register("kb-1", owner="owner")
+    return aidp_grant_db
 
-    from unittest.mock import patch
 
-    with patch.object(svc, "_get_user_role", get_role), \
-         patch.object(svc, "_get_user_groups", get_groups), \
-         patch.object(svc.aidp_permission_db, "get_permission_by_kb_id", get_perm):
-        yield {
-            "get_role": get_role,
-            "get_groups": get_groups,
-            "get_perm": get_perm,
-        }
+def _record(kb_id="kb-1", tenant_id=TENANT):
+    return svc.aidp_permission_db.get_permission_by_kb_id(kb_id=kb_id, tenant_id=tenant_id)
+
+
+def _grant(kb_id, *items, actor="owner"):
+    assert svc.replace_grants(kb_id=kb_id, tenant_id=TENANT, grants=list(items), actor_id=actor) is True
+
+
+def _permission(kb_id, user_id, tenant_id=TENANT):
+    return svc._resolve_permission(_record(kb_id, tenant_id), user_id, tenant_id).permission
+
+
+def _stale_grant(scene, kb_id, group_id, tenant_id=TENANT):
+    """Write a grant row the SDK would refuse, for example to a deleted group."""
+    scene.write(ResourceGrant, {
+        "tenant_id": tenant_id, "resource_type": "aidp_kb", "resource_id": kb_id,
+        "scope": "groups", "group_id": group_id, "action": EDIT,
+        "created_by": "owner", "updated_by": "owner", "delete_flag": "N",
+    })
 
 
 # --- _resolve_permission ---------------------------------------------------
 
 
 class TestResolvePermission:
-    @pytest.mark.parametrize("role", sorted(CAN_EDIT_ALL_USER_ROLES))
-    def test_management_roles_cannot_access_other_users_private_kb(self, patched, role):
-        patched["get_role"].return_value = role
-        decision = svc._resolve_permission(_record(ingroup_permission="PRIVATE"), "u", "t")
-        assert decision.permission is None
-        assert decision.is_management_role is False
+    """Who gets which permission on one knowledge base."""
 
-    def test_su_role_is_management(self, patched):
-        patched["get_role"].return_value = "SU"
-        decision = svc._resolve_permission(_record(), "u", "t")
-        assert decision.permission == "EDIT"
-        assert decision.is_management_role is True
+    def test_creator_is_edit_without_any_grant(self, scene):
+        decision = svc._resolve_permission(_record(), "owner", TENANT)
 
-    def test_asset_owner_cannot_access_other_users_private_kb(self, patched):
-        patched["get_role"].return_value = "ASSET_OWNER"
-        decision = svc._resolve_permission(_record(ingroup_permission="PRIVATE"), "u", "t")
-        assert decision.permission is None
-        assert decision.is_management_role is False
-
-    def test_creator_is_edit(self, patched):
-        record = _record(owner_user_id="creator")
-        decision = svc._resolve_permission(record, user_id="creator", tenant_id="t")
-        assert decision.permission == "EDIT"
-        assert decision.is_management_role is False
-        patched["get_role"].assert_called_once()
-
-    def test_private_blocks_non_creator(self, patched):
-        decision = svc._resolve_permission(_record(ingroup_permission="PRIVATE"), "u", "t")
-        assert decision.permission is None
-
-    def test_empty_groups_blocks_user(self, patched):
-        decision = svc._resolve_permission(
-            _record(ingroup_permission="READ_ONLY", group_ids=[]), "u", "t",
+        assert decision == svc.AidpPermissionDecision(
+            kb_id="kb-1", tenant_id=TENANT, user_id="owner", permission="EDIT",
         )
-        assert decision.permission is None
-
-    def test_dev_group_intersection_grants_read_only(self, patched):
-        patched["get_role"].return_value = "DEV"
-        decision = svc._resolve_permission(
-            _record(ingroup_permission="READ_ONLY", group_ids=[1, 2, 3]),
-            "u", "t",
-            user_groups=[2],
-        )
-        assert decision.permission == "READ_ONLY"
-        assert decision.matched_group_ids == (2,)
-
-    def test_dev_group_intersection_grants_edit(self, patched):
-        patched["get_role"].return_value = "DEV"
-        decision = svc._resolve_permission(
-            _record(ingroup_permission="EDIT", group_ids=[1, 2]),
-            "u", "t",
-            user_groups=[1, 2],
-        )
-        assert decision.permission == "EDIT"
-        assert sorted(decision.matched_group_ids) == [1, 2]
-
-    def test_no_intersection_blocks_user(self, patched):
-        patched["get_role"].return_value = "DEV"
-        decision = svc._resolve_permission(
-            _record(group_ids=[1, 2]),
-            "u", "t",
-            user_groups=[5],
-        )
-        assert decision.permission is None
-        assert decision.matched_group_ids == ()
-
-    @pytest.mark.parametrize("permission", ["EDIT", "READ_ONLY"])
-    def test_user_group_intersection_is_read_only(self, patched, permission):
-        decision = svc._resolve_permission(
-            _record(ingroup_permission=permission, group_ids=[1]),
-            "u", "t",
-            user_groups=[1],
-        )
-        assert decision.permission == "READ_ONLY"
-        assert decision.matched_group_ids == (1,)
-
-    def test_user_without_group_intersection_denied(self, patched):
-        decision = svc._resolve_permission(
-            _record(ingroup_permission="READ_ONLY", group_ids=[1]),
-            "u", "t",
-            user_groups=[2],
-        )
-        assert decision.permission is None
-
-    def test_user_private_denied(self, patched):
-        decision = svc._resolve_permission(
-            _record(ingroup_permission="PRIVATE", group_ids=[1]),
-            "u", "t",
-            user_groups=[1],
-        )
-        assert decision.permission is None
-
-    def test_user_dev_union_keeps_group_edit(self, patched):
-        patched["get_role"].return_value = ("USER", "DEV")
-        decision = svc._resolve_permission(
-            _record(ingroup_permission="EDIT", group_ids=[1]),
-            "u", "t",
-            user_groups=[1],
-        )
-        assert decision.permission == "EDIT"
 
     @pytest.mark.parametrize("role", sorted(CAN_EDIT_ALL_USER_ROLES))
-    def test_management_roles_can_edit_shared_kb_without_group_access(self, patched, role):
-        patched["get_role"].return_value = role
+    def test_full_scope_role_is_edit_without_any_grant(self, scene, role):
+        scene.role("manager", role)
+        # Only the role held in the tenant of the knowledge base counts.
+        scene.role("manager", "USER", tenant_id=OTHER_TENANT)
 
-        decision = svc._resolve_permission(
-            _record(
-                owner_user_id="another-user",
-                ingroup_permission="READ_ONLY",
-                group_ids=[8],
-            ),
-            user_id="management-user",
-            tenant_id="t",
-            user_groups=[7],
-        )
+        assert _permission("kb-1", "manager") == "EDIT"
+
+    def test_full_scope_permission_point_of_this_resource_type_is_enough(self, scene):
+        scene.permissions["OPS"] = {"aidp_kb:full_scope"}
+        scene.role("auditor", "OPS")
+
+        assert _permission("kb-1", "auditor") == "EDIT"
+
+    def test_full_scope_permission_point_of_another_resource_type_does_not_apply(self, scene):
+        scene.permissions["OPS"] = {"kb:full_scope"}
+        scene.role("auditor", "OPS")
+
+        assert _permission("kb-1", "auditor") is None
+
+    @pytest.mark.parametrize("role", ["USER", "DEV", "OPS"])
+    def test_ordinary_role_without_grant_has_no_access(self, scene, role):
+        scene.role("worker", role)
+
+        assert _permission("kb-1", "worker") is None
+
+    def test_edit_grant_member_is_edit(self, scene):
+        scene.member("member", 1)
+        _grant("kb-1", (1, EDIT))
+
+        assert _permission("kb-1", "member") == "EDIT"
+
+    def test_view_grant_member_is_read_only(self, scene):
+        scene.member("member", 1)
+        _grant("kb-1", (1, VIEW))
+
+        assert _permission("kb-1", "member") == "READ_ONLY"
+
+    @pytest.mark.parametrize("action", [EDIT, VIEW])
+    def test_non_member_gets_nothing_from_the_grant(self, scene, action):
+        scene.member("member", 2)
+        _grant("kb-1", (1, action))
+
+        assert _permission("kb-1", "member") is None
+
+    def test_best_matching_grant_wins(self, scene):
+        scene.member("member", 1)
+        scene.member("member", 2)
+        _grant("kb-1", (1, VIEW), (2, EDIT))
+
+        assert _permission("kb-1", "member") == "EDIT"
+
+    def test_group_grant_does_not_depend_on_the_role(self, scene):
+        scene.role("member", "UNKNOWN")
+        scene.member("member", 1)
+        _grant("kb-1", (1, EDIT))
+
+        assert _permission("kb-1", "member") == "EDIT"
+
+    def test_supplied_role_skips_the_role_lookup(self, scene):
+        scene.role("manager", "ADMIN")
+
+        with patch.object(svc, "_get_user_role", side_effect=AssertionError("role lookup must be skipped")):
+            decision = svc._resolve_permission(_record(), "manager", TENANT, user_role="ADMIN")
 
         assert decision.permission == "EDIT"
-        assert decision.is_management_role is True
-        assert decision.matched_group_ids == ()
 
-    def test_unknown_role_cannot_access_shared_kb_even_with_group_intersection(self, patched):
-        patched["get_role"].return_value = "UNKNOWN"
+    def test_legacy_columns_are_not_consulted(self, aidp_grant_db):
+        aidp_grant_db.group(1)
+        aidp_grant_db.member("member", 1)
+        # A row written by an earlier release says "EDIT" for group 1.
+        aidp_grant_db.register("legacy", owner="owner", legacy=("EDIT", [1]))
 
-        decision = svc._resolve_permission(
-            _record(
-                owner_user_id="another-user",
-                ingroup_permission="READ_ONLY",
-                group_ids=[1],
-            ),
-            user_id="u",
-            tenant_id="t",
-            user_groups=[1],
-        )
+        assert _permission("legacy", "member") is None
 
-        assert decision.permission is None
-        assert decision.matched_group_ids == ()
-
-    def test_missing_record_raises_not_found(self, patched):
+    def test_missing_record_raises_not_found(self):
         with pytest.raises(AidpKbNotFoundError):
-            svc._resolve_permission(record={}, user_id="u", tenant_id="t")
+            svc._resolve_permission({}, "member", TENANT)
 
 
 # --- require_permission ---------------------------------------------------
 
 
-class TestRequirePermissionRewritten:
-    def test_edit_allowed_for_management_role(self):
-        record = {"kb_id": "kb-1", "owner_user_id": "other",
-                  "ingroup_permission": "READ_ONLY", "group_ids": [1]}
-        with patch.object(svc, "_get_permission_record",
-                          return_value=record), \
-             patch.object(svc, "_get_user_role", return_value="ADMIN"):
-            decision = svc.require_permission("kb-1", "u", "t", required="EDIT")
-        assert decision.permission == "EDIT"
+class TestRequirePermission:
+    def test_read_is_allowed_for_a_view_grant_member(self, scene):
+        scene.member("member", 1)
+        _grant("kb-1", (1, VIEW))
 
-    def test_edit_denied_for_read_only_user(self):
-        record = {"kb_id": "kb-1", "owner_user_id": "other",
-                  "ingroup_permission": "READ_ONLY", "group_ids": [1]}
-        with patch.object(svc, "_get_permission_record",
-                          return_value=record), \
-             patch.object(svc, "_get_user_role", return_value="USER"), \
-             patch.object(svc, "_get_user_groups", return_value=[1]):
-            with pytest.raises(AidpKbPermissionDeniedError):
-                svc.require_permission("kb-1", "u", "t", required="EDIT")
+        decision = svc.require_permission("kb-1", "member", TENANT, required="READ")
 
-    def test_read_allowed_when_group_intersects(self):
-        record = {"kb_id": "kb-1", "owner_user_id": "other",
-                  "ingroup_permission": "READ_ONLY", "group_ids": [2]}
-        with patch.object(svc, "_get_permission_record",
-                          return_value=record), \
-            patch.object(svc, "_get_user_role", return_value="DEV"), \
-            patch.object(svc, "_get_user_groups", return_value=[2]):
-            decision = svc.require_permission("kb-1", "u", "t", required="READ")
         assert decision.permission == "READ_ONLY"
 
-    def test_missing_record_raises_not_found(self):
-        with patch.object(svc, "_get_permission_record",
-                          return_value=None):
-            with pytest.raises(AidpKbNotFoundError):
-                svc.require_permission("kb-1", "u", "t", required="READ")
+    def test_edit_is_denied_for_a_view_grant_member(self, scene):
+        scene.member("member", 1)
+        _grant("kb-1", (1, VIEW))
 
+        with pytest.raises(AidpKbPermissionDeniedError) as exc:
+            svc.require_permission("kb-1", "member", TENANT, required="EDIT")
+
+        assert (exc.value.kb_id, exc.value.user_id, exc.value.required) == ("kb-1", "member", "EDIT")
+
+    def test_edit_is_allowed_for_an_edit_grant_member(self, scene):
+        scene.member("member", 1)
+        _grant("kb-1", (1, EDIT))
+
+        decision = svc.require_permission("kb-1", "member", TENANT, required="EDIT")
+
+        assert decision.permission == "EDIT"
+
+    @pytest.mark.parametrize("required", ["READ", "EDIT"])
+    def test_creator_and_full_scope_role_pass_any_requirement(self, scene, required):
+        scene.role("manager", "ADMIN")
+
+        assert svc.require_permission("kb-1", "owner", TENANT, required=required).permission == "EDIT"
+        assert svc.require_permission("kb-1", "manager", TENANT, required=required).permission == "EDIT"
+
+    @pytest.mark.parametrize("required", ["READ", "EDIT"])
+    def test_user_without_grant_is_denied(self, scene, required):
+        with pytest.raises(AidpKbPermissionDeniedError):
+            svc.require_permission("kb-1", "stranger", TENANT, required=required)
+
+    def test_missing_record_raises_not_found(self, scene):
+        with pytest.raises(AidpKbNotFoundError) as exc:
+            svc.require_permission("kb-missing", "member", TENANT, required="READ")
+
+        assert (exc.value.kb_id, exc.value.tenant_id) == ("kb-missing", TENANT)
+
+    def test_registry_row_of_another_tenant_is_not_found_for_its_creator(self, aidp_grant_db):
+        aidp_grant_db.register("kb-1", owner="owner", tenant_id=OTHER_TENANT)
+
+        with pytest.raises(AidpKbNotFoundError):
+            svc.require_permission("kb-1", "owner", TENANT, required="READ")
+
+    def test_unsupported_required_raises_value_error(self):
+        with pytest.raises(ValueError, match="Unsupported required permission"):
+            svc.require_permission("kb-1", "owner", TENANT, required="INVALID")
+
+
+# --- Grant lifecycle -------------------------------------------------------
+
+
+class TestGrantLifecycle:
+    """Grant, revoke and tenant isolation through the public write helpers."""
+
+    def test_grant_takes_effect_at_once(self, scene):
+        scene.member("member", 1)
+        with pytest.raises(AidpKbPermissionDeniedError):
+            svc.require_permission("kb-1", "member", TENANT, required="READ")
+
+        _grant("kb-1", (1, VIEW))
+
+        decision = svc.require_permission("kb-1", "member", TENANT, required="READ")
+        assert decision.permission == "READ_ONLY"
+        with pytest.raises(AidpKbPermissionDeniedError):
+            svc.require_permission("kb-1", "member", TENANT, required="EDIT")
+
+        _grant("kb-1", (1, EDIT))
+
+        decision = svc.require_permission("kb-1", "member", TENANT, required="EDIT")
+        assert decision.permission == "EDIT"
+
+    def test_access_ends_when_the_grant_is_revoked(self, scene):
+        scene.member("member", 1)
+        _grant("kb-1", (1, EDIT))
+        assert svc.get_allowed_kds_list("member", TENANT) == ["kb-1"]
+
+        _grant("kb-1")
+
+        with pytest.raises(AidpKbPermissionDeniedError):
+            svc.require_permission("kb-1", "member", TENANT, required="READ")
+        assert svc.get_allowed_kds_list("member", TENANT) == []
+        assert scene.grants("kb-1") == []
+
+    def test_replacing_grants_keeps_only_the_last_submission(self, scene):
+        _grant("kb-1", (1, EDIT), (2, VIEW))
+        _grant("kb-1", (3, VIEW))
+
+        assert scene.grants("kb-1") == [("groups", 3, "view")]
+
+    def test_cross_tenant_group_is_rejected_and_the_registry_row_is_not_kept(self, scene):
+        scene.group(7, tenant_id=OTHER_TENANT)
+
+        with pytest.raises(ValidationError):
+            svc.create_permission_with_grants(
+                kb_id="kb-2", kds_name="Two", owner_user_id="owner", tenant_id=TENANT,
+                grants=[(7, EDIT)], created_by="owner",
+            )
+
+        assert _record("kb-2") is None
+        assert scene.grants("kb-2") == []
+
+    def test_cross_tenant_group_is_rejected_when_grants_are_replaced(self, scene):
+        scene.group(7, tenant_id=OTHER_TENANT)
+        _grant("kb-1", (1, VIEW))
+
+        with pytest.raises(ValidationError):
+            _grant("kb-1", (7, EDIT), actor="someone-else")
+
+        assert scene.grants("kb-1") == [("groups", 1, "view")]
+        assert scene.registry_row("kb-1")["updated_by"] == "owner"
+
+    def test_deleted_group_is_rejected(self, scene):
+        scene.group(7, deleted=True)
+
+        with pytest.raises(ValidationError):
+            _grant("kb-1", (7, EDIT))
+
+        assert scene.grants("kb-1") == []
+
+    def test_grants_of_another_tenant_are_not_read(self, scene):
+        scene.member("member", 1)
+        # The same group id, recorded for the same knowledge base under another tenant.
+        _stale_grant(scene, "kb-1", 1, tenant_id=OTHER_TENANT)
+
+        assert _permission("kb-1", "member") is None
+
+
+# --- Grant writes ----------------------------------------------------------
+
+
+class TestGrantWrites:
+    def test_create_writes_the_registry_row_and_its_grants_together(self, scene):
+        svc.create_permission_with_grants(
+            kb_id="kb-2", kds_name="Two", owner_user_id="owner", tenant_id=TENANT,
+            grants=[(1, EDIT), (2, VIEW)], created_by="owner",
+        )
+
+        row = _record("kb-2")
+        assert (row["owner_user_id"], row["kds_name"], row["resource_status"]) == ("owner", "Two", "CREATING")
+        assert scene.grants("kb-2") == [("groups", 1, "edit"), ("groups", 2, "view")]
+
+    def test_create_without_grants_registers_a_knowledge_base_only_its_creator_reaches(self, scene):
+        svc.create_permission_with_grants(
+            kb_id="kb-2", kds_name="Two", owner_user_id="owner", tenant_id=TENANT,
+        )
+
+        assert scene.grants("kb-2") == []
+        assert _permission("kb-2", "owner") == "EDIT"
+        assert _permission("kb-2", "stranger") is None
+
+    def test_replace_returns_false_for_an_unknown_knowledge_base_and_writes_nothing(self, scene):
+        replaced = svc.replace_grants(
+            kb_id="kb-missing", tenant_id=TENANT, grants=[(1, EDIT)], actor_id="owner",
+        )
+
+        assert replaced is False
+        assert scene.grants("kb-missing") == []
+
+    def test_replace_records_the_actor_and_the_new_grants(self, scene):
+        _grant("kb-1", (1, EDIT))
+
+        assert svc.replace_grants(
+            kb_id="kb-1", tenant_id=TENANT, grants=[(2, VIEW)], actor_id="admin",
+        ) is True
+
+        assert scene.registry_row("kb-1")["updated_by"] == "admin"
+        assert scene.grants("kb-1") == [("groups", 2, "view")]
+
+    def test_delete_removes_the_row_and_its_grants(self, scene):
+        _grant("kb-1", (1, EDIT), (2, VIEW))
+
+        assert svc.delete_permission_with_grants(kb_id="kb-1", tenant_id=TENANT, updated_by="owner") is True
+
+        row = scene.registry_row("kb-1")
+        assert (row["delete_flag"], row["resource_status"], row["updated_by"]) == ("Y", "DELETE_PENDING", "owner")
+        assert scene.grants("kb-1") == []
+        assert _record("kb-1") is None
+
+    def test_delete_removes_grants_that_outlived_the_row(self, scene):
+        _grant("kb-1", (1, EDIT))
+        svc.soft_delete_permission(kb_id="kb-1", tenant_id=TENANT)
+
+        assert svc.delete_permission_with_grants(kb_id="kb-1", tenant_id=TENANT) is False
+        assert scene.grants("kb-1") == []
+
+    def test_delete_in_another_tenant_changes_nothing(self, scene):
+        _grant("kb-1", (1, EDIT))
+
+        assert svc.delete_permission_with_grants(kb_id="kb-1", tenant_id=OTHER_TENANT) is False
+
+        assert scene.registry_row("kb-1")["delete_flag"] == "N"
+        assert scene.grants("kb-1") == [("groups", 1, "edit")]
+
+
+# --- Grant summary ---------------------------------------------------------
+
+
+class TestGrantSummary:
+    def test_no_grant_is_private(self, scene):
+        assert svc.get_grant_summary("kb-1", TENANT) == {"ingroup_permission": "PRIVATE", "group_ids": []}
+
+    def test_only_edit_grants_are_edit(self, scene):
+        _grant("kb-1", (2, EDIT), (1, EDIT))
+
+        assert svc.get_grant_summary("kb-1", TENANT) == {"ingroup_permission": "EDIT", "group_ids": [1, 2]}
+
+    def test_one_view_grant_is_read_only(self, scene):
+        _grant("kb-1", (1, VIEW), (2, EDIT))
+
+        assert svc.get_grant_summary("kb-1", TENANT) == {
+            "ingroup_permission": "READ_ONLY", "group_ids": [1, 2],
+        }
+
+    def test_everyone_scope_rows_are_not_summarized_as_groups(self):
+        summary = svc.grant_summary([GrantRecord(GrantScope.ALL, GrantAction.EDIT)])
+
+        assert summary == {"ingroup_permission": "PRIVATE", "group_ids": []}
+
+
+# --- Lists and whitelists --------------------------------------------------
+
+
+@pytest.fixture
+def catalog(aidp_grant_db):
+    """Six knowledge bases of the tenant and one of another tenant."""
+    for group_id in (1, 2, 3):
+        aidp_grant_db.group(group_id)
+    aidp_grant_db.group(4, deleted=True)
+    aidp_grant_db.group(7, tenant_id=OTHER_TENANT)
+    aidp_grant_db.register("kb-edit", owner="owner")
+    aidp_grant_db.register("kb-view", owner="owner")
+    aidp_grant_db.register("kb-private", owner="owner")
+    aidp_grant_db.register("kb-unnamed", owner="owner", name="")
+    aidp_grant_db.register("kb-legacy", owner="owner", legacy=("EDIT", [3]))
+    aidp_grant_db.register("kb-stale", owner="owner")
+    aidp_grant_db.register("kb-foreign", owner="owner", tenant_id=OTHER_TENANT)
+    aidp_grant_db.member("worker", 1)
+    aidp_grant_db.member("editor", 2)
+    aidp_grant_db.member("ghost", 4)
+    aidp_grant_db.member("ghost", 7)
+    aidp_grant_db.role("admin", "ADMIN")
+    aidp_grant_db.role("worker", "USER")
+    aidp_grant_db.role("outsider", "DEV")
+
+    _grant("kb-edit", (1, EDIT))
+    _grant("kb-view", (1, VIEW))
+    _grant("kb-unnamed", (2, EDIT))
+    _stale_grant(aidp_grant_db, "kb-stale", 4)
+    return aidp_grant_db
+
+
+# Registry order: creation time descending, then id descending.
+TENANT_KB_IDS = ["kb-stale", "kb-legacy", "kb-unnamed", "kb-private", "kb-view", "kb-edit"]
+
+
+class TestAccessibleLists:
+    @pytest.mark.parametrize(
+        "user,expected",
+        [
+            ("owner", TENANT_KB_IDS),
+            ("admin", TENANT_KB_IDS),
+            ("worker", ["kb-view", "kb-edit"]),
+            ("editor", ["kb-unnamed"]),
+            ("ghost", []),
+            ("outsider", []),
+        ],
+    )
+    def test_whitelist_follows_the_grants(self, catalog, user, expected):
+        assert svc.get_allowed_kds_list(user, TENANT) == expected
+
+    def test_pagination_applies_after_filtering(self, catalog):
+        first = svc.get_accessible_kbs("owner", TENANT, page=1, page_size=4)
+        second = svc.get_accessible_kbs("owner", TENANT, page=2, page_size=4)
+
+        assert [row["kb_id"] for row in first] == TENANT_KB_IDS[:4]
+        assert [row["kb_id"] for row in second] == TENANT_KB_IDS[4:]
+        assert svc.count_accessible_kbs("owner", TENANT) == 6
+
+    def test_count_matches_the_visible_rows(self, catalog):
+        assert svc.count_accessible_kbs("worker", TENANT) == 2
+        assert [row["kb_id"] for row in svc.get_accessible_kbs("worker", TENANT)] == ["kb-view", "kb-edit"]
+        assert svc.count_accessible_kbs("ghost", TENANT) == 0
+
+    def test_rows_carry_the_effective_permission_and_the_grant_summary(self, catalog):
+        worker = {row["kb_id"]: row for row in svc.get_accessible_kbs("worker", TENANT)}
+        admin = {row["kb_id"]: row for row in svc.get_accessible_kbs("admin", TENANT)}
+
+        def summary(row):
+            return row["permission"], row["ingroup_permission"], row["group_ids"]
+
+        assert summary(worker["kb-edit"]) == ("EDIT", "EDIT", [1])
+        assert summary(worker["kb-view"]) == ("READ_ONLY", "READ_ONLY", [1])
+        assert summary(admin["kb-unnamed"]) == ("EDIT", "EDIT", [2])
+        assert summary(admin["kb-private"]) == ("EDIT", "PRIVATE", [])
+        # The legacy columns of this row still say "EDIT" for group 3.
+        assert _record("kb-legacy")["ingroup_permission"] == "EDIT"
+        assert summary(admin["kb-legacy"]) == ("EDIT", "PRIVATE", [])
+        assert summary(admin["kb-stale"]) == ("EDIT", "PRIVATE", [])
+
+    def test_filter_drops_denied_and_foreign_ids_and_keeps_the_order(self, catalog):
+        result = svc.filter_accessible_kds(
+            ["kb-private", "kb-edit", "kb-foreign", "kb-view", "kb-unnamed"], "worker", TENANT,
+        )
+
+        assert result == ["kb-edit", "kb-view"]
+
+    def test_filter_returns_empty_for_an_empty_input(self, catalog):
+        assert svc.filter_accessible_kds([], "worker", TENANT) == []
+
+    def test_intersection_keeps_the_remote_catalog_order(self, catalog):
+        remote = [
+            {"kds_id": "kb-private", "kds_name": "Remote private"},
+            {"kds_id": "kb-edit", "kds_name": "Remote edit"},
+            {"kds_id": "kb-foreign", "kds_name": "Remote foreign"},
+            {"kds_id": "kb-view", "kds_name": "Remote view"},
+        ]
+
+        result = svc.intersect_accessible_kbs(remote, user_id="worker", tenant_id=TENANT)
+
+        assert [item["kds_id"] for item in result] == ["kb-edit", "kb-view"]
+        assert [item["kds_name"] for item in result] == ["Remote edit", "Remote view"]
+        assert [item["permission"] for item in result] == ["EDIT", "READ_ONLY"]
+
+    def test_name_map_covers_the_whole_tenant_and_skips_empty_names(self, catalog):
+        _, name_map = svc.intersect_accessible_kbs_with_name_map(
+            [{"kds_id": "kb-view"}], user_id="outsider", tenant_id=TENANT,
+        )
+
+        assert name_map == {kb_id: kb_id for kb_id in TENANT_KB_IDS if kb_id != "kb-unnamed"}
+
+    @pytest.mark.parametrize(
+        "user,expected",
+        [
+            ("owner", {kb_id: kb_id for kb_id in TENANT_KB_IDS if kb_id != "kb-unnamed"}),
+            ("admin", {kb_id: kb_id for kb_id in TENANT_KB_IDS if kb_id != "kb-unnamed"}),
+            ("worker", {"kb-view": "kb-view", "kb-edit": "kb-edit"}),
+            ("ghost", {}),
+        ],
+    )
+    def test_tool_name_map_lists_only_accessible_knowledge_bases(self, catalog, user, expected):
+        assert svc.get_kds_name_to_id_map(user, TENANT) == expected
+
+
+class TestBatchResolution:
+    def test_batch_results_equal_the_single_resource_resolution(self, catalog):
+        rows = svc.aidp_permission_db.list_all_permissions_by_tenant(tenant_id=TENANT)
+
+        for user in ("owner", "admin", "worker", "editor", "ghost", "outsider", "unknown-user"):
+            batch = {row["kb_id"]: row["permission"] for row in svc._with_effective_permissions(rows, user, TENANT)}
+            for row in rows:
+                assert batch.get(row["kb_id"]) == _permission(row["kb_id"], user), (user, row["kb_id"])
+
+    def test_batch_leaves_out_rows_the_user_cannot_read(self, catalog):
+        rows = svc._with_effective_permissions(
+            svc.aidp_permission_db.list_all_permissions_by_tenant(tenant_id=TENANT), "worker", TENANT,
+        )
+
+        assert [row["kb_id"] for row in rows] == ["kb-view", "kb-edit"]
+
+    def test_empty_input_returns_empty_without_reading_the_database(self, scene):
+        with patch.object(svc, "get_db_session", side_effect=AssertionError("no database access expected")):
+            assert svc._with_effective_permissions([], "worker", TENANT) == []
 
 
 # --- _validate_group_ids_strict --------------------------------------------
 
 
 class TestValidateGroupIdsStrict:
-    def test_returns_input_when_all_valid(self, monkeypatch):
-        monkeypatch.setattr(
-            svc.account_access, "filter_tenant_group_ids",
-            lambda ids, tenant: list(ids),
-        )
-        result = svc._validate_group_ids_strict([1, 2], "tenant")
-        assert result == [1, 2]
+    def test_returns_every_id_when_all_belong_to_the_tenant(self, scene):
+        assert svc._validate_group_ids_strict([1, 2], TENANT) == [1, 2]
 
-    def test_raises_on_invalid_id(self, monkeypatch):
-        monkeypatch.setattr(
-            svc.account_access, "filter_tenant_group_ids",
-            lambda ids, tenant: [g for g in ids if g != 999],
-        )
+    def test_rejects_a_group_of_another_tenant(self, scene):
+        scene.group(7, tenant_id=OTHER_TENANT)
+
         with pytest.raises(AidpGroupValidationError) as exc:
-            svc._validate_group_ids_strict([1, 999], "tenant")
-        assert exc.value.invalid_ids == [999]
+            svc._validate_group_ids_strict([1, 7], TENANT)
 
-    def test_empty_returns_empty(self, monkeypatch):
-        assert svc._validate_group_ids_strict([], "tenant") == []
+        assert (exc.value.invalid_ids, exc.value.tenant_id) == ([7], TENANT)
 
+    def test_rejects_a_deleted_group(self, scene):
+        scene.group(7, deleted=True)
 
-# --- Filter / whitelist helpers -------------------------------------------
+        with pytest.raises(AidpGroupValidationError) as exc:
+            svc._validate_group_ids_strict([7], TENANT)
 
+        assert exc.value.invalid_ids == [7]
 
-class TestFilterAndWhitelist:
-    def test_filter_accessible_kds_drops_unknown_and_denied(self, monkeypatch):
-        rows = {
-            "allowed": _record(kb_id="allowed", ingroup_permission="EDIT"),
-            "readonly": _record(kb_id="readonly", ingroup_permission="READ_ONLY"),
-            "private": _record(kb_id="private", ingroup_permission="PRIVATE"),
-        }
-
-        def fake_get(*, kb_id, tenant_id):
-            if kb_id == "other-tenant":
-                return None
-            return rows.get(kb_id)
-
-        monkeypatch.setattr(svc.aidp_permission_db, "get_permission_by_kb_id", fake_get)
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [1])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "DEV")
-
-        result = svc.filter_accessible_kds(
-            ["allowed", "readonly", "private", "other-tenant"], "u", "tenant",
-        )
-        # other-tenant is missing (treated as 404), private has no creator hit.
-        assert result == ["allowed", "readonly"]
-
-    def test_filter_accessible_kds_keeps_order(self, monkeypatch):
-        def fake_get(*, kb_id, tenant_id):
-            return _record(kb_id=kb_id, ingroup_permission="EDIT")
-
-        monkeypatch.setattr(svc.aidp_permission_db, "get_permission_by_kb_id", fake_get)
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [1])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "DEV")
-
-        result = svc.filter_accessible_kds(["z", "a", "m"], "u", "t")
-        assert result == ["z", "a", "m"]
-
-    def test_get_allowed_kds_list_returns_readable_kbs(self, monkeypatch):
-        rows = [
-            _record(kb_id="edit-1", ingroup_permission="EDIT"),
-            _record(kb_id="read-1", ingroup_permission="READ_ONLY"),
-            _record(kb_id="priv-1", ingroup_permission="PRIVATE"),
-        ]
-        monkeypatch.setattr(svc.aidp_permission_db, "list_permissions_by_tenant",
-                            lambda tenant_id, page=1, page_size=200: rows)
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [1])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "DEV")
-
-        result = svc.get_allowed_kds_list("u", "t")
-        assert "edit-1" in result
-        assert "read-1" in result
-        assert "priv-1" not in result
-
-    def test_get_allowed_kds_list_management_sees_shared_only(self, monkeypatch):
-        rows = [
-            _record(kb_id="p", ingroup_permission="PRIVATE"),
-            _record(kb_id="e", ingroup_permission="EDIT"),
-        ]
-        monkeypatch.setattr(svc.aidp_permission_db, "list_permissions_by_tenant",
-                            lambda tenant_id, page=1, page_size=200: rows)
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "ADMIN")
-
-        result = svc.get_allowed_kds_list("u", "t")
-        assert result == ["e"]
+    def test_empty_returns_empty(self, scene):
+        assert svc._validate_group_ids_strict([], TENANT) == []
 
 
-# --- get_accessible_kbs ---------------------------------------------------
-
-
-class TestGetAccessibleKbs:
-    def test_marks_permission_per_row(self, monkeypatch):
-        rows = [
-            _record(kb_id="creator-kb", owner_user_id="u", ingroup_permission="PRIVATE"),
-            _record(kb_id="group-kb", owner_user_id="other", ingroup_permission="READ_ONLY"),
-        ]
-        monkeypatch.setattr(svc.aidp_permission_db, "list_all_permissions_by_tenant",
-                            lambda tenant_id: rows)
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [1])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "DEV")
-
-        out = svc.get_accessible_kbs("u", "t")
-        # Both rows are accessible to DEV:
-        #   - creator-kb: owner_user_id == user_id -> EDIT (PRIVATE ignored for owner)
-        #   - group-kb:   ingroup_permission=READ_ONLY + no group intersection (user_groups=[1],
-        #                 record group_ids default is [1,2]) -> READ_ONLY since 1 is in [1,2]
-        assert len(out) == 2
-        assert out[0]["permission"] == "EDIT"        # creator -> EDIT regardless of PRIVATE
-        assert out[1]["permission"] == "READ_ONLY"   # group intersection grants READ_ONLY
-
-    def test_user_sees_own_private_and_group_shared_kb(self, monkeypatch):
-        rows = [
-            _record(kb_id="own", owner_user_id="u", ingroup_permission="PRIVATE"),
-            _record(kb_id="shared", owner_user_id="other", ingroup_permission="EDIT"),
-        ]
-        monkeypatch.setattr(svc.aidp_permission_db, "list_all_permissions_by_tenant",
-                            lambda tenant_id: rows)
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [1])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "USER")
-
-        out = svc.get_accessible_kbs("u", "t")
-        assert [row["kb_id"] for row in out] == ["own", "shared"]
-        assert [row["permission"] for row in out] == ["EDIT", "READ_ONLY"]
-
-    def test_management_role_sees_all_shared_rows_but_not_private(self, monkeypatch):
-        # Management roles bypass group membership for shared rows, while
-        # PRIVATE rows remain visible only to their creator.
-        rows = [
-            _record(kb_id="editable",   owner_user_id="other", ingroup_permission="EDIT",      group_ids=[1]),
-            _record(kb_id="private-kb", owner_user_id="other", ingroup_permission="PRIVATE",   group_ids=[1]),
-            _record(kb_id="no-access",  owner_user_id="other", ingroup_permission="READ_ONLY", group_ids=[99]),
-        ]
-        monkeypatch.setattr(svc.aidp_permission_db, "list_all_permissions_by_tenant",
-                            lambda tenant_id: rows)
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [1])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "ADMIN")
-
-        out = svc.get_accessible_kbs("u", "t")
-        assert [r["kb_id"] for r in out] == ["editable", "no-access"]
-
-    def test_count_matches_visible_rows(self, monkeypatch):
-        rows = [
-            _record(kb_id="public",  owner_user_id="other", ingroup_permission="READ_ONLY", group_ids=[1]),
-            _record(kb_id="private", owner_user_id="other", ingroup_permission="PRIVATE",   group_ids=[1]),
-            _record(kb_id="no-access", owner_user_id="other", ingroup_permission="READ_ONLY", group_ids=[99]),
-        ]
-        monkeypatch.setattr(svc.aidp_permission_db, "list_all_permissions_by_tenant",
-                            lambda tenant_id: rows)
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [1])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "DEV")
-
-        assert svc.count_accessible_kbs("u", "t") == 1
-
-
-class TestIntersectAccessibleKbs:
-    def test_name_map_reuses_permission_rows_and_covers_inaccessible_kbs(self, monkeypatch):
-        rows = [
-            _record(
-                kb_id="allowed",
-                kds_name="Allowed KB",
-                owner_user_id="u",
-                ingroup_permission="EDIT",
-            ),
-            _record(
-                kb_id="denied",
-                kds_name="Denied KB",
-                owner_user_id="another-user",
-                ingroup_permission="PRIVATE",
-            ),
-        ]
-        monkeypatch.setattr(
-            svc.aidp_permission_db,
-            "list_all_permissions_by_tenant",
-            lambda tenant_id: rows,
-        )
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "USER")
-
-        accessible, name_map = svc._compute_accessible_rows_with_name_map("u", "t")
-
-        assert [row["kb_id"] for row in accessible] == ["allowed"]
-        assert name_map == {"Allowed KB": "allowed", "Denied KB": "denied"}
-
-    def test_intersects_remote_catalog_and_preserves_remote_order(self, monkeypatch):
-        rows = [
-            _record(kb_id="kb-1", owner_user_id="u"),
-            _record(kb_id="kb-2", owner_user_id="u"),
-            _record(kb_id="local-only", owner_user_id="u"),
-        ]
-        monkeypatch.setattr(
-            svc.aidp_permission_db,
-            "list_all_permissions_by_tenant",
-            lambda tenant_id: rows,
-        )
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "USER")
-
-        result = svc.intersect_accessible_kbs(
-            [
-                {"kds_id": "kb-2", "kds_name": "Remote two"},
-                {"kds_id": "remote-only", "kds_name": "Remote only"},
-                {"kds_id": "kb-1", "kds_name": "Remote one"},
-            ],
-            user_id="u",
-            tenant_id="t",
-        )
-
-        assert [item["kb_id"] for item in result] == ["kb-2", "kb-1"]
-        assert [item["kds_name"] for item in result] == ["Remote two", "Remote one"]
-        assert all(item["permission"] == "EDIT" for item in result)
-
-    def test_drops_remote_resource_when_user_has_no_local_access(self, monkeypatch):
-        rows = [
-            _record(
-                kb_id="kb-private",
-                owner_user_id="another-user",
-                ingroup_permission="PRIVATE",
-            ),
-        ]
-        monkeypatch.setattr(
-            svc.aidp_permission_db,
-            "list_all_permissions_by_tenant",
-            lambda tenant_id: rows,
-        )
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "USER")
-
-        result = svc.intersect_accessible_kbs(
-            [{"kds_id": "kb-private"}],
-            user_id="u",
-            tenant_id="t",
-        )
-
-        assert result == []
-
-    def test_deduplicates_remote_ids_and_protects_local_permission(self, monkeypatch):
-        rows = [_record(kb_id="kb-1", owner_user_id="u")]
-        monkeypatch.setattr(
-            svc.aidp_permission_db,
-            "list_all_permissions_by_tenant",
-            lambda tenant_id: rows,
-        )
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "USER")
-
-        result = svc.intersect_accessible_kbs(
-            [
-                {"kds_id": "kb-1", "permission": "REMOTE", "kds_name": "First"},
-                {"kds_id": "kb-1", "kds_name": "Duplicate"},
-            ],
-            user_id="u",
-            tenant_id="t",
-        )
-
-        assert len(result) == 1
-        assert result[0]["permission"] == "EDIT"
-        assert result[0]["kds_name"] == "First"
-
-
-# ---------------------------------------------------------------------------
-# _parse_group_ids gap coverage (lines 100-108)
-# ---------------------------------------------------------------------------
+# --- _parse_group_ids ------------------------------------------------------
 
 
 class TestParseGroupIds:
@@ -574,9 +622,7 @@ class TestParseGroupIds:
             svc._parse_group_ids(12345)
 
 
-# ---------------------------------------------------------------------------
-# Direct DB passthrough helpers (lines 241-254)
-# ---------------------------------------------------------------------------
+# --- Direct DB passthrough helpers -----------------------------------------
 
 
 class TestDbPassthroughHelpers:
@@ -609,320 +655,87 @@ class TestDbPassthroughHelpers:
         mock_status.assert_called_once()
 
 
-# ---------------------------------------------------------------------------
-# _get_user_role / _get_user_groups direct calls (lines 129, 133)
-# ---------------------------------------------------------------------------
+# --- _get_user_role --------------------------------------------------------
 
 
 class TestUserLookupHelpers:
-    def test_get_user_role_calls_db(self, monkeypatch):
+    def test_get_user_role_reads_the_tenant_role(self, monkeypatch):
         mock_role = MagicMock(return_value="ADMIN")
         monkeypatch.setattr(svc.account_access, "get_user_role_by_tenant", mock_role)
         result = svc._get_user_role("user-1", "tenant-a")
         assert result == "ADMIN"
         mock_role.assert_called_once_with("user-1", "tenant-a")
 
-    def test_get_user_groups_calls_db(self, monkeypatch):
-        mock_groups = MagicMock(return_value=[1, 2, 3])
-        monkeypatch.setattr(svc.account_access, "query_group_ids_by_user_in_tenant", mock_groups)
-        result = svc._get_user_groups("user-1", "tenant-a")
-        assert result == [1, 2, 3]
-        mock_groups.assert_called_once_with("user-1", "tenant-a")
+
+# --- _decision_meets -------------------------------------------------------
 
 
-# ---------------------------------------------------------------------------
-# _decision_meets ValueError (line 233)
-# ---------------------------------------------------------------------------
+def _decision(permission):
+    return svc.AidpPermissionDecision(kb_id="kb-1", tenant_id="t", user_id="u", permission=permission)
 
 
 class TestDecisionMeets:
     def test_unsupported_required_raises_value_error(self):
-        decision = svc.AidpPermissionDecision(
-            kb_id="kb-1", tenant_id="t", user_id="u",
-            permission="EDIT", is_management_role=False, matched_group_ids=(),
-        )
         with pytest.raises(ValueError, match="Unsupported required permission"):
-            svc._decision_meets(decision, required="INVALID")
+            svc._decision_meets(_decision("EDIT"), required="INVALID")
 
-    def test_read_requires_read_only_or_higher(self):
-        decision_ro = svc.AidpPermissionDecision(
-            kb_id="kb-1", tenant_id="t", user_id="u",
-            permission="READ_ONLY", is_management_role=False, matched_group_ids=(),
-        )
-        decision_none = svc.AidpPermissionDecision(
-            kb_id="kb-1", tenant_id="t", user_id="u",
-            permission=None, is_management_role=False, matched_group_ids=(),
-        )
-        assert svc._decision_meets(decision_ro, "READ") is True
-        assert svc._decision_meets(decision_none, "READ") is False
+    @pytest.mark.parametrize("permission,read,edit", [
+        ("EDIT", True, True),
+        ("READ_ONLY", True, False),
+        (None, False, False),
+    ])
+    def test_required_levels(self, permission, read, edit):
+        assert svc._decision_meets(_decision(permission), "READ") is read
+        assert svc._decision_meets(_decision(permission), "EDIT") is edit
 
 
-# ---------------------------------------------------------------------------
-# filter_accessible_kds gap coverage (lines 337, 348-349)
-# ---------------------------------------------------------------------------
+# --- _intersect_accessible_rows --------------------------------------------
 
 
-class TestFilterAccessibleKdsGaps:
-    def test_empty_kds_ids_returns_empty(self, monkeypatch):
-        # Early exit: empty kds_ids
-        assert svc.filter_accessible_kds([], "u", "t") == []
+class TestIntersectAccessibleRows:
+    """Pure merging of the remote catalog with rows that were already resolved."""
 
-    def test_management_role_drops_other_users_private_records(self, monkeypatch):
-        record = {"kb_id": "kb-priv", "owner_user_id": "other",
-                  "ingroup_permission": "PRIVATE", "group_ids": [99]}
-        monkeypatch.setattr(svc.aidp_permission_db, "get_permission_by_kb_id",
-                            lambda *, kb_id, tenant_id: record)
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "ADMIN")
-        result = svc.filter_accessible_kds(["kb-priv"], "admin-user", "t")
-        assert result == []
-
-    def test_owner_allows_own_record(self, monkeypatch):
-        record = {"kb_id": "kb-own", "owner_user_id": "owner-u",
-                  "ingroup_permission": "PRIVATE", "group_ids": [99]}
-        monkeypatch.setattr(svc.aidp_permission_db, "get_permission_by_kb_id",
-                            lambda *, kb_id, tenant_id: record)
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "USER")
-        result = svc.filter_accessible_kds(["kb-own"], "owner-u", "t")
-        assert result == ["kb-own"]
-
-
-# ---------------------------------------------------------------------------
-# require_permission ValueError for unsupported required (line 395)
-# ---------------------------------------------------------------------------
-
-
-class TestRequirePermissionInvalidRequired:
-    def test_unsupported_required_raises_value_error(self):
-        with pytest.raises(ValueError, match="Unsupported required permission"):
-            svc.require_permission("kb-1", "u", "t", required="INVALID")
-
-
-# ---------------------------------------------------------------------------
-# get_kds_name_to_id_map (lines 381-409)
-# ---------------------------------------------------------------------------
-
-
-class TestGetKdsNameToIdMap:
-    """Covers get_kds_name_to_id_map: mirrors get_allowed_kds_list but
-    returns {kds_name: kb_id} and skips rows with empty kds_name."""
-
-    def test_returns_empty_dict_when_no_rows(self, monkeypatch):
-        monkeypatch.setattr(
-            svc.aidp_permission_db, "list_permissions_by_tenant",
-            lambda tenant_id, page=1, page_size=200: [],
-        )
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "USER")
-
-        result = svc.get_kds_name_to_id_map("u", "t")
-        assert result == {}
-
-    def test_skips_rows_with_empty_kds_name(self, monkeypatch):
-        rows = [
-            _record(kb_id="kb-1", kds_name="", ingroup_permission="EDIT"),
-            _record(kb_id="kb-2", kds_name=None, ingroup_permission="EDIT"),
-            _record(kb_id="kb-3", ingroup_permission="EDIT"),
-        ]
-        monkeypatch.setattr(
-            svc.aidp_permission_db, "list_permissions_by_tenant",
-            lambda tenant_id, page=1, page_size=200: rows,
-        )
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [1])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "USER")
-
-        result = svc.get_kds_name_to_id_map("u", "t")
-        assert result == {}
-
-    def test_management_role_includes_shared_rows_with_name(self, monkeypatch):
-        rows = [
-            _record(kb_id="kb-1", kds_name="KB One", ingroup_permission="PRIVATE"),
-            _record(kb_id="kb-2", kds_name="KB Two", ingroup_permission="EDIT"),
-            _record(kb_id="kb-3", kds_name="", ingroup_permission="READ_ONLY"),
-        ]
-        monkeypatch.setattr(
-            svc.aidp_permission_db, "list_permissions_by_tenant",
-            lambda tenant_id, page=1, page_size=200: rows,
-        )
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "ADMIN")
-
-        result = svc.get_kds_name_to_id_map("u", "t")
-        assert result == {"KB Two": "kb-2"}
-
-    def test_creator_own_private_record_appears_in_map(self, monkeypatch):
-        rows = [
-            _record(kb_id="kb-priv", kds_name="My KB", owner_user_id="creator",
-                    ingroup_permission="PRIVATE"),
-        ]
-        monkeypatch.setattr(
-            svc.aidp_permission_db, "list_permissions_by_tenant",
-            lambda tenant_id, page=1, page_size=200: rows,
-        )
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "DEV")
-
-        result = svc.get_kds_name_to_id_map("creator", "t")
-        assert result == {"My KB": "kb-priv"}
-
-    def test_read_only_row_included_only_when_group_intersects(self, monkeypatch):
-        rows = [
-            _record(kb_id="kb-ro", kds_name="RO KB", owner_user_id="other",
-                    ingroup_permission="READ_ONLY", group_ids=[10, 20]),
-        ]
-        monkeypatch.setattr(
-            svc.aidp_permission_db, "list_permissions_by_tenant",
-            lambda tenant_id, page=1, page_size=200: rows,
-        )
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [10])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "DEV")
-
-        result = svc.get_kds_name_to_id_map("u", "t")
-        assert result == {"RO KB": "kb-ro"}
-
-        # No group intersection -> excluded
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [99])
-        result = svc.get_kds_name_to_id_map("u", "t")
-        assert result == {}
-
-    def test_private_record_excluded_for_non_creator(self, monkeypatch):
-        rows = [
-            _record(kb_id="kb-priv", kds_name="Private KB", owner_user_id="other",
-                    ingroup_permission="PRIVATE", group_ids=[1]),
-        ]
-        monkeypatch.setattr(
-            svc.aidp_permission_db, "list_permissions_by_tenant",
-            lambda tenant_id, page=1, page_size=200: rows,
-        )
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [1])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "DEV")
-
-        result = svc.get_kds_name_to_id_map("u", "t")
-        assert result == {}
-
-    def test_returns_kds_name_to_kb_id_mapping(self, monkeypatch):
-        rows = [
-            _record(kb_id="kb-100", kds_name="Alpha", ingroup_permission="EDIT"),
-            _record(kb_id="kb-200", kds_name="Beta", ingroup_permission="READ_ONLY"),
-        ]
-        monkeypatch.setattr(
-            svc.aidp_permission_db, "list_permissions_by_tenant",
-            lambda tenant_id, page=1, page_size=200: rows,
-        )
-        monkeypatch.setattr(svc, "_get_user_groups", lambda u, t: [1])
-        monkeypatch.setattr(svc, "_get_user_role", lambda u, t: "DEV")
-
-        result = svc.get_kds_name_to_id_map("u", "t")
-        assert result["Alpha"] == "kb-100"
-        assert result["Beta"] == "kb-200"
-
-
-# --- intersect_accessible_kbs -------------------------------------------------
-
-
-class TestIntersectAccessibleKbs:
-    def test_order_follows_remote_and_merges_protected_fields(self, patched):
+    def test_order_follows_remote_and_merges_protected_fields(self):
         local_rows = [
             {
                 "kb_id": "k1", "kds_name": "Local KB 1", "tenant_id": "t",
                 "owner_user_id": "owner", "ingroup_permission": "READ_ONLY",
-                "creator_name": None,
-                "group_ids": [1], "permission": "READ",
+                "creator_name": None, "group_ids": [1], "permission": "READ_ONLY",
             },
-            {
-                "kb_id": "k2", "kds_name": "Local KB 2", "tenant_id": "t",
-                "owner_user_id": "owner", "ingroup_permission": "PRIVATE",
-                "group_ids": [], "permission": "EDIT",
-            },
+            {"kb_id": "k2", "kds_name": "Local KB 2", "owner_user_id": "owner", "permission": "EDIT"},
         ]
-        with patch.object(
-            svc,
-            "_compute_accessible_rows_with_name_map",
-            return_value=(local_rows, {}),
-        ):
-            remote = [
-                {"kds_id": "k1", "kds_name": "Remote KB 1"},
+
+        result = svc._intersect_accessible_rows(
+            [
+                {"kds_id": "k1", "kds_name": "Remote KB 1", "permission": "REMOTE"},
                 {"kds_id": "k2", "kds_name": "Remote KB 2"},
-            ]
-            result = svc.intersect_accessible_kbs(remote, "u", "t")
+            ],
+            local_rows,
+        )
 
-        assert [r["kds_id"] for r in result] == ["k1", "k2"]
-        assert result[0]["kds_name"] == "Remote KB 1"
-        assert result[0]["tenant_id"] == "t"
-        assert result[0]["owner_user_id"] == "owner"
-        assert result[0]["creator_name"] is None
-        assert result[0]["kb_id"] == "k1"
-        assert result[0]["kds_id"] == "k1"
+        assert [item["kds_id"] for item in result] == ["k1", "k2"]
+        first, second = result
+        assert first["kds_name"] == "Remote KB 1"
+        assert first["permission"] == "READ_ONLY"
+        assert (first["tenant_id"], first["owner_user_id"], first["creator_name"]) == ("t", "owner", None)
+        assert (first["kb_id"], first["kds_id"]) == ("k1", "k1")
+        assert second["permission"] == "EDIT"
 
-    def test_skips_missing_ids_and_permissionless(self, patched):
-        with patch.object(
-            svc,
-            "_compute_accessible_rows_with_name_map",
-            return_value=([], {}),
-        ):
-            remote = [
-                None,
-                {"kds_name": "no id"},
-                {"kds_id": "k1"},  # no local permission
-            ]
-            assert svc.intersect_accessible_kbs(remote, "u", "t") == []
+    def test_skips_entries_without_a_resolved_local_row(self):
+        remote = [None, {"kds_name": "no id"}, {"kds_id": "k1"}]
 
-    def test_dedupes_remote_ids(self, patched):
-        local_rows = [
-            {
-                "kb_id": "k1", "kds_name": "Local", "tenant_id": "t",
-                "owner_user_id": "o", "ingroup_permission": "PUBLIC",
-                "group_ids": [], "permission": "READ",
-            }
-        ]
-        with patch.object(
-            svc,
-            "_compute_accessible_rows_with_name_map",
-            return_value=(local_rows, {}),
-        ):
-            remote = [
-                {"kds_id": "k1"},
-                {"id": "k1"},
-            ]
-            result = svc.intersect_accessible_kbs(remote, "u", "t")
+        assert svc._intersect_accessible_rows(remote, []) == []
+
+    def test_dedupes_remote_ids(self):
+        result = svc._intersect_accessible_rows(
+            [{"kds_id": "k1", "kds_name": "First"}, {"id": "k1", "kds_name": "Duplicate"}],
+            [{"kb_id": "k1", "permission": "EDIT"}],
+        )
 
         assert len(result) == 1
-        assert result[0]["kds_id"] == "k1"
+        assert result[0]["kds_name"] == "First"
 
-    def test_treats_int_id_as_string(self, patched):
-        local_rows = [
-            {
-                "kb_id": "7", "kds_name": "Local", "tenant_id": "t",
-                "owner_user_id": "o", "ingroup_permission": "PUBLIC",
-                "group_ids": [], "permission": "READ",
-            }
-        ]
-        with patch.object(
-            svc,
-            "_compute_accessible_rows_with_name_map",
-            return_value=(local_rows, {}),
-        ):
-            result = svc.intersect_accessible_kbs([{"kds_id": 7}], "u", "t")
+    def test_treats_numeric_ids_as_strings(self):
+        result = svc._intersect_accessible_rows([{"kds_id": 7}], [{"kb_id": "7", "permission": "EDIT"}])
 
-        assert result[0]["kds_id"] == "7"
-
-    def test_tolerates_missing_optional_protected_local_fields(self, patched):
-        local_rows = [{"kb_id": "k1", "permission": "EDIT"}]
-        with patch.object(
-            svc,
-            "_compute_accessible_rows_with_name_map",
-            return_value=(local_rows, {}),
-        ):
-            result = svc.intersect_accessible_kbs(
-                [{"kds_id": "k1", "kds_name": "Remote KB"}],
-                "u",
-                "t",
-            )
-
-        assert result == [{
-            "kb_id": "k1",
-            "permission": "EDIT",
-            "kds_id": "k1",
-            "kds_name": "Remote KB",
-        }]
+        assert (result[0]["kb_id"], result[0]["kds_id"]) == ("7", "7")

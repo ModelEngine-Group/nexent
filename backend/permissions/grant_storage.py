@@ -111,6 +111,37 @@ def replace(
             ])
 
 
+def share_with_tenant(
+    session: Session,
+    *,
+    tenant_id: str,
+    resource_type: ResourceType,
+    resource_id: str,
+    actor_id: str,
+    action: GrantAction = GrantAction.EDIT,
+) -> None:
+    """Replace the grants of one resource with a single tenant-wide grant.
+
+    ``replace`` writes the everyone scope only for resource types whose form
+    offers it. This entry point serves platform-managed resources that every
+    user of a tenant shares, whatever the form offers.
+    """
+    with session.begin_nested():
+        _lock_resource(session, tenant_id, resource_type, resource_id)
+        session.execute(sql_delete(ResourceGrant).where(*_resource_filter(tenant_id, resource_type, resource_id)))
+        session.execute(insert(ResourceGrant), [{
+            "tenant_id": tenant_id,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "scope": GrantScope.ALL,
+            "group_id": None,
+            "action": action,
+            "created_by": actor_id,
+            "updated_by": actor_id,
+            "delete_flag": "N",
+        }])
+
+
 def list_for_resource(
     session: Session, *, tenant_id: str, resource_type: ResourceType, resource_id: str,
 ) -> list[GrantRecord]:

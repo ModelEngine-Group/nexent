@@ -241,6 +241,36 @@ async def test_create_new_index_success(vdb_core_mock, auth_data, grant):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "grant_fields, message",
+    [
+        (
+            {"grant": {"scope": "groups", "items": [{"group_id": 1, "action": "view"}]}, "group_ids": [1]},
+            "Submit either grant or the legacy group fields",
+        ),
+        ({"grant": {"scope": "groups", "items": []}, "ingroup_permission": "PRIVATE"}, "Submit either grant or the legacy group fields"),
+        ({"grant": {"scope": "everyone", "items": []}}, "Invalid knowledge base grant payload"),
+        ({"grant": {"scope": "groups", "items": [{"group_id": "1", "action": "view"}]}}, "Invalid knowledge base grant payload"),
+    ],
+)
+async def test_create_new_index_rejects_unreadable_grant(vdb_core_mock, auth_data, grant_fields, message):
+    """A grant mixed with the legacy fields, or one that cannot be read, is rejected before any write."""
+    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
+            patch("management.api.knowledge_base.vectordatabase.get_current_user_context", return_value=(auth_data["user_id"], auth_data["tenant_id"], "ADMIN")), \
+            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.create_knowledge_base") as mock_create:
+        response = client.post(
+            f"/indices/{auth_data['index_name']}",
+            params={"embedding_dim": 768},
+            json={"embedding_model_id": 101} | grant_fields,
+            headers=auth_data["auth_header"],
+        )
+
+    assert response.status_code == 400
+    assert message in response.json()["detail"]
+    mock_create.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_create_new_index_with_group_permissions(vdb_core_mock, auth_data):
     """
     Test creating a new index with group permissions.
@@ -1856,6 +1886,34 @@ async def test_update_index_partial_update(auth_data):
             user_id=auth_data["user_id"],
             user_role="ADMIN"
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "grant_fields, message",
+    [
+        (
+            {"grant": {"scope": "groups", "items": [{"group_id": 1, "action": "edit"}]}, "ingroup_permission": "READ_ONLY"},
+            "Submit either grant or the legacy group fields",
+        ),
+        ({"grant": {"scope": "all", "items": []}}, "Invalid knowledge base grant payload"),
+    ],
+)
+async def test_update_index_rejects_unreadable_grant(auth_data, grant_fields, message):
+    """An unreadable grant is rejected before the knowledge base record is touched."""
+    with patch("management.api.knowledge_base.vectordatabase.get_current_user_context", return_value=(auth_data["user_id"], auth_data["tenant_id"], "ADMIN")), \
+            patch("management.api.knowledge_base.vectordatabase.require_knowledge_base_edit_permission") as mock_require, \
+            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.update_knowledge_base") as mock_update:
+        response = client.patch(
+            f"/indices/{auth_data['index_name']}",
+            json=grant_fields,
+            headers=auth_data["auth_header"]
+        )
+
+    assert response.status_code == 400
+    assert message in response.json()["detail"]
+    mock_require.assert_called_once_with(auth_data["index_name"], auth_data["user_id"], auth_data["tenant_id"])
+    mock_update.assert_not_called()
 
 
 @pytest.mark.asyncio

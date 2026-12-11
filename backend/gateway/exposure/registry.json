@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-649-rows",
+  "revision": "generated-650-rows",
   "routes": [
     {
       "method": "GET",
@@ -977,6 +977,17 @@
       "target": "management",
       "source": "backend/ext_components/aidp/apps/aidp_mgmt_app.py",
       "route_id": "route-430a775f138f4d27",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/aidp-mgmt/knowledge-bases/batch-read",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_mgmt_app.py",
+      "route_id": "route-7229bb435cf6e8f7",
       "credential_kinds": [
         "session"
       ]

@@ -5,14 +5,34 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from contracts.errors.exceptions import AgentNotFoundError, McpNotFoundError, SkillException
+from ext_components.aidp.consts.aidp_exceptions import AidpKbNotFoundError, AidpKbPermissionDeniedError
 from management.services.knowledge_base.permission import list_knowledge_grants
 from management.services.permission.group_grants import list_group_resource_grants
 from management.services.permission.identity.session import authenticate
+from management.services.permission.resource_grants import (
+    list_agent_grants,
+    list_aidp_knowledge_grants,
+    list_mcp_grants,
+    list_skill_grants,
+)
 from permissions.models import CurrentUser
 from permissions.grants import ResourceType, get_grant_config
 from permissions.tenant_scope import resolve_tenant_scope
 
 router = APIRouter(prefix="/grant", tags=["resource grants"], dependencies=[Depends(authenticate)])
+
+# One lister per resource type. Each takes (resource_id, user_id, tenant_id, page, page_size)
+# and raises the module's own not-found and permission errors.
+_GRANT_LISTERS = {
+    ResourceType.KB: list_knowledge_grants,
+    ResourceType.AIDP_KB: list_aidp_knowledge_grants,
+    ResourceType.AGENT: list_agent_grants,
+    ResourceType.MCP: list_mcp_grants,
+    ResourceType.SKILL: list_skill_grants,
+}
+_NOT_FOUND_ERRORS = (ValueError, AidpKbNotFoundError, AgentNotFoundError, McpNotFoundError, SkillException)
+_DENIED_ERRORS = (PermissionError, AidpKbPermissionDeniedError)
 
 
 @router.get("/config")
@@ -22,7 +42,7 @@ def get_config(resource_type: ResourceType):
 
 @router.get("/list")
 def list_grants(
-    resource_type: Literal["kb"],
+    resource_type: Literal["kb", "aidp_kb", "agent", "mcp", "skill"],
     resource_id: Annotated[str, Query(min_length=1, max_length=128)],
     user: Annotated[CurrentUser, Depends(authenticate)],
     page: Annotated[int | None, Query(ge=1)] = None,
@@ -31,10 +51,12 @@ def list_grants(
     if (page is None) != (page_size is None):
         raise HTTPException(status_code=422, detail="Provide page and page_size together")
     try:
-        data = list_knowledge_grants(resource_id, user.user_id, user.tenant_id, page=page, page_size=page_size)
-    except ValueError as exc:
+        data = _GRANT_LISTERS[resource_type](
+            resource_id, user.user_id, user.tenant_id, page=page, page_size=page_size,
+        )
+    except _NOT_FOUND_ERRORS as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except PermissionError as exc:
+    except _DENIED_ERRORS as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     return {"message": "ok", "data": data}
 

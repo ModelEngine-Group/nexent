@@ -8,19 +8,12 @@ from functools import cache
 from typing import Any
 
 from contracts.agent import WorkbenchSessionConfig
-from contracts.constants.constants import (
-    ASSET_OWNER_TENANT_ID,
-    CAN_EDIT_ALL_USER_ROLES,
-    PERMISSION_PRIVATE,
-)
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import WorkbenchError
-from contracts.roles import has_any_role
 
+from infrastructure.agent_debug_access import require_agent_runnable
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.rdb.account_access import (
-    get_user_role_by_tenant,
-    query_group_ids_by_user_in_tenant,
-)
+from infrastructure.rdb.account_access import get_user_role_by_tenant
 from infrastructure.rdb.agent_snapshot_records import (
     query_current_version_no,
     search_agent_info_by_agent_id,
@@ -31,7 +24,6 @@ from infrastructure.rdb.workbench_skill_records import (
     resolve_workbench_skill_rows,
 )
 from infrastructure.skill_execution import capture_skill_files
-from infrastructure.workbench_skill_execution import _to_group_id_set
 
 
 @dataclass(frozen=True)
@@ -193,19 +185,11 @@ def resolve_runtime_workbench_plan(
     """Resolve all Agent and Skill mounts using the Runtime-accessible catalogs."""
     tenant = actor.tenant_id
     @cache
-    def access():
-        return get_user_role_by_tenant(actor.user_id, tenant), set(query_group_ids_by_user_in_tenant(actor.user_id, tenant))
+    def role():
+        return get_user_role_by_tenant(actor.user_id, tenant)
 
     def authorize(snapshot):
-        if snapshot.get("created_by") == actor.user_id:
-            return
-        role, groups = access()
-        if has_any_role(role, CAN_EDIT_ALL_USER_ROLES):
-            return
-        if snapshot.get("ingroup_permission") == PERMISSION_PRIVATE or not groups.intersection(
-            _to_group_id_set(snapshot.get("group_ids")),
-        ):
-            raise WorkbenchError("AGENT_NOT_RUNNABLE", status_code=403)
+        require_agent_runnable(snapshot, user_id=actor.user_id, user_role=role())
 
     canonical, children = resolve_workbench_agent_mounts(
         config, tenant_id=tenant, is_debug=is_debug,

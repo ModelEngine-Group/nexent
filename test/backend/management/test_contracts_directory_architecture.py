@@ -76,6 +76,7 @@ def test_contracts_use_business_files_and_two_shared_subdirectories():
         "model_administration",
         "runtime_metadata",
         "resource_denylist",
+        "resource_grant",
         "authentication",
         "automation",
         "automation_ingress",
