@@ -157,6 +157,13 @@ DEFAULT_CATALOG = SystemConfigurationCatalog(
             "systemConfig.unit.group",
         ),
         _integer(
+            "MAX_GROUP_MEMBERS",
+            "tenant",
+            1000,
+            "systemConfig.effect.addGroupMember",
+            "systemConfig.unit.user",
+        ),
+        _integer(
             "MAX_ADMINS_PER_TENANT",
             "tenant",
             1000,

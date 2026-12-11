@@ -9,6 +9,7 @@ EXPECTED_DEFAULTS = {
     "MAX_TENANT_COUNT": 100,
     "MAX_USERS_PER_TENANT": 10000,
     "MAX_GROUPS_PER_TENANT": 1000,
+    "MAX_GROUP_MEMBERS": 1000,
     "MAX_ADMINS_PER_TENANT": 1000,
     "MAX_KNOWLEDGE_BASES_PER_TENANT": 10000,
     "MAX_KNOWLEDGE_BASES_PER_USER": 10,
@@ -43,7 +44,7 @@ def test_catalog_contains_exact_frozen_defaults():
     catalog = _catalog()
 
     assert set(catalog.defaults) == set(EXPECTED_DEFAULTS)
-    assert len(catalog.definitions) == 18
+    assert len(catalog.definitions) == 19
     assert catalog.defaults == EXPECTED_DEFAULTS
     assert all(item.recommendation_rule is None for item in catalog.definitions)
 
@@ -64,6 +65,23 @@ def test_snapshot_is_named_typed_and_immutable():
 def test_positive_integers_reject_invalid_values(value):
     with pytest.raises(_validation_error()):
         _catalog().build_snapshot({**EXPECTED_DEFAULTS, "MAX_TENANT_COUNT": value})
+
+
+@pytest.mark.parametrize("value", [True, 0, -1, 1.5, "1000", None])
+def test_group_member_limit_rejects_values_that_are_not_positive_integers(value):
+    """The member limit shares the validation of every integer setting."""
+    with pytest.raises(_validation_error(), match="MAX_GROUP_MEMBERS"):
+        _catalog().build_snapshot({**EXPECTED_DEFAULTS, "MAX_GROUP_MEMBERS": value})
+
+
+def test_group_member_limit_is_a_tenant_setting_with_its_own_copy():
+    definition = _catalog().definition("MAX_GROUP_MEMBERS")
+
+    assert (definition.kind, definition.group, definition.default) == ("integer", "tenant", 1000)
+    assert definition.effect_key == "systemConfig.effect.addGroupMember"
+    assert definition.unit_key == "systemConfig.unit.user"
+    assert definition.label_key == "systemConfig.param.MAX_GROUP_MEMBERS.label"
+    assert definition.description_key == "systemConfig.param.MAX_GROUP_MEMBERS.desc"
 
 
 @pytest.mark.parametrize("value", [True, 0, -1, float("nan"), float("inf"), "2", None])

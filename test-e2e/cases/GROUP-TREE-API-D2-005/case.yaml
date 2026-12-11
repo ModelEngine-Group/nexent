@@ -1,0 +1,63 @@
+schema_version: '1.0'
+stage: D2
+module: GROUP-TREE
+case:
+  case_id: GROUP-TREE-API-D2-005
+  feature_id: GROUP-TREE-API
+  requirement_ids: [GROUP-HIERARCHY-20261208]
+  business_rule_ids: [GROUP-TREE-API-RULE-005]
+  title: Move requires a nullable parent field, returns the subtree result and rejects invalid moves
+  type: API-IT
+  priority: P0
+  status: blocked
+  automation: automated
+  objective: Prove PUT /groups/{group_id}/parent requires the parent_group_id field (explicit null
+    moves to top level), returns the move result, and rejects cycle, sibling-name, depth-overflow and
+    cross-tenant moves with 400.
+  preconditions:
+  - The deployed Nexent stack and PostgreSQL are running with the 021 hierarchy columns present.
+  - Machine-local test-home supplies tenant_a_admin and tenant_b_admin identities.
+  test_data:
+    profile: mock
+    identities: [tenant_a_admin, tenant_b_admin]
+  steps:
+  - order: 1
+    action: Send a move with no parent_group_id field, then with explicit null on a nested group.
+    expected: The missing field is rejected with 422; explicit null moves the group to top level with 200.
+  - order: 2
+    action: Move a group under a new parent and read the result payload.
+    expected: 200 with group_id, parent_group_id, the new group_path and updated_count.
+  - order: 3
+    action: Attempt to move a group under its descendant and itself, under a parent holding a same-name
+      sibling, beyond five levels, and under a cross-tenant parent.
+    expected: Each invalid move is rejected with 400 and the corresponding rule message.
+  expected_results:
+  - A missing parent_group_id field is rejected with 422 and explicit null moves the group to top level with 200.
+  - A valid move returns 200 with group_id, parent_group_id, group_path and updated_count.
+  - Cycle, sibling-name, depth-overflow and cross-tenant moves are each rejected with 400.
+  forbidden_side_effects:
+  - A rejected move leaves paths and parents unchanged; only case-owned disposable groups are created and removed.
+  contract:
+    protocol: HTTP JSON
+    method: PUT
+    endpoint: /api/groups/{group_id}/parent
+    request_expectations: [Required nullable parent_group_id; explicit null means top level]
+    response_expectations: [200 with move result; 422 missing field; 400 for cycle/sibling/depth/cross-tenant]
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  acceptance:
+  - id: AC-01
+    description: The parent field is required and explicit null moves the group to top level.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: A valid move returns the new parent, path and updated_count.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: Cycle, sibling-name, depth and cross-tenant moves are rejected with 400.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]

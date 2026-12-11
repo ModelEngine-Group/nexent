@@ -1,0 +1,60 @@
+schema_version: '1.0'
+stage: D2
+module: GROUP-TREE
+case:
+  case_id: GROUP-TREE-API-D2-001
+  feature_id: GROUP-TREE-API
+  requirement_ids: [GROUP-HIERARCHY-20261208]
+  business_rule_ids: [GROUP-TREE-API-RULE-001]
+  title: Tree endpoint returns the complete tenant group set and enforces read scope
+  type: API-IT
+  priority: P1
+  status: blocked
+  automation: automated
+  objective: Prove POST /groups/tree returns every active tenant group in one call with the six
+    contract fields and a matching total, and that read access is allowed for any authenticated
+    role within tenant scope but forbidden across tenants for non-SU.
+  preconditions:
+  - The deployed Nexent stack (gateway, management, PostgreSQL) is running and the 021 migration
+    has added parent_group_id and group_path to tenant_group_info_t.
+  - Machine-local test-home supplies tenant_a_admin, tenant_a_user and tenant_b_admin identities.
+  test_data:
+    profile: mock
+    identities: [tenant_a_admin, tenant_a_user, tenant_b_admin]
+  steps:
+  - order: 1
+    action: As tenant admin create a disposable three-level hierarchy, then request POST /groups/tree
+      for the tenant and compare the response with the active group count in PostgreSQL.
+    expected: 200; data is a flat list whose length and total equal the tenant's active group count;
+      every row carries group_id, group_name, group_description, parent_group_id, group_path and
+      user_count; child rows reference their parent id and slash-delimited path.
+  - order: 2
+    action: As a non-manager user request the tree of its own tenant, then request another tenant's tree.
+    expected: The same-tenant read returns 200; the cross-tenant request is rejected with 403.
+  expected_results:
+  - The tree endpoint returns the complete tenant group set in one call with the six contract fields
+    and a total matching the database active count.
+  - Tree read is allowed for any authenticated role within tenant scope and forbidden across tenants
+    for non-SU callers.
+  forbidden_side_effects:
+  - Reading the tree creates, modifies or deletes no group, membership or grant; only the case-owned
+    disposable groups are created and removed.
+  contract:
+    protocol: HTTP JSON
+    method: POST
+    endpoint: /api/groups/tree
+    request_expectations: [Body carries a required tenant_id]
+    response_expectations: [200 with message, flat data list of six-field rows and total; 403 for cross-tenant non-SU]
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  acceptance:
+  - id: AC-01
+    description: Tree returns the full tenant set with the six contract fields and a matching total.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Tree read is allowed within tenant scope for any role and forbidden across tenants for non-SU.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]

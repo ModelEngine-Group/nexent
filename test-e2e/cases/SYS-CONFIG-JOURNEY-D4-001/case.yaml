@@ -18,7 +18,7 @@ case:
     outcomes: [saved, notification degraded, database failure, delayed query and delayed save]
   steps:
   - order: 1
-    action: Open the authorized page as SU, inspect the three tabs, search and group eighteen parameters in both locales, open a parameter detail modal and inspect an OPS actor.
+    action: Open the authorized page as SU, inspect the three tabs, search and group nineteen parameters in both locales, open a parameter detail modal and inspect an OPS actor.
     expected: The SU sees system configuration, platform quota overview and system parameters tabs in that order; configuration names, keys, descriptions, types, units, ranges and database values are visible; column widths support pointer and keyboard resizing; details open in a modal; OPS has no configuration entry or API data and no recommendation/version/consumer status appears.
   - order: 2
     action: Edit values, reset one default, discard another edit and save while editing the same field again before the response completes.

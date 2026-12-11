@@ -11,6 +11,7 @@ export interface User {
   role: string;
   roles?: string[];
   group_names?: string[];
+  group_ids?: number[];
   email?: string;
   tenant_id?: string;
   created_at?: string;

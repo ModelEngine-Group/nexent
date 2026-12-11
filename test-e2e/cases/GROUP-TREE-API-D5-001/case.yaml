@@ -1,0 +1,58 @@
+schema_version: '1.0'
+stage: D5
+module: GROUP-TREE
+case:
+  case_id: GROUP-TREE-API-D5-001
+  feature_id: GROUP-TREE-API
+  requirement_ids: [GROUP-HIERARCHY-20261208]
+  business_rule_ids: [GROUP-TREE-API-RULE-003]
+  title: Concurrent same-name creation under one parent persists exactly one group
+  type: RELIABILITY
+  priority: P0
+  status: blocked
+  automation: automated
+  objective: Prove the tenant advisory lock covers the sibling-name check so concurrent creates of the
+    same name under one parent cannot persist duplicates.
+  preconditions:
+  - The deployed Nexent stack and PostgreSQL are running with the 021 hierarchy columns present.
+  - Machine-local test-home supplies the tenant_a_admin identity.
+  test_data:
+    profile: mock
+    identities: [tenant_a_admin]
+    concurrent_requests: 6
+  steps:
+  - order: 1
+    action: Create a parent, then issue six concurrent create requests with the same name under it.
+    expected: Exactly one request returns 201 and the other five return 400 sibling-name rejections.
+  - order: 2
+    action: Count the persisted active rows with that name under the parent in PostgreSQL.
+    expected: Exactly one row persists.
+  expected_results:
+  - Concurrent same-name creation yields exactly one success and five sibling-name rejections.
+  - Exactly one active group row with that name persists under the parent.
+  observations:
+  - One 201 and five 400 responses.
+  - The PostgreSQL count of active same-name siblings is one.
+  forbidden_side_effects:
+  - No duplicate same-name sibling persists; only case-owned disposable groups are created and removed.
+  cleanup:
+  - Delete the parent and the single created group through the real endpoint and soft-delete tracked residue.
+  risk_type: RELIABILITY
+  risk: Without the tenant lock covering the sibling-name check, concurrent creates could persist two
+    same-name groups under one parent.
+  condition:
+  - Issue six concurrent create requests sharing one name and one parent in the same tenant.
+  metrics:
+  - Number of 201 responses and number of persisted active same-name sibling rows.
+  thresholds:
+  - Exactly one 201 response and exactly one persisted active row.
+  recovery_expectations:
+  - The single created group and parent are removed; no duplicate residue remains.
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  acceptance:
+  - id: AC-01
+    description: Concurrent same-name creation yields one success and persists exactly one group.
+    steps: [1, 2]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]

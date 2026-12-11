@@ -190,9 +190,13 @@ export default function KnowledgeList({
   // Get group names for knowledge base
   const getGroupNames = (groupIds?: number[]) => {
     if (!groupIds || groupIds.length === 0) return [];
+    // A knowledge base may still carry IDs of groups deleted after the grant
+    // was written. Falling back to a raw "Group 28" label would surface an
+    // internal identifier as if it were a real group name, so unresolved IDs
+    // are dropped instead.
     return groupIds
-      .map((id) => groupNameMap.get(id) || `Group ${id}`)
-      .filter(Boolean);
+      .map((id) => groupNameMap.get(id))
+      .filter((name): name is string => Boolean(name));
   };
 
   const handleDelete = async (knowledgeId: string) => {

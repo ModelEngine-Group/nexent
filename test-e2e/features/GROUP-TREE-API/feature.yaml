@@ -1,0 +1,79 @@
+schema_version: '1.0'
+module:
+  id: GROUP-TREE
+  name: Group hierarchy API
+feature:
+  feature_id: GROUP-TREE-API
+  name: Multi-level user group tree, create, move and delete contracts
+  status: active
+  description: Backend contracts for the tenant group hierarchy. A flat tree endpoint
+    feeds every group tree; create/move/delete enforce parent, sibling-name, depth and
+    limit checks inside the tenant advisory lock; hierarchy is organizational only and
+    never propagates roles or resource grants.
+  business_rules:
+  - rule_id: GROUP-TREE-API-RULE-001
+    description: POST /groups/tree returns all active groups of the tenant in one call,
+      each carrying group_id, group_name, group_description, parent_group_id, group_path
+      and direct user_count, ordered by create_time. It is the unified tree data source
+      and any authenticated role may read it within tenant scope (SU may select any tenant).
+  - rule_id: GROUP-TREE-API-RULE-002
+    description: POST /groups/list is retained with unchanged pagination, search and sort
+      behavior, and each row adds parent_group_id and group_path alongside name,
+      description and member count.
+  - rule_id: GROUP-TREE-API-RULE-003
+    description: POST /groups accepts optional parent_group_id (null = top level) and
+      user_ids. Inside the tenant lock it checks parent existence and tenant, sibling
+      name uniqueness, the 5-level cap and the tenant group limit, then creates the group
+      and binds initial members in one transaction so any member failure rolls back creation;
+      every initial member is also subject to the member limit of RULE-010.
+  - rule_id: GROUP-TREE-API-RULE-004
+    description: Group names are unique among siblings sharing a parent (top-level groups
+      are mutually unique); different parents may reuse a name. A name is stored without
+      surrounding whitespace, has 1 to 100 characters and contains no "/", the separator of
+      the tree location; the create and update request models reject any other name and the
+      group write applies the same rules inside the tenant lock. Rename is checked under the
+      same sibling rule inside the tenant lock, excluding the group itself. No database
+      unique constraint is added.
+  - rule_id: GROUP-TREE-API-RULE-005
+    description: PUT /groups/{group_id}/parent moves a group under a new parent; the
+      parent_group_id field is required and explicitly nullable (null = top level). Inside
+      the tenant lock it checks new parent existence/tenant, sibling name, relocated subtree
+      depth <= 5 and no cycle, then updates the group and all active descendants' paths in one
+      transaction. Move never changes memberships, roles or grants.
+  - rule_id: GROUP-TREE-API-RULE-006
+    description: DELETE /groups/{group_id} is rejected while active child groups exist
+      (structured reason HAS_CHILDREN) or members remain (HAS_MEMBERS with member_count and
+      up to five display member_names). Only a group with no children and no members is
+      deleted; the member list is produced by the backend, not the UI.
+  - rule_id: GROUP-TREE-API-RULE-007
+    description: Member endpoints (add, remove, query, batch update) and default-group
+      endpoints (view, set) keep their existing routes and response payloads; writing a
+      member additionally enforces the member limit of RULE-010.
+  - rule_id: GROUP-TREE-API-RULE-008
+    description: Create, update, move and delete are restricted to ADMIN and SU through the
+      role entry has_any_role(GROUP_MANAGE_ROLES); business code carries no role-name literals.
+      Groups expose only a view permission point and are not opened to custom roles.
+  - rule_id: GROUP-TREE-API-RULE-009
+    description: Hierarchy expresses organizational belonging only. Roles and resource grants
+      never propagate along it; permission checks and "groups a user belongs to" queries
+      consider only directly joined groups, never ancestors.
+  - rule_id: GROUP-TREE-API-RULE-010
+    description: A user group holds at most MAX_GROUP_MEMBERS direct members, a managed system
+      setting with default 1000. The member count is read and the membership written inside
+      the tenant advisory lock, so concurrent additions cannot take the group past the limit
+      and a membership cannot be added to a group that is being deleted. A refused addition
+      writes nothing and is reported as the standard resource-limit answer (code 120104,
+      resource group_members, scope group, with the limit); the batch member add carries that
+      code and those details on the failed row of the full group.
+  required_test_stages:
+  - D2
+  - D3
+  - D5
+  source:
+    requirement_ids:
+    - GROUP-HIERARCHY-20261208
+    - GROUP-HIERARCHY-20261210
+    notes: SDD handoff package group-hierarchy/management-group-tree-api (proposal/design/spec).
+      D1 pure-helper proof (path/level, descendant, subtree depth, sibling-name scope, delete
+      checks) is already covered by traditional UT in test_group_tree_service.py / test_group_db.py,
+      so no duplicate D1 Case is registered; see the requirement change record proof-gap table.

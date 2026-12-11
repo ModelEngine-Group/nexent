@@ -19,7 +19,7 @@ case:
   steps:
   - order: 1
     action: Initialize without a mounted installation env file, modify values and rerun migrations concurrently.
-    expected: Exactly eighteen active keys remain after all configuration migrations; the retired super-administrator key is soft-deleted and other saved values and audit fields survive duplicate migration with no duplicate keys.
+    expected: Exactly nineteen active keys remain after all configuration migrations; the retired super-administrator key is soft-deleted and other saved values and audit fields survive duplicate migration with no duplicate keys.
   - order: 2
     action: Save different and same keys concurrently, inject a failure mid-batch and verify each consumer database role.
     expected: Different keys survive, the same key follows commit order, failed batches leave no partial writes and consumers cannot write the table.

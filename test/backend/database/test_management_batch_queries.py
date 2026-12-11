@@ -64,7 +64,8 @@ def test_group_batch_counts_preserve_membership_rows_and_soft_delete(database):
     insert, statements = database
     for row_id, group_id, deleted in [(1, 1, "N"), (2, 1, "N"), (3, 1, "Y"), (4, 2, "N")]:
         insert("TenantGroupUser", group_user_id=row_id, group_id=group_id, user_id=str(row_id), delete_flag=deleted)
-    expected = {gid: group.count_group_users(gid) for gid in [1, 2, 3]}
+    # The per-group member list is the reference the batch count is checked against.
+    expected = {gid: len(group.query_group_users(gid)) for gid in [1, 2, 3]}
     statements.clear()
     result = group.count_users_by_group_ids([1, 2, 3])
     assert {gid: result.get(gid, 0) for gid in expected} == expected == {1: 2, 2: 1, 3: 0}
