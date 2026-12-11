@@ -657,7 +657,7 @@ class TestNorthboundBaseApp(unittest.TestCase):
         # Assert
         self.assertEqual(response.status_code, 200)
         data = response.json()
-        self.assertEqual(data["task"], expected_task)
+        self.assertEqual(data, expected_task)
 
     def test_rest_get_task_not_found(self):
         """GET /tasks/{task_id} returns 404 when task does not exist."""

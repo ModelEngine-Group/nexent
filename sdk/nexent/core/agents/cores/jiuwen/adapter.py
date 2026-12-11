@@ -617,10 +617,12 @@ class JiuwenAdapter(AgentCoreAdapter):
         from nexent.core.agents.cores.jiuwen.a2a import invoke_native_a2a
         from nexent.core.agents.cores.jiuwen.collaboration import current_a2a_batch_slots
         from nexent.core.agents.output.answer import normalize_public_answer
+        from nexent.core.agents.resources.a2a_preview import A2AAnswerPreview
 
         async def invoke(task):
             info = self.run_info
             events = JiuwenEventAdapter(info.observer, external.name)
+            preview = A2AAnswerPreview(events.answer_preview)
             try:
                 timeout = min(external.timeout, self._collaboration_deadline() - time.monotonic())
                 if timeout <= 0:
@@ -630,6 +632,7 @@ class JiuwenAdapter(AgentCoreAdapter):
                     user_context=info.user_context, timeout=timeout, close_timeout=info.mcp_close_timeout_seconds,
                     batch_slots=current_a2a_batch_slots() if parallel else None,
                     manager=self.manager if parallel else None,
+                    on_preview=preview.update,
                 )
                 events.final_answer = normalize_public_answer(answer)
             except asyncio.CancelledError:
@@ -646,7 +649,7 @@ class JiuwenAdapter(AgentCoreAdapter):
                 if diagnostic is not None and diagnostic.category == "a2a_timeout":
                     raise TimeoutError("A2A request timed out") from None
                 raise RuntimeError("A2A request failed") from None
-            events.finish()
+            events.finish(previewed=preview.emitted)
             return events.final_answer
 
         async def observed(task):

@@ -500,13 +500,79 @@ class A2AAgentAdapter:
 a2a_agent_adapter = A2AAgentAdapter()
 
 
+_PROCESS_TYPES = {"model_output_thinking", "tool", "tool-call", "tool_result", "step_count"}
+_PROCESS_FIELDS = ("type", "content", "step_id", "tool_name", "tool_call_id", "invocation_id", "agent_name", "depth")
+
+
+def answer_artifact(text: str) -> dict:
+    """Use the same answer artifact ID for streaming and completed task views."""
+    return {"artifactId": "answer", "parts": [{"text": text}]}
+
+
+class A2AOutput:
+    """Collect the root answer and publish process events independently of it."""
+
+    def __init__(self):
+        self._answer = ""
+        self._sent_answer = ""
+        self._sent_process = False
+        self._failed = False
+
+    def observe(self, event: dict) -> bool:
+        if event.get("invocation_id") or event.get("depth", 0) or event.get("answer_preview"):
+            return False
+
+        kind = event.get("type")
+        if kind == "model_attempt_control" and event.get("phase") == "rollback":
+            self._answer = ""
+        elif kind == "error":
+            self._failed = True
+        elif kind == "final_answer":
+            content = event.get("content")
+            content = content if isinstance(content, str) else ""
+            if event.get("answer_phase") == "complete":
+                accepted = event.get("accepted_answer")
+                self._answer = accepted if isinstance(accepted, str) and accepted else content or self._answer
+                self._failed = False
+            else:
+                self._answer += content
+            return True
+        return False
+
+    def finish(self) -> str:
+        if self._failed:
+            raise RuntimeError("Agent execution failed")
+        return self._answer
+
+    def update(self, event: dict, task_id: str, context_id: str) -> dict | None:
+        is_answer = self.observe(event)
+        kind = event.get("type")
+        if kind in _PROCESS_TYPES:
+            process = {field: event[field] for field in _PROCESS_FIELDS if field in event}
+            artifact = {"artifactId": "execution-events", "parts": [{"mediaType": "application/json", "data": process}]}
+            append = self._sent_process
+            self._sent_process = True
+        elif is_answer and self._answer and self._answer != self._sent_answer:
+            if event.get("answer_phase") == "complete" and self._answer.strip() == self._sent_answer.strip():
+                return None
+            append = bool(self._sent_answer) and self._answer.startswith(self._sent_answer)
+            text = self._answer[len(self._sent_answer):] if append else self._answer
+            artifact = answer_artifact(text)
+            self._sent_answer = self._answer
+        else:
+            return None
+
+        return {"artifactUpdate": {
+            "taskId": task_id, "contextId": context_id, "artifact": artifact, "append": append,
+        }}
+
+
 def extract_final_answer(events: List[Dict[str, Any]]) -> str:
-    """Extract the final answer for task persistence and completion metadata."""
-    return "".join(
-        str(event.get("content", ""))
-        for event in events
-        if event.get("type") == "final_answer"
-    )
+    """Extract the accepted answer while skipping previews and diagnostic events."""
+    output = A2AOutput()
+    for event in events:
+        output.observe(event)
+    return output.finish()
 
 
 def coalesce_consecutive_events(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
