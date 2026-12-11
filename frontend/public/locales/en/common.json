@@ -1597,7 +1597,7 @@
   "knowledgeBase.error.nameExistsInOtherTenant": "Knowledge base {{name}} is used by another tenant, please use a different name",
   "knowledgeBase.message.createError": "Failed to create knowledge base",
   "knowledgeBase.message.createdUploadFailed": "Knowledge base created, but the documents could not be uploaded. {{reason}}",
-  "knowledgeBase.message.uploadSubmitted": "Upload submitted. New files may be hidden by the current search, filters, or page.",
+  "knowledgeBase.message.uploadSubmitted": "Upload submitted.",
   "document.chunk.search.allDocumentsScope": "Searching across all documents in this knowledge base.",
   "knowledgeBase.create.defaultGroupHint": "If you select no groups, the tenant's default group will have access.",
   "knowledgeBase.message.createUploadError": "Failed to create knowledge base or upload files",

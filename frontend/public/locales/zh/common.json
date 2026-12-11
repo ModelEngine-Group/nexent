@@ -1554,7 +1554,7 @@
   "knowledgeBase.error.nameExistsInOtherTenant": "知识库 {{name}} 已被其他租户使用，请更换名称",
   "knowledgeBase.message.createError": "知识库创建失败",
   "knowledgeBase.message.createdUploadFailed": "知识库已创建，但文档上传失败。{{reason}}",
-  "knowledgeBase.message.uploadSubmitted": "上传已提交。新文件可能不在当前搜索、筛选或分页结果中。",
+  "knowledgeBase.message.uploadSubmitted": "上传已提交。",
   "document.chunk.search.allDocumentsScope": "正在搜索此知识库中的全部文档。",
   "knowledgeBase.create.defaultGroupHint": "未选择用户组时，租户的默认用户组可以访问此知识库。",
   "knowledgeBase.message.createUploadError": "知识库创建或上传失败",
