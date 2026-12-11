@@ -52,7 +52,8 @@ def has_manual_thinking_parameter(extra_api_parameters):
 def ensure_outlet_parameter_rules(profile):
     """Complete old custom outlets without replacing their saved provider policy."""
     profile = ensure_outlet_sampling_rules(profile)
-    if profile.bindings.protocol.ref != "openai_chat_completions":
+    if (profile.bindings.protocol.ref != "openai_chat_completions"
+            or profile.provenance.provider_metadata.get("explicit_custom") is True):
         return profile
     data = profile.model_dump(mode="json")
     reasoning = data["capabilities"]["reasoning"]

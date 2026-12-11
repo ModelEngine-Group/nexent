@@ -645,7 +645,12 @@ it("AEU-04 restores parameters through the saved-rule preview without changing c
     reset_parameters: true,
     parameter_values: {},
   });
-  expect(patch).not.toHaveProperty("profile_selection");
+  expect(patch.profile_selection).toMatchObject({
+    catalog_revision: "catalog",
+    provider_selection_mode: "custom",
+    model_profile: null,
+    provider_profile: null,
+  });
   expect(patch).not.toHaveProperty("api_key");
 });
 
@@ -699,7 +704,7 @@ it.each([false, true])(
   20000
 );
 
-it("AC-RF1 invalidates a successful check when reselecting the same upgraded profile", async () => {
+it("AC-RF1 keeps a successful check when reselecting the already previewed profile", async () => {
   const saved = await api.getModelOutlet();
   saved.profile.provenance = {
     atomic_refs: { model: { key: "vendor/exact-model", revision: "old" } },
@@ -723,16 +728,14 @@ it("AC-RF1 invalidates a successful check when reselecting the same upgraded pro
   await screen.findByText("model.status.available");
   expect(
     api.validateModelOutlet.mock.calls[0][0].patch.profile_selection
-  ).toBeUndefined();
+  ).toMatchObject({ provider_selection_mode: "custom" });
   fireEvent.mouseDown(screen.getByLabelText("modelProfile.modelProfile"));
   fireEvent.click(
     await screen.findByText("Exact Model", {
       selector: ".ant-select-item-option-content",
     })
   );
-  await waitFor(() =>
-    expect(screen.queryByText("model.status.available")).not.toBeInTheDocument()
-  );
+  expect(screen.getByText("model.status.available")).toBeInTheDocument();
   await waitForEditSaveReady();
   fireEvent.click(screen.getByRole("button", { name: "common.save" }));
   await waitFor(() => expect(api.updateModelOutlet).toHaveBeenCalledOnce());
@@ -742,7 +745,9 @@ it("AC-RF1 invalidates a successful check when reselecting the same upgraded pro
       model_profile: { key: "vendor/exact-model", revision: "new" },
     },
   });
-  expect(api.updateModelOutlet.mock.calls[0][1].connect_status).toBeUndefined();
+  expect(api.updateModelOutlet.mock.calls[0][1].connect_status).toBe(
+    "available"
+  );
 });
 
 it.each([100000, 250000])(
@@ -794,3 +799,58 @@ it.each([100000, 250000])(
     expect(saved.profile.capabilities.context.input_limit).toBe(180000);
   }
 );
+
+it("rebuilds a hosted outlet as Custom when the editor keeps the same provider URL", async () => {
+  const saved = await api.getModelOutlet();
+  saved.profile.connection.base_url =
+    "https://dashscope.aliyuncs.com/compatible-mode/v1";
+  saved.profile.provenance = {
+    atomic_refs: {
+      model: { key: "vendor/exact-model", revision: "previous-model" },
+      provider: { key: "alibaba-cn", revision: "previous-provider" },
+    },
+  };
+  api.getModelOutlet.mockResolvedValue(saved);
+  api.listModelProfiles.mockResolvedValue({
+    catalog_revision: "catalog",
+    items: [
+      { key: "vendor/exact-model", name: "Exact Model", revision: "model" },
+    ],
+  });
+  api.listProviderProfiles.mockResolvedValue({
+    catalog_revision: "catalog",
+    items: [{ key: "alibaba-cn", name: "DashScope", revision: "provider" }],
+  });
+  setup(
+    <ModelOutletEditDialog modelId={42} onClose={vi.fn()} onSuccess={vi.fn()} />
+  );
+  const provider = await screen.findByLabelText("modelProfile.provider");
+  await waitForEditSaveReady();
+  fireEvent.mouseDown(provider);
+  fireEvent.click(
+    await screen.findByText("modelProfile.customProvider", {
+      selector: ".ant-select-item-option-content",
+    })
+  );
+  const customSelection = {
+    provider_selection_mode: "custom",
+    provider_profile: null,
+    model_profile: { key: "vendor/exact-model", revision: "model" },
+  };
+  await waitFor(() =>
+    expect(api.previewModelOutletPatch).toHaveBeenCalledWith(
+      42,
+      expect.objectContaining({
+        profile_selection: expect.objectContaining(customSelection),
+      }),
+      expect.any(AbortSignal)
+    )
+  );
+  await waitForEditSaveReady();
+  fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+  await waitFor(() => expect(api.updateModelOutlet).toHaveBeenCalledOnce());
+  expect(api.updateModelOutlet.mock.calls[0][1]).toMatchObject({
+    connection: { base_url: saved.profile.connection.base_url },
+    profile_selection: customSelection,
+  });
+}, 15000);

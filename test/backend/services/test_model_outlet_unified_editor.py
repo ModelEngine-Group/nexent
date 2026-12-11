@@ -243,3 +243,66 @@ def test_reselection_preserves_only_migration_history_from_old_metadata(renamed,
     assert changed.provenance.atomic_refs.model == service.build_outlet_draft(request, "tenant")[0].provenance.atomic_refs.model
     changed.provenance.provider_metadata["migration"]["defaulted_fields"].append("new")
     assert original.provenance.provider_metadata["migration"] == migration
+
+
+@pytest.mark.parametrize(("known_provider", "known_model"), [
+    (True, True), (False, True), (True, False), (False, False),
+])
+def test_selected_provider_and_model_are_used_in_preview_create_edit_and_request(known_provider, known_model):
+    request = draft(
+        provider="alibaba-cn" if known_provider else None,
+        provider_selection_mode="auto" if known_provider else "custom",
+        selection_mode="auto" if known_model else "manual",
+        provider_info={"base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1"},
+        request_model_id="qwen3.7-plus" if known_model or not known_provider else "private-deployment",
+        parameter_values={"enable_thinking": False} if known_provider and known_model else {},
+    )
+    if not known_model:
+        request = request.model_copy(update={"model_profile": None})
+    expected = {"provider": "alibaba-cn" if known_provider else None,
+                "model": "alibaba/qwen3.7-plus" if known_model else None}
+    assert service.preview_model_profile(request, "tenant")["selected"] == expected
+    original = saved(request)
+    references = model_service_references()
+    restored = decode_resolved_model_profile(encode_resolved_model_profile(original,
+                                            registered_references=references), registered_references=references)
+    patch = ModelOutletPatchRequest(expected_revision=1, display_name="Edited",
+        profile_selection={**selection(request), "provider_selection_mode": request.provider_selection_mode})
+    edited = service.apply_outlet_patch(restored, patch)
+    for effective in (original, restored, edited):
+        assert effective.provider_key == expected["provider"]
+        assert effective.model_profile_key == expected["model"]
+        body = connectivity_request(effective)[3]
+        assert body["model"] == request.request_model_id
+        if known_provider and known_model:
+            assert body["enable_thinking"] is False
+        else:
+            assert not {"enable_thinking", "thinking_budget", "reasoning_effort"} & body.keys()
+
+
+def test_editor_switches_provider_policy_without_inheriting_vendor_bindings():
+    hosted = draft()
+    original = saved(hosted)
+    custom = draft(provider=None, provider_selection_mode="custom", parameter_values={})
+    edited = service.apply_outlet_patch(original, ModelOutletPatchRequest(expected_revision=1,
+        profile_selection={**selection(custom), "provider_selection_mode": "custom"},
+        connection={"base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1"}))
+    assert edited.identity.provider_id == "custom"
+    assert edited.model_profile_key == original.model_profile_key
+    assert edited.outlet_id == original.outlet_id
+    assert edited.connection.credential_ref == original.connection.credential_ref
+    assert "enable_thinking" not in connectivity_request(edited)[3]
+    assert "thinking_budget" not in connectivity_request(edited)[3]
+    assert connectivity_request(original)[3]["thinking_budget"] == 1024
+
+    switched_back = service.apply_outlet_patch(edited, ModelOutletPatchRequest(expected_revision=1,
+        profile_selection=selection(hosted), parameter_values={"enable_thinking": False}))
+    assert switched_back.provider_key == "alibaba-cn"
+    assert connectivity_request(switched_back)[3]["enable_thinking"] is False
+    assert "explicit_custom" not in switched_back.provenance.provider_metadata
+
+
+def test_explicit_custom_rejects_an_explicit_hosted_provider():
+    with pytest.raises(ModelOutletValidationError) as error:
+        saved(draft(provider_selection_mode="custom"))
+    assert error.value.path == "/provider_profile"

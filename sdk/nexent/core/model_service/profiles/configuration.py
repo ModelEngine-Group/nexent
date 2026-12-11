@@ -24,6 +24,10 @@ def _select_profile(catalog, request, kind):
 
     entries = catalog.models if kind == "model" else catalog.providers
     explicit = request.model_profile if kind == "model" else request.provider_profile
+    if kind == "provider" and request.provider_selection_mode == "custom":
+        if explicit is not None:
+            raise ModelOutletValidationError("PROFILE_SELECTION_INVALID", "/provider_profile")
+        return None, []
     if explicit is not None:
         atom = entries.get(explicit.key)
         if atom is None:
@@ -161,7 +165,8 @@ def build_outlet_draft(request, tenant_id, *, require_revision=False, catalog=No
 
         protocol_rules = openai_chat_parameter_rules()
         model_atom = catalog.models.get(model_key)
-        if (provider_key is None and model_atom and custom_thinking_allowed(model_atom.capabilities["reasoning"])
+        if (request.provider_selection_mode != "custom" and provider_key is None
+                and model_atom and custom_thinking_allowed(model_atom.capabilities["reasoning"])
                 and not has_manual_thinking_parameter(request.extra_api_parameters)):
             protocol_rules.append(custom_thinking_rule())
         policy = compose_provider_model_policy(
@@ -180,7 +185,8 @@ def build_outlet_draft(request, tenant_id, *, require_revision=False, catalog=No
             protected_paths=("/api_key", "/authorization", "/headers", "/credentials", "/base_url"))
         profile = construct_resolved_model_profile(
             policy, catalog, tenant_id=tenant_id, display_name=request.display_name or request.request_model_id,
-            model_type="llm", provider_id=request.provider_info.provider_id or provider_key or "custom",
+            model_type="llm", provider_id="custom" if request.provider_selection_mode == "custom"
+            else request.provider_info.provider_id or provider_key or "custom",
             connection=OutletConnection(
                 **request.provider_info.model_dump(exclude={"provider_id"}),
                 credential_ref={"kind": credential_kind, "model_id": None},
@@ -191,6 +197,12 @@ def build_outlet_draft(request, tenant_id, *, require_revision=False, catalog=No
                                                        capacity_source="profile", capability_profile_version=None),
             registered_references=refs, extra_api_parameters=request.extra_api_parameters,
         )
+        if request.provider_selection_mode == "custom":
+            from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
+
+            data = profile.model_dump(mode="json")
+            data["provenance"]["provider_metadata"]["explicit_custom"] = True
+            profile = ResolvedModelProfile.model_validate(data)
         if request.context_limits is not None or request.context_configuration is not None:
             from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 
@@ -220,7 +232,7 @@ def build_outlet_draft(request, tenant_id, *, require_revision=False, catalog=No
         })
         _validate_request_output_limit(profile)
         return profile, {"models": models, "providers": providers}
-    except ModelOutletConflictError:
+    except (ModelOutletConflictError, ModelOutletValidationError):
         raise
     except (ProfileCompositionError, ParameterValidationError) as error:
         raise ModelOutletValidationError(error.category, error.path) from None
@@ -260,6 +272,7 @@ def reselect_outlet_profile(profile, request, *, compose=None):
     values.update(request.parameter_values)
     draft = ModelProfilePreviewRequest(
         selection_mode="manual", catalog_revision=selection.catalog_revision,
+        provider_selection_mode=selection.provider_selection_mode,
         model_profile=selection.model_profile, provider_profile=selection.provider_profile,
         request_model_id=request.request_model_id or profile.identity.request_model_id,
         display_name=request.display_name or profile.identity.display_name,
@@ -268,18 +281,25 @@ def reselect_outlet_profile(profile, request, *, compose=None):
         thinking_control=request.thinking_control, thinking_mode=request.thinking_mode,
         extra_api_parameters=request.extra_api_parameters if request.extra_api_parameters is not None else profile.extra_api_parameters,
     )
-    # A custom provider can retain registered manual controls from the saved outlet.
-    # Inspect the new trusted declarations before validating inherited user values.
-    native, _ = build_outlet_draft(draft.model_copy(update={"parameter_values": {},
-        "thinking_control": None, "thinking_mode": None}), profile.identity.tenant_id, require_revision=True)
+    explicit_custom = selection.provider_selection_mode == "custom"
+    preview_values = {"parameter_values": {}}
+    if not explicit_custom:
+        preview_values.update(thinking_control=None, thinking_mode=None)
+    native, _ = build_outlet_draft(draft.model_copy(update=preview_values),
+                                   profile.identity.tenant_id, require_revision=True)
     native_keys = {rule["key"] for rule in native.parameter_rules}
+    if explicit_custom:
+        # Keep values only for rules supplied by the current selection or by the operator.
+        values = {key: value for key, value in values.items()
+                  if key in native_keys or key in request.parameter_values}
+        draft = draft.model_copy(update={"parameter_values": values})
     native_toggle = next((rule for rule in native.parameter_rules if rule["key"] == "enable_thinking"), None)
     saved_toggle = next((rule for rule in profile.parameter_rules if rule["key"] == "enable_thinking"), None)
     compatible_default = (native_toggle is not None
         and native_toggle.get("source", {}).get("ref") == "custom_provider_thinking_v1"
         and saved_toggle is not None
         and saved_toggle.get("source", {}).get("ref") != "custom_provider_thinking_v1")
-    if ("enable_thinking" in values and ("enable_thinking" not in native_keys or compatible_default)
+    if (not explicit_custom and "enable_thinking" in values and ("enable_thinking" not in native_keys or compatible_default)
             and draft.thinking_control in (None, "profile_default")):
         from nexent.core.model_service.profiles.thinking_configuration import THINKING_FORMATS
 
@@ -289,7 +309,8 @@ def reselect_outlet_profile(profile, request, *, compose=None):
         if preset:
             draft = draft.model_copy(update={"thinking_control": preset})
     degrees = {"reasoning_effort": "effort", "reasoning_budget_tokens": "budget_tokens"}
-    if not native_keys.intersection(degrees) and draft.thinking_mode in (None, "default"):
+    if (not explicit_custom and not native_keys.intersection(degrees)
+            and draft.thinking_mode in (None, "default")):
         paths = {"reasoning_effort": "/reasoning_effort", "reasoning_budget_tokens": "/thinking_budget"}
         mode = next((mode for key, mode in degrees.items() if key in values and any(
             rule["key"] == key and rule.get("api_binding", {}).get("path") == paths[key]
@@ -301,11 +322,16 @@ def reselect_outlet_profile(profile, request, *, compose=None):
     data = rebuilt.model_dump(mode="json")
     data.update(outlet_id=profile.outlet_id, config_revision=profile.config_revision)
     data["connection"]["credential_ref"] = profile.connection.credential_ref.model_dump(mode="json")
-    data["capabilities"]["context"] = profile.capabilities.context.model_dump(mode="json")
+    same_profiles = (rebuilt.provider_key, rebuilt.model_profile_key) == (
+        profile.provider_key, profile.model_profile_key,
+    )
+    same_hosted_model = rebuilt.provider_key is None or rebuilt.identity.request_model_id == profile.identity.request_model_id
+    if same_profiles and same_hosted_model:
+        data["capabilities"]["context"] = profile.capabilities.context.model_dump(mode="json")
+        data["context_configuration"] = profile.context_configuration.model_dump(mode="json")
     if (profile.provider_key is None and profile.model_profile_key is None
             and rebuilt.provider_key is None and rebuilt.model_profile_key is None):
         data["capabilities"]["tools"]["status"] = profile.capabilities.tools.status
-    data["context_configuration"] = profile.context_configuration.model_dump(mode="json")
     migration = profile.provenance.provider_metadata.get("migration")
     if isinstance(migration, dict):
         data["provenance"]["provider_metadata"]["migration"] = _json_copy(migration)

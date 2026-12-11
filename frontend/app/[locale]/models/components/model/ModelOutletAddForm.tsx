@@ -235,6 +235,12 @@ export function ModelOutletAddForm({
   const draft = useMemo<ModelProfileDraftRequest>(
     () => ({
       selection_mode: modelKey === "__other__" ? "manual" : "auto",
+      provider_selection_mode:
+        configuration?.draft.provider_selection_mode ??
+        (providerKey === "__custom__" &&
+        !configuration?.draft.provider_info.provider_id
+          ? "custom"
+          : "auto"),
       provider_profile: provider
         ? { key: provider.key, revision: provider.revision }
         : null,
@@ -279,6 +285,7 @@ export function ModelOutletAddForm({
       editing,
       resetParameters,
       modelKey,
+      providerKey,
       showNativeTools,
       nativeTools,
       provider,
@@ -300,6 +307,19 @@ export function ModelOutletAddForm({
       initial?.provider_info,
     ]
   );
+  const reselectInEditor =
+    !!editing &&
+    !!models.data?.catalog_revision &&
+    !!providers.data?.catalog_revision &&
+    (providerKey === "__custom__" || !!provider) &&
+    (!modelKey || modelKey === "__other__" || !!model);
+  const settingsForNewSelection = (previous: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(previous).filter(
+        ([key]) => key === "temperature" || key === "top_p"
+      )
+    );
+
   const makeEditPatch = (
     request: ModelProfileDraftRequest
   ): ModelOutletPatchRequest => ({
@@ -312,13 +332,26 @@ export function ModelOutletAddForm({
       timeout_seconds: request.provider_info.timeout_seconds,
       concurrency_limit: request.provider_info.concurrency_limit,
     },
-    parameter_values: resetParameters
-      ? (request.parameter_values ?? {})
-      : outletSamplingValues(request.parameter_values ?? {}),
+    parameter_values:
+      resetParameters || request.provider_selection_mode !== "custom"
+        ? outletSamplingValues(request.parameter_values ?? {})
+        : Object.fromEntries(
+            Object.entries(request.parameter_values ?? {}).filter(
+              ([key, value]) =>
+                !Object.is(editing!.profile.parameter_values[key], value)
+            )
+          ),
     delete_parameters: resetParameters
       ? []
       : Object.keys(editing!.profile.parameter_values).filter(
-          (key) => !Object.hasOwn(request.parameter_values ?? {}, key)
+          (key) =>
+            !Object.hasOwn(request.parameter_values ?? {}, key) &&
+            editing!.profile.parameter_rules.some(
+              (rule) =>
+                rule.key === key &&
+                rule.editable &&
+                rule.allowed_scopes.includes("outlet")
+            )
         ),
     // The hidden input limit is inherited; let the backend bound it to the window.
     context_limits: request.context_limits
@@ -335,10 +368,11 @@ export function ModelOutletAddForm({
     extra_api_parameters: request.extra_api_parameters,
     ...(keyEdited && !maskedKey ? { api_key: apiKey.trim() || null } : {}),
     ...(headersEdited ? { http_headers: headers } : {}),
-    ...(selectionChanged
+    ...(selectionChanged || reselectInEditor
       ? {
           request_model_id: request.request_model_id,
           profile_selection: {
+            provider_selection_mode: request.provider_selection_mode,
             catalog_revision:
               models.data?.catalog_revision ??
               providers.data?.catalog_revision ??
@@ -375,6 +409,7 @@ export function ModelOutletAddForm({
     JSON.stringify([
       request.model_profile,
       request.provider_profile,
+      request.provider_selection_mode,
       request.request_model_id,
       request.provider_info.base_url,
     ]);
@@ -389,6 +424,9 @@ export function ModelOutletAddForm({
       editing?.model_id,
       debounced,
       selectionChanged,
+      reselectInEditor,
+      models.data?.catalog_revision,
+      providers.data?.catalog_revision,
       resetParameters,
       catalogRefresh,
     ],
@@ -431,6 +469,12 @@ export function ModelOutletAddForm({
     : editing && !selectionChanged
       ? initial?.provider_profile?.key
       : draft.provider_profile?.key;
+  const explicitCustom = draft.provider_selection_mode === "custom";
+  const reasoning = view?.capabilities.reasoning as
+    { status?: string; can_disable?: boolean | null } | undefined;
+  const hasReasoningControls = (view?.field_specs ?? []).some(
+    (rule) => rule.ui_group === "reasoning" && rule.visible
+  );
   const previewConflict =
     previewCurrent &&
     preview.error instanceof ApiError &&
@@ -746,6 +790,11 @@ export function ModelOutletAddForm({
                   onChange={(key) => {
                     setProviderKey(key);
                     setSelectionChanged(true);
+                    if (key !== providerKey) {
+                      setResetParameters(true);
+                      setValues(settingsForNewSelection);
+                      setLimits({});
+                    }
                     setThinkingControl("profile_default");
                     setThinkingMode(undefined);
                     const selected = providers.data?.items.find(
@@ -839,7 +888,16 @@ export function ModelOutletAddForm({
                 disabled={!!configuration || save.isPending}
                 onChange={(event) => {
                   setName(event.target.value);
-                  if (editing) setSelectionChanged(true);
+                  if (editing) {
+                    setSelectionChanged(true);
+                    if (providerKey !== "__custom__") {
+                      setResetParameters(true);
+                      setValues(settingsForNewSelection);
+                      setLimits({});
+                      setThinkingControl("profile_default");
+                      setThinkingMode(undefined);
+                    }
+                  }
                 }}
               />
             </Form.Item>
@@ -894,6 +952,11 @@ export function ModelOutletAddForm({
                 onSelect={(key) => {
                   setModelKey(key);
                   setSelectionChanged(true);
+                  if (key !== modelKey) {
+                    setResetParameters(true);
+                    setValues(settingsForNewSelection);
+                    setLimits({});
+                  }
                   setThinkingControl("profile_default");
                   setThinkingMode(undefined);
                   if (key === "__other__") {
@@ -903,6 +966,11 @@ export function ModelOutletAddForm({
                 onChange={(key) => {
                   setModelKey(key);
                   setSelectionChanged(true);
+                  if (key !== modelKey) {
+                    setResetParameters(true);
+                    setValues(settingsForNewSelection);
+                    setLimits({});
+                  }
                   setThinkingControl("profile_default");
                   setThinkingMode(undefined);
                   if (key === "__other__") setAdvanced(["advanced"]);
@@ -1018,9 +1086,12 @@ export function ModelOutletAddForm({
                   ("selected" in view
                     ? view.selected.provider === null
                     : !editing?.profile.provider_key) &&
-                  view.field_specs.some(
+                  (view.field_specs.some(
                     (rule) => rule.key === "enable_thinking" && rule.editable
-                  ) && (
+                  ) ||
+                    (explicitCustom &&
+                      reasoning?.status === "supported" &&
+                      reasoning.can_disable !== false)) && (
                     <Form.Item
                       label={t("modelProfile.thinkingControl")}
                       tooltip={t("modelProfile.thinkingControlHelp")}
@@ -1029,9 +1100,20 @@ export function ModelOutletAddForm({
                         aria-label={t("modelProfile.thinkingControl")}
                         value={thinkingControl}
                         disabled={save.isPending}
-                        onChange={(format: ThinkingControlFormat) =>
-                          setThinkingControl(format)
-                        }
+                        onChange={(format: ThinkingControlFormat) => {
+                          setThinkingControl(format);
+                          if (explicitCustom && format === "profile_default") {
+                            setThinkingMode("default");
+                            setValues((previous) => {
+                              const next = { ...previous };
+                              delete next.enable_thinking;
+                              thinkingDegreeKeys.forEach(
+                                (key) => delete next[key]
+                              );
+                              return next;
+                            });
+                          }
+                        }}
                         options={(
                           [
                             "profile_default",
@@ -1047,68 +1129,72 @@ export function ModelOutletAddForm({
                       />
                     </Form.Item>
                   )}
-                <ModelThinkingSettings
-                  layout="panel"
-                  reasoningSupported={
-                    (
-                      view?.capabilities.reasoning as
-                        { status?: string } | undefined
-                    )?.status === "supported"
-                  }
-                  canDisable={
-                    (
-                      view?.capabilities.reasoning as
-                        { can_disable?: boolean | null } | undefined
-                    )?.can_disable
-                  }
-                  outputLimit={limits.output_limit ?? inheritedOutputLimit}
-                  prefillReady={
-                    !!preview.data &&
-                    !preview.isFetching &&
-                    JSON.stringify(debounced) === JSON.stringify(draft)
-                  }
-                  rules={view?.field_specs ?? []}
-                  values={values}
-                  defaults={view?.parameter_values}
-                  mode={thinkingMode}
-                  pending={save.isPending}
-                  onToggle={(enabled) => {
-                    if (
-                      !(view?.field_specs ?? []).some(
-                        (rule) => rule.key === "enable_thinking" && rule.visible
+                {(!explicitCustom || hasReasoningControls) && (
+                  <ModelThinkingSettings
+                    layout="panel"
+                    reasoningSupported={
+                      (
+                        view?.capabilities.reasoning as
+                          { status?: string } | undefined
+                      )?.status === "supported"
+                    }
+                    canDisable={
+                      (
+                        view?.capabilities.reasoning as
+                          { can_disable?: boolean | null } | undefined
+                      )?.can_disable
+                    }
+                    outputLimit={limits.output_limit ?? inheritedOutputLimit}
+                    prefillReady={
+                      !!preview.data &&
+                      !preview.isFetching &&
+                      JSON.stringify(debounced) === JSON.stringify(draft)
+                    }
+                    rules={view?.field_specs ?? []}
+                    values={values}
+                    defaults={view?.parameter_values}
+                    mode={thinkingMode}
+                    pending={save.isPending}
+                    onToggle={(enabled) => {
+                      if (
+                        !(view?.field_specs ?? []).some(
+                          (rule) =>
+                            rule.key === "enable_thinking" && rule.visible
+                        )
                       )
-                    )
-                      setThinkingControl(
-                        thinkingControl === "profile_default"
-                          ? "enable_thinking"
-                          : thinkingControl
-                      );
-                    setValues((previous) => {
-                      const next = {
-                        ...previous,
-                        enable_thinking: enabled,
-                      };
-                      if (!enabled)
-                        thinkingDegreeKeys.forEach(
-                          (key) => delete (next as Record<string, unknown>)[key]
+                        setThinkingControl(
+                          thinkingControl === "profile_default"
+                            ? "enable_thinking"
+                            : thinkingControl
                         );
-                      return next;
-                    });
-                  }}
-                  onModeChange={(mode) => {
-                    setThinkingMode(mode);
-                    setValues((previous) => {
-                      const next = { ...previous };
-                      thinkingDegreeKeys.forEach((key) => delete next[key]);
-                      return next;
-                    });
-                  }}
-                  onValueChange={(key, value) =>
-                    value === undefined
-                      ? resetValue(key)
-                      : changeValue(key, value)
-                  }
-                />
+                      setValues((previous) => {
+                        const next = {
+                          ...previous,
+                          enable_thinking: enabled,
+                        };
+                        if (!enabled)
+                          thinkingDegreeKeys.forEach(
+                            (key) =>
+                              delete (next as Record<string, unknown>)[key]
+                          );
+                        return next;
+                      });
+                    }}
+                    onModeChange={(mode) => {
+                      setThinkingMode(mode);
+                      setValues((previous) => {
+                        const next = { ...previous };
+                        thinkingDegreeKeys.forEach((key) => delete next[key]);
+                        return next;
+                      });
+                    }}
+                    onValueChange={(key, value) =>
+                      value === undefined
+                        ? resetValue(key)
+                        : changeValue(key, value)
+                    }
+                  />
+                )}
               </div>
             }
             tools={

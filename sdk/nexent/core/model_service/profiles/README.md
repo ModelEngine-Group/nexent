@@ -17,7 +17,9 @@ provider metadata from this same file.
 `compatibility.toml` contains reviewed differences from the previous profile
 inventory that must continue to apply in Nexent, including retained upstream
 IDs and existing capability domains. Narrow overrides keep the same effective
-capabilities for old selections. The TokenPony provider is maintained by Nexent
+capabilities for old selections. Compatibility entries can retain named fields
+or reasoning option types from the selected JSON record and supply only the
+different values. The TokenPony provider is maintained by Nexent
 and retains its separate provenance. Model metadata is a reference, not a verified support list.
 
 To update the catalog, select a published SDK version, verify its archive and
@@ -35,7 +37,11 @@ The manifest pins each supplement file's digest separately from upstream data.
 
 Exact provider-model supplements bind the declared reasoning controls to registered
 OpenAI Chat request fields. They preserve each source's effort enum and budget
-bounds, keep unknown bounds unknown, and do not add numeric defaults. Alibaba
+bounds, keep unknown bounds unknown, and do not add numeric defaults. Use
+`schema_from = "catalog_reasoning"` when a rule exposes the source's exact
+reasoning domain, or `schema_from = "catalog_output_limit"` for the known
+source output limit. Explicit schemas remain available for Nexent policies that
+differ from the source or when the source has no applicable declaration. Alibaba
 China and SiliconFlow toggles use `/enable_thinking`; Volcengine and DeepSeek
 use `/thinking/type` through `thinking_toggle_v1`. Effort uses
 `/reasoning_effort`, and the declared numeric budget uses `/thinking_budget`.
@@ -65,20 +71,16 @@ saving. Existing outlets continue using their stored snapshot without recomposit
 
 ## Custom-provider thinking policy
 
-A custom OpenAI Chat provider with declared reasoning support receives a compatible
-`enable_thinking` toggle when neither a toggle nor an effort-off declaration is
-saved. This is configuration freedom, not a claim that a remote service honors it.
-Explicit provider bindings and operator-selected formats retain their paths.
-Nexent supplements use `/reasoning/can_disable` for confirmed shutdown capability;
-`false` prevents the fallback, while absence is distinct from an always-on claim.
-Older outlets receive only this bounded control completion and explicit shutdown
-restriction; credentials, identity, context and other saved facts are preserved.
+An explicit Custom provider selection keeps only the selected canonical model.
+The endpoint URL and request model ID never trigger provider detection in this
+mode. Choosing Other leaves the canonical model selection empty as well.
+On edit the current selection is sent back with the catalog revision. A provider
+and its exact hosted model are composed only when the editor selects that
+provider.
 
-Model-level OpenAI-compatible preferences declare effort controls for exact models
-with pinned evidence. Hosted controls replace incompatible inherited reasoning
-parameters, including an explicitly empty control set. Provider-specific budget
-fields are not added to generic model preferences; operators retain the existing
-manual request-parameter editor for other fields. Existing saved outlets are not
-recomposed when these preferences change. Migration review is a one-time event:
-a positive stored reviewed revision remains confirmed after ordinary edits, while
-confirmation itself still checks the current revision and administrator permission.
+The canonical model declares reasoning capability without enabling a request
+field or a hosted provider's effort levels. A user can choose an explicit request
+format or supply extra API parameters for their endpoint. Stored profiles keep
+their saved parameter rules until edited. Legacy callers which omit the explicit
+mode retain the earlier generic compatibility path. Confirmed model shutdown
+restrictions remain capability declarations.

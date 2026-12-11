@@ -36,6 +36,7 @@ class ModelProfilePreviewRequest(BaseModel):
     """Selection inputs only; clients cannot author effective capabilities or bindings."""
     model_config = ConfigDict(extra="forbid")
     selection_mode: Literal["auto", "manual"] = "auto"
+    provider_selection_mode: Literal["auto", "custom"] = "auto"
     model_profile: Optional[ModelProfileSelection] = None
     provider_profile: Optional[ModelProfileSelection] = None
     catalog_revision: Optional[str] = Field(default=None, min_length=1, max_length=100)
@@ -56,6 +57,7 @@ class ModelProfilePreviewRequest(BaseModel):
 
 class ModelOutletProfileSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    provider_selection_mode: Literal["auto", "custom"] = "auto"
     catalog_revision: str = Field(min_length=1, max_length=100)
     model_profile: Optional[ModelProfileSelection] = None
     provider_profile: Optional[ModelProfileSelection] = None

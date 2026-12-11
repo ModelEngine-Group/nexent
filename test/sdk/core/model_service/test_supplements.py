@@ -3,10 +3,13 @@
 """Supplement declarations have exact ownership, digests and immutable snapshots."""
 
 import hashlib
+from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 
 import pytest
+
+from nexent.core.model_service.profiles.parameter_schema import _json_copy
 from nexent.core.model_service.profiles.resolver import SourceCatalog
 from nexent.core.model_service.profiles.supplements import (
     SupplementReadError,
@@ -368,3 +371,61 @@ def test_json_and_toml_cannot_both_define_the_same_field(tmp_path, sources):
     write_rule(tmp_path, MODEL_RULE + content)
     with pytest.raises(SupplementReadError, match="SUPPLEMENT_JSON_FIELD_CONFLICT"):
         load_supplements(tmp_path, sources)
+
+
+@pytest.mark.parametrize(
+    ("key", "control", "expected"),
+    [
+        ("enable_thinking", {"mode": "toggle"}, {"type": "boolean"}),
+        ("reasoning_effort", {"mode": "effort", "values": ("low", "high")},
+         {"type": "string", "enum": ["low", "high"]}),
+        ("reasoning_budget_tokens", {"mode": "budget_tokens", "min": None, "max": 128},
+         {"type": "integer", "maximum": 128}),
+        ("reasoning_effort", None, None),
+    ],
+)
+def test_supplement_can_derive_parameter_schema_from_catalog(tmp_path, sources, key, control, expected):
+    rule = MODEL_RULE + f"""
+[[parameters]]
+key = "{key}"
+schema_from = "catalog_reasoning"
+visible = true
+editable = true
+required = false
+allowed_scopes = ["outlet", "conversation"]
+ui_group = "reasoning"
+owner = "model"
+source = {{ref = "test_model_v1", version = 1}}
+"""
+    write_rule(tmp_path, rule)
+    entry = SimpleNamespace(capabilities={
+        "reasoning": {"controls": [{**control, "parameter_key": key}] if control else None},
+    })
+    sources = replace(sources, models={"alibaba/qwen3.5-plus": entry})
+    if expected is None:
+        with pytest.raises(SupplementReadError, match="SUPPLEMENT_SCHEMA_SOURCE_INVALID"):
+            load_supplements(tmp_path, sources)
+        return
+    declarations = load_supplements(tmp_path, sources).entries["test_model_v1"].rule["parameters"]
+    assert _json_copy(declarations[0]["schema"]) == expected
+    assert "schema_from" not in declarations[0]
+
+
+def test_supplement_picks_output_bound_from_hosted_catalog(tmp_path, sources):
+    rule = MODEL_RULE + """
+[[parameters]]
+key = "max_output_tokens"
+schema_from = "catalog_output_limit"
+visible = true
+editable = true
+required = false
+allowed_scopes = ["outlet", "conversation"]
+ui_group = "generation"
+owner = "model"
+source = {ref = "test_model_v1", version = 1}
+"""
+    write_rule(tmp_path, rule)
+    entry = SimpleNamespace(capabilities={"context": {"output_limit": 200}})
+    sources = replace(sources, models={"alibaba/qwen3.5-plus": entry})
+    declarations = load_supplements(tmp_path, sources).entries["test_model_v1"].rule["parameters"]
+    assert dict(declarations[0]["schema"]) == {"type": "integer", "minimum": 1, "maximum": 200}

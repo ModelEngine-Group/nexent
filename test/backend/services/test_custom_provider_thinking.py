@@ -211,30 +211,20 @@ def test_ac009_untouched_custom_toggle_does_not_force_an_unqualified_upstream_pa
     assert "enable_thinking" not in connectivity_request(changed)[3]
 
 
-@pytest.mark.parametrize("model,levels", [
-    ("qwen3.8-flash", ["low", "medium", "xhigh"]),
-    ("qwen3.8-max", ["low", "medium", "xhigh"]),
-    ("deepseek-v4-flash", ["low", "high", "max"]),
-    ("deepseek-v4-pro", ["low", "high", "max"]),
-    ("deepseek-v4.1-flash", ["low", "high", "max"]),
-    ("glm-5.3", ["low", "high", "max"]),
+@pytest.mark.parametrize("model", [
+    "qwen3.8-flash", "qwen3.8-max", "deepseek-v4-flash", "deepseek-v4-pro",
+    "deepseek-v4.1-flash", "glm-5.3",
 ])
-def test_model_preferences_supply_compatible_effort_without_provider(model, levels):
-    profile = make(model)
-    before = profile.model_dump()
-    rule = next(rule for rule in profile.parameter_rules if rule["key"] == "reasoning_effort")
-    assert rule["schema"]["enum"] == levels
-    assert rule["allowed_scopes"] == ["outlet", "conversation"]
-    assert rule["api_binding"]["path"] == "/reasoning_effort"
-    values = {"reasoning_effort": levels[0]}
-    if any(rule["key"] == "enable_thinking" for rule in profile.parameter_rules):
-        values["enable_thinking"] = True
-    changed = service.apply_outlet_patch(profile, ModelOutletPatchRequest(expected_revision=1, parameter_values=values))
-    assert connectivity_request(changed)[3]["reasoning_effort"] == levels[0]
-    assert profile.model_dump() == before
-    with pytest.raises(ModelOutletValidationError):
-        service.apply_outlet_patch(profile, ModelOutletPatchRequest(expected_revision=1,
-            parameter_values={**values, "reasoning_effort": "invalid-effort"}))
+def test_explicit_custom_keeps_capability_without_inventing_vendor_controls(model):
+    profile = make(model, provider_selection_mode="custom")
+    assert profile.capabilities.reasoning.status == "supported"
+    assert not {"enable_thinking", "reasoning_effort", "reasoning_budget_tokens"} & {
+        rule["key"] for rule in ensure_outlet_parameter_rules(profile).parameter_rules
+    }
+    configured = make(model, provider_selection_mode="custom", thinking_mode="effort",
+                      parameter_values={"reasoning_effort": "high"})
+    assert connectivity_request(configured)[3]["reasoning_effort"] == "high"
+    assert "enable_thinking" not in connectivity_request(configured)[3]
 
 
 def test_hosted_provider_replaces_generic_effort_domain_and_binding():

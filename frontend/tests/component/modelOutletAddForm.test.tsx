@@ -153,6 +153,48 @@ describe("LLM outlet onboarding", () => {
     });
   }, 15000);
 
+  it("keeps the Custom provider when a known model uses a catalog URL", async () => {
+    api.listModelProfiles.mockResolvedValue({
+      items: [
+        {
+          key: "alibaba/qwen3.7-plus",
+          revision: "model-v1",
+          name: "Qwen 3.7 Plus",
+        },
+      ],
+      catalog_revision: "catalog-v1",
+    });
+    api.listProviderProfiles.mockResolvedValue({
+      items: [
+        { key: "alibaba-cn", revision: "provider-v1", name: "DashScope" },
+      ],
+      catalog_revision: "catalog-v1",
+    });
+    setup();
+    fillIdentity("qwen3.7-plus");
+    fireEvent.change(screen.getByLabelText("modelProfile.endpoint"), {
+      target: { value: "https://dashscope.aliyuncs.com/compatible-mode/v1" },
+    });
+    await waitForSaveReady();
+    const selected = {
+      provider_selection_mode: "custom",
+      provider_profile: null,
+      model_profile: { key: "alibaba/qwen3.7-plus", revision: "model-v1" },
+    };
+    await waitFor(() =>
+      expect(api.previewModelProfile).toHaveBeenCalledWith(
+        expect.objectContaining(selected),
+        expect.any(AbortSignal)
+      )
+    );
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(api.createModelOutlet).toHaveBeenCalledWith(
+        expect.objectContaining(selected)
+      )
+    );
+  }, 15000);
+
   it("UI-AUTH-11 saves an empty optional key without Bearer authentication", async () => {
     setup();
     fillIdentity();

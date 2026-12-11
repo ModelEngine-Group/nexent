@@ -156,8 +156,9 @@ def _configure_thinking_degree_data(data, mode):
                 "required": False, "allowed_scopes": ["outlet", "conversation"],
                 "ui_group": "reasoning", "owner": "combination",
                 "source": {"ref": "operator_thinking_degree_v1", "version": 1, "preset": mode},
-                "condition": {"key": "enable_thinking", "op": "eq", "value": True},
                 "api_binding": {"path": path, "transform_ref": "identity_v1", "transform_version": 1}}
+        if any(item["key"] == "enable_thinking" for item in data["parameter_rules"]):
+            rule["condition"] = {"key": "enable_thinking", "op": "eq", "value": True}
         data["parameter_rules"] = [item for item in data["parameter_rules"] if item["key"] != key] + [rule]
         reasoning["controls"] = [item for item in controls if item["mode"] != mode] + [control]
     reasoning["status"] = "supported"

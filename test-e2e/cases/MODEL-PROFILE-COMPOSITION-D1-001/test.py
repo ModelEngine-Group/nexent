@@ -261,9 +261,22 @@ def test_experience_layers_follow_source_baseline(no_external_access, tmp_path):
     root = copied_root(tmp_path)
     original = load_profile_catalog(root)
     source_output = original.provider_models["alibaba-cn/qwen3.5-plus"].source.capabilities["context"]["output_limit"]
+    provider_path = "rules/providers/alibaba-cn/test-experience.toml"
+    provider_rule = b"""schema_version = 1
+rule_id = "test-provider-experience"
+version = 1
+target_kind = "provider"
+target_key = "alibaba-cn"
+reason = "Exercise provider rule precedence without a packaged provider override"
+evidence = "MODEL-PROFILE-COMPOSITION-D1-001 fixture"
+"""
+    (root / provider_path).write_bytes(provider_rule)
+    with (root / "rules/manifest.toml").open("a") as manifest:
+        manifest.write(f'\n[[rules]]\npath = "{provider_path}"\n'
+                       f'content_sha256 = "{hashlib.sha256(provider_rule).hexdigest()}"\n')
     layers = [
         ("rules/models/alibaba/qwen3.5-plus.toml", "model", 16000, 0.2),
-        ("rules/providers/alibaba-cn/provider.toml", "provider", 12000, 0.4),
+        (provider_path, "provider", 12000, 0.4),
         (COMBINATION, "combination", 8000, 0.6),
     ]
     previous = compose(original)

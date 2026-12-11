@@ -59,6 +59,8 @@ class CompatibilityEntry(ProfileContract):
     local_entry: bool = False
     omit: list[NonBlankString] = Field(default_factory=list)
     values: dict[str, object] = Field(default_factory=dict)
+    retain_fields: dict[Literal["limit", "modalities"], list[NonBlankString]] = Field(default_factory=dict)
+    retain_reasoning_options: list[Literal["toggle", "effort", "budget_tokens"]] = Field(default_factory=list)
 
 
 class Compatibility(ProfileContract):
@@ -174,6 +176,31 @@ def _record(catalog: dict, kind: SourceKind, key: str):
     return models.get(model_key) if isinstance(models, dict) else None
 
 
+def _compatibility_values(record: dict, exception: CompatibilityEntry) -> dict:
+    values = dict(exception.values)
+    error = SourceReadError("SOURCE_COMPATIBILITY_INVALID", "compatibility.toml", exception.kind)
+    error.source_path = exception.key
+    for field, retained_keys in exception.retain_fields.items():
+        source = record.get(field)
+        replacement = values.get(field, {})
+        if not isinstance(source, dict) or not isinstance(replacement, dict):
+            raise error
+        if not set(retained_keys) <= source.keys() or set(retained_keys) & replacement.keys():
+            raise error
+        values[field] = {**{key: source[key] for key in retained_keys}, **replacement}
+    if exception.retain_reasoning_options:
+        source = record.get("reasoning_options")
+        replacement = values.get("reasoning_options", [])
+        if not isinstance(source, list) or not isinstance(replacement, list):
+            raise error
+        options = {item.get("type"): item for item in source if isinstance(item, dict)
+                   and isinstance(item.get("type"), str)}
+        if not set(exception.retain_reasoning_options) <= options.keys():
+            raise error
+        values["reasoning_options"] = replacement + [options[mode] for mode in exception.retain_reasoning_options]
+    return values
+
+
 def _selected_document(catalog, kind, key, digest, exception, compatibility, compatibility_digest):
     record = _record(catalog, kind, key)
     local = exception is not None and exception.local_entry
@@ -188,10 +215,11 @@ def _selected_document(catalog, kind, key, digest, exception, compatibility, com
         error.source_path = key
         raise error
     data = dict(record or {})
+    overrides = _compatibility_values(data, exception) if exception else {}
     if exception:
         for name in exception.omit:
             data.pop(name, None)
-        data.update(exception.values)
+        data.update(overrides)
     if local:
         return SourceDocument(
             kind, key, "compatibility.toml", compatibility_digest, _freeze(data),
@@ -199,7 +227,7 @@ def _selected_document(catalog, kind, key, digest, exception, compatibility, com
         )
     return SourceDocument(
         kind, key, SNAPSHOT_NAME, digest, _freeze(data),
-        compatibility_fields=frozenset(exception.values) if exception else frozenset(),
+        compatibility_fields=frozenset(overrides),
         compatibility_sha256=compatibility_digest if exception else None,
     )
 

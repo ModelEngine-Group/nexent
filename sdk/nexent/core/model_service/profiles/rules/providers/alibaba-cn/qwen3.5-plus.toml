@@ -9,7 +9,8 @@ evidence = "https://www.alibabacloud.com/help/zh/model-studio/deep-thinking (che
 
 [[capability_overrides]]
 path = "/reasoning/controls"
-value = [{mode = "toggle", parameter_key = "enable_thinking", values = [false, true]}, {mode = "budget_tokens", parameter_key = "reasoning_budget_tokens", max = 81920}]
+retain_catalog_controls = ["reasoning_budget_tokens"]
+value = [{mode = "toggle", parameter_key = "enable_thinking", values = [false, true]}]
 reason = "Preserve the copied toggle and budget controls; register their distinct API bindings"
 evidence = "https://www.alibabacloud.com/help/zh/model-studio/deep-thinking#supported-models (checked 2026-10-13)"
 
@@ -23,8 +24,7 @@ ui_group = "reasoning"
 owner = "combination"
 default_value = true
 
-[parameters.schema]
-type = "boolean"
+schema_from = "catalog_reasoning"
 
 [parameters.source]
 ref = "alibaba_cn_qwen35_plus_thinking_v1"
@@ -46,9 +46,7 @@ allowed_scopes = ["outlet", "conversation"]
 ui_group = "reasoning"
 owner = "combination"
 
-[parameters.schema]
-type = "integer"
-maximum = 81920
+schema_from = "catalog_reasoning"
 
 [parameters.source]
 ref = "alibaba_cn_qwen35_plus_thinking_v1"
@@ -101,10 +99,7 @@ allowed_scopes = ["outlet", "conversation"]
 ui_group = "generation"
 owner = "combination"
 
-[parameters.schema]
-type = "integer"
-minimum = 1
-maximum = 65536
+schema_from = "catalog_output_limit"
 
 [parameters.source]
 ref = "alibaba_cn_qwen35_plus_thinking_v1"

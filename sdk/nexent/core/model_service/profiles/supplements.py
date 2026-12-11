@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Read explicit Nexent supplement declarations separately from upstream TOML."""
+"""Read explicit Nexent supplement declarations separately from the upstream catalog."""
 
 import hashlib
 import json
@@ -22,6 +22,7 @@ from nexent.core.model_service.profiles.instruction_mapping import InstructionMa
 from nexent.core.model_service.profiles.parameter_rules import ParameterRule, compile_parameter_rules
 from nexent.core.model_service.profiles.parameter_schema import (
     ParameterValidationError,
+    _json_copy,
     compile_parameter_schema,
     validate_parameter_value,
 )
@@ -177,6 +178,71 @@ def _decode_json_fields(authored: dict, file_path: str) -> dict:
     return copied
 
 
+def _catalog_reasoning_schema(control: Mapping[str, object]) -> dict | None:
+    mode = control["mode"]
+    if mode == "toggle":
+        return {"type": "boolean"}
+    if mode == "effort":
+        values = list(control["values"])
+        return {"type": ["string", "null"] if None in values else "string", "enum": values}
+    if mode == "budget_tokens" and not control.get("special_values"):
+        schema = {"type": "integer"}
+        if control.get("min") is not None:
+            schema["minimum"] = control["min"]
+        if control.get("max") is not None:
+            schema["maximum"] = control["max"]
+        return schema
+    return None
+
+
+def _retain_reasoning_controls(overrides: object, controls, path: str) -> None:
+    if not isinstance(overrides, list):
+        return
+    catalog_controls = {control["parameter_key"]: control for control in controls}
+    for index, override in enumerate(overrides):
+        if not isinstance(override, dict) or "retain_catalog_controls" not in override:
+            continue
+        keys = override.pop("retain_catalog_controls")
+        value = override.get("value")
+        if (override.get("path") != "/reasoning/controls" or not isinstance(value, list)
+                or not isinstance(keys, list) or not keys
+                or any(not isinstance(key, str) or key not in catalog_controls for key in keys)):
+            raise SupplementReadError("SUPPLEMENT_SCHEMA_SOURCE_INVALID", path,
+                                      f"capability_overrides/{index}/retain_catalog_controls")
+        override["value"] = [*value, *(_json_copy(catalog_controls[key]) for key in keys)]
+
+
+def _resolve_catalog_values(authored: dict, available: Mapping, path: str) -> None:
+    """Resolve source domains before validating and freezing ordinary parameter rules."""
+    kind, key = authored.get("target_kind"), authored.get("target_key")
+    target = available.get(kind, {}).get(key) if isinstance(kind, str) and isinstance(key, str) else None
+    capabilities = target.capabilities if target is not None else {}
+    controls = capabilities.get("reasoning", {}).get("controls") or ()
+    _retain_reasoning_controls(authored.get("capability_overrides"), controls, path)
+    parameters = authored.get("parameters")
+    if not isinstance(parameters, list):
+        return
+    for index, parameter in enumerate(parameters):
+        if not isinstance(parameter, dict) or "schema_from" not in parameter:
+            continue
+        field_path = f"parameters/{index}/schema_from"
+        source = parameter.pop("schema_from")
+        if "schema" in parameter:
+            raise SupplementReadError("SUPPLEMENT_SCHEMA_SOURCE_INVALID", path, field_path)
+        schema = None
+        if source == "catalog_reasoning":
+            control = next((item for item in controls if item["parameter_key"] == parameter.get("key")), None)
+            if control is not None:
+                schema = _catalog_reasoning_schema(control)
+        elif source == "catalog_output_limit" and parameter.get("key") == "max_output_tokens":
+            maximum = capabilities.get("context", {}).get("output_limit")
+            if maximum is not None:
+                schema = {"type": "integer", "minimum": 1, "maximum": maximum}
+        if schema is None:
+            raise SupplementReadError("SUPPLEMENT_SCHEMA_SOURCE_INVALID", path, field_path)
+        parameter["schema"] = schema
+
+
 def load_supplements(root: Path, sources: SourceCatalog) -> SupplementCatalog:
     """Read a complete immutable declaration catalog; final policy composition follows."""
     root = root.resolve()
@@ -216,6 +282,7 @@ def load_supplements(root: Path, sources: SourceCatalog) -> SupplementCatalog:
         except ParameterValidationError as error:
             raise SupplementReadError("SUPPLEMENT_RULE_INVALID", path, error.path) from None
         authored = _decode_json_fields(authored, path)
+        _resolve_catalog_values(authored, available, path)
         try:
             rule = SupplementRule.model_validate(authored)
             # Conditions can refer to parameters in another participating atom.

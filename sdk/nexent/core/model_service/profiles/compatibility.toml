@@ -6,17 +6,20 @@ evidence = "Previous Nexent model profile inventory; models.dev authored source 
 [[entries]]
 kind = "model"
 key = "alibaba/qwen3.5-27b"
-values = {"modalities" = {"input" = ["text", "image", "video", "audio"], "output" = ["text"]}, "structured_output" = true}
+retain_fields = {modalities = ["output"]}
+values = {"modalities" = {"input" = ["text", "image", "video", "audio"]}, "structured_output" = true}
 
 [[entries]]
 kind = "model"
 key = "alibaba/qwen3.5-35b-a3b"
-values = {"modalities" = {"input" = ["text", "image", "video", "audio"], "output" = ["text"]}, "structured_output" = true}
+retain_fields = {modalities = ["output"]}
+values = {"modalities" = {"input" = ["text", "image", "video", "audio"]}, "structured_output" = true}
 
 [[entries]]
 kind = "model"
 key = "alibaba/qwen3.5-397b-a17b"
-values = {"modalities" = {"input" = ["text", "image", "video", "audio"], "output" = ["text"]}, "structured_output" = true}
+retain_fields = {modalities = ["output"]}
+values = {"modalities" = {"input" = ["text", "image", "video", "audio"]}, "structured_output" = true}
 
 [[entries]]
 kind = "model"
@@ -31,7 +34,8 @@ values = {"attachment" = false, "family" = "qwen"}
 [[entries]]
 kind = "model"
 key = "alibaba/qwen3.8-27b"
-values = {"limit" = {"context" = 262144, "output" = 32768}, "structured_output" = true}
+retain_fields = {limit = ["context"]}
+values = {"limit" = {"output" = 32768}, "structured_output" = true}
 
 [[entries]]
 kind = "model"
@@ -57,7 +61,8 @@ values = {"family" = "qwen", "structured_output" = true}
 [[entries]]
 kind = "model"
 key = "zhipuai/glm-5.1"
-values = {"limit" = {"context" = 200000, "output" = 131072}, "structured_output" = true}
+retain_fields = {limit = ["output"]}
+values = {"limit" = {"context" = 200000}, "structured_output" = true}
 
 [[entries]]
 kind = "model"
@@ -107,7 +112,8 @@ values = {"family" = "minimax"}
 [[entries]]
 kind = "model"
 key = "minimax/MiniMax-M3"
-values = {"family" = "minimax", "limit" = {"context" = 1048576, "output" = 512000}}
+retain_fields = {limit = ["context"]}
+values = {"family" = "minimax", "limit" = {"output" = 512000}}
 
 [[entries]]
 kind = "provider_model"
@@ -176,12 +182,14 @@ values = {"family" = "deepseek-thinking", "limit" = {"context" = 1000000, "outpu
 [[entries]]
 kind = "provider_model"
 key = "volcengine/glm-5-2-260617"
-values = {"limit" = {"context" = 1000000, "output" = 131072}, "reasoning_options" = [{"type" = "toggle"}, {"type" = "effort", "values" = ["minimal", "low", "medium", "high"]}]}
+retain_fields = {limit = ["output"]}
+values = {"limit" = {"context" = 1000000}, "reasoning_options" = [{"type" = "toggle"}, {"type" = "effort", "values" = ["minimal", "low", "medium", "high"]}]}
 
 [[entries]]
 kind = "provider_model"
 key = "volcengine/glm-5-3-flash-260828"
-values = {"limit" = {"context" = 1000000, "output" = 131072}}
+retain_fields = {limit = ["output"]}
+values = {"limit" = {"context" = 1000000}}
 
 [[entries]]
 kind = "provider_model"
@@ -196,7 +204,8 @@ values = {"canonical_model_id" = "deepseek/deepseek-v4-pro", "family" = "deepsee
 [[entries]]
 kind = "provider_model"
 key = "volcengine-coding-plan/glm-5.3-flash"
-values = {"modalities" = {"input" = ["text", "image", "video", "pdf"], "output" = ["text"]}}
+retain_fields = {modalities = ["output"]}
+values = {"modalities" = {"input" = ["text", "image", "video", "pdf"]}}
 
 [[entries]]
 kind = "provider_model"
@@ -207,12 +216,14 @@ values = {"attachment" = true, "canonical_model_id" = "minimax/MiniMax-M3", "fam
 [[entries]]
 kind = "model"
 key = "alibaba/qwen3.7-max"
-values = {"family" = "qwen", "limit" = {"context" = 1000000, "output" = 65536}}
+retain_fields = {limit = ["context"]}
+values = {"family" = "qwen", "limit" = {"output" = 65536}}
 
 [[entries]]
 kind = "model"
 key = "alibaba/qwen3.7-plus"
-values = {"family" = "qwen", "limit" = {"context" = 1000000, "output" = 64000}}
+retain_fields = {limit = ["context"]}
+values = {"family" = "qwen", "limit" = {"output" = 64000}}
 
 [[entries]]
 kind = "model"
@@ -222,12 +233,14 @@ values = {"family" = "seed", "limit" = {"context" = 256000, "output" = 256000}, 
 [[entries]]
 kind = "model"
 key = "moonshotai/kimi-k3"
-values = {"family" = "kimi-k3", "limit" = {"context" = 1048576, "output" = 131072}, "structured_output" = true}
+retain_fields = {limit = ["context"]}
+values = {"family" = "kimi-k3", "limit" = {"output" = 131072}, "structured_output" = true}
 
 [[entries]]
 kind = "model"
 key = "zhipuai/glm-5"
-values = {"limit" = {"context" = 204800, "output" = 131072}}
+retain_fields = {limit = ["output"]}
+values = {"limit" = {"context" = 204800}}
 
 [[entries]]
 kind = "provider_model"
@@ -237,34 +250,40 @@ values = {"open_weights" = false}
 [[entries]]
 kind = "provider_model"
 key = "alibaba-cn/kimi-k3"
-values = {"family" = "kimi-k3", "reasoning_options" = [{"type" = "effort", "values" = ["low", "high", "max"]}]}
+retain_reasoning_options = ["effort"]
+values = {"family" = "kimi-k3"}
 
 [[entries]]
 kind = "provider_model"
 key = "alibaba-cn/qwen3.7-max"
 omit = ["structured_output"]
-values = {"family" = "qwen", "limit" = {"context" = 1000000, "output" = 65536}}
+retain_fields = {limit = ["context"]}
+values = {"family" = "qwen", "limit" = {"output" = 65536}}
 
 [[entries]]
 kind = "provider_model"
 key = "alibaba-cn/qwen3.7-plus"
 omit = ["structured_output"]
-values = {"family" = "qwen", "limit" = {"context" = 1000000, "output" = 64000}}
+retain_fields = {limit = ["context"]}
+values = {"family" = "qwen", "limit" = {"output" = 64000}}
 
 [[entries]]
 kind = "provider_model"
 key = "deepseek/deepseek-flash"
-values = {"canonical_model_id" = "deepseek/deepseek-v4.1-flash", "limit" = {"context" = 1000000, "output" = 393216}}
+retain_fields = {limit = ["output"]}
+values = {"canonical_model_id" = "deepseek/deepseek-v4.1-flash", "limit" = {"context" = 1000000}}
 
 [[entries]]
 kind = "provider_model"
 key = "deepseek/deepseek-v4-flash"
-values = {"canonical_model_id" = "deepseek/deepseek-v4.1-flash", "limit" = {"context" = 1000000, "output" = 393216}}
+retain_fields = {limit = ["output"]}
+values = {"canonical_model_id" = "deepseek/deepseek-v4.1-flash", "limit" = {"context" = 1000000}}
 
 [[entries]]
 kind = "provider_model"
 key = "deepseek/deepseek-v4-pro"
-values = {"family" = "deepseek-thinking", "limit" = {"context" = 1000000, "output" = 393216}}
+retain_fields = {limit = ["output"]}
+values = {"family" = "deepseek-thinking", "limit" = {"context" = 1000000}}
 
 [[entries]]
 kind = "provider_model"
@@ -291,9 +310,11 @@ values = {"family" = "deepseek-thinking", "reasoning_options" = []}
 [[entries]]
 kind = "provider_model"
 key = "volcengine-coding-plan/kimi-k3"
-values = {"family" = "kimi-k3", "reasoning_options" = [{"type" = "toggle"}, {"type" = "effort", "values" = ["low", "high", "max"]}]}
+retain_reasoning_options = ["effort"]
+values = {"family" = "kimi-k3", "reasoning_options" = [{"type" = "toggle"}]}
 
 [[entries]]
 kind = "provider_model"
 key = "volcengine/doubao-seed-2-1-pro-260628"
-values = {"family" = "seed", "limit" = {"context" = 256000, "output" = 256000}, "modalities" = {"input" = ["text", "image", "video"], "output" = ["text"]}, "reasoning_options" = [{"type" = "effort", "values" = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]}]}
+retain_fields = {modalities = ["output"]}
+values = {"family" = "seed", "limit" = {"context" = 256000, "output" = 256000}, "modalities" = {"input" = ["text", "image", "video"]}, "reasoning_options" = [{"type" = "effort", "values" = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]}]}

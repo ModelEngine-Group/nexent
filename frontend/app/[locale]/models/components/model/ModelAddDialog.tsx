@@ -1125,6 +1125,8 @@ function BatchAddForm({
         : null,
       selection_mode: "auto",
       ...configured,
+      provider_selection_mode:
+        provider === CUSTOM_PROVIDER_KEY ? "custom" : "auto",
       authentication_scheme: apiKey.trim() ? "bearer_token_v1" : "no_auth_v1",
       request_model_id: row.model_name,
       http_headers: headers,

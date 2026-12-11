@@ -64,6 +64,7 @@ export interface ModelProfileDraftRequest {
   thinking_control?: ThinkingControlFormat;
   thinking_mode?: ThinkingDegreeMode;
   selection_mode?: "auto" | "manual";
+  provider_selection_mode?: "auto" | "custom";
   model_profile?: ModelProfileSelection | null;
   provider_profile?: ModelProfileSelection | null;
   catalog_revision?: string | null;
@@ -177,6 +178,7 @@ export interface ModelOutletPatchRequest {
   native_tool_call_supported?: boolean;
   reset_parameters?: boolean;
   profile_selection?: {
+    provider_selection_mode?: "auto" | "custom";
     catalog_revision: string;
     model_profile: ModelProfileSelection | null;
     provider_profile: ModelProfileSelection | null;
