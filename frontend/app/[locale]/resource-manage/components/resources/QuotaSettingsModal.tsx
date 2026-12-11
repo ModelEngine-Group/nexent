@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
@@ -106,7 +108,7 @@ export function QuotaSettingsModal({
   onSuccess,
   onUsageChange,
 }: QuotaSettingsModalProps) {
-  const { t } = useTranslation("common");
+  const { t, i18n } = useTranslation("common");
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -165,11 +167,11 @@ export function QuotaSettingsModal({
         setQuotaInput(quotaBytes ? String(Math.round(quotaBytes / GB)) : "");
       }
     } catch (err: any) {
-      message.error(err.message || "Failed to load quota settings");
+      message.error(err.message || i18n.t("quota.loadSettingsFailed"));
     } finally {
       setLoading(false);
     }
-  }, [tenantId, form, onUsageChange]);
+  }, [tenantId, form, onUsageChange, i18n]);
 
   useEffect(() => {
     if (open) {
