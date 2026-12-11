@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import KnowledgeBaseList from "../../app/[locale]/knowledges/components/knowledge/KnowledgeBaseList";
 const menuPermissions = vi.hoisted(() => new Set(["kb:update", "kb:delete"]));
+const tagDefinitions = vi.hoisted(() => vi.fn((): unknown[] => []));
 vi.mock("@/hooks/permission/usePermission", () => ({
   usePermission: () => ({
     isReady: true,
@@ -35,44 +36,33 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
   }),
 }));
 vi.mock("@/hooks/group/useGroupList", () => ({
-  useGroupList: () => ({ data: { groups: [] } }),
+  useGroupList: () => ({
+    data: { groups: [{ group_id: 1, group_name: "Default Group" }] },
+  }),
 }));
 vi.mock("@/hooks/useTagManagement", () => ({
   useTagLibraries: () => ({
     data: [{ bucket_id: 1, bucket_key: "default_resource" }],
   }),
-  useTagDefinitions: () => ({ data: [], refresh: vi.fn() }),
+  useTagDefinitions: () => ({ data: tagDefinitions(), refresh: vi.fn() }),
 }));
 vi.mock("@/services/tagManagementService", () => ({
-  tagManagementApi: { filterResourceIds: vi.fn() },
+  tagManagementApi: {
+    filterResourceIds: vi.fn(),
+    getKnowledgeAssignmentsBatch: vi.fn().mockResolvedValue([]),
+  },
 }));
 vi.mock("@/services/knowledgeBaseService", () => ({
-  default: { getKnowledgeBasesInfo: vi.fn() },
+  default: {
+    getKnowledgeBasesInfo: vi.fn(),
+    previewBoundAgents: vi.fn(),
+    deleteKnowledgeBase: vi.fn(),
+  },
 }));
 vi.mock("@/components/permission/Can", () => ({
   Can: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock("@/components/tag/ResourceTagChips", () => ({ default: () => null }));
-vi.mock("@/components/tag/TagFilterControls", () => ({
-  default: ({ onChange }: { onChange: (value: unknown[]) => void }) => (
-    <button
-      onClick={() => onChange([{ definition_id: 1, operator: "exists" }])}
-    >
-      apply-tag
-    </button>
-  ),
-}));
-vi.mock("@/components/tag/ResourceTagAssignmentModal", () => ({
-  default: ({ open, canEdit }: { open: boolean; canEdit: boolean }) =>
-    open ? <div data-testid="assign-dialog">{String(canEdit)}</div> : null,
-}));
-vi.mock("@/components/tag/TagDefinitionManagementModal", () => ({
-  default: () => null,
-}));
-vi.mock(
-  "../../app/[locale]/knowledges/components/knowledge/KnowledgeBaseEditModal",
-  () => ({ KnowledgeBaseEditModal: () => null })
-);
 vi.mock(
   "../../app/[locale]/knowledges/components/knowledge/PersonalKnowledgeBaseCapacityBar",
   () => ({ default: () => null })
@@ -95,7 +85,6 @@ const baseProps = () => ({
   knowledgeBases: [knowledge(1), knowledge(2)],
   activeKnowledgeBase: null,
   onClick: vi.fn(),
-  onDelete: vi.fn(),
   onSync: vi.fn(),
   onCreateNew: vi.fn(),
   getModelDisplayName: (id: string) => id,
@@ -104,7 +93,19 @@ const baseProps = () => ({
 });
 
 describe("local knowledge catalog", () => {
-  it("removes toolbar tag management while retaining synchronization and resource actions", () => {
+  it("shows each saved summary and uses the default for an empty one", () => {
+    const knowledgeBases = [
+      { ...knowledge(1), description: "Approval workflow" },
+      { ...knowledge(2), description: null },
+    ];
+    render(
+      <KnowledgeBaseList {...baseProps()} knowledgeBases={knowledgeBases} />
+    );
+    expect(screen.getByText("Approval workflow")).toBeVisible();
+    expect(screen.getByText("knowledgeBase.description.default")).toBeVisible();
+  });
+
+  it("keeps synchronization without a toolbar tag management or card menu", () => {
     render(<KnowledgeBaseList {...baseProps()} />);
     expect(
       screen.getByRole("button", { name: /knowledgeBase.button.sync/ })
@@ -115,42 +116,386 @@ describe("local knowledge catalog", () => {
       })
     ).not.toBeInTheDocument();
     expect(
-      screen.getAllByRole("button", {
+      screen.queryByRole("button", {
         name: "skillRepository.common.moreActions",
       })
-    ).toHaveLength(2);
+    ).not.toBeInTheDocument();
   });
 
   beforeEach(() => {
     vi.clearAllMocks();
+    tagDefinitions.mockReset().mockReturnValue([]);
     menuPermissions.clear();
     menuPermissions.add("kb:update");
     menuPermissions.add("kb:delete");
+    vi.mocked(knowledgeBaseService.previewBoundAgents).mockReset();
+    vi.mocked(knowledgeBaseService.deleteKnowledgeBase).mockReset();
   });
 
-  it("hides menu actions without the corresponding permission", async () => {
-    menuPermissions.delete("kb:update");
-    const props = { ...baseProps(), knowledgeBases: [knowledge(1)] };
-    render(<KnowledgeBaseList {...props} />);
+  it("hides bulk management without delete permission", () => {
+    menuPermissions.delete("kb:delete");
+    render(<KnowledgeBaseList {...baseProps()} />);
+    expect(
+      screen.queryByRole("button", { name: "knowledgeBase.batch.manage" })
+    ).not.toBeInTheDocument();
+  });
+
+  it("selects only deletable knowledge bases and clears selection on page change", () => {
+    const props = {
+      ...baseProps(),
+      knowledgeBases: [
+        knowledge(1),
+        knowledge(2, "READ_ONLY"),
+        { ...knowledge(3), source: "datamate" },
+      ],
+      totalCount: 6,
+      serverFiltered: true,
+    };
+    const { rerender } = render(
+      <KnowledgeBaseList {...props} page={1} pageSize={3} />
+    );
     fireEvent.click(
-      screen.getByRole("button", { name: "skillRepository.common.moreActions" })
+      screen.getByRole("button", { name: "knowledgeBase.batch.manage" })
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "knowledgeBase.batch.selectPage" })
+    );
+    expect(screen.getByRole("checkbox", { name: "Knowledge 1" })).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Knowledge 2" })
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("checkbox", { name: "Knowledge 3" })
+    ).toBeDisabled();
+    expect(
+      screen.getByText("knowledgeBase.batch.selectedCount:1")
+    ).toBeVisible();
+    rerender(<KnowledgeBaseList {...props} page={2} pageSize={3} />);
+    expect(
+      screen.getByText("knowledgeBase.batch.selectedCount:0")
+    ).toBeVisible();
+    expect(props.onClick).not.toHaveBeenCalled();
+  });
+
+  it("previews deletion, cancels without mutations, and keeps failed targets selected after confirmation", async () => {
+    const refresh = vi.fn();
+    vi.mocked(knowledgeBaseService.previewBoundAgents).mockResolvedValue({
+      agents: [{ agent_id: 5, display_name: "Bound agent" }],
+    });
+    vi.mocked(knowledgeBaseService.deleteKnowledgeBase).mockImplementation(
+      async (id) => {
+        if (id === "2") throw new Error("Blocked");
+      }
+    );
+    render(<KnowledgeBaseList {...baseProps()} onCatalogRefresh={refresh} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "knowledgeBase.batch.manage" })
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "knowledgeBase.batch.selectPage" })
+    );
+    const toolbar = screen.getByRole("toolbar", {
+      name: "knowledgeBase.batch.manage",
+    });
+    const deleteButton = within(toolbar).getByRole("button", {
+      name: "knowledgeBase.batch.deleteSelected",
+    });
+    fireEvent.click(deleteButton);
+    let dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findAllByText("Bound agent")).toHaveLength(2);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "common.cancel" })
+    );
+    expect(knowledgeBaseService.deleteKnowledgeBase).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("knowledgeBase.batch.selectedCount:2")
+    ).toBeVisible();
+    fireEvent.click(deleteButton);
+    dialog = await screen.findByRole("dialog");
+    const confirm = within(dialog).getByRole("button", {
+      name: "knowledgeBase.batch.deleteSelected",
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+
+    expect(
+      await screen.findByText("knowledgeBase.batch.partialFailure:1")
+    ).toBeVisible();
+    expect(knowledgeBaseService.deleteKnowledgeBase).toHaveBeenNthCalledWith(
+      1,
+      "1"
+    );
+    expect(knowledgeBaseService.deleteKnowledgeBase).toHaveBeenNthCalledWith(
+      2,
+      "2"
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Knowledge 1" })
+    ).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Knowledge 2" })).toBeChecked();
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it("searches tag dimensions, counts assigned knowledge bases and applies grouped filters", async () => {
+    tagDefinitions.mockReturnValue([
+      {
+        definition_id: 10,
+        definition_key: "topic",
+        definition_name: "Topic",
+        selection_mode: "multi_select",
+        status: "active",
+        values: [
+          { value_id: 11, display_value: "Engineering", status: "active" },
+          { value_id: 12, display_value: "Archived", status: "disabled" },
+          { value_id: 13, display_value: "Quality", status: "active" },
+        ],
+      },
+      {
+        definition_id: 20,
+        definition_key: "sector",
+        definition_name: "Sector",
+        selection_mode: "single_select",
+        status: "active",
+        values: [{ value_id: 21, display_value: "Finance", status: "active" }],
+      },
+      {
+        definition_id: 30,
+        definition_key: "featured_example",
+        definition_name: "Featured",
+        selection_mode: "no_value",
+        status: "active",
+        values: [{ value_id: 31, display_value: "_", status: "active" }],
+      },
+    ]);
+    vi.mocked(
+      tagManagementApi.getKnowledgeAssignmentsBatch
+    ).mockResolvedValueOnce([
+      {
+        resource_type: "knowledge_base",
+        resource_id: "1",
+        assignment_count: 1,
+        assignment_capacity: 100,
+        assignments: [
+          {
+            definition_id: 10,
+            definition_key: "topic",
+            definition_name: "Topic",
+            selection_mode: "multi_select",
+            value_id: 11,
+            display_value: "Engineering",
+            value_status: "active",
+          },
+        ],
+      },
+    ]);
+    vi.mocked(tagManagementApi.filterResourceIds).mockResolvedValue({
+      resource_type: "knowledge_base",
+      matched_resource_ids: ["1"],
+    });
+    const props = baseProps();
+    render(<KnowledgeBaseList {...props} />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "knowledgeBase.tagFilter.button" })
+    );
+    const engineering = await screen.findByRole("checkbox", {
+      name: "Engineering",
+    });
+    expect(
+      await within(engineering.closest("label")!).findByText("1")
+    ).toBeInTheDocument();
+    expect(tagManagementApi.getKnowledgeAssignmentsBatch).toHaveBeenCalledWith([
+      "1",
+      "2",
+    ]);
+    expect(screen.queryByText("Archived")).not.toBeInTheDocument();
+    fireEvent.click(engineering);
+
+    await waitFor(() => expect(screen.queryByText("Knowledge 2")).toBeNull());
+    expect(screen.getByText("Knowledge 1")).toBeVisible();
+    expect(tagManagementApi.filterResourceIds).toHaveBeenCalledWith(
+      "knowledge_base",
+      ["1", "2"],
+      [{ definition_id: 10, value_ids: [11] }]
+    );
+    expect(props.onPageChange).toHaveBeenCalledWith(1);
+
+    expect(
+      within(
+        screen.getByRole("checkbox", { name: "Quality" }).closest("label")!
+      ).getByText("0")
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Quality" }));
+    const search = screen.getByRole("textbox", {
+      name: "tagManagement.groupedFilter.search",
+    });
+    fireEvent.change(search, { target: { value: "finance" } });
+    expect(
+      screen.queryByRole("checkbox", { name: "Engineering" })
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Finance" }));
+    fireEvent.change(search, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Featured" }));
+    await waitFor(() =>
+      expect(tagManagementApi.filterResourceIds).toHaveBeenLastCalledWith(
+        "knowledge_base",
+        ["1", "2"],
+        [
+          { definition_id: 10, value_ids: [11, 13] },
+          { definition_id: 20, value_ids: [21] },
+          { definition_id: 30, value_ids: [31] },
+        ]
+      )
+    );
+    fireEvent.change(search, { target: { value: "missing tag" } });
+    expect(
+      screen.getByText("tagManagement.groupedFilter.noMatches")
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "tagManagement.groupedFilter.clearAll",
+      })
+    );
+    expect(await screen.findByText("Knowledge 2")).toBeVisible();
+  });
+
+  it("summarizes active tag filters as removable chips with the result count", async () => {
+    tagDefinitions.mockReturnValue([
+      {
+        definition_id: 10,
+        definition_key: "topic",
+        definition_name: "Topic",
+        selection_mode: "multi_select",
+        status: "active",
+        values: [
+          { value_id: 11, display_value: "Engineering", status: "active" },
+        ],
+      },
+      {
+        definition_id: 30,
+        definition_key: "featured_example",
+        definition_name: "Featured",
+        selection_mode: "no_value",
+        status: "active",
+        values: [{ value_id: 31, display_value: "_", status: "active" }],
+      },
+    ]);
+    vi.mocked(
+      tagManagementApi.getKnowledgeAssignmentsBatch
+    ).mockResolvedValueOnce([
+      {
+        resource_type: "knowledge_base",
+        resource_id: "1",
+        assignment_count: 1,
+        assignment_capacity: 100,
+        assignments: [
+          {
+            definition_id: 10,
+            definition_key: "topic",
+            definition_name: "Topic",
+            selection_mode: "multi_select",
+            value_id: 11,
+            display_value: "Engineering",
+            value_status: "active",
+          },
+        ],
+      },
+    ]);
+    vi.mocked(tagManagementApi.filterResourceIds).mockResolvedValue({
+      resource_type: "knowledge_base",
+      matched_resource_ids: ["1"],
+    });
+    const props = baseProps();
+    const { container } = render(<KnowledgeBaseList {...props} />);
+    expect(
+      screen.queryByTestId("knowledge-tag-filter-summary")
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "knowledgeBase.tagFilter.button" })
+    );
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Engineering" })
+    );
+    await waitFor(() => expect(screen.queryByText("Knowledge 2")).toBeNull());
+
+    // One chip per active dimension, followed by the narrowed result count.
+    const summary = screen.getByTestId("knowledge-tag-filter-summary");
+    expect(
+      within(summary).getByText("knowledgeBase.tagFilter.dimensionValues")
+    ).toBeInTheDocument();
+    expect(
+      within(summary).getByText("knowledgeBase.tagFilter.resultCount")
+    ).toBeInTheDocument();
+    expect(container.querySelectorAll("article")).toHaveLength(1);
+    // Chips share the light-blue selected style of the filter trigger.
+    expect(
+      within(summary).getByText("knowledgeBase.tagFilter.dimensionValues")
+        .parentElement
+    ).toHaveClass("bg-[var(--color-select)]", "text-[var(--color-brand)]");
+
+    // No-value dimensions render as a bare chip without a value list.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Featured" }));
+    expect(await within(summary).findByText("Featured")).toBeInTheDocument();
+
+    // Removing a chip drops only that dimension and resets paging.
+    const removeButtons = within(summary).getAllByRole("button", {
+      name: "knowledgeBase.tagFilter.removeDimension",
+    });
+    expect(removeButtons).toHaveLength(2);
+    fireEvent.click(removeButtons[0]);
+    await waitFor(() =>
+      expect(tagManagementApi.filterResourceIds).toHaveBeenLastCalledWith(
+        "knowledge_base",
+        ["1", "2"],
+        [{ definition_id: 30, value_ids: [31] }]
+      )
+    );
+    expect(
+      within(summary).queryByText("knowledgeBase.tagFilter.dimensionValues")
+    ).not.toBeInTheDocument();
+    expect(props.onPageChange).toHaveBeenCalledWith(1);
+
+    // Removing the last chip clears the filter and restores the full list.
+    fireEvent.click(
+      within(summary).getByRole("button", {
+        name: "knowledgeBase.tagFilter.removeDimension",
+      })
     );
     await waitFor(() =>
       expect(
-        screen.getByRole("menuitem", { name: "common.delete" })
-      ).toBeVisible()
+        screen.queryByTestId("knowledge-tag-filter-summary")
+      ).not.toBeInTheDocument()
     );
-    expect(
-      screen.queryByRole("menuitem", { name: "common.edit" })
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("menuitem", {
-        name: "knowledgeBase.action.assignTags",
+    expect(await screen.findByText("Knowledge 2")).toBeVisible();
+
+    // "Clear all" drops every dimension at once and resets paging.
+    if (!screen.queryByRole("checkbox", { name: "Engineering" })) {
+      fireEvent.click(
+        screen.getByRole("button", { name: "knowledgeBase.tagFilter.button" })
+      );
+    }
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Engineering" })
+    );
+    const restoredSummary = await screen.findByTestId(
+      "knowledge-tag-filter-summary"
+    );
+    fireEvent.click(
+      within(restoredSummary).getByRole("button", {
+        name: "knowledgeBase.tagFilter.clearAll",
       })
-    ).not.toBeInTheDocument();
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("knowledge-tag-filter-summary")
+      ).not.toBeInTheDocument()
+    );
+    expect(props.onPageChange).toHaveBeenCalledWith(1);
+    expect(await screen.findByText("Knowledge 2")).toBeVisible();
   });
 
-  it("has one create entry and independent card/document/menu interactions", async () => {
+  it("opens a card directly and keeps creation and card metadata available", () => {
     const props = baseProps();
     const { container } = render(<KnowledgeBaseList {...props} />);
     expect(
@@ -169,24 +514,18 @@ describe("local knowledge catalog", () => {
     expect(props.onClick).toHaveBeenCalledExactlyOnceWith(
       props.knowledgeBases[0]
     );
-    props.onClick.mockClear();
-    fireEvent.click(
-      within(card).getByRole("button", {
+    expect(
+      within(card).queryByRole("button", {
         name: "skillRepository.common.moreActions",
       })
-    );
-    const deleteItem = await screen.findByRole("menuitem", {
-      name: "common.delete",
-    });
-    expect(deleteItem.querySelector("svg")).toBeNull();
-    fireEvent.click(deleteItem);
-    expect(within(card).getAllByText("|")).toHaveLength(2);
+    ).not.toBeInTheDocument();
+    expect(within(card).getByText(/knowledgeBase.tag.documents/)).toBeVisible();
+    expect(within(card).getByText(/knowledgeBase.tag.chunks/)).toBeVisible();
+    expect(within(card).getByText(/knowledgeBase.tag.updatedAt/)).toBeVisible();
     expect(within(card).getByText("model").className).not.toContain("rounded");
-    expect(props.onDelete).toHaveBeenCalledWith("1");
-    expect(props.onClick).not.toHaveBeenCalled();
   });
 
-  it("shows limited and unlimited capacity inline without progress", () => {
+  it("shows storage progress for limited capacity, including tiny nonzero usage", () => {
     const quotaUsage = {
       breakdown: [
         {
@@ -206,52 +545,85 @@ describe("local knowledge catalog", () => {
           usage_pct: null,
           kb_warning_level: "normal",
         },
+        {
+          index_name: "3",
+          actual_bytes: 1,
+          actual_readable: "1 B",
+          soft_quota_bytes: 1024,
+          soft_quota_readable: "1 KB",
+          usage_pct: null,
+          kb_warning_level: "normal",
+        },
       ],
     } as import("@/types/quota").QuotaUsageResponse;
-    render(<KnowledgeBaseList {...baseProps()} quotaUsage={quotaUsage} />);
+    const props = baseProps();
+    render(
+      <KnowledgeBaseList
+        {...props}
+        knowledgeBases={[...props.knowledgeBases, knowledge(3)]}
+        quotaUsage={quotaUsage}
+      />
+    );
     const capacities = screen.getAllByTestId("knowledge-capacity");
     expect(capacities[0]).toHaveTextContent("512 B/1 KB");
     expect(
-      within(capacities[0]).queryByRole("progressbar")
-    ).not.toBeInTheDocument();
+      within(capacities[0]).getByRole("progressbar", {
+        name: "knowledgeBase.capacity.title",
+      })
+    ).toHaveAttribute("aria-valuenow", "50");
     expect(capacities[1]).toHaveTextContent(
       "0 B/knowledgeBase.capacity.unlimited"
     );
     expect(
       within(capacities[1]).queryByRole("progressbar")
     ).not.toBeInTheDocument();
+    const smallProgress = within(capacities[2]).getByRole("progressbar");
+    expect(smallProgress).toHaveAttribute("aria-valuenow", String(100 / 1024));
+    expect(smallProgress.querySelector(".ant-progress-track")).toHaveStyle({
+      minWidth: "4px",
+    });
     expect(
       screen.queryByText("knowledgeBase.card.viewDocuments")
     ).not.toBeInTheDocument();
   });
 
-  it("reserves a single fixed-height tag row", () => {
-    render(<KnowledgeBaseList {...baseProps()} />);
-    expect(screen.getAllByTestId("knowledge-tags")[0]).toHaveClass("h-6");
-  });
-
-  it("retains read-only tag assignment while hiding edit and delete", async () => {
-    const props = {
-      ...baseProps(),
-      knowledgeBases: [knowledge(1, "READ_ONLY")],
-    };
-    render(<KnowledgeBaseList {...props} />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "skillRepository.common.moreActions" })
+  it("places resource tags before group and permission badges in one row", () => {
+    const props = baseProps();
+    render(
+      <KnowledgeBaseList
+        {...props}
+        knowledgeBases={[
+          {
+            ...props.knowledgeBases[0],
+            tags: ["search", "engineering"],
+            group_ids: [1],
+            ingroup_permission: "READ_ONLY",
+          },
+          { ...props.knowledgeBases[1], ingroup_permission: "PRIVATE" },
+          { ...knowledge(3), ingroup_permission: "EDIT" },
+        ]}
+      />
     );
-    expect(
-      screen.queryByRole("menuitem", { name: "common.delete" })
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("menuitem", { name: "common.edit" })
-    ).not.toBeInTheDocument();
-    fireEvent.click(
-      await screen.findByRole("menuitem", {
-        name: "knowledgeBase.action.assignTags",
-      })
-    );
-    expect(screen.getByTestId("assign-dialog")).toHaveTextContent("false");
-    expect(props.onClick).not.toHaveBeenCalled();
+    const [tagRow, untaggedRow] = screen.getAllByTestId("knowledge-tags");
+    const chips = Array.from(tagRow.firstElementChild!.children);
+    expect(tagRow).toHaveClass("h-6");
+    expect(chips.map((chip) => chip.textContent)).toEqual([
+      "search",
+      "engineering",
+      "Default Group",
+      "knowledgeBase.ingroup.permission.READ_ONLY",
+    ]);
+    expect(chips[0]).toHaveClass("[&[aria-label]]:before:content-['#']");
+    expect(chips[2]).not.toHaveClass("[&[aria-label]]:before:content-['#']");
+    expect(within(untaggedRow).queryByText("search")).not.toBeInTheDocument();
+    for (const permission of ["READ_ONLY", "PRIVATE", "EDIT"]) {
+      const label = screen.getByText(
+        `knowledgeBase.ingroup.permission.${permission}`
+      );
+      expect(
+        label.parentElement?.querySelector("svg.lucide-eye")
+      ).toBeInTheDocument();
+    }
   });
 
   it("pages a supplied local collection and clamps an out-of-range page", () => {
@@ -358,32 +730,48 @@ describe("local knowledge catalog", () => {
   });
 
   it("finds tag matches outside the current server page", async () => {
-    vi.mocked(knowledgeBaseService.getKnowledgeBasesInfo)
-      .mockResolvedValueOnce({
-        knowledgeBases: [knowledge(1)],
-        hasMore: true,
-        nextOffset: 100,
-        total: 101,
-      })
-      .mockResolvedValueOnce({
-        knowledgeBases: [knowledge(101)],
-        hasMore: false,
-        total: 101,
-      });
+    tagDefinitions.mockReturnValue([
+      {
+        definition_id: 1,
+        definition_key: "topic",
+        definition_name: "Topic",
+        selection_mode: "single_select",
+        status: "active",
+        values: [
+          { value_id: 11, display_value: "Engineering", status: "active" },
+        ],
+      },
+    ]);
+    vi.mocked(knowledgeBaseService.getKnowledgeBasesInfo).mockImplementation(
+      async (_force, _silent, _date, _onUpdate, query) =>
+        query?.offset === 100
+          ? { knowledgeBases: [knowledge(101)], hasMore: false, total: 101 }
+          : {
+              knowledgeBases: [knowledge(1)],
+              hasMore: true,
+              nextOffset: 100,
+              total: 101,
+            }
+    );
     vi.mocked(tagManagementApi.filterResourceIds).mockResolvedValue({
       matched_resource_ids: ["101"],
     } as never);
     render(
       <KnowledgeBaseList {...baseProps()} serverFiltered totalCount={101} />
     );
+    expect(
+      screen.queryByRole("button", { name: "knowledgeBase.filter.button" })
+    ).not.toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("button", { name: "knowledgeBase.filter.button" })
+      screen.getByRole("button", { name: "knowledgeBase.tagFilter.button" })
     );
-    fireEvent.click(await screen.findByRole("button", { name: "apply-tag" }));
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Engineering" })
+    );
     await waitFor(() =>
       expect(screen.getByText("Knowledge 101")).toBeVisible()
     );
-    expect(knowledgeBaseService.getKnowledgeBasesInfo).toHaveBeenLastCalledWith(
+    expect(knowledgeBaseService.getKnowledgeBasesInfo).toHaveBeenCalledWith(
       true,
       false,
       null,

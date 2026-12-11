@@ -231,6 +231,7 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
                     "status": "accepted", "summary": checkpoint.summary,
                     "covered_through_message_id": checkpoint.covered_through_message_id,
                     "display_id": f"checkpoint:{checkpoint.unit_id}", "display_scope": "turn_start",
+                    **checkpoint.model_dump(include={"history_tokens_before", "history_tokens_after"}, exclude_none=True),
                 }, ensure_ascii=False),
             })
         with agent_monitoring_context(metadata):

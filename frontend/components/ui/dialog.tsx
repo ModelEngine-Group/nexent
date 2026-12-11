@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client"
 
 import * as React from "react"
@@ -50,6 +52,7 @@ function DialogOverlay({
 function DialogContent({
   className,
   children,
+  portalContainer,
   showCloseButton = true,
   onEscapeKeyDown,
   onInteractOutside,
@@ -57,9 +60,10 @@ function DialogContent({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
+  portalContainer?: HTMLElement
 }) {
   return (
-    <DialogPortal>
+    <DialogPortal container={portalContainer}>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"

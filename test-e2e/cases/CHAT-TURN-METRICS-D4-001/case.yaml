@@ -16,7 +16,7 @@
     "priority": "P1",
     "status": "active",
     "automation": "automated",
-    "objective": "The message footer and expanded quantities match after reload; zero and unknown differ and the compression row requires a confirmed result.",
+    "objective": "Turn metrics survive reload, and each context compression card shows its own estimated before and after token counts and percentage reduction.",
     "preconditions": [
       "Use an isolated authorized conversation and a controlled provider or browser fixture."
     ],
@@ -26,22 +26,22 @@
     "steps": [
       {
         "order": 1,
-        "action": "Send a message, open its statistics, and reconnect or reload saved history.",
-        "expected": "The message footer and expanded quantities match after reload; zero and unknown differ and the compression row requires a confirmed result."
+        "action": "Send a message that triggers compression, expand and collapse its summary card, open its statistics, and reload saved history containing cards with and without estimates.",
+        "expected": "Token usage matches after reload and zero and unknown differ. Both live and historical cards show a chevron reflecting expansion and display available compression estimates on the right of the header."
       }
     ],
     "expected_results": [
-      "The message footer and expanded quantities match after reload; zero and unknown differ and the compression row requires a confirmed result."
+      "Token usage matches after reload and zero and unknown differ. Both live and historical cards show a chevron reflecting expansion and display available compression estimates on the right of the header."
     ],
     "forbidden_side_effects": [
-      "No duplicate or cross-run metrics and no invented missing data."
+      "No compression result in the token popover, no card based on turn metrics alone, no duplicate or cross-run metrics, and no invented missing estimates."
     ],
     "actor": "Authorized chat user",
     "journey": [
       "Send a message, open its statistics, and reconnect or reload saved history."
     ],
     "final_business_result": [
-      "The message footer and expanded quantities match after reload; zero and unknown differ and the compression row requires a confirmed result."
+      "The matching compression card keeps its estimates after reload, and the message footer keeps its token usage statistics."
     ],
     "failure_evidence": [
       "Sanitized terminal event and browser assertion."
@@ -49,7 +49,7 @@
     "acceptance": [
       {
         "id": "AC-01",
-        "description": "The message footer and expanded quantities match after reload; zero and unknown differ and the compression row requires a confirmed result.",
+        "description": "Token usage matches after reload and zero and unknown differ. The card's chevron reflects its expanded or collapsed state even when estimates are absent. Valid before and after counts and percentage reduction appear alongside the chevron.",
         "steps": [
           1
         ],

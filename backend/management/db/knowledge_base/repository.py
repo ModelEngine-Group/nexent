@@ -292,6 +292,7 @@ def update_knowledge_record(query: Dict[str, Any]) -> bool:
             - knowledge_describe: Knowledge base description (optional)
             - ingroup_permission: Permission level - EDIT, READ_ONLY, or PRIVATE (optional)
             - group_ids: List of group IDs to assign (optional)
+            - preserve_source_file: Whether processing retains original documents (optional)
             - user_id: Optional user ID for updated_by field
 
     Returns:
@@ -329,6 +330,8 @@ def update_knowledge_record(query: Dict[str, Any]) -> bool:
             # Update per-KB soft quota
             if "quota_limit_bytes" in query:
                 record.quota_limit_bytes = query["quota_limit_bytes"]
+            if query.get("preserve_source_file") is not None:
+                record.preserve_source_file = query["preserve_source_file"]
 
             # Update timestamp and user
             if query.get("user_id"):

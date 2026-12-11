@@ -2831,13 +2831,22 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       } catch {
         return false;
       }
-      if (payload.display_in_next_turn === true) return false;
+      if (
+        !payload ||
+        typeof payload !== "object" ||
+        payload.display_in_next_turn === true
+      ) {
+        return false;
+      }
+      const displayId = payload.display_id;
       const existingIndex = contentParts.findIndex(
         (part) =>
           part.type === "data" &&
           part.name === "history-summary" &&
-          (part.data as Record<string, unknown>).display_id ===
-            payload.display_id
+          part.data.display_id === displayId &&
+          (typeof displayId === "string" ||
+            part.data.status === "compacting" ||
+            part.data.status === "ready")
       );
       if (payload.status === "idle") {
         if (existingIndex >= 0) contentParts.splice(existingIndex, 1);

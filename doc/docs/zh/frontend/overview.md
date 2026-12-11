@@ -19,7 +19,7 @@ frontend/
 │   └── [locale]/                 # 国际化路由 (zh/en)
 │       ├── newchat/              # 聊天界面 (assistant-ui)
 │       ├── agents/               # 智能体配置与调试
-│       ├── agent-repository/     # 指向 agent-space 的历史路由
+│       ├── resource-space/       # 统一资源仓库
 │       ├── agent-space/          # 智能体空间
 │       ├── agent-tasks/          # 智能体自动化任务
 │       ├── aidp-knowledges/      # 指向 knowledges 的历史路由
