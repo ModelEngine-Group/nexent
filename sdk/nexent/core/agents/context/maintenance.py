@@ -157,5 +157,7 @@ def finish_agent_context(*, manager, run_context, current_items, final_output, m
         before = manager.estimate_reusable_context(next_items, messages=[answer], tools=tools)
         after = manager.estimate_reusable_context([*retained, replacement], tools=tools)
         metrics.update_context(checkpoint_used_tokens=after, checkpoint_before_tokens=before)
+        if 0 <= after < before:
+            event.update(history_tokens_before=before, history_tokens_after=after)
     logger.info("event=context_completed_turn_checkpoint tail_items=%s", len(tail))
     return event

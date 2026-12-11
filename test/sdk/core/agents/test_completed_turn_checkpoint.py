@@ -67,6 +67,8 @@ async def test_ever_triggered_round_finishes_after_usage_drops(saved_profile, co
     assert context["compaction_trigger_tokens"] == 100
     assert context["checkpoint_before_tokens"] == context["used_tokens"]
     assert context["checkpoint_used_tokens"] < context["checkpoint_before_tokens"]
+    assert event["history_tokens_before"] == context["checkpoint_before_tokens"]
+    assert event["history_tokens_after"] == context["checkpoint_used_tokens"]
     assert event["coverage_scope"] == "current_completed_turn"
     assert "covered_through_message_id" not in event
     assert event["history_tail_message_id"] == 4
@@ -207,6 +209,8 @@ async def test_first_round_and_untriggered_estimates(saved_profile, core, histor
     if expected:
         assert event["history_tail_message_id"] is None
         assert event["previous_summary_unit_id"] is None
+        assert "history_tokens_before" not in event
+        assert "history_tokens_after" not in event
         assert "CURRENT_TASK" in json.dumps(sender.bodies[-1])
         assert "REAL_RESULT" in json.dumps(sender.bodies[-1])
         assert sender.summary_count == 1

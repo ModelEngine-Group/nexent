@@ -20,7 +20,13 @@ journey("CHAT-TURN-METRICS-D4-001", async ({ page, contract, expect }) => {
       coverage: { total: "complete", input: "complete", output: "complete", cache: "complete" } },
     context: { used_tokens: 22000, window_tokens: 128000, count_source: "estimated",
       auto_compaction_enabled: true, compaction_trigger_tokens: 108000 },
-    compaction: { applied_count: 0, latest: null },
+    compaction: { applied_count: 2, latest: { before_tokens: 100000, after_tokens: 20000 } },
+  };
+  const summary = {
+    status: "accepted",
+    summary: { markdown: "Completed context summary" },
+    history_tokens_before: 16000,
+    history_tokens_after: 4000,
   };
   const messages: unknown[] = [];
   await page.route("**/api/**", async (route) => {
@@ -49,9 +55,11 @@ journey("CHAT-TURN-METRICS-D4-001", async ({ page, contract, expect }) => {
     if (path === "/agent/run") {
       messages.push({ role: "user", message_id: 1, message_index: 0, status: "completed", message: "Metrics, please" });
       const answer = { type: "final_answer", content: "Metrics answer" };
+      const summaryFrame = (data: object) => ({ type: "history_summary", content: JSON.stringify(data) });
       messages.push({ role: "assistant", message_id: 2, message_index: 1, status: "completed",
-        message: [answer], turn_metrics: metrics });
+        message: [answer, summaryFrame({ ...summary, covered_through_message_id: 2 })], turn_metrics: metrics });
       const frames = [{ type: "agent_new_run", content: "Metrics, please" }, answer,
+        summaryFrame({ status: "compacting" }), summaryFrame(summary),
         { type: "turn_metrics", content: { assistant_message_id: 2, turn_metrics: metrics } },
         { type: "agent_finish", content: "" }];
       return route.fulfill({ contentType: "text/event-stream", headers: { conversation_id: "101" },
@@ -64,9 +72,16 @@ journey("CHAT-TURN-METRICS-D4-001", async ({ page, contract, expect }) => {
     await expect(page.getByText("Metrics answer", { exact: true })).toBeVisible();
     await expect(page.getByTestId("turn-server-time")).toHaveText("2.40s");
     await expect(page.getByTestId("turn-metrics")).toContainText("0%");
+    const cardHeader = page.locator("summary").filter({ hasText: label("taskWindow.historySummary.title") });
+    await expect(cardHeader).toHaveCount(1);
+    await expect(cardHeader).toContainText("约减少 12,000 Token（75%）");
+    await expect(page.getByText("Completed context summary", { exact: true })).toBeHidden();
+    await cardHeader.click();
+    await expect(page.getByText("Completed context summary", { exact: true })).toBeVisible();
     await page.getByTestId("turn-metrics").click();
     await expect(page.getByText("1,200", { exact: true })).toBeVisible();
     await expect(page.getByTestId("turn-compaction")).toHaveCount(0);
+    await expect(page.getByText("80%", { exact: false })).toHaveCount(0);
   };
   await contract.precondition(contract.expectedIds("preconditions")[0], async () => {
     expect((await page.request.get(baseUrl)).ok()).toBe(true);
@@ -91,17 +106,24 @@ journey("CHAT-TURN-METRICS-D4-001", async ({ page, contract, expect }) => {
           compaction: { applied_count: 1, latest: { before_tokens: 100000, after_tokens: 20000 } } } },
       { role: "user", message_id: 5, message_index: 4, status: "completed", message: "Legacy question" },
       { role: "assistant", message_id: 6, message_index: 5, status: "completed",
-        message: [{ type: "final_answer", content: "Legacy answer", unit_index: 0 }] },
+        message: [{ type: "final_answer", content: "Legacy answer", unit_index: 0 },
+          { type: "history_summary", unit_index: 1, content: JSON.stringify({
+            summary: { markdown: "Legacy context summary" }, covered_through_message_id: 6,
+          }) }] },
     );
     await page.reload();
     const legacy = page.locator('[data-slot="aui_assistant-message-root"]').filter({ hasText: "Legacy answer" });
     await expect(legacy.getByText("Legacy answer", { exact: true })).toBeVisible();
     await expect(legacy.getByTestId("turn-metrics")).toHaveCount(0);
+    const legacyHeader = legacy.locator("summary").filter({ hasText: label("taskWindow.historySummary.title") });
+    await expect(legacyHeader).toBeVisible();
+    await expect(legacyHeader).not.toContainText("Token");
     const compacted = page.locator('[data-slot="aui_assistant-message-root"]').filter({ hasText: "Compacted answer" });
     const trigger = compacted.getByTestId("turn-metrics");
+    await expect(compacted.locator("summary")).toHaveCount(0);
     await expect(trigger).toContainText(label("chat.tokenUsage.unknown"));
     await trigger.click();
-    await expect(page.getByTestId("turn-compaction")).toContainText("−80%");
+    await expect(page.getByTestId("turn-compaction")).toHaveCount(0);
   });
   for (const id of contract.expectedIds("assertions")) {
     await contract.assertion(id, async () => {

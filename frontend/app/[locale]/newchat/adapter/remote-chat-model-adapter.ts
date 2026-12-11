@@ -2831,8 +2831,12 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       } catch {
         return false;
       }
+      if (!payload || typeof payload !== "object") return false;
       const existingIndex = contentParts.findIndex(
-        (part) => part.type === "data" && part.name === "history-summary"
+        (part) =>
+          part.type === "data" &&
+          part.name === "history-summary" &&
+          part.data.status === "compacting"
       );
       if (payload.status === "idle") {
         if (existingIndex >= 0) contentParts.splice(existingIndex, 1);

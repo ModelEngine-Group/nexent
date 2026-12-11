@@ -675,6 +675,8 @@ class CompletedTurnHistoryCheckpointCandidate(RunSpecModel):
     history_tail_message_id: PositiveInt | None = None
     previous_summary_unit_id: PositiveInt | None = None
     trigger: Literal["completed_turn"] = "completed_turn"
+    history_tokens_before: int | None = Field(default=None, ge=0)
+    history_tokens_after: int | None = Field(default=None, ge=0)
 
 
 class PreparedHistoryCheckpoint(HistoryCheckpointCandidate):
