@@ -168,6 +168,22 @@ def final_answer(info, events):
     return answer
 
 
+def install_add_tool(monkeypatch, calls, setup_times):
+    class AddTool:
+        name, description = "add", "Add two integers"
+        inputs = {"a": {"type": "integer"}, "b": {"type": "integer"}}
+
+        def __init__(self):
+            setup_times.append(time_ns())
+
+        def forward(self, a, b):
+            calls.append((a, b))
+            return a + b
+
+    monkeypatch.setattr(tools, "TrajectoryAddTool", AddTool, raising=False)
+    return ToolConfig(name="add", class_name="TrajectoryAddTool", source="local", params={})
+
+
 @pytest.mark.parametrize("sandbox", [False, True], ids=["local", "docker"])
 def test_jiuwen_root_and_local_tool(archive, monkeypatch, sandbox):
     calls = []
@@ -194,19 +210,7 @@ def test_jiuwen_root_and_local_tool(archive, monkeypatch, sandbox):
         pool = SimpleNamespace(acquire=acquire, release=lambda owned, _: releases.append(owned))
         monkeypatch.setattr(SandboxPoolManager, "get_instance", lambda: pool)
 
-    class AddTool:
-        name, description = "add", "Add two integers"
-        inputs = {"a": {"type": "integer"}, "b": {"type": "integer"}}
-
-        def __init__(self):
-            tool_setup.append(time_ns())
-
-        def forward(self, a, b):
-            calls.append((a, b))
-            return a + b
-
-    monkeypatch.setattr(tools, "TrajectoryAddTool", AddTool, raising=False)
-    tool = ToolConfig(name="add", class_name="TrajectoryAddTool", source="local", params={})
+    tool = install_add_tool(monkeypatch, calls, tool_setup)
 
     async def execute():
         async with tool_provider("echo_history", "native") as (base, state):
@@ -294,3 +298,57 @@ def test_jiuwen_no_final_answer(archive, mode, outcome, status):
     with snapshot(archive, status) as (_, nodes):
         root, = [node for node in nodes if node["parent_id"] is None]
         assert root["output"]["text"] is None and root["output"]["content_id"] is None
+
+
+@pytest.mark.parametrize("recovers", [True, False], ids=["invalid-json-recovered", "required-field-failed"])
+def test_jiuwen_native_argument_rejection(archive, monkeypatch, recovers):
+    private_value = "19743917"
+    missing = '{"a":' + private_value + '}'
+    arguments = [missing[:-1], '{"a":2,"b":3}'] if recovers else [missing, missing]
+    calls = []
+    tool = install_add_tool(monkeypatch, calls, [])
+
+    async def execute():
+        async with tool_provider("normal", "native", native_arguments=arguments) as (url, peer):
+            info, events = await run(archive, url, tool=tool)
+        assert not peer["server_errors"]
+        assert len(peer["requests"]) == (3 if recovers else 2)
+        return info, events
+
+    info, events = asyncio.run(execute())
+    status = "completed" if recovers else "failed"
+    assert info.attempt_outcome == status
+    assert calls == ([(2, 3)] if recovers else [])
+    errors = [event["step_error"] for event in events if event.get("step_error")]
+    expected_reason = "arguments_invalid_json" if recovers else "arguments_required"
+    assert len(errors) == (1 if recovers else 2)
+    assert all(error["diagnostic_code"] == expected_reason for error in errors)
+    request_ids = [str(error["request_id"]) for error in errors]
+    assert len(set(request_ids)) == len(errors)
+
+    with snapshot(archive, status) as (_, nodes):
+        root, = [node for node in nodes if node["parent_id"] is None]
+        models = sorted((node for node in nodes if node["kind"] == "model"), key=lambda node: node["started_at"])
+        phases = [node for node in nodes if node["name"] == "jiuwen.tool_arguments.rejected"]
+        tools_called = [node for node in nodes if node["kind"] == "tool"]
+        assert len(models) == root["model_call_count"] == (3 if recovers else 2)
+        assert all(node["status"] == "completed" for node in models)
+        assert len(tools_called) == root["tool_call_count"] == len(calls)
+        assert len(phases) == len(errors)
+        assert all(node["kind"] == "phase" and node["status"] == "failed" for node in phases)
+
+        rejected = [node["tool_argument_rejection"] for node in models[:len(errors)]]
+        assert [item["request_id"] for item in rejected] == request_ids
+        assert sorted((node["tool_argument_rejection"] for node in phases), key=lambda item: item["request_id"]) == sorted(
+            rejected, key=lambda item: item["request_id"]
+        )
+        for diagnostic in rejected:
+            assert diagnostic["reason"] == expected_reason and diagnostic["tool_name"] == "add"
+            assert diagnostic.get("missing_fields", []) == ([] if recovers else ["b"])
+            assert private_value not in json.dumps(diagnostic)
+        assert all(not node.get("tool_argument_rejection") for node in models[len(errors):])
+        if recovers:
+            assert not root.get("tool_argument_rejection") and not root.get("failure_reason")
+            assert tools_called[0]["name"] == "add"
+        else:
+            assert root["tool_argument_rejection"] == rejected[-1]

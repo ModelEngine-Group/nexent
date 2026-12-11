@@ -5,7 +5,7 @@ import { Alert, Tag } from "antd";
 import { ChevronDown, ChevronRight, GitBranch } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { BodyCache, formatMetric } from "@/lib/trajectory";
-import type { TrajectoryNode } from "@/types/trajectory";
+import type { ToolArgumentRejection, TrajectoryNode } from "@/types/trajectory";
 import { TrajectoryBody } from "./TrajectoryBody";
 import { AgentVersion } from "./AgentVersion";
 import {
@@ -16,6 +16,41 @@ import {
   nodeTime,
   trajectoryNodeName,
 } from "./TrajectoryPresentation";
+
+function RejectedToolCall({ rejection }: { rejection: ToolArgumentRejection }) {
+  const { t } = useTranslation();
+  const reason =
+    rejection.reason === "arguments_required" &&
+    rejection.missing_fields?.length
+      ? t("trajectory.argumentRejection.missingFields", {
+          fields: rejection.missing_fields.join(", "),
+        })
+      : t([
+          `trajectory.argumentRejection.reason.${rejection.reason}`,
+          "trajectory.argumentRejection.reason.arguments_schema_mismatch",
+        ]);
+  return (
+    <div className="space-y-1 [overflow-wrap:anywhere]">
+      <p>{t("trajectory.argumentRejection.notExecuted", { reason })}</p>
+      <dl>
+        {rejection.tool_name && (
+          <div className="flex flex-wrap gap-x-2">
+            <dt>{t("trajectory.kinds.tool")}</dt>
+            <dd>
+              <code>{rejection.tool_name}</code>
+            </dd>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-x-2">
+          <dt>{t("trajectory.argumentRejection.requestId")}</dt>
+          <dd>
+            <code>{rejection.request_id}</code>
+          </dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
 
 export function TrajectoryNodeDetail({
   node,
@@ -67,6 +102,13 @@ export function TrajectoryNodeDetail({
   const known = node.usage?.known;
   const input = node.usage?.input ?? known?.input;
   const output = node.usage?.output ?? known?.output;
+  const failed = node.status === "failed" || node.status === "error";
+  const rejection = node.tool_argument_rejection;
+  const showFailure =
+    failed &&
+    (node.kind === "tool" ||
+      node.kind === "model" ||
+      (node.kind === "agent" && node.failure_reason));
   return (
     <div
       className="trajectory-node-detail"
@@ -169,23 +211,28 @@ export function TrajectoryNodeDetail({
             </div>
           )}
       </section>
-      {(node.kind === "tool" ||
-        node.kind === "model" ||
-        (node.kind === "agent" && node.failure_reason)) &&
-        (node.status === "failed" || node.status === "error") && (
-          <div className="mx-[18px] mt-3">
-            <Alert
-              type="error"
-              showIcon
-              title={t("trajectory.failureReason")}
-              description={
+      {(rejection || showFailure) && (
+        <div className="mx-[18px] mt-3">
+          <Alert
+            type={failed ? "error" : "warning"}
+            showIcon
+            title={t(
+              rejection
+                ? "trajectory.argumentRejection.title"
+                : "trajectory.failureReason"
+            )}
+            description={
+              rejection ? (
+                <RejectedToolCall rejection={rejection} />
+              ) : (
                 <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">
                   {node.failure_reason || t("trajectory.failureReasonMissing")}
                 </div>
-              }
-            />
-          </div>
-        )}
+              )
+            }
+          />
+        </div>
+      )}
       <section className="trajectory-execution-info">
         <button
           className="trajectory-section-title"

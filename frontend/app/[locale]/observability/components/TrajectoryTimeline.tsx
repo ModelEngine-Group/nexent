@@ -9,6 +9,7 @@ import {
   ChevronsUpDown,
   CircleX,
   Search,
+  TriangleAlert,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
@@ -489,6 +490,8 @@ export function TrajectoryTimeline({
           const open = filtering || !collapsed.has(node.id);
           const bar = geometry(node);
           const failed = node.status === "failed" || node.status === "error";
+          const rejectedCall =
+            node.kind === "model" && !!node.tool_argument_rejection;
           let descendants = 0;
           for (
             let next = index + 1;
@@ -552,6 +555,7 @@ export function TrajectoryTimeline({
                   className="trajectory-node-name flex min-w-0 items-center"
                   title={[
                     node.name,
+                    rejectedCall && t("trajectory.argumentRejection.title"),
                     node.parent_id === null ? node.input?.text : null,
                   ]
                     .filter(Boolean)
@@ -562,6 +566,14 @@ export function TrajectoryTimeline({
                     name={sourceById.get(node.id)?.name ?? node.name}
                   />
                   <span className="truncate">{node.name}</span>
+                  {rejectedCall && (
+                    <TriangleAlert
+                      size={14}
+                      className="shrink-0 text-[var(--color-warning-bold)]"
+                      role="img"
+                      aria-label={t("trajectory.argumentRejection.title")}
+                    />
+                  )}
                   {failed && (
                     <>
                       <CircleX

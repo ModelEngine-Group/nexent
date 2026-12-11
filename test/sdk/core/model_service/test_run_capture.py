@@ -18,6 +18,43 @@ def manager(sink="local_file"):
     )
 
 
+@pytest.mark.parametrize(("status", "category", "reason", "expected"), [
+    ("failed", "INVALID_TOOL_ARGUMENTS", "arguments_invalid_json", True),
+    ("failed", "INVALID_TOOL_ARGUMENTS", "private-value", False),
+    ("failed", "MODEL_TIMEOUT", "arguments_invalid_json", False),
+    ("stopped", "INVALID_TOOL_ARGUMENTS", "arguments_invalid_json", False),
+])
+def test_capture_root_only_carries_safe_terminal_argument_diagnostics(status, category, reason, expected):
+    from nexent.core.agents.contracts.output import RunResult
+    from nexent.core.model_service.contracts import ModelError
+
+    span = Mock()
+    error = ModelError(
+        scope="protocol", category=category, diagnostic_code=reason, request_id="request-1",
+        safe_message="private-value", retryable=False,
+    )
+    result = RunResult(turn_id="turn", status=status, end_reason=category, error=error)
+    capture_run_result(manager(), span, outcome=status, result=result)
+    attrs = {key: value for call in span.set_attributes.call_args_list for key, value in call.args[0].items()}
+    assert attrs.get("nexent.local.nexent.terminal.request_id") == ("request-1" if expected else None)
+    assert attrs.get("nexent.local.nexent.terminal.error_category") == (category if expected else None)
+    assert attrs.get("nexent.local.nexent.terminal.diagnostic_code") == (reason if expected else None)
+    assert "private-value" not in str(attrs)
+
+
+@pytest.mark.parametrize("request_id", ["x" * 129, "multi\nline"])
+def test_root_does_not_publish_a_truncated_or_invalid_request_id(request_id):
+    from nexent.core.agents.contracts.output import RunResult
+    from nexent.core.model_service.contracts import ModelError
+
+    error = ModelError(scope="protocol", category="INVALID_TOOL_ARGUMENTS", diagnostic_code="arguments_not_object",
+                       request_id=request_id, safe_message="unused", retryable=False)
+    result = RunResult(turn_id="turn", status="failed", end_reason=error.category, error=error)
+    span = Mock()
+    capture_run_result(manager(), span, outcome="failed", result=result)
+    assert span.set_attributes.call_args.args[0] == {"nexent.business_status": "failed", "nexent.cancelled": False}
+
+
 def test_root_input_keeps_query_separate_from_authorized_snapshot():
     span = Mock()
     agent = AgentConfig(

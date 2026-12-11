@@ -18,6 +18,7 @@ from nexent.core.agents.contracts.output import RunResult
 
 from .duration import duration_attributes
 from .local_content import local_capture_enabled, local_content_value, safe_local_content, set_local_span_content
+from .tool_arguments import TOOL_ARGUMENT_REASON_CODES, valid_diagnostic_name
 
 
 def _gap(span, field):
@@ -99,7 +100,18 @@ def capture_run_result(manager, span, *, outcome, result=None):
         return
     status = {'stopped': 'cancelled', 'completed': 'completed', 'failed': 'failed'}.get(outcome, 'interrupted')
     try:
-        span.set_attributes({'nexent.business_status': status, 'nexent.cancelled': status == 'cancelled'})
+        attributes = {'nexent.business_status': status, 'nexent.cancelled': status == 'cancelled'}
+        if status == 'failed' and isinstance(result, RunResult) and result.status == 'failed':
+            error = result.error
+            if (error is not None and error.category == 'INVALID_TOOL_ARGUMENTS' and error.scope == 'protocol'
+                    and error.message_source == 'system' and error.diagnostic_code in TOOL_ARGUMENT_REASON_CODES
+                    and valid_diagnostic_name(error.request_id)):
+                attributes.update({
+                    'nexent.local.nexent.terminal.request_id': error.request_id,
+                    'nexent.local.nexent.terminal.error_category': error.category,
+                    'nexent.local.nexent.terminal.diagnostic_code': error.diagnostic_code,
+                })
+        span.set_attributes(attributes)
     except Exception:
         _gap(span, 'business_status')
     if (status == 'completed' and isinstance(result, RunResult) and result.final_content

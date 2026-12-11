@@ -118,6 +118,12 @@ export interface ContentReference {
   byte_count?: number;
   char_count?: number;
 }
+export interface ToolArgumentRejection {
+  request_id: string;
+  reason: string;
+  tool_name?: string;
+  missing_fields?: string[];
+}
 export interface TrajectoryNode {
   trajectory_id?: string;
   round_no?: number;
@@ -130,6 +136,7 @@ export interface TrajectoryNode {
   name: string;
   status: string;
   failure_reason?: string;
+  tool_argument_rejection?: ToolArgumentRejection;
   agent_version_no: number | null;
   agent_version_name: string | null;
   started_at: string | null;

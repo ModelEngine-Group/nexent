@@ -30,11 +30,15 @@ case:
   - order: 4
     action: 通过九问运行器准备工具、启动受控 Docker 执行器、设置工作区并运行模型。记录工具构建、执行器获取与工作区设置的实际时间，归档后读取 Ops 快照。
     expected: 运行准备包含沙箱分配前的工具构建，沙箱初始化覆盖执行器获取，工作区初始化随后独立计时，三个阶段同属当前智能体。冷读快照保留原始时间和耗时，模型调用次数和答复保持一致。
+  - order: 5
+    action: 让模型返回含无效 JSON 的工具参数，下一次提供正确参数。另一次运行连续返回缺少必填字段的参数。分别归档并从新建 Ops 服务读取节点。
+    expected: 参数拒绝阶段与对应的已完成模型节点能通过请求标识定位到同一诊断。纠正成功的运行执行一次工具；持续失败的运行没有执行工具，根节点展示最后一次拒绝的诊断。
   expected_results:
   - 普通工具的执行参数、返回值和根最终答复能从快照预览及正文引用读取，成功归档只包含已结束的实际Span。
   - 委派工具的任务、结果和子智能体调用归属一致，根答复独立于子智能体返回值。
   - 失败和取消保留各自状态，根节点没有最终答复正文。执行中的刷盘不生成活动片段，终态归档只包含已结束的实际Span。
   - 运行准备、沙箱初始化和工作区初始化分别对应实际操作，冷读快照保留三段时间及其智能体归属。
+  - 已收到完整响应的模型节点保留已完成状态。无效 JSON 和缺少必填字段分别有准确诊断，包含可确认的缺失字段。诊断不包含参数原文或值，后续有效响应不继承拒绝诊断。
   forbidden_side_effects:
   - 采集不得额外触发模型调用、工具或委派执行。
   - 不留下运行线程、HTTP 服务或本用例创建的轨迹目录。
@@ -59,9 +63,14 @@ case:
     steps: [4]
     expected_results: [4]
     forbidden_side_effects: [1, 2]
+  - id: AC-05
+    description: 参数拒绝可在正确的模型请求上冷读，纠正成功及终态失败分别显示实际根结果、工具调用数及安全诊断。
+    steps: [5]
+    expected_results: [5]
+    forbidden_side_effects: [1, 2]
   source:
     spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md
-    acceptance_criteria: [AC-003, AC-009]
+    acceptance_criteria: [AC-003, AC-009, AC-JIUWEN-ARGUMENT-DIAGNOSTIC]
   execution:
     profiles:
     - name: mock

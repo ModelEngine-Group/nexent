@@ -10,6 +10,7 @@ from infrastructure.trace.trajectory_io import TrajectoryCorrupt
 from infrastructure.trace.trajectory_reader import TEXT_REFERENCE_BYTES, Text
 from nexent.monitor.agent_version import valid_agent_version
 
+from .argument_rejections import attach_argument_rejections
 from .code_nodes import simplify_code_nodes
 from infrastructure.trace.trajectory_bodies import body_locations
 
@@ -425,6 +426,7 @@ def build_nodes(
                 node["attributes"]["agent.display_name"] = display_name
         node["attributes"].update(version_availability)
         nodes[identity] = node
+    attach_argument_rejections(spans, nodes, aliases)
     # Fold sandbox implementation phases only when an initialization ancestor exists.
     for node in nodes.values():
         if node["kind"] != "phase" or node["name"] not in {"agent.sandbox.warmup", "agent.sandbox.workspace"}:
