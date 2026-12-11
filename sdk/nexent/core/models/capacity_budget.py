@@ -323,6 +323,12 @@ class ContextBudgetCalculator:
             headroom * reserve_policy.maintenance_target_multiplier,
         ))
         trigger = window - headroom
+        if (window <= 128 * 1024
+                and reserve_policy.compaction_trigger_ratio_source == "code_default"
+                and not reserve_policy.model_fields_set.intersection(
+                    {"remaining_window_ratio", "remaining_window_max_tokens"})):
+            # Leave the post-compaction target deep enough to avoid repeated maintenance.
+            trigger = window * 9 // 10
         target = window - target_headroom
         fields = {
             "effective_input_limit_tokens": "derived",

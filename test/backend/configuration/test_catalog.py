@@ -132,3 +132,33 @@ def test_changes_are_validated_against_the_merged_snapshot():
     assert snapshot.get("MAX_TENANT_COUNT") == 5
     assert snapshot.get("LLM_INCLUDE_LOGPROBS") is True
     assert snapshot.get("MAX_USERS_PER_TENANT") == 10000
+
+
+def test_single_value_validation_follows_the_snapshot_rules():
+    catalog = _catalog()
+
+    assert catalog.validate_value("MAX_TENANT_COUNT", 5) == 5
+    assert catalog.validate_value("MCP_REQUEST_TIMEOUT_SECONDS", 0.5) == 0.5
+    assert catalog.validate_value("LLM_INCLUDE_LOGPROBS", True) is True
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("MAX_TENANT_COUNT", 0),
+        ("MAX_TENANT_COUNT", -3),
+        ("MAX_TENANT_COUNT", 1.5),
+        ("MCP_REQUEST_TIMEOUT_SECONDS", float("nan")),
+        ("MCP_REQUEST_TIMEOUT_SECONDS", float("inf")),
+        ("MCP_REQUEST_TIMEOUT_SECONDS", 0),
+        ("LLM_INCLUDE_LOGPROBS", 1),
+    ],
+)
+def test_single_value_validation_rejects_invalid_values(key, value):
+    with pytest.raises(_validation_error(), match=key):
+        _catalog().validate_value(key, value)
+
+
+def test_single_value_validation_rejects_an_unmanaged_key():
+    with pytest.raises(_validation_error(), match="UNKNOWN"):
+        _catalog().validate_value("UNKNOWN", 1)

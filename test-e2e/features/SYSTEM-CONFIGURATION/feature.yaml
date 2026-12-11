@@ -13,14 +13,18 @@ feature:
   - rule_id: SYS-CONFIG-RULE-02
     description: Page and API access require the SU role and an explicit ops.configuration grant; OPS and other roles cannot use historical configuration grants.
   - rule_id: SYS-CONFIG-RULE-03
-    description: Versioned SQL seeds built-in defaults without importing managed environment values or overwriting saved values.
+    description: Versioned SQL seeds built-in defaults without overwriting saved values, and the upgrade import runs before the seed and writes each managed key once.
   - rule_id: SYS-CONFIG-RULE-04
     description: Config, runtime and northbound share validated immutable snapshots, Redis-triggered reads and bounded database reconciliation.
   - rule_id: SYS-CONFIG-RULE-05
     description: Saving confirms only the committed database values; notification failure is degraded and no consumer application confirmation is exposed.
   - rule_id: SYS-CONFIG-RULE-06
     description: Current parameters have no reliable automatic recommendation and expose no executable recommendation action.
+  - rule_id: SYS-CONFIG-RULE-07
+    description: During an upgrade, a managed key in the maintained batch list takes its explicitly set environment value, or the built-in default when the environment does not set it; a value already changed in the page always wins.
+  - rule_id: SYS-CONFIG-RULE-08
+    description: A later update_time than create_time marks a key as imported, so each key is imported at most once, a key added by a later batch is inserted on the next upgrade, and environment definitions are never rewritten.
   required_test_stages: [D2, D3, D4]
   source:
-    requirement_ids: [SYSTEM-CONFIGURATION-20261110, SYSTEM-CONFIGURATION-20261123, GROUP-HIERARCHY-20261210]
+    requirement_ids: [SYSTEM-CONFIGURATION-20261110, SYSTEM-CONFIGURATION-20261123, SYSTEM-CONFIGURATION-ENV-IMPORT-20261209, GROUP-HIERARCHY-20261210]
     notes: OpenSpec add-system-configuration-page owns the detailed acceptance criteria and frozen parameter catalog.

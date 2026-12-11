@@ -120,3 +120,52 @@ def test_model_matches_migration_shape():
     assert not index.unique
     assert [column.name for column in index.columns] == ["configuration_key"]
     assert "delete_flag = 'N'" in str(index.dialect_options["postgresql"]["where"])
+
+
+def _normalized(statement: str) -> str:
+    return " ".join(statement.replace(";", " ").split())
+
+
+def test_import_ddl_is_the_historical_seed_table_verbatim():
+    """The import creates the table before the migrations, so the shapes must match."""
+    from infrastructure.system_configuration.env_import import CREATE_TABLE_SQL
+
+    sql = _migration()
+    start = sql.index("CREATE TABLE IF NOT EXISTS nexent.sys_configuration_t")
+    end = sql.index(");", start) + 1
+
+    assert _normalized(CREATE_TABLE_SQL) == _normalized(sql[start:end])
+
+
+def test_import_creates_the_schema_and_never_replaces_an_existing_table():
+    from infrastructure.system_configuration.env_import import (
+        CREATE_SCHEMA_SQL,
+        CREATE_TABLE_SQL,
+    )
+
+    assert CREATE_SCHEMA_SQL == "CREATE SCHEMA IF NOT EXISTS nexent"
+    assert "IF NOT EXISTS" in CREATE_TABLE_SQL
+    assert "DROP" not in CREATE_TABLE_SQL.upper()
+    assert "ALTER" not in CREATE_TABLE_SQL.upper()
+    assert "INSERT" not in CREATE_TABLE_SQL.upper()
+
+
+def test_the_import_adds_no_column_to_the_configuration_table():
+    from infrastructure.system_configuration.models import SystemConfiguration
+
+    assert sorted(SystemConfiguration.__table__.c.keys()) == [
+        "configuration_id",
+        "configuration_key",
+        "configuration_value",
+        "create_time",
+        "created_by",
+        "delete_flag",
+        "update_time",
+        "updated_by",
+    ]
+
+
+def test_no_migration_file_is_added_for_the_environment_import():
+    names = sorted(path.name for path in (ROOT / "deploy/sql/migrations").glob("*.sql"))
+
+    assert not [name for name in names if "env_import" in name]

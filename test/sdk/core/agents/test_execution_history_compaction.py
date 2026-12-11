@@ -40,17 +40,17 @@ def text(messages):
 @pytest.mark.parametrize('value', ['0', 'False', '[]', ''])
 def test_ac002_values_are_not_dropped_or_given_guessed_types(value):
     rendered = text(ContextItemRenderer().render([item({'RETURN_VALUE': value})]))
-    assert f'recorded_result:\n{value}' in rendered
+    assert f'<RETURN_VALUE>{value}</RETURN_VALUE>' in rendered
     assert 'type=' not in rendered
     assert rendered.count('print(result)') == 1
-    assert rendered.count('<completed_action_history ') == 1
+    assert rendered.count('<RESULT>') == 1
     assert 'index:' not in rendered
 
 
 def test_ac003_partial_output_and_error_are_escaped_and_preserved():
     rendered = text(ContextItemRenderer().render([item({'STDOUT':'partial <data>', 'ERROR':'timeout & retry'})]))
-    assert 'outcome:\npartial &lt;data&gt;' in rendered
-    assert 'recorded_error:\ntimeout &amp; retry' in rendered
+    assert '<STDOUT>partial &lt;data&gt;</STDOUT>' in rendered
+    assert '<ERROR>timeout &amp; retry</ERROR>' in rendered
 
 
 def test_ac001_compact_replaces_output_not_appends():
@@ -335,7 +335,7 @@ def test_ac003_runtime_result_contract_requires_actual_execution_before_final_an
     rendered = ContextItemRenderer().render([ContextItem.from_input(contracts[0])])
     assert len(rendered) == 1 and rendered[0]['role'] == 'system'
     contract = text(rendered)
-    assert 'Only the runtime emits CODE_EXEC_RESULT, SUMMARIED_RESULT and OUTPUT_REF tags' in contract
+    assert 'Only the runtime emits RESULT, SUMMARIED_RESULT and OUTPUT_REF tags' in contract
     assert 'do not generate these records yourself' in contract
     assert 'wait for the actual execution result' in contract
     assert 'the next response must confirm or revise' in contract

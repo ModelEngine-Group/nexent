@@ -226,5 +226,5 @@ http://<IP>:9999/.well-known/agent-card.json
 
 ## 🔗 相关资源
 
-- [添加外部 A2A Agent](../../user-guide/a2a-external) — 在协作智能体中添加外部 A2A Agent 的完整操作指南
+- [A2A 配置](../../user-guide/a2a-configuration.md#a2a-client) — 发现外部 Agent、配置调用协议与认证，以及作为子智能体调用的操作指南
 - [A2A 协议规范](https://a2a-protocol.org/) — 官方协议文档
