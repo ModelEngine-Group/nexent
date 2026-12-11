@@ -11,23 +11,8 @@ PROTOCOL_GRPC = 'GRPC'
 # Agent
 WORKBENCH_OFFICIAL_SKILL_NAMES = ('docx', 'pdf', 'pptx', 'xlsx', 'canvas-design', 'analyze-image')
 SAFE_AGENT_STREAM_ERROR_MESSAGE = 'Agent execution failed. Please try again later.'
-THREAD_POOL_CAPACITY_FULL = 'THREAD_POOL_CAPACITY_FULL'
-THREAD_POOL_QUEUE_TIMEOUT = 'THREAD_POOL_QUEUE_TIMEOUT'
-LEGACY_THREAD_POOL_ERROR_CODES = {
-    'RUNTIME_CAPACITY_FULL': THREAD_POOL_CAPACITY_FULL,
-    'RUNTIME_QUEUE_TIMEOUT': THREAD_POOL_QUEUE_TIMEOUT,
-}
-AGENT_QUEUE_TIMEOUT_MESSAGE = 'Thread pool queue wait timed out.'
-AGENT_THREAD_POOL_CAPACITY_MESSAGE = 'The thread pool is at capacity.'
-AGENT_CAPACITY_TERMINATED_MESSAGE = 'The agent task was terminated because the thread pool was full. Please try again shortly.'
-AGENT_THREAD_POOL_TERMINATION_MESSAGES = {
-    THREAD_POOL_CAPACITY_FULL: AGENT_CAPACITY_TERMINATED_MESSAGE,
-    THREAD_POOL_QUEUE_TIMEOUT: 'The agent task was terminated because its thread pool queue wait timed out. Please try again shortly.',
-}
 AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE = 'AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE'
-AGENTOS_REDIS_ASYNC_CONNECTION_MESSAGE = (
-    'The asynchronous Redis connection for the event stream is unavailable. Reconnect shortly to continue.'
-)
+AGENTOS_REDIS_ASYNC_CONNECTION_MESSAGE = 'The asynchronous Redis connection for the event stream is unavailable. Reconnect shortly to continue.'
 SAFE_REASONING_CONFIGURATION_ERROR_MESSAGE = '思考挡位参数配置错误：当前模型或服务商不支持所选挡位，请在模型高级设置中关闭思考挡位开关或选择支持的挡位。'
 REASONING_CONFIGURATION_ERROR_CODE = 'MODEL_REASONING_CONFIG_INVALID'
 # Listing status: not_shared (未共享), pending_review (待审核),

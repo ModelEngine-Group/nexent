@@ -13,9 +13,10 @@ from starlette.responses import StreamingResponse
 
 from contracts.agent import AgentRequest
 from contracts.agentos import MAX_REQUEST_BYTES, AgentResume
-from contracts.constants.constants import (
-    AGENT_QUEUE_TIMEOUT_MESSAGE, AGENT_THREAD_POOL_TERMINATION_MESSAGES, DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE,
-    LEGACY_THREAD_POOL_ERROR_CODES, SAFE_AGENT_STREAM_ERROR_MESSAGE, THREAD_POOL_QUEUE_TIMEOUT,
+from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE, SAFE_AGENT_STREAM_ERROR_MESSAGE
+from contracts.errors.exceptions import (
+    AGENT_QUEUE_TIMEOUT_MESSAGE, AGENT_THREAD_POOL_TERMINATION_MESSAGES, LEGACY_THREAD_POOL_ERROR_CODES,
+    THREAD_POOL_QUEUE_TIMEOUT,
 )
 from infrastructure.agent_knowledge_scope import resolve_root_version
 from infrastructure.agent_output.agentos_events import present_public_resume

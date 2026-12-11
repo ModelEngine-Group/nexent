@@ -23,9 +23,6 @@ The exception handler automatically maps legacy exception class names to ErrorCo
 
 from typing import Dict, List, Optional
 
-from contracts.constants.constants import (
-    AGENT_QUEUE_TIMEOUT_MESSAGE, AGENT_THREAD_POOL_CAPACITY_MESSAGE, THREAD_POOL_CAPACITY_FULL, THREAD_POOL_QUEUE_TIMEOUT,
-)
 from contracts.errors.codes import (
     ERROR_CODE_HTTP_STATUS,
     ErrorCode,
@@ -598,6 +595,24 @@ class AgentRunAlreadyActiveError(RuntimeError):
 
 class AgentRunConcurrencyExceededError(RuntimeError):
     """Raised when an agent has reached its admitted run limit."""
+
+
+THREAD_POOL_CAPACITY_FULL = "THREAD_POOL_CAPACITY_FULL"
+THREAD_POOL_QUEUE_TIMEOUT = "THREAD_POOL_QUEUE_TIMEOUT"
+AGENT_QUEUE_TIMEOUT_MESSAGE = "Thread pool queue wait timed out."
+AGENT_THREAD_POOL_CAPACITY_MESSAGE = "The thread pool is at capacity."
+AGENT_THREAD_POOL_TERMINATION_MESSAGES = {
+    THREAD_POOL_CAPACITY_FULL: (
+        "The agent task was terminated because the thread pool was full. Please try again shortly."
+    ),
+    THREAD_POOL_QUEUE_TIMEOUT: (
+        "The agent task was terminated because its thread pool queue wait timed out. Please try again shortly."
+    ),
+}
+LEGACY_THREAD_POOL_ERROR_CODES = {
+    "RUNTIME_CAPACITY_FULL": THREAD_POOL_CAPACITY_FULL,
+    "RUNTIME_QUEUE_TIMEOUT": THREAD_POOL_QUEUE_TIMEOUT,
+}
 
 
 class RuntimeCapacityExceededError(RuntimeError):

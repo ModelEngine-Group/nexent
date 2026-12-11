@@ -18,10 +18,11 @@ IDENTITY = RunIdentity("tenant", "user", 42, "a" * 32)
 
 @pytest.fixture
 def terminal(mocker):
-    async def inline(_name, fn, *args):
+    async def inline_finalization(name, fn, *args, lane, owner):
+        assert (name, lane, owner) == ("agentos-prepared-finish", "run-finalization", "runtime")
         return fn(*args)
 
-    mocker.patch.object(prepared_run, "_control_io", side_effect=inline)
+    mocker.patch.object(prepared_run, "run_blocking", side_effect=inline_finalization)
 
     async def monitor(_identity):
         await asyncio.Event().wait()

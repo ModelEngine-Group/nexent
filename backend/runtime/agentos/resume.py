@@ -15,8 +15,9 @@ from contracts.agentos import (
     RECOVERY_STATUS_ACTOR, RunSpecModel, RuntimeRecoveryStatus,
 )
 from contracts.constants.constants import (
-    AGENTOS_REDIS_ASYNC_CONNECTION_MESSAGE, AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE, LEGACY_THREAD_POOL_ERROR_CODES,
+    AGENTOS_REDIS_ASYNC_CONNECTION_MESSAGE, AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE,
 )
+from contracts.errors.exceptions import LEGACY_THREAD_POOL_ERROR_CODES
 from infrastructure.rdb.agent_execution import active_execution, read_execution, read_terminal_execution_for_message
 from infrastructure.rdb.conversation_state import conversation_belongs_to
 from infrastructure.redis.agent_events import START, RunJournal
