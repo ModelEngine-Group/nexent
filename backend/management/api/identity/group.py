@@ -87,7 +87,7 @@ async def create_group_endpoint(
         logger.warning(f"Group creation validation error: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
     except Exception as exc:
-        logger.error(f"Unexpected error during group creation: {str(exc)}")
+        logger.error(f"Unexpected error during group creation: {str(exc)}", exc_info=True)
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to create group")
 
 
@@ -137,7 +137,7 @@ async def batch_delete_groups_endpoint(
         logger.warning(f"Unauthorized batch group deletion attempt: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
     except Exception as exc:
-        logger.error(f"Unexpected error during batch group deletion: {str(exc)}")
+        logger.error(f"Unexpected error during batch group deletion: {str(exc)}", exc_info=True)
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to delete groups")
 
 

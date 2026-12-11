@@ -379,10 +379,12 @@ def test_remove_group_subtrees_skips_a_root_deleted_while_it_waited_for_the_lock
     result = group_db.remove_group_subtrees([5, 7])
 
     assert result == {"deleted_group_ids": [7], "deleted_count": 1, "unbound_member_count": 2}
-    # The root lookups name both requested IDs; the writes name only the root
-    # that was still active once the lock was held.
+    # The root lookups name both requested IDs; the subtree collection is a
+    # pure path-prefix filter (each root's path starts with itself, so the
+    # roots are already included); the writes name only the root that was
+    # still active once the lock was held.
     requested = [call.args[0] for call in cascade.models.group.group_id.in_.call_args_list]
-    assert requested == [[5, 7], [5, 7], [5, 7], [7]]
+    assert requested == [[5, 7], [5, 7], [7]]
     assert cascade.models.member.group_id.in_.call_args.args[0] == [7]
 
 

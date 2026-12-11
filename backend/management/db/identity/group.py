@@ -559,7 +559,7 @@ def remove_group_subtrees(group_ids: List[int], updated_by: Optional[str] = None
             session.query(TenantGroupInfo)
             .filter(
                 TenantGroupInfo.delete_flag == "N",
-                TenantGroupInfo.group_id.in_(group_ids) | subtree_filter,
+                subtree_filter,
             )
             .all()
         )
