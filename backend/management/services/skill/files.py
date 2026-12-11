@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from contracts.constants.environment import CONTAINER_SKILLS_PATH
 from contracts.errors.exceptions import ForbiddenError, SkillException
+from management.db.skill import repository as skill_db
 from nexent.skills import SkillManager
 from nexent.skills.paths import (
     InvalidSkillNameError,
@@ -356,7 +357,76 @@ def get_skill_manager() -> SkillManager:
 
 
 class SkillArchiveOperations:
-    """Archive upload and cleanup shared by the Skill service."""
+    """Archive upload, export, and cleanup shared by the Skill service."""
+
+    def export_skills_by_names(
+        self, skill_names: List[str], tenant_id: Optional[str] = None
+    ) -> List[Dict[str, str]]:
+        """Export skills as ZIP files by name.
+
+        Packages the entire skill directory (SKILL.md, scripts/, assets/, config/)
+        into a ZIP for each skill name.
+
+        Args:
+            skill_names: List of skill names to export
+            tenant_id: Tenant ID for skill lookup
+
+        Returns:
+            List of dicts with skill_name and skill_zip_base64
+        """
+        import base64
+
+        effective_tenant_id = tenant_id or self.tenant_id
+        results: List[Dict[str, str]] = []
+
+        for skill_name in skill_names:
+            local_skills_dir = self._local_skills_dir(effective_tenant_id)
+            skill_dir = _resolve_local_skill_path(
+                local_skills_dir,
+                skill_name,
+            )
+            if not os.path.isdir(skill_dir):
+                skill_info = skill_db.get_skill_by_name(skill_name, effective_tenant_id)
+                if not skill_info:
+                    logger.warning(
+                        f"Skill directory and DB record not found for export: {skill_name}"
+                    )
+                    continue
+                logger.warning(
+                    "Skill directory not found for export, rebuilding SKILL.md from DB snapshot: %s",
+                    skill_name,
+                )
+                self.skill_manager.save_skill(
+                    {
+                        "name": skill_info.get("name") or skill_name,
+                        "description": skill_info.get("description", ""),
+                        "content": skill_info.get("content", ""),
+                        "tags": skill_info.get("tags", []),
+                    },
+                    tenant_id=effective_tenant_id,
+                )
+                if not os.path.isdir(skill_dir):
+                    logger.warning(
+                        f"Failed to rebuild skill directory for export: {skill_name}"
+                    )
+                    continue
+
+            zip_buffer = io.BytesIO()
+            with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+                for root, dirs, files in os.walk(skill_dir):
+                    for file in files:
+                        file_path = os.path.join(root, file)
+                        if os.path.islink(file_path):
+                            continue
+                        rel_path = os.path.relpath(file_path, skill_dir)
+                        arcname = os.path.join(skill_name, rel_path)
+                        zf.write(file_path, arcname)
+
+            zip_buffer.seek(0)
+            zip_base64 = base64.b64encode(zip_buffer.read()).decode("utf-8")
+            results.append({"skill_name": skill_name, "skill_zip_base64": zip_base64})
+
+        return results
 
     def _delete_local_skill_files(
         self, skill_name: str, *, tenant_id: Optional[str]
