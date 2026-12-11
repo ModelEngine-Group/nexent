@@ -24,6 +24,8 @@ journey("CHAT-TURN-METRICS-D4-001", async ({ page, contract, expect }) => {
   };
   const summary = {
     status: "accepted",
+    display_id: "deferred:1",
+    display_scope: "turn_start",
     summary: { markdown: "Completed context summary" },
     history_tokens_before: 16000,
     history_tokens_after: 4000,
@@ -57,9 +59,11 @@ journey("CHAT-TURN-METRICS-D4-001", async ({ page, contract, expect }) => {
       const answer = { type: "final_answer", content: "Metrics answer" };
       const summaryFrame = (data: object) => ({ type: "history_summary", content: JSON.stringify(data) });
       messages.push({ role: "assistant", message_id: 2, message_index: 1, status: "completed",
-        message: [answer, summaryFrame({ ...summary, covered_through_message_id: 2 })], turn_metrics: metrics });
-      const frames = [{ type: "agent_new_run", content: "Metrics, please" }, answer,
-        summaryFrame({ status: "compacting" }), summaryFrame(summary),
+        message: [{ type: "history_summary_display", content: JSON.stringify(summary), unit_index: 0 },
+          { ...answer, unit_index: 1 }], turn_metrics: metrics });
+      const frames = [{ type: "agent_new_run", content: "Metrics, please" },
+        summaryFrame({ ...summary, status: "compacting", summary: undefined }), summaryFrame(summary), answer,
+        summaryFrame({ ...summary, display_id: "checkpoint:2", display_in_next_turn: true }),
         { type: "turn_metrics", content: { assistant_message_id: 2, turn_metrics: metrics } },
         { type: "agent_finish", content: "" }];
       return route.fulfill({ contentType: "text/event-stream", headers: { conversation_id: "101" },

@@ -21,8 +21,10 @@ import type { ModelParameterValue } from "@/types/modelParameterSettings";
 vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
   useTranslation: () => ({
-    t: (_key: string, fallback: unknown) =>
-      typeof fallback === "string" ? fallback : "请输入 0–2 的数字",
+    t: (key: string, fallback: unknown) =>
+      key === "modelProfile.clearParameter"
+        ? "清除"
+        : typeof fallback === "string" ? fallback : "请输入 0–2 的数字",
   }),
 }));
 
@@ -123,7 +125,11 @@ it("inherits until edited, preserves zero and decimals, then resets both overrid
     fireEvent.blur(topP);
     expect(changed).toHaveBeenLastCalledWith({ temperature: 2, top_p: value });
   }
-  await userEvent.click(panel.getByRole("button", { name: "恢复默认" }));
+  await userEvent.click(within(temperature.closest<HTMLElement>(".ant-input-number")!)
+    .getByRole("button", { name: "清除" }));
+  expect(changed).toHaveBeenLastCalledWith({ top_p: 1 });
+  await userEvent.click(within(topP.closest<HTMLElement>(".ant-input-number")!)
+    .getByRole("button", { name: "清除" }));
   expect(changed).toHaveBeenLastCalledWith({});
   expect(panel.getByRole("spinbutton", { name: "温度" })).toHaveValue("0.6");
   expect(panel.getByRole("spinbutton", { name: "Top P" })).toHaveValue("0.85");
@@ -143,7 +149,7 @@ it.each(["-0.1", "2.1"])(
     fireEvent.blur(input);
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(changed).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: "恢复默认" }));
+    await userEvent.click(screen.getByRole("button", { name: "清除" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   }
 );
@@ -262,10 +268,10 @@ it("restoring discards an uncommitted numeric draft without submitting or saving
   const temperature = await screen.findByRole("spinbutton", { name: "温度" });
   await userEvent.click(temperature);
   fireEvent.change(temperature, { target: { value: "0.4" } });
-  const reset = screen.getByRole("button", { name: "恢复默认" });
+  const reset = screen.getByRole("button", { name: "清除" });
   expect(reset).toHaveAttribute("type", "button");
   await userEvent.click(reset);
-  expect(changed.mock.calls).toEqual([[{}]]);
+  expect(changed).not.toHaveBeenCalled();
   expect(submitted).not.toHaveBeenCalled();
   expect(screen.getByRole("textbox", { name: "Composer draft" })).toHaveValue(
     "Keep this draft"

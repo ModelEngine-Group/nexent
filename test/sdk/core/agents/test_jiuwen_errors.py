@@ -14,6 +14,7 @@ from openjiuwen.core.foundation.llm.schema.message import ToolMessage
 from openjiuwen.core.single_agent.ability_manager import AbilityManager
 from openjiuwen.core.single_agent.rail.base import ToolCallInputs
 
+from nexent.core.agents.context.execution_history import ExecutionHistory
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
@@ -74,6 +75,33 @@ def test_resource_completion_forwards_matched_provider_identity(adapter, mocker,
     assert "actual failure" not in result["result"]
     assert callback.args[2]
     adapter.context_bridge.completed_tool.assert_called_once()
+
+
+@pytest.mark.parametrize("register_reader", [True, False])
+def test_long_native_tool_result_registers_an_output_reference_only_with_reader(adapter, mocker, register_reader):
+    adapter.execution_history = ExecutionHistory()
+    adapter.context_bridge = mocker.Mock(recoverable_tool_results={})
+    if register_reader:
+        adapter.business_tools["read_execution_output"] = mocker.Mock()
+    arguments = {"key": "report"}
+    adapter.events.calls.append(ToolCall(provider_call_id="result-call", name="local", index=0,
+                                        raw_arguments=json.dumps(arguments), parsed_arguments=arguments))
+    output = "audit record " * 250
+    with adapter._observe_tool("local", arguments):
+        adapter._resource_result(output)
+
+    events = [json.loads(event) for event in adapter.run_info.observer.get_cached_message()]
+    result = next(event for event in events if event["type"] == "tool_result")
+    assert result["result"] == output and result["provider_call_id"] == "result-call"
+    records = adapter.context_bridge.recoverable_tool_results
+    if register_reader:
+        key = records["result-call"]
+        assert adapter.execution_history.get(key).fields == {"OUTPUT": output}
+        fact = next(event for event in events if event["type"] == "execution_result")
+        assert json.loads(fact["content"]) == {"execution_key": key}
+    else:
+        assert records == {}
+        assert all(event["type"] != "execution_result" for event in events)
 
 
 @pytest.mark.asyncio

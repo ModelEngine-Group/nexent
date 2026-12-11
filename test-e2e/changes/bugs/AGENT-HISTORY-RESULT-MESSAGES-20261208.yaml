@@ -1,0 +1,42 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-HISTORY-RESULT-MESSAGES-20261208
+  change_type: bugfix
+  bug_id: AGENT-HISTORY-RESULT-MESSAGES-20261208
+  title: Keep execution history in the active Core message format
+  description: Reuse ordinary conversation messages in history summaries and overflow recovery.
+  observed_behavior: Execution logs can enter model input as completed_action_history and models can echo those records as replies.
+  expected_behavior: CodeAgent uses RESULT for known executions. Jiuwen preserves root native call/result pairs and explicit unknown-result diagnostics. Child and unbound execution logs remain stored. Summary requests and shards reuse the same message format.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: Existing history acceptance expected the old execution wrapper and did not require the two Core message formats at summary and overflow boundaries.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-171, JIUWEN-CONTEXT]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AGENT-HISTORY-D3-001, CONTEXT-POST-RESPONSE-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - Keep actual CodeAgent results in RESULT with protocol repair enabled and disabled.
+      - Retain root Jiuwen pairs, omit nested records, and represent missing results without implying execution success.
+      - Preserve execution message grouping and sequential summary requests for both Cores.
+    test_selectors:
+      - test/sdk/core/agents/test_history_rendering_v282.py
+      - test/sdk/core/agents/test_persisted_codeagent_actions.py
+      - test/sdk/core/agents/test_context_message_format.py
+      - test/sdk/core/agents/test_agent_request_recovery.py
+      - test/sdk/core/agents/test_run_local_completion.py
+      - test/backend/database/test_conversation_history_stopped.py
+    reason: Existing rendering and recovery unit suites cover the branch behavior. The existing controlled-provider D3 case covers requests at the HTTP boundary.
+  notes: >-
+    Baseline c218b5c0. Use the current F-171 and JIUWEN-CONTEXT contracts.
+    Preserve raw results, authorized recall, and the output filter for legacy history.
+    AGENT-HISTORY-D3-001 requires a deployed real model, result storage and Phoenix; report it separately from controlled-provider evidence.

@@ -115,6 +115,43 @@ beforeEach(() => {
 });
 
 describe('citation click-highlight feature gate', () => {
+  it('UT-FE-AUTO-A1A182D995AD0FC8 hides unresolved citations and resolves late matching sources', () => {
+    h.aui.message.content = [{ type: 'text', text: 'Answer [[a1]]' }];
+    const missing = render(<Cite citekey="a1" />);
+    expect(h.citeMarkerProps).toHaveLength(0);
+    expect(h.open).not.toHaveBeenCalled();
+    missing.unmount();
+
+    h.aui.message.content = [
+      ...h.aui.message.content,
+      { type: 'source', citeIndex: 1, toolSign: 'b', title: 'Other tool' },
+    ];
+    const otherTool = render(<Cite citekey="a1" />);
+    expect(h.citeMarkerProps).toHaveLength(0);
+    otherTool.unmount();
+
+    h.aui.message.content = [
+      ...h.aui.message.content,
+      { type: 'source', citeIndex: 1, toolSign: 'a', title: 'Actual source' },
+    ];
+    const resolved = render(<Cite citekey="a1" />);
+    expect(h.citeMarkerProps).toHaveLength(1);
+    expect(h.citeMarkerProps[0].title).toBe('Actual source');
+    h.citeMarkerProps[0].onClick(null);
+    expect(h.open.mock.calls.at(-1)![0].selectedCitationKey).toBe('a1');
+    resolved.unmount();
+
+    h.citeMarkerProps.length = 0;
+    h.aui.message.content = [
+      { type: 'text', text: 'Legacy [[1]]' },
+      { type: 'source', citeIndex: 1, toolSign: 'a', title: 'Actual source' },
+    ];
+    render(<Cite citekey="1" />);
+    expect(h.citeMarkerProps).toHaveLength(1);
+    h.citeMarkerProps[0].onClick(null);
+    expect(h.open.mock.calls.at(-1)![0].selectedCitationKey).toBe('a1');
+  });
+
   it('UT-FE-AUTO-A1A182D995AD0FC8 preserves citation selection while gating sentence context', () => {
     h.aui.message.content = [
       { type: 'text', text: 'First sentence. Highlight this sentence[[a1]]' },
@@ -159,8 +196,12 @@ describe('citation click-highlight feature gate', () => {
     ];
     h.open.mockClear();
     h.citeMarkerProps.length = 0;
-    const citation = render(<Cite citekey="a45" />);
+    const firstCitation = render(<Cite citekey="a45" />);
     expect(h.citeMarkerProps[0].displayIndex).toBe(1);
+    firstCitation.unmount();
+    h.citeMarkerProps.length = 0;
+    const citation = render(<Cite citekey="a44" />);
+    expect(h.citeMarkerProps[0].displayIndex).toBe(45);
     h.citeMarkerProps[0].onClick(null);
     let selection = h.open.mock.calls.at(-1)![0];
     expect(selection.sources).toHaveLength(45);
@@ -180,7 +221,7 @@ describe('citation click-highlight feature gate', () => {
     expect(aside()).toHaveAttribute('data-source-page', '3');
     expect(sourceCards()).toHaveLength(5);
     expect(
-      panel.container.querySelector('[data-citation-key="a45"]'),
+      panel.container.querySelector('[data-citation-key="a44"]'),
     ).toHaveAttribute('data-citation-selected', 'true');
     expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledWith({
       behavior: 'smooth',
@@ -201,7 +242,7 @@ describe('citation click-highlight feature gate', () => {
     );
     expect(aside()).toHaveAttribute('data-source-page', '3');
     expect(
-      panel.container.querySelector('[data-citation-key="a45"]'),
+      panel.container.querySelector('[data-citation-key="a44"]'),
     ).toHaveAttribute('data-citation-selected', 'true');
     citation.unmount();
     h.citeMarkerProps.length = 0;

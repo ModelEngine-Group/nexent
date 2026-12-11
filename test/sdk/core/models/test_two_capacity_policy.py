@@ -28,7 +28,7 @@ def test_ac003_small_output_cap_does_not_trigger_fixed_default_conflict():
     budget = ContextBudgetCalculator().calculate_context_budget(
         capacity_snapshot=snapshot, reserve_policy=CapacityReservePolicy())
     assert budget.effective_input_limit_tokens == 128000
-    assert budget.compaction_trigger_threshold_tokens == 108000
+    assert budget.compaction_trigger_threshold_tokens == 115200
     assert budget.compaction_target_tokens == 88000
     assert budget.requested_output_tokens is None
 

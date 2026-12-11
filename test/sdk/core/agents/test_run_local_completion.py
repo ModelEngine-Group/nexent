@@ -17,6 +17,7 @@ from test_jiuwen_model_service import saved_profile as saved_profile
 from nexent.core.agents.context import ContextItem, ContextItemInput, ContextManager, ContextManagerConfig
 from nexent.core.agents.cores.jiuwen.context import SummaryModel
 from nexent.core.agents.cores.jiuwen.model import JiuwenServiceModel
+from nexent.core.agents.cores.jiuwen.protocol import PROTOCOL_INSTRUCTION
 from nexent.core.agents.cores.smolagents.context import ManagedContextRuntime
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.model_service.compatibility.legacy_chat_model import LegacyChatModel
@@ -119,6 +120,107 @@ def setup_core(core, profile, counts, *, retry=False, history=True):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("core, text_protocol", [
+    ("jiuwen", False), ("jiuwen", True), ("smolagents", False),
+], ids=["jiuwen-native", "jiuwen-text", "smolagents"])
+async def test_explicit_overflow_rebuilds_the_same_step_with_current_task_intact(
+    saved_profile, core, text_protocol, monkeypatch
+):
+    if text_protocol:
+        caps = saved_profile.capabilities
+        saved_profile = saved_profile.model_copy(update={
+            "capabilities": caps.model_copy(update={"tools": caps.tools.model_copy(update={"status": "unsupported"})}),
+        })
+    sender, runtime, model, state = setup_core(core, saved_profile, (1, 1))
+    statuses = []
+    runtime.context_manager.config.defer_completed_turn_compaction = True
+    runtime.context_manager.config.history_summary_status_sink = statuses.append
+    original = sender.invoke
+
+    def invoke(request, **kwargs):
+        if not sender.bodies:
+            sender.bodies.append(json.loads(request.body_bytes))
+            raise ModelTransportError("HTTP_STATUS_ERROR", response=RawHttpResponse(
+                400, {}, b'{"error":{"code":"context_length_exceeded"}}',
+            ))
+        return original(request, **kwargs)
+
+    monkeypatch.setattr(sender, "invoke", invoke)
+    if core == "jiuwen":
+        model.text_protocol = text_protocol
+        model.context_recovery = runtime
+        await model.invoke([{"role": "system", "content": "FIXED_POLICY"},
+                            {"role": "user", "content": state.query}])
+    else:
+        prepared = runtime.prepare_step(model=model, memory=state, current_run_start_idx=0)
+        response = model(prepared.messages)
+        response.nexent_context_accepted = True
+        runtime.complete_step(model=model, memory=state, current_run_start_idx=0, response=response)
+
+    assert len(sender.bodies) == 3
+    assert sender.summary_count == 1
+    final = json.dumps(sender.bodies[-1], ensure_ascii=False)
+    assert all(text in final for text in ("LOCAL_COMPACT_VIEW", "CURRENT_TASK", "FIXED_POLICY"))
+    if text_protocol:
+        assert PROTOCOL_INSTRUCTION in str(sender.bodies[-1]["messages"][0]["content"])
+    assert "OLD_HISTORY_TASK" not in final
+    assert runtime.context_manager._agent_history.content["summary"]["markdown"] == "LOCAL_COMPACT_VIEW"
+    assert [event["status"] for event in statuses] == ["compacting", "ready", "accepted"]
+    assert statuses[-1]["persist_status"] == "not_configured"
+    assert statuses[-1]["trigger"] == "provider_overflow_recovery"
+    assert statuses[-1]["covered_through_message_id"] == 4
+    assert statuses[-1]["previous_summary_unit_id"] == 10
+    assert 0 <= statuses[-1]["history_tokens_after"] < statuses[-1]["history_tokens_before"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("core", ["jiuwen", "smolagents"])
+@pytest.mark.parametrize("overflow", ["none", "continuation", "explicit_window"])
+async def test_truncated_plain_text_continues_without_resending_tools(saved_profile, core, overflow, monkeypatch):
+    sender, runtime, model, state = setup_core(core, saved_profile, (1, 1))
+    original = sender.invoke
+
+    def invoke(request, **kwargs):
+        body = json.loads(request.body_bytes)
+        if len(sender.bodies) == 1 and overflow == "continuation":
+            sender.bodies.append(body)
+            raise ModelTransportError("HTTP_STATUS_ERROR", response=RawHttpResponse(
+                400, {}, b'{"error":{"code":"context_length_exceeded"}}',
+            ))
+        if sender.bodies:
+            return original(request, **kwargs)
+        sender.bodies.append(body)
+        finish = {"finish_reason": "length"}
+        if overflow == "explicit_window":
+            finish["finish_details"] = {"code": "context_length_exceeded"}
+        if body.get("stream"):
+            return [
+                SSEEvent(json.dumps({"choices": [{"index": 0, "delta": {"content": "The first sentence. "},
+                                                  "finish_reason": None}]})),
+                SSEEvent(json.dumps({"choices": [{"index": 0, "delta": {}, **finish}]})),
+                SSEEvent("[DONE]"),
+            ]
+        return RawHttpResponse(200, {}, json.dumps({"choices": [{
+            "index": 0, "message": {"role": "assistant", "content": "The first sentence. "},
+            **finish,
+        }]}).encode())
+
+    monkeypatch.setattr(sender, "invoke", invoke)
+    if core == "jiuwen":
+        model.context_recovery = runtime
+        response = await model.invoke([{"role": "user", "content": state.query}])
+    else:
+        prepared = runtime.prepare_step(model=model, memory=state, current_run_start_idx=0)
+        response = model(prepared.messages)
+
+    assert response.content == "The first sentence. VISIBLE_ACCEPTED_OUTPUT"
+    assert len(sender.bodies) == {"none": 2, "continuation": 4, "explicit_window": 3}[overflow]
+    assert "tools" not in sender.bodies[-1]
+    assert "The first sentence. " in json.dumps(sender.bodies[-1]["messages"])
+    assert runtime.context_manager._agent_continuation_used is True
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("core", ["jiuwen", "smolagents"])
 @pytest.mark.parametrize("retry", [False, True])
 async def test_actual_attempt_material_and_next_send_keep_uncovered_tail(saved_profile, core, retry):
@@ -148,14 +250,14 @@ async def test_actual_attempt_material_and_next_send_keep_uncovered_tail(saved_p
     summary_text = "\n".join(m["content"] if isinstance(m["content"], str) else
                              "".join(p.get("text", "") for p in m["content"] or [])
                              for m in summary_body["messages"])
-    material = summary_text.split("Conversation content to summarize:\n", 1)[1]
-    material = json.loads(material)
     actual = sender.bodies[1 if retry else 0]
-    assert material["input"] == {key: actual[key] for key in ("messages", "tools") if key in actual}
-    assert material["output"]["content"] == response.content_parts
-    assert material["output"]["finish_reason"] == response.finish_reason
-    assert "LATER_TOOL_RESULT" not in json.dumps(material) and "PRIVATE_THOUGHT" not in json.dumps(material)
-    assert json.dumps(material).count("PRIOR_PERSISTED_SUMMARY") == 1
+    assert summary_body["messages"][1:-2] == [m for m in actual["messages"] if m["role"] != "system"]
+    assert summary_body["messages"][-2]["role"] == "assistant"
+    assert response.content_parts[0]["text"] in str(summary_body["messages"][-2]["content"])
+    assert summary_body["messages"][-1]["role"] == "user"
+    assert "LATER_TOOL_RESULT" not in summary_text and "PRIVATE_THOUGHT" not in summary_text
+    assert summary_text.count("PRIOR_PERSISTED_SUMMARY") == 1
+    assert "<completed_action_history" not in summary_text
     assert runtime.context_manager.consume_history_summary_event() is None
     if core == "jiuwen":
         await model.invoke([*messages, {"role": "assistant", "content": "VISIBLE_ACCEPTED_OUTPUT"},
@@ -242,7 +344,7 @@ async def test_acceptance_cancellation_and_empty_results_never_leak_to_checkpoin
 
 
 @pytest.mark.asyncio
-async def test_native_transaction_closes_before_summary_and_later_result_stays_out_of_material(saved_profile):
+async def test_native_transaction_closes_before_summary_and_is_kept_as_a_pair(saved_profile):
     from test_jiuwen_model_service import TOOLS
 
     sender, runtime, model, state = setup_core("jiuwen", saved_profile, (70, 30))
@@ -255,8 +357,11 @@ async def test_native_transaction_closes_before_summary_and_later_result_stays_o
     await asyncio.wrap_future(runtime._maintenance_execution.future)
     assert sender.summary_count == 1
     summary = sender.bodies[-1]
-    source = json.dumps(summary)
-    assert "new-call" in source and "AFTER_ACCEPTED_TOOL" not in source
+    tool_calls = [call for message in summary["messages"] for call in message.get("tool_calls", ())]
+    outputs = [message for message in summary["messages"] if message["role"] == "tool"]
+    assert len(tool_calls) == 1 and tool_calls[0]["id"] == "new-call"
+    assert outputs == [{"role": "tool", "tool_call_id": "new-call", "content": "AFTER_ACCEPTED_TOOL"}]
+    assert "tools" not in summary and "tool_choice" not in summary
     assert "tools" in json.loads(model.observed_input.semantic_json)
     await model.invoke([*messages, {"role": "assistant", "content": "VISIBLE_ACCEPTED_OUTPUT", "tool_calls": [
         {"id": "new-call", "type": "function", "function": {"name": "add", "arguments": '{"a":2,"b":3}'}}]},
@@ -291,3 +396,93 @@ def test_optional_execution_view_failure_does_not_block_run_local_history(saved_
     assert runtime.context_manager._agent_history is not None
     assert sender.summary_count == 1 and "event=context_execution_view_failed" in caplog.text
     assert response.raw._agent_input is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("core", ["jiuwen", "smolagents"])
+@pytest.mark.parametrize("counts, deferred", [((69, 30), False), ((70, 30), True)])
+async def test_final_answer_defers_compaction_until_next_turn(saved_profile, core, counts, deferred):
+    async def complete_turn(runtime, model, state):
+        if core == "jiuwen":
+            answer = await model.invoke([{"role": "user", "content": state.query}])
+            runtime.close()
+            return runtime.finish_run(answer.content)
+        prepared = runtime.prepare_step(model=model, memory=state, current_run_start_idx=0)
+        answer = model(prepared.messages)
+        answer.nexent_context_accepted = True
+        state.steps.append(SimpleNamespace(is_final_answer=True))
+        runtime.complete_step(model=model, memory=state, current_run_start_idx=0, response=answer)
+        return runtime.finish_run(model=model, memory=state, current_run_start_idx=0, final_output=answer.content)
+
+    sender, runtime, model, state = setup_core(core, saved_profile, counts)
+    runtime.context_manager.config.defer_completed_turn_compaction = True
+    receipt = await complete_turn(runtime, model, state)
+    assert receipt == ({"status": "deferred"} if deferred else None)
+    assert len(sender.bodies) == 1
+    assert sender.summary_count == 0
+
+    sender, runtime, model, state = setup_core(core, saved_profile, (1, 1))
+    config = runtime.context_manager.config
+    config.defer_completed_turn_compaction = True
+    config.pending_history_summary_message_id = 4 if receipt is not None else None
+    statuses = []
+    config.history_summary_status_sink = statuses.append
+    assert await complete_turn(runtime, model, state) is None
+    if not deferred:
+        assert len(sender.bodies) == 1 and not statuses
+        return
+
+    assert len(sender.bodies) == 2
+    source, primary = (json.dumps(body) for body in sender.bodies)
+    assert all(text in source for text in ("OLD_HISTORY_TASK", "OLD_HISTORY_ANSWER", "PRIOR_PERSISTED_SUMMARY"))
+    assert "CURRENT_TASK" not in source
+    assert "LOCAL_COMPACT_VIEW" in primary and "CURRENT_TASK" in primary
+    assert "OLD_HISTORY_TASK" not in primary
+    assert [status["status"] for status in statuses] == ["compacting", "accepted"]
+    assert all(status["display_scope"] == "turn_start" for status in statuses)
+    assert statuses[-1]["covered_through_message_id"] == 4
+    assert statuses[-1]["previous_summary_unit_id"] == 10
+    assert 0 <= statuses[-1]["history_tokens_after"] < statuses[-1]["history_tokens_before"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["overflow", "deferred"])
+async def test_jiuwen_history_summary_sends_saved_native_pairs(saved_profile, mode, monkeypatch):
+    from test_context_message_format import records
+
+    sender, runtime, model, state = setup_core("jiuwen", saved_profile, (1, 1))
+    prior_summary, prior_turn = old_items()
+    history = prior_turn.content.copy()
+    history["execution_records"] = records(count=1)
+    prior_turn = ContextItem.from_input(ContextItemInput(id="old-turn", type="conversation_turn", content=history))
+    runtime.run_context = runtime.context_manager.prepare_items_context("", [prior_summary, prior_turn])
+    if mode == "deferred":
+        runtime.context_manager.config.pending_history_summary_message_id = 4
+    else:
+        model.context_recovery = runtime
+        original = sender.invoke
+
+        def reject_first(request, **kwargs):
+            if not sender.bodies:
+                sender.bodies.append(json.loads(request.body_bytes))
+                raise ModelTransportError("HTTP_STATUS_ERROR", response=RawHttpResponse(
+                    400, {}, b'{"error":{"code":"context_length_exceeded"}}',
+                ))
+            return original(request, **kwargs)
+
+        monkeypatch.setattr(sender, "invoke", reject_first)
+
+    answer = await model.invoke([{"role": "user", "content": state.query}])
+
+    assert answer.content == "VISIBLE_ACCEPTED_OUTPUT"
+    assert sender.summary_count == 1
+    summary = next(body for body in sender.bodies if "Conversation content to summarize:" in json.dumps(body))
+    assert "CURRENT_TASK" not in json.dumps(summary)
+    assert "result-0" not in summary["messages"][-1]["content"]
+    calls = [call for message in summary["messages"] for call in message.get("tool_calls", ())]
+    observations = [message for message in summary["messages"] if message["role"] == "tool"]
+    assert len(calls) == 1 and calls[0]["id"] == "step-a-call-0"
+    assert observations == [{"role": "tool", "tool_call_id": "step-a-call-0", "content": "result-0"}]
+    assert all(key not in summary for key in ("tools", "tool_choice", "parallel_tool_calls"))
+    final = json.dumps(sender.bodies[-1])
+    assert "LOCAL_COMPACT_VIEW" in final and "CURRENT_TASK" in final
