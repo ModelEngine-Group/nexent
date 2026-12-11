@@ -44,6 +44,7 @@ from management.services.permission.identity.groups import (
     batch_move_groups,
     _topmost_groups
 )
+from test.backend.configuration.helpers import system_config_snapshot
 # These imports are used in the patch decorators, not directly in the test functions
 
 
@@ -69,6 +70,15 @@ def mock_group_info():
         "parent_group_id": None,
         "group_path": "/123/"
     }
+
+
+@pytest.fixture(autouse=True)
+def _default_member_limit(monkeypatch):
+    """Group member writes read their limit from the managed system configuration."""
+    monkeypatch.setattr(
+        "management.services.permission.identity.groups.get_config_snapshot",
+        lambda: system_config_snapshot(),
+    )
 
 
 @pytest.fixture

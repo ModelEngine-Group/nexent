@@ -518,6 +518,12 @@ async def add_user_to_group_endpoint(
     except NotFoundException as exc:
         logger.warning(f"Group or user not found: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc))
+    except TenantResourceLimitError as exc:
+        logger.warning("Group member limit reached while adding a member: %s", exc)
+        return JSONResponse(
+            status_code=HTTPStatus.TOO_MANY_REQUESTS,
+            content=tenant_resource_limit_error_payload(exc),
+        )
     except ValidationError as exc:
         logger.warning(f"Group membership validation error: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
@@ -651,6 +657,12 @@ async def update_group_members_endpoint(
     except NotFoundException as exc:
         logger.warning(f"Group not found for member update: {group_id}")
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc))
+    except TenantResourceLimitError as exc:
+        logger.warning("Group member limit reached while setting members: %s", exc)
+        return JSONResponse(
+            status_code=HTTPStatus.TOO_MANY_REQUESTS,
+            content=tenant_resource_limit_error_payload(exc),
+        )
     except ValidationError as exc:
         logger.warning(f"Group members update validation error: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))

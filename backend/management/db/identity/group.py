@@ -491,13 +491,13 @@ def remove_group_subtrees(group_ids: List[int], updated_by: Optional[str] = None
     read and written.
 
     The subtree is collected under the tenant advisory lock that add_group,
-    modify_group and move_group_subtree take. A child or a relocated group
-    therefore either commits before the cascade and is removed with it, or
-    waits for the lock and finds its parent gone; it can no longer outlive the
-    parent it belongs to. A selection that spans several tenants, which only SU
-    can make, locks every tenant involved in one fixed order, so two such
-    selections always lock in the same order and the whole cascade stays one
-    transaction.
+    modify_group, move_group_subtree and add_user_to_group take. A child, a
+    member or a relocated group therefore either commits before the cascade
+    and is removed with it, or waits for the lock and finds its parent gone;
+    it can no longer outlive the parent it belongs to. A selection that spans
+    several tenants, which only SU can make, locks every tenant involved in
+    one fixed order, so two such selections always lock in the same order and
+    the whole cascade stays one transaction.
 
     Args:
         group_ids (List[int]): Root group IDs to delete; descendants follow
@@ -574,9 +574,37 @@ def remove_group_subtrees(group_ids: List[int], updated_by: Optional[str] = None
         }
 
 
+def group_member_limit_error(current_count: int, limit: int) -> TenantResourceLimitError:
+    """
+    Build the structured rejection raised when a group cannot take another member.
+
+    Args:
+        current_count (int): Members the group holds, or the number requested
+        limit (int): Configured maximum number of members of one group
+
+    Returns:
+        TenantResourceLimitError: resource "group_members" with the limit and
+            the count that reached it, in the shape of the tenant group quota
+    """
+    return TenantResourceLimitError(
+        f"Group member limit reached: maximum {limit} members per group",
+        resource="group_members",
+        scope="group",
+        limit=limit,
+        current_count=current_count,
+    )
+
+
 def add_user_to_group(group_id: int, user_id: str, created_by: Optional[str] = None, db_session=None) -> int:
     """
-    Add user to group
+    Add user to group.
+
+    The member limit of the group (MAX_GROUP_MEMBERS) is checked inside the
+    tenant advisory lock, together with the count it is compared against. Two
+    requests that add the last free places of a group therefore run one after
+    the other, and the second one sees the member the first one committed.
+    The same lock is taken by the cascade delete of a group, so a membership
+    cannot be written to a group that is being deleted.
 
     Args:
         group_id (int): Group ID
@@ -586,8 +614,37 @@ def add_user_to_group(group_id: int, user_id: str, created_by: Optional[str] = N
 
     Returns:
         int: Created group user ID
+
+    Raises:
+        NotFoundException: When the group is not active, including when it was
+            deleted while this call waited for the lock
+        TenantResourceLimitError: When the group already holds MAX_GROUP_MEMBERS
+            members
     """
+    limit = get_config_snapshot().get("MAX_GROUP_MEMBERS")
     with get_db_session(db_session) if db_session is not None else get_db_session() as session:
+        # The lock is keyed by tenant, so the row is read once before locking.
+        # Only tenant_id is taken from this first read.
+        group = (
+            session.query(TenantGroupInfo)
+            .filter(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
+            .first()
+        )
+        if group is None:
+            raise NotFoundException(f"Group {group_id} not found")
+        _lock_tenant_groups(session, group.tenant_id)
+        # Decide on the row as committed before the lock was granted: a delete
+        # of this group may have committed while this call waited for the lock.
+        session.refresh(group)
+        if group.delete_flag != "N":
+            raise NotFoundException(f"Group {group_id} not found")
+        member_count = (
+            session.query(TenantGroupUser)
+            .filter(TenantGroupUser.group_id == group_id, TenantGroupUser.delete_flag == "N")
+            .count()
+        )
+        if member_count >= limit:
+            raise group_member_limit_error(member_count, limit)
         group_user = TenantGroupUser(group_id=group_id, user_id=user_id, created_by=created_by, updated_by=created_by)
         session.add(group_user)
         session.flush()  # To get the ID

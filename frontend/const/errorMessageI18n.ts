@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 /**
  * Error message utility with i18n support.
  *
@@ -19,6 +21,7 @@ const TENANT_RESOURCE_LIMIT_KEYS: Record<string, string> = {
   tenants: "tenantResources.limit.tenants",
   users: "tenantResources.limit.users",
   groups: "tenantResources.limit.groups",
+  group_members: "tenantResources.limit.groupMembers",
   agents: "tenantResources.limit.agents",
   administrators: "tenantResources.limit.administrators",
   super_admins: "tenantResources.limit.superAdmins",

@@ -7,16 +7,16 @@ the only way to show that a second writer really waits for the advisory lock
 and then reads what the first one committed.
 
 Opt in with RUN_POSTGRES_INTEGRATION=1 and the POSTGRES_* variables of a
-disposable server. Each test creates a database of its own there and drops it
-afterwards, so no existing database is read or changed.
+disposable server. Each test uses a scratch database of its own.
 """
 import os
 import threading
-import uuid
 from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 
 import pytest
+
+from test.backend.database.postgres_scratch import scratch_database
 
 pytestmark = pytest.mark.skipif(
     os.getenv("RUN_POSTGRES_INTEGRATION") != "1",
@@ -31,39 +31,17 @@ WAIT_FOR_LOCK_SECONDS = 1.0
 JOIN_TIMEOUT_SECONDS = 15
 
 
-def _connection_settings(dbname):
-    return {
-        "host": os.environ["POSTGRES_HOST"],
-        "port": os.environ["POSTGRES_PORT"],
-        "user": os.environ["POSTGRES_USER"],
-        "password": os.environ.get("NEXENT_POSTGRES_PASSWORD"),
-        "dbname": dbname,
-    }
-
-
-def _sql(statement):
-    from sqlalchemy import text
-
-    return text(statement)
-
-
 @pytest.fixture
 def database(monkeypatch):
     """A scratch database holding the two group tables, with the module's sessions bound to it."""
-    import psycopg2  # Only the opted-in tests need the driver
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
     from management.db.identity import group as group_db
     from test.backend.configuration.helpers import system_config_snapshot
 
-    scratch_name = f"nexent_group_lock_ut_{uuid.uuid4().hex[:12]}"
-    admin = psycopg2.connect(**_connection_settings(os.environ["POSTGRES_DB"]))
-    admin.autocommit = True
-    try:
-        with admin.cursor() as cursor:
-            cursor.execute(f'CREATE DATABASE "{scratch_name}"')
-        engine = create_engine("postgresql+psycopg2://", connect_args=_connection_settings(scratch_name))
+    with scratch_database("nexent_group_lock") as settings:
+        engine = create_engine("postgresql+psycopg2://", connect_args=settings)
         with engine.begin() as connection:
             connection.exec_driver_sql("CREATE SCHEMA nexent")
         group_db.TenantGroupInfo.__table__.create(engine)
@@ -93,10 +71,12 @@ def database(monkeypatch):
         )
         yield SimpleNamespace(session=owned_session, engine=engine)
         engine.dispose()
-    finally:
-        with admin.cursor() as cursor:
-            cursor.execute(f'DROP DATABASE IF EXISTS "{scratch_name}"')
-        admin.close()
+
+
+def _sql(statement):
+    from sqlalchemy import text
+
+    return text(statement)
 
 
 def _seed_group(database, group_id, group_path, tenant_id=TENANT):
@@ -112,9 +92,29 @@ def _seed_group(database, group_id, group_path, tenant_id=TENANT):
         )
 
 
-def _rows(database, statement, **params):
+def _seed_members(database, group_id, user_ids):
+    """Insert active membership rows of one group."""
+    from management.db.identity import group as group_db
+
+    with database.session() as session:
+        session.add_all(
+            group_db.TenantGroupUser(group_id=group_id, user_id=user_id, created_by="seed", updated_by="seed")
+            for user_id in user_ids
+        )
+
+
+def _rows(database, statement):
     with database.engine.connect() as connection:
-        return connection.execute(_sql(statement), params).all()
+        return connection.execute(_sql(statement)).all()
+
+
+def _set_member_limit(monkeypatch, limit):
+    from management.db.identity import group as group_db
+    from test.backend.configuration.helpers import system_config_snapshot
+
+    monkeypatch.setattr(
+        group_db, "get_config_snapshot", lambda: system_config_snapshot(MAX_GROUP_MEMBERS=limit)
+    )
 
 
 class _Worker(threading.Thread):
@@ -138,6 +138,37 @@ class _Worker(threading.Thread):
             raise self.error
 
 
+def _run_while_the_lock_is_held(holder, waiter):
+    """Start a writer that holds the tenant lock, then one that needs it.
+
+    The holder opens its transaction, calls lock_held.set() and must then call
+    the hold() it is given, which returns once the test releases the lock. The
+    waiter is started after lock_held is set. The function returns once the
+    waiter has been given a moment to finish on its own.
+    """
+    lock_held, release = threading.Event(), threading.Event()
+    state = SimpleNamespace(release=release)
+
+    def hold():
+        assert release.wait(JOIN_TIMEOUT_SECONDS), "the lock holder was never released"
+
+    holder_thread = _Worker("lock-holder", lambda: holder(lock_held, hold))
+    holder_thread.start()
+    assert lock_held.wait(JOIN_TIMEOUT_SECONDS), "the lock holder never reached the lock"
+
+    waiter_thread = _Worker("lock-waiter", waiter)
+    waiter_thread.start()
+    waiter_thread.join(WAIT_FOR_LOCK_SECONDS)
+    state.holder, state.waiter = holder_thread, waiter_thread
+    return state
+
+
+def _finish(state):
+    state.release.set()
+    state.holder.finish()
+    state.waiter.finish()
+
+
 def test_cascade_delete_removes_a_child_created_by_the_previous_lock_holder(database):
     """A child created under a root while a cascade delete of that root is waiting is deleted with it.
 
@@ -148,10 +179,9 @@ def test_cascade_delete_removes_a_child_created_by_the_previous_lock_holder(data
     from management.db.identity import group as group_db
 
     _seed_group(database, 5, "/5/")
-    lock_held, release = threading.Event(), threading.Event()
     outcome = {}
 
-    def create_child():
+    def create_child(lock_held, hold):
         # add_group takes the tenant lock on this session and keeps it until
         # the transaction ends, exactly as a create request in flight would.
         with database.session() as session:
@@ -159,23 +189,14 @@ def test_cascade_delete_removes_a_child_created_by_the_previous_lock_holder(data
                 TENANT, "Child", created_by="admin-b", parent_group_id=5, db_session=session
             )
             lock_held.set()
-            assert release.wait(JOIN_TIMEOUT_SECONDS), "the create was never released"
+            hold()
 
     def cascade_delete():
         outcome["result"] = group_db.remove_group_subtrees([5], updated_by="admin-a")
 
-    creator = _Worker("create-child", create_child)
-    creator.start()
-    assert lock_held.wait(JOIN_TIMEOUT_SECONDS), "the create never reached its lock"
-
-    deleter = _Worker("cascade-delete", cascade_delete)
-    deleter.start()
-    # While the create holds the lock the cascade cannot have finished.
-    deleter.join(WAIT_FOR_LOCK_SECONDS)
-    assert deleter.is_alive(), "the cascade deleted without waiting for the tenant lock"
-    release.set()
-    creator.finish()
-    deleter.finish()
+    state = _run_while_the_lock_is_held(create_child, cascade_delete)
+    assert state.waiter.is_alive(), "the cascade deleted without waiting for the tenant lock"
+    _finish(state)
 
     assert outcome["result"]["deleted_group_ids"] == [5, outcome["child_id"]]
     assert outcome["result"]["deleted_count"] == 2
@@ -191,29 +212,87 @@ def test_cascade_delete_does_not_wait_for_the_lock_of_another_tenant(database):
     from management.db.identity import group as group_db
 
     _seed_group(database, 5, "/5/")
-    lock_held, release = threading.Event(), threading.Event()
 
-    def hold_the_other_tenant_lock():
+    def hold_the_other_tenant_lock(lock_held, hold):
         with database.session() as session:
             session.execute(
                 _sql("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
                 {"lock_key": f"tenant-group-limit:{OTHER_TENANT}"},
             )
             lock_held.set()
-            assert release.wait(JOIN_TIMEOUT_SECONDS), "the other tenant's writer was never released"
+            hold()
 
-    holder = _Worker("other-tenant-writer", hold_the_other_tenant_lock)
-    holder.start()
-    assert lock_held.wait(JOIN_TIMEOUT_SECONDS), "the other tenant's writer never took its lock"
-
-    deleter = _Worker("cascade-delete", lambda: group_db.remove_group_subtrees([5]))
-    deleter.start()
+    state = _run_while_the_lock_is_held(hold_the_other_tenant_lock, lambda: group_db.remove_group_subtrees([5]))
     try:
-        deleter.join(WAIT_FOR_LOCK_SECONDS * 5)
-        assert not deleter.is_alive(), "the cascade waited for the lock of another tenant"
+        state.waiter.join(WAIT_FOR_LOCK_SECONDS * 5)
+        assert not state.waiter.is_alive(), "the cascade waited for the lock of another tenant"
     finally:
-        release.set()
-        holder.finish()
-        deleter.finish()
+        _finish(state)
 
     assert _rows(database, "SELECT delete_flag FROM nexent.tenant_group_info_t WHERE group_id = 5") == [("Y",)]
+
+
+def test_member_added_while_a_cascade_delete_waits_is_unbound_with_the_group(database):
+    """A member whose add is in flight when the group is cascade-deleted is not left on the deleted group.
+
+    The add holds the tenant lock until it commits, so the cascade waits and
+    then removes the membership together with the group.
+    """
+    from management.db.identity import group as group_db
+
+    _seed_group(database, 5, "/5/")
+    outcome = {}
+
+    def add_member(lock_held, hold):
+        with database.session() as session:
+            group_db.add_user_to_group(5, "member-1", created_by="admin-b", db_session=session)
+            lock_held.set()
+            hold()
+
+    def cascade_delete():
+        outcome["result"] = group_db.remove_group_subtrees([5])
+
+    state = _run_while_the_lock_is_held(add_member, cascade_delete)
+    assert state.waiter.is_alive(), "the cascade deleted while a member was still being added"
+    _finish(state)
+
+    assert outcome["result"]["unbound_member_count"] == 1
+    assert _rows(database, "SELECT delete_flag FROM nexent.tenant_group_user_t WHERE user_id = 'member-1'") == [("Y",)]
+
+
+def test_concurrent_member_adds_cannot_exceed_the_group_member_limit(database, monkeypatch):
+    """Two requests for the last free place of a group cannot both take it.
+
+    The member count is read inside the tenant lock, so the second request
+    sees the member the first one committed and is refused. Without the lock
+    both would count the same members and the group would end above its limit.
+    """
+    from contracts.errors.exceptions import TenantResourceLimitError
+    from management.db.identity import group as group_db
+
+    _set_member_limit(monkeypatch, 3)
+    _seed_group(database, 5, "/5/")
+    _seed_members(database, 5, ["member-1", "member-2"])
+    both_started = threading.Barrier(2)
+    outcomes = {}
+
+    def add(member_id):
+        both_started.wait(JOIN_TIMEOUT_SECONDS)
+        try:
+            with database.session() as session:
+                outcomes[member_id] = group_db.add_user_to_group(5, member_id, created_by="admin", db_session=session)
+        except TenantResourceLimitError as error:
+            outcomes[member_id] = error
+
+    threads = [_Worker(member_id, lambda member_id=member_id: add(member_id)) for member_id in ("member-3", "member-4")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.finish()
+
+    refused = [result for result in outcomes.values() if isinstance(result, TenantResourceLimitError)]
+    assert len([result for result in outcomes.values() if isinstance(result, int)]) == 1
+    assert len(refused) == 1
+    assert (refused[0].limit, refused[0].current_count) == (3, 3)
+    assert _rows(database, "SELECT count(*) FROM nexent.tenant_group_user_t WHERE delete_flag = 'N'") == [(3,)]
+

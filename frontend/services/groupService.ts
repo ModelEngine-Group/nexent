@@ -345,6 +345,9 @@ export interface AddUserToGroupsResultItem {
   already_member?: boolean;
   /** Present instead of the membership fields when that one group failed. */
   error?: string;
+  /** Present when the failure is a resource limit: its error code and details. */
+  code?: string;
+  details?: Record<string, unknown> | null;
 }
 
 /**

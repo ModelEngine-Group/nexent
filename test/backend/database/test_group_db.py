@@ -748,6 +748,11 @@ def test_add_user_to_group_success(monkeypatch, mock_session):
     """Test successfully adding user to group"""
     session, _ = mock_session
     session.add = MagicMock()
+    # The add reads the group for the tenant lock, then counts its members.
+    session.query.side_effect = [
+        _make_query(first=MockTenantGroupInfo(group_id=123))[0],
+        _make_query(count=0)[0],
+    ]
 
     mock_group_user = MockTenantGroupUser()
     mock_group_user.group_user_id = 456

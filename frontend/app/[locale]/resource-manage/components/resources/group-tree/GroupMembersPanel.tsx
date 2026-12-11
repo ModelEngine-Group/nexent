@@ -307,18 +307,27 @@ export default function GroupMembersPanel({
    *
    * The backend endpoint is user-centric (1 user -> N groups) and reports a
    * per-group `error` row instead of failing the whole call, so the users are
-   * looped here and the failed rows of all users are counted together.
+   * looped here and the failed rows of all users are counted together. A
+   * group that is full is a resource limit: its message names the limit, so
+   * it is shown instead of the bare count of failed additions.
    */
   const handleAdd = async () => {
     if (selectedUserIds.length === 0 || targetGroupIds.length === 0) return;
     setSubmitting(true);
     try {
       let failed = 0;
+      let limitMessage: string | null = null;
       for (const userId of selectedUserIds) {
         const results = await addUserToGroups(userId, targetGroupIds);
-        failed += results.filter((item) => Boolean(item.error)).length;
+        for (const item of results) {
+          if (!item.error) continue;
+          failed += 1;
+          limitMessage = limitMessage || getTenantResourceLimitMessage(item, t);
+        }
       }
-      if (failed > 0) {
+      if (limitMessage) {
+        message.error(limitMessage);
+      } else if (failed > 0) {
         message.warning(
           t("tenantResources.groups.batchAddPartialFailed", { count: failed })
         );

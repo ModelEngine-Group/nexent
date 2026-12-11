@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Union
 from contracts.constants.constants import DEFAULT_GROUP_ID
 from contracts.errors.exceptions import (
     NotFoundException,
+    TenantResourceLimitError,
     UnauthorizedError,
     ValidationError,
 )
@@ -25,6 +26,7 @@ from management.db.identity.group import (
     add_user_to_group,
     check_user_in_group,
     count_users_by_group_ids,
+    group_member_limit_error,
     modify_group,
     move_group_subtree,
     query_group_ids_by_user,
@@ -41,6 +43,7 @@ from management.db.identity.group import (
 from management.db.identity.user_tenant import get_user_tenant_by_user_id, get_user_tenant_in_tenant
 from management.services.permission.identity import tenants as tenant_service
 from management.services.permission.identity.display import enrich_cas_usernames
+from infrastructure.system_configuration.runtime import get_config_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -949,7 +952,10 @@ def add_user_to_groups(user_id: str, group_ids: List[int], current_user_id: str)
         current_user_id (str): Current user ID performing the action
 
     Returns:
-        List[Dict[str, Any]]: List of group membership results
+        List[Dict[str, Any]]: List of group membership results. A group the
+            user could not be added to carries "error" with the reason; when
+            the reason is the member limit, the row also carries the "code"
+            and "details" of that limit
 
     Raises:
         UnauthorizedError: When user doesn't have permission
@@ -962,11 +968,17 @@ def add_user_to_groups(user_id: str, group_ids: List[int], current_user_id: str)
             results.append(result)
         except Exception as e:
             logger.error(f"Failed to add user {user_id} to group {group_id}: {str(e)}")
-            results.append({
+            failed = {
                 "group_id": group_id,
                 "user_id": user_id,
                 "error": str(e)
-            })
+            }
+            if isinstance(e, TenantResourceLimitError):
+                # The structured limit lets the caller name the maximum instead
+                # of only learning that this group failed.
+                failed["code"] = e.code
+                failed["details"] = e.details
+            results.append(failed)
 
     return results
 
@@ -986,6 +998,9 @@ def update_group_members(group_id: int, user_ids: List[str], current_user_id: st
     Raises:
         NotFoundException: When group not found
         UnauthorizedError: When user doesn't have permission
+        TenantResourceLimitError: When the requested list holds more users
+            than MAX_GROUP_MEMBERS, or when another writer fills the group
+            while the list is being applied
     """
     # Check current user permission
     user_info = get_user_tenant_by_user_id(current_user_id)
@@ -1004,6 +1019,13 @@ def update_group_members(group_id: int, user_ids: List[str], current_user_id: st
     # Convert target user_ids to set for comparison
     target_user_ids = set(user_ids)
 
+    # The request names the complete member list. A list longer than the
+    # member limit can never be the outcome, so it is refused before any
+    # membership is changed instead of being cut off at the limit.
+    limit = get_config_snapshot().get("MAX_GROUP_MEMBERS")
+    if len(target_user_ids) > limit:
+        raise group_member_limit_error(len(target_user_ids), limit)
+
     # Find users to add and remove
     users_to_add = target_user_ids - current_user_ids
     users_to_remove = current_user_ids - target_user_ids
@@ -1016,6 +1038,10 @@ def update_group_members(group_id: int, user_ids: List[str], current_user_id: st
         try:
             add_user_to_single_group(group_id, user_id, current_user_id)
             added_count += 1
+        except TenantResourceLimitError:
+            # Another writer filled the group after the check above. A count
+            # smaller than requested would present a partial list as the result.
+            raise
         except Exception as e:
             logger.error(f"Failed to add user {user_id} to group {group_id}: {str(e)}")
 

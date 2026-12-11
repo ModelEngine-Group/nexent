@@ -9,6 +9,13 @@ from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 ROOT = Path(__file__).resolve().parents[3]
 MERGED = ROOT / "deploy/sql/migrations/v2.9.0_merged_migrations.sql"
 
+# Catalog keys that were added after the v2.9.0 bundle was frozen. The bundle
+# is immutable, so each of them is seeded by the versioned migration named
+# here; test_group_member_limit_migration.py checks those files.
+LATER_SEEDS = {"MAX_GROUP_MEMBERS": "v2.9.1_025_group_member_limit_config.sql"}
+
+SEED_ROW = r"\('([A-Z_]+)',\s*'([^']+)'::jsonb\)"
+
 
 def _section(name: str) -> str:
     """Read one historical source section out of the consolidated bundle."""
@@ -31,10 +38,15 @@ def _su_migration() -> str:
 
 def test_sql_seed_matches_the_shared_catalog_exactly():
     sql = _migration()
-    seeds = dict(re.findall(r"\('([A-Z_]+)',\s*'([^']+)'::jsonb\)", sql))
+    seeds = dict(re.findall(SEED_ROW, sql))
+    bundled_defaults = {
+        key: value
+        for key, value in {**EXPECTED_DEFAULTS, "MAX_SUPER_ADMIN_COUNT": 1}.items()
+        if key not in LATER_SEEDS
+    }
     expected = {
         key: str(value).lower() if isinstance(value, bool) else str(value)
-        for key, value in {**EXPECTED_DEFAULTS, "MAX_SUPER_ADMIN_COUNT": 1}.items()
+        for key, value in bundled_defaults.items()
     }
 
     assert seeds == expected
