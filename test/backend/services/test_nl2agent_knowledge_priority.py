@@ -111,6 +111,7 @@ async def test_later_rejected_batch_preserves_earlier_native_coverage(setup_poli
     monkeypatch.setattr(shared_flow, "read_resource_state", AsyncMock(side_effect=lambda scope: state))
     monkeypatch.setattr(shared_flow, "update_resource_state", update)
     monkeypatch.setattr(flow.legacy, "_load_installed_resource_catalog", AsyncMock(return_value=catalog))
+    monkeypatch.setattr(flow.legacy, "_load_internal_uninstalled_resource_catalog", AsyncMock(return_value=[]))
     await flow.verify(setup_policy, "first", [VerificationCheck(requirement_id="r", accepted=["tool:2"])])
     assert state["requirements"]["r"]["verification_offset"] == 6
     result = await flow.verify(setup_policy, state["batch"]["id"], [VerificationCheck(requirement_id="r", accepted=[])])

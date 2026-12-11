@@ -1111,13 +1111,24 @@ class TestListAllTools:
         assert result[0]["params"] == []  # default value
 
 
+@pytest.fixture
+def shared_catalog_ids(monkeypatch):
+    from management.services.skill import shared_tool
+
+    lookup = Mock(return_value=set())
+    monkeypatch.setattr(shared_tool, "shared_catalog_tool_ids", lookup)
+    return lookup
+
+
+@pytest.mark.usefixtures("shared_catalog_ids")
 class TestListAllToolsWithLabels:
     """Test list_all_tools with the labels parameter exercising the real function body."""
 
     @patch_import_context('management.services.tool.configuration.get_local_tools_description_zh')
     @patch_import_context('management.services.tool.configuration.query_all_tools')
-    async def test_list_all_tools_without_labels(self, mock_query, mock_descriptions):
-        """list_all_tools without labels calls query_all_tools."""
+    async def test_list_all_tools_without_labels(self, mock_query, mock_descriptions, shared_catalog_ids):
+        """Mark a shared Local Tool in the unfiltered catalog."""
+        shared_catalog_ids.return_value = {1}
         mock_query.return_value = [
             {"tool_id": 1, "name": "t1", "description": "d1", "source": "local",
              "params": [], "inputs": "{}", "is_available": True, "create_time": "", "usage": ""}
@@ -1129,6 +1140,8 @@ class TestListAllToolsWithLabels:
 
         assert len(result) == 1
         assert result[0]["tool_id"] == 1
+        assert result[0]["config_source"] == "tool"
+        shared_catalog_ids.assert_called_once_with("tenant1", [1])
         mock_query.assert_called_once_with("tenant1")
 
     @patch_import_context('management.services.tool.configuration.get_user_email_map')
@@ -4262,6 +4275,7 @@ class TestGetLocalToolsDescriptionZh:
         assert tool_info["description_zh"] is None
 
 
+@pytest.mark.usefixtures("shared_catalog_ids")
 class TestGetLocalToolsDescriptionZhCoverage:
     """Additional tests for description_zh coverage in get_local_tools and list_all_tools."""
 
@@ -6131,6 +6145,7 @@ def test_aidp_catalog_optional_candidates_are_numeric_and_following(mocker):
     assert params["vector_candidates"]["constraints"]=={"ge":1,"le":500}
     assert params["graph_reranking_enable"]["type"]=="boolean"
 
+@pytest.mark.usefixtures("shared_catalog_ids")
 class TestDeepSeekSearchConfiguration:
     @pytest.mark.asyncio
     async def test_stale_catalog_uses_current_parameter_names_and_tooltip(self):

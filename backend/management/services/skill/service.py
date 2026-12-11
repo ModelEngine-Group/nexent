@@ -12,7 +12,6 @@ import zipfile
 from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Union
 
-from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from contracts.constants.environment import ROOT_DIR
 from infrastructure.rdb.client import get_db_session
 from infrastructure.skill_execution import read_skill_directory, skill_bundle_digest
@@ -23,6 +22,7 @@ from contracts.errors.exceptions import AppException, ForbiddenError, ResourceBi
 from management.db.identity.group import query_group_ids_by_user
 from management.db.skill import repository as skill_db
 from management.services.skill.local_config import SkillConfigPaths
+from management.services.skill.official_archive import invalid_official_skill_manifest, resolve_official_skill_tool
 from management.services.skill.yaml_cache import skill_yaml_cache
 from nexent.skills import SkillManager
 from nexent.skills.skill_loader import SkillLoader
@@ -32,45 +32,6 @@ from nexent.skills.upload import normalize_skill_upload
 logger = logging.getLogger(__name__)
 _SKILL_UPDATE_FORBIDDEN_MESSAGE = "Not authorized to update this skill"
 _SKILL_ACCESS_UPDATE_FORBIDDEN_MESSAGE = "Not authorized to update skill access"
-
-
-def _invalid_official_skill_manifest(package_name: str) -> AppException:
-    return AppException(
-        ErrorCode.COMMON_VALIDATION_ERROR,
-        "Official Skill archive must declare its package name and one Local Tool",
-        details={"skill_name": package_name, "reason": "invalid_official_skill_manifest"},
-    )
-
-
-def _resolve_official_skill_tool(package_name: str, manifest: dict, tenant_id: str) -> list[int]:
-    tools = manifest.get("allowed_tools")
-    if (
-        manifest.get("name") != package_name
-        or not isinstance(tools, list)
-        or len(tools) != 1
-        or not isinstance(tools[0], str)
-        or not tools[0].strip()
-    ):
-        raise _invalid_official_skill_manifest(package_name)
-
-    tool_name = tools[0].strip()
-    matches = (
-        skill_db.find_available_local_tool_ids(tool_name, tenant_id)
-        if tool_name not in SYSTEM_MANAGED_TOOL_NAMES
-        else []
-    )
-    if len(matches) == 1:
-        return matches
-
-    raise AppException(
-        ErrorCode.COMMON_VALIDATION_ERROR,
-        "Official Skill dependency must resolve to exactly one available tenant Local Tool",
-        details={
-            "skill_name": package_name,
-            "tool_name": tool_name,
-            "reason": "ambiguous_local_tool" if matches else "missing_local_tool",
-        },
-    )
 
 
 _UNSUPPORTED_PREVIEW_DIRECTORIES = frozenset(
@@ -652,7 +613,7 @@ class SkillService(SkillArchiveOperations):
                         expected = f"{official_package_name}/SKILL.md"
                         manifests = [path for path in manifests if path.replace("\\", "/") == expected]
                         if len(manifests) != 1:
-                            raise _invalid_official_skill_manifest(official_package_name)
+                            raise invalid_official_skill_manifest(official_package_name)
                     elif update:
                         manifests = [
                             path for path in manifests if "/" in path.replace("\\", "/")
@@ -671,7 +632,7 @@ class SkillService(SkillArchiveOperations):
                         )
             except (zipfile.BadZipFile, UnicodeDecodeError) as exc:
                 if official_package_name is not None:
-                    raise _invalid_official_skill_manifest(official_package_name) from exc
+                    raise invalid_official_skill_manifest(official_package_name) from exc
                 if update or isinstance(exc, UnicodeDecodeError):
                     raise
                 raise SkillException("Invalid ZIP archive")
@@ -697,7 +658,7 @@ class SkillService(SkillArchiveOperations):
                 parsed = SkillLoader.parse(text)
             except ValueError as exc:
                 if official_package_name is not None:
-                    raise _invalid_official_skill_manifest(official_package_name) from exc
+                    raise invalid_official_skill_manifest(official_package_name) from exc
                 if update and is_zip:
                     logger.warning("Could not parse SKILL.md from ZIP: %s", exc)
                 else:
@@ -731,8 +692,8 @@ class SkillService(SkillArchiveOperations):
         official_tool_ids = None
         if official_package_name is not None:
             if not is_zip or not tenant_id:
-                raise _invalid_official_skill_manifest(official_package_name)
-            official_tool_ids = _resolve_official_skill_tool(official_package_name, parsed or {}, tenant_id)
+                raise invalid_official_skill_manifest(official_package_name)
+            official_tool_ids = resolve_official_skill_tool(official_package_name, parsed or {}, tenant_id)
 
         data = {}
         if parsed is not None:

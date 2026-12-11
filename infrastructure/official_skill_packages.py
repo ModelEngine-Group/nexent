@@ -5,9 +5,6 @@
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
-from nexent.skills.skill_loader import SkillLoader
-
-
 OFFICIAL_SINGLE_TOOL_PACKAGES = frozenset({
     "analyze-image", "analyze-text-file", "run-shell-ssh", "search-datamate", "search-dify",
     "search-idata", "search-knowledge-base", "search-web-exa", "search-web-linkup", "search-web-tavily",
@@ -22,6 +19,8 @@ def read_official_declaration(directory, name):
     archive = Path(directory) / f"{name}.zip"
     if archive.is_symlink():
         return None
+    from nexent.skills.skill_loader import SkillLoader
+
     member = f"{name}/SKILL.md"
     try:
         with ZipFile(archive) as package:

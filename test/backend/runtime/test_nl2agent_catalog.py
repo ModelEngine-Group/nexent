@@ -22,7 +22,6 @@ def test_creator_catalog_reads_skill_schema_from_its_available_source(
             "local_field:\n  type: string\n  required: true\n", encoding="utf-8",
         )
     monkeypatch.setattr(nl2agent_catalog.environment, "CONTAINER_SKILLS_PATH", str(tmp_path))
-    monkeypatch.setattr(nl2agent_catalog.SkillManager, "_instance", None)
     records = {
         "tool_catalog": [], "mcp_names": set(), "policy": None,
         "skill_catalog": [{

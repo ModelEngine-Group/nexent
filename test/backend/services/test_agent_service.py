@@ -4248,9 +4248,10 @@ async def test_list_all_agent_info_impl_group_query_error_for_user_role(
     new_callable=AsyncMock,
 )
 @patch("management.services.agent.transfer.search_agent_info_by_agent_id")
+@patch("management.services.skill.shared_tool.redact_exported_tools")
 @pytest.mark.asyncio
 async def test_export_agent_by_agent_id_success(
-    mock_search_agent_info, mock_create_tool_config, mock_query_sub_agents_id
+    mock_redact_exported_tools, mock_search_agent_info, mock_create_tool_config, mock_query_sub_agents_id
 ):
     """
     Test successful export of agent information by agent ID.
@@ -4354,6 +4355,7 @@ async def test_export_agent_by_agent_id_success(
         )
 
     # Assert
+    mock_redact_exported_tools.assert_called_once_with("test_tenant", mock_tools)
     assert result.agent_id == 123
     assert result.tenant_id == "test_tenant"
     assert result.name == "Test Agent"
