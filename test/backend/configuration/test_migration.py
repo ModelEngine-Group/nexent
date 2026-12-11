@@ -12,7 +12,7 @@ MERGED = ROOT / "deploy/sql/migrations/v2.9.0_merged_migrations.sql"
 # Catalog keys that were added after the v2.9.0 bundle was frozen. The bundle
 # is immutable, so each of them is seeded by the versioned migration named
 # here; test_group_member_limit_migration.py checks those files.
-LATER_SEEDS = {"MAX_GROUP_MEMBERS": "v2.9.1_025_group_member_limit_config.sql"}
+LATER_SEEDS = {"MAX_GROUP_MEMBERS": "v2.9.1_022_group_hierarchy_and_members.sql"}
 
 SEED_ROW = r"\('([A-Z_]+)',\s*'([^']+)'::jsonb\)"
 

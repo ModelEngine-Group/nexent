@@ -1,10 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""The member limit of one group as the group service forwards it.
-
-The limit itself is applied by the database layer, which compares it against
-the requested member list inside the tenant lock. The service hands the whole
-list to that one write and passes its refusal on.
-"""
+"""The member limit of one group as the group service forwards it to the database layer."""
 import importlib.machinery
 import sys
 import types

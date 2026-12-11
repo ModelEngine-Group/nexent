@@ -127,11 +127,7 @@ def test_replace_group_members_reads_the_current_members_inside_the_tenant_lock(
 
 
 def test_replace_group_members_swaps_a_member_of_a_full_group(db):
-    """A group that already holds the maximum can still exchange one member for another.
-
-    The requested list is the outcome, so the limit is compared against its
-    length and not against the member count the group holds at this moment.
-    """
+    """A full group can exchange one member for another: the limit judges the requested list."""
     db.session.query.side_effect = _replace_queries(_Group(), ["u1", "u2", "u3"], removed=1)
 
     written = group_db.replace_group_members(5, ["u1", "u2", "u4"], operator_id="admin-a")

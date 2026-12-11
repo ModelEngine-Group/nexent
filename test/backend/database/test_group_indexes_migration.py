@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
-MIGRATION = ROOT / "deploy/sql/migrations/v2.9.1_024_group_indexes.sql"
+MIGRATION = ROOT / "deploy/sql/migrations/v2.9.1_022_group_hierarchy_and_members.sql"
 
 # Index name -> (table, column expression). Every index covers active rows only.
 EXPECTED_INDEXES = {
@@ -39,21 +39,25 @@ def test_group_index_migration_declares_every_lookup_index():
     assert _declared_indexes(sql) == {
         name: (table, columns, "delete_flag = 'N'") for name, (table, columns) in EXPECTED_INDEXES.items()
     }
-    # Nothing else is created, in particular no unique index: business
+    # No other index is created, in particular no unique index: business
     # uniqueness is enforced by the service, not by the database.
-    assert sql.count("CREATE ") == len(EXPECTED_INDEXES)
-    assert "UNIQUE" not in sql.upper()
+    assert sql.count("CREATE INDEX") == len(EXPECTED_INDEXES)
+    assert "UNIQUE INDEX" not in sql.upper()
 
 
 def test_group_index_migration_touches_no_existing_row():
-    """The migration only adds indexes; it changes no column and writes no data."""
+    """The index statements only add indexes; they change no column and write no data."""
+    sql = MIGRATION.read_text(encoding="utf-8")
     statements = "\n".join(
-        line for line in MIGRATION.read_text(encoding="utf-8").splitlines()
+        line for line in sql.splitlines()
         if not line.lstrip().startswith("--")
     )
+    # The merged file also carries the hierarchy columns and the member-limit
+    # seed; only the index statements are asserted here.
+    index_section = statements[statements.index("CREATE INDEX"):]
 
-    for keyword in ("ALTER TABLE", "UPDATE ", "DELETE ", "INSERT ", "DROP "):
-        assert keyword not in statements.upper(), keyword
+    for keyword in ("ALTER TABLE", "UPDATE ", "DELETE ", "DROP "):
+        assert keyword not in index_section.upper(), keyword
 
 
 @pytest.mark.skipif(

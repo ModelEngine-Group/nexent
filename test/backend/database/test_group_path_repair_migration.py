@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
-MIGRATION = ROOT / "deploy/sql/migrations/v2.9.1_023_group_path_repair.sql"
+MIGRATION = ROOT / "deploy/sql/migrations/v2.9.1_022_group_hierarchy_and_members.sql"
 TABLE = "nexent.tenant_group_info_t"
 
 # The columns the migration reads and writes, with the types of the real table.
@@ -112,7 +112,11 @@ class _SqliteStandIn(_Database):
         self.connection.execute(CREATE_TABLE_SQLITE)
 
     def apply(self, sql):
-        for statement in _statements(sql):
+        # Only the path repair statements (sections 3-4) are run: the merged
+        # file also declares columns and comments SQLite cannot parse, and
+        # seeds a configuration table this stand-in does not hold.
+        repair = "-- 3." + sql.split("-- 3.")[1].split("-- 5.")[0]
+        for statement in _statements(repair):
             self.connection.execute(statement.replace("::text", ""))
 
     def close(self):
@@ -125,10 +129,11 @@ class _PostgresDatabase(_Database):
     placeholder = "%s"
 
     def apply(self, sql):
-        # The migration runner includes the file with psql, which hands
-        # PostgreSQL the whole text in one message. Do the same, so the file is
-        # exercised exactly as it is deployed.
-        self.connection.cursor().execute(sql)
+        # The runner hands the whole file to psql as one text. The merged file
+        # also creates indexes and seeds the configuration table, which need
+        # the full schema; only the path repair statements are run here.
+        repair = "-- 3." + sql.split("-- 3.")[1].split("-- 5.")[0]
+        self.connection.cursor().execute(repair)
 
     def close(self):
         self.connection.close()

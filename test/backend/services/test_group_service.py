@@ -79,10 +79,7 @@ def mock_group_info():
 
 @pytest.fixture(autouse=True)
 def _default_member_limit(monkeypatch):
-    """Group member writes read their limit from the managed system configuration.
-
-    The limit is applied by the database layer, so the snapshot is installed there.
-    """
+    """The member limit is applied by the database layer, so the snapshot is installed there."""
     monkeypatch.setattr(
         "management.db.identity.group.get_config_snapshot",
         lambda: system_config_snapshot(),
@@ -946,11 +943,7 @@ def test_update_group_members_counts_a_repeated_user_once(
 @patch('management.services.permission.identity.groups.query_groups')
 @patch('management.services.permission.identity.groups.replace_group_members')
 def test_update_group_members_unauthorized_role(mock_replace_members, mock_query_groups, mock_get_user):
-    """A caller without a group management role writes nothing.
-
-    The memberships are written by one database call, so the caller has to be
-    authorized here rather than inside a per-member write.
-    """
+    """A caller without a group management role writes nothing."""
     mock_get_user.return_value = {
         "user_tenant_id": 2,
         "user_id": "plain_user",

@@ -5,7 +5,7 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-MIGRATION = ROOT / "deploy/sql/migrations/v2.9.1_022_group_hierarchy.sql"
+MIGRATION = ROOT / "deploy/sql/migrations/v2.9.1_022_group_hierarchy_and_members.sql"
 # The model file is read as source instead of being imported: importing it
 # here would couple this check to the module stubs other database tests install.
 MODEL = ROOT / "infrastructure/rdb/account_record.py"
@@ -56,8 +56,12 @@ def test_group_hierarchy_migration_backfills_only_rows_without_a_path():
     sql = MIGRATION.read_text(encoding="utf-8")
 
     updates = [part for part in sql.split(";") if f"UPDATE {TABLE}" in part]
-    assert len(updates) == 1
-    update = updates[0]
+    # The merged file also carries the top-level path repair update.
+    backfills = [
+        part for part in updates
+        if "parent_group_id = NULL" in part and "WITH RECURSIVE" not in part
+    ]
+    assert len(backfills) == 1
+    update = backfills[0]
     assert "SET group_path = '/' || group_id::text || '/'" in update
-    assert "parent_group_id = NULL" in update
     assert update.rstrip().endswith("WHERE group_path IS NULL")
