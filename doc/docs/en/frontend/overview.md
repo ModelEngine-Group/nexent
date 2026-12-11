@@ -19,7 +19,7 @@ frontend/
 │   └── [locale]/                 # Internationalization routes (zh/en)
 │       ├── newchat/              # Chat interface (assistant-ui)
 │       ├── agents/               # Agent configuration and debugging
-│       ├── agent-repository/     # Historical route to agent-space
+│       ├── resource-space/       # Unified resource repository
 │       ├── agent-space/          # Agent space
 │       ├── agent-tasks/          # Agent automation tasks
 │       ├── aidp-knowledges/      # Historical route to knowledges

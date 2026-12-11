@@ -60,7 +60,7 @@ export async function prepareWorkbench(page: Page, resourceCount = 1, options: {
     else if (request.method() !== "GET" && pathname !== "/api/groups/list" && pathname !== "/api/conversation/list" && !pathname.endsWith("/preview")) writes.push(pathname);
     let result: unknown = {};
     if (pathname === "/api/tenant_config/deployment_version") result = { deployment_version: "speed", app_version: "test", status: "success", enable_agent_workbench: true };
-    else if (pathname === "/api/user/current_user_info") result = { data: { user: { user_id: authorization.userId, tenant_id: authorization.tenantId, user_email: "fixture@nexent.test", user_role: "SPEED", auth_provider: "local", group_ids: [], permissions: authorization.permissions, accessiblePages: ["/", "/agents", "/workbench", "/newchat", "/skill-space", "/knowledge"] } } };
+    else if (pathname === "/api/user/current_user_info") result = { data: { user: { user_id: authorization.userId, tenant_id: authorization.tenantId, user_email: "fixture@nexent.test", user_role: "SPEED", auth_provider: "local", group_ids: [], permissions: authorization.permissions, accessiblePages: ["/", "/agents", "/workbench", "/newchat", "/resource-space", "/knowledge"] } } };
     else if (pathname === "/api/agent/workbench/bootstrap") result = { data: { schema_version: 3, modes: Object.fromEntries(["generic_chat", "single_agent_chat", "multi_agent_chat", "agent_create", "skill_create"].map(mode => [mode, { enabled: true }])), generic_agent: { agent_id: 1, version_no: 1, display_name: "Assistant", default_skill_resources: [] } } };
     else if (pathname === "/api/memory/config/load") result = { MEMORY_SWITCH: "N" };
     else if (pathname.endsWith("knowledge-capabilities")) result = { code: 0, data: capabilities };

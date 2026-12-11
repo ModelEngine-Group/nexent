@@ -107,7 +107,7 @@ NL2Agent 按用户和智能体保留最近 **3 个配置会话**。再次进入�
 - **知识库**提供可检索的业务资料。上传文档并等待就绪后，将知识库关联到智能体。具体步骤见[知识库配置](./knowledge-configuration.md)。
 - **技能**为一类任务提供操作指南，说明完成任务需要遵循的流程和要求。
 - **工具**负责执行具体操作。在“工具管理”中点击“点击添加工具”，可以从“本地工具”选择 Nexent 内置工具，也可以从“MCP 服务”选择已接入的工具。补齐工具的必填参数后，可在配置窗口运行“工具测试”。具体操作见[内置工具](./local-tools/index.md)和[MCP 服务接入](../integration/integration-in/mcp.md)。
-- **协作智能体**也称子智能体，用于承接主智能体委派的专项任务。可选用已发布的内部智能体或已接入的[外部 A2A Agent](./a2a-external.md)。
+- **协作智能体**也称子智能体，用于承接主智能体委派的专项任务。可选用已发布的内部智能体或已接入的[外部 A2A Agent](./a2a-configuration.md#a2a-client)。
 
 ![智能体资源配置区域与“添加工具”窗口](./assets/agent-configuration/agent-edit-resource.png)
 
@@ -153,7 +153,7 @@ NL2Agent 按用户和智能体保留最近 **3 个配置会话**。再次进入�
 ### 发布版本
 
 1. 确认草稿通过调试，并检查使用权限。
-2. 点击页面右上角的“发布”，在发布窗口填写本次版本信息并确认。需要让其他智能体通过 A2A 调用时，请启用高级设置中的“发布为 A2A Agent”。
+2. 需要让其他智能体通过 A2A 调用时，在“高级设置”中勾选“启用A2A”。点击页面右上角的“发布”，在发布窗口填写本次版本信息并确认。
 3. 发布成功后，进入“智能体发布”查看体验链接、API 调用示例和 A2A 接入信息。后续修改可以继续在草稿中调试，验证后再发布新版本。
 4. 需要比较或回滚历史版本时，打开[版本管理](#version-management)。
 
@@ -211,8 +211,8 @@ curl -N 'https://nexent.example.com/nb/v1/chat/run' \
 
 #### 通过 A2A 调用
 
-1. 发布时启用“发布为 A2A Agent”，然后在“智能体发布”的“A2A 链接”区域复制 Agent Card URL。如果页面展示的是相对路径，请将它与北向服务地址拼接成完整 URL。
-2. 调用方通过该 URL 读取 Agent Card，获取智能体能力、支持的协议和对应地址。也可以在另一套 Nexent 环境中[通过 URL 添加外部 A2A Agent](./a2a-external.md)，再将它作为协作智能体使用。
+1. 勾选“启用A2A”后发布智能体，然后在“智能体发布”的“A2A 链接”区域复制 Agent Card URL。如果页面展示的是相对路径，请将它与北向服务地址拼接成完整 URL。
+2. 调用方通过该 URL 读取 Agent Card，获取智能体能力、支持的协议和对应地址。另一套 Nexent 环境也可以[通过 URL 发现这个智能体](./a2a-configuration.md#discover-by-url)。
 3. 发送消息时，在请求头携带 `Authorization: Bearer YOUR_API_KEY`。REST 接入可以调用 `POST /nb/a2a/{endpoint_id}/message:send`，需要流式响应时使用 `message:stream`。JSON-RPC 接入使用 `POST /nb/a2a/{endpoint_id}/v1`，方法名为 `SendMessage` 或 `SendStreamingMessage`。
 
 以下是 REST 同步调用示例。将域名和 API Key 替换为实际值，填入发布页显示的 Endpoint ID，并在消息的 `parts` 中传入文本。
@@ -224,4 +224,4 @@ curl 'https://nexent.example.com/nb/a2a/YOUR_ENDPOINT_ID/message:send' \
   -d '{"message":{"role":"user","parts":[{"text":"YOUR_QUERY"}]}}'
 ```
 
-发布选项和协议端点见[《Agent 发布》的 A2A 小节](../integration/integration-out/agents-publish.md#publish-as-a2a)。
+发布步骤、认证与两种协议的请求示例见 [A2A 配置](./a2a-configuration.md#a2a-server)。

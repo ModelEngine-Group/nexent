@@ -34,6 +34,13 @@ def summarize_history(manager, messages, model, cancelled, *, deadline=None):
     return summarize_messages(messages, generate, cancelled=cancelled, deadline=deadline), attempts
 
 
+def history_token_estimates(before, after):
+    """Expose comparable token estimates for a history reduction."""
+    if 0 <= after < before:
+        return {"history_tokens_before": before, "history_tokens_after": after}
+    return {}
+
+
 def complete_agent_context(*, manager, response, model, cancelled, display=False, defer_to_next_turn=False,
                            completed_tool_results=()):
     """Summarize one accepted physical completion, only into a run-local view."""
@@ -93,18 +100,18 @@ def complete_agent_context(*, manager, response, model, cancelled, display=False
         if not adopted:
             return None
     finally:
-        if display:
-            if adopted:
-                manager._emit_history_summary_status("accepted", summary={"markdown": text}, **display_fields)
-            else:
-                manager._emit_history_summary_status("idle", **display_fields)
+        if display and not adopted:
+            manager._emit_history_summary_status("idle", **display_fields)
     manager._agent_summary_current = boundary.current
     metrics = root_turn_metrics()
-    if metrics is not None:
-        previous = getattr(manager, "_metrics_history_items", ())
-        before = manager.estimate_reusable_context(previous)
+    if metrics is not None or display:
+        before = manager.estimate_reusable_context(manager._selected_recovery_items)
         after = manager.estimate_reusable_context([manager._agent_history])
-        metrics.add_compaction(before, after)
+        if metrics is not None:
+            metrics.add_compaction(before, after)
+        if display:
+            manager._emit_history_summary_status("accepted", summary={"markdown": text}, **display_fields,
+                                                 **history_token_estimates(before, after))
     logger.info("event=context_run_local_summary input=%s output=%s total=%s threshold=%s target=%s persist=disabled",
                 counts[0], counts[1], total, manager._compaction_trigger_threshold_tokens(),
                 manager._compaction_target_tokens())
@@ -187,6 +194,7 @@ def finish_agent_context(*, manager, run_context, current_items, final_output, m
         before = manager.estimate_reusable_context(next_items, messages=[answer], tools=tools)
         after = manager.estimate_reusable_context([*retained, replacement], tools=tools)
         metrics.update_context(checkpoint_used_tokens=after, checkpoint_before_tokens=before)
+        event.update(history_token_estimates(before, after))
     logger.info("event=context_completed_turn_checkpoint tail_items=%s", len(tail_items))
     return event
 
@@ -232,10 +240,13 @@ def compact_deferred_history(manager, run_context, model):
         adopted = manager.adopt_agent_summary(AgentHistoryBoundary(manager._agent_epoch, identity),
                                              text, f"deferred:{boundary_id}")
         if adopted:
+            before = manager.estimate_reusable_context(items)
+            after = manager.estimate_reusable_context([manager._agent_history])
             manager._emit_history_summary_status("accepted", **display, persist_status="not_configured",
                 summary={"markdown": text}, covered_through_message_id=boundary_id,
                 previous_summary_unit_id=checkpoint.content.get("unit_id") if checkpoint else None,
-                compaction_attempts=attempts, trigger="deferred_completed_turn")
+                compaction_attempts=attempts, trigger="deferred_completed_turn",
+                **history_token_estimates(before, after))
     except Exception:
         logger.warning("event=context_deferred_history_failed", exc_info=True)
     finally:

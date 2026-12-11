@@ -24,11 +24,11 @@ from nexent.core.concurrency import ExecutionState, LanePolicy, ManagedTaskSpec,
 def invoke():
     scope = RunCancellationScope()
 
-    async def run(info, *, timeout=2):
+    async def run(info, *, timeout=2, on_preview=None):
         result = await a2a.invoke_native_a2a(
             info, "Find the document", scope=scope,
             runtime_metadata={"trace": "run-trace", "user_context": {"user": "stale"}},
-            user_context={"user": "authorized"}, timeout=timeout, close_timeout=0.1,
+            user_context={"user": "authorized"}, timeout=timeout, close_timeout=0.1, on_preview=on_preview,
         )
         return result
 
@@ -91,7 +91,9 @@ async def test_native_a2a_stream_uses_configured_endpoint_and_joins_chunks(invok
         "external", "Remote", f"https://a2a.example{endpoint}", api_key="test-remote",
         protocol_type=protocol, raw_card={"capabilities": {"streaming": True}}, custom_headers={"X-Bound": "profile"},
     )
-    assert await run(remote) == "first second"
+    previews = []
+    assert await run(remote, on_preview=previews.append) == "first second"
+    assert previews == ["first", "first second"]
     assert factory.call_args.kwargs["verify"] is True
     assert not scope._closers
 

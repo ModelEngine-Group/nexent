@@ -220,7 +220,9 @@ def _completed_turn_checkpoint(session, parent, checkpoint):
                                           candidate.previous_summary_unit_id)
     return {"summary": candidate.summary, "covered_through_message_id": parent.message_id,
             "previous_summary_unit_id": candidate.previous_summary_unit_id, "trigger": candidate.trigger,
-            "display_in_next_turn": True}
+            "display_in_next_turn": True,
+            "history_tokens_before": candidate.history_tokens_before,
+            "history_tokens_after": candidate.history_tokens_after}
 
 
 def persist_assistant_run_batch(

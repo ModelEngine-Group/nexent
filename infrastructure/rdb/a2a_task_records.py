@@ -101,7 +101,7 @@ class A2ATaskTerminalError(Exception):
 
 
 def record_inbound_message(
-    endpoint_id: str, tenant_id: str, user_id: str, parsed: dict,
+    endpoint_id: str, tenant_id: str, user_id: str, parsed: dict, *, force_task: bool = False,
 ) -> tuple[str | None, str | None, bool]:
     """Save a task and its input message together, locking a continued task before appending."""
     from infrastructure.rdb.client import get_db_session
@@ -109,7 +109,7 @@ def record_inbound_message(
     message = parsed.get("message") or {}
     supplied_task = message.get("taskId")
     context_id = message.get("contextId")
-    is_complex = bool(context_id or parsed.get("history") or supplied_task)
+    is_complex = bool(force_task or context_id or parsed.get("history") or supplied_task)
     parts = message.get("parts") or []
     if not parts and message.get("text"):
         parts = [{"text": message["text"]}]
@@ -124,9 +124,12 @@ def record_inbound_message(
             if task.task_state in A2A_TERMINAL_STATES:
                 raise A2ATaskTerminalError()
             task_id = task.id
+            context_id = task.context_id or context_id or task_id
+            task.context_id = context_id
             index = session.query(A2AMessage).filter(A2AMessage.task_id == task_id).count()
         elif is_complex:
             task_id = f"task_{uuid4().hex}"
+            context_id = context_id or f"ctx_{uuid4().hex}"
             session.add(A2ATask(
                 id=task_id, context_id=context_id, endpoint_id=endpoint_id, caller_user_id=user_id,
                 caller_tenant_id=tenant_id, raw_request=parsed.get("raw_request", {}),
@@ -135,6 +138,7 @@ def record_inbound_message(
             index = 0
         else:
             task_id = None
+            context_id = f"ctx_{uuid4().hex}"
             last = session.query(func.max(A2AMessage.message_index)).filter(A2AMessage.task_id.is_(None)).scalar()
             index = 0 if last is None else last + 1
         session.add(A2AMessage(
@@ -146,19 +150,22 @@ def record_inbound_message(
 
 def load_task_view(task_id: str, endpoint_id: str, tenant_id: str, user_id: str) -> dict | None:
     """Read one exact task under the caller's endpoint, tenant and identity."""
+    from infrastructure.agent_output.a2a import answer_artifact
     from infrastructure.rdb.client import get_db_session
 
     with get_db_session() as session:
         task = session.query(A2ATask).filter(*_task_scope(task_id, endpoint_id, tenant_id, user_id)).first()
         if task is None:
             return None
-        timestamp = task.update_time.isoformat() if task.update_time else datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        result = {"id": task.id, "status": {"state": task.task_state, "timestamp": timestamp}}
-        if task.context_id:
-            result["contextId"] = task.context_id
+        updated = task.update_time or datetime.now(timezone.utc)
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        timestamp = updated.isoformat().replace("+00:00", "Z")
+        result = {"id": task.id, "contextId": task.context_id or task.id,
+                  "status": {"state": task.task_state, "timestamp": timestamp}}
         message = (task.result_data or {}).get("message")
-        if message:
-            result["artifacts"] = [{"parts": [{"text": str(message)}], "lastChunk": True}]
+        if message and task.task_state == "TASK_STATE_COMPLETED":
+            result["artifacts"] = [answer_artifact(str(message))]
         return result
 
 
