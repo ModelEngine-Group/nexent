@@ -124,7 +124,8 @@ def node(monkeypatch, pg, *, minimum=False):
             image_existed = False
         bridge = client.networks.create(prefix, driver="bridge", options={"com.docker.network.bridge.enable_icc": "false"})
         spec = HostedDeploymentSpec(deployment_id=uuid4().hex, agent_id=9, version_no=1, artifact_id=artifact,
-                                    object_key=key, image_id=image_id, archive_sha256=sha)
+                                    object_key=key, image_id=image_id, archive_sha256=sha,
+                                    resource_profile="medium" if minimum else "small")
         try:
             receipts.accept_operation(HostedDeploymentCommand(operation_id=uuid4().hex, action="prepare", deployment=spec), actor)
             yield SimpleNamespace(actor=actor, spec=spec, client=client, config=config, archive=source, pg=pg, proxy=proxy)
