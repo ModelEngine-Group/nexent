@@ -74,7 +74,7 @@ test("the browser reads the deployment prefix from the HTML base element", () =>
 });
 
 test("development and Nginx share the complete page inventory", () => {
-  assert.equal(pages.length, 34);
+  assert.equal(pages.length, 30);
   assert.deepEqual(
     pages.filter(({ route }) => route.includes(":")).map(({ route }) => route),
     [
@@ -96,13 +96,15 @@ test("development and Nginx share the complete page inventory", () => {
     }
     for (const path of [
       "/unknown",
+      "/market",
       "/api",
       "/modelengine-logo.png",
       "/share/deleted.js",
       "/knowledges/ontology/deleted.js",
     ]) {
       assert.ok(!unlocalized.test(base + path));
-      assert.ok(!localized.test(base + "/en" + path));
+      for (const locale of ["zh", "en"])
+        assert.ok(!localized.test(base + "/" + locale + path));
     }
     assert.ok(!localized.test("/axb/en/newchat"));
   }
