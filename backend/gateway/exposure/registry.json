@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-722-rows",
+  "revision": "generated-724-rows",
   "routes": [
     {
       "method": "GET",
@@ -5105,6 +5105,28 @@
       "target": "ops",
       "source": "backend/ops/api/monitoring.py",
       "route_id": "ops-skill-monitoring-trends",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/ops/v1/thread-capacity/management",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/application.py",
+      "route_id": "ops-thread-capacity-management",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/ops/v1/thread-capacity/runtime",
+      "transport": "http",
+      "target": "runtime",
+      "source": "backend/runtime/api/application.py",
+      "route_id": "ops-thread-capacity-runtime",
       "credential_kinds": [
         "session"
       ]
