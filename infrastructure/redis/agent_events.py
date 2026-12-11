@@ -5,10 +5,42 @@ import hashlib
 import json
 from dataclasses import dataclass
 
-from contracts.constants.environment import RUNTIME_COMPLETED_TTL_SECONDS, RUNTIME_STREAM_MAX_LEN, RUNTIME_STREAM_TTL_SECONDS
+from redis.asyncio import Redis
+
+from contracts.constants.environment import (
+    RUNTIME_COMPLETED_TTL_SECONDS,
+    RUNTIME_STATE_REDIS_URL,
+    RUNTIME_STREAM_MAX_LEN,
+    RUNTIME_STREAM_TTL_SECONDS,
+)
 from infrastructure.redis.run_state import runtime_state_service
 
 START = "0-1"
+
+
+class JournalFollower:
+    """Own the Redis pool used by Runtime's blocking stream reads."""
+
+    def __init__(self):
+        self._client = None
+
+    async def wait(self, key: str, after_id: str):
+        if self._client is None:
+            self._client = Redis.from_url(
+                RUNTIME_STATE_REDIS_URL, decode_responses=True, socket_connect_timeout=5, socket_timeout=5,
+            )
+        response = await self._client.xread({key: after_id}, count=100, block=1000)
+        if response:
+            return response[0][1]
+        return [] if await self._client.exists(key) else None
+
+    async def close(self):
+        if self._client is not None:
+            client, self._client = self._client, None
+            await client.aclose()
+
+
+journal_follower = JournalFollower()
 
 # Check the retained tail and set the flag atomically with respect to terminal writes.
 _RUN_STATE_SCRIPT = """
@@ -89,7 +121,7 @@ class RunJournal:
     def is_stop_requested(self) -> bool:
         return bool(runtime_state_service.client.exists(self.cancel_key))
 
-    def repair_terminal(self, status: str) -> None:
+    def repair_terminal(self, status: str, *, error_code: str = "") -> None:
         # Finish an existing journal exactly once; never reconstruct expired output.
         runtime_state_service.client.eval(
             """
@@ -101,22 +133,27 @@ class RunJournal:
             end
             local index = tonumber(string.match(tail[1][1], '^%d+'))
             local next_id = string.format('%.0f-0', index + 1)
+            local terminal = {'kind', 'terminal', 'status', ARGV[1]}
+            if ARGV[6] ~= '' then
+                terminal[#terminal + 1] = 'error_code'
+                terminal[#terminal + 1] = ARGV[6]
+            end
             local head = redis.call('XRANGE', KEYS[1], ARGV[4], ARGV[4], 'COUNT', 1)
             if #head ~= 0 then
                 local start_fields = head[1][2]
                 for i = 1, #start_fields, 2 do
                     if start_fields[i] == 'retention' and start_fields[i + 1] == 'projection' then
-                        redis.call('XADD', KEYS[1], next_id, 'kind', 'terminal', 'status', ARGV[1])
+                        redis.call('XADD', KEYS[1], next_id, unpack(terminal))
                         redis.call('EXPIRE', KEYS[1], ARGV[5])
                         return
                     end
                 end
             end
-            redis.call('XADD', KEYS[1], 'MAXLEN', '=', ARGV[2], next_id, 'kind', 'terminal', 'status', ARGV[1])
+            redis.call('XADD', KEYS[1], 'MAXLEN', '=', ARGV[2], next_id, unpack(terminal))
             redis.call('EXPIRE', KEYS[1], ARGV[3])
             """,
             1, self.key, status, max(1, RUNTIME_STREAM_MAX_LEN), max(1, RUNTIME_COMPLETED_TTL_SECONDS),
-            START, max(1, RUNTIME_STREAM_TTL_SECONDS),
+            START, max(1, RUNTIME_STREAM_TTL_SECONDS), error_code,
         )
 
     def acknowledge_projection(self) -> None:
@@ -146,9 +183,5 @@ class RunJournal:
             pipe.xrevrange(self.key, count=1)
             return tuple(pipe.execute())
 
-    def wait(self, after_id):
-        client = runtime_state_service.client
-        response = client.xread({self.key: after_id}, count=100, block=1000)
-        if response:
-            return response[0][1]
-        return [] if client.exists(self.key) else None
+    async def wait(self, after_id):
+        return await journal_follower.wait(self.key, after_id)

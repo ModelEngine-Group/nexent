@@ -53,6 +53,7 @@ from runtime.trajectory import configure_runtime_trajectory
 from runtime.thread_management import runtime_thread_manager, shutdown_agent_stream_tasks
 from runtime.identity import uses_distributed_runtime
 from runtime.sandbox_runtime import configure_runtime_coordination
+from infrastructure.redis.agent_events import journal_follower
 from infrastructure.redis.run_state import runtime_state_service
 
 logger = logging.getLogger("runtime_app")
@@ -186,9 +187,12 @@ async def runtime_lifespan(_app):
                         await stop_system_configuration()
                     finally:
                         try:
-                            await runtime_thread_manager.shutdown(timeout=max(0, shutdown_deadline - time.monotonic()))
+                            await journal_follower.close()
                         finally:
-                            clear_default_thread_manager(runtime_thread_manager)
+                            try:
+                                await runtime_thread_manager.shutdown(timeout=max(0, shutdown_deadline - time.monotonic()))
+                            finally:
+                                clear_default_thread_manager(runtime_thread_manager)
 
 
 local_trajectory_processor = configure_runtime_trajectory()

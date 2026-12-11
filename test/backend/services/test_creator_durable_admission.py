@@ -413,11 +413,11 @@ async def test_creator_route_exposes_retryable_coordination_failure(monkeypatch,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("error", "retry_after"), [
-    (RuntimeCapacityExceededError(), "1"),
-    (RuntimeQueueTimeoutError(2.5), "3"),
+@pytest.mark.parametrize(("error", "code", "message", "retry_after"), [
+    (RuntimeCapacityExceededError(), "THREAD_POOL_CAPACITY_FULL", "The thread pool is at capacity.", "1"),
+    (RuntimeQueueTimeoutError(2.5), "THREAD_POOL_QUEUE_TIMEOUT", "Thread pool queue wait timed out.", "3"),
 ])
-async def test_skill_creator_capacity_response_keeps_body_and_retry_after(monkeypatch, error, retry_after):
+async def test_skill_creator_capacity_response_keeps_body_and_retry_after(monkeypatch, error, code, message, retry_after):
     from management.api.skill import creation as route
 
     monkeypatch.setattr(route, "get_current_user_info", Mock(return_value=("owner", "tenant", "en")))
@@ -425,4 +425,4 @@ async def test_skill_creator_capacity_response_keeps_body_and_retry_after(monkey
     response = await route.nl2skill_run_api(request_for("skill"), authorization="test", resume=False)
     assert response.status_code == 429
     assert response.headers["Retry-After"] == retry_after
-    assert json.loads(response.body) == {"message": {"code": "RUNTIME_CAPACITY_EXCEEDED", "retryable": True}}
+    assert json.loads(response.body) == {"message": {"code": code, "message": message, "retryable": True}}

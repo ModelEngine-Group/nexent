@@ -5,7 +5,7 @@ import json
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import TypeAdapter, ValidationError
-from redis.exceptions import RedisError
+from redis.exceptions import ConnectionError as RedisConnectionError, RedisError, TimeoutError as RedisTimeoutError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse, StreamingResponse
 
@@ -14,12 +14,16 @@ from contracts.agentos import (
     AgentRunReference, AgentRunState, AgentStop, CompatibilityStop, DebugRunReference,
     RECOVERY_STATUS_ACTOR, RunSpecModel, RuntimeRecoveryStatus,
 )
+from contracts.constants.constants import (
+    AGENTOS_REDIS_ASYNC_CONNECTION_MESSAGE, AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE, LEGACY_THREAD_POOL_ERROR_CODES,
+)
 from infrastructure.rdb.agent_execution import active_execution, read_execution, read_terminal_execution_for_message
 from infrastructure.rdb.conversation_state import conversation_belongs_to
 from infrastructure.redis.agent_events import START, RunJournal
 from infrastructure.redis.run_state import runtime_state_service
 from nexent.core.concurrency import run_blocking
 from runtime.agentos import debug
+from runtime.agentos.capacity import THREAD_CAPACITY_ERRORS, runtime_capacity_response
 from runtime.agentos.legacy_resume import resume_legacy_run
 from runtime.identity import uses_distributed_runtime
 from runtime.sandbox_journal import SandboxCoordinationUnknown
@@ -30,8 +34,11 @@ async def _control_io(task, function, *args, **kwargs):
     return await run_blocking(task, function, *args, lane="control-io", owner="runtime", **kwargs)
 
 
-def _stream_error(code):
-    return f"event: agentos_error\ndata: {json.dumps({'code': code})}\n\n"
+def _stream_error(code, *, message=None):
+    payload = {"code": code}
+    if message is not None:
+        payload.update(message=message, retryable=True)
+    return f"event: agentos_error\ndata: {json.dumps(payload)}\n\n"
 
 
 async def _owned_journal(payload: AgentRunReference, actor) -> RunJournal:
@@ -89,6 +96,8 @@ async def run_state(payload: AgentRunLookup, actor, *, request_stop: bool = Fals
             journal = RunJournal(actor.tenant_id, actor.user_id, record["conversation_id"], payload.run_id)
             try:
                 state = await _control_io("agentos-run-cursor", journal.run_state)
+            except THREAD_CAPACITY_ERRORS:
+                raise
             except (RedisError, RuntimeError):
                 state = None
             if state is not None and state[0] != START:
@@ -100,6 +109,8 @@ async def run_state(payload: AgentRunLookup, actor, *, request_stop: bool = Fals
     journal = await _owned_journal(payload, actor)
     try:
         state = await _control_io("agentos-run-state", journal.run_state, request_stop=request_stop)
+    except THREAD_CAPACITY_ERRORS:
+        raise
     except (RedisError, RuntimeError) as exc:
         raise HTTPException(status_code=503, detail={"code": "AGENTOS_EVENT_STORE_UNAVAILABLE"}) from exc
     if state is None:
@@ -125,6 +136,8 @@ async def resume_run(payload: AgentResume, actor):
 
     try:
         anchor, events, tail = await _control_io("agentos-resume-replay", journal.replay, after_id)
+    except THREAD_CAPACITY_ERRORS:
+        raise
     except (RedisError, RuntimeError) as exc:
         raise HTTPException(status_code=503, detail={"code": "AGENTOS_EVENT_STORE_UNAVAILABLE"}) from exc
     if not tail:
@@ -147,11 +160,19 @@ async def resume_run(payload: AgentResume, actor):
                 last_id = event_id
                 sse_id = f"id: {payload.run_id}:{index}\n"
                 if event["kind"] == "terminal":
-                    yield sse_id + f"event: agentos_terminal\ndata: {json.dumps({'status': event['status']})}\n\n"
+                    terminal = {"status": event["status"]}
+                    error_code = event.get("error_code")
+                    if error_code:
+                        terminal["error_code"] = LEGACY_THREAD_POOL_ERROR_CODES.get(error_code, error_code)
+                    yield sse_id + f"event: agentos_terminal\ndata: {json.dumps(terminal)}\n\n"
                     return
                 yield sse_id + event["data"]
             try:
-                pending = await _control_io("agentos-resume-follow", journal.wait, last_id)
+                pending = await journal.wait(last_id)
+            except (RedisConnectionError, RedisTimeoutError):
+                yield _stream_error(AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE,
+                                    message=AGENTOS_REDIS_ASYNC_CONNECTION_MESSAGE)
+                return
             except (RedisError, RuntimeError):
                 yield _stream_error("AGENTOS_EVENT_STORE_UNAVAILABLE")
                 return
@@ -172,6 +193,8 @@ async def acknowledge_projection(payload: AgentRunReference, actor):
     journal = await _owned_journal(payload, actor)
     try:
         await _control_io("agentos-acknowledge-projection", journal.acknowledge_projection)
+    except THREAD_CAPACITY_ERRORS:
+        raise
     except (RedisError, RuntimeError) as exc:
         raise HTTPException(status_code=503, detail={"code": "AGENTOS_EVENT_STORE_UNAVAILABLE"}) from exc
     return {}
@@ -215,7 +238,10 @@ def create_run_lifecycle_router():
                 payload = validate(request.scope[BODY_KEY])
             except ValidationError:
                 return JSONResponse({"code": "AGENTOS_INVALID_REQUEST"}, status_code=422)
-            return await command(payload, actor)
+            try:
+                return await command(payload, actor)
+            except THREAD_CAPACITY_ERRORS as exc:
+                return runtime_capacity_response(exc, run_id=getattr(payload, "run_id", None))
 
         return handle
 

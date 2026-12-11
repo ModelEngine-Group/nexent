@@ -23,6 +23,9 @@ The exception handler automatically maps legacy exception class names to ErrorCo
 
 from typing import Dict, List, Optional
 
+from contracts.constants.constants import (
+    AGENT_QUEUE_TIMEOUT_MESSAGE, AGENT_THREAD_POOL_CAPACITY_MESSAGE, THREAD_POOL_CAPACITY_FULL, THREAD_POOL_QUEUE_TIMEOUT,
+)
 from contracts.errors.codes import (
     ERROR_CODE_HTTP_STATUS,
     ErrorCode,
@@ -601,6 +604,10 @@ class RuntimeCapacityExceededError(RuntimeError):
     """Raised when Runtime agent worker and queue capacity is full."""
 
     retry_after_seconds = 1
+    code = THREAD_POOL_CAPACITY_FULL
+
+    def __init__(self, message: str = AGENT_THREAD_POOL_CAPACITY_MESSAGE):
+        super().__init__(message)
 
 
 class RuntimeCoordinationUnavailableError(RuntimeError):
@@ -637,10 +644,12 @@ class ManagementReadBusyError(RuntimeError):
 class RuntimeQueueTimeoutError(RuntimeError):
     """Raised when an accepted Runtime agent request expires in the queue."""
 
+    code = THREAD_POOL_QUEUE_TIMEOUT
+
     def __init__(self, timeout_seconds: float):
         self.timeout_seconds = timeout_seconds
         self.retry_after_seconds = max(1, int(timeout_seconds + 0.999))
-        super().__init__("Agent runtime queue wait timed out")
+        super().__init__(AGENT_QUEUE_TIMEOUT_MESSAGE)
 
 
 class AgentToolImportError(ValueError):
