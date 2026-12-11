@@ -35,6 +35,7 @@ import { useUserList } from "@/hooks/user/useUserList";
 import { useGroupList } from "@/hooks/group/useGroupList";
 import { useGroupTree } from "@/hooks/group/useGroupTree";
 import { buildDisplayNameMap } from "@/hooks/group/groupDisplay";
+import { groupNameRules, trimGroupName } from "@/hooks/group/groupNameRules";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import {
@@ -252,7 +253,8 @@ export default function UserList({
       if (!tenantId) throw new Error("No tenant selected");
 
       const groupData: CreateGroupRequest = {
-        group_name: values.name,
+        // The name is sent in the form the backend stores it.
+        group_name: trimGroupName(values.name),
         group_description: values.description,
       };
 
@@ -536,12 +538,7 @@ export default function UserList({
           <Form.Item
             name="name"
             label={t("tenantResources.groups.name")}
-            rules={[
-              {
-                required: true,
-                message: t("tenantResources.groups.enterName"),
-              },
-            ]}
+            rules={groupNameRules(t)}
           >
             <Input placeholder={t("tenantResources.groups.enterName")} />
           </Form.Item>

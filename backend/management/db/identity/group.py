@@ -5,6 +5,7 @@ Database operations for group management
 
 from typing import Any, Dict, List, Optional, Union
 
+from contracts.identity import normalize_group_name
 from infrastructure.rdb import account_access
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.client import get_db_session
@@ -160,6 +161,19 @@ def _active_roots(session, group_ids: List[int]) -> List[Any]:
     )
 
 
+def _normalize_group_name(group_name: Any) -> str:
+    """
+    Return the trimmed group name, or raise the validation error of a group write.
+
+    The request models already apply the same rules. This is the check for
+    every other caller of a group write, and it runs before a name is stored.
+    """
+    try:
+        return normalize_group_name(group_name)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+
+
 def add_group(
     tenant_id: str,
     group_name: str,
@@ -172,10 +186,13 @@ def add_group(
     Add a new group under an optional parent, guarded by the tenant lock.
 
     All hierarchy checks run inside the existing tenant advisory lock so
-    concurrent writers cannot race past them. When db_session is provided the
-    caller owns the transaction (used to create a group and bind its initial
-    members atomically); otherwise this function owns the session lifecycle.
-    Callers that omit parent_group_id keep the legacy top-level behavior.
+    concurrent writers cannot race past them. The name is checked there as
+    well: it is stored without surrounding whitespace and must be 1 to
+    GROUP_NAME_MAX_LENGTH characters long without the path separator. When
+    db_session is provided the caller owns the transaction (used to create a
+    group and bind its initial members atomically); otherwise this function
+    owns the session lifecycle. Callers that omit parent_group_id keep the
+    legacy top-level behavior.
 
     Args:
         tenant_id (str): Tenant ID
@@ -190,12 +207,14 @@ def add_group(
 
     Raises:
         NotFoundException: When the parent group does not exist
-        ValidationError: When the parent belongs to another tenant, a sibling
+        ValidationError: When the name is empty, too long or contains the path
+            separator, when the parent belongs to another tenant, a sibling
             name duplicates, or the hierarchy would exceed MAX_GROUP_LEVEL
         TenantResourceLimitError: When the tenant group limit is reached
     """
     with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         _lock_tenant_groups(session, tenant_id)
+        group_name = _normalize_group_name(group_name)
         parent_path = "/"
         if parent_group_id is not None:
             parent = (
@@ -244,9 +263,10 @@ def modify_group(group_id: int, updates: Dict[str, Any], updated_by: Optional[st
     """
     Modify group information
 
-    Renaming takes the tenant advisory lock and re-checks sibling name
-    uniqueness inside it so concurrent renames cannot collide. Updates that
-    only touch the description keep the lock-free path.
+    Renaming takes the tenant advisory lock and checks the new name and the
+    sibling name uniqueness inside it, so concurrent renames cannot collide
+    and no name that breaks the rules is stored. Updates that only touch the
+    description keep the lock-free path.
 
     Args:
         group_id (int): Group ID
@@ -257,14 +277,15 @@ def modify_group(group_id: int, updates: Dict[str, Any], updated_by: Optional[st
         bool: Whether update was successful
 
     Raises:
-        ValidationError: When the new name duplicates a sibling under the same parent
+        ValidationError: When the new name is empty, too long or contains the
+            path separator, or duplicates a sibling under the same parent
     """
     with get_db_session() as session:
         update_data = updates.copy()
         if updated_by:
             update_data["updated_by"] = updated_by
 
-        if update_data.get("group_name"):
+        if "group_name" in update_data:
             group = (
                 session.query(TenantGroupInfo)
                 .filter(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
@@ -273,6 +294,7 @@ def modify_group(group_id: int, updates: Dict[str, Any], updated_by: Optional[st
             if group is None:
                 return False
             _lock_tenant_groups(session, group.tenant_id)
+            update_data["group_name"] = _normalize_group_name(update_data["group_name"])
             if _sibling_name_exists(
                 session, group.tenant_id, update_data["group_name"], group.parent_group_id, exclude_group_id=group_id
             ):

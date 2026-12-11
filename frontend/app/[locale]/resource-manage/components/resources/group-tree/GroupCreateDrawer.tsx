@@ -21,6 +21,7 @@ import { UserIdentity } from "@/components/auth/UserIdentity";
 import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
 import { useUserList } from "@/hooks/user/useUserList";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
+import { groupNameRules, trimGroupName } from "@/hooks/group/groupNameRules";
 import { getRoleColor } from "@/lib/auth";
 import { roleLabelKey } from "@/lib/roles";
 import {
@@ -143,7 +144,8 @@ export default function GroupCreateDrawer({
     try {
       const values = await form.validateFields();
       const payload: CreateGroupRequest = {
-        group_name: values.name,
+        // The name is sent in the form the backend stores it.
+        group_name: trimGroupName(values.name),
         group_description: values.description,
         parent_group_id: values.parent_group_id ?? null,
         user_ids: selectedUserIds,
@@ -256,12 +258,7 @@ export default function GroupCreateDrawer({
             <Form.Item
               name="name"
               label={t("tenantResources.groups.name")}
-              rules={[
-                {
-                  required: true,
-                  message: t("tenantResources.groups.enterName"),
-                },
-              ]}
+              rules={groupNameRules(t)}
             >
               <Input placeholder={t("tenantResources.groups.enterName")} />
             </Form.Item>

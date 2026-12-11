@@ -10,6 +10,7 @@ import {
   type Group,
   type UpdateGroupRequest,
 } from "@/services/groupService";
+import { groupNameRules, trimGroupName } from "@/hooks/group/groupNameRules";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 
 interface GroupEditModalProps {
@@ -43,7 +44,8 @@ export default function GroupEditModal({
     try {
       const values = await form.validateFields();
       const payload: UpdateGroupRequest = {
-        group_name: values.name,
+        // The name is sent in the form the backend stores it.
+        group_name: trimGroupName(values.name),
         group_description: values.description,
       };
       await updateGroup(group.group_id, payload);
@@ -80,12 +82,7 @@ export default function GroupEditModal({
         <Form.Item
           name="name"
           label={t("tenantResources.groups.name")}
-          rules={[
-            {
-              required: true,
-              message: t("tenantResources.groups.enterName"),
-            },
-          ]}
+          rules={groupNameRules(t)}
         >
           <Input placeholder={t("tenantResources.groups.enterName")} />
         </Form.Item>
