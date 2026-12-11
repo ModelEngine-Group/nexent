@@ -416,6 +416,30 @@ def test_a2a_retry_profile_verifies_timeout_and_restoration(tmp_path, monkeypatc
     switch.verify({}, "restore-local")
 
 
+@pytest.mark.parametrize("missing_on", [None, "nexent-config", "nexent-runtime"])
+def test_mode_verification_checks_aidp_only_on_its_consumers(tmp_path, monkeypatch, missing_on):
+    switch = modes.ModeSwitch(REPO, tmp_path, tmp_path, {}, {}, None)
+    switch.baseline_values = {"AIDP_API_KEY": "synthetic-aidp-key"}
+
+    async def deployment_mode():
+        return {"enable_aidp_knowledge": False}
+
+    containers = {
+        name: {"Name": "/" + name, "Config": {"Env": ["AIDP_API_KEY=synthetic-aidp-key"]
+                                                if name != missing_on and name in {"nexent-config", "nexent-runtime"} else []}}
+        for name in ("nexent-config", "nexent-runtime", "nexent-web", "nexent-data-process")
+    }
+    monkeypatch.setattr(switch, "_gateway_deployment_mode", deployment_mode)
+    monkeypatch.setattr(modes.subprocess, "check_output",
+                        lambda command, **_: json.dumps([containers[name] for name in command[2:]]))
+    monkeypatch.setattr(modes.time, "sleep", lambda _: None)
+    if missing_on is None:
+        switch.verify(switch.baseline_values, "restore-local")
+    else:
+        with pytest.raises(RuntimeError, match="mode mismatch"):
+            switch.verify(switch.baseline_values, "restore-local")
+
+
 @pytest.mark.asyncio
 async def test_shared_login_and_api_use_gateway_while_readiness_keeps_downstream(tmp_path, monkeypatch):
     import httpx
@@ -840,3 +864,57 @@ def test_campaign_restores_on_failures_and_accounts_for_every_case(tmp_path, fai
         original_evidence = directories[0] / "profiles/modelengine/cases/CTR-047/evidence.log"
         assert original_evidence.is_file()
         assert (directories[0] / "cases/CTR-047/evidence.log").read_text() == original_evidence.read_text()
+
+
+@pytest.mark.parametrize("failure", ["build", "deploy", "mode-switch"])
+def test_campaign_keeps_first_error_and_recovers_only_after_deployment(tmp_path, monkeypatch, failure):
+    repo, home, env_path, original, records, settings = campaign_fixture(tmp_path)
+    settings["hooks"]["build"] = [["build"]]
+    calls = []
+
+    def hook(name, _settings, _repo, _home, folder, _env):
+        calls.append((folder.name, name))
+        if name == failure == "deploy":
+            env_path.write_bytes(original + b"RENDERED_CONFIG=value\n")
+        if (name == failure and folder.name.startswith("deployment-")) or (
+            failure == "mode-switch" and folder.name == "modelengine" and name == "deploy"
+        ):
+            raise RuntimeError("first " + failure + " error")
+        if folder.name == "restore-local":
+            raise RuntimeError("secondary recovery error")
+
+    def execute(_repo, _home, selected, _settings, *, directory, on_result=None):
+        directory.mkdir(parents=True)
+        rows = [{"case_id": row["case_id"], "stage": row["stage"], "result": "PASS"} for row in selected]
+        for row in rows:
+            on_result(dict(row))
+        finalize(directory, selected, rows)
+        return 0
+
+    monkeypatch.setattr(modes.ModeSwitch, "verify", lambda *_: None)
+    monkeypatch.setattr(modes, "fingerprint", lambda *_: {"head": "fixture"})
+    monkeypatch.setattr(modes.subprocess, "check_output", lambda *_args, **_kwargs: "")
+    with patch("report_ownership.enrich", side_effect=lambda _repo, rows, _head: (rows, [])), \
+         patch("static_assets.inventory", return_value=[]), patch("suite_notify.send_report"):
+        assert modes.execute_campaign(repo, home, records[:2], settings, daily=True, publish_latest=False,
+                                      execute_one=execute, all_records=records, hook=hook,
+                                      machine_env=lambda *_: {"NEXENT_TEST_ASSETS_CONTAINER_HOST": "host"}) == 1
+    batch = next((home / "runs/repository-daily").iterdir())
+    summary = json.loads((batch / "summary.json").read_text())
+    state = json.loads((batch / "status.json").read_text())
+    assert summary["error"] == "first " + failure + " error"
+    assert env_path.read_bytes() == original
+    assert (home / modes.MARKER).exists() is (failure != "build")
+    assert [call for call in calls if call[0] == "restore-local"] == (
+        [("restore-local", "deploy")] if failure == "mode-switch" else [])
+    assert state["stages"]["D0"] == ("COMPLETE" if failure == "mode-switch" else "INTERRUPTED")
+    assert state["stages"]["D4"] == ("COMPLETE" if failure == "mode-switch" else "NOT_EXECUTED")
+    if failure == "build":
+        assert json.loads((batch / "restoration.json").read_text())["status"] == "NOT_REQUIRED"
+        assert "recovery_error" not in summary
+    elif failure == "deploy":
+        assert json.loads((batch / "restoration.json").read_text())["status"] == "UNVERIFIED"
+        assert "recovery_error" not in summary
+    else:
+        assert summary["recovery_error"] == "secondary recovery error"
+        assert "Local 恢复错误" in (batch / "report.md").read_text(encoding="utf-8")

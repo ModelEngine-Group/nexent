@@ -457,7 +457,7 @@ class ModeSwitch:
             try:
                 data = asyncio.run(self._gateway_deployment_mode())
                 containers = json.loads(subprocess.check_output(
-                    ["docker", "inspect", "nexent-config", "nexent-runtime", "nexent-web", "nexent-data-process"],
+                    ["docker", "inspect", "nexent-config", "nexent-runtime"],
                     text=True, timeout=20))
                 expected = {"ENABLE_AIDP_KNOWLEDGE": str(expected_aidp).lower(),
                             "MODEL_ENGINE_ENABLED": updates.get("MODEL_ENGINE_ENABLED",
@@ -526,22 +526,21 @@ class ModeSwitch:
             time.sleep(1)
         raise RuntimeError("Product deployment mode verification failed: " + last)
 
-    def restore(self):
+    def restore_configuration(self):
         for path, content in self.originals.items():
             if content is not None:
                 protected_write(path, content)
             else:
                 path.unlink(missing_ok=True)
+
+    def restore(self):
+        self.restore_configuration()
         if self.switched:
             self.hook("deploy", self.settings, self.repo, self.home, self.directory / "restore-local", self.env)
         self.hook("preflight", self.settings, self.repo, self.home, self.directory / "restore-local", self.env)
         self.verify(self.baseline_values, "restore-local")
         # Deployment can re-render ignored files; restore their exact saved bytes afterwards.
-        for path, content in self.originals.items():
-            if content is not None:
-                protected_write(path, content)
-            else:
-                path.unlink(missing_ok=True)
+        self.restore_configuration()
         save(self.directory / "restoration.json", {"status": "RESTORED", "at": now(), "backup": str(self.backup)})
 
 
@@ -579,7 +578,8 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
             for r in records if r["status"] == "active" and r["case_id"] in dual_policy}
     variant_rows = {case_id: {} for case_id in dual}
     started_dual, failed_cleanup = set(), set()
-    rows, error, restoration_ok = [], None, False
+    rows, error, recovery_error = [], None, None
+    restoration_ok = deployment_started = False
     old_handler = signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     print(f"Deployment campaign: {directory}", flush=True)
 
@@ -659,6 +659,50 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
         if not summary["execution_complete"]:
             raise RuntimeError("Incomplete or unsafe deployment group: " + label)
 
+    def restore_campaign():
+        state["profile"] = "restore-local"
+        save(directory / "status.json", state)
+        switch.restore()
+        try:
+            if switch.jiuwen_switched and "restore-local" in selected:
+                eligible = [r for r in selected["restore-local"] if all(
+                    variant_rows[r["case_id"]].get(phase, {}).get("result") == "PASS"
+                    for phase in ("local", "jiuwen"))]
+                if eligible:
+                    child("restore-local", eligible)
+        finally:
+            if started_dual:
+                failed_cleanup.update(cleanup_core_resources(
+                    directory, started_dual, repo, env, settings["command_timeout_seconds"]))
+            if failed_cleanup:
+                raise RuntimeError("Managed Core fixture cleanup failed: " + ", ".join(sorted(failed_cleanup)))
+        if switch.tfp_switched or switch.jiuwen_switched:
+            smoke_dir = directory / "restore-local" / "business-smoke"
+            smoke_options = {}
+            if validation_report is not None and validation_report["status"] == "INCOMPLETE":
+                # Derived views are campaign metadata, not evidence of Local service recovery.
+                issues = [issue for issue in validation_report["issues"]
+                          if (issue["code"], issue["severity"]) != ("DERIVED_VIEW_STALE", "WARNING")]
+                if len(issues) != len(validation_report["issues"]):
+                    smoke_options["validation_report"] = {
+                        **validation_report, "issues": issues, "status": "INCOMPLETE" if issues else "VALID"}
+            code = execute_one(repo, home, [recovery_case], {**settings, "notify": False}, directory=smoke_dir,
+                               on_result=lambda _: None, **smoke_options)
+            receipt = smoke_dir / "cases" / TFP_LOCAL_SMOKE / "receipt.json"
+            smoke = json.loads(receipt.read_text(encoding="utf-8")) if receipt.is_file() else {}
+            passed = code == 0 and smoke.get("result") == "PASS" and smoke.get("cleanup_exit_code") == 0
+            save(directory / "restore-local" / "business-smoke.json", {
+                "case_id": TFP_LOCAL_SMOKE, "status": "PASS" if passed else "FAILED",
+                "evidence": receipt.relative_to(directory).as_posix()})
+            if not passed:
+                profile = "Jiuwen" if switch.jiuwen_switched else "TFP"
+                raise RuntimeError(f"{profile} Local recovery check did not pass; inspect restore-local/business-smoke")
+
+    def error_text(exc):
+        if isinstance(exc, KeyboardInterrupt):
+            return "Interrupted"
+        return str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
+
     try:
         # The named deployment is shared across checkouts on the Linux worker.
         host_lock = BatchLock(Path("/tmp/nexent-e2e-primary-deployment.lock")) if sys.platform == "linux" else nullcontext()
@@ -691,6 +735,7 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
                     static_rows = inventory(home)
                     save(directory / "d0/static-assets.json", {"scope": "full", "assets": static_rows})
                     hook("build", settings, repo, home, directory, env)
+                    deployment_started = True
                     hook("deploy", settings, repo, home, directory, env)
                     hook("preflight", settings, repo, home, directory, env)
                 switch.verify({}, "local")
@@ -713,55 +758,36 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
                     state["profile"] = label
                     save(directory / "status.json", state)
                     child(label, group, blocked_reason=blocked_reason)
-            except (Exception, KeyboardInterrupt):
+            except (Exception, KeyboardInterrupt) as exc:
                 # Persist the known abort before restoration can itself be interrupted.
-                state["execution_aborted"] = True
+                error = error_text(exc)
+                state.update(execution_aborted=True, error=error)
+                save(directory / "status.json", state)
                 raise
             finally:
-                state["profile"] = "restore-local"
-                save(directory / "status.json", state)
-                switch.restore()
                 try:
-                    if switch.jiuwen_switched and "restore-local" in selected:
-                        eligible = [r for r in selected["restore-local"] if all(
-                            variant_rows[r["case_id"]].get(phase, {}).get("result") == "PASS"
-                            for phase in ("local", "jiuwen"))]
-                        if eligible:
-                            child("restore-local", eligible)
-                finally:
-                    if started_dual:
-                        failed_cleanup.update(cleanup_core_resources(
-                            directory, started_dual, repo, env, settings["command_timeout_seconds"]))
-                    if failed_cleanup:
-                        raise RuntimeError("Managed Core fixture cleanup failed: " + ", ".join(sorted(failed_cleanup)))
-                if switch.tfp_switched or switch.jiuwen_switched:
-                    smoke_dir = directory / "restore-local" / "business-smoke"
-                    smoke_options = {}
-                    if validation_report is not None and validation_report["status"] == "INCOMPLETE":
-                        # Derived views are campaign metadata, not evidence of Local service recovery.
-                        issues = [issue for issue in validation_report["issues"]
-                                  if (issue["code"], issue["severity"]) != ("DERIVED_VIEW_STALE", "WARNING")]
-                        if len(issues) != len(validation_report["issues"]):
-                            smoke_options["validation_report"] = {
-                                **validation_report, "issues": issues, "status": "INCOMPLETE" if issues else "VALID"}
-                    code = execute_one(repo, home, [recovery_case], {**settings, "notify": False}, directory=smoke_dir,
-                                       on_result=lambda _: None, **smoke_options)
-                    receipt = smoke_dir / "cases" / TFP_LOCAL_SMOKE / "receipt.json"
-                    smoke = json.loads(receipt.read_text(encoding="utf-8")) if receipt.is_file() else {}
-                    passed = code == 0 and smoke.get("result") == "PASS" and smoke.get("cleanup_exit_code") == 0
-                    save(directory / "restore-local" / "business-smoke.json", {
-                        "case_id": TFP_LOCAL_SMOKE, "status": "PASS" if passed else "FAILED",
-                        "evidence": receipt.relative_to(directory).as_posix()})
-                    if not passed:
-                        profile = "Jiuwen" if switch.jiuwen_switched else "TFP"
-                        raise RuntimeError(f"{profile} Local recovery check did not pass; inspect restore-local/business-smoke")
-                switch.complete()
-                restoration_ok = True
+                    full_restore = switch.switched or switch.retry is not None or bool(started_dual)
+                    local_verified = state["stages"]["D0"] == "COMPLETE"
+                    partial_deployment = deployment_started and not local_verified and not full_restore
+                    if full_restore:
+                        restore_campaign()
+                    else:
+                        if deployment_started:
+                            switch.restore_configuration()
+                        save(directory / "restoration.json", {
+                            "status": "UNVERIFIED" if partial_deployment else "NOT_REQUIRED", "at": now()})
+
+                    if not partial_deployment:
+                        switch.complete()
+                        restoration_ok = full_restore or local_verified
+                except (Exception, KeyboardInterrupt) as exc:
+                    recovery_error = error_text(exc)
+                    raise
                 current = fingerprint(repo)
                 if current != {key: provenance[key] for key in current}:
                     raise RuntimeError("Source changed before campaign finalization")
     except (Exception, KeyboardInterrupt) as exc:
-        error = "Interrupted" if isinstance(exc, KeyboardInterrupt) else str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
+        error = error or error_text(exc)
     finally:
         signal.signal(signal.SIGTERM, old_handler)
         for case_id, (record, phases) in dual.items():
@@ -770,9 +796,14 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
             with (directory / "results.journal.jsonl").open("a", encoding="utf-8") as out:
                 out.write(json.dumps(row, ensure_ascii=False) + "\n")
             rows.append(row)
-        summary = finalize(directory, report_records, rows, error, environment=env)
-        state.update(status=summary["status"], finished_at=now(), error=error, local_restored_and_verified=restoration_ok)
-        state["stages"] = {f"D{i}": "COMPLETE" if summary["execution_complete"] else "INTERRUPTED" for i in range(7)}
+        summary = finalize(directory, report_records, rows, error, environment=env, recovery_error=recovery_error)
+        state.update(status=summary["status"], finished_at=now(), error=error, recovery_error=recovery_error,
+                     local_restored_and_verified=restoration_ok)
+        for stage, status in state["stages"].items():
+            if summary["execution_complete"]:
+                state["stages"][stage] = "COMPLETE"
+            elif status in {"PENDING", "RUNNING"}:
+                state["stages"][stage] = "NOT_EXECUTED" if status == "PENDING" else "INTERRUPTED"
         state["stages"]["D6"] = "COMPLETE"
         save(directory / "status.json", state)
         render_report(directory, report_records, rows, summary, environment=env)

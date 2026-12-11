@@ -157,9 +157,16 @@ before starting a fresh launcher. Do not delete recovery markers to force an upg
 The old journal remains pending through synchronization, asset validation and
 doctor. A new deployment campaign then adopts responsibility with its own backup
 and pending journal. It builds/deploys the latest synchronized revision, requires
-preflight and runtime-mode verification before starting ordinary Cases. Final Local
-restoration, service readiness and deployment-mode checks must pass before clearing
-that campaign's unchanged journal. After a Jiuwen or TFP switch, the dedicated Local
+preflight and runtime-mode verification before starting ordinary Cases. The Web
+readiness probe checks HTTP, while mode verification checks Gateway and the
+Management and Runtime containers that consume the mode settings. A build failure
+before deployment skips Local recovery when no previous recovery was adopted.
+A failed initial deployment without a mode change restores its backed-up config
+and retains its journal for the next verified deployment. After a mode switch or
+adoption of an earlier recovery, Local restoration, service readiness and
+deployment-mode checks must pass before clearing the unchanged journal.
+Reports preserve the primary failure and record any separate recovery failure.
+After a Jiuwen or TFP switch, the dedicated Local
 smoke must pass with successful cleanup and a successful execution summary.
 `DERIVED_VIEW_STALE` warnings remain in the campaign report and are outside the
 scope of that smoke. Ordinary business Cases run once in their normal group, and
