@@ -971,6 +971,57 @@ curl "https://your-nexent-domain.com/nb/v1/file/download/knowledge_base/42/abc12
 
 > `ignore` 模式返回的预签名 URL 在有效期内**任何人**凭 URL 都能下载，请像保管密码一样保管，不要写入日志或前端可见的位置。
 
+## 🆕 下载知识库图片
+
+下载 AIDP 知识库检索命中图片切片对应的 PNG 原图。图片切片由 AIDP `ViewImage` 按图片文件 ID 提供，本接口用北向 API Key 代替 AIDP 凭证，调用方无需持有 AIDP API Key。
+
+```http
+GET /nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download?source=aidp
+```
+
+### 路径参数
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `kb_id` | string | 是 | 知识库 ID；AIDP 场景即 `kds_id` |
+| `image_id` | string | 是 | 图片文件 ID；AIDP 场景格式为 `{file_ino_no}_{图片uuid}.png` |
+
+### 查询参数
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `source` | string | 是 | 图片来源：`aidp` 可用；`local` 预留给 Nexent 本地知识库，当前返回 `501` |
+
+> 本接口是新的 gate，网关 registry 只暴露 canonical 的 `/nb/v1/...`。如果部署在网关前使用 `/api` 作为对外前缀，由 ingress 把 `/api/nb/v1/...` 映射到 `/nb/v1/...`；网关本身不再复制第二条 `/api/nb/v1` 入口。
+
+### 鉴权与权限
+
+请求头携带 `Authorization: Bearer {access_key}`。调用方必须对目标知识库有 `READ` 权限；无权限返回 `403`，知识库不存在返回 `404`。
+
+### 响应
+
+成功返回 `200`，`Content-Type: image/png`，响应体为 PNG 字节流。失败时：
+
+| HTTP | 场景 |
+|------|------|
+| `401` | 未携带或无效 API Key |
+| `403` | 无该知识库 READ 权限 |
+| `404` | 知识库或图片不存在 |
+| `422` | `image_id` 不是合法 AIDP 图片 ID，或 `source` 缺失/非法 |
+| `501` | `source=local`（尚未实现） |
+| `502` | AIDP 取图失败 |
+
+### 如何获取下载 URL
+
+AIDP 图片切片在**北向运行**的工具结果中会带有 `northbound_api_image_download_url`，值就是上面的 URL（含 `source=aidp`）。北向调用方在提示词里要求输出图片下载地址时，模型会将该 URL 写入最终答案；随后用同一个 API Key 调该 URL 即可下载。普通页面运行不会产生该字段。
+
+```bash
+# 以上一步答案中的 URL 为例
+curl -H "Authorization: Bearer your-access-key-here" \
+  "https://your-nexent-domain.com/nb/v1/knowledge-bases/kb-42/images/142515840_4e779b95-bc61-4d2d-bec4-3405717e1836.png/download?source=aidp" \
+  -o image.png
+```
+
 ## 📊 监控面板接口
 
 北向监控面复用平台监控面板（Ops 仪表盘）的 24 个数据接口，路径前缀为
@@ -1075,7 +1126,9 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/monitoring/models/refresh" \
 | `/nb/v1/api-keys` | DELETE | 吊销 API Key |
 | `/nb/v1/api-users/batch` | POST | 批量创建北向调用账户 |
 | `/nb/v1/file/fetch?presigned_url=...` | GET | 通过预签名 URL 代理获取文件内容（对象存储仅容器网络可达时使用；由签名校验，无需 API Key） |
+| `/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download?source=aidp` | GET | 下载 AIDP 知识库检索命中的图片原图 |
 | `/nb/v1/knowledge/*` | — | 知识库资产接口（索引、分块、混合检索、文件上传/下载），仅限资产属主租户 |
+
 
 A2A 服务还支持：
 

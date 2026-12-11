@@ -90,6 +90,8 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     ("POST", "/nb/v1/chat/run", "runtime"), ("GET", "/nb/v1/chat/run", None),
     ("POST", "/api/nb/v1/chat/run", "runtime"),
     ("GET", "/nb/v1/chat/stop/42", "runtime"), ("GET", "/api/nb/v1/chat/stop/42", "runtime"),
+    ("GET", "/nb/v1/knowledge-bases/kb-42/images/picture.png/download", "management"),
+    ("GET", "/api/nb/v1/knowledge-bases/kb-42/images/picture.png/download", None),
     ("POST", "/nb/a2a/agent/message:send", "runtime"), ("POST", "/api/nb/a2a/agent/message:send", "runtime"),
     ("POST", "/nb/a2a/agent/message:stream", "runtime"), ("POST", "/api/nb/a2a/agent/message:stream", "runtime"),
     ("POST", "/nb/a2a/agent/v1", "runtime"), ("POST", "/api/nb/a2a/agent/v1", "runtime"),

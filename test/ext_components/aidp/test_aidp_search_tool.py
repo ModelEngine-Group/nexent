@@ -624,6 +624,46 @@ class TestAidpFileIdentityAndNorthboundDownload:
         )
 
 
+class TestAidpImageNorthboundDownload:
+    """Northbound-only image download link for FusionSearch image chunks."""
+
+    IMAGE_ID = "142515840_4e779b95-bc61-4d2d-bec4-3405717e1836.png"
+    EXPECTED = (
+        "https://api.example.com/api/nb/v1/knowledge-bases/kb-42/images/"
+        f"{IMAGE_ID}/download?source=aidp"
+    )
+
+    @staticmethod
+    def _image_chunk(file_url):
+        return {
+            "id": "image-1",
+            "chunk_type": "image",
+            "title": "Imaging.png",
+            "text": "An image of the lesion.",
+            "file_url": file_url,
+        }
+
+    def test_view_image_form_is_projected_to_the_model(self, aidp_tool):
+        aidp_tool.top_k = 1
+        aidp_tool.set_northbound_download("https://api.example.com/api/")
+        ui_results, model_results, _ = aidp_tool._process_records(
+            [self._image_chunk(f"kb-42/ViewImage/{self.IMAGE_ID}")]
+        )
+
+        assert model_results[0]["northbound_api_image_download_url"] == self.EXPECTED
+        assert self.EXPECTED in model_results[0]["text"]
+        assert "northbound_api_image_download_url" not in ui_results[0]
+
+    def test_page_run_has_no_northbound_image_link(self, aidp_tool):
+        aidp_tool.top_k = 1
+        _, model_results, _ = aidp_tool._process_records(
+            [self._image_chunk(f"kb-42/ViewImage/{self.IMAGE_ID}")]
+        )
+
+        assert "northbound_api_image_download_url" not in model_results[0]
+        assert "Northbound image download URL" not in model_results[0]["text"]
+
+
 class TestAidpSearchToolWhitelist:
     """Tests for the v7.1 whitelist mechanism (_whitelist_installed /
     _allowed_kds_set / set_allowed_kds / _filter_by_whitelist) and its

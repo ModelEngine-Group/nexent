@@ -218,6 +218,7 @@ def compile_native_conversation_snapshot(
     language: str = _LANGUAGE, interactive: InteractiveAgentOptions | None = None,
     knowledge: tuple[ResolvedKnowledgeScope, dict] | None = None,
     debug: bool = False,
+    northbound_run: bool = False,
     authorized_agent: dict | None = None,
 ) -> PreparedAgentRun | PreparedEvaluationRun:
     tenant, user = actor.tenant_id, actor.user_id
@@ -247,6 +248,7 @@ def compile_native_conversation_snapshot(
         conversation_id=scope.conversation_id if scope else None, run_input=run_input, prepared_conversation=scope,
         agent_model_overrides=overrides, catalog_model_versions=versions, model_parameter_preferences=preferences,
         allow_debug_planning=debug,
+        northbound_run=northbound_run,
     )
 
 

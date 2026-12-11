@@ -370,10 +370,11 @@ def _get_view_image_path(
 ) -> str:
     """Build the ViewImage path that returns a chunk image as PNG bytes.
 
-    AIDP stores each image chunk's picture under
-    ``{kds_id}/{file_ino_no}/{image_uuid}.png`` (the chunk's ``file_url``) and
-    serves it by ``file_id = {file_ino_no}_{image_uuid}.png`` (2026-11-20
-    contract note, verified on five real knowledge bases).
+    The Chunks API reports an image chunk's picture under
+    ``{kds_id}/{file_ino_no}/{image_uuid}.png``. FusionSearch reports the
+    ViewImage locator ``{kds_id}/ViewImage/{file_ino_no}_{image_uuid}.png``.
+    Both address the same picture; this path takes the ViewImage ``file_id``
+    (2026-11-20 contract note, verified on five real knowledge bases).
     """
     return (
         f"/KnowledgeBase/Tenants/{_resolve_tenant_id(tenant_id)}"
