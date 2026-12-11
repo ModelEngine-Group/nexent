@@ -7,6 +7,29 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
 HostedId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+HEALTH_QUERY_LIMIT = 100
+
+
+class HostedHealthQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    agent_id: PositiveInt
+    deployment_ids: list[HostedId] = Field(min_length=1, max_length=HEALTH_QUERY_LIMIT)
+
+
+class HostedHealthObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    health: Literal["ready", "unavailable", "stopped", "unknown"] = "unknown"
+    checked_at: str | None = None
+    verified_contract_version: Literal["v1"] | None = None
+    session_count: int | None = Field(default=None, ge=0)
+
+
+class HostedHealthResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    items: dict[HostedId, HostedHealthObservation]
 
 
 class HostedDeploymentSpec(BaseModel):

@@ -8,6 +8,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import HostedAgentEditor from "../../app/[locale]/agents/[agentId]/components/hosted/HostedAgentEditor";
@@ -100,6 +101,41 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("hosted agent editor", () => {
+  it("shows observed health independently of publication and preserves unknown observations", async () => {
+    const deployment = {
+      deployment_id: "first",
+      version_no: 1,
+      status: "active",
+      image_id: artifact.image_id,
+      artifact_id: artifact.artifact_id,
+      resource_profile: "small",
+    };
+    vi.mocked(service.getHostedDeployments).mockResolvedValue({
+      items: [
+        {
+          ...deployment,
+          health: "unavailable",
+          checked_at: "2026-12-10T12:00:00Z",
+          verified_contract_version: "hosted/v1",
+          session_count: 0,
+        },
+        { ...deployment, deployment_id: "second", version_no: 2 },
+      ],
+      operations: [],
+    });
+    mount();
+    const first = within(await screen.findByRole("group", { name: "v1" }));
+    expect(
+      first.getByText("hostedAgent.healthState.unavailable")
+    ).toBeVisible();
+    expect(first.getByText("hosted/v1")).toBeVisible();
+    expect(first.getByText(/^2026-12-1/)).toBeVisible();
+    expect(first.getByText("0")).toBeVisible();
+    const second = within(screen.getByRole("group", { name: "v2" }));
+    expect(second.getByText("hostedAgent.healthState.unknown")).toBeVisible();
+    expect(second.queryByText("0")).not.toBeInTheDocument();
+  });
+
   it("keeps read-only chat independent of private deployment and artifact APIs", async () => {
     const { onChat } = mount("READ_ONLY");
     fireEvent.click(screen.getByRole("button", { name: "hostedAgent.chat" }));

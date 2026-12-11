@@ -8,6 +8,19 @@ import test from "node:test";
 import { Receipts } from "../../../../deploy/hosted-agents/deepseek-harness/receipts.mjs";
 import { HostedAgent } from "../../../../deploy/hosted-agents/deepseek-harness/service.mjs";
 import { hostedServer } from "../../../../deploy/hosted-agents/deepseek-harness/http.mjs";
+import { modelChoice } from "../../../../deploy/hosted-agents/deepseek-harness/acp.mjs";
+
+test("resolve the granted model against actual provider-qualified ACP choices", () => {
+  const official = JSON.stringify(["deepseek-official", "deepseek-flash"]);
+  const other = JSON.stringify(["custom", "deepseek-flash"]);
+  const option = { options: [
+    { group: "custom", options: [{ name: "deepseek-flash", value: other }] },
+    { group: "deepseek-official", options: [{ name: "DeepSeek Flash", value: official }] },
+  ] };
+  assert.equal(modelChoice(option, "deepseek-flash"), official);
+  assert.equal(modelChoice(option, other), other);
+  assert.throws(() => modelChoice(option, "absent"), /not advertised/);
+});
 
 test("task receipts survive restart and never repeat uncertain work", t => {
   const directory = mkdtempSync(join(tmpdir(), "nexent-hosted-"));

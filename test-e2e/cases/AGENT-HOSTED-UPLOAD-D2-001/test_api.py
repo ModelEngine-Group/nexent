@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 from contracts.constants import environment
+from contracts.hosted_agent import HostedHealthObservation, HostedHealthResult
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from management.api.agent import hosted
@@ -121,6 +122,14 @@ def fixture(monkeypatch, engine):
             self.receipts = {}
             self.fail_next_candidate = False
 
+        async def hosted_health(self, query, user, tenant):
+            assert user == tenant == "owner"
+            return HostedHealthResult(items={
+                deployment_id: HostedHealthObservation(health="ready", checked_at="2026-12-11T09:00:00Z",
+                                                       verified_contract_version="v1", session_count=0)
+                for deployment_id in query.deployment_ids
+            })
+
         async def hosted_operation(self, payload, user, tenant):
             assert user == tenant == "owner"
             if payload.action == "test_events":
@@ -209,7 +218,8 @@ def test_idempotent_publication_and_private_test(fixture):
     failed = post("publish", "publish-v2", revision + 1)
     assert finish(failed.json()["operation_id"])["status"] == "failed"
     assert http.get(base + "/hosted_config", headers=OWNER).json()["current_version_no"] == 1
-    assert [item["version_no"] for item in http.get(base + "/hosted_deployments", headers=OWNER).json()["items"]] == [1]
+    versions = http.get(base + "/hosted_deployments", headers=OWNER).json()["items"]
+    assert [(item["version_no"], item["health"], item["verified_contract_version"]) for item in versions] == [(1, "ready", "v1")]
     assert len(objects) == 1
 
 

@@ -124,7 +124,7 @@ async def operation(agent_id: int, operation_id: str, identity: Identity):
 
 @router.get("/agent/{agent_id}/hosted_deployments")
 async def deployments(agent_id: int, identity: Identity):
-    return await blocking("list-deployments", catalog.list_deployments, agent_id, *identity)
+    return await operations.deployments_with_health(agent_id, *identity)
 
 
 @router.get("/agent/{agent_id}/hosted_test_runs/{test_run_id}/events")

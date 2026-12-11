@@ -6,6 +6,7 @@ import {
   App,
   Button,
   Card,
+  Descriptions,
   Empty,
   Form,
   Input,
@@ -19,6 +20,7 @@ import { ArrowLeft, MessageSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { hostedAgentError } from "@/lib/hostedAgentError";
+import { formatDateTime } from "@/lib/date";
 import { safeUUID } from "@/lib/utils";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import {
@@ -95,8 +97,10 @@ export default function HostedAgentEditor({ agent, onBack, onChat }: Props) {
     queryFn: ({ signal }) => getHostedDeployments(id, signal),
     enabled: editable,
     retry: false,
-    refetchInterval: (q) =>
-      q.state.data?.operations.some(running) ? 1500 : false,
+    refetchInterval: (q) => {
+      if (q.state.data?.operations.some(running)) return 1500;
+      return q.state.data?.items.length ? 30_000 : false;
+    },
   });
   const [draft, setDraft] = useState<HostedConfigInput | null>(null);
   const [uploaded, setUploaded] = useState<HostedArtifact | null>(null);
@@ -445,6 +449,35 @@ export default function HostedAgentEditor({ agent, onBack, onChat }: Props) {
                       </Button>
                     )}
                   </Space>
+                  <Descriptions
+                    size="small"
+                    className="w-full"
+                    column={{ xs: 1, sm: 2, md: 2 }}
+                    items={[
+                      {
+                        key: "health",
+                        label: t("hostedAgent.health"),
+                        children: t(
+                          `hostedAgent.healthState.${item.health ?? "unknown"}`
+                        ),
+                      },
+                      {
+                        key: "checked",
+                        label: t("hostedAgent.checkedAt"),
+                        children: formatDateTime(item.checked_at) ?? "—",
+                      },
+                      {
+                        key: "contract",
+                        label: t("hostedAgent.verifiedContract"),
+                        children: item.verified_contract_version ?? "—",
+                      },
+                      {
+                        key: "sessions",
+                        label: t("hostedAgent.sessionCount"),
+                        children: item.session_count ?? "—",
+                      },
+                    ]}
+                  />
                 </div>
               ))}
             </Card>
@@ -470,7 +503,7 @@ export default function HostedAgentEditor({ agent, onBack, onChat }: Props) {
                       )}
                       {op.error && (
                         <Typography.Text type="danger">
-                          {hostedAgentError(op.error,t)}
+                          {hostedAgentError(op.error, t)}
                         </Typography.Text>
                       )}
                       {op.test_run_id && (

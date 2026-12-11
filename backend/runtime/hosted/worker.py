@@ -231,8 +231,22 @@ def _model_environment(config, actor, spec, instance_key):
         })
         response.raise_for_status()
         grant = response.json()
-    expires = int(grant["expires_at"])
-    if not time.time() + 1900 < expires <= time.time() + 86400 or urlsplit(grant["base_url"]).scheme != "https":
+    return _validate_grant(grant)
+
+
+def _validate_grant(grant):
+    fields = {"token": 8192, "base_url": 2048, "model": 512}
+    if not isinstance(grant, dict) or any(
+        not isinstance(grant.get(key), str) or not 0 < len(grant[key]) <= maximum
+        or not grant[key].strip() or any(ord(char) < 32 for char in grant[key])
+        for key, maximum in fields.items()
+    ):
+        raise WorkerUnavailable("Invalid scoped model grant")
+    expires = grant.get("expires_at")
+    target = urlsplit(grant["base_url"])
+    now = time.time()
+    if (type(expires) is not int or not now + 1900 < expires <= now + 86400
+            or target.scheme != "https" or not target.hostname or target.username or target.password or target.fragment):
         raise WorkerUnavailable("Invalid scoped model grant")
     return {"DEEPSEEK_API_KEY": grant["token"], "DEEPSEEK_BASE_URL": grant["base_url"],
             "NEXENT_HOSTED_MODEL": grant["model"]}, expires
@@ -247,7 +261,7 @@ def ensure_instance(spec: HostedDeploymentSpec, actor, *, purpose="user", run_id
     spec.verify_artifact_owner(actor.tenant_id)
     config = config_for(actor.tenant_id)
     tenant = _identity(actor.tenant_id)
-    key = _identity(actor.tenant_id, actor.user_id, spec.deployment_id, purpose)
+    key = _identity(actor.tenant_id, "probe" if purpose == "probe" else actor.user_id, spec.deployment_id, purpose)
     labels = {_PREFIX + "tenant": tenant, _PREFIX + "deployment": spec.deployment_id,
               _PREFIX + "instance": key, _PREFIX + "purpose": purpose}
     name = "nxh-" + key[:40]
@@ -258,14 +272,16 @@ def ensure_instance(spec: HostedDeploymentSpec, actor, *, purpose="user", run_id
         if (config.network in {"host", "bridge", "none", "nexent_network"} or network.attrs["Driver"] != "bridge"
                 or network.attrs.get("Options", {}).get("com.docker.network.bridge.enable_icc") != "false"):
             raise WorkerUnavailable("A dedicated isolated worker network is required")
-        if purpose == "user" and not deployment_accepts_work(actor.tenant_id, spec.deployment_id):
+        if purpose in {"user", "probe"} and not deployment_accepts_work(actor.tenant_id, spec.deployment_id):
             raise WorkerUnavailable("The hosted deployment is stopping")
         runtime_image_id = _load(client, spec)
         container = None
         try:
             container = client.containers.get(name)
             _assert_owned(container, labels)
-            if container.attrs["Image"] != runtime_image_id:
+            recorded = container.attrs["Image"]
+            if recorded not in {runtime_image_id, spec.image_id} and not _verified_config(client.images.get(recorded), spec):
+                # Re-importing the same config can produce another manifest ID on a containerd node.
                 raise WorkerUnavailable("Hosted version image mismatch")
             expires = int(container.labels.get(_PREFIX + "grant_expires", "0"))
             if expires and expires <= time.time() + 1850:
@@ -317,7 +333,8 @@ def release_instances(deployment_id, actor, *, purpose=None, discard_volumes=Fal
     config = config_for(actor.tenant_id)
     labels = {_PREFIX + "tenant": _identity(actor.tenant_id), _PREFIX + "deployment": deployment_id}
     if purpose is not None:
-        labels[_PREFIX + "instance"] = _identity(actor.tenant_id, actor.user_id, deployment_id, purpose)
+        labels[_PREFIX + "instance"] = _identity(actor.tenant_id, "probe" if purpose == "probe" else actor.user_id,
+                                                  deployment_id, purpose)
     filters = {"label": [f"{k}={v}" for k, v in labels.items()]}
     with _client(config) as client:
         for container in client.containers.list(all=True, filters=filters):

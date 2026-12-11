@@ -87,6 +87,16 @@
     "releaseNote": "Release notes (optional)",
     "noVersions": "No published versions",
     "current": "Current version",
+    "health": "Runtime health",
+    "healthState": {
+      "ready": "Ready",
+      "unavailable": "Unavailable",
+      "stopped": "Stopped",
+      "unknown": "Unknown"
+    },
+    "checkedAt": "Last checked",
+    "verifiedContract": "Verified protocol version",
+    "sessionCount": "Linked conversations",
     "operations": "Operation history",
     "action": {
       "publish": "Publish version",

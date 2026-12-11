@@ -840,3 +840,34 @@ def test_campaign_restores_on_failures_and_accounts_for_every_case(tmp_path, fai
         original_evidence = directories[0] / "profiles/modelengine/cases/CTR-047/evidence.log"
         assert original_evidence.is_file()
         assert (directories[0] / "cases/CTR-047/evidence.log").read_text() == original_evidence.read_text()
+
+
+def test_scoped_hosted_campaign_snapshots_its_own_environment_and_checks_both_roles(tmp_path):
+    repo, home, ordinary, original, _records, settings = campaign_fixture(tmp_path)
+    scoped = home / "config/hosted-product.env"
+    scoped.write_bytes(b"HOSTED_AGENTS_ENABLED=false\nKEEP=unchanged\n")
+    baseline = scoped.read_bytes()
+    spec = {"container_prefix": "lab-123", "ownership_label": "test.owner=hosted-123"}
+    switch = modes.ModeSwitch(repo, home, home / "runs/probe", settings, {}, lambda *_args: None)
+    switch.hosted_lab = spec
+    switch.hosted_requested = True
+    switch.snapshot()
+    assert set(switch.originals) == {scoped, home / "config/environment.yaml"}
+    containers = [
+        {"Name": f"/lab-123-{role}", "State": {"Running": True},
+         "Config": {"Labels": {"test.owner": "hosted-123"}, "Env": ["HOSTED_AGENTS_ENABLED=true"]}}
+        for role in ("management", "runtime")
+    ]
+    with patch.object(modes.ModeSwitch, "verify"):
+        switch.apply("hosted-images", {"HOSTED_AGENTS_ENABLED": "true"})
+        assert modes.env_file(scoped)[0]["HOSTED_AGENTS_ENABLED"] == "true"
+        assert ordinary.read_bytes() == original
+        with patch.object(subprocess, "check_output", return_value=json.dumps(containers)) as inspect:
+            assert switch._verify_hosted_lab({"hosted_agents_enabled": True}, {"HOSTED_AGENTS_ENABLED": "true"}, "hosted-images")
+            assert inspect.call_args.args[0] == ["docker", "inspect", "lab-123-management", "lab-123-runtime"]
+        containers[0]["Config"]["Labels"] = {"test.owner": "unrelated"}
+        with patch.object(subprocess, "check_output", return_value=json.dumps(containers)), pytest.raises(RuntimeError, match="ownership"):
+            switch._verify_hosted_lab({"hosted_agents_enabled": True}, {"HOSTED_AGENTS_ENABLED": "true"}, "hosted-images")
+        switch.restore()
+    assert scoped.read_bytes() == baseline and ordinary.read_bytes() == original
+    switch.complete()

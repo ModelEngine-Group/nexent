@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 
 from infrastructure.rdb.base import SCHEMA, TableBase
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.hosted_health import complete_observation, register_observation
 
 
 class HostedRuntimeOperation(TableBase):
@@ -104,10 +105,12 @@ def _owned_operation(db, request, actor, *, lock=False):
 def accept_operation(request, actor):
     command = request.model_dump(mode="json")
     with get_db_session() as db:
-        db.execute(insert(HostedRuntimeOperation).values(
+        created = db.execute(insert(HostedRuntimeOperation).values(
             operation_id=request.operation_id, tenant_id=actor.tenant_id, deployment_id=request.deployment.deployment_id,
             command=command, status="pending", events=[], stopping=False, created_by=actor.user_id, updated_by=actor.user_id,
         ).on_conflict_do_nothing(index_elements=[HostedRuntimeOperation.operation_id]))
+        if created.rowcount:
+            register_observation(db, request, actor)
         row = _owned_operation(db, request, actor, lock=True)
         if row.command != command:
             raise ValueError("Hosted operation content changed")
@@ -158,6 +161,7 @@ def touch_operation(operation_id, owner, *, status=None, error=None, event=None,
         if terminal_status:
             row.terminal_status, row.error = terminal_status, error
         if status:
+            complete_observation(db, row, status)
             row.status, row.error, row.lease_until = status, error, None
         return bool(row.stopping)
 

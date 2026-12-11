@@ -14,13 +14,14 @@ from contracts.errors.exceptions import (
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
 )
-from contracts.hosted_agent import HostedDeploymentCommand
+from contracts.hosted_agent import HEALTH_QUERY_LIMIT, HostedDeploymentCommand, HostedHealthObservation, HostedHealthQuery
 from management.db.agent.version import get_next_version_no
 from management.services.agent.hosted.catalog import (
     HostedError,
     artifact_row,
     deployment_spec,
     draft_row,
+    list_deployments,
     operation_view,
     utc_now,
 )
@@ -224,6 +225,26 @@ def client():
 
 async def blocking(name, function, *args, lane="control-io"):
     return await run_blocking("hosted-" + name, function, *args, lane=lane, owner="management.hosted")
+
+
+async def deployments_with_health(agent_id, user_id, tenant_id):
+    listing = await blocking("list-deployments", list_deployments, agent_id, user_id, tenant_id)
+    items = listing["items"]
+    unknown = HostedHealthObservation()
+    observations = {}
+    for start in range(0, len(items), HEALTH_QUERY_LIMIT):
+        ids = [item["deployment_id"] for item in items[start:start + HEALTH_QUERY_LIMIT]]
+        query = HostedHealthQuery(agent_id=agent_id, deployment_ids=ids)
+        try:
+            result = await client().hosted_health(query, user_id, tenant_id)
+        except (RuntimeServiceUnavailableError, RuntimeServiceTimeoutError, RuntimeUpstreamError) as exc:
+            logger.warning("Hosted deployment observations unavailable (%s)", type(exc).__name__)
+            break
+        observations.update({deployment_id: result.items[deployment_id] for deployment_id in ids
+                             if deployment_id in result.items})
+    for item in items:
+        item.update(observations.get(item["deployment_id"], unknown).model_dump())
+    return listing
 
 
 async def reconcile():

@@ -5,6 +5,18 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
+export function modelChoice(option, model) {
+  // DSH v0.2.3 represents exact routes as opaque [provider, model] JSON strings.
+  // A broker may return this wire ID directly or a DeepSeek model ID.
+  const officialRoute = JSON.stringify(["deepseek-official", model]);
+  for (const group of option?.options ?? []) {
+    for (const entry of group.options ?? [group]) {
+      if (entry.value === model || entry.value === officialRoute) return entry.value;
+    }
+  }
+  throw new Error("Configured model is not advertised by ACP");
+}
+
 export class AcpClient {
   constructor({ command = "dsh", args = ["--profile", "acp"], workspace, env, onUpdate }) {
     this.workspace = workspace;
@@ -91,11 +103,9 @@ export class AcpClient {
     if (typeof sessionId !== "string" || !sessionId) throw new Error("Invalid ACP session");
     if (model) {
       const option = result.configOptions?.find(item => item.id === "model");
-      const values = (option?.options ?? []).flatMap(group => group.options ?? [group]);
-      const selected = values.find(item => item.value === model || item.name === model);
-      if (!selected) throw new Error("Configured model is not advertised by ACP");
-      if (selected.value !== option.currentValue) {
-        await this.request("session/set_config_option", { sessionId, configId: "model", value: selected.value }, 30000);
+      const value = modelChoice(option, model);
+      if (value !== option.currentValue) {
+        await this.request("session/set_config_option", { sessionId, configId: "model", value }, 30000);
       }
     }
     this.loaded.add(sessionId);

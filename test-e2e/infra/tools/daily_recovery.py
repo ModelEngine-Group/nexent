@@ -37,7 +37,11 @@ MONITORING_RENDERED_KEYS = {"ENABLE_TELEMETRY", "MONITORING_PROVIDER", "TRAJECTO
                             "OTEL_COLLECTOR_CONFIG_FILE", "LANGFUSE_OTLP_AUTH_HEADER"}
 
 
-def configuration_paths(repo, home, *, monitoring=False):
+def configuration_paths(repo, home, *, monitoring=False, hosted_lab=False):
+    if hosted_lab:
+        if monitoring:
+            raise ValueError("Hosted lab configuration is independent of TFP")
+        return [home / "config/hosted-product.env", home / "config/environment.yaml"]
     paths = [repo / "deploy/env/.env", repo / "deploy/common/local-config.yaml",
              repo / "deploy/docker/.env.generated", home / "config/environment.yaml"]
     if monitoring:
@@ -161,7 +165,15 @@ class DailyRetry:
                 raise RuntimeError("Deployment journal has no terminal owner evidence")
             # Historical Case receipts are reporting evidence, not deployment recovery authority.
             # The active fault lease/marker is checked by prepare_daily_retry before any writes.
-            if not isinstance(files, list) or len(files) not in {4, 6} or document(backup / "index.json") != {"files": files}:
+            hosted_lab = value.get("hosted_lab")
+            if hosted_lab is not None:
+                local = yaml.safe_load(plain(self.home / "config/deployment-switch.yaml").read_bytes())
+                if not isinstance(hosted_lab, dict) or not local.get("enabled") or local.get("hosted_lab") != hosted_lab:
+                    raise ValueError("Scoped deployment configuration changed")
+                if value.get("hosted_requested") is not True or value.get("jiuwen_requested"):
+                    raise ValueError("Invalid scoped recovery profile")
+            lengths = {2} if hosted_lab is not None else {4, 6}
+            if not isinstance(files, list) or len(files) not in lengths or document(backup / "index.json") != {"files": files}:
                 raise ValueError("incomplete backup index")
             has_tfp_state = len(files) == 6
             jiuwen_requested = value.get("jiuwen_requested", False)
@@ -175,7 +187,7 @@ class DailyRetry:
                 allowed_settings["HOSTED_AGENTS_ENABLED"] = {"true"}
             mode_keys = MODE_KEYS | allowed_settings.keys()
             originals = {}
-            for index, path in enumerate(configuration_paths(self.repo, self.home, monitoring=has_tfp_state)):
+            for index, path in enumerate(configuration_paths(self.repo, self.home, monitoring=has_tfp_state, hosted_lab=hosted_lab is not None)):
                 plain(path)
                 item = files[index]
                 if (not isinstance(item, dict) or item.get("path") != str(path) or item.get("backup") != str(index)
@@ -189,7 +201,8 @@ class DailyRetry:
                 elif item.get("sha256") is not None:
                     raise ValueError("invalid absent backup")
                 originals[path] = content
-            env_path, _, _, config_path, *_ = originals
+            env_path = next(iter(originals))
+            config_path = self.home / "config/environment.yaml"
             if originals[env_path] is None or originals[config_path] is None:
                 raise ValueError("Local baseline is missing")
             baseline, problems = env_file(backup / "0")

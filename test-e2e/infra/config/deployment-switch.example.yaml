@@ -3,3 +3,10 @@
 # Commands come from the existing pipeline deploy/preflight hooks; data roots do not change.
 schema_version: 1
 enabled: false
+
+# An isolated hosted-only campaign may use its own Docker application instances.
+# Create config/hosted-product.env under this test home with HOSTED_AGENTS_ENABLED=false.
+# Its deploy hook must recreate only these owned application containers using that env file.
+# hosted_lab:
+#   container_prefix: isolated-hosted
+#   ownership_label: io.nexent.case=isolated-hosted

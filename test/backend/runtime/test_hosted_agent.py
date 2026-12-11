@@ -94,7 +94,7 @@ async def test_lost_acceptance_is_reconciled_without_duplicate_prompt():
             assert msg["params"]["message"]["messageId"] == "message"
             raise httpx.ReadTimeout("reply lost")
         receipt = {"state": "missing"} if len(calls) == 1 else {"state": "accepted", "taskId": "remote"}
-        return httpx.Response(200, json={"id": msg["id"], "result": receipt})
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": msg["id"], "result": receipt})
 
     async with HostedClient(Instance("http://worker", "private"), transport=httpx.MockTransport(rpc)) as client:
         assert await client.submit("ctx", "message", "hello") == "remote"
@@ -279,3 +279,45 @@ def test_pinned_conversation_cannot_switch_to_native_after_feature_rollback(monk
     with pytest.raises(ForbiddenError):
         preparation._compile_turn(CompatibilityConversationRun(request=request.model_dump()), request, REF, ACTOR,
                                   conversation={"agent_id": 12}, boundary=1, confirmation=None)
+
+
+def test_failed_health_probes_backoff_then_require_explicit_restart():
+    from infrastructure.rdb.hosted_health import HostedDeploymentHealth, _record
+
+    row = HostedDeploymentHealth(failures=0)
+    _record(row, "ready", schedule=True)
+    assert row.contract == "v1" and row.next_check_at > row.checked_at
+    for attempt in range(1, 4):
+        _record(row, "unavailable", schedule=True)
+        assert row.failures == attempt
+        if attempt < 3:
+            assert (row.next_check_at - row.checked_at).total_seconds() == 60 * 2 ** attempt
+    assert row.next_check_at is None and row.state == "unavailable"
+
+
+@pytest.mark.asyncio
+async def test_expired_events_are_explicit_protocol_failures():
+    from runtime.hosted.protocol import HostedEventsExpired
+
+    def expired(request):
+        message = json.loads(request.content)
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": message["id"],
+                                         "error": {"code": -32010, "message": "history pruned"}})
+
+    async with HostedClient(Instance("http://worker", "secret"), transport=httpx.MockTransport(expired)) as client:
+        with pytest.raises(HostedEventsExpired):
+            await client.page("task", 7)
+
+
+def test_model_broker_grant_is_scoped_and_outlasts_one_bounded_turn(monkeypatch):
+    monkeypatch.setattr(worker.time, "time", lambda: 100000)
+    grant = {"token": "scoped-grant", "model": "bound-model", "expires_at": 104000,
+             "base_url": "https://proxy.example/v1"}
+    model_env, expiry = worker._validate_grant(grant)
+    assert model_env == {"DEEPSEEK_API_KEY": "scoped-grant", "DEEPSEEK_BASE_URL": grant["base_url"],
+                         "NEXENT_HOSTED_MODEL": grant["model"]}
+    assert expiry == grant["expires_at"]
+    for replacement in ({"token": ""}, {"model": "x\ny"}, {"base_url": "https:///v1"},
+                        {"base_url": "http://proxy/v1"}, {"expires_at": 101000}, {"expires_at": 200000}):
+        with pytest.raises(worker.WorkerUnavailable):
+            worker._validate_grant({**grant, **replacement})

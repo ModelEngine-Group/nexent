@@ -60,6 +60,7 @@ from contracts.automation_ingress import (
 )
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.constants import environment
+from contracts.hosted_agent import HostedHealthQuery, HostedHealthResult
 from infrastructure.agentos_identity import AgentOSIdentityError, ServicePrincipal, sign_call
 from nexent.monitor import get_monitoring_manager
 
@@ -119,6 +120,10 @@ class AgentOSClient:
 
     async def hosted_operation(self, payload, user_id: str, tenant_id: str) -> dict:
         return await self._post_json(AgentOperation.HOSTED_OPERATION, payload, user_id, tenant_id)
+
+    async def hosted_health(self, payload: HostedHealthQuery, user_id: str, tenant_id: str) -> HostedHealthResult:
+        result = await self._post_json(AgentOperation.HOSTED_HEALTH, payload, user_id, tenant_id)
+        return self._validate_result(HostedHealthResult, result)
 
     async def stop_creator_run(
         self, payload: CreatorRunStop, user_id: str, tenant_id: str,

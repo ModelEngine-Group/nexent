@@ -8,18 +8,25 @@ from contextlib import asynccontextmanager
 
 import docker
 import httpx
-from sqlalchemy.exc import SQLAlchemyError
 from contracts.constants import environment
 from contracts.hosted_agent import HostedDeploymentCommand
 from nexent.core.concurrency import run_blocking
-from runtime.hosted.protocol import HostedClient, HostedProtocolError, HostedUnconfirmed, follow_task
+from runtime.hosted.protocol import (
+    HostedClient,
+    HostedEventsExpired,
+    HostedProtocolError,
+    HostedUnconfirmed,
+    follow_task,
+)
 from runtime.hosted.worker import (
     ensure_instance,
     find_running_instance,
     release_instances,
 )
+from sqlalchemy.exc import SQLAlchemyError
 
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.rdb import hosted_health
 from infrastructure.rdb import hosted_runtime as store
 from infrastructure.rdb.agent_execution import mark_running, stop_requested
 from infrastructure.rdb.hosted_agent_access import resolve_hosted_binding
@@ -84,6 +91,14 @@ async def hosted_conversation(payload, actor, identity, append):
         await io("accepted-message", store.update_message, identity.conversation_id, actor, identity.run_id, identity.run_id, task)
         try:
             status = await follow_task(client, task, emit, stopping)
+        except HostedEventsExpired:
+            outcome = await client.terminal_status(task)
+            notice = "托管服务的部分过程事件已过期。" if payload.language == "zh" else "Some hosted task events have expired."
+            await append({"type": "error", "content": notice, "code": "HOSTED_EVENTS_EXPIRED"})
+            if outcome is None:
+                await client.cancel(task)
+                raise
+            status = "stopped" if outcome == "stopped" else "failed"
         except asyncio.CancelledError:
             # Leave the receipt for reconciliation, even when shutdown interrupts remote cancellation.
             try:
@@ -205,9 +220,26 @@ async def reconcile_unconfirmed():
             logger.warning("Hosted task reconciliation deferred run=%s reason=%s", message, type(exc).__name__)
 
 
+async def check_deployment_health():
+    claim = await io("due-health", hosted_health.next_observation)
+    if claim is None:
+        return
+    raw, user_id, tenant = claim
+    command = HostedDeploymentCommand.model_validate(raw)
+    actor = ServicePrincipal(user_id, tenant)
+    state = "unavailable"
+    try:
+        async with ready_instance(command.deployment, actor, "probe"):
+            state = "ready"
+    except _DEPLOYMENT_FAILURES as exc:
+        logger.warning("Hosted probe unavailable operation=%s reason=%s", command.operation_id, type(exc).__name__)
+    await io("observed-health", hosted_health.observed, command.deployment.deployment_id, command.operation_id, state)
+
+
 async def recover_operations():
     active = set()
     next_recovery = time.monotonic()
+    next_probe = time.monotonic()
     try:
         while True:
             for task in tuple(active):
@@ -222,6 +254,9 @@ async def recover_operations():
                     if time.monotonic() >= next_recovery:
                         active.add(asyncio.create_task(reconcile_unconfirmed(), name="hosted-task-reconciliation"))
                         next_recovery = time.monotonic() + 30
+                    if time.monotonic() >= next_probe and len(active) < 3:
+                        active.add(asyncio.create_task(check_deployment_health(), name="hosted-deployment-health"))
+                        next_probe = time.monotonic() + 3
                     operations = await io("claim-operations", store.claim_operations, 4 - len(active))
                     for item in operations:
                         active.add(asyncio.create_task(_run_operation(*item), name="hosted-deployment-operation"))

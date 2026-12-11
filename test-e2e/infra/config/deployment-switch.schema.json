@@ -1,6 +1,38 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "type": "object", "additionalProperties": false,
-  "required": ["schema_version", "enabled"],
-  "properties": {"schema_version": {"const": 1}, "enabled": {"type": "boolean"}}
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "enabled"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "hosted_lab": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "container_prefix",
+        "ownership_label"
+      ],
+      "properties": {
+        "container_prefix": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{2,55}$",
+          "not": {
+            "const": "nexent"
+          }
+        },
+        "ownership_label": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}=[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+        }
+      }
+    }
+  }
 }

@@ -160,9 +160,15 @@ async def wait_operation(api, base, action, revision, **fields):
 
 @pytest.mark.asyncio
 async def test_main_chat_pins_ready_release_across_publication():
+    image_dir = Path(os.environ["NEXENT_TEST_HOME"]) / "assets/d4/hosted-agents"
+    for version in (1, 2):
+        assert (image_dir / f"v{version}.tar").is_file(), f"Missing hosted release v{version}"
     identity = await sign_in("tenant_a_admin")
     conversations = set()
     async with product_client("config", identity.access_token, timeout=180) as api:
+        capability = await api.get("/tenant_config/hosted_capability")
+        capability.raise_for_status()
+        assert capability.json()["hosted_agents_enabled"] is True
         created = await api.post("/agent/hosted_drafts", json={"name": "Hosted D3 " + uuid4().hex[:10]})
         created.raise_for_status()
         agent_id = created.json()["agent_id"]

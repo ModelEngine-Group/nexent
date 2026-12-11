@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from contextlib import nullcontext
 import time
 import uuid
@@ -353,6 +354,7 @@ class ModeSwitch:
         self.switched = False
         self.a2a_retry_requested = False
         self.hosted_requested = False
+        self.hosted_lab = None
         self.tfp_requested = False
         self.tfp_switched = False
         self.jiuwen_requested = False
@@ -365,12 +367,16 @@ class ModeSwitch:
 
     def snapshot(self, *, allow_retry=False):
         assert_recovered(self.home, allow_retry=allow_retry)
-        if self.tfp_requested:
+        if self.hosted_lab:
+            self.paths = [plain(path) for path in configuration_paths(self.repo, self.home, hosted_lab=True)]
+        elif self.tfp_requested:
             self.paths = configuration_paths(self.repo, self.home, monitoring=True)
         self.retry = current_retry(self.home) if allow_retry else None
         values, problems = env_file(self.paths[0])
         if problems or values.get("ENABLE_AIDP_KNOWLEDGE", "false").lower() not in {"false", "0", "no", "off"}:
             raise RuntimeError("Deployment campaign must start from the configured Local baseline")
+        if self.hosted_lab and values.get("HOSTED_AGENTS_ENABLED", "false").lower() != "false":
+            raise RuntimeError("Scoped hosted acceptance must start with hosted publishing disabled")
         self.baseline_values = {key: value for key, value in values.items()
                                 if key in {"ENABLE_AIDP_KNOWLEDGE", "MODEL_ENGINE_ENABLED", "AIDP_SERVER_URL",
                                            "AIDP_API_KEY", "AIDP_TENANT_ID", A2A_TIMEOUT_KEY, CORE_KEY,
@@ -391,7 +397,8 @@ class ModeSwitch:
         save(self.backup / "index.json", {"files": metadata})
         save(self.home / MARKER, {"batch": str(self.directory), "backup": str(self.backup),
                                  "status": "PREPARED", "owner_pid": os.getpid(), "files": metadata,
-                                 "jiuwen_requested": self.jiuwen_requested, "hosted_requested": self.hosted_requested})
+                                 "jiuwen_requested": self.jiuwen_requested, "hosted_requested": self.hosted_requested,
+                                 **({"hosted_lab": self.hosted_lab} if self.hosted_lab else {})})
         self.marker_digest = hashlib.sha256((self.home / MARKER).read_bytes()).hexdigest()
         if self.retry is not None:
             self.retry.record("ADOPTED_BY_REDEPLOY", batch=str(self.directory))
@@ -423,9 +430,10 @@ class ModeSwitch:
             monitoring = self.paths[4]
             protected_write(monitoring, patch_env(monitoring.read_bytes() if monitoring.exists() else b"",
                                                 TFP_MONITORING))
-        config = yaml.safe_load(self.originals[self.paths[3]].decode("utf-8"))
+        config_path = self.home / "config/environment.yaml"
+        config = yaml.safe_load(self.originals[config_path].decode("utf-8"))
         config.setdefault("features", {})["aidp_knowledge"] = updates.get("ENABLE_AIDP_KNOWLEDGE", "false") == "true"
-        protected_write(self.paths[3], yaml.safe_dump(config, allow_unicode=True, sort_keys=False).encode())
+        protected_write(config_path, yaml.safe_dump(config, allow_unicode=True, sort_keys=False).encode())
         self.hook("deploy", deploy_settings, self.repo, self.home, self.directory / profile, self.env)
         if profile == "tfp":
             apply_tfp_workspace(self.repo, self.tfp_workspace, self.env, self.directory / profile,
@@ -449,7 +457,39 @@ class ModeSwitch:
             payload = response.json()
             if not isinstance(payload, dict):
                 raise ValueError("Gateway deployment mode must be an object")
+            if self.hosted_lab:
+                headers = {"Authorization": f"Bearer {token}"}
+                capability = await api.get("/tenant_config/hosted_capability", headers=headers)
+                capability.raise_for_status()
+                payload["hosted_agents_enabled"] = capability.json()["hosted_agents_enabled"]
+                # The existing conversation-facing catalog must still serve authorized native reads.
+                catalog_response = await api.get("/agent/published_list", headers=headers)
+                catalog_response.raise_for_status()
+                if not isinstance(catalog_response.json(), list):
+                    raise ValueError("Unexpected published catalog response")
             return payload
+
+    def _verify_hosted_lab(self, data, updates, label):
+        prefix = self.hosted_lab["container_prefix"]
+        names = [prefix + "-" + role for role in ("management", "runtime")]
+        owner_key, owner_value = self.hosted_lab["ownership_label"].split("=", 1)
+        inspected = json.loads(subprocess.check_output(["docker", "inspect", *names], text=True, timeout=20))
+        if len(inspected) != len(names):
+            raise RuntimeError("Scoped deployment containers are incomplete")
+        expected = updates.get("HOSTED_AGENTS_ENABLED", self.baseline_values.get("HOSTED_AGENTS_ENABLED", "false"))
+        matches = data.get("hosted_agents_enabled") is (expected == "true")
+        for name, container in zip(names, inspected):
+            config = container["Config"]
+            if container["Name"] != "/" + name or (config.get("Labels") or {}).get(owner_key) != owner_value:
+                raise RuntimeError("Scoped deployment ownership mismatch")
+            values = dict(item.split("=", 1) for item in config["Env"] if "=" in item)
+            matches = matches and container["State"]["Running"] and values.get("HOSTED_AGENTS_ENABLED", "false").lower() == expected
+        if matches:
+            save(self.directory / label / "mode-verification.json", {
+                "hosted_agents_enabled": expected == "true", "containers_verified": names,
+                "gateway_capability_verified": True, "published_catalog_verified": True, "verified_at": now(),
+            })
+        return matches
 
     def verify(self, updates, label):
         """Prove runtime flags through the authenticated Gateway and container state."""
@@ -458,6 +498,12 @@ class ModeSwitch:
         for _ in range(30):
             try:
                 data = asyncio.run(self._gateway_deployment_mode())
+                if self.hosted_lab:
+                    if self._verify_hosted_lab(data, updates, label):
+                        return
+                    last = "scoped mode mismatch"
+                    time.sleep(1)
+                    continue
                 containers = json.loads(subprocess.check_output(
                     ["docker", "inspect", "nexent-config", "nexent-runtime", "nexent-web", "nexent-data-process"],
                     text=True, timeout=20))
@@ -671,9 +717,20 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
     try:
         # The named deployment is shared across checkouts on the Linux worker.
         host_lock = BatchLock(Path("/tmp/nexent-e2e-primary-deployment.lock")) if sys.platform == "linux" else nullcontext()
-        with host_lock, deployment_lock(repo):
+        switch_config = home / "config/deployment-switch.yaml"
+        cli_settings = (checked_yaml(switch_config, repo / "test-e2e/infra/config/deployment-switch.schema.json")
+                        if switch_config.is_file() else {})
+        lab = cli_settings.get("hosted_lab")
+        if lab and (daily or "hosted-images" not in selected or set(selected) - {"local", "hosted-images"}):
+            raise RuntimeError("Scoped hosted verification accepts targeted Local and hosted-images groups only")
+        # This isolated profile changes only the test home's env file and the explicitly named instances.
+        # The target-specific lock protects the same lab even from another linked checkout or test home.
+        lease = (BatchLock(Path(tempfile.gettempdir()) / ("nexent-hosted-" + lab["container_prefix"] + ".lock"))
+                 if lab else deployment_lock(repo))
+        with host_lock, lease:
             switch.a2a_retry_requested = A2A_RETRY_PROFILE in selected
             switch.hosted_requested = "hosted-images" in selected
+            switch.hosted_lab = lab
             tfp_blocked_reason = None
             jiuwen_blocked_reason = None
             if "jiuwen" in selected:

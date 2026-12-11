@@ -135,6 +135,9 @@ journey(caseId, async (context) => {
       timeout: 180_000,
     });
     await expect(versionGroup(version)).toContainText("就绪");
+    await expect(
+      versionGroup(version).getByRole("table").getByText("可用", { exact: true }),
+    ).toBeVisible({ timeout: 120_000 });
   }
   async function ask(prompt: string, token: string) {
     const answer = await chat.startMessage(prompt);
@@ -312,7 +315,17 @@ journey(caseId, async (context) => {
         const rolledBack = await ask(releasePrompt, marker(1));
         expect(rolledBack).not.toBe(updated);
         expect(rolledBack).not.toBe(firstChat);
-        await page.reload();
+        const chatUrl = page.url();
+        await page.goto(editor);
+        await versionGroup(2).getByRole("button", { name: "停止部署" }).click();
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: /确\s*(认|定)/ })
+          .click();
+        await expect(
+          versionGroup(2).getByRole("table").getByText("已停止", { exact: true }),
+        ).toBeVisible({ timeout: 120_000 });
+        await page.goto(chatUrl);
         await chat.openThread(firstTitle);
         await expect(
           chat.assistantMessages().filter({ hasText: marker(1) }),
@@ -320,7 +333,38 @@ journey(caseId, async (context) => {
         await expect(
           chat.assistantMessages().filter({ hasText: memory }).last(),
         ).toBeVisible();
-        return "Published v2, verified a distinct v2 conversation, restored v1 for a new session and read the original history after refresh.";
+        await page
+          .getByRole("button", { name: "归档对话", exact: true })
+          .click();
+        const archived = page.waitForResponse(
+          (response) =>
+            response.request().method() === "POST" &&
+            new URL(response.url()).pathname.endsWith(
+              "/hosted_sessions/" + firstChat + "/archive",
+            ),
+        );
+        await page
+          .getByRole("dialog", { name: "归档对话" })
+          .getByRole("button", { name: /确\s*(认|定)/ })
+          .click();
+        expect((await archived).ok()).toBe(true);
+        await page.reload();
+        await chat.openThread(firstTitle);
+        await expect(
+          page
+            .getByText("该对话已归档，可继续查看历史消息。", { exact: true })
+            .first(),
+        ).toBeVisible();
+        await expect(
+          chat.assistantMessages().filter({ hasText: memory }).last(),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("button", { name: "发送", exact: true }),
+        ).toBeDisabled();
+        await expect(
+          page.getByRole("button", { name: "归档对话", exact: true }),
+        ).toHaveCount(0);
+        return "Published v2, verified its execution, restored v1 for a new session, and archived the old conversation with its messages readable after reload and sending disabled.";
       },
     ],
     assertions: [

@@ -20,6 +20,17 @@ If you already have a template, use the option to create from a template. To reu
 
 ![Create an agent](./assets/agent-configuration/create-agent.png)
 
+### Upload an existing Agent image
+
+When hosted publishing is enabled for your tenant, members with creation access can choose **Hosted image agent** to deploy an existing project on the server. The source directory `deploy/hosted-agents/` contains the DeepSeek Harness reference image, build instructions and the container service contract.
+
+1. Create a hosted draft and select a single-image `.tar` archive exported with `docker save`. The image must target the Linux architecture of the worker.
+2. Wait for validation, select the resource profile, sharing permissions and any model connection, then save.
+3. Run a test prompt to see tool progress and the answer. Draft tests use a temporary workspace.
+4. Publish and wait for the deployment to become ready. Open the agent in the main chat to ask follow-up questions or stop a task.
+
+New conversations use the current release. Existing conversations retain their original version after an upgrade or rollback. Archiving a conversation preserves its history and releases its version binding. Start a new conversation to continue working.
+
 ## 2. Configure with NL2Agent {#configure-with-nl2agent}
 
 NL2Agent is the agent development assistant on the editing page. Use the chat to describe the agent you want to create or the changes you want to make to an existing configuration.

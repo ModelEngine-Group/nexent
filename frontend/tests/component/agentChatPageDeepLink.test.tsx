@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import Home from "../../app/[locale]/newchat/page";
+import { getHostedSession } from "@/services/hostedAgentService";
 
 const renderPage = () =>
   render(
@@ -45,7 +46,11 @@ const runtimeState = {
   threads: {
     mainThreadId: "main-thread",
     isLoading: false,
-    threadItems: [],
+    threadItems: [] as Array<{
+      id: string;
+      remoteId: string;
+      custom: { agentId: number };
+    }>,
   },
   thread: { isLoading: false, isRunning: false },
 };
@@ -56,6 +61,7 @@ const agent = {
   name: "medic_2",
   display_name: "Fixed Agent",
   current_version_no: 1,
+  execution_mode: "native",
 };
 type PageAgent = typeof agent;
 
@@ -89,11 +95,15 @@ vi.mock("../../app/[locale]/newchat/assistant-ui/chat", () => ({
   Chat: ({
     selectedAgent,
     isLoadingAgents,
+    readOnly,
+    readOnlyReason,
     onAgentSelected,
     onBack,
   }: {
     selectedAgent: PageAgent | null;
     isLoadingAgents: boolean;
+    readOnly: boolean;
+    readOnlyReason?: string;
     onAgentSelected: (agent: PageAgent) => void;
     onBack: () => void;
   }) => (
@@ -101,6 +111,8 @@ vi.mock("../../app/[locale]/newchat/assistant-ui/chat", () => ({
       {selectedAgent ? (
         <div>
           <div>Agent chat: {selectedAgent.display_name}</div>
+          <button disabled={readOnly}>send message</button>
+          {readOnlyReason}
           <button onClick={onBack}>back to list</button>
         </div>
       ) : (
@@ -148,6 +160,9 @@ vi.mock("@/services/conversationService", () => ({
     getById: vi.fn().mockResolvedValue({}),
   },
 }));
+vi.mock("@/services/hostedAgentService", () => ({
+  getHostedSession: vi.fn(),
+}));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -159,6 +174,8 @@ describe("newchat Agent deep-link page wiring", () => {
     reloadThreads.mockReset().mockResolvedValue(undefined);
     initializeThread.mockClear();
     updateThreadCustom.mockClear();
+    runtimeState.threads.mainThreadId = "main-thread";
+    runtimeState.threads.threadItems = [];
     window.history.replaceState({}, "", "/zh/newchat?agent_id=41");
   });
 
@@ -168,6 +185,30 @@ describe("newchat Agent deep-link page wiring", () => {
     expect(await screen.findByText("Agent list")).toBeInTheDocument();
     expect(fetchPublishedAgentForChat).not.toHaveBeenCalled();
     expect(fetchPublishedAgentList).not.toHaveBeenCalled();
+  });
+
+  it("restores an archived hosted conversation with a read-only composer", async () => {
+    const threadId = "128";
+    window.history.replaceState({}, "", "/zh/newchat");
+    window.sessionStorage.setItem("nexent_last_chat_conversation_id", threadId);
+    runtimeState.threads.mainThreadId = threadId;
+    runtimeState.threads.threadItems = [
+      { id: threadId, remoteId: threadId, custom: { agentId: agent.agent_id } },
+    ];
+    fetchPublishedAgentForChat.mockResolvedValueOnce({
+      ...agent,
+      execution_mode: "hosted",
+    });
+    vi.mocked(getHostedSession).mockResolvedValue({
+      conversation_id: 128,
+      status: "archived",
+    });
+    renderPage();
+    expect(
+      await screen.findByText("hostedAgent.archivedSession")
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "send message" })).toBeDisabled();
+    expect(getHostedSession).toHaveBeenCalledWith(41, 128, expect.anything());
   });
 
   it("selects the target Agent even while the runtime thread switch is pending", async () => {

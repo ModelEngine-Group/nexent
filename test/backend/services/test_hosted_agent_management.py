@@ -8,10 +8,12 @@ import json
 import tarfile
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import zstandard
+from contracts.errors.exceptions import RuntimeServiceUnavailableError
+from contracts.hosted_agent import HostedHealthObservation, HostedHealthResult
 from management.services.agent.hosted import archive, catalog, operations
 from management.services.agent.hosted.inputs import DraftInput
 
@@ -123,6 +125,39 @@ def test_expired_reservation_cannot_open_a_writer(monkeypatch):
     with pytest.raises(catalog.HostedError, match="hosted_upload_expired"):
         catalog.begin_upload(7, "owner", "t", "id")
     assert image.writer_id is None
+
+
+@pytest.mark.asyncio
+async def test_authorized_deployment_health_batches_preserve_versions_on_partial_outage(monkeypatch):
+    ids = [f"{i:032x}" for i in range(101)]
+    listing = {"items": [{"deployment_id": key, "status": "ready"} for key in ids], "operations": ["op"]}
+    reader = AsyncMock(return_value=listing)
+    monkeypatch.setattr(operations, "blocking", reader)
+    observation = HostedHealthObservation(health="unavailable", checked_at="2026-12-11T09:00:00Z",
+                                          verified_contract_version="v1", session_count=2)
+    health = AsyncMock(side_effect=[HostedHealthResult(items={ids[0]: observation}),
+                                    RuntimeServiceUnavailableError("offline")])
+    monkeypatch.setattr(operations, "client", lambda: SimpleNamespace(hosted_health=health))
+    result = await operations.deployments_with_health(7, "publisher", "tenant")
+    reader.assert_awaited_once_with("list-deployments", operations.list_deployments, 7, "publisher", "tenant")
+    for call, batch in zip(health.await_args_list, [ids[:100], ids[100:]], strict=True):
+        query, user_id, tenant_id = call.args
+        assert (query.agent_id, query.deployment_ids, user_id, tenant_id) == (7, batch, "publisher", "tenant")
+    assert result["operations"] == ["op"]
+    assert result["items"][0] == {"deployment_id": ids[0], "status": "ready", **observation.model_dump()}
+    for item in result["items"][1:]:
+        assert (item["status"], item["health"], item["checked_at"], item["session_count"]) == ("ready", "unknown", None, None)
+
+
+@pytest.mark.asyncio
+async def test_deployment_health_does_not_query_runtime_when_access_is_denied(monkeypatch):
+    reader = AsyncMock(side_effect=catalog.HostedError(404, "hosted_draft_not_found"))
+    monkeypatch.setattr(operations, "blocking", reader)
+    client = Mock()
+    monkeypatch.setattr(operations, "client", client)
+    with pytest.raises(catalog.HostedError, match="hosted_draft_not_found"):
+        await operations.deployments_with_health(7, "stranger", "other-tenant")
+    client.assert_not_called()
 
 
 @pytest.mark.parametrize("state,live,expected", [

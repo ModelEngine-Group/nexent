@@ -3,17 +3,30 @@
 
 from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, AgentOperation
 from contracts.constants import environment
-from contracts.hosted_agent import HostedDeploymentCommand
+from contracts.hosted_agent import HostedDeploymentCommand, HostedHealthQuery
 from fastapi import APIRouter, Request
 from pydantic import ValidationError
 from runtime.hosted.service import io
 from starlette.responses import JSONResponse
 
 from infrastructure.rdb import hosted_runtime as store
+from infrastructure.rdb.hosted_health import deployment_health
 
 
 def create_hosted_router():
     router = APIRouter()
+
+    @router.post(AgentOperation.HOSTED_HEALTH.value, include_in_schema=False)
+    async def health(request: Request):
+        actor = request.scope.get(PRINCIPAL_KEY)
+        if actor is None:
+            return JSONResponse({"code": "AGENTOS_UNAUTHORIZED"}, status_code=401)
+        try:
+            query = HostedHealthQuery.model_validate_json(request.scope[BODY_KEY])
+        except ValidationError:
+            return JSONResponse({"code": "AGENTOS_INVALID_REQUEST"}, status_code=422)
+        result = await io("list-health", deployment_health, actor.tenant_id, query.agent_id, query.deployment_ids)
+        return {"items": result}
 
     @router.post(AgentOperation.HOSTED_OPERATION.value, include_in_schema=False)
     async def perform(request: Request):

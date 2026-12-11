@@ -87,6 +87,16 @@
     "releaseNote": "发布说明（可选）",
     "noVersions": "尚无已发布的版本",
     "current": "当前版本",
+    "health": "运行状态",
+    "healthState": {
+      "ready": "可用",
+      "unavailable": "不可用",
+      "stopped": "已停止",
+      "unknown": "尚未确认"
+    },
+    "checkedAt": "上次检查",
+    "verifiedContract": "已验证的协议版本",
+    "sessionCount": "关联会话数",
     "operations": "操作记录",
     "action": {
       "publish": "发布版本",

@@ -51,6 +51,10 @@ export interface HostedDeployment {
   deployment_id: string;
   version_no: number;
   status: string;
+  health?: "ready" | "unavailable" | "stopped" | "unknown";
+  checked_at?: string | null;
+  verified_contract_version?: string | null;
+  session_count?: number | null;
   image_id: string;
   artifact_id: string;
   resource_profile: string;

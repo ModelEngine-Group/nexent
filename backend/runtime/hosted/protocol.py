@@ -15,6 +15,10 @@ class HostedProtocolError(Exception):
     """The remote instance failed to satisfy its declared protocol."""
 
 
+class HostedEventsExpired(HostedProtocolError):
+    """The instance retained its task outcome but not the complete event prefix."""
+
+
 class HostedUnconfirmed(Exception):
     """An accepted or possibly accepted task has no confirmed terminal state."""
 
@@ -84,7 +88,11 @@ class HostedClient:
                     raise HostedProtocolError("Missing hosted task acceptance")
             else:
                 decoded = json.loads(await _bounded_body(response, 1024 * 1024))
-        if (not isinstance(decoded, dict) or decoded.get("id") != request_id
+        if isinstance(decoded, dict) and decoded.get("id") == request_id:
+            error = decoded.get("error")
+            if isinstance(error, dict) and error.get("code") == -32010 and method == "nexent.hosted.readEvents":
+                raise HostedEventsExpired("The hosted task event history has expired")
+        if (not isinstance(decoded, dict) or decoded.get("id") != request_id or decoded.get("jsonrpc") != "2.0"
                 or "error" in decoded or not isinstance(decoded.get("result"), dict)):
             raise HostedProtocolError("Invalid hosted RPC response")
         return decoded["result"]
@@ -95,8 +103,12 @@ class HostedClient:
                 response.raise_for_status()
                 raw = await _bounded_body(response, 128 * 1024)
         card = json.loads(raw)
-        capabilities = card.get("capabilities") or {}
-        extensions = capabilities.get("extensions") or []
+        if not isinstance(card, dict) or not isinstance(card.get("capabilities"), dict):
+            raise HostedProtocolError("Invalid hosted Agent Card")
+        capabilities = card["capabilities"]
+        extensions = capabilities.get("extensions")
+        if not isinstance(extensions, list):
+            raise HostedProtocolError("Hosted capabilities are missing")
         protocols = card.get("supportedInterfaces")
         if not isinstance(protocols, list) or not any(
             isinstance(interface, dict) and interface.get("protocolBinding") == "JSONRPC"
@@ -112,7 +124,7 @@ class HostedClient:
         receipt = await self._rpc("nexent.hosted.resolveSubmission", {"contextId": context_id, "messageId": message_id})
         if receipt.get("state") == "missing":
             return None
-        if receipt.get("state") != "accepted" or not isinstance(receipt.get("taskId"), str) or not receipt["taskId"]:
+        if receipt.get("state") != "accepted" or not isinstance(receipt.get("taskId"), str) or not 0 < len(receipt["taskId"]) <= 256:
             raise HostedUnconfirmed("Hosted submission state is unknown")
         return receipt["taskId"]
 
@@ -125,7 +137,8 @@ class HostedClient:
                 "messageId": message_id, "contextId": context_id, "role": "ROLE_USER", "parts": [{"text": question}],
             }}, stream=True)
             task = result.get("task")
-            if isinstance(task, dict) and isinstance(task.get("id"), str) and task.get("contextId") == context_id:
+            if (isinstance(task, dict) and isinstance(task.get("id"), str) and 0 < len(task["id"]) <= 256
+                    and task.get("contextId") == context_id):
                 return task["id"]
         except (httpx.HTTPError, TimeoutError, ValueError, HostedProtocolError):
             pass

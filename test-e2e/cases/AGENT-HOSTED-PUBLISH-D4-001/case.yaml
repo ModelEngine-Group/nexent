@@ -22,14 +22,14 @@ case:
     expected: "The page reports validation success, shows the answer and leaves the Agent as a draft."
   - order: 2
     action: "Publish, reopen the page and start a chat from the published list."
-    expected: "The ready version is shown and the user can ask two related questions."
+    expected: "The deployment is shown as available and the user can ask two related questions."
   - order: 3
-    action: "Upload a new version, inspect deployment state, roll back and open a new conversation."
-    expected: "The new conversation uses the rollback target. Historical messages remain readable."
+    action: "Publish a second version, roll back, open a new conversation, stop the second version and archive the first conversation."
+    expected: "New conversations use the rollback target. The stopped version shows stopped health. The archived conversation keeps its messages and disables sending after reload."
   expected_results:
   - "The page reports validation success, shows the answer and leaves the Agent as a draft."
-  - "The ready version is shown and the user can ask two related questions."
-  - "The new conversation uses the rollback target. Historical messages remain readable."
+  - "The deployment is shown as available and the user can ask two related questions."
+  - "New conversations use the rollback target. The stopped version shows stopped health. The archived conversation keeps its messages and disables sending after reload."
   forbidden_side_effects:
   - No access to another principal's data, unintended execution, stale release activation or removal of retained resources.
   actor: Authorized tenant member
@@ -43,12 +43,12 @@ case:
     expected_results: [1]
     forbidden_side_effects: [1]
   - id: AC-02
-    description: "The ready version is shown and the user can ask two related questions."
+    description: "The deployment is shown as available and the user can ask two related questions."
     steps: [2]
     expected_results: [2]
     forbidden_side_effects: [1]
   - id: AC-03
-    description: "The new conversation uses the rollback target. Historical messages remain readable."
+    description: "New conversations use the rollback target. The stopped version shows stopped health. The archived conversation keeps its messages and disables sending after reload."
     steps: [3]
     expected_results: [3]
     forbidden_side_effects: [1]

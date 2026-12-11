@@ -11,11 +11,12 @@ acceptance_bindings:
 timeout_seconds: 900
 preparation:
   families: []
-  anchors: true
+  anchors: false
   special_assets: false
   d4_groups: []
 notes: >-
-  Requires the enabled hosted product on a disposable worker, a tenant_a_admin login, the two release
-  archives documented by the D4 journey, and the local reference image tag in NEXENT_HOSTED_FIXTURE_IMAGE.
-  The Case creates and removes its own private agent, uploads, versions, conversations, containers
-  and volumes. Stopped, unreferenced releases use the product retention period before final purge.
+  Requires an enabled isolated product, a tenant_a_admin identity, the two release archives documented
+  in the D4 Case, and the local reference image in NEXENT_HOSTED_FIXTURE_IMAGE. It authenticates and
+  verifies publishing, checks both archives, and creates its own private Agent, conversations, containers
+  and volumes. The model is inside the reference image. No shared model, tenant or knowledge assets
+  are created. Released and stopped versions follow the configured product retention period.

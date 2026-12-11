@@ -32,9 +32,11 @@ from infrastructure.object_storage import hosted_images
 from infrastructure.rdb import client as database
 from infrastructure.rdb import hosted_agent_access
 from infrastructure.rdb import hosted_runtime as receipts
+from infrastructure.rdb.account_record import RolePermission
 from infrastructure.rdb.agent_execution import AgentExecution
 from infrastructure.rdb.agent_record import AgentInfo, AgentVersion
 from infrastructure.rdb.conversation_record import ConversationRecord
+from infrastructure.rdb.hosted_health import HostedDeploymentHealth, deployment_health, observed
 
 pytestmark = [pytest.mark.case_id("AGENT-HOSTED-ISOLATION-D5-001"), pytest.mark.stage("D5")]
 
@@ -60,9 +62,12 @@ def pg():
                     time.sleep(0.2)
             else:
                 pytest.fail("Case-owned PostgreSQL failed to start")
-            for model in (AgentInfo, AgentVersion, hosted_agent_access.HostedImage, hosted_agent_access.HostedOperation,
-                          receipts.HostedSession, receipts.HostedRuntimeOperation, ConversationRecord, AgentExecution):
+            for model in (AgentInfo, AgentVersion, RolePermission, hosted_agent_access.HostedImage, hosted_agent_access.HostedOperation,
+                          receipts.HostedSession, receipts.HostedRuntimeOperation, HostedDeploymentHealth, ConversationRecord, AgentExecution):
                 model.__table__.create(engine)
+            with engine.begin() as connection:
+                connection.execute(RolePermission.__table__.insert().values(user_role="DEV", permission_category="RESOURCE",
+                               permission_type="AGENT", permission_subtype="CREATE"))
             yield engine
         finally:
             if engine:
@@ -139,7 +144,7 @@ def node(monkeypatch, pg, *, minimum=False):
 
 
 @asynccontextmanager
-async def ready(instance, *, proxy=None):
+async def ready(instance, *, proxy=None, diagnose=None):
     transport = httpx.AsyncHTTPTransport(proxy=proxy) if proxy else None
     recoverable_errors = (httpx.TransportError, httpx.HTTPStatusError, TimeoutError)
     if proxy:
@@ -154,7 +159,8 @@ async def ready(instance, *, proxy=None):
             except recoverable_errors:
                 await asyncio.sleep(0.25)
         else:
-            pytest.fail("Hosted instance never became ready")
+            details = diagnose() if diagnose is not None else ""
+            pytest.fail("Hosted instance never became ready. " + details)
         yield client
 
 
@@ -228,9 +234,18 @@ async def test_hosted_stale_candidate_does_not_replace_healthy_release(monkeypat
             operations.submit(aid, actor.user_id, actor.tenant_id, ActionInput(action="publish", draft_revision=revision), uuid4().hex)
             op, attempt, _, _, command = operations._claim()
             receipts.accept_operation(command, actor)
+            claimed = next(item for item in receipts.claim_operations(16) if item[0]["operation_id"] == op)
             instance = worker.ensure_instance(command.deployment, actor, purpose="probe")
             async with ready(instance) as probe:
                 assert await probe.lookup(uuid4().hex, uuid4().hex) is None
+            receipts.touch_operation(op, claimed[3], status="succeeded")
+            summary = deployment_health(actor.tenant_id, aid, [command.deployment.deployment_id])
+            assert summary[op]["verified_contract_version"] == "v1" and summary[op]["health"] == "ready"
+            assert summary[op]["checked_at"] and summary[op]["session_count"] == 0
+            assert deployment_health("unrelated-tenant", aid, [op]) == {}
+            # A stale observer cannot mark a newer deployment unavailable.
+            observed(op, uuid4().hex, "unavailable")
+            assert deployment_health(actor.tenant_id, aid, [op])[op]["health"] == "ready"
             if invalidate:
                 catalog.save_config(aid, actor.user_id, actor.tenant_id, ConfigInput(draft_revision=revision, artifact_id=base.artifact_id))
             operations._settle(op, attempt, {"status": "succeeded"})
@@ -265,7 +280,12 @@ async def test_hosted_minimum_engine_import_and_invoke(monkeypatch, pg):
             for frame in env.client.api.load_image(normalized):
                 assert "error" not in frame
         endpoint = worker.ensure_instance(env.spec, env.actor)
-        async with ready(endpoint, proxy=env.proxy) as client:
+        def diagnostics():
+            containers = env.client.containers.list(all=True, filters={"label": worker._PREFIX + "deployment=" + env.spec.deployment_id})
+            return "; ".join(f"status={c.status} restarts={c.attrs.get('RestartCount')} "
+                             f"output={c.logs(tail=8).decode(errors='replace')[:512]}" for c in containers)
+
+        async with ready(endpoint, proxy=env.proxy, diagnose=diagnostics) as client:
             state, events = await prompt(client, uuid4().hex, "read release.txt")
             assert state == "completed" and any("HOSTED_D4_V1" in (ev.text or "") for ev in events)
         worker.release_instances(env.spec.deployment_id, env.actor, discard_volumes=True)
