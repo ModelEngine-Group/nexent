@@ -1714,7 +1714,7 @@ async def rest_get_task(
 
         task = a2a_server_service.get_task(task_id=task_id, user_id=ctx.user_id, tenant_id=ctx.tenant_id)
 
-        return JSONResponse({"task": task})
+        return JSONResponse(task)
 
     except TaskNotFoundError as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))

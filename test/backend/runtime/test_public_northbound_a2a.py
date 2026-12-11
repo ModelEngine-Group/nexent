@@ -55,8 +55,23 @@ def runtime(monkeypatch):
     )
     lifecycle = []
 
+    upstream_events = [
+        {"type": "agent_new_run", "content": "/private/workdir"},
+        {"type": "model_output_deep_thinking", "content": "internal thought"},
+        {"type": "model_output_thinking", "content": "compare sales", "step_id": "step-1"},
+        {"type": "tool", "tool_name": "sales", "content": "", "step_id": "step-1", "tool_call_id": "call-1"},
+        {"type": "tool_result", "content": "sales retrieved", "step_id": "step-1", "tool_call_id": "call-1"},
+        {"type": "model_output_thinking", "content": "summarize", "step_id": "step-2"},
+        {"type": "final_answer", "content": "nested", "invocation_id": "child"},
+        {"type": "final_answer", "content": "an", "answer_phase": "delta"},
+        {"type": "final_answer", "content": "swer ", "answer_phase": "delta"},
+        {"type": "final_answer", "content": "", "answer_phase": "complete", "accepted_answer": "answer"},
+    ]
+    manager.upstream_events = upstream_events
+
     async def events():
-        yield b'data: {"type":"final_answer","content":"answer"}\n\n'
+        for event in upstream_events:
+            yield f"data: {json.dumps(event)}\n\n".encode()
 
     @asynccontextmanager
     async def consume():
@@ -98,28 +113,77 @@ def test_a2a_execution_uses_runtime_and_projects_the_result(client, runtime, pre
 
     assert response.status_code == 200
     assert response.headers["X-AgentOS-Run-ID"] == RUN_ID
-    if "stream" in suffix or method == "SendStreamingMessage":
+    assert all(value not in response.text for value in ("/private/workdir", "internal thought", "nested"))
+    streaming = "stream" in suffix or method == "SendStreamingMessage"
+    if streaming:
         frames = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
         if method:
             assert all(frame["id"] == 13 for frame in frames)
             frames = [frame["result"] for frame in frames]
+        assert frames[0]["task"]["id"] == "task"
+        assert frames[0]["task"]["contextId"] == "context"
         assert frames[-1]["statusUpdate"]["status"]["state"] == "TASK_STATE_COMPLETED"
-        assert "answer" in response.text
+        updates = [frame["artifactUpdate"] for frame in frames[1:-1]]
+        assert [update["artifact"]["artifactId"] for update in updates] == ["execution-events"] * 4 + ["answer"] * 2
+        assert [update["append"] for update in updates] == [False, True, True, True, False, True]
+        assert all(update["taskId"] == "task" and update["contextId"] == "context" for update in updates)
+        process = [update["artifact"]["parts"][0]["data"] for update in updates[:4]]
+        assert process == manager.upstream_events[2:6]
+        assert [update["artifact"]["parts"] for update in updates[4:]] == [[{"text": "an"}], [{"text": "swer "}]]
     else:
         data = response.json()
         if method:
             assert data["id"] == 13
             data = data["result"]
         assert data["task"]["status"]["state"] == "TASK_STATE_COMPLETED"
-        assert "answer" in response.text
+        assert data["task"]["artifacts"] == [{"artifactId": "answer", "parts": [{"text": "answer"}]}]
+        assert "compare sales" not in response.text
     manager.prepare_northbound_a2a.assert_awaited_once_with(
-        NorthboundA2APrepare(endpoint_id="agent", message=MESSAGE, token_id=9), ACTOR,
+        NorthboundA2APrepare(endpoint_id="agent", message=MESSAGE, token_id=9, streaming=streaming), ACTOR,
     )
     assert open_run.await_args.args[1:] == (snapshot, ACTOR)
     assert lifecycle == ["open", "close"]
     manager.project_store.assert_awaited_once_with(
         "task", "agent", "tenant", "actor", "answer", failed=False,
     )
+
+
+@pytest.mark.parametrize("deltas", [[], [
+    {"type": "final_answer", "answer_phase": "delta", "content": "draft"},
+    {"type": "model_attempt_control", "phase": "rollback"},
+]])
+def test_stream_sends_accepted_only_answer_and_replaces_abandoned_draft(client, runtime, deltas):
+    manager, _, _, _ = runtime
+    manager.upstream_events[:] = [
+        *deltas,
+        {"type": "final_answer", "answer_phase": "complete", "content": "", "accepted_answer": "accepted"},
+    ]
+    path = "/nb/a2a/agent/message:stream"
+    response = client.post(path, headers=headers(path), json=MESSAGE)
+    frames = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+    updates = [frame["artifactUpdate"] for frame in frames[1:-1]]
+    assert [update["append"] for update in updates] == [False] * (2 if deltas else 1)
+    assert [update["artifact"]["parts"][0]["text"] for update in updates] == (
+        ["draft", "accepted"] if deltas else ["accepted"]
+    )
+    assert {update["artifact"]["artifactId"] for update in updates} == {"answer"}
+    manager.project_store.assert_awaited_once_with(
+        "task", "agent", "tenant", "actor", "accepted", failed=False,
+    )
+
+
+def test_internal_error_becomes_failed_status_on_admitted_stream(client, runtime):
+    manager, _, _, _ = runtime
+    manager.upstream_events[:] = [{"type": "error", "content": "private runtime details"}]
+    path = "/nb/a2a/agent/message:stream"
+    response = client.post(path, headers=headers(path), json=MESSAGE)
+    first, last = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+    update = last["statusUpdate"]
+    assert first["task"]["id"] == update["taskId"]
+    assert first["task"]["contextId"] == update["contextId"]
+    assert update["status"]["state"] == "TASK_STATE_FAILED"
+    assert update["status"]["message"]["parts"] == [{"text": "Agent execution failed", "mediaType": "text/plain"}]
+    assert "private runtime details" not in response.text
 
 
 def test_jsonrpc_get_task_uses_signed_lookup_without_opening_worker(client, runtime):
@@ -234,8 +298,11 @@ def test_simple_a2a_request_returns_agent_message_without_task(client, runtime):
     response = client.post(path, headers=headers(path), json=MESSAGE)
 
     assert response.status_code == 200
-    assert response.json()["message"]["role"] == "ROLE_AGENT"
-    assert "answer" in response.text
+    reply = response.json()["message"]
+    assert reply["role"] == "ROLE_AGENT"
+    assert reply["contextId"] == "context"
+    assert reply["parts"] == [{"text": "answer", "mediaType": "text/plain"}]
+    assert "compare sales" not in response.text
     assert lifecycle == ["open", "close"]
     manager.project_store.assert_awaited_once_with(
         None, "agent", "tenant", "actor", "answer", failed=False,
@@ -270,7 +337,7 @@ async def test_local_a2a_preparation_reads_publication_and_forwards_history(monk
     )
 
     read.assert_called_once_with("agent", ACTOR.tenant_id)
-    store.assert_called_once_with("agent", ACTOR.tenant_id, ACTOR.user_id, message)
+    store.assert_called_once_with("agent", ACTOR.tenant_id, ACTOR.user_id, message, force_task=False)
     agent_id, version, query, actor = compile_run.call_args.args
     assert (agent_id, version, actor) == (7, 3, ACTOR)
     assert query.startswith("hello")

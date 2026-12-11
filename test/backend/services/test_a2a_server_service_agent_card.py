@@ -298,7 +298,7 @@ class TestGetAgentCard:
             "name": "Test Agent",
             "description": "A test agent",
             "version": "1.0.0",
-            "streaming": True
+            "streaming": False
         }
 
         mock_agent_info = {
@@ -316,6 +316,11 @@ class TestGetAgentCard:
                 assert result["name"] == "Test Agent"
                 assert result["capabilities"]["streaming"] is True
                 assert "supportedInterfaces" in result
+                assert result["securitySchemes"] == {
+                    "nexentApiKey": {"httpAuthSecurityScheme": {"scheme": "bearer"}},
+                }
+                assert result["securityRequirements"] == [{"schemes": {"nexentApiKey": {}}}]
+                assert "security" not in result
 
 
 # =============================================================================
@@ -554,6 +559,8 @@ class TestGetAgentCardWithBaseUrl:
             )
 
             assert result["name"] == "Test Agent"
+            assert result["securitySchemes"] == {}
+            assert "securityRequirements" not in result
             supported_ifaces = result.get("supportedInterfaces", [])
             if supported_ifaces:
                 assert "/a2a/test-endpoint" in supported_ifaces[0]["url"]
@@ -657,8 +664,11 @@ class TestGetAgentCardWithCardOverrides:
             "streaming": True,
             "agent_url": None,
             "card_overrides": {
-                "capabilities": {"streaming": False},
-                "provider": {"organization": "Custom Org"}
+                "capabilities": {"streaming": False, "pushNotifications": False},
+                "provider": {"organization": "Custom Org"},
+                "securitySchemes": {},
+                "securityRequirements": [],
+                "security": [],
             }
         }
 
@@ -674,5 +684,8 @@ class TestGetAgentCardWithCardOverrides:
             with patch("management.services.agent.a2a.service.NORTHBOUND_EXTERNAL_URL", "https://api.example.com"):
                 result = service.get_agent_card("test-endpoint")
 
-                assert result["capabilities"]["streaming"] is False
+                assert result["capabilities"] == {"streaming": True, "pushNotifications": False}
                 assert result["provider"]["organization"] == "Custom Org"
+                assert result["securitySchemes"]["nexentApiKey"]["httpAuthSecurityScheme"]["scheme"] == "bearer"
+                assert result["securityRequirements"] == [{"schemes": {"nexentApiKey": {}}}]
+                assert "security" not in result

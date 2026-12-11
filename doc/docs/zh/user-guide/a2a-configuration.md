@@ -165,9 +165,9 @@ Nexent 发布的 Agent 使用 A2A 1.0，支持 HTTP + JSON（REST）和 JSON-RPC
 | 发送消息，逐条接收 SSE | `POST /message:stream` | `POST /v1`，`method` 为 `SendStreamingMessage` |
 | 按任务 ID 查询 | `GET /tasks/{task_id}` | `POST /v1`，`method` 为 `GetTask`，传入 `params.id` |
 
-发布页面列出了流式调用端点。通过 Agent Card 自动选择调用模式的客户端还会检查 `capabilities.streaming`，普通发布生成的卡片默认将该字段设为 `false`。需要验证 SSE 时，可直接调用下文的流式端点。
+Nexent 对外发布的 Agent Card 声明 `capabilities.streaming: true`。客户端可选择流式发送消息，也可以使用非流式接口。
 
-以下示例使用虚构的销售分析智能体。请将域名、`YOUR_ENDPOINT_ID`、`YOUR_API_KEY` 替换为实际值。响应示例保留了与调用有关的字段，运行事件和生成的 ID 以实际返回为准。
+以下示例使用虚构的销售分析智能体。请将域名、`YOUR_ENDPOINT_ID` 和 `YOUR_API_KEY` 替换为实际值。
 
 #### 获取 Agent Card
 
@@ -182,7 +182,7 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/.well-known/agent-c
   "name": "销售分析助手",
   "description": "汇总销售数据并给出趋势分析。",
   "version": "3",
-  "capabilities": { "streaming": false },
+  "capabilities": { "streaming": true },
   "securitySchemes": {
     "nexentApiKey": {
       "httpAuthSecurityScheme": { "scheme": "bearer" }
@@ -191,6 +191,8 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/.well-known/agent-c
   "securityRequirements": [
     { "schemes": { "nexentApiKey": {} } }
   ],
+  "defaultInputModes": ["text/plain", "application/json"],
+  "defaultOutputModes": ["text/plain", "application/json"],
   "supportedInterfaces": [
     {
       "protocolBinding": "JSONRPC",
@@ -204,7 +206,7 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/.well-known/agent-c
     }
   ],
   "skills": [
-    { "id": "chat", "name": "销售分析助手", "description": "汇总销售数据并给出趋势分析。" }
+    { "id": "chat", "name": "销售分析助手", "description": "汇总销售数据并给出趋势分析。", "tags": ["销售分析"] }
   ]
 }
 ```
@@ -225,15 +227,16 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/message:send' \
   -d '{"message":{"messageId":"msg-001","role":"ROLE_USER","parts":[{"text":"请总结本周销售数据"}]}}'
 ```
 
-该请求成功时返回 `200 OK` 和 `message`。可在 `message.parts[].data` 中查找 `type` 为 `final_answer` 的运行事件。
+成功时返回 `200 OK` 和 `message`。完整答复位于 `message.parts[].text`。服务端生成的 `contextId` 可用于后续相关请求。
 
 ```json
 {
   "message": {
     "messageId": "msg_2811da7168084a759589d33a923086bd",
+    "contextId": "sales-demo",
     "role": "ROLE_AGENT",
     "parts": [
-      {"mediaType": "application/json", "data": {"type": "final_answer", "content": "本周销售额较上周增长 8%。"}}
+      {"text": "本周销售额较上周增长 8%。"}
     ]
   }
 }
@@ -244,7 +247,7 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/message:send' \
 假设上一轮已经总结了销售数据，这一轮要把结论改成周报文案。后续请求可以继续使用同一个 `contextId`，把这些问题归到同一个业务上下文。需要 Agent 看到上一轮说了什么，就把相关消息放进 `history`。
 
 - `message.contextId` 是上下文 ID。示例使用 `sales-demo`。
-- `history` 是这次请求要带给 Agent 的历史消息，放在 REST 请求体顶层，与 `message` 同级。
+- `history` 是 Nexent 支持的请求字段，用来传入本次调用需要的历史消息。REST 请求中它与 `message` 同级。
 
 ```bash
 curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/message:send' \
@@ -265,7 +268,7 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/message:send' \
   }'
 ```
 
-该请求成功时返回 `200 OK` 和 `task`。示例中的 `TASK_STATE_COMPLETED` 表示周报改写已经完成，仍可用 `task.id` [查询这次改写的结果](#query-a2a-task)。
+成功时返回 `200 OK` 和 `task`。从 `task.artifacts[].parts[].text` 读取答复，并可用 `task.id` [查询任务](#query-a2a-task)。
 
 ```json
 {
@@ -274,14 +277,11 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/message:send' \
     "contextId": "sales-demo",
     "status": {
       "state": "TASK_STATE_COMPLETED",
-      "timestamp": "2026-12-10T06:29:00Z",
-      "message": {
-        "role": "ROLE_AGENT",
-        "parts": [
-          {"mediaType": "application/json", "data": {"type": "final_answer", "content": "本周销售额环比增长 8%。"}}
-        ]
-      }
-    }
+      "timestamp": "2026-12-10T06:29:00Z"
+    },
+    "artifacts": [
+      {"artifactId": "answer", "parts": [{"text": "本周销售额环比增长 8%。"}]}
+    ]
   }
 }
 ```
@@ -297,18 +297,26 @@ curl -N 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/message:stream' 
   -d '{"message":{"messageId":"msg-002","contextId":"sales-demo","role":"ROLE_USER","parts":[{"text":"请总结本周销售数据"}]}}'
 ```
 
-响应为 `200 OK`，内容类型为 `text/event-stream`。每条 `data:` 都是独立的 JSON，事件之间以空行分隔。下面演示 Agent 分三次发出答复正文的情况。客户端可以按到达顺序读取 `artifactUpdate.artifact.parts[].data.content`，先显示「本周销售额」，再追加「较上周增长」和「 8%。」。空的 `parts` 配合 `lastChunk: true` 标记片段结束，最后的 `statusUpdate` 给出任务状态。正文分几次发送取决于 Agent 的输出方式。
+响应为 `200 OK`，内容类型为 `text/event-stream`。每条 `data:` 承载一个 JSON 对象，事件之间以空行分隔。带任务的流先返回 `task`，随后通过 `artifactUpdate` 交付过程和答案，最后用 `statusUpdate` 表明任务完成。如果 Agent 直接返回一条完整消息，流也可以只发送一个 `message` 后关闭。
+
+- 过程事件随流默认发送。客户端从 `artifactId` 为 `execution-events` 的产物读取 `parts[].data`。`data.type` 保留 Nexent 的事件类型，`data.step_id` 和 `data.tool_call_id` 可用来关联同一步骤和工具调用。
+- 答案正文从 `artifactId` 为 `answer` 的产物读取 `parts[].text`。`append: false` 设置该产物的内容，`append: true` 追加到同一产物。
+- `lastChunk` 是可选的产物结束标记。Nexent 收到事件就立即发送，任务是否完成以最后的 `statusUpdate.status.state` 为准。
 
 ```text
-data: {"statusUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","status":{"state":"TASK_STATE_WORKING"}}}
+data: {"task":{"id":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","status":{"state":"TASK_STATE_WORKING"}}}
 
-data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"parts":[{"mediaType":"application/json","data":{"type":"final_answer","answer_phase":"delta","content":"本周销售额"}}],"lastChunk":false},"append":true,"lastChunk":false}}
+data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"artifactId":"execution-events","parts":[{"mediaType":"application/json","data":{"type":"model_output_thinking","step_id":"step-1","content":"我会比较本周和上周的销售额。"}}]},"append":false}}
 
-data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"parts":[{"mediaType":"application/json","data":{"type":"final_answer","answer_phase":"delta","content":"较上周增长"}}],"lastChunk":false},"append":true,"lastChunk":false}}
+data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"artifactId":"execution-events","parts":[{"mediaType":"application/json","data":{"type":"tool","tool_name":"query_sales","step_id":"step-1","tool_call_id":"call-1","content":"查询本周销售数据"}}]},"append":true}}
 
-data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"parts":[{"mediaType":"application/json","data":{"type":"final_answer","answer_phase":"delta","content":" 8%。"}}],"lastChunk":false},"append":true,"lastChunk":false}}
+data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"artifactId":"execution-events","parts":[{"mediaType":"application/json","data":{"type":"tool_result","tool_name":"query_sales","step_id":"step-1","tool_call_id":"call-1","content":"销售数据查询完成"}}]},"append":true}}
 
-data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"parts":[],"lastChunk":true},"append":true,"lastChunk":true}}
+data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"artifactId":"answer","parts":[{"text":"本周销售额"}]},"append":false}}
+
+data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"artifactId":"answer","parts":[{"text":"较上周增长"}]},"append":true}}
+
+data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"artifactId":"answer","parts":[{"text":" 8%。"}]},"append":true}}
 
 data: {"statusUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","status":{"state":"TASK_STATE_COMPLETED","timestamp":"2026-12-10T06:30:00Z"}}}
 ```
@@ -317,25 +325,26 @@ data: {"statusUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","context
 
 任务（`task`）是 Nexent 对一次具体处理的记录，例如示例二的「把销售结论改成周报文案」。任务记录有自己的状态，完成后可以查询保存的回答。一个 `contextId` 可以关联多次问答，每次创建的任务都有自己的 `taskId`。任务下若有多件产物，`artifactId` 用于标识其中某一件。
 
-查询时使用发起任务时的调用身份，把任务 ID 放进 URL。普通响应里取 `task.id`，流式事件里取 `taskId`。下面直接使用示例二返回的任务 ID。单轮流式调用没有创建任务时，事件中的 `simple` 只是标识，无需查询。
+查询时使用发起任务时的调用身份，把任务 ID 放进 URL。任务 ID 可以从流开始时的 `task.id` 或后续事件的 `taskId` 获取。下面使用非流式示例二返回的 `task.id`。
 
 ```bash
 curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/tasks/task_bb97e18225ec4a27aab459149fe3e624' \
   -H 'Authorization: Bearer YOUR_API_KEY'
 ```
 
-响应为 `200 OK`。`task.status` 给出当前状态，已保存的答复正文位于 `task.artifacts[].parts[].text`。
+A2A 1.0 REST 响应直接返回 `Task` 对象。`status` 给出当前状态，已保存的答复正文位于 `artifacts[].parts[].text`。
 
 ```json
 {
-  "task": {
-    "id": "task_bb97e18225ec4a27aab459149fe3e624",
-    "contextId": "sales-demo",
-    "status": { "state": "TASK_STATE_COMPLETED", "timestamp": "2026-12-10T06:29:00" },
-    "artifacts": [
-      { "parts": [{ "text": "本周销售额环比增长 8%。" }], "lastChunk": true }
-    ]
-  }
+  "id": "task_bb97e18225ec4a27aab459149fe3e624",
+  "contextId": "sales-demo",
+  "status": {
+    "state": "TASK_STATE_COMPLETED",
+    "timestamp": "2026-12-10T06:29:00Z"
+  },
+  "artifacts": [
+    {"artifactId": "answer", "parts": [{"text": "本周销售额环比增长 8%。"}]}
+  ]
 }
 ```
 
@@ -355,7 +364,7 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/v1' \
   -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"msg-003","role":"ROLE_USER","parts":[{"text":"请总结本周销售数据"}]}}}'
 ```
 
-`SendMessage` 与 REST 的 `message:send` 使用相同的判断规则。`contextId` 和 `taskId` 写在 `params.message` 中，历史消息写在 `params.history` 中。下面的请求只包含当前消息，因此成功时返回 `result.message`。如果请求创建或继续任务，则返回 `result.task`。JSON-RPC 方法错误通过 `error` 返回。
+`SendMessage` 返回 `result.message` 或 `result.task`。本例返回 `result.message`，正文位于 `result.message.parts[].text`。JSON-RPC 方法错误通过 `error` 返回。
 
 ```json
 {
@@ -364,9 +373,10 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/v1' \
   "result": {
     "message": {
       "messageId": "msg_4641837bb25746df85271a2995d88640",
+      "contextId": "sales-demo",
       "role": "ROLE_AGENT",
       "parts": [
-        {"mediaType": "application/json", "data": {"type": "final_answer", "content": "本周销售额较上周增长 8%。"}}
+        {"text": "本周销售额较上周增长 8%。"}
       ]
     }
   }
@@ -384,18 +394,22 @@ curl -N 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/v1' \
   -d '{"jsonrpc":"2.0","id":2,"method":"SendStreamingMessage","params":{"message":{"messageId":"msg-004","contextId":"sales-demo","role":"ROLE_USER","parts":[{"text":"请总结本周销售数据"}]}}}'
 ```
 
-响应内容类型为 `text/event-stream`。每条成功事件的 `data:` 都带有相同的 JSON-RPC 请求 ID。正文同样分段到达，客户端从 `result.artifactUpdate.artifact.parts` 读取并依次追加。
+响应内容类型为 `text/event-stream`。每条事件使用相同的 JSON-RPC 请求 ID，A2A 事件在 `result` 中。客户端按 `artifactId` 分别读取过程数据和答案正文。
 
 ```text
-data: {"jsonrpc":"2.0","id":2,"result":{"statusUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","status":{"state":"TASK_STATE_WORKING"}}}}
+data: {"jsonrpc":"2.0","id":2,"result":{"task":{"id":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","status":{"state":"TASK_STATE_WORKING"}}}}
 
-data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"parts":[{"mediaType":"application/json","data":{"type":"final_answer","answer_phase":"delta","content":"本周销售额"}}],"lastChunk":false},"append":true,"lastChunk":false}}}
+data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"artifactId":"execution-events","parts":[{"mediaType":"application/json","data":{"type":"model_output_thinking","step_id":"step-1","content":"我会比较本周和上周的销售额。"}}]},"append":false}}}
 
-data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"parts":[{"mediaType":"application/json","data":{"type":"final_answer","answer_phase":"delta","content":"较上周增长"}}],"lastChunk":false},"append":true,"lastChunk":false}}}
+data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"artifactId":"execution-events","parts":[{"mediaType":"application/json","data":{"type":"tool","tool_name":"query_sales","step_id":"step-1","tool_call_id":"call-1","content":"查询本周销售数据"}}]},"append":true}}}
 
-data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"parts":[{"mediaType":"application/json","data":{"type":"final_answer","answer_phase":"delta","content":" 8%。"}}],"lastChunk":false},"append":true,"lastChunk":false}}}
+data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"artifactId":"execution-events","parts":[{"mediaType":"application/json","data":{"type":"tool_result","tool_name":"query_sales","step_id":"step-1","tool_call_id":"call-1","content":"销售数据查询完成"}}]},"append":true}}}
 
-data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"parts":[],"lastChunk":true},"append":true,"lastChunk":true}}}
+data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"artifactId":"answer","parts":[{"text":"本周销售额"}]},"append":false}}}
+
+data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"artifactId":"answer","parts":[{"text":"较上周增长"}]},"append":true}}}
+
+data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"artifactId":"answer","parts":[{"text":" 8%。"}]},"append":true}}}
 
 data: {"jsonrpc":"2.0","id":2,"result":{"statusUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","status":{"state":"TASK_STATE_COMPLETED","timestamp":"2026-12-10T06:31:00Z"}}}}
 ```
@@ -407,7 +421,7 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/v1' \
   -H 'Authorization: Bearer YOUR_API_KEY' \
   -H 'A2A-Version: 1.0' \
   -H 'Content-Type: application/json' \
-  -d '{"jsonrpc":"2.0","id":3,"method":"GetTask","params":{"id":"YOUR_TASK_ID"}}'
+  -d '{"jsonrpc":"2.0","id":3,"method":"GetTask","params":{"id":"task_ef59a8d9393c46d99ce119a724389006"}}'
 ```
 
 任务对象直接位于 `result`。`params.id` 是要查询的任务 ID，外层 `id` 是本次 JSON-RPC 请求的 ID。
@@ -419,9 +433,12 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/v1' \
   "result": {
     "id": "task_ef59a8d9393c46d99ce119a724389006",
     "contextId": "sales-demo",
-    "status": { "state": "TASK_STATE_COMPLETED", "timestamp": "2026-12-10T06:31:00" },
+    "status": {
+      "state": "TASK_STATE_COMPLETED",
+      "timestamp": "2026-12-10T06:31:00Z"
+    },
     "artifacts": [
-      { "parts": [{ "text": "本周销售额较上周增长 8%。" }], "lastChunk": true }
+      {"artifactId": "answer", "parts": [{"text": "本周销售额较上周增长 8%。"}]}
     ]
   }
 }

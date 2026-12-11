@@ -165,9 +165,9 @@ Agents published by Nexent use A2A 1.0 and support HTTP + JSON (REST) and JSON-R
 | Send a message and receive SSE events | `POST /message:stream` | `POST /v1`, method `SendStreamingMessage` |
 | Get a task by ID | `GET /tasks/{task_id}` | `POST /v1`, method `GetTask`, with `params.id` |
 
-The publishing page lists the streaming endpoints. Clients that select a mode from the Agent Card also check `capabilities.streaming`. Standard publication sets this field to `false` by default. To test SSE, call one of the streaming endpoints below directly.
+Published Nexent Agent Cards advertise `capabilities.streaming: true`. Clients can choose either streaming or non-streaming message delivery.
 
-The examples use a fictional sales analysis agent. Replace the hostname, `YOUR_ENDPOINT_ID`, and `YOUR_API_KEY` with your values. Responses show the fields relevant to each call. Event contents and generated IDs vary.
+The examples use a fictional sales analysis agent. Replace the hostname, `YOUR_ENDPOINT_ID`, and `YOUR_API_KEY` with your values.
 
 #### Read the Agent Card
 
@@ -182,7 +182,7 @@ The server returns `200 OK` with a JSON response. For REST, append the operation
   "name": "Sales Analysis Assistant",
   "description": "Summarizes sales data and analyzes trends.",
   "version": "3",
-  "capabilities": { "streaming": false },
+  "capabilities": { "streaming": true },
   "securitySchemes": {
     "nexentApiKey": {
       "httpAuthSecurityScheme": { "scheme": "bearer" }
@@ -191,6 +191,8 @@ The server returns `200 OK` with a JSON response. For REST, append the operation
   "securityRequirements": [
     { "schemes": { "nexentApiKey": {} } }
   ],
+  "defaultInputModes": ["text/plain", "application/json"],
+  "defaultOutputModes": ["text/plain", "application/json"],
   "supportedInterfaces": [
     {
       "protocolBinding": "JSONRPC",
@@ -204,7 +206,7 @@ The server returns `200 OK` with a JSON response. For REST, append the operation
     }
   ],
   "skills": [
-    { "id": "chat", "name": "Sales Analysis Assistant", "description": "Summarizes sales data and analyzes trends." }
+    { "id": "chat", "name": "Sales Analysis Assistant", "description": "Summarizes sales data and analyzes trends.", "tags": ["sales analysis"] }
   ]
 }
 ```
@@ -225,15 +227,16 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/message:send' \
   -d '{"message":{"messageId":"msg-001","role":"ROLE_USER","parts":[{"text":"Summarize sales for this week"}]}}'
 ```
 
-On success, the server returns `200 OK` with a `message`. Look for the event with `type` set to `final_answer` in `message.parts[].data`.
+On success, the server returns `200 OK` with a `message`. Read the full answer from `message.parts[].text`. Reuse the server-generated `contextId` for related requests.
 
 ```json
 {
   "message": {
     "messageId": "msg_2811da7168084a759589d33a923086bd",
+    "contextId": "sales-demo",
     "role": "ROLE_AGENT",
     "parts": [
-      {"mediaType": "application/json", "data": {"type": "final_answer", "content": "Sales rose 8% from last week."}}
+      {"text": "Sales rose 8% from last week."}
     ]
   }
 }
@@ -244,7 +247,7 @@ On success, the server returns `200 OK` with a `message`. Look for the event wit
 Suppose the agent summarized sales data in the previous turn and you now want a sentence for the weekly report. Reuse the same `contextId` to group related requests. Include the earlier messages in `history` so the agent can use them in this turn.
 
 - `message.contextId` identifies the context. This example uses `sales-demo`.
-- `history` supplies earlier messages as input to the current request. Put it at the top level of the REST body, alongside `message`.
+- `history` is a Nexent request field for supplying earlier messages to the current run. In a REST request it sits alongside `message`.
 
 ```bash
 curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/message:send' \
@@ -265,7 +268,7 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/message:send' \
   }'
 ```
 
-On success, the server returns `200 OK` with a `task`. `TASK_STATE_COMPLETED` means the rewrite has finished. You can still use `task.id` to [look up the result](#query-a2a-task).
+On success, the server returns `200 OK` with a `task`. Read the answer from `task.artifacts[].parts[].text` and use `task.id` to [look up the task](#query-a2a-task).
 
 ```json
 {
@@ -274,14 +277,11 @@ On success, the server returns `200 OK` with a `task`. `TASK_STATE_COMPLETED` me
     "contextId": "sales-demo",
     "status": {
       "state": "TASK_STATE_COMPLETED",
-      "timestamp": "2026-12-10T06:29:00Z",
-      "message": {
-        "role": "ROLE_AGENT",
-        "parts": [
-          {"mediaType": "application/json", "data": {"type": "final_answer", "content": "Weekly sales grew 8% week over week."}}
-        ]
-      }
-    }
+      "timestamp": "2026-12-10T06:29:00Z"
+    },
+    "artifacts": [
+      {"artifactId": "answer", "parts": [{"text": "Weekly sales grew 8% week over week."}]}
+    ]
   }
 }
 ```
@@ -297,18 +297,28 @@ curl -N 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/message:stream' 
   -d '{"message":{"messageId":"msg-002","contextId":"sales-demo","role":"ROLE_USER","parts":[{"text":"Summarize sales for this week"}]}}'
 ```
 
-The server returns `200 OK` with content type `text/event-stream`. Each `data:` line carries a separate JSON object, and a blank line separates events. This example shows an agent sending the answer in three fragments. Read `artifactUpdate.artifact.parts[].data.content` in arrival order and append each fragment. An empty `parts` array with `lastChunk: true` marks the end of the fragments. The final `statusUpdate` reports the task state. The number of fragments depends on how the agent produces its answer.
+The server returns `200 OK` with `text/event-stream`. Each `data:` line contains one JSON object, with a blank line between events. A task stream starts with `task`, delivers process events and answer fragments through `artifactUpdate`, and reports completion through `statusUpdate`. If the agent replies directly with a complete message, the stream may send a single `message` and close.
+
+- The stream includes process events by default. Read them from `parts[].data` in the `execution-events` artifact. `data.type` preserves the Nexent event type. Use `data.step_id` and `data.tool_call_id` to associate events with a step and tool call.
+- Read the answer from `parts[].text` in the `answer` artifact. Use `append: false` to set its content and `append: true` to append to the same artifact.
+- `lastChunk` is an optional artifact marker. Nexent forwards events as they arrive. Use the final `statusUpdate.status.state` to determine how the task ended.
+
+[A2A 1.0 streaming responses](https://a2a-protocol.org/v1.0.0/specification/#312-send-streaming-message)
 
 ```text
-data: {"statusUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","status":{"state":"TASK_STATE_WORKING"}}}
+data: {"task":{"id":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","status":{"state":"TASK_STATE_WORKING"}}}
 
-data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"parts":[{"mediaType":"application/json","data":{"type":"final_answer","answer_phase":"delta","content":"Sales"}}],"lastChunk":false},"append":true,"lastChunk":false}}
+data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"artifactId":"execution-events","parts":[{"mediaType":"application/json","data":{"type":"model_output_thinking","step_id":"step-1","content":"I'll compare this week's sales with last week's."}}]},"append":false}}
 
-data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"parts":[{"mediaType":"application/json","data":{"type":"final_answer","answer_phase":"delta","content":" rose"}}],"lastChunk":false},"append":true,"lastChunk":false}}
+data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"artifactId":"execution-events","parts":[{"mediaType":"application/json","data":{"type":"tool","tool_name":"query_sales","step_id":"step-1","tool_call_id":"call-1","content":"Querying this week's sales data"}}]},"append":true}}
 
-data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"parts":[{"mediaType":"application/json","data":{"type":"final_answer","answer_phase":"delta","content":" 8% from last week."}}],"lastChunk":false},"append":true,"lastChunk":false}}
+data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"artifactId":"execution-events","parts":[{"mediaType":"application/json","data":{"type":"tool_result","tool_name":"query_sales","step_id":"step-1","tool_call_id":"call-1","content":"Sales data retrieved"}}]},"append":true}}
 
-data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"parts":[],"lastChunk":true},"append":true,"lastChunk":true}}
+data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"artifactId":"answer","parts":[{"text":"Sales"}]},"append":false}}
+
+data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"artifactId":"answer","parts":[{"text":" rose"}]},"append":true}}
+
+data: {"artifactUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","artifact":{"artifactId":"answer","parts":[{"text":" 8% from last week."}]},"append":true}}
 
 data: {"statusUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","contextId":"sales-demo","status":{"state":"TASK_STATE_COMPLETED","timestamp":"2026-12-10T06:30:00Z"}}}
 ```
@@ -317,25 +327,26 @@ data: {"statusUpdate":{"taskId":"task_da3494e5e77b41b48de8315470ed41b0","context
 
 A task is Nexent's record of a specific operation, such as rewriting the sales summary in example 2. It has a status and can store an answer for later retrieval. A `contextId` can group multiple interactions, and each task has its own `taskId`. An `artifactId` identifies an individual item of output within a task.
 
-Query the task using the same caller identity that created it, and put the task ID in the URL. Use `task.id` from a non-streaming response or `taskId` from a streaming event. This example uses the task ID returned in example 2. If a single-turn streaming call uses `simple` as its event identifier, it has no task to look up.
+Query the task using the same caller identity that created it. Use `task.id` from the start of the stream or `taskId` from a subsequent event. This example uses the `task.id` returned by non-streaming example 2.
 
 ```bash
 curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/tasks/task_bb97e18225ec4a27aab459149fe3e624' \
   -H 'Authorization: Bearer YOUR_API_KEY'
 ```
 
-The server returns `200 OK`. Read `task.status` for the current state and `task.artifacts[].parts[].text` for the saved answer.
+The A2A 1.0 REST response returns the `Task` object directly. Read the current state from `status` and the saved answer from `artifacts[].parts[].text`.
 
 ```json
 {
-  "task": {
-    "id": "task_bb97e18225ec4a27aab459149fe3e624",
-    "contextId": "sales-demo",
-    "status": { "state": "TASK_STATE_COMPLETED", "timestamp": "2026-12-10T06:29:00" },
-    "artifacts": [
-      { "parts": [{ "text": "Weekly sales grew 8% week over week." }], "lastChunk": true }
-    ]
-  }
+  "id": "task_bb97e18225ec4a27aab459149fe3e624",
+  "contextId": "sales-demo",
+  "status": {
+    "state": "TASK_STATE_COMPLETED",
+    "timestamp": "2026-12-10T06:29:00Z"
+  },
+  "artifacts": [
+    {"artifactId": "answer", "parts": [{"text": "Weekly sales grew 8% week over week."}]}
+  ]
 }
 ```
 
@@ -355,7 +366,7 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/v1' \
   -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"msg-003","role":"ROLE_USER","parts":[{"text":"Summarize sales for this week"}]}}}'
 ```
 
-`SendMessage` follows the same rules as REST's `message:send`. Put `contextId` and `taskId` in `params.message` and earlier messages in `params.history`. This example sends just the current message, so success returns `result.message`. A request that creates or continues a task returns `result.task`. JSON-RPC method errors appear in `error`.
+`SendMessage` returns `result.message` or `result.task`. This example returns `result.message`, and the answer is in `result.message.parts[].text`. JSON-RPC method errors appear in `error`.
 
 ```json
 {
@@ -364,9 +375,10 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/v1' \
   "result": {
     "message": {
       "messageId": "msg_4641837bb25746df85271a2995d88640",
+      "contextId": "sales-demo",
       "role": "ROLE_AGENT",
       "parts": [
-        {"mediaType": "application/json", "data": {"type": "final_answer", "content": "Sales rose 8% from last week."}}
+        {"text": "Sales rose 8% from last week."}
       ]
     }
   }
@@ -384,18 +396,22 @@ curl -N 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/v1' \
   -d '{"jsonrpc":"2.0","id":2,"method":"SendStreamingMessage","params":{"message":{"messageId":"msg-004","contextId":"sales-demo","role":"ROLE_USER","parts":[{"text":"Summarize sales for this week"}]}}}'
 ```
 
-The response has content type `text/event-stream`. Each successful `data:` event carries the same JSON-RPC request ID. Read the answer fragments from `result.artifactUpdate.artifact.parts` and append them in arrival order.
+The response uses `text/event-stream`. Each event carries the same JSON-RPC request ID and wraps the A2A event in `result`. Read the process data and answer separately by `artifactId`.
 
 ```text
-data: {"jsonrpc":"2.0","id":2,"result":{"statusUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","status":{"state":"TASK_STATE_WORKING"}}}}
+data: {"jsonrpc":"2.0","id":2,"result":{"task":{"id":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","status":{"state":"TASK_STATE_WORKING"}}}}
 
-data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"parts":[{"mediaType":"application/json","data":{"type":"final_answer","answer_phase":"delta","content":"Sales"}}],"lastChunk":false},"append":true,"lastChunk":false}}}
+data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"artifactId":"execution-events","parts":[{"mediaType":"application/json","data":{"type":"model_output_thinking","step_id":"step-1","content":"I'll compare this week's sales with last week's."}}]},"append":false}}}
 
-data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"parts":[{"mediaType":"application/json","data":{"type":"final_answer","answer_phase":"delta","content":" rose"}}],"lastChunk":false},"append":true,"lastChunk":false}}}
+data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"artifactId":"execution-events","parts":[{"mediaType":"application/json","data":{"type":"tool","tool_name":"query_sales","step_id":"step-1","tool_call_id":"call-1","content":"Querying this week's sales data"}}]},"append":true}}}
 
-data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"parts":[{"mediaType":"application/json","data":{"type":"final_answer","answer_phase":"delta","content":" 8% from last week."}}],"lastChunk":false},"append":true,"lastChunk":false}}}
+data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"artifactId":"execution-events","parts":[{"mediaType":"application/json","data":{"type":"tool_result","tool_name":"query_sales","step_id":"step-1","tool_call_id":"call-1","content":"Sales data retrieved"}}]},"append":true}}}
 
-data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"parts":[],"lastChunk":true},"append":true,"lastChunk":true}}}
+data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"artifactId":"answer","parts":[{"text":"Sales"}]},"append":false}}}
+
+data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"artifactId":"answer","parts":[{"text":" rose"}]},"append":true}}}
+
+data: {"jsonrpc":"2.0","id":2,"result":{"artifactUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","artifact":{"artifactId":"answer","parts":[{"text":" 8% from last week."}]},"append":true}}}
 
 data: {"jsonrpc":"2.0","id":2,"result":{"statusUpdate":{"taskId":"task_ef59a8d9393c46d99ce119a724389006","contextId":"sales-demo","status":{"state":"TASK_STATE_COMPLETED","timestamp":"2026-12-10T06:31:00Z"}}}}
 ```
@@ -407,7 +423,7 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/v1' \
   -H 'Authorization: Bearer YOUR_API_KEY' \
   -H 'A2A-Version: 1.0' \
   -H 'Content-Type: application/json' \
-  -d '{"jsonrpc":"2.0","id":3,"method":"GetTask","params":{"id":"YOUR_TASK_ID"}}'
+  -d '{"jsonrpc":"2.0","id":3,"method":"GetTask","params":{"id":"task_ef59a8d9393c46d99ce119a724389006"}}'
 ```
 
 The task object is directly under `result`. `params.id` identifies the task to retrieve. The top-level `id` identifies this JSON-RPC request.
@@ -419,9 +435,12 @@ The task object is directly under `result`. `params.id` identifies the task to r
   "result": {
     "id": "task_ef59a8d9393c46d99ce119a724389006",
     "contextId": "sales-demo",
-    "status": { "state": "TASK_STATE_COMPLETED", "timestamp": "2026-12-10T06:31:00" },
+    "status": {
+      "state": "TASK_STATE_COMPLETED",
+      "timestamp": "2026-12-10T06:31:00Z"
+    },
     "artifacts": [
-      { "parts": [{ "text": "Sales rose 8% from last week." }], "lastChunk": true }
+      {"artifactId": "answer", "parts": [{"text": "Sales rose 8% from last week."}]}
     ]
   }
 }

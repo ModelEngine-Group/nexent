@@ -41,7 +41,7 @@ case:
     expected: 卡片接口引用当前 endpoint，版本一致
   - order: 7
     action: 外部客户端认证调用已发布 Agent，不携带Message.metadata且不启用allow_chat_metadata。
-    expected: 真实模型回答含本次 marker；不因隐式空metadata触发权限拒绝，不重新生成已有 API Key。
+    expected: 真实模型回答通过 `message.parts[].text` 返回本次 marker。不因隐式空 metadata 触发权限拒绝，不重新生成已有 API Key。
   - order: 8
     action: Temporarily abort only the owned agent settings request, reopen publication, then restore transport
       and retry.
@@ -83,7 +83,7 @@ case:
     forbidden_side_effects:
     - 1
   - id: AC-02
-    description: 独立客户端不携带Message.metadata、不启用allow_chat_metadata，通过真实北向接口认证调用已发布Agent，真实模型回复包含本次唯一标记；不把HTTP 200错误文本当成功。
+    description: 独立客户端不携带Message.metadata、不启用allow_chat_metadata，通过真实北向接口认证调用已发布Agent，真实模型回复通过 `message.parts[].text` 返回本次唯一标记。不把 HTTP 200 错误文本当成功。
     steps:
     - 7
     expected_results:
