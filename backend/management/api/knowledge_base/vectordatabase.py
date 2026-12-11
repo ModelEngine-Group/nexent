@@ -299,6 +299,8 @@ async def update_index(
             )
         else:
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=f"Knowledge base '{index_name}' not found")
+    except PermissionError as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
     except HTTPException:

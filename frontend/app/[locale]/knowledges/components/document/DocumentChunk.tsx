@@ -298,6 +298,10 @@ const DocumentChunk: React.FC<DocumentChunkProps> = ({
     }
 
     const requestId = ++searchRequestId.current;
+    if (activeDocumentKey) {
+      setActiveDocumentKey("");
+      message.info(t("document.chunk.search.allDocumentsScope"));
+    }
     setChunkSearchResult([]);
     setChunkSearchLoading(true);
 

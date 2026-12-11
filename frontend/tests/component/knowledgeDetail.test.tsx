@@ -288,7 +288,7 @@ it("opens anchored tag editors for the knowledge base and the selected document"
   ).toHaveAttribute("data-resource-id", "document-b");
 });
 
-it("shows create settings, applies the copy dropdown, and clears selected groups for private access", async () => {
+it("applies the copy setting and restores selected groups after switching back from private", async () => {
   const onCopyChange = vi.fn();
   render(<CreateFields onQuotaChange={vi.fn()} onCopyChange={onCopyChange} />);
 
@@ -318,10 +318,10 @@ it("shows create settings, applies the copy dropdown, and clears selected groups
   );
   expect(
     screen.getByRole("checkbox", { name: "Engineering" })
-  ).not.toBeChecked();
+  ).toBeChecked();
   expect(
     screen.getByRole("checkbox", { name: "Default Group" })
-  ).not.toBeChecked();
+  ).toBeChecked();
 });
 
 it("highlights selected access options and user groups with the lighter blue row", () => {
@@ -534,7 +534,7 @@ describe("knowledge base detail", () => {
     expect(update).toHaveBeenNthCalledWith(2, "test-kb", {
       preserve_source_file: false,
     });
-    await screen.findByText("Could not save source retention");
+    await screen.findByText("tenantResources.knowledgeBase.updateFailed");
     expect(sourceCopy).toBeChecked();
     fireEvent.click(sourceCopy);
     expect(update).toHaveBeenNthCalledWith(3, "test-kb", {
@@ -606,7 +606,7 @@ describe("knowledge base detail", () => {
     expect(groups).toHaveAttribute("aria-expanded", "false");
 
     expect(
-      await screen.findByText("Access update rejected")
+      await screen.findByText("tenantResources.knowledgeBase.updateFailed")
     ).toBeInTheDocument();
     expect(groups).toBeEnabled();
     expect(selection.getByText("Default Group")).toBeVisible();
@@ -645,6 +645,18 @@ describe("knowledge base detail", () => {
       expect(screen.queryByRole("button", { name: "common.save" })).toBeNull()
     );
     expect(refreshCatalog).toHaveBeenCalledOnce();
+  });
+
+  it("warns before leaving with an unsaved summary", async () => {
+    renderDetail();
+    const editor = await screen.findByRole("textbox", {
+      name: "document.summary.title",
+    });
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true })))
+      .toBe(true);
+    fireEvent.change(editor, { target: { value: "Unsaved draft" } });
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true })))
+      .toBe(false);
   });
 
   it("keeps a generated draft available for manual retry if autosave fails", async () => {
@@ -758,12 +770,12 @@ describe("knowledge base detail", () => {
     fireEvent.click(formats);
     expect(formats).toHaveAttribute("aria-expanded", "true");
     expect(await screen.findByText(".ppt .pptx")).toBeInTheDocument();
-    expect(screen.getByText(".xlsx")).toBeInTheDocument();
+    expect(screen.getByText(".xlsx .xls")).toBeInTheDocument();
+    expect(input.accept.split(",")).toContain(".xls");
     expect(
       screen.getByText("knowledgeBase.upload.formats.scannedPdf")
     ).toBeInTheDocument();
     expect(input.accept.split(",")).toContain(".ppt");
-    expect(input.accept.split(",")).not.toContain(".xls");
     expect(click).not.toHaveBeenCalled();
     fireEvent.keyDown(formats, { key: "Escape" });
     expect(formats).toHaveAttribute("aria-expanded", "false");
@@ -800,8 +812,8 @@ describe("knowledge base detail", () => {
     expect(screen.queryByText(dropHint)).not.toBeInTheDocument();
 
     const document = new File(["notes"], "notes.txt", { type: "text/plain" });
-    const unsupported = new File(["old spreadsheet"], "legacy.xls", {
-      type: "application/vnd.ms-excel",
+    const unsupported = new File(["binary"], "unsupported.exe", {
+      type: "application/octet-stream",
     });
     const dataTransfer = { types: ["Files"], files: [document, unsupported] };
     fireEvent.dragEnter(table, { dataTransfer });

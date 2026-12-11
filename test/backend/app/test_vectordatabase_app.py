@@ -1926,6 +1926,23 @@ async def test_update_index_value_error(auth_data):
 
 
 @pytest.mark.asyncio
+async def test_update_index_service_permission_error_returns_forbidden(auth_data):
+    with patch(
+        "management.api.knowledge_base.vectordatabase.get_current_user_context",
+        return_value=(auth_data["user_id"], auth_data["tenant_id"], "USER"),
+    ), patch(
+        "management.api.knowledge_base.vectordatabase.ElasticSearchService.update_knowledge_base",
+        side_effect=PermissionError("Cannot assign groups"),
+    ):
+        response = client.patch(
+            f"/indices/{auth_data['index_name']}",
+            json={"group_ids": [1]},
+            headers=auth_data["auth_header"],
+        )
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
 async def test_update_index_not_found(auth_data):
     """
     Test updating a non-existent knowledge base.

@@ -98,6 +98,7 @@ export default function KnowledgeBaseDetailTitle({
       <div className="w-[26rem] max-w-full">
         <Input
           autoFocus
+          maxLength={100}
           aria-label={t("common.name")}
           aria-describedby={error ? errorId : undefined}
           aria-invalid={Boolean(error)}

@@ -218,6 +218,11 @@ export default function KnowledgeBaseCreateSettings({
                   {t(allSelected ? "common.deselectAll" : "common.selectAll")}
                 </Button>
               </div>
+              {selectedGroups.length === 0 && (
+                <p className="text-body-1 text-[var(--color-text-secondary)]">
+                  {t("knowledgeBase.create.defaultGroupHint")}
+                </p>
+              )}
               {groups.length > 0 && (
                 <Checkbox.Group
                   aria-labelledby="kb-create-groups"

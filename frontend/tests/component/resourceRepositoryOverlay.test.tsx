@@ -138,14 +138,14 @@ test.each([
   ["mcp", "deployment", "container", "mcpTools.deploymentType.container"],
   ["skill", "ownership", "others", "repository.mine.filter.others"],
 ])(
-  "sets the %s quick filter and resets the page",
+  "sets the %s quick filter and resets the page without dropping the deployment prefix",
   async (tab, key, value, label) => {
     navigation.search = `tab=${tab}&page=3&search=test`;
     const initialUrl = window.location.href;
     window.history.replaceState(
       null,
       "",
-      `/en/resource-space?${navigation.search}`
+      `/team/web/en/resource-space?${navigation.search}#results`
     );
     try {
       render(<ResourceRepositoryPage />);
@@ -157,7 +157,10 @@ test.each([
       ).toHaveAttribute("aria-selected", "true");
       fireEvent.click(filter);
       await waitFor(() => {
-        const params = new URL(window.location.href).searchParams;
+        const url = new URL(window.location.href);
+        expect(url.pathname).toBe("/team/web/en/resource-space");
+        expect(url.hash).toBe("#results");
+        const params = url.searchParams;
         expect(params.get(key)).toBe(value);
         expect(params.get("page")).toBeNull();
         expect(params.get("search")).toBe("test");

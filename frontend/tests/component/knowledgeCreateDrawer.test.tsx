@@ -133,11 +133,13 @@ const maskOf = (title: string) =>
     .closest(".ant-drawer")!
     .querySelector(".ant-drawer-mask")!;
 
-test("closes the create drawer from the mask under the app defaults", async () => {
+test("keeps the create drawer open on mask click and closes from Cancel", async () => {
   renderKnowledgePage();
   await openCreateDrawer();
 
   fireEvent.click(maskOf("document.title.createNew"));
+  expect(screen.getByText("document.title.createNew")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "common.cancel" }));
   await waitFor(() =>
     expect(screen.queryByText("document.title.createNew")).toBeNull()
   );

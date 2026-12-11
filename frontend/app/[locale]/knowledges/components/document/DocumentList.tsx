@@ -12,6 +12,7 @@ import React, {
 import { useTranslation } from "react-i18next";
 
 import {
+  Alert,
   Input,
   Button,
   App,
@@ -223,6 +224,9 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     const [isFileOverList, setIsFileOverList] = useState(false);
     const isDataMate = (knowledgeBaseSource || "").toLowerCase() === "datamate";
     const { state: docState } = useDocumentContext();
+    const documentLoadError = knowledgeBaseId
+      ? docState.loadErrorsByKbId?.[knowledgeBaseId]
+      : undefined;
     const { modelConfig } = useConfig();
     const { user, getAccessibleGroupIds } = useAuthorizationContext();
     const tenantId = user?.tenantId || null;
@@ -458,6 +462,17 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
 
     // Determine if user has read-only permission
     const isReadOnlyMode = permission === "READ_ONLY";
+    useEffect(() => {
+      if (!showSummary || summary === savedSummary || isReadOnlyMode || isSummarizing) {
+        return;
+      }
+      const preventDraftLoss = (event: BeforeUnloadEvent) => {
+        event.preventDefault();
+        event.returnValue = "";
+      };
+      window.addEventListener("beforeunload", preventDraftLoss);
+      return () => window.removeEventListener("beforeunload", preventDraftLoss);
+    }, [showSummary, summary, savedSummary, isReadOnlyMode, isSummarizing]);
     const supportsListUpload =
       !isCreatingMode && !showChunk && !isDataMate && !isReadOnlyMode;
     const showDropOverlay =
@@ -1091,7 +1106,9 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                     />
                   </div>
                 </div>
-              ) : docState.isLoadingDocuments || isNewlyCreatedAndWaiting ? (
+              ) : docState.isLoadingDocuments ||
+                (knowledgeBaseId && docState.loadingKbIds?.has(knowledgeBaseId)) ||
+                isNewlyCreatedAndWaiting ? (
                 <div className="flex items-center justify-center h-full border border-gray-200 rounded-md">
                   <div className="text-center">
                     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500 mx-auto mb-2"></div>
@@ -1102,6 +1119,16 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                     </p>
                   </div>
                 </div>
+              ) : !isCreatingMode && documentLoadError && !sortedDocuments.length ? (
+                <Alert
+                  type="error"
+                  title={documentLoadError}
+                  action={
+                    <Button onClick={onRefresh}>
+                      {t("repository.common.retry")}
+                    </Button>
+                  }
+                />
               ) : isCreatingMode ? (
                 <div className="flex flex-col">
                   {hasDocuments ||
@@ -1131,6 +1158,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                           </label>
                           <Input
                             id="kb-create-name"
+                            maxLength={100}
                             className="!h-8"
                             value={knowledgeBaseName}
                             onChange={(e) =>
@@ -1334,13 +1362,9 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                         quotaLimitBytes={quotaLimitBytes}
                         onQuotaLimitBytesChange={onQuotaLimitBytesChange}
                         permission={ingroupPermission}
-                        onPermissionChange={(value) => {
-                          if (value === "PRIVATE") {
-                            groupsEdited.current = true;
-                            onSelectedGroupIdsChange?.([]);
-                          }
-                          onIngroupPermissionChange?.(value);
-                        }}
+                        onPermissionChange={(value) =>
+                          onIngroupPermissionChange?.(value)
+                        }
                         groups={groups}
                         selectedGroupIds={selectedGroupIds ?? []}
                         onGroupsChange={(ids) => {

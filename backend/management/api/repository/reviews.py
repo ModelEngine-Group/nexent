@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Header, HTTPException, Path, Request
 from pydantic import ValidationError
 
-from contracts.errors.exceptions import ReviewConflictError, UnauthorizedError
+from contracts.errors.exceptions import McpNameConflictError, ReviewConflictError, UnauthorizedError
 from contracts.review import (
     ResourceType,
     ReviewDecisionRequest,
@@ -90,6 +90,10 @@ async def submit_review_api(
         raise HTTPException(
             status_code=409,
             detail={"code": "PENDING_REVIEW_EXISTS", "message": str(exc)},
+        ) from exc
+    except McpNameConflictError as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": "MCP_NAME_CONFLICT", "message": str(exc)}
         ) from exc
     except ValueError as exc:
         raise HTTPException(

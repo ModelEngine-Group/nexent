@@ -126,12 +126,8 @@ export default function KnowledgeBaseAccessCard({
       }
       knowledgeBasePollingService.triggerKnowledgeBaseListUpdate(true);
       message.success(t("tenantResources.knowledgeBase.updated"));
-    } catch (error) {
-      message.error(
-        error instanceof Error
-          ? error.message
-          : t("tenantResources.knowledgeBase.updateFailed")
-      );
+    } catch {
+      message.error(t("tenantResources.knowledgeBase.updateFailed"));
     } finally {
       if (current.current?.knowledgeBase.id === knowledgeBase.id)
         setPending(null);

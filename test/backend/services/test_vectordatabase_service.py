@@ -819,10 +819,13 @@ class TestElasticSearchService(unittest.TestCase):
         call_kwargs = mock_create_knowledge.call_args[0][0]
         self.assertEqual(call_kwargs["ingroup_permission"], "EDIT")
         self.assertEqual(call_kwargs["group_ids"], [1, 2, 3])
+        self.assertEqual(result["ingroup_permission"], "EDIT")
+        self.assertEqual(result["group_ids"], [1, 2, 3])
 
     @patch('management.services.knowledge_base.management.get_embedding_model_by_id')
     @patch('management.services.knowledge_base.management.create_knowledge_record')
-    def test_create_knowledge_base_with_partial_group_permissions(self, mock_create_knowledge, mock_get_embedding):
+    @patch('management.services.knowledge_base.management.group_service.get_tenant_default_group_id', return_value=12)
+    def test_create_knowledge_base_with_partial_group_permissions(self, mock_default_group, mock_create_knowledge, mock_get_embedding):
         """
         Test create_knowledge_base with only ingroup_permission (no group_ids).
 
@@ -848,6 +851,8 @@ class TestElasticSearchService(unittest.TestCase):
         )
 
         self.assertEqual(result["status"], "success")
+        self.assertEqual(result["group_ids"], [12])
+        mock_default_group.assert_called_once_with("tenant-1")
         mock_create_knowledge.assert_called_once()
         # Parameters are passed as positional argument (knowledge_data dict), not keyword args
         call_kwargs = mock_create_knowledge.call_args[0][0]

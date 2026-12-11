@@ -407,12 +407,12 @@ function DataConfig({ isActive }: DataConfigProps) {
     if (urlChanged) {
       // The address changed outside this page (page load, pasted link, or a
       // navigation back to the plain list address): apply it to the page.
+      const requestId = ++restoreRequestIdRef.current;
       if (urlKnowledgeBaseId === activeKnowledgeBaseId) return;
       if (urlKnowledgeBaseId === null) {
         setActiveKnowledgeBase(null);
         return;
       }
-      const requestId = ++restoreRequestIdRef.current;
       const restore = async () => {
         try {
           const knowledgeBase = await knowledgeBaseService.getKnowledgeBase(
@@ -679,6 +679,7 @@ function DataConfig({ isActive }: DataConfigProps) {
       message.error(t("knowledgeBase.message.getDocumentsFailed"));
       docDispatch({
         type: "ERROR",
+        kbId: kb.id,
         payload: t("knowledgeBase.message.getDocumentsFailed"),
       });
     }
@@ -949,6 +950,7 @@ function DataConfig({ isActive }: DataConfigProps) {
     setNewKbIngroupPermission("READ_ONLY");
     setNewKbGroupIds([]);
     setNewKbPreserveSourceFile(true);
+    setNewKbQuotaBytes(null);
     // Clear the previous choice; the load effect picks the default once the
     // embedding models have actually arrived.
     setNewKbEmbeddingModel("");
@@ -1013,6 +1015,7 @@ function DataConfig({ isActive }: DataConfigProps) {
       }
 
       setHasClickedUpload(true);
+      let knowledgeBaseCreated = false;
 
       try {
         const nameExistsResult =
@@ -1043,11 +1046,13 @@ function DataConfig({ isActive }: DataConfigProps) {
           t("knowledgeBase.description.default"),
           "elasticsearch",
           newKbIngroupPermission,
-          newKbGroupIds,
+          newKbIngroupPermission === "PRIVATE" ? [] : newKbGroupIds,
           selectedModelId,
           newKbPreserveSourceFile,
           newKbQuotaBytes
         );
+        knowledgeBaseCreated = true;
+        knowledgeBasePollingService.triggerKnowledgeBaseListUpdate(true);
 
         setIsCreatingMode(false);
         setActiveKnowledgeBase(newKB);
@@ -1057,7 +1062,6 @@ function DataConfig({ isActive }: DataConfigProps) {
 
         if (!filesToUpload.length) {
           setUploadFiles([]);
-          knowledgeBasePollingService.triggerKnowledgeBaseListUpdate(true);
           return;
         }
 
@@ -1071,20 +1075,26 @@ function DataConfig({ isActive }: DataConfigProps) {
             0,
             filesToUpload.length,
             (populatedKB) => {
-              setActiveKnowledgeBase(populatedKB);
+              if (handledActiveKnowledgeBaseIdRef.current === newKB.id) {
+                setActiveKnowledgeBase(populatedKB);
+              }
               knowledgeBasePollingService.triggerKnowledgeBaseListUpdate(true);
               // Clear the newly created flag when documents are ready
-              setNewlyCreatedKbId(null);
+              setNewlyCreatedKbId((pending) => pending === newKB.id ? null : pending);
             }
           )
           .catch((pollingError) => {
             log.error("Knowledge base creation polling failed:", pollingError);
             // Clear the flag even on error to avoid stuck loading state
-            setNewlyCreatedKbId(null);
+            setNewlyCreatedKbId((pending) => pending === newKB.id ? null : pending);
           });
       } catch (error) {
         message.error(
-          getKnowledgeBaseCreateErrorMessage(error, newKbName.trim(), t)
+          knowledgeBaseCreated
+            ? t("knowledgeBase.message.createdUploadFailed", {
+                reason: getKnowledgeBaseUploadErrorMessage(error, t),
+              })
+            : getKnowledgeBaseCreateErrorMessage(error, newKbName.trim(), t)
         );
         setHasClickedUpload(false);
         // Clear the waiting flag so a failed upload cannot leave the page
@@ -1111,6 +1121,7 @@ function DataConfig({ isActive }: DataConfigProps) {
 
       await uploadDocuments(kbId, filesToUpload);
       setUploadFiles([]);
+      message.success(t("knowledgeBase.message.uploadSubmitted"));
 
       knowledgeBasePollingService.triggerKnowledgeBaseListUpdate(true);
 
@@ -1377,7 +1388,7 @@ function DataConfig({ isActive }: DataConfigProps) {
                   disabled: hasClickedUpload || docState.isUploading,
                 }}
                 keyboard={canDismissCreateDrawer}
-                mask={{ closable: canDismissCreateDrawer }}
+                mask={{ closable: false }}
                 destroyOnHidden
                 onClose={handleCloseCreateModal}
                 styles={{

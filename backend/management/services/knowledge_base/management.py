@@ -358,6 +358,8 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
             knowledge_name = knowledge_name.strip()
             if not knowledge_name:
                 raise ValueError("Knowledge base name is required")
+            if len(knowledge_name) > 100:
+                raise ValueError("Knowledge base name must not exceed 100 characters")
             if embedding_model_id is None:
                 raise ValueError("embedding_model_id is required")
 
@@ -400,6 +402,14 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
             if quota_limit_bytes is not None:
                 knowledge_data["quota_limit_bytes"] = quota_limit_bytes
 
+            saved_permission = knowledge_data.get("ingroup_permission")
+            saved_group_ids = knowledge_data.get("group_ids") or []
+            if saved_permission == PERMISSION_PRIVATE:
+                saved_group_ids = []
+            elif saved_permission and not saved_group_ids:
+                default_group_id = group_service.get_tenant_default_group_id(tenant_id)
+                saved_group_ids = [default_group_id] if default_group_id else []
+
             record_info = create_knowledge_record(knowledge_data)
             index_name = record_info["index_name"]
 
@@ -436,6 +446,9 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
                 "model_type": model.get("model_type"),
                 "knowledge_id": record_info["knowledge_id"],
                 "name": record_info.get("knowledge_name", knowledge_name),
+                "ingroup_permission": saved_permission,
+                "group_ids": saved_group_ids,
+                "preserve_source_file": knowledge_data.get("preserve_source_file", True),
             }
         except AppException:
             # Preserve structured resource-limit errors for the application layer.
@@ -517,6 +530,9 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
         }
 
         if knowledge_name is not None:
+            knowledge_name = knowledge_name.strip()
+            if not knowledge_name or len(knowledge_name) > 100:
+                raise ValueError("Knowledge base name must contain 1 to 100 characters")
             update_data["knowledge_name"] = knowledge_name
 
         if ingroup_permission is not None:

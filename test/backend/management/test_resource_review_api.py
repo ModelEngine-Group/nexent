@@ -5,9 +5,9 @@
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.errors.exceptions import ReviewConflictError, UnauthorizedError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from contracts.errors.exceptions import McpNameConflictError, ReviewConflictError, UnauthorizedError
 from management.api.repository import reviews
 
 
@@ -103,6 +103,7 @@ def test_expired_identity_returns_401_without_service_lookup(mocker):
     [
         (UnauthorizedError("denied"), 403, "REVIEW_FORBIDDEN"),
         (ReviewConflictError("pending"), 409, "PENDING_REVIEW_EXISTS"),
+        (McpNameConflictError("duplicate MCP name"), 409, "MCP_NAME_CONFLICT"),
         (ValueError("invalid"), 400, "INVALID_REVIEW_REQUEST"),
     ],
 )

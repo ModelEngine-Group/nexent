@@ -97,7 +97,7 @@ describe("knowledge base chunks", () => {
     expect(screen.getByText("document.chunk.total:2")).toBeVisible();
   });
 
-  it("opens a requested document and searches within the selected view", async () => {
+  it("clears the document selection before a knowledge-base-wide search", async () => {
     vi.mocked(knowledgeBaseService.hybridSearch).mockResolvedValue({
       results: [
         { ...alpha, content: "Alpha result", score: 0.95 },
@@ -120,16 +120,15 @@ describe("knowledge base chunks", () => {
       screen.getByRole("button", { name: "document.chunk.search.submit" })
     );
     expect(await screen.findByText("Beta result")).toBeVisible();
-    expect(screen.queryByText("Alpha result")).not.toBeInTheDocument();
+    expect(screen.getByText("Alpha result")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: /document.chunk.allDocuments/ })
+    ).toHaveAttribute("aria-pressed", "true");
     expect(knowledgeBaseService.hybridSearch).toHaveBeenCalledWith(
       "test-kb",
       "query",
       { topK: 10 }
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: /document.chunk.allDocuments/ })
-    );
-    expect(screen.getByText("Alpha result")).toBeVisible();
     fireEvent.click(
       screen.getByRole("button", { name: "document.chunk.search.clear" })
     );

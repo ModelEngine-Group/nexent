@@ -1245,6 +1245,10 @@ class KnowledgeBaseService {
         permission: "",
         tokenNum: 0,
         source: params.source || "elasticsearch",
+        ingroup_permission: result.ingroup_permission ?? params.ingroup_permission,
+        group_ids: result.group_ids ??
+          (params.ingroup_permission === "PRIVATE" ? [] : params.group_ids),
+        preserve_source_file: result.preserve_source_file ?? params.preserve_source_file,
       };
     } catch (error) {
       log.error("Failed to create knowledge base:", error);
@@ -1256,7 +1260,7 @@ class KnowledgeBaseService {
   async deleteKnowledgeBase(id: string): Promise<void> {
     try {
       // Use REST-style DELETE request to delete index
-      const response = await fetch(
+      const response = await fetchWithErrorHandling(
         API_ENDPOINTS.knowledgeBase.indexDetail(id),
         {
           method: "DELETE",
@@ -1266,7 +1270,11 @@ class KnowledgeBaseService {
 
       const result = await response.json();
       if (result.status !== "success") {
-        throw new Error(result.message || "Failed to delete knowledge base");
+        throw new ApiError(
+          result.code ?? "request_failed",
+          result.message || "Failed to delete knowledge base",
+          result.details
+        );
       }
       emitQuotaUsageChanged();
     } catch (error) {

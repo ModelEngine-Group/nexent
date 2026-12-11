@@ -188,7 +188,7 @@ export const KNOWLEDGE_BASE_UPLOAD_FORMAT_GROUPS = [
   {
     key: "spreadsheets",
     formats: [
-      { label: "Excel", extensions: [".xlsx"] },
+      { label: "Excel", extensions: [".xlsx", ".xls"] },
       { label: "CSV", extensions: [".csv"] },
     ],
   },

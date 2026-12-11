@@ -5,7 +5,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useParams,
-  usePathname,
   useRouter,
   useSearchParams,
 } from "next/navigation";
@@ -79,7 +78,6 @@ export default function ResourceRepositoryPage() {
   const { t, i18n } = useTranslation("common");
   const { locale } = useParams<{ locale: string }>();
   const router = useRouter();
-  const pathname = usePathname();
   const params = useSearchParams();
   const pendingChanges = useRef<Record<string, string | null> | null>(null);
   const updateQuery = useCallback(
@@ -100,11 +98,11 @@ export default function ResourceRepositoryPage() {
         window.history[replace ? "replaceState" : "pushState"](
           null,
           "",
-          `${pathname}${query ? `?${query}` : ""}${current.hash}`
+          `${current.pathname}${query ? `?${query}` : ""}${current.hash}`
         );
       });
     },
-    [pathname]
+    []
   );
   const presentation = useMemo(
     () => ({
