@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import { MemoryRouter } from "react-router";
 import { App } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Agent } from "@/types/agentConfig";
@@ -41,7 +44,8 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-vi.mock("next/navigation", () => ({
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
   useParams: () => ({ locale: "zh" }),
 }));
 
@@ -83,7 +87,7 @@ function mount(open = true) {
       </App>
     </QueryClientProvider>
   );
-  const view = render(tree(open));
+  const view = render(tree(open), { wrapper: MemoryRouter });
   return {
     onCreated,
     reopen: () => {

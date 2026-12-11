@@ -279,9 +279,8 @@ class SkillService(SkillArchiveOperations):
         config/config.yaml → config_values (runtime defaults dict)
         config/schema.yaml → config_schemas (parameter metadata list)
 
-        If a file does not exist, the corresponding DB key is removed so the
-        response never contains stale data (e.g. {"configs": null} instead of
-        the old DB value).
+        Skills without a local directory use their database configuration.
+        For local Skills, a missing YAML file clears the corresponding field.
         """
         out = dict(skill)
         local_dir = path_context.local_dir if path_context is not None else self._resolve_local_skills_dir_for_overlay()

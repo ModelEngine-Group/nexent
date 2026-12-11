@@ -478,9 +478,11 @@ def confirm_turn_in_session(session, conversation, turn: PreparedTurn) -> Prepar
         row.prepared_user_turn = {
             key: user_turn[key]
             for key in ("memory_agent_id", "workbench_skill_root", "source_user_message_source",
-                        "source_user_message_id", "background_run", "first_opening_events", "metrics_started_ns")
+                        "background_run", "first_opening_events", "metrics_started_ns")
             if key in user_turn
         } or None
+        if source_message_id is not None:
+            row.prepared_user_turn = {**(row.prepared_user_turn or {}), "source_user_message_id": source_message_id}
         if omitted_user and user_turn.get("memory_agent_id") is not None:
             row.prepared_user_turn = {**(row.prepared_user_turn or {}), "omitted_user_query": user_turn["query"]}
         if row.prepared_automation_context is not None:

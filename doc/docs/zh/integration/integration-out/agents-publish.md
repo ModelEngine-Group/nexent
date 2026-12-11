@@ -31,7 +31,7 @@ API 密钥与发布操作相互独立，需要在「个人信息」页面生成�
 ### 调用示例
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
+curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{
@@ -44,23 +44,19 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
 
 | 接口 | 方法 | 说明 |
 |------|------|------|
-| `/api/nb/v1/chat/run` | POST | 启动对话（流式响应） |
-| `/api/nb/v1/chat/stop/{conversation_id}` | GET | 停止对话 |
-| `/api/nb/v1/chat/attachments/upload` | POST | 上传对话附件 |
-| `/api/nb/v1/conversations` | GET | 列出对话 |
-| `/api/nb/v1/conversations/{conversation_id}` | GET | 获取对话历史 |
-| `/api/nb/v1/generate_title` | POST | 生成对话标题 |
-| `/api/nb/v1/conversations/{conversation_id}/title` | PUT | 更新对话标题 |
+| `/nb/v1/chat/run` | POST | 启动对话（流式响应） |
+| `/nb/v1/chat/stop/{conversation_id}` | GET | 停止对话 |
+| `/nb/v1/chat/attachments/upload` | POST | 上传对话附件 |
+| `/nb/v1/conversations` | GET | 列出对话 |
+| `/nb/v1/conversations/{conversation_id}` | GET | 获取对话历史 |
+| `/nb/v1/generate_title` | POST | 生成对话标题 |
+| `/nb/v1/conversations/{conversation_id}/title` | PUT | 更新对话标题 |
 
 > 完整的接口定义、请求/响应示例、错误码说明，请参阅 [调用 Agent 北向 API](./northbound-api)。
 
-### 本地开发注意事项
+### 复制调用地址
 
-| 部署方式 | 路径前缀 |
-|----------|----------|
-| Docker 部署 | 替换为 `http://localhost:5013/api/nb/v1` |
-| Kubernetes 部署 | 替换为 `http://localhost:30013/api/nb/v1` |
-| 生产环境 | 替换为实际服务器域名或公网 IP |
+在智能体发布页或「我的智能体 → 调用与分享」复制 cURL 示例。地址使用当前 Web 的协议、主机、端口和部署前缀。例如从 `https://portal.example/nexent/zh/` 打开页面时，调用地址为 `https://portal.example/nexent/nb/v1/chat/run`。
 
 ## 🌐 方式二：发布为 A2A Agent
 
@@ -92,10 +88,10 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
 
 ```bash
 # 获取 Agent Card
-GET /api/nb/a2a/{endpoint_id}/.well-known/agent-card.json
+GET /nb/a2a/{endpoint_id}/.well-known/agent-card.json
 
 # 发送同步消息
-POST /api/nb/a2a/{endpoint_id}/message:send
+POST /nb/a2a/{endpoint_id}/message:send
 Content-Type: application/json
 
 {
@@ -106,7 +102,7 @@ Content-Type: application/json
 }
 
 # 发送流式消息（SSE）
-POST /api/nb/a2a/{endpoint_id}/message:stream
+POST /nb/a2a/{endpoint_id}/message:stream
 Content-Type: application/json
 
 {
@@ -120,7 +116,7 @@ Content-Type: application/json
 #### JSON-RPC 2.0
 
 ```bash
-POST /api/nb/a2a/{endpoint_id}/v1
+POST /nb/a2a/{endpoint_id}/v1
 Content-Type: application/json
 
 {
@@ -136,23 +132,19 @@ Content-Type: application/json
 }
 ```
 
-### 本地开发注意事项
-
-- **Docker 部署**：路径前缀 `/api/nb/a2a` 替换为 `http://localhost:5013/api/nb/a2a`
-- **Kubernetes 部署**：路径前缀 `/api/nb/a2a` 替换为 `http://localhost:30013/api/nb/a2a`
-- **生产环境**：替换为实际服务器域名或公网 IP 地址
+页面显示的 Agent Card、REST 和 JSON-RPC 地址可直接使用，均包含当前 Web 入口和部署前缀。
 
 ## 🔒 认证与安全
 
 ### 调用认证
 
-两种发布方式的调用均需要在请求头中携带认证信息：
+获取 Nexent 发布的 Agent Card 可以匿名访问。卡片通过 `securitySchemes` 和 `securityRequirements` 告知调用方，HTTP+JSON 和 JSON-RPC 均需使用 Nexent API Key。调用时使用以下请求头。
 
 ```http
 Authorization: Bearer {access_key}
 ```
 
-`access_key` 在平台的「个人信息」中通过「生成 API 密钥」获取。
+在提供智能体的 Nexent 平台，从「个人信息」生成 API 密钥。通过另一套 Nexent 调用时，在已发现列表的「Agent 认证」中填入密钥本身，系统会添加 `Bearer` 前缀。已有发现记录刷新卡片后即可读取认证要求。
 
 ### 安全建议
 

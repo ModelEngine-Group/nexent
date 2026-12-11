@@ -378,7 +378,7 @@ async def create_agent_config(
     enable_memory_tool_policy = should_enable_memory_tool_policy(prompt_tools)
     enable_automation_tool_policy = should_enable_automation_tool_policy(prompt_tools)
 
-    prompt_bundle = load_agent_prompt_bundle(is_manager=is_manager, language=language)
+    prompt_bundle = load_agent_prompt_bundle(is_manager=is_manager, language=language, portable=True)
     prompt_composer = AgentPromptComposer(prompt_bundle)
     # AgentInfo stores model_ids (a list); pick the first available model.
     agent_model_ids = agent_info.get("model_ids") or []
@@ -479,7 +479,7 @@ async def create_agent_config(
         description="undefined"
         if agent_info["description"] is None
         else agent_info["description"],
-        prompt_templates=prompt_composer.compatibility_templates(),
+        prompt_templates=prompt_composer.portable_stage_templates(),
         tools=available_tools,
         max_steps=agent_info.get("max_steps", 15),
         requested_output_tokens=requested_output_tokens,

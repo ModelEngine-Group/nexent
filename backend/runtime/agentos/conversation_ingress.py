@@ -33,7 +33,7 @@ from infrastructure.agent_output.artifacts import (
 )
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
-from infrastructure.rdb.conversation_admission_state import reject_unconfirmed_turn
+from infrastructure.rdb.conversation_admission_state import PreparedTurn, reject_unconfirmed_turn
 from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable, release_workbench_debug_grant
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
@@ -75,7 +75,7 @@ async def open_conversation(payload: CompatibilityConversationRun, actor: Servic
     return await open_staged_conversation(staged, actor)
 
 
-async def admit_staged_conversation(staged, actor):
+async def admit_staged_conversation(staged, actor: ServicePrincipal) -> PreparedTurn | Response:
     """Admit and confirm a saved turn before exposing a live journal."""
     snapshot = staged.snapshot
     reference = AgentRunReference(conversation_id=snapshot.conversation_id, run_id=snapshot.run_id)
@@ -101,18 +101,19 @@ async def admit_staged_conversation(staged, actor):
         raise RuntimeServiceUnavailableError("Runtime admitted a different conversation run")
 
     confirmed = await confirm_conversation(reference, actor)
-    if confirmed != reference:
+    if confirmed.reference != reference:
         raise RuntimeServiceUnavailableError("Confirmed a different conversation run")
 
-    return reference
+    return confirmed
 
 
 async def open_staged_conversation(
     staged, actor, *, include_journal_controls=True, complete_answer=False,
 ) -> Response:
-    reference = await admit_staged_conversation(staged, actor)
-    if isinstance(reference, Response):
-        return reference
+    confirmed = await admit_staged_conversation(staged, actor)
+    if isinstance(confirmed, Response):
+        return confirmed
+    reference = confirmed.reference
     snapshot = staged.snapshot
     cursor = AgentResume(**reference.model_dump())
     upstream = await resume_run(cursor, actor)
@@ -126,9 +127,9 @@ async def open_staged_conversation(
     if include_journal_controls:
         response.headers["run_id"] = reference.run_id
     response.headers["Cache-Control"] = "no-store"
-    if staged.source_user_message_id is not None:
-        response.headers["X-User-Message-Id"] = str(staged.source_user_message_id)
-        response.headers["X-User-Message-Index"] = str(staged.source_user_message_index)
+    if confirmed.source_user_message_id is not None:
+        response.headers["X-User-Message-Id"] = str(confirmed.source_user_message_id)
+        response.headers["X-User-Message-Index"] = str(confirmed.message_index - 1)
     if staged.workbench_version is not None:
         response.headers["X-Workbench-Config-Version"] = str(staged.workbench_version)
     if snapshot.runtime_metadata_version is not None:

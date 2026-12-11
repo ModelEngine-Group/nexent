@@ -4,75 +4,61 @@ module: V5-BASELINE
 case:
   case_id: API-AUTO-FB865AC656B0B645
   feature_id: F-184
-  business_rule_ids:
-  - F-184-RULE-01
-  title: SUPER_ADMIN 上传 Logo/多语言文案持久化，资产接口优先持久文件、缺失回退内置 public 且 no-store，readLocaleConfig 异常安全｜核心流程
+  business_rule_ids: [F-184-RULE-01, F-184-RULE-03]
+  requirement_ids: [WEB-NGINX-STATIC-20261202, WEB-FIXED-BRANDING-20261209]
+  title: 超级管理员将品牌文案和 Logo 保存到项目配置卷的固定文件
   type: API-IT
   priority: P1
   status: active
   automation: automated
-  objective: SUPER_ADMIN 上传 Logo/多语言文案持久化，资产接口优先持久文件、缺失回退内置 public 且 no-store，readLocaleConfig 异常安全｜核心流程
+  objective: 经真实静态 Web、Gateway 和 Management 的公开协议验证品牌读写。
   preconditions:
-  - Nexent 本地测试环境已启动，前端 server.js（port 3000）与配置后端 HTTP_BACKEND 可达。
-  - 设置 PROJECT_CONFIG_DIR 指向可写且独立于前端内置 public 的持久目录（如 ${NEXENT_TEST_HOME}/project-config）；内置 frontend/public 下存在回退资源
-    modelengine-logo.png、locales/zh/custom.json、locales/en/custom.json。
-  - 存在 SUPER_ADMIN 与普通用户隔离账号；非 speed 模式下 SUPER_ADMIN 校验依赖 HTTP_BACKEND /user/current_user_info 会话校验。
+  - 本地 Docker daemon 已载入候选静态 Web 镜像，用 NEXENT_STATIC_WEB_IMAGE 指定标签，用 NEXENT_STATIC_WEB_BASE_PATH 选择本次容器启动的路径前缀。
+  - 环境能启动两个短期 HTTP 服务和仅发布到回环地址的测试容器。用例独占临时品牌目录、签名密钥与合成的超级管理员和普通用户身份。
   test_data:
-    legacy_asset_declaration: '- ${NEXENT_TEST_HOME}/project-config/（PROJECT_CONFIG_DIR 可写持久目录）
-
-      - frontend/public/modelengine-logo.png、frontend/public/locales/zh/custom.json、frontend/public/locales/en/custom.json（内置回退资源）'
+    assets: 两张内存 PNG、带中英文标识的表单及一个测试自行创建的损坏配置。
   steps:
   - order: 1
-    action: 启动前端 server.js 并设置 PROJECT_CONFIG_DIR 指向可写持久目录，确认内置 public 存在 modelengine-logo.png 与 locales/{zh,en}/custom.json
-      回退资源。
-    expected: SUPER_ADMIN 上传返回 200 且 body 为 {"message":"success update"}；持久目录 PROJECT_CONFIG_DIR 出现重命名后的 modelengine-logo.png、modelengine-logo2.png
-      及 locales/{zh,en}/custom.json，内容含自定义文案并保留未覆盖的既有键。
+    action: 读取品牌配置，以匿名和普通用户身份提交修改，再次读取内容。
+    expected: 返回 403 和既有错误正文，公开配置保持原值。
   - order: 2
-    action: 使用 SUPER_ADMIN 会话 Cookie 对 /api/config/project-config 发起 multipart/form-data POST：携带文件字段 logo（PNG）、文本字段
-      configZh 与 configEn（JSON 字符串，含自定义文案键），记录响应状态码与 body。
-    expected: 无令牌请求返回 403 且 body 为 {"message":"Super admin access required"}，未在持久目录写入任何文件。
+    action: 管理员按既有表单保存中英文文案及两个不同的系统 Logo。通过统一 API、旧公开地址和卷内固定路径核对内容。
+    expected: 返回 200 和既有成功正文。读取的文案和图片与卷内文件一致。
   - order: 3
-    action: 使用无访问令牌请求对 /api/config/project-config 发起相同 multipart POST，记录响应状态码与 body。
-    expected: 资产 GET 返回 200，Content-Type 分别为 image/png 与 application/json; charset=utf-8，Cache-Control 恒为 no-store；持久文件存在时返回持久目录内容，缺失时回退内置
-      public 内容。
+    action: 对允许的资源执行 GET 和 HEAD，尝试读取未登记的文件和向资源地址写入。
+    expected: GET 使用正确的媒体类型和 no-store，HEAD 正文为空。未知文件返回 404，写入资源地址返回 405。
   - order: 4
-    action: 上传成功后分别 GET /modelengine-logo.png、/modelengine-logo2.png、/locales/zh/custom.json、/locales/en/custom.json，记录状态码、Content-Type、Cache-Control
-      与返回内容。
-    expected: 'HEAD 返回 200 且 Cache-Control: no-store，响应无 body。'
+    action: 提交无效图片，并用目录暂时阻挡测试卷内一张 Logo 的写入。故障恢复后核对全部原文件。再移除中文配置、写入损坏配置并以有效表单修复。
+    expected: 无效输入返回 400，存储故障返回 503，其余文件保持原值。缺失配置回退至内置配置，损坏配置读取返回 503，有效保存可恢复读取。
   - order: 5
-    action: 对 /modelengine-logo.png 发起 HEAD 请求，记录状态码、Cache-Control 及是否存在响应 body。
-    expected: 持久 custom.json 缺失时 readLocaleConfig 回退内置 public 文件；损坏 JSON 时 readLocaleConfig 返回 {} 且不抛异常。
+    action: 从含既有中文配置、系统及首页 Logo 的卷启动，保留一组内容不同的预览版快照。读取两种语言及六个 Logo 地址，保存文案，重建服务，再直接修改卷中文案与系统 Logo 并读取。
+    expected: 使用卷根文件及部署的上传大小，缺失语言与图片回退到内置文案、内置图片或当前系统 Logo。读取不会写入缺失文件，重建后保存结果仍然可见，外部修改也可立即读回。
   - order: 6
-    action: 删除本次拥有的 zh/custom.json 验证 GET 内置回退；写入带批次标记的非法 JSON，再提交合法项目配置更新，验证读取助手安全空对象路径不抛异常，持久 GET 返回 {}。不宣称重建丢失的键。
-    expected: 缺失文件回退内置内容；损坏文件更新安全返回 200，随后 GET {}；不要求恢复 subtitle。
-  - order: 7
-    action: 校验上传/读取日志不泄露访问令牌明文；清理持久目录中的 logo 与 custom.json 后确认可重复执行。
-    expected: 日志、报告中不出现明文访问令牌；清理持久文件后场景可重复执行。
-  expected_results: &id001
-  - SUPER_ADMIN 上传返回 200 且 body 为 {"message":"success update"}；持久目录 PROJECT_CONFIG_DIR 出现重命名后的 modelengine-logo.png、modelengine-logo2.png
-    及 locales/{zh,en}/custom.json，内容含自定义文案并保留未覆盖的既有键。
-  - 无令牌请求返回 403 且 body 为 {"message":"Super admin access required"}，未在持久目录写入任何文件。
-  - 资产 GET 返回 200，Content-Type 分别为 image/png 与 application/json; charset=utf-8，Cache-Control 恒为 no-store；持久文件存在时返回持久目录内容，缺失时回退内置
-    public 内容。
-  - 'HEAD 返回 200 且 Cache-Control: no-store，响应无 body。'
-  - 持久 custom.json 缺失时 readLocaleConfig 回退内置 public 文件；损坏 JSON 时 readLocaleConfig 返回 {} 且不抛异常。
-  - 日志、报告中不出现明文访问令牌；清理持久文件后场景可重复执行。
-  forbidden_side_effects: []
+    action: 同时提交两个分别更新首页标题和系统名称的请求。
+    expected: 两个请求都返回成功，卷内文件和后续 HTTP 读取包含两项修改。
+  expected_results:
+  - 授权、成功、参数错误和存储错误响应符合既有接口，拒绝或失败的保存保留原有内容。
+  - GET 和 HEAD 读固定文件并保留原有 URL、媒体类型及缓存规则，缺失资源逐项回退。
+  - 重启沿用卷内固定文件，预览版快照保持原样。并发更新分别保留修改的字段。
+  forbidden_side_effects:
+  - 读取导致品牌文件落盘，使用或修改预览版快照，或访问允许清单之外的文件。
+  - 在响应或访问日志中泄露测试令牌，或修改测试卷以外的项目配置。
+  acceptance:
+  - id: AC-05
+    description: 验证权限、固定文件读写、失败恢复、公开地址和缓存协议。
+    steps: [1, 2, 3, 4]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1, 2]
+  - id: AC-FILES
+    description: 验证旧卷、缺失项回退、实例重建、卷内修改和并发保存。
+    steps: [5, 6]
+    expected_results: [2, 3]
+    forbidden_side_effects: [1, 2]
+  contract:
+    protocol: HTTP
+    request_expectations: [通过真实 Nginx 读取品牌文件并提交 multipart 表单，Gateway 解析凭据后向 Management 转发。]
+    response_expectations: [保留保存成功及权限错误正文，文件不可读或保存失败返回 503，读取使用 no-store。]
   source:
     legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
     legacy_sheet: 02_测试用例基线
     legacy_row: 515
-  contract:
-    protocol: HTTP API
-    request_expectations:
-    - 启动前端 server.js 并设置 PROJECT_CONFIG_DIR 指向可写持久目录，确认内置 public 存在 modelengine-logo.png 与 locales/{zh,en}/custom.json
-      回退资源。
-    - 使用 SUPER_ADMIN 会话 Cookie 对 /api/config/project-config 发起 multipart/form-data POST：携带文件字段 logo（PNG）、文本字段 configZh
-      与 configEn（JSON 字符串，含自定义文案键），记录响应状态码与 body。
-    - 使用无访问令牌请求对 /api/config/project-config 发起相同 multipart POST，记录响应状态码与 body。
-    - 上传成功后分别 GET /modelengine-logo.png、/modelengine-logo2.png、/locales/zh/custom.json、/locales/en/custom.json，记录状态码、Content-Type、Cache-Control
-      与返回内容。
-    - 对 /modelengine-logo.png 发起 HEAD 请求，记录状态码、Cache-Control 及是否存在响应 body。
-    - 删除本次拥有的 zh/custom.json 验证 GET 内置回退；写入带批次标记的非法 JSON，再提交合法项目配置更新，验证读取助手安全空对象路径不抛异常，持久 GET 返回 {}。不宣称重建丢失的键。
-    - 校验上传/读取日志不泄露访问令牌明文；清理持久目录中的 logo 与 custom.json 后确认可重复执行。
-    response_expectations: *id001

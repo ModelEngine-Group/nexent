@@ -291,9 +291,13 @@ class ContextItemRenderer:
             elif first.type == ContextItemType.WORKER_AGENT:
                 data = {str(item["name"]): item for item in contents}
                 text = _format_worker_agents_description(data, language=language)
+                if usage_guidance:
+                    text += f"\n\n{usage_guidance}"
             elif first.type == ContextItemType.EXTERNAL_AGENT:
                 data = {str(item["agent_id"]): item for item in contents}
                 text = _format_external_agents_description(data, language=language)
+                if usage_guidance:
+                    text += f"\n\n{usage_guidance}"
             else:
                 raise ContextItemRenderingError(f"unsupported render group type: {first.type.value}")
         except ContextItemRenderingError:

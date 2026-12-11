@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import json
+from dataclasses import replace
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, sentinel
 
@@ -28,7 +30,7 @@ from contracts.conversation import MessageSource
 from contracts.errors.exceptions import AgentRunConcurrencyExceededError, RuntimeServiceUnavailableError
 from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.rdb.conversation_admission_state import SavedUserTurn
+from infrastructure.rdb.conversation_admission_state import PreparedTurn, SavedUserTurn
 from infrastructure.rdb.first_conversation_submission import FirstTurnJob
 from runtime.agentos import conversation_ingress, conversation_preparation, conversation_projection
 from test.backend.services.model_profile_helpers import canonical_record, legacy_record
@@ -52,7 +54,10 @@ def services(monkeypatch):
             snapshot=SNAPSHOT, created=True, workbench_version=3,
             opening_events=[{"type": "workbench_config_resolved", "content": {"config_version": 3}}],
         )),
-        confirm=AsyncMock(return_value=REFERENCE),
+        confirm=AsyncMock(return_value=PreparedTurn(
+            REFERENCE, ACTOR.user_id, ACTOR.tenant_id, 1, 24, datetime.now(timezone.utc),
+            source_user_message_id=23,
+        )),
         project=AsyncMock(return_value=True),
     )
 
@@ -83,6 +88,8 @@ async def test_runtime_admits_locally_and_streams_with_existing_public_format(se
     manager.project.assert_not_awaited()
     assert response.headers["conversation_id"] == "42"
     assert response.headers["run_id"] == REFERENCE.run_id
+    assert response.headers["X-User-Message-Id"] == "23"
+    assert response.headers["X-User-Message-Index"] == "0"
     assert response.headers["X-Workbench-Config-Version"] == "3"
     assert response.headers["X-Runtime-Metadata-Version"] == "2"
     content = b"".join([chunk async for chunk in response.body_iterator]).decode()
@@ -92,6 +99,17 @@ async def test_runtime_admits_locally_and_streams_with_existing_public_format(se
     assert "agentos_observer" not in content
     assert "event: agentos_terminal" in content
     manager.project.assert_awaited_once_with(REFERENCE, ACTOR)
+
+
+@pytest.mark.asyncio
+async def test_runtime_does_not_acknowledge_a_turn_without_a_confirmed_user(services):
+    manager, _, _ = services
+    manager.confirm.return_value = replace(manager.confirm.return_value, source_user_message_id=None)
+
+    response = await conversation_ingress.open_conversation(PAYLOAD, ACTOR)
+
+    assert "X-User-Message-Id" not in response.headers
+    assert "X-User-Message-Index" not in response.headers
 
 
 @pytest.mark.asyncio
@@ -232,7 +250,9 @@ async def test_duplicate_response_returns_without_admitting_or_subscribing(servi
 @pytest.mark.asyncio
 async def test_wrong_confirmed_reference_does_not_open_another_stream(services):
     manager, admission, resume = services
-    manager.confirm.return_value = REFERENCE.model_copy(update={"run_id": "b" * 32})
+    manager.confirm.return_value = replace(
+        manager.confirm.return_value, reference=REFERENCE.model_copy(update={"run_id": "b" * 32}),
+    )
 
     with pytest.raises(RuntimeServiceUnavailableError, match="different conversation run"):
         await conversation_ingress.open_conversation(PAYLOAD, ACTOR)
