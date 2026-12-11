@@ -29,6 +29,7 @@ import {
   PencilIcon,
   PinIcon,
   PinOffIcon,
+  Share2Icon,
   SquarePenIcon,
   TrashIcon,
 } from "lucide-react";
@@ -49,7 +50,9 @@ import { ConversationHistoryLabel } from "@/components/common/ConversationHistor
 import { ConversationRunIndicatorsContext } from "@/hooks/chat/useConversationRunIndicators";
 import agentChatStyles from "../agent-chat.module.css";
 import { TooltipIconButton } from "../ui/tooltip-icon-button";
+import { HistoryThreadSelectionContext } from "./history-thread-trigger";
 import { usePinnedThreads } from "./thread-pins";
+import { useHistoryConversationShare } from "./use-history-conversation-share";
 import {
   resolveThreadAgentId,
   useThreadAgentOverrides,
@@ -1523,8 +1526,16 @@ function AgentHistoryRow({
   const [saving, setSaving] = useState(false);
   const conversationId = String(item.conversation_id);
   const indicators = useContext(ConversationRunIndicatorsContext);
+  const historySelection = useContext(HistoryThreadSelectionContext);
   const selected = batch?.isSelected(conversationId) ?? false;
   const timestamp = item.last_activity_time ?? item.create_time;
+  const share = useHistoryConversationShare({
+    conversationId: item.conversation_id,
+    threadId: active ? undefined : conversationId,
+    isRunning: running || indicators.running.has(conversationId),
+    agentId: item.agent_id,
+    onHistoryAgentSelected,
+  });
 
   const rename = async (value: string) => {
     const normalized = value.trim();
@@ -1566,6 +1577,12 @@ function AgentHistoryRow({
   };
 
   const menuItems: MenuProps["items"] = [
+    {
+      key: "share",
+      icon: <Share2Icon className="size-4" />,
+      label: t("chatInterface.shareConversation"),
+      disabled: share.disabled,
+    },
     {
       key: "pin",
       icon: pinned ? (
@@ -1664,12 +1681,16 @@ function AgentHistoryRow({
               type="button"
               className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 pr-2 text-left text-[14px] text-[#595959] group-hover/item:text-[#191919]"
               onClick={() => {
-                // Select the Agent (or a deleted-Agent placeholder) synchronously
-                // so the chat area leaves the landing page immediately, instead of
-                // waiting for the async thread switch to finish loading history.
-                if (item.agent_id !== null && item.agent_id !== undefined) {
-                  onHistoryAgentSelected?.(item.agent_id);
+                const selectAgent = () => {
+                  if (item.agent_id !== null && item.agent_id !== undefined) {
+                    return onHistoryAgentSelected?.(item.agent_id);
+                  }
+                };
+                if (historySelection) {
+                  void historySelection.select(conversationId, selectAgent);
+                  return;
                 }
+                selectAgent();
                 void Promise.resolve()
                   .then(onSelect)
                   .catch((error) => {
@@ -1709,7 +1730,9 @@ function AgentHistoryRow({
               menu={{
                 items: menuItems,
                 onClick: ({ key }) => {
-                  if (key === "pin") {
+                  if (key === "share") {
+                    void share.open();
+                  } else if (key === "pin") {
                     pin?.togglePin({
                       id: conversationId,
                       remoteId: conversationId,

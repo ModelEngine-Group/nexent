@@ -10,6 +10,7 @@ from management.api.northbound_application import northbound_lifespan
 from management.api.northbound import router as northbound_router, a2a_router
 from management.api.identity.gateway_identity import router as gateway_identity_router
 from backend.http.server.app_factory import create_app
+from backend.http.server.thread_capacity import operator_thread_capacity
 from management.api.agent.agent import agent_config_router as agent_router
 from management.api.agent.conversation_run import router as conversation_run_router
 from management.api.agent.conversation_ingress import router as conversation_ingress_router
@@ -36,6 +37,7 @@ from management.api.conversation.conversation_share import router as conversatio
 from management.api.agent.agent_repository import agent_repository_router
 from management.api.skill.skill_repository import skill_repository_router
 from management.api.configuration.config_sync import router as config_sync_router
+from management.api.configuration.web_branding import router as web_branding_router
 from management.api.knowledge_base.datamate import router as datamate_router
 from management.api.knowledge_base.vectordatabase import router as vectordatabase_router
 from management.api.knowledge_base.dify import router as dify_router
@@ -224,8 +226,14 @@ async def thread_capacity():
     return config_thread_manager.snapshot()
 
 
+@app.get("/ops/v1/thread-capacity/management")
+async def management_capacity_for_operator():
+    return operator_thread_capacity(config_thread_manager)
+
+
 app.include_router(model_manager_router)
 app.include_router(config_sync_router)
+app.include_router(web_branding_router)
 app.include_router(agent_router)
 app.include_router(agent_creator_router)
 app.include_router(creator_stop_callback_router)
@@ -285,8 +293,10 @@ app.include_router(evaluator_router)
 app.include_router(evaluation_annotation_router)
 if ENABLE_AIDP_KNOWLEDGE:
     from ext_components.aidp.apps.aidp_mgmt_app import aidp_mgmt_router
+    from ext_components.aidp.apps.aidp_ontology_app import aidp_ontology_router
 
     app.include_router(aidp_mgmt_router)
+    app.include_router(aidp_ontology_router)
 # New memory architecture routers (upstream #3497)
 app.include_router(memory_config_router)
 app.include_router(memory_record_router)

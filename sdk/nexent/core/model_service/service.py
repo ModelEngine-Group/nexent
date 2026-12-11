@@ -12,6 +12,7 @@ import time
 import uuid
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from threading import Event
 
@@ -26,12 +27,24 @@ from nexent.core.model_service.errors import normalize_model_error
 from nexent.core.model_service.http_contracts import ModelTransportError
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 from nexent.core.model_service.registry import AdapterRegistry
+from nexent.core.model_service.turn_usage import register_attempt, usage_attempt
 from nexent.monitor import get_monitoring_manager
 from nexent.monitor.model_attempt import ModelAttemptSession
 from nexent.monitor.model_fact import AttemptObservation
 
 
 logger = logging.getLogger(__name__)
+_single_attempt_deadline = ContextVar("single_model_attempt_deadline", default=None)
+
+
+@contextmanager
+def single_model_attempt(deadline):
+    """Run an auxiliary request with one physical attempt and a shared cutoff."""
+    token = _single_attempt_deadline.set(deadline)
+    try:
+        yield
+    finally:
+        _single_attempt_deadline.reset(token)
 
 
 @asynccontextmanager
@@ -90,7 +103,8 @@ class _Call:
     def observe_attempt(self):
         self.observation = AttemptObservation(self.request, self.profile, self.attempt)
         try:
-            yield
+            with usage_attempt(self.request.request_id, self.attempt):
+                yield
         except BaseException as error:
             self.observation.finish(error)
             raise
@@ -161,10 +175,11 @@ class _Call:
         return prepared
 
     def _dispatch_attempt(self):
+        register_attempt((self.request.request_id, self.attempt))
         self.capture.bind_observation(self.observation)
         self.observation.dispatch()
 
-    def event(self, event):
+    def event(self, event, *, empty_response_policy):
         self.check()
         basis = None
         if event.type in {"text_delta", "reasoning_delta"} and event.delta:
@@ -184,12 +199,22 @@ class _Call:
                 "attempt": self.attempt, **event.usage.model_dump(exclude_none=True),
             })
         elif event.type == "message_completed":
-            self.observe_completion(event.message)
+            self.observe_completion(event.message, empty_response_policy=empty_response_policy)
         self.sequence += 1
         self.visible |= event.type in {"text_delta", "reasoning_delta", "tool_call_delta", "message_completed"}
         return event.model_copy(update={"sequence": self.sequence, "attempt": self.attempt})
 
-    def observe_completion(self, message):
+    def observe_completion(self, message, *, empty_response_policy="accept"):
+        if (getattr(self.request_rebuild, "bounded_agent_recovery", False) is True and not self.visible
+                and message.finish_reason == "length"
+                and all(part.get("type") == "text" and part.get("text") in ("", None)
+                        for part in (*message.content_parts, *message.reasoning_parts))
+                and not message.tool_calls and message.refusal is None
+                and message.provider_metadata.get("length_reason") == "context_length_exceeded"):
+            raise ModelServiceError(ModelError(category="MODEL_CONTEXT_EXCEEDED", scope="provider",
+                retryable=False, safe_message="The model service context limit was exceeded.",
+                request_id=self.request.request_id))
+        self._check_empty_response(message, empty_response_policy)
         if self.agent_input is not None:
             message._agent_input = self.agent_input
         usage = message.usage
@@ -207,7 +232,32 @@ class _Call:
         self.capture.complete(message.model_dump(mode="json"))
         self.capture.end()
 
+    def _check_empty_response(self, message, policy):
+        if policy == "accept" or message.tool_calls or message.refusal or any(
+            part.get("type") == "text" and part.get("text", "").strip() for part in message.content_parts
+        ):
+            return
+        retryable = (
+            policy in {"retry", "retry_uncommitted"}
+            and message.finish_reason == "stop" and self.empty_response_retries < 1
+        )
+        if retryable:
+            self.empty_response_retries += 1
+            self.speculative_empty_retry = policy == "retry_uncommitted"
+        raise ModelServiceError(ModelError(
+            category="MODEL_EMPTY_RESPONSE", scope="protocol",
+            retryable=retryable,
+            attempt=self.attempt, max_attempts=self.policy.max_attempts,
+            safe_message="The model returned an empty response.", request_id=self.request.request_id,
+            finish_reason=message.finish_reason,
+        ))
+
     def failure(self, error):
+        response = getattr(error, "response", None)
+        observe_error_usage = getattr(self.adapter, "observe_error_usage", None)
+        if response is not None and observe_error_usage is not None:
+            with usage_attempt(self.request.request_id, self.attempt):
+                observe_error_usage(response, self.profile)
         if self.scope.cancelled:
             raise RunTerminated()
         normalized = (
@@ -220,9 +270,11 @@ class _Call:
                 max_attempts=self.policy.max_attempts,
             )
         )
+        bounded_recovery = getattr(self.request_rebuild, "bounded_agent_recovery", False) is True
         self.rebuild_pending = (
             normalized.category == "MODEL_CONTEXT_EXCEEDED" and self.request_rebuild is not None
-            and not self.visible and self.attempt < self.policy.max_attempts and self.rebuilds < 2
+            and not self.visible and self.attempt < self.policy.max_attempts
+            and self.rebuilds < (1 if bounded_recovery else 2)
         )
         if self.rebuild_pending:
             normalized = normalized.model_copy(update={"retryable": True})
@@ -230,7 +282,9 @@ class _Call:
         replayable = not self.visible or (
             self.speculative_empty_retry and normalized.category == "MODEL_EMPTY_RESPONSE"
         )
-        if normalized.retryable and replayable and self.attempt < self.policy.max_attempts:
+        if (normalized.retryable and replayable and self.attempt < self.policy.max_attempts
+                and not (bounded_recovery and self.rebuilds)
+                and (self.request.purpose != "text_continuation" or self.rebuild_pending)):
             delay = 0 if self.rebuild_pending else self.policy.calculate_backoff(self.attempt)
             if not isinstance(delay, (int, float)) or not math.isfinite(delay) or delay < 0:
                 raise ValueError("Retry backoff must be finite and nonnegative")
@@ -286,6 +340,9 @@ class _Call:
         return normalized, delay
 
     def apply_rebuild(self, request):
+        recovery_deadline = getattr(self.request_rebuild, "recovery_deadline", None)
+        if type(recovery_deadline) in (float, int):
+            self.deadline = recovery_deadline if self.deadline is None else min(self.deadline, recovery_deadline)
         self.check()
         if not isinstance(request, ModelRequest):
             raise TypeError("request_rebuild must return a ModelRequest")
@@ -293,6 +350,11 @@ class _Call:
         if request.model_dump(exclude={"messages"}) != self.request.model_dump(exclude={"messages"}):
             raise ValueError("Context recovery may only replace messages")
         prepared = self.adapter.prepare_http_request(request, self.profile)
+        if (getattr(self.request_rebuild, "bounded_agent_recovery", False) is True
+                and len(prepared.body_bytes) >= len(self.prepared.body_bytes)):
+            raise ModelServiceError(ModelError(category="MODEL_CONTEXT_EXCEEDED", scope="provider",
+                retryable=False, safe_message="The model service context limit was exceeded.",
+                request_id=request.request_id))
         self.request, self.prepared = request, prepared
         self.rebuilds += 1
         self.rebuild_pending = False
@@ -372,6 +434,13 @@ class ModelService:
     def _call(self, request, profile, scope, deadline, request_rebuild=None, agent_context=None):
         if deadline is not None and (type(deadline) not in (int, float) or not math.isfinite(deadline)):
             raise ValueError("Run deadline must be a finite monotonic timestamp")
+        policy = self._policy
+        if request.purpose == "text_continuation":
+            policy = ModelRequestRetryPolicy(max_attempts=2 if request_rebuild is not None else 1)
+        cutoff = _single_attempt_deadline.get()
+        if cutoff is not None:
+            policy = ModelRequestRetryPolicy(max_attempts=1)
+            deadline = cutoff if deadline is None else min(cutoff, deadline)
         request = ModelRequest.model_validate(request.model_dump())
         profile = ResolvedModelProfile.model_validate(profile.model_dump())
         scope = scope if scope is not None else RunCancellationScope()
@@ -386,10 +455,10 @@ class ModelService:
                 normalize_model_error(
                     error,
                     request_id=request.request_id,
-                    max_attempts=self._policy.max_attempts,
+                    max_attempts=policy.max_attempts,
                 )
             ) from None
-        call = _Call(request, profile, adapter, sender, prepared, scope, deadline, self._policy,
+        call = _Call(request, profile, adapter, sender, prepared, scope, deadline, policy,
                      monitoring=self._monitoring, request_rebuild=request_rebuild, agent_context=agent_context)
         call.check()
         return call
@@ -576,6 +645,11 @@ class ModelService:
                     call.apply_rebuild(call.request_rebuild(normalized))
                 call.wait(delay)
 
+    def request_wire_size(self, request, profile):
+        """Measure the same serialized body the model transport would send."""
+        adapter = self._registry.resolve(profile.bindings.adapter)
+        return len(adapter.prepare_http_request(request, profile).body_bytes)
+
     async def ainvoke(self, request, profile, *, scope=None, deadline=None, request_rebuild=None, agent_context=None):
         self._validate_rebuild(request_rebuild, asynchronous=True)
         if request.stream:
@@ -613,30 +687,6 @@ class ModelService:
         )
 
     @staticmethod
-    def _check_empty_response(call, event, policy):
-        if policy == "accept" or event.type != "message_completed":
-            return
-        message = event.message
-        if message.tool_calls or message.refusal or any(
-            part.get("type") == "text" and part.get("text", "").strip() for part in message.content_parts
-        ):
-            return
-        retryable = (
-            policy in {"retry", "retry_uncommitted"}
-            and message.finish_reason == "stop" and call.empty_response_retries < 1
-        )
-        if retryable:
-            call.empty_response_retries += 1
-            call.speculative_empty_retry = policy == "retry_uncommitted"
-        raise ModelServiceError(ModelError(
-            category="MODEL_EMPTY_RESPONSE", scope="protocol",
-            retryable=retryable,
-            attempt=call.attempt, max_attempts=call.policy.max_attempts,
-            safe_message="The model returned an empty response.", request_id=call.request.request_id,
-            finish_reason=message.finish_reason,
-        ))
-
-    @staticmethod
     def _validate_empty_policy(policy):
         if policy not in ("accept", "fail", "retry", "retry_uncommitted"):
             raise ValueError("Unknown empty response policy")
@@ -648,15 +698,19 @@ class ModelService:
             try:
                 if pending_delay is not None:
                     call.wait(pending_delay)
+                terminal = None
                 with (self._permit(call) as scope, call.observe_attempt(),
                       call.sender.stream(call.wire_request(), scope=scope) as frames):
                     for event in call.adapter.decode_stream(call.capture.frames(frames), call.request, call.profile):
                         message_id = event.message_id
                         call.capture.event(event)
-                        self._check_empty_response(call, event, empty_response_policy)
-                        yield call.event(event)
+                        accepted = call.event(event, empty_response_policy=empty_response_policy)
                         if event.type == "message_completed":
-                            return
+                            terminal = accepted
+                            break
+                        yield accepted
+                if terminal is not None:
+                    yield terminal
                 return
             except Exception as error:
                 normalized, delay = call.failure(error)
@@ -675,6 +729,7 @@ class ModelService:
             try:
                 if pending_delay is not None:
                     await call.await_retry(pending_delay)
+                terminal = None
                 async with (self._apermit(call), _observe_async(call),
                             call.sender.astream(call.wire_request(), scope=call.scope) as frames):
                     async for event in call.adapter.adecode_stream(
@@ -682,10 +737,13 @@ class ModelService:
                     ):
                         message_id = event.message_id
                         call.capture.event(event)
-                        self._check_empty_response(call, event, empty_response_policy)
-                        yield call.event(event)
+                        accepted = call.event(event, empty_response_policy=empty_response_policy)
                         if event.type == "message_completed":
-                            return
+                            terminal = accepted
+                            break
+                        yield accepted
+                if terminal is not None:
+                    yield terminal
                 return
             except Exception as error:
                 normalized, delay = call.failure(error)

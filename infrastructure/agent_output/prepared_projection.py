@@ -10,6 +10,7 @@ import httpx
 
 from contracts.agentos import AgentResume, AgentRunReference, CompletedTurnHistoryCheckpointCandidate, HistoryCheckpointCandidate
 from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
+from contracts.turn_metrics import PENDING_TURN_METRICS
 from infrastructure.agent_output.agentos_events import iter_sse_frames
 from infrastructure.agent_output.artifacts import is_run_output_object, transform_skill_files_to_standard_format
 from infrastructure.agent_output.stream import AssistantMessageProjection, canonicalize_assistant_units
@@ -100,7 +101,8 @@ async def _consume_projection(resume, reference, user_id, tenant_id, projection,
 def _collect_checkpoint(checkpoints, content):
     try:
         content = json.loads(content) if isinstance(content, str) else content
-        if not isinstance(content, dict) or content.get("status") != "accepted":
+        if (not isinstance(content, dict) or content.get("status") != "accepted"
+                or content.get("provisional") is True):
             return
         if content.get("persist_status") != "not_configured":
             return
@@ -114,6 +116,13 @@ def _collect_checkpoint(checkpoints, content):
 
 def _project_event(projection, files, checkpoints, data, payload, run_id, user_id):
     if payload.get("type") == "execution_result":
+        return
+    if payload.get("type") == PENDING_TURN_METRICS:
+        metrics = payload.get("content")
+        if isinstance(metrics, dict) and metrics.get("run_id") == run_id:
+            projection.project(json.dumps({
+                "type": PENDING_TURN_METRICS, "content": json.dumps(metrics, ensure_ascii=False),
+            }))
         return
     if payload.get("type") == "history_summary":
         _collect_checkpoint(checkpoints, payload.get("content"))

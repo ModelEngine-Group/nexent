@@ -31,6 +31,7 @@ from nexent.core.model_service.contracts import ModelError
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 from nexent.core.model_service.resource_conversion import ResourceConverterRegistry
 from nexent.core.model_service.service import ModelServiceError
+from nexent.core.prompts import load_prompt
 
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,7 @@ class JiuwenServiceModel(Model):
     def __init__(self, service, profile, scope, *, prefix=(), run_id=None, deadline=None,
                  on_step=None, on_event=None, validate_input=None, prepare_messages=None,
                  on_error=None, on_recovery=None, delegation=None, artifact_output=False, clarification=None,
-                 verification_pending=None, full_generation_pending=None):
+                 verification_pending=None, full_generation_pending=None, prompt_language="en"):
         # Model's public invoke/stream seam is used without its provider-client constructor.
         self.service = service
         self.profile = ResolvedModelProfile.model_validate(profile.model_dump())
@@ -69,9 +70,14 @@ class JiuwenServiceModel(Model):
         self._client = None
         self.artifact_output = artifact_output
         self.text_protocol = not artifact_output and self.profile.capabilities.tools.status != "supported"
+        self.prompt_language = prompt_language
+        self.protocol_instruction = ""
+        if self.text_protocol:
+            self.protocol_instruction = load_prompt(prompt_language, "cores/jiuwen/chat")["text"]
         self.converter = ResourceConverterRegistry().resolve(self.profile.bindings.native_converter)
         self.prepare_messages = prepare_messages
         self._agent_context = None
+        self.context_recovery = None
         self.on_error = on_error
         self.last_usage = None
         self.last_message = None
@@ -120,7 +126,10 @@ class JiuwenServiceModel(Model):
         return request
 
     def _resource_view(self, messages, tools):
-        view = resource_view(messages, tools, prefix=self.prefix, text_protocol=self.text_protocol)
+        view = resource_view(
+            messages, tools, prefix=self.prefix, text_protocol=self.text_protocol,
+            protocol_instruction=self.protocol_instruction,
+        )
         if self.delegation is not None:
             terminal = [tool for tool in view.tool_definitions
                         if self.clarification is not None and tool.name == self.clarification.name]
@@ -253,15 +262,67 @@ class JiuwenServiceModel(Model):
         if self.prepare_messages is not None:
             messages = await self.prepare_messages(messages, tools)
         request = self._request(messages, tools, False, kwargs)
-        message = await self.service.ainvoke(request, self.profile, scope=self.scope, deadline=self.deadline,
-                                             **({"agent_context": self._agent_context} if self._agent_context is not None else {}))
-        definitions = resource_view(messages, tools).tool_definitions
-        native = self._completion(message, request, definitions)
-        if self.on_event is not None:
-            self.on_event(SimpleNamespace(type="message_completed", message=message))
-        if self._clarification_form is not None:
-            raise ClarificationRequested(self._clarification_form)
-        return native
+        recovery = self.context_recovery
+        try:
+            message = await self.service.ainvoke(request, self.profile, scope=self.scope, deadline=self.deadline,
+                                                 **self._context_request_options(request))
+            message, _ = await self._continue_text(request, message)
+            definitions = resource_view(messages, tools).tool_definitions
+            native = self._completion(message, request, definitions)
+            if self.on_event is not None:
+                self.on_event(SimpleNamespace(type="message_completed", message=message))
+            if self._clarification_form is not None:
+                raise ClarificationRequested(self._clarification_form)
+            return native
+        finally:
+            if recovery is not None:
+                recovery.clear_request_recovery()
+
+    def _context_request_options(self, request):
+        options = {}
+        if self._agent_context is not None:
+            options["agent_context"] = self._agent_context
+            if self.context_recovery is not None:
+                options["request_rebuild"] = self.context_recovery.bind_request_recovery(request)
+        return options
+
+    async def _continue_text(self, request, message):
+        from nexent.core.agents.context.continuation import continuation_request, merge_continuation, window_exhausted
+
+        if self.context_recovery is None or self.artifact_output:
+            return message, ""
+        bridge = self.context_recovery
+        prefix = bridge.continuation_prefix(message)
+        if prefix is None:
+            return message, ""
+        base, cutoff = bridge.continuation_base(request)
+        continuation = continuation_request(base, prefix)
+        try:
+            callback = bridge.bind_request_recovery(continuation, continuation=True)
+            explicit = window_exhausted(message, continuation)
+            deadline = cutoff or self.deadline
+            if explicit is not None:
+                if callback is None:
+                    return message, ""
+                candidate = await callback(explicit)
+                if self.service.request_wire_size(candidate, self.profile) >= self.service.request_wire_size(
+                    continuation, self.profile,
+                ):
+                    return message, ""
+                deadline = callback.recovery_deadline
+                continuation, callback = candidate, None
+            tail = await self.service.ainvoke(
+                continuation, self.profile, scope=self.scope, deadline=deadline, request_rebuild=callback,
+                agent_context=self._agent_context,
+            )
+        except ModelServiceError:
+            return message, ""
+        merged = merge_continuation(message, prefix, tail)
+        if merged is None:
+            return message, ""
+        if cutoff is not None:
+            merged[0]._agent_input = message._agent_input
+        return merged
 
     async def _stream_once(self, messages, *, tools=None, **kwargs):
         if self.prepare_messages is not None:
@@ -273,7 +334,7 @@ class JiuwenServiceModel(Model):
         try:
             async with self.service.astream(request, self.profile, scope=self.scope, deadline=self.deadline,
                                             empty_response_policy="fail",
-                                            **({"agent_context": self._agent_context} if self._agent_context is not None else {})) as events:
+                                            **self._context_request_options(request)) as events:
                 async for event in events:
                     self._check_cancelled()
                     if completed:
@@ -291,13 +352,20 @@ class JiuwenServiceModel(Model):
                         emitted_reasoning.append(event.delta)
                         yield AssistantMessageChunk(content="", reasoning_content=event.delta)
                     elif event.type == "message_completed":
-                        native = self._completion(event.message, request, definitions)
+                        message, suffix = await self._continue_text(request, event.message)
+                        native = self._completion(message, request, definitions)
+                        if suffix and emitted_text:
+                            emitted_text.append(suffix)
+                            if self.on_event is not None:
+                                self.on_event(SimpleNamespace(type="text_delta", delta=suffix, content_kind="text"))
+                            yield AssistantMessageChunk(content=suffix)
                         if ((emitted_text and "".join(emitted_text) != native.content)
                                 or (emitted_reasoning and "".join(emitted_reasoning)
                                     != (native.reasoning_content or ""))):
                             self._fail(request, "MODEL_STREAM_COMPLETION_MISMATCH")
                         if self.on_event is not None:
-                            self.on_event(event)
+                            self.on_event(event.model_copy(update={"message": message,
+                                                                  "finish_reason": message.finish_reason}))
                         if self._clarification_form is not None:
                             raise ClarificationRequested(self._clarification_form)
                         completed = True
@@ -308,8 +376,9 @@ class JiuwenServiceModel(Model):
                             tool_calls=native.tool_calls, finish_reason=native.finish_reason,
                             usage_metadata=native.usage_metadata,
                         )
-        except ModelServiceError:
-            raise
+        finally:
+            if self.context_recovery is not None:
+                self.context_recovery.clear_request_recovery()
         if not completed:
             self._fail(request, "MODEL_STREAM_INCOMPLETE")
 
@@ -378,6 +447,8 @@ class JiuwenServiceModel(Model):
             )
         elif category == WORKBENCH_CONFIRMATION_REQUIRED:
             guidance = self.clarification.workbench_repair_instruction()
+        elif category == "JIUWEN_INVALID_CLARIFICATION" and error.diagnostic_code == "clarification_text_has_choices":
+            guidance = load_prompt(self.prompt_language, "cores/jiuwen/chat")["clarification_text_repair"]
         else:
             guidance = "Regenerate this model step with a complete answer or a complete authorized call matching its schema."
         current.insert(0, {"role": "system", "content": (

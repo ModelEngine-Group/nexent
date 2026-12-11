@@ -133,7 +133,7 @@ export default function AssetOwnerResourcesComp() {
   );
 }
 
-<style jsx global>{`
+<style>{`
   .asset-owner-tabs .ant-tabs-content {
     width: 100%;
     height: 100%;

@@ -55,8 +55,7 @@ class ContextManager:
                         ContextItemType.CURRENT_ACTION: render_chat_action}
         self._request_token_estimator = request_token_estimator
         self.config = config or ContextManagerConfig()
-        self._item_renderer = ContextItemRenderer(handlers, execution_result_role=self.config.execution_result_role)
-        self.use_result_observations = False
+        self._item_renderer = ContextItemRenderer(handlers)
         if max_steps is not None:
             self.config.keep_recent_steps = min(self.config.keep_recent_steps, max_steps)
         if self.config.max_summary_input_tokens <= 0:
@@ -83,9 +82,13 @@ class ContextManager:
         self._agent_history = None
         self._agent_covered = set()
         self._selected_agent_history = ()
+        self._selected_recovery_items = ()
+        self._agent_continuation_used = False
         self._selected_agent_executions = ()
         self._agent_completions = set()
         self._agent_triggered = False
+        self._defer_next_turn_summary = False
+        self._pending_summary_checked = False
         self._agent_checkpoint_finished = False
         self._agent_summary_current = ()
         self._selected_agent_current = ()
@@ -131,9 +134,13 @@ class ContextManager:
         self._agent_history = None
         self._agent_covered = set()
         self._selected_agent_history = ()
+        self._selected_recovery_items = ()
+        self._agent_continuation_used = False
         self._selected_agent_executions = ()
         self._agent_completions = set()
         self._agent_triggered = False
+        self._defer_next_turn_summary = False
+        self._pending_summary_checked = False
         self._agent_checkpoint_finished = False
         self._agent_summary_current = ()
         self._selected_agent_current = ()
@@ -197,6 +204,11 @@ class ContextManager:
         if purpose != "step" and (request_system_messages or request_tail_messages):
             raise ValueError("Request-only action messages require step purpose")
         run_context = run_context or self.prepare_items_context("")
+        if self.config.pending_history_summary_message_id is not None and not self._pending_summary_checked:
+            from .maintenance import compact_deferred_history
+
+            self._pending_summary_checked = True
+            compact_deferred_history(self, run_context, model)
         policy = resolve_policy(self.config.policy_layers)
         persisted_items = list(run_context.items)
         if self._history_candidate is not None:
@@ -233,6 +245,18 @@ class ContextManager:
             "tail_messages": purpose_dynamic, "tools": canonical_tools,
         })
         raw_tokens = self._estimate_items(items, purpose_stable, purpose_dynamic, canonical_tools)
+        from nexent.core.model_service.turn_usage import root_turn_metrics
+
+        metrics = root_turn_metrics()
+        if metrics is not None:
+            self._metrics_tools = canonical_tools
+            metrics.update_context(
+                used_tokens=self.estimate_reusable_context(run_context.items, tools=canonical_tools),
+                window_tokens=self.config.context_window_tokens or None,
+                count_source="estimated",
+                auto_compaction_enabled=policy.processing_mode == ContextProcessingMode.ADAPTIVE_COMPACT,
+                compaction_trigger_tokens=self._compaction_trigger_threshold_tokens() or None,
+            )
         final_items = list(items)
         history_triggered = False
         new_coverage = None
@@ -299,7 +323,10 @@ class ContextManager:
                 for _ in range(remaining_attempts if should_compress_history else 0):
                     self._run_compaction_attempts += 1
                     attempt = self._run_compaction_attempts
-                    result = self._history_compressor.compress(current_summary, current_turns, model)
+                    source_items = ([current_summary] if current_summary is not None else []) + list(current_turns)
+                    result = self._history_compressor.compress(
+                        current_summary, current_turns, model, history_messages=self.build_context_messages(source_items),
+                    )
                     attempts = attempt
                     self._record_compression(result.records)
                     candidate = result.candidate
@@ -372,8 +399,10 @@ class ContextManager:
                 if original is not None and item is not original:
                     self._representation_overrides[item.id] = (self._fingerprint(original.content), item)
         final_items.sort(key=lambda item: item.layout_key)
-        self._selected_agent_history = tuple((item.id, self._fingerprint(item.content)) for item in final_items
+        self._selected_recovery_items = tuple(item for item in final_items
             if item.type in {ContextItemType.HISTORY_SUMMARY, ContextItemType.CONVERSATION_TURN})
+        self._selected_agent_history = tuple((item.id, self._fingerprint(item.content))
+                                             for item in self._selected_recovery_items)
         self._selected_agent_current = tuple((item.id, self._fingerprint(item.content)) for item in final_items
             if item.type not in {ContextItemType.SYSTEM, ContextItemType.HISTORY_SUMMARY,
                                  ContextItemType.CONVERSATION_TURN})
@@ -407,6 +436,10 @@ class ContextManager:
             stable_fp, self._stable_item_fingerprints(final_items, purpose_stable, canonical_tools)
         )
         self._previous_stable_fingerprint = stable_fp
+        if metrics is not None:
+            self._metrics_history_items = tuple(item for item in final_items if item.type in {
+                ContextItemType.HISTORY_SUMMARY, ContextItemType.CONVERSATION_TURN,
+            })
         selected_ids = tuple(item.id for item in final_items)
         message_roles = tuple(message_role(message) for message in messages)
         system_messages = [message for message in messages if message_role(message) in {"system", "developer"}]
@@ -476,12 +509,12 @@ class ContextManager:
         self._pending_history_summary_event = None
         return deepcopy(event) if event is not None else None
 
-    def _emit_history_summary_status(self, status: str) -> None:
+    def _emit_history_summary_status(self, status: str, **presentation) -> None:
         sink = self.config.history_summary_status_sink
         if sink is None:
             return
         try:
-            sink({"status": status})
+            sink({"status": status, **presentation})
         except Exception:
             logger.exception("History summary status sink failed")
 
@@ -715,6 +748,10 @@ class ContextManager:
             ContextItemType.HISTORY_SUMMARY, ContextItemType.CONVERSATION_TURN}]
         return max(0, self._estimate_items(items, stable, dynamic, tools)
                    - self._estimate_items(without_history, stable, dynamic, tools))
+
+    def estimate_reusable_context(self, items, *, messages=(), tools=()):
+        """Estimate a reusable fragment, which need not form a valid new request."""
+        return self._message_tokens([*self.build_context_messages(items), *messages]) + self._tools_tokens(tools)
 
     def estimate_request_tokens(self, messages, tools):
         if self._request_token_estimator is not None:

@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-RETRY-INITIAL-TURN-20261208
+  change_type: bugfix
+  bug_id: CHAT-RETRY-INITIAL-TURN-20261208
+  title: Preserve the inserted user identity for immediate conversation retry
+  description: Carry the confirmed user identity from native turn persistence into the existing stream response headers.
+  observed_behavior: Agent chat and Workbench save the first user turn but omit its identity from the response. The live retry action cannot resolve its local parent until history is reopened.
+  expected_behavior: The first stream response acknowledges the persisted original user. Immediate retry reuses that user and adds only an assistant sibling.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: The D3 cancel and retry test reads the original user's ID directly from storage. It does not prove that the initial response supplies the ID a live client needs to retry.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-179, CHAT-MODEL-CONTROLS]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-RETRY-HISTORY-D4-001]
+    added: []
+    modified: [CHAT-MODEL-CONTROLS-D3-002]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Retain the actual user ID created at confirmation in the returned turn and on repeated confirmation.
+    - Keep the saved identity empty for an assistant-only admission and preserve existing saved-user retry validation.
+    - Populate Runtime response headers from the confirmed turn, including the first user index zero.
+    reason: The database regression detects the lost identity at insertion. The Runtime ingress regression verifies that the confirmed identity reaches the public response.
+    test_selectors:
+    - test/backend/database/test_prepared_saved_user.py
+    - test/backend/database/test_prepared_omitted_user.py
+    - test/backend/runtime/test_conversation_ingress.py
+    - test/backend/runtime/test_conversation_confirmation.py
+  notes: Restores the chat-retry-branch-resume design AC-004 and AC-005. The D3 runtime-owned case creates and drops its own PostgreSQL schema and manages its test clients, worker, workspace and provider fixtures. It uses PostgreSQL and Redis service endpoints without shared preparation families. The existing real browser case retains its two-Core deployment and fixture requirements.

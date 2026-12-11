@@ -55,7 +55,7 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     baseline = json.loads((Path(__file__).parents[1] / "management/gateway_route_baseline.json").read_text())
     registry = default_registry()
     public = [row for row in baseline if "internal" not in row[1].split("/")]
-    assert len(public) == 30
+    assert len(public) == 31
     runtime_paths = {
         "/nb/v1/chat/run", "/nb/v1/chat/stop/{conversation_id}",
         "/nb/a2a/{endpoint_id}/message:send", "/nb/a2a/{endpoint_id}/message:stream", "/nb/a2a/{endpoint_id}/v1",
@@ -314,6 +314,17 @@ def test_http_and_websocket_do_not_share_an_implicit_get_grant():
     assert select_upstream("GET", "/api/voice/stt/ws") is None
     assert select_upstream("GET", "/api/voice/stt/ws", transport="websocket") == "runtime"
     assert select_upstream("GET", "/api/model/list", transport="websocket") is None
+
+
+@pytest.mark.parametrize("service", ["runtime", "management"])
+def test_thread_capacity_is_a_read_only_session_route(service):
+    path = f"/api/ops/v1/thread-capacity/{service}"
+    registry = default_registry()
+    route = registry.match("GET", path)
+    assert route is not None
+    assert route.target == service
+    assert route.credential_kinds == ("session",)
+    assert registry.match("POST", path) is None
 
 
 @pytest.mark.parametrize("path,raw", [

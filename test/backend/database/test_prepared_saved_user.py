@@ -53,16 +53,18 @@ def database(mocker):
                                         side_effect=AssertionError("saved twice"))
     creates = []
 
-    def create(db_session, message, user, *, status, streaming_owner, message_source="CHAT"):
-        assert message["role"] == "assistant" and status == "streaming" and streaming_owner == "management"
+    def create(db_session, message, user, *, status="completed", streaming_owner=None, message_source="CHAT"):
+        role = message["role"]
+        assert (status, streaming_owner) == (("completed", None) if role == "user" else ("streaming", "management"))
+        message_id = 60 if role == "user" else 61
         creates.append(message)
         db_session.add(ConversationMessage(
-            message_id=61, conversation_id=message["conversation_id"], message_index=message["message_idx"],
-            message_role="assistant", message_content="", message_source=message_source, status=status,
+            message_id=message_id, conversation_id=message["conversation_id"], message_index=message["message_idx"],
+            message_role=role, message_content=message["content"], message_source=message_source, status=status,
             streaming_owner=streaming_owner, created_by=user, updated_by=user, delete_flag="N",
         ))
         db_session.flush()
-        return 61
+        return message_id
 
     mocker.patch.object(shared_admission, "insert_conversation_message", side_effect=create)
     with sessions() as session:
@@ -84,12 +86,49 @@ def saved():
     return store.read_saved_user_turn(42, "actor", "tenant", 0, "hello", [{"name": "file.txt"}])
 
 
+@pytest.mark.parametrize("config", [None, {}, {"schema_version": 4, "mode": "generic_chat"}])
+def test_staged_conversation_stores_missing_workbench_config_as_sql_null(database, mocker, config):
+    mocker.patch.object(conversation_staging, "enforce_user_conversation_limit")
+    mocker.patch.object(conversation_staging, "seed_conversation")
+    with database.sessions() as session:
+        conversation_staging._create_staged_conversation(
+            "History", "actor", agent_id=7, chat_mode="execution", workbench_config=config,
+            knowledge_scope=None, reserved_conversation_id=43, db_session=session,
+        )
+        saved_config, version, is_sql_null = session.execute(select(
+            ConversationRecord.workbench_config,
+            ConversationRecord.workbench_config_version,
+            ConversationRecord.workbench_config.is_(None),
+        ).where(ConversationRecord.conversation_id == 43)).one()
+
+    assert (saved_config, version, is_sql_null) == (config, int(config is not None), config is None)
+
+
 def stage(source):
     return store.stage_turn(
         "scope", AgentRunReference(conversation_id=42, run_id="a" * 32), "actor", "tenant", 0,
         {"query": "hello", "minio_files": [{"name": "file.txt"}], "agent_id": 7, "chat_mode": "execution",
          "clarification_response": {"already": "persisted"}}, saved_user=source,
     )
+
+
+def test_confirmation_keeps_new_user_identity_and_metrics_start_on_reentry(database):
+    turn = store.stage_turn(
+        "scope", AgentRunReference(conversation_id=42, run_id="a" * 32), "actor", "tenant", 2,
+        {"query": "hello", "minio_files": None, "agent_id": 7, "chat_mode": "execution", "metrics_started_ns": 12345},
+    )
+
+    assert turn.source_user_message_id is None
+    confirmed = store.confirm_turn(turn)
+    assert confirmed.source_user_message_id == 60
+    assert confirmed.metrics_started_ns == 12345
+    assert store.confirm_turn(turn) == confirmed
+    assert store.pending_turn(42, "actor", "tenant") == confirmed
+    with database.sessions() as session:
+        rows = session.scalars(select(ConversationMessage).order_by(ConversationMessage.message_index)).all()
+        assert [(row.message_id, row.message_role, row.message_index) for row in rows] == [
+            (23, "user", 0), (60, "user", 2), (61, "assistant", 3),
+        ]
 
 
 @pytest.mark.parametrize("source", ["CHAT", "AUTOMATION"])

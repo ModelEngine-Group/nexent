@@ -525,8 +525,10 @@ def query_all_agent_info_by_tenant_id(tenant_id: str, version_no: int = 0):
         return [as_dict(agent) for agent in agents]
 
 
-def query_agent_list_candidates_by_tenant_id(tenant_id: str, *, include_description: bool = False) -> list[dict]:
-    """Load only fields needed to filter and page visible draft agents."""
+def query_agent_list_candidates_by_tenant_id(
+    tenant_id: str, *, include_description: bool = False, include_disabled: bool = False,
+) -> list[dict]:
+    """Load list candidates, optionally including disabled Agents for inventory reads."""
     columns = [
         AgentInfo.agent_id,
         AgentInfo.tenant_id,
@@ -538,19 +540,25 @@ def query_agent_list_candidates_by_tenant_id(tenant_id: str, *, include_descript
         AgentInfo.ingroup_permission,
         AgentInfo.current_version_no,
     ]
+    if include_disabled:
+        columns.append(AgentInfo.enabled)
     if include_description:
         columns.append(AgentInfo.description)
+    conditions = [
+        AgentInfo.tenant_id == tenant_id,
+        AgentInfo.version_no == 0,
+        AgentInfo.delete_flag != "Y",
+    ]
+    if not include_disabled:
+        conditions.append(AgentInfo.enabled.is_(True))
+    conditions.extend([
+        or_(AgentInfo.agent_origin.is_(None), AgentInfo.agent_origin != "SYSTEM"),
+        or_(AgentInfo.system_key.is_(None), AgentInfo.system_key == ""),
+    ])
     with get_db_session() as session:
         rows = (
             session.query(*columns)
-            .filter(
-                AgentInfo.tenant_id == tenant_id,
-                AgentInfo.version_no == 0,
-                AgentInfo.delete_flag != "Y",
-                AgentInfo.enabled.is_(True),
-                or_(AgentInfo.agent_origin.is_(None), AgentInfo.agent_origin != "SYSTEM"),
-                or_(AgentInfo.system_key.is_(None), AgentInfo.system_key == ""),
-            )
+            .filter(*conditions)
             .order_by(AgentInfo.create_time.desc(), AgentInfo.agent_id.desc())
             .all()
         )

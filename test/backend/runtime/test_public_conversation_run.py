@@ -23,6 +23,7 @@ from runtime.api import conversation_run
 RUN_ID = "a" * 32
 ACTOR = ServicePrincipal("actor", "tenant")
 PATH = "/api/agent/run"
+FIRST_KEY = "first-" + "4" * 32
 
 
 @pytest.fixture
@@ -63,7 +64,69 @@ def test_runtime_starts_a_public_turn_with_identity_and_request_context(client, 
     payload, actor = dispatch.await_args.args
     assert actor == ACTOR
     assert payload.request["agent_id"] == 7
+    assert payload.metrics_started_ns > 0
     assert (payload.idempotency_key, payload.language, payload.timezone) == ("submit-once", "en", "Asia/Shanghai")
+
+
+def test_first_submission_key_routes_to_the_durable_first_turn(client, mocker):
+    first = mocker.patch.object(
+        conversation_run, "open_first_conversation",
+        return_value=JSONResponse({"accepted": True}, headers={"conversation_id": "42"}),
+    )
+    normal = mocker.patch.object(conversation_run, "open_conversation")
+
+    response = call(client, {"agent_id": 7, "query": "first question"}, **{"Idempotency-Key": FIRST_KEY})
+
+    assert response.status_code == 200
+    assert response.headers["conversation_id"] == "42"
+    first.assert_awaited_once()
+    payload, request, actor = first.await_args.args
+    assert payload.metrics_started_ns > 0
+    assert (payload.idempotency_key, request.query, request.conversation_id, actor) == (
+        FIRST_KEY, "first question", None, ACTOR,
+    )
+    normal.assert_not_awaited()
+
+
+@pytest.mark.parametrize("title", [None, "Recovered title"])
+def test_first_receipt_returns_only_public_fields(client, mocker, title):
+    receipt = {"conversation_id": 42, "run_id": RUN_ID, "status": "admitted"}
+    if title is not None:
+        receipt["title"] = title
+    status = mocker.patch.object(conversation_run, "first_submission_status", return_value={
+        **receipt, "opening_events": ["private event"], "user_message_id": 17,
+    })
+    path = PATH + "/submission"
+    claims = {"user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id, "kind": "session"}
+    signature = sign_identity(claims, "runtime", "GET", path, b"")
+
+    response = client.get(path, headers={IDENTITY_HEADER: signature, "Idempotency-Key": FIRST_KEY})
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == receipt
+    status.assert_awaited_once_with(ACTOR, FIRST_KEY)
+
+
+@pytest.mark.parametrize(("kind", "key", "expected"), [
+    (None, FIRST_KEY, 401),
+    ("api_key", FIRST_KEY, 401),
+    ("session", "submit-once", 404),
+])
+def test_first_receipt_rejects_unauthorized_clients_and_other_keys(client, mocker, kind, key, expected):
+    status = mocker.patch.object(conversation_run, "first_submission_status")
+    path = PATH + "/submission"
+    headers = {"Idempotency-Key": key}
+    if kind is not None:
+        claims = {"user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id, "kind": kind}
+        headers[IDENTITY_HEADER] = sign_identity(claims, "runtime", "GET", path, b"")
+
+    response = client.get(path, headers=headers)
+
+    assert response.status_code == expected
+    if expected == 404:
+        assert response.json() == {"detail": {"code": "AGENTOS_SUBMISSION_NOT_FOUND"}}
+    status.assert_not_awaited()
 
 
 def test_runtime_resumes_by_exact_run_and_cursor(client, monkeypatch):

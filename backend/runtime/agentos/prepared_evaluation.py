@@ -131,7 +131,7 @@ def _agent_options(resource, language, sandbox_enabled):
         if any(item.get("id") in EXECUTOR_CONTEXT_IDS for item in items):
             raise ValueError("Executor context must be rendered by Runtime")
         role = "manager" if resource.subagents or resource.external_a2a else "managed"
-        composer = AgentPromptComposer(AgentPromptBundle.from_resource(role=role, language=language))
+        composer = AgentPromptComposer(AgentPromptBundle.from_resource(role=role, language=language, portable=True))
         context = composer.executor_context_item(
             sandbox_workspace_enabled=sandbox_enabled,
             restricted_python_authorized_imports=None if sandbox_enabled else get_local_python_authorized_imports(),
@@ -498,6 +498,13 @@ def prepare_run_snapshot(
             info.runtime_metadata = strip_reserved_runtime_metadata_fields(payload.runtime_metadata)
         if isinstance(payload, PreparedAgentRun):
             info.runtime_metadata_version = payload.runtime_metadata_version
+            context_config = info.agent_config.context_manager_config
+            if context_config is not None and not payload.automation_proposal_only:
+                context_config.defer_completed_turn_compaction = True
+                if payload.historical_context is not None:
+                    context_config.pending_history_summary_message_id = (
+                        payload.historical_context.pending_history_summary_message_id
+                    )
         if lifecycle is not None:
             info.__dict__["_runtime_run_lifecycle"] = lifecycle
         info.context_input = build_authorized_context_input(info, historical_context)

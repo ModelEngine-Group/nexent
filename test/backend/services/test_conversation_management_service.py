@@ -930,6 +930,52 @@ class TestConversationManagementService(unittest.TestCase):
         }])
 
     @patch('management.services.conversation.service.get_conversation_history')
+    def test_history_only_exposes_valid_final_turn_metrics(self, history):
+        for kind, content, expected in (
+            ("turn_metrics_pending", '{"run_id":"run"}', None),
+            ("turn_metrics", "invalid JSON", None),
+            ("turn_metrics", "[]", None),
+            ("turn_metrics", '{"run_id":"run"}', {"run_id": "run"}),
+        ):
+            with self.subTest(kind=kind, content=content):
+                history.return_value = {
+                    "conversation_id": 123, "create_time": "2023-04-01",
+                    "message_records": [{
+                        "message_id": 24, "role": "assistant", "message_content": "answer",
+                        "units": [{"unit_id": 1, "unit_type": kind, "unit_content": content, "unit_index": 0}],
+                        "opinion_flag": None,
+                    }],
+                    "search_records": [], "image_records": [],
+                }
+                message = get_conversation_history_service(123, self.user_id)[0]["message"][0]
+                self.assertEqual(message.get("turn_metrics"), expected)
+                self.assertFalse(any(unit["type"] == kind for unit in message["message"]))
+
+    @patch('management.services.conversation.service.get_conversation_history')
+    def test_history_exposes_recovery_summary_only_on_the_adopting_reply(self, mock_get_conversation_history):
+        summary = ('{"summary":{"markdown":"Prior facts"},"covered_through_message_id":24,'
+                   '"trigger":"provider_overflow_recovery","display_scope":"run"}')
+        mock_get_conversation_history.return_value = {
+            "conversation_id": 123, "create_time": "2023-04-01",
+            "message_records": [
+                {"message_id": 24, "role": "assistant", "message_content": "Previous answer",
+                 "opinion_flag": None, "units": [
+                    {"unit_type": "history_summary_pending", "unit_content": "{}"},
+                    {"unit_type": "history_summary", "unit_content": summary},
+                ]},
+                {"message_id": 26, "role": "assistant", "message_content": "Next answer",
+                 "opinion_flag": None, "units": [
+                    {"unit_type": "history_summary_display", "unit_content": summary},
+                ]},
+            ],
+            "search_records": [], "image_records": [],
+        }
+
+        previous, adopting = get_conversation_history_service(123, self.user_id)[0]["message"]
+        self.assertEqual([unit["type"] for unit in previous["message"]], ["final_answer"])
+        self.assertEqual([unit["type"] for unit in adopting["message"]], ["history_summary_display", "final_answer"])
+
+    @patch('management.services.conversation.service.get_conversation_history')
     def test_get_conversation_history_service_skips_misplaced_history_summary_unit(
             self, mock_get_conversation_history):
         """Display-only duplicates attached after their coverage are ignored."""

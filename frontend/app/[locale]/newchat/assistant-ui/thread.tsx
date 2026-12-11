@@ -140,8 +140,7 @@ import { BranchPicker } from "../ui/branch-picker";
 import { getCreationRetryTarget } from "@/features/workbench/creationRetry";
 import { getConversationRetryTarget } from "@/lib/conversationRetry";
 import { DotMatrix } from "../ui/dot-matrix";
-import { MessageTiming } from "../ui/message-timing";
-import { SingleTurnTokenUsage } from "../ui/token-usage";
+import { TurnMetrics } from "../ui/turn-metrics";
 import { ToolFallback } from "../ui/tool-fallback";
 import { ToolRecommendations } from "../ui/tool-recommendations";
 import { AgentDraftCard } from "../ui/agent-draft-card";
@@ -165,7 +164,7 @@ import {
 } from "../adapter/remote-chat-model-adapter";
 
 type HistorySummaryData = {
-  status?: "compacting" | "accepted";
+  status?: "compacting" | "ready" | "accepted";
   summary?: { markdown?: string } | string;
   covered_through_message_id?: number;
 };
@@ -1577,12 +1576,14 @@ const AssistantMessage: FC<{
   showAgentCreationResult?: boolean;
   readOnly?: boolean;
   onSkillFileSelect?: (path: string) => void;
+  compactResourceCard?: boolean;
 }> = ({
   agent,
   conversationId,
   readOnly = false,
   onSkillFileSelect,
   showAgentCreationResult = true,
+  compactResourceCard = false,
 }) => {
   const { t } = useTranslation();
   // Reserves space for the action bar; `-mb` compensates so the action bar's
@@ -1672,6 +1673,22 @@ const AssistantMessage: FC<{
   const skillFileAttachments =
     streamedSkillFileAttachments ??
     (messageId ? skillFileUploadsRegistry.get(messageId) : undefined);
+  const resourceCard = nl2a?.content.subtype === "requirement_resources" ? (
+    <InstalledResourceBindingCard
+      key={nl2a.content.card_id}
+      payload={nl2a.content}
+      unifiedPayload={nl2a.content}
+      disabled={readOnly || !isLatestResourceCard}
+    />
+  ) : null;
+
+  if (compactResourceCard) {
+    return (
+      <MessagePrimitive.Root className="mx-auto w-full min-w-0 max-w-(--thread-max-width) px-2">
+        {resourceCard}
+      </MessagePrimitive.Root>
+    );
+  }
 
   return (
     <MessagePrimitive.Root
@@ -1979,14 +1996,7 @@ const AssistantMessage: FC<{
           }}
         </MessagePrimitive.GroupedParts>
         <SearchResultsButton />
-        {nl2a?.content.subtype === "requirement_resources" ? (
-          <InstalledResourceBindingCard
-            key={nl2a.content.card_id}
-            payload={nl2a.content}
-            unifiedPayload={nl2a.content}
-            disabled={readOnly || !isLatestResourceCard}
-          />
-        ) : nl2a?.content.subtype === "prompt_generation" ? (
+        {resourceCard ?? (nl2a?.content.subtype === "prompt_generation" ? (
           <PromptGenerationCard
             key={nl2a.content.card_id}
             payload={nl2a.content}
@@ -2007,7 +2017,7 @@ const AssistantMessage: FC<{
           <SuggestedResourceInstallationCard payload={nl2a.content} disabled />
         ) : nl2a?.content.subtype === "installed_resource_binding" ? (
           <InstalledResourceBindingCard payload={nl2a.content} disabled />
-        ) : null}
+        ) : null)}
         {skillFileAttachments?.length ? (
           <AssistantMessageAttachments attachments={skillFileAttachments} />
         ) : null}
@@ -2128,8 +2138,7 @@ const AssistantActionBar: FC<{ conversationId?: number }> = ({
         </ActionBarMorePrimitive.Root>
       </div>
       <div className="flex items-center gap-1 ml-auto">
-        <MessageTiming />
-        <SingleTurnTokenUsage />
+        <TurnMetrics />
       </div>
     </ActionBarPrimitive.Root>
   );

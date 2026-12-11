@@ -9,4 +9,6 @@ acceptance_bindings:
   - citation click-highlight feature gate > UT-FE-AUTO-A1A182D995AD0FC8 preserves citation selection while gating sentence context
   AC-02:
   - citation click-highlight feature gate > UT-FE-AUTO-A1A182D995AD0FC8 preserves citation selection while gating sentence context
+  AC-03:
+  - citation click-highlight feature gate > UT-FE-AUTO-A1A182D995AD0FC8 hides unresolved citations and resolves late matching sources
 notes: V5 source binding migrated; runtime parity is not yet certified.

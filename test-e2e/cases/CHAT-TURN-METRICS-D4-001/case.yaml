@@ -1,0 +1,73 @@
+{
+  "schema_version": "1.0",
+  "stage": "D4",
+  "module": "CHAT-MESSAGE",
+  "case": {
+    "case_id": "CHAT-TURN-METRICS-D4-001",
+    "feature_id": "CHAT-TURN-METRICS",
+    "requirement_ids": [
+      "CHAT-TURN-METRICS-20261207"
+    ],
+    "business_rule_ids": [
+      "CHAT-TURN-METRICS-RULE-001"
+    ],
+    "title": "Conversation turn metrics browser rendering",
+    "type": "E2E",
+    "priority": "P1",
+    "status": "active",
+    "automation": "automated",
+    "objective": "The message footer and expanded quantities match after reload; zero and unknown differ and the compression row requires a confirmed result.",
+    "preconditions": [
+      "Use an isolated authorized conversation and a controlled provider or browser fixture."
+    ],
+    "test_data": {
+      "profile": "mock"
+    },
+    "steps": [
+      {
+        "order": 1,
+        "action": "Send a message, open its statistics, and reconnect or reload saved history.",
+        "expected": "The message footer and expanded quantities match after reload; zero and unknown differ and the compression row requires a confirmed result."
+      }
+    ],
+    "expected_results": [
+      "The message footer and expanded quantities match after reload; zero and unknown differ and the compression row requires a confirmed result."
+    ],
+    "forbidden_side_effects": [
+      "No duplicate or cross-run metrics and no invented missing data."
+    ],
+    "actor": "Authorized chat user",
+    "journey": [
+      "Send a message, open its statistics, and reconnect or reload saved history."
+    ],
+    "final_business_result": [
+      "The message footer and expanded quantities match after reload; zero and unknown differ and the compression row requires a confirmed result."
+    ],
+    "failure_evidence": [
+      "Sanitized terminal event and browser assertion."
+    ],
+    "acceptance": [
+      {
+        "id": "AC-01",
+        "description": "The message footer and expanded quantities match after reload; zero and unknown differ and the compression row requires a confirmed result.",
+        "steps": [
+          1
+        ],
+        "expected_results": [
+          1
+        ],
+        "forbidden_side_effects": [
+          1
+        ]
+      }
+    ],
+    "execution": {
+      "profiles": [
+        {
+          "name": "mock",
+          "required_services": []
+        }
+      ]
+    }
+  }
+}

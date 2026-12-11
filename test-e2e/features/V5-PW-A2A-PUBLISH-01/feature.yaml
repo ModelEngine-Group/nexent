@@ -10,7 +10,9 @@ feature:
   business_rules:
   - rule_id: V5-PW-A2A-PUBLISH-01-RULE-01
     description: 本地Agent发布为A2A→外部发现/调用Smoke; publish success selects the editor publication tab, with access information
-      and A2A state consistent with the published agent.
+      and A2A state consistent with the published agent. Displayed A2A endpoints use /nb/a2a/{endpoint_id} under the browser's Web origin and deployment prefix.
+      Published cards advertise the configured public base when set, otherwise the origin and prefix used for discovery.
+      The default card is public and declares the Nexent API key as the HTTP bearer credential for invocation.
   required_test_stages:
   - D4
   source:

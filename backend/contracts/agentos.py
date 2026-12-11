@@ -35,6 +35,7 @@ class CompatibilityConversationRun(CompatibilityRun):
     claimed_run_id: str | None = Field(default=None, pattern=RUN_ID_PATTERN)
     user_message: Literal["new", "saved"] = "new"
     invocation: Literal["northbound"] | None = None
+    metrics_started_ns: PositiveInt | None = None
 
     @model_serializer(mode="wrap")
     def omit_unused_handoff_fields(self, serialize):
@@ -45,6 +46,8 @@ class CompatibilityConversationRun(CompatibilityRun):
             payload.pop("user_message", None)
         if self.invocation is None:
             payload.pop("invocation", None)
+        if self.metrics_started_ns is None:
+            payload.pop("metrics_started_ns", None)
         return payload
 
 
@@ -431,15 +434,35 @@ class SkillDerivedLocalToolBinding(LocalToolBinding):
     tool_id: PositiveInt
 
 
+class ScopedSharedAidpFileNameCondition(RunSpecModel):
+    operator: Literal["contains", "is", "starts_with", "ends_with"] = "contains"
+    value: str = Field(min_length=1, max_length=256)
+
+
+class ScopedSharedAidpMetadataFilter(RunSpecModel):
+    enabled: bool = False
+    match: Literal["all", "any"] = "all"
+    conditions: list[ScopedSharedAidpFileNameCondition] = Field(
+        default_factory=list, max_length=20
+    )
+
+
 # AgentOS validates signed retrieval options independently of the execution SDK.
 _SCOPED_AIDP_CHANNELS = frozenset({"vector_search", "full_text_search", "graph_search"})
+_SCOPED_AIDP_RERANK_METHODS = frozenset(
+    {"doc_name", "ontology_entity_enhance", "ontology_rule_enhance"}
+)
 
 
 class ScopedSharedAidpOptions(RunSpecModel):
+    """Scope, conversation filter and validated retrieval options AgentOS signs."""
+
     kds_list: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(max_length=10)
+    metadata_filter: ScopedSharedAidpMetadataFilter | None = None
     search_method: str | None = None
     reranking_enable: bool | None = None
     reranking_mode: Literal["performance", "high_accuracy", "jargon_coverage"] | None = None
+    rerank_method: str | None = None
     rewrite_enable: bool | None = None
     related_search_enable: bool | None = None
     score_threshold: float | None = Field(default=None, ge=0, le=1)
@@ -463,6 +486,20 @@ class ScopedSharedAidpOptions(RunSpecModel):
             channel not in _SCOPED_AIDP_CHANNELS for channel in value.split("|")
         ):
             raise ValueError("Unknown AIDP search method")
+        return value
+
+    @field_validator("rerank_method")
+    @classmethod
+    def validate_rerank_method(cls, value: str | None) -> str | None:
+        if not value:
+            return value
+        tokens = value.split("|")
+        if (
+            any(not token for token in tokens)
+            or len(tokens) != len(set(tokens))
+            or any(token not in _SCOPED_AIDP_RERANK_METHODS for token in tokens)
+        ):
+            raise ValueError("Unknown AIDP rerank method")
         return value
 
     @model_serializer(mode="wrap")
@@ -581,6 +618,9 @@ class AgentResource(RunSpecModel):
     invocation_name: str | None = Field(default=None, min_length=1)
     runtime_ref: str | None = Field(default=None, min_length=1)
     origin: Literal["SYSTEM", "PERSISTED", "BUILTIN_RUNTIME"] = "PERSISTED"
+    # Request-scoped provenance installed by the internal Northbound entry.
+    # Ordinary page runs keep the default and never expose download links.
+    northbound_run: bool = False
     tools: list[ToolBinding] = Field(default_factory=list)
     skill_refs: list[SkillExecutionBinding] = Field(default_factory=list)
     workbench_skill_refs: list[WorkbenchSkillBinding] = Field(default_factory=list)
@@ -639,6 +679,7 @@ class CompletedTurnHistoryCheckpointCandidate(RunSpecModel):
 
 class PreparedHistoryCheckpoint(HistoryCheckpointCandidate):
     unit_id: PositiveInt
+    display_in_next_turn: Literal[True] | None = None
 
 
 class PreparedHistoryExecutionRecord(RunSpecModel):
@@ -677,6 +718,8 @@ class PreparedHistoryTurn(RunSpecModel):
 class PreparedConversationHistory(RunSpecModel):
     history_summary: PreparedHistoryCheckpoint | None = None
     conversation_turns: list[PreparedHistoryTurn] = Field(default_factory=list)
+    display_previous_summary: Literal[True] | None = None
+    pending_history_summary_message_id: PositiveInt | None = None
 
 
 class PreparedConversationScope(AgentRunReference):

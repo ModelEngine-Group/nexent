@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from fastapi import HTTPException
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse
 
 from contracts.agentos import REPLAY_COUNT_HEADER, AgentMessageRunLookup, AgentResume, AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
@@ -23,6 +24,7 @@ from contracts.errors.exceptions import (
 )
 from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
 from infrastructure.rdb.agent_admission import AdmissionScopeError, conversation_claim_scope, set_conversation_admission
+from infrastructure.rdb.conversation_turn_metrics import finalize_turn_metrics, read_turn_metrics
 from management.db.conversation import prepared_turn as store
 from management.db.conversation.repository import get_conversation, get_prepared_projection_receipt
 from management.services.agent.agentos_events import knowledge_scope_event_content, present_legacy_journal, present_public_resume
@@ -125,8 +127,10 @@ class StagedConversationTurn:
 
 async def stage_conversation_turn(
     payload, request, user_id, tenant_id, *, find_active_run, metadata_from_northbound=False,
+    northbound_run: bool = False,
     saved_user: store.SavedUserTurn | None = None,
     omitted_user: bool = False,
+    metrics_started_ns: int | None = None,
 ) -> StagedConversationTurn | None:
     """Authorize and stage a conversation without admitting its execution."""
     if omitted_user and (request.conversation_id is not None or request.is_debug or saved_user is not None):
@@ -185,6 +189,8 @@ async def stage_conversation_turn(
                 options["owned_conversation"] = native_conversation
         if metadata_from_northbound:
             options["metadata_from_northbound"] = True
+        if northbound_run:
+            options["northbound_run"] = True
         if workbench is not None:
             options["workbench"] = workbench
         if native_knowledge is not None:
@@ -274,6 +280,8 @@ async def stage_conversation_turn(
                 "expected_version": snapshot.runtime_metadata_version - 1,
                 "value": strip_reserved_runtime_metadata_fields(request.metadata),
             }
+        if metrics_started_ns is not None:
+            user_turn["metrics_started_ns"] = metrics_started_ns
         turn = await _io("prepared-turn-stage", store.stage_turn, scope, reference, user_id, tenant_id, boundary,
                          user_turn, **creation)
     except Exception as exc:
@@ -301,13 +309,17 @@ async def stage_conversation_turn(
 
 async def start_turn(
     payload, request, user_id, tenant_id, client, *, include_journal_controls=True, metadata_from_northbound=False,
+    northbound_run: bool = False,
     saved_user: store.SavedUserTurn | None = None,
     omitted_user: bool = False,
     complete_answer: bool = False,
+    metrics_started_ns: int | None = None,
 ):
     staged = await stage_conversation_turn(
         payload, request, user_id, tenant_id, find_active_run=client.find_active_run,
-        metadata_from_northbound=metadata_from_northbound, saved_user=saved_user, omitted_user=omitted_user,
+        metadata_from_northbound=metadata_from_northbound, northbound_run=northbound_run,
+        saved_user=saved_user, omitted_user=omitted_user,
+        metrics_started_ns=metrics_started_ns,
     )
     if staged is None:
         return None
@@ -386,11 +398,13 @@ async def _stream_turn(
 
     async def on_terminal():
         try:
-            await finish_conversation_projection(turn, client)
+            metrics = await finish_conversation_projection(turn, client)
         except Exception as exc:
             logger.warning("Deferred terminal conversation projection run_id=%s error=%s",
                            reference.run_id, type(exc).__name__)
             return False
+        if isinstance(metrics, dict) and turn.assistant_message_id is not None:
+            return {"assistant_message_id": turn.assistant_message_id, "turn_metrics": metrics}
         return True
 
     opening_events = conversation_opening_events(workbench, knowledge)
@@ -520,6 +534,22 @@ async def _resume_tracked_legacy(conversation_id, user_id, tenant_id, client):
     return None
 
 
+async def terminal_metrics_for_resume(reference, user_id, tenant_id, client):
+    saved = await _io("prepared-turn-read-metrics", read_turn_metrics, reference, user_id, tenant_id)
+    if saved is not None:
+        return saved
+    turn = await find_pending_turn(reference.conversation_id, user_id, tenant_id)
+    if turn is not None and turn.reference.run_id == reference.run_id and turn.assistant_message_id is not None:
+        try:
+            metrics = await finish_conversation_projection(turn, client)
+        except Exception as exc:
+            logger.warning("Deferred resumed projection run_id=%s error=%s", reference.run_id, type(exc).__name__)
+            return False
+        if metrics is not None:
+            return {"assistant_message_id": turn.assistant_message_id, "turn_metrics": metrics}
+    return await _io("prepared-turn-read-metrics", read_turn_metrics, reference, user_id, tenant_id) or True
+
+
 async def resume_turn(turn, client):
     if turn.assistant_message_id is None:
         return JSONResponse({"status": "streaming", "message": "Waiting for Runtime admission"})
@@ -543,7 +573,13 @@ async def finish_conversation_projection(turn, client):
             message_source=source, assistant_message_id=turn.assistant_message_id, **memory_scope,
         )
     await acknowledge_projection(client, reference, turn.user_id, turn.tenant_id)
+    try:
+        metrics = await _io("prepared-turn-metrics", finalize_turn_metrics, turn)
+    except SQLAlchemyError:
+        logger.warning("Deferred statistics projection run_id=%s", reference.run_id)
+        return None
     await _io("prepared-turn-finished", store.close_turn, turn)
+    return metrics
 
 
 async def reconcile_turn(turn, client):

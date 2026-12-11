@@ -222,12 +222,16 @@ describe("LLM outlet onboarding", () => {
     setup();
     fillIdentity();
     await waitForSaveReady();
-    fireEvent.click(screen.getByText("modelProfile.advanced"));
+    const parameters = screen.getByRole("region", {
+      name: "modelProfile.modelParameters",
+    });
     fireEvent.click(
-      screen.getByRole("button", { name: "modelProfile.addParameter" })
+      within(parameters).getByRole("button", { name: "modelProfile.addParameter" })
     );
     expect(saveButton()).toBeDisabled();
-    expect(screen.getByText("modelProfile.extrasInvalid")).toBeVisible();
+    expect(
+      within(parameters).getByText("modelProfile.parameterRowsInvalid")
+    ).toBeVisible();
     expect(api.createModelOutlet).not.toHaveBeenCalled();
     fireEvent.change(
       screen.getByRole("textbox", { name: "modelProfile.parameterName 1" }),
@@ -357,8 +361,8 @@ it("opens advanced settings for Other without rewriting the requested model ID",
   fillIdentity("deployment-custom-id");
   await waitForSaveReady();
   expect(
-    screen.queryByRole("switch", { name: "modelProfile.nativeTools" })
-  ).not.toBeInTheDocument();
+    screen.getByRole("switch", { name: "modelProfile.nativeTools" })
+  ).toBeDisabled();
   const profile = screen.getByLabelText("modelProfile.modelProfile");
   fireEvent.mouseDown(profile);
   fireEvent.change(profile, { target: { value: "deployment-custom-id" } });
@@ -380,8 +384,16 @@ it("opens advanced settings for Other without rewriting the requested model ID",
     name: "modelProfile.nativeTools",
   });
   expect(tools).not.toBeChecked();
-  fireEvent.click(tools);
-  expect(tools).toBeChecked();
+  expect(tools).toBeEnabled();
+  expect(
+    within(parameters).getByRole("switch", { name: "modelProfile.thinkingToggle" })
+  ).not.toBeChecked();
+  expect(
+    within(parameters).getByRole("spinbutton", { name: "modelProfile.combined_window" })
+  ).toHaveDisplayValue("32768");
+  expect(
+    within(parameters).getByRole("spinbutton", { name: "modelProfile.maximumOutput" })
+  ).toHaveDisplayValue("8192");
   await waitForSaveReady();
   fireEvent.click(saveButton());
   await waitFor(() => expect(api.createModelOutlet).toHaveBeenCalledOnce());
@@ -389,7 +401,10 @@ it("opens advanced settings for Other without rewriting the requested model ID",
     selection_mode: "manual",
     model_profile: null,
     request_model_id: "deployment-custom-id",
-    native_tool_call_supported: true,
+    native_tool_call_supported: false,
+    context_limits: { combined_window: 32768, output_limit: 8192 },
+    parameter_values: {},
+    extra_api_parameters: [],
   });
 }, 15000);
 
@@ -415,6 +430,64 @@ it("keeps a manually selected profile when the requested ID changes", async () =
     request_model_id: "deployment-2",
   });
 }, 15000);
+
+it("uses the new profile's thinking and tool settings after leaving Other", async () => {
+  const glm = { key: "zhipuai/glm-5.3", name: "GLM-5.3", revision: "m1" };
+  api.listModelProfiles.mockResolvedValue({ items: [glm] });
+  api.previewModelProfile.mockImplementation(async (draft) => {
+    if (!draft.model_profile) return { ...preview, parameter_values: draft.parameter_values };
+    if (
+      Object.hasOwn(draft.parameter_values, "enable_thinking") ||
+      draft.native_tool_call_supported !== undefined
+    ) {
+      throw new ApiError(422, "PARAMETER_UNKNOWN");
+    }
+    return {
+      ...preview,
+      selected: { model: glm.key, provider: null },
+      capabilities: {
+        reasoning: { status: "supported", can_disable: false },
+        tools: { status: "supported" },
+      },
+      parameter_values: draft.parameter_values,
+    };
+  });
+  setup();
+  fillIdentity();
+  const selectProfile = async (label: string) => {
+    fireEvent.mouseDown(screen.getByLabelText("modelProfile.modelProfile"));
+    fireEvent.click(
+      await screen.findByText(label, { selector: ".ant-select-item-option-content" })
+    );
+  };
+  const thinking = () => screen.getByRole("switch", { name: "modelProfile.thinkingToggle" });
+  const tools = () => screen.getByRole("switch", { name: "modelProfile.nativeTools" });
+  await selectProfile("modelProfile.otherProfile");
+  fireEvent.click(thinking());
+  fireEvent.click(tools());
+  fireEvent.change(screen.getByRole("spinbutton", { name: "temperature" }), {
+    target: { value: "0.5" },
+  });
+  await waitForSaveReady();
+  expect(api.previewModelProfile.mock.calls.at(-1)?.[0]).toMatchObject({
+    parameter_values: { enable_thinking: true, temperature: 0.5 },
+    native_tool_call_supported: true,
+  });
+
+  await selectProfile(glm.name);
+  fireEvent.click(await screen.findByRole("button", { name: "modelProfile.switchProfileConfirm" }));
+  await waitForSaveReady();
+  expect(thinking()).toBeChecked();
+  expect(thinking()).toBeDisabled();
+  expect(tools()).toBeChecked();
+  expect(tools()).toBeDisabled();
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(api.createModelOutlet).toHaveBeenCalledOnce());
+  const saved = api.createModelOutlet.mock.calls[0][0];
+  expect(saved.parameter_values).toEqual({});
+  expect(saved.thinking_control).toBe("profile_default");
+  expect(saved.native_tool_call_supported).toBeUndefined();
+}, 30000);
 
 it("keeps an unchanged batch draft ready when its parent recreates equivalent connection values", async () => {
   const client = new QueryClient({
@@ -498,7 +571,7 @@ it.each(["siliconflow-cn", "siliconflow", null])(
       name: "modelProfile.nativeTools",
     });
     if (providerId) {
-      expect(tools).not.toBeInTheDocument();
+      expect(tools).toBeDisabled();
     } else {
       expect(tools).toBeEnabled();
       fireEvent.click(tools!);
@@ -532,6 +605,7 @@ it("suggests qwen3.8, exposes thinking controls and keeps capacity settings to t
   api.previewModelProfile.mockImplementation(async (draft) => ({
     ...preview,
     selected: { model: "alibaba/qwen3.8-27b", provider: null },
+    capabilities: { tools: { status: "supported" } },
     parameter_values: draft.parameter_values,
     field_specs:
       draft.thinking_control !== "profile_default"
@@ -556,6 +630,9 @@ it("suggests qwen3.8, exposes thinking controls and keeps capacity settings to t
     ).toEqual({ key: "alibaba/qwen3.8-27b", revision: "r1" })
   );
   expect(screen.getByText("modelProfile.approximateMatch")).toBeVisible();
+  const tools = screen.getByRole("switch", { name: "modelProfile.nativeTools" });
+  expect(tools).toBeChecked();
+  expect(tools).toBeDisabled();
   fireEvent.click(screen.getByText("modelProfile.advanced"));
   expect(
     screen.queryByText("modelProfile.input_limit")
@@ -578,10 +655,12 @@ it("suggests qwen3.8, exposes thinking controls and keeps capacity settings to t
     () =>
       expect(api.previewModelProfile.mock.calls.at(-1)?.[0]).toMatchObject({
         thinking_mode: "effort",
-        parameter_values: { enable_thinking: true, reasoning_effort: "low" },
+        parameter_values: { enable_thinking: true },
       }),
     { timeout: 7000 }
   );
+  expect(api.previewModelProfile.mock.calls.at(-1)?.[0].parameter_values)
+    .not.toHaveProperty("reasoning_effort");
   fireEvent.mouseDown(
     screen.getByRole("combobox", { name: "modelProfile.thinkingDegree" })
   );
@@ -687,14 +766,11 @@ it("refreshes stale profile revisions without discarding a batch draft's configu
       </App>
     </QueryClientProvider>
   );
-  await screen.findByText("modelProfile.catalogChanged");
-  expect(screen.getByRole("alert")).not.toHaveClass("ant-alert");
-  expect(
-    screen.queryByText("modelProfile.catalogChangedDetail")
-  ).not.toBeInTheDocument();
-  fireEvent.click(
-    screen.getByRole("button", { name: "modelProfile.refreshCatalog" })
-  );
+  const warning = (await screen.findByText("modelProfile.catalogChanged")).closest(
+    '[data-slot="model-outlet-feedback"]'
+  ) as HTMLElement;
+  expect(warning).toContainElement(screen.getByText("modelProfile.catalogChangedDetail"));
+  fireEvent.click(within(warning).getByRole("button", { name: "modelProfile.refreshCatalog" }));
   const apply = screen.getByRole("button", { name: "common.save" });
   await waitFor(() => expect(apply).toBeEnabled(), { timeout: 7000 });
   fireEvent.click(apply);
@@ -747,7 +823,10 @@ it("keeps real preview errors visible without a business revalidation button", a
   );
   setup();
   fillIdentity("deepseek-v4-pro");
-  await screen.findByText("modelProfile.previewFailed");
+  const error = await screen.findByText("modelProfile.previewFailed");
+  expect(error.closest('[data-slot="model-outlet-feedback"]')).toContainElement(
+    screen.getByText("modelProfile.validation.previewConnection")
+  );
   expect(saveButton()).toBeDisabled();
   expect(
     screen.queryByRole("button", { name: "modelProfile.retryPreview" })
@@ -756,6 +835,37 @@ it("keeps real preview errors visible without a business revalidation button", a
     "deepseek-v4-pro"
   );
 }, 15000);
+
+it("points to the invalid URL and missing model ID, then clears both when corrected", async () => {
+  setup();
+  const endpoint = screen.getByLabelText("modelProfile.endpoint");
+  const modelId = screen.getByLabelText("modelProfile.requestModel");
+  fireEvent.change(endpoint, { target: { value: "tt" } });
+  fireEvent.blur(modelId);
+
+  expect(endpoint).toHaveAccessibleDescription("modelProfile.validation.baseUrl");
+  expect(modelId).toHaveAccessibleDescription("modelProfile.validation.modelIdRequired");
+  expect(saveButton()).toBeDisabled();
+  expect(screen.queryByText("modelProfile.previewFailed")).not.toBeInTheDocument();
+
+  fireEvent.change(modelId, { target: { value: "custom-model" } });
+  fireEvent.change(endpoint, { target: { value: "https://models.invalid:abc/v1" } });
+  expect(endpoint).toHaveAccessibleDescription("modelProfile.validation.baseUrl");
+  fireEvent.change(endpoint, {
+    target: { value: "https://models.invalid/v1#fragment" },
+  });
+  expect(endpoint).toHaveAccessibleDescription("modelProfile.validation.baseUrlFragment");
+  fireEvent.change(endpoint, {
+    target: { value: "https://user@models.invalid/v1" },
+  });
+  expect(endpoint).toHaveAccessibleDescription("modelProfile.validation.baseUrlCredentials");
+  expect(modelId).not.toHaveAttribute("aria-describedby");
+  expect(api.previewModelProfile).not.toHaveBeenCalled();
+
+  fillIdentity();
+  await waitForSaveReady();
+  expect(endpoint).not.toHaveAttribute("aria-describedby");
+});
 
 it("shows experience defaults in the draft before the user makes an explicit change", async () => {
   api.previewModelProfile.mockImplementation(async (draft) => ({
@@ -955,6 +1065,9 @@ it("UI-LAYOUT-03 keeps the parameter panel visible and restores only model overr
   setup();
   expect(screen.getByText("modelProfile.layout.emptyTitle")).toBeVisible();
   expect(
+    screen.queryByRole("region", { name: "modelProfile.extraParameters" })
+  ).not.toBeInTheDocument();
+  expect(
     screen.queryByRole("spinbutton", { name: "temperature" })
   ).not.toBeInTheDocument();
   fillIdentity();
@@ -962,8 +1075,10 @@ it("UI-LAYOUT-03 keeps the parameter panel visible and restores only model overr
   expect(screen.getByRole("spinbutton", { name: "temperature" })).toBeVisible();
   // Model parameters are available without opening connection settings.
   expect(
-    screen.queryByLabelText("modelProfile.extraParameters")
-  ).not.toBeInTheDocument();
+    within(
+      screen.getByRole("region", { name: "modelProfile.modelParameters" })
+    ).getByRole("region", { name: "modelProfile.extraParameters" })
+  ).toBeVisible();
   fireEvent.change(screen.getByRole("spinbutton", { name: "temperature" }), {
     target: { value: "0.9" },
   });
@@ -976,6 +1091,15 @@ it("UI-LAYOUT-03 keeps the parameter panel visible and restores only model overr
       api.previewModelProfile.mock.calls.at(-1)?.[0].parameter_values
         .temperature
     ).toBe(0.9)
+  );
+  const sampling = screen.getByRole("region", { name: "modelProfile.samplingGroup" });
+  fireEvent.click(
+    within(sampling).getByRole("button", { name: "modelProfile.clearParameter" })
+  );
+  expect(within(sampling).getByRole("spinbutton", { name: "temperature" })).toHaveValue("");
+  await waitFor(() =>
+    expect(api.previewModelProfile.mock.calls.at(-1)?.[0].parameter_values.temperature)
+      .toBeNull()
   );
   fireEvent.click(
     screen.getByRole("button", { name: "modelProfile.layout.reset" })
@@ -1221,7 +1345,7 @@ it.each([false, true])(
   30000
 );
 
-it("MP-03 prefills thinking before model identity is available even with an endpoint", async () => {
+it("MP-03 leaves thinking budget empty before model identity is available even with an endpoint", async () => {
   manualPreviewConfiguration();
   setup();
   fireEvent.change(screen.getByLabelText("modelProfile.endpoint"), {
@@ -1244,7 +1368,7 @@ it("MP-03 prefills thinking before model identity is available even with an endp
         screen.getByRole("spinbutton", {
           name: "modelProfile.thinkingDegree",
         })
-      ).toHaveValue("8000"),
+      ).toHaveValue(""),
     { timeout: 5000 }
   );
   fireEvent.change(screen.getByLabelText("modelProfile.requestModel"), {
@@ -1253,7 +1377,9 @@ it("MP-03 prefills thinking before model identity is available even with an endp
   await waitForSaveReady();
   expect(
     api.previewModelProfile.mock.calls.at(-1)?.[0].parameter_values
-  ).toMatchObject({ enable_thinking: true, reasoning_budget_tokens: 8000 });
+  ).toMatchObject({ enable_thinking: true });
+  expect(api.previewModelProfile.mock.calls.at(-1)?.[0].parameter_values)
+    .not.toHaveProperty("reasoning_budget_tokens");
 });
 
 const checkButton = () =>
@@ -1412,10 +1538,10 @@ it.each([
   ["PARAMETER_UNKNOWN", "unknown"],
   ["PARAMETER_VALUE_INVALID", "value"],
   ["FIXED_PARAMETER", "fixed"],
-  ["PARAMETER_DEPENDENCY", "dependency"],
-  ["UNRECOGNIZED_RULE", "source"],
+  ["PARAMETER_DEPENDENCY", "thinkingDependency"],
+  ["UNRECOGNIZED_RULE", "previewDetails"],
 ])(
-  "AEU-04 explains configuration conflict %s with localized labels or a source marker",
+  "AEU-04 explains configuration conflict %s near the setting or save controls",
   async (category, message) => {
     api.previewModelProfile.mockRejectedValue(
       new ApiError("MODEL_OUTLET_INVALID", "invalid", {
@@ -1425,12 +1551,12 @@ it.each([
     );
     setup();
     fillIdentity();
-    await screen.findByText(`modelProfile.validation.${message}`);
-    if (message === "source") {
-      expect(translate).toHaveBeenCalledWith("modelProfile.validation.source", {
-        detail: `${category} · /reasoning_effort`,
-      });
+    const error = await screen.findByText(`modelProfile.validation.${message}`);
+    if (message === "previewDetails") {
+      expect(error.closest('[data-slot="model-outlet-feedback"]')).toBeInTheDocument();
+      expect(screen.queryByText(/UNRECOGNIZED_RULE/)).not.toBeInTheDocument();
     } else {
+      expect(screen.getByRole("region", { name: "modelProfile.thinkingGroup" })).toContainElement(error);
       expect(translate).toHaveBeenCalledWith(
         `modelProfile.validation.${message}`,
         {

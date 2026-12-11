@@ -181,7 +181,8 @@ async def collaboration_provider(parent_core, child_core, protocol, remote_proto
 
 async def run_collaboration(monkeypatch, parent_core="jiuwen", child_core="jiuwen", protocol="native",
                             remote_protocol="JSONRPC", fault=None, run_timeouts=None, remote_delay=0,
-                            remote_stream=False, repeat_child=False, use_deployment_timeouts=False):
+                            remote_stream=False, repeat_child=False, use_deployment_timeouts=False,
+                            turn_metrics=None, structured_context=False):
     monitoring = Mock()
     monitoring.trace_llm_request.side_effect = lambda *args, **kwargs: nullcontext(None)
     monkeypatch.setattr("nexent.core.model_service.service.get_monitoring_manager", lambda: monitoring)
@@ -279,6 +280,17 @@ async def run_collaboration(monkeypatch, parent_core="jiuwen", child_core="jiuwe
                 url=url + "/remote", protocol_type=remote_protocol, api_key="remote-only",
                 custom_headers={"X-A2A-Test": "bound"}, raw_card={"capabilities": {"streaming": remote_stream}},
                 timeout=0.5 if fault in {"timeout", "partial_timeout", "partial_timeout_unresponsive_cancel"} else 5)]
+        if structured_context:
+            from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
+
+            composer = AgentPromptComposer(AgentPromptBundle.from_resource(role="manager", language="en", portable=True))
+            root.context_items = composer.compose_context_inputs(
+                language="en", prompt=root.instructions,
+                worker_agents={agent.name: agent for agent in root.worker_agents},
+                external_a2a_agents={agent.agent_id: agent for agent in root.external_a2a_agents},
+            )
+            root.prompt_templates = composer.portable_stage_templates()
+            root.instructions = ""
         manager = ThreadManager("collaboration-runtime", {
             # Reserve service ownership for both monitoring and the shared Jiuwen loop.
             name: LanePolicy(name=name, max_workers=2 if name == "background-service" or
@@ -301,6 +313,7 @@ async def run_collaboration(monkeypatch, parent_core="jiuwen", child_core="jiuwe
             stop_event=Event(), thread_manager=manager, **timeouts,
             tenant_id="spike-tenant", user_context={"user_id": "trusted"})
         info.runtime_metadata = {"user_context": {"user_id": "spoof"}, "request_tag": "authorized-metadata"}
+        info.turn_metrics = turn_metrics
 
         async def cancel():
             async with asyncio.timeout(5):

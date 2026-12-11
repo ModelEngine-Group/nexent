@@ -12,6 +12,7 @@ import {
   messageExecutionStatus,
 } from "@/lib/messageExecutionState";
 import { buildHistoricalMessageTiming } from "@/lib/messageTiming";
+import { parseTurnMetricsEvent, type TurnMetrics } from "@/lib/turnMetrics";
 import {
   persistModelDrafts,
   snapshotModelDrafts,
@@ -260,6 +261,7 @@ interface Nl2aCoverageResource {
   resource_type?: "tool" | "skill" | "mcp_server";
   source?: string;
   retrieval_score?: number;
+  user_confirmed?: boolean;
   installation_status?: "installed" | "disabled";
 }
 
@@ -436,12 +438,17 @@ export type PersistedReplay =
 interface NexentRunConfig {
   modelPreferenceScope?: string;
   threadId?: string;
-  onServerConversationId?: (serverId: string, initialQuestion?: string) => void;
+  onServerConversationId?: (serverId: string, initialQuestion?: string, titleManaged?: boolean) => void;
   onGenerationStopped?: (conversationId: number) => void;
   loadPersistedReplay?: () => Promise<PersistedReplay | undefined>;
   resumePreviouslyActive?: boolean;
   onRunId?: (runId: string) => void;
   onRunStarted?: () => void;
+  firstSubmission?: {
+    begin: (body: string, text: string) => string;
+    acknowledged: (id: string, conversationId: string, titleManaged?: boolean) => void;
+    rejected: (id: string) => void;
+  };
   onMessageSubmitted?: (text: string, afterUserId: number) => void;
   onMessageRejected?: (text: string) => void;
   onNl2AgentCardResult?: (card: Nl2aMessage | null) => void;
@@ -787,6 +794,9 @@ function parseSseChunk(line: string): SseChunk | HumanInteractionEvent | null {
         defaultValue:
           "The model provider rejected temperature or Top P. Restore defaults or change these settings.",
       });
+    }
+    if (parsed.type === "error" && parsed.code === "model_capacity_not_configured") {
+      parsed.content = i18next.t("modelProfile.capacityNotConfigured");
     }
     if (typeof parsed.type === "string") {
       // Preview and confirmation share one answer slot, separate from reasoning.
@@ -1648,9 +1658,6 @@ export function makeSubAgentMetadata(input: {
 
 /**
  * Append a parsed `StepTokenCount` to the global streaming registry.
- * Exposed so the `ChatModelAdapter.run` flow and any other writer share a
- * single insertion point. The reader side (`SingleTurnTokenUsage`) keeps
- * importing `stepTokenCounts` directly to avoid an extra re-render.
  */
 export function pushStepTokenCount(step: StepTokenCount): void {
   stepTokenCounts.push(step);
@@ -1683,9 +1690,6 @@ function buildTimingFromTokenCount(
     return null;
   }
 
-  // Store step data in global registry so the currently-streaming message's
-  // `SingleTurnTokenUsage` can render it without subscribing to per-message
-  // metadata updates.
   const identity =
     chunk.unit_index !== undefined
       ? `unit:${chunk.unit_index}`
@@ -2049,6 +2053,36 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     let agentResponse:
       ReadableStreamDefaultReader<Uint8Array> | { type: "json"; data: unknown };
     let returnedRuntimeMetadataVersion: number | undefined;
+    let submissionId: string | undefined;
+    const firstSubmission = !hasServerConversationId && !isResume && !isAgentDebug &&
+      !isEphemeralRuntime && !custom?.automationEntry ? custom?.firstSubmission : undefined;
+    let reportedConversationId: number | undefined;
+    const bindServerConversation = (conversationId: string, titleManaged?: boolean) => {
+      const numericId = Number(conversationId);
+      if (!Number.isSafeInteger(numericId) || numericId <= 0 || reportedConversationId !== undefined) return;
+      reportedConversationId = numericId;
+      backendConversationId = numericId;
+      if (submissionId) firstSubmission?.acknowledged(submissionId, conversationId, titleManaged);
+      if (preferenceScope) acknowledgeModelDrafts(preferenceScope, draftSnapshot);
+      if (userAborted && !admission) {
+        custom?.onGenerationStopped?.(numericId);
+        void stopBackendRun(numericId);
+      }
+      if ((!userAborted || admission) && onServerConversationId) {
+        const initialQuestion = !isResume && !hasServerConversationId ? query : undefined;
+        if (titleManaged) onServerConversationId(String(numericId), initialQuestion, true);
+        else onServerConversationId(String(numericId), initialQuestion);
+      }
+    };
+    const consumeCreationEvent = (chunk: SseChunk | HumanInteractionEvent | null) => {
+      if (chunk?.type !== "conversation_created") return false;
+      const content: unknown = chunk.content;
+      if (!hasServerConversationId && !isResume && content && typeof content === "object" &&
+          "conversation_id" in content && typeof content.conversation_id === "number") {
+        bindServerConversation(String(content.conversation_id), "title_managed" in content && content.title_managed === true);
+      }
+      return true;
+    };
     try {
       if (workbenchStart && !custom?.retry_user_message_id) {
         const prior = messages.slice(0, lastUserIndex);
@@ -2121,24 +2155,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           expected_workbench_config_version: custom?.workbenchConfigVersion,
         },
         admission?.signal ?? abortSignal,
-        (conversationId) => {
-          const numericId = Number(conversationId);
-          if (numericId > 0 && preferenceScope)
-            acknowledgeModelDrafts(preferenceScope, draftSnapshot);
-          if (!Number.isNaN(numericId) && numericId > 0) {
-            backendConversationId = numericId;
-            if (userAborted && !admission) {
-              custom?.onGenerationStopped?.(numericId);
-              void stopBackendRun(numericId);
-            }
-          }
-          if ((!userAborted || admission) && numericId > 0 && onServerConversationId) {
-            onServerConversationId(
-              String(numericId),
-              !isResume && !hasServerConversationId ? query : undefined
-            );
-          }
-        },
+        bindServerConversation,
         (version) => {
           if (!userAborted) returnedRuntimeMetadataVersion = version;
         },
@@ -2161,7 +2178,11 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           ) {
             acknowledgeConversationUser(messages[lastUserIndex].id, id, index);
           }
-        }
+        },
+        firstSubmission && ((body) => {
+          submissionId = firstSubmission.begin(body, visibleQuery);
+          return submissionId;
+        })
       );
       if (userAborted) {
         if (!("type" in agentResponse)) {
@@ -2193,6 +2214,12 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         error instanceof ApiError &&
         error.code !== STATUS_CODES.SERVER_ERROR &&
         !(typeof error.code === "number" && error.code >= 500 && error.code < 600);
+      if (
+        submissionId && definiteRejection && backendConversationId == null &&
+        !["AGENTOS_ADMISSION_UNAVAILABLE", "AGENTOS_IDEMPOTENCY_CONFLICT", "request_failed"].includes(String(error.code))
+      ) {
+        firstSubmission?.rejected(submissionId);
+      }
       if (
         workbenchStart &&
         (definiteRejection ||
@@ -2280,6 +2307,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const invocationSlots = new Map<string, InvocationSlot>();
     const contentParts: any[] = [];
     const streamTokenCounts = new Map<string, StepTokenCount>();
+    let turnMetrics: TurnMetrics | undefined;
     let terminalOutcome: string | undefined;
     let replayUnavailable = false;
     let replayFallbackOutcome: string | undefined;
@@ -2803,18 +2831,29 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       } catch {
         return false;
       }
+      if (payload.display_in_next_turn === true) return false;
       const existingIndex = contentParts.findIndex(
-        (part) => part.type === "data" && part.name === "history-summary"
+        (part) =>
+          part.type === "data" &&
+          part.name === "history-summary" &&
+          (part.data as Record<string, unknown>).display_id ===
+            payload.display_id
       );
       if (payload.status === "idle") {
         if (existingIndex >= 0) contentParts.splice(existingIndex, 1);
         return true;
       }
-      if (payload.status !== "compacting" && payload.status !== "accepted") {
+      if (
+        payload.status !== "compacting" &&
+        payload.status !== "ready" &&
+        payload.status !== "accepted"
+      ) {
         return false;
       }
       const part = { type: "data", name: "history-summary", data: payload };
       if (existingIndex >= 0) contentParts[existingIndex] = part;
+      else if (payload.display_scope === "turn_start")
+        contentParts.unshift(part);
       else contentParts.push(part);
       return true;
     };
@@ -2876,6 +2915,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             ...(nl2a ? { nl2a } : {}),
             ...(workflowStates.length ? { nl2agentStates: workflowStates } : {}),
             stepTokenCounts: [...streamTokenCounts.values()],
+            ...(turnMetrics ? { turnMetrics } : {}),
           },
         },
       };
@@ -2900,7 +2940,11 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
 
         for (const line of lines) {
           const chunk = parseSseChunk(line);
-          if (!chunk) continue;
+          if (!chunk || consumeCreationEvent(chunk)) continue;
+          if (chunk.type === "turn_metrics") {
+            turnMetrics = parseTurnMetricsEvent(chunk.content);
+            continue;
+          }
           if (chunk.type === "status") {
             updateResumeStatus(chunk);
             continue;
@@ -3447,10 +3491,11 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       if (buffer.trim()) {
         const chunk = parseSseChunk(buffer);
         if (chunk?.type === "status") updateResumeStatus(chunk);
+        if (chunk?.type === "turn_metrics") turnMetrics = parseTurnMetricsEvent(chunk.content);
         if (chunk?.type === "token_count") {
           storedTiming = buildTimingFromTokenCount(chunk, streamTokenCounts);
         }
-        if (chunk && chunk.type !== "status") {
+        if (chunk && chunk.type !== "status" && chunk.type !== "turn_metrics" && !consumeCreationEvent(chunk)) {
           if (!isHumanInteractionEvent(chunk)) {
             if (chunk.type === "final_answer") {
               chunk.content = unwrapFinalAnswer(chunk.content);

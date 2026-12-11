@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Strict structural and Jinja validation for Agent prompt templates."""
 
 from collections.abc import Mapping
@@ -8,6 +10,7 @@ from jinja2 import Environment, StrictUndefined, meta
 from .schema import (
     FIELD_VARIABLES,
     FINAL_ANSWER_FIELDS,
+    PORTABLE_SYSTEM_SECTIONS,
     REQUIRED_SYSTEM_SECTIONS,
     SUPPORTED_LANGUAGES,
     SUPPORTED_ROLES,
@@ -18,7 +21,7 @@ _PARSER = Environment(undefined=StrictUndefined, autoescape=False)
 
 
 def validate_agent_prompt_template(
-    *, role: str, language: str, template: Mapping[str, Any],
+    *, role: str, language: str, template: Mapping[str, Any], portable: bool = False,
 ) -> None:
     """Validate one complete role/language prompt template without disclosure."""
     if role not in SUPPORTED_ROLES:
@@ -28,11 +31,15 @@ def validate_agent_prompt_template(
     module = f"{role}_agent"
     if not isinstance(template, Mapping):
         raise ValueError("Agent prompt template is invalid")
-    if set(template) != {"system_sections", module, "final_answer"}:
+    groups = {"system_sections", module}
+    if not portable:
+        groups.add("final_answer")
+    if set(template) != groups:
         raise ValueError("Agent prompt template has unsupported root fields")
 
     sections = template.get("system_sections")
-    if not isinstance(sections, Mapping) or set(sections) != REQUIRED_SYSTEM_SECTIONS:
+    section_fields = PORTABLE_SYSTEM_SECTIONS if portable else REQUIRED_SYSTEM_SECTIONS
+    if not isinstance(sections, Mapping) or set(sections) != section_fields:
         raise ValueError("Agent prompt system_sections are incomplete")
     expected_stage_fields = (
         {"task", "report", "orchestration"}
@@ -42,10 +49,11 @@ def validate_agent_prompt_template(
     stage = template.get(module)
     if not isinstance(stage, Mapping) or set(stage) != expected_stage_fields:
         raise ValueError(f"Agent prompt {module} is incomplete")
-    final_answer = template.get("final_answer")
-    if not isinstance(final_answer, Mapping) or set(final_answer) != FINAL_ANSWER_FIELDS:
-        raise ValueError("Agent prompt final_answer is incomplete")
-    for group in ("system_sections", module, "final_answer"):
+    if not portable:
+        final_answer = template.get("final_answer")
+        if not isinstance(final_answer, Mapping) or set(final_answer) != FINAL_ANSWER_FIELDS:
+            raise ValueError("Agent prompt final_answer is incomplete")
+    for group in sorted(groups):
         for field, value in template[group].items():
             location = f"{group}.{field}"
             if not isinstance(value, str):

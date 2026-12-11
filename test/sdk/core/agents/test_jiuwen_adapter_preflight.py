@@ -113,7 +113,8 @@ def test_read_only_child_keeps_only_approved_bindings(info):
     adapter.validate()
     assert adapter.visible_tool_names == {"read_file"}
     prompt = adapter._compile_context()
-    assert "This parallel delegation is read-only" in prompt
+    assert "这次并行委派为只读" in prompt
+    assert "nexent_execute_python" not in prompt
     assert "emit their individual native tool calls" not in prompt
     assert info.agent_config.tools == [read, upload, helper]
     info.agent_config.tools.append(

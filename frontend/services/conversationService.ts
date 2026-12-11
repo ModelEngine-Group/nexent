@@ -5,6 +5,7 @@ import type { ClarificationResponse } from "@/types/clarification";
 import { API_ENDPOINTS, ApiError, fetchWithErrorHandling } from "./api";
 
 import { chatConfig } from "@/const/chatConfig";
+import { getConversationResourceLimitMessage } from "@/const/errorMessageI18n";
 import type {
   ApiMessageAnnotation,
   ConversationListResponse,
@@ -32,8 +33,7 @@ const fetch = fetchWithAuth;
 
 export const CONVERSATION_PAGE_SIZE = 20;
 
-// This helper function now ALWAYS connects through the current host and port.
-// This relies on our custom `server.js` to handle the proxying in all environments.
+// The browser uses the same public host and port for HTTP and WebSocket connections.
 const getWebSocketUrl = (endpoint: string): string => {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const wsUrl = `${protocol}//${window.location.host}${endpoint}`;
@@ -1289,7 +1289,33 @@ export const conversationService = {
     }
   },
 
-  // Add run agent method
+  async getFirstSubmission(id: string): Promise<{
+    conversation_id: number;
+    run_id: string;
+    status: "queued" | "admitted" | "failed" | "stopped";
+    title?: string | null;
+  } | null> {
+    try {
+      const response = await fetch(API_ENDPOINTS.agent.firstSubmission, {
+        headers: { ...getAuthHeaders(), "Idempotency-Key": id },
+        cache: "no-store",
+      });
+      if (!response.ok) return null;
+      return await response.json();
+    } catch {
+      return null;
+    }
+  },
+
+  async retryFirstSubmission(id: string, body: string) {
+    const response = await fetch(API_ENDPOINTS.agent.run, {
+      method: "POST",
+      headers: { ...getAuthHeaders(), "Idempotency-Key": id },
+      body,
+    });
+    await response.body?.cancel();
+  },
+
   async runAgent(
     params: {
       query: string;
@@ -1333,11 +1359,12 @@ export const conversationService = {
       language?: "zh" | "en";
     },
     signal?: AbortSignal,
-    onConversationId?: (id: string) => void,
+    onConversationId?: (id: string, titleManaged?: boolean) => void,
     onRuntimeMetadataVersion?: (version: number) => void,
     onRunId?: (id: string) => void,
     onWorkbenchConfigVersion?: (version: number) => void,
-    onUserMessage?: (id: number, index: number) => void
+    onUserMessage?: (id: number, index: number) => void,
+    prepareFirstSubmission?: (body: string) => string
   ): Promise<
     ReadableStreamDefaultReader<Uint8Array> | { type: "json"; data: unknown }
   > {
@@ -1448,10 +1475,15 @@ export const conversationService = {
         url = `${url}?${queryParams.toString()}`;
       }
 
+      const body = JSON.stringify(requestParams);
+      const submissionId = prepareFirstSubmission?.(body);
       const response = await fetch(url, {
         method: "POST",
-        headers: getAuthHeaders(),
-        body: JSON.stringify(requestParams),
+        headers: {
+          ...getAuthHeaders(),
+          ...(submissionId ? { "Idempotency-Key": submissionId } : {}),
+        },
+        body,
         signal,
       });
 
@@ -1462,7 +1494,11 @@ export const conversationService = {
 
       const conversationId = response.headers.get("conversation_id");
       if (conversationId && onConversationId) {
-        onConversationId(conversationId);
+        if (response.headers.get("X-Conversation-Title-Managed") === "true") {
+          onConversationId(conversationId, true);
+        } else {
+          onConversationId(conversationId);
+        }
       }
       const runId = response.headers.get("run_id");
       const userId = response.headers.get("X-User-Message-Id");
@@ -1555,6 +1591,15 @@ export const conversationService = {
 
       return response.body.getReader();
     } catch (error: any) {
+      if (error instanceof ApiError) {
+        const limitMessage = getConversationResourceLimitMessage(
+          error,
+          translate
+        );
+        if (limitMessage) {
+          throw new ApiError(error.code, limitMessage, error.details);
+        }
+      }
       if (
         error instanceof ApiError &&
         error.code === "analysis_model_not_available"
