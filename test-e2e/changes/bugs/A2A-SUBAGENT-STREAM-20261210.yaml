@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: A2A-SUBAGENT-STREAM-20261210
+  change_type: bugfix
+  bug_id: A2A-SUBAGENT-STREAM-20261210
+  title: Show streaming A2A output in the delegated Agent card
+  description: Stream remote text previews through the existing child invocation events and confirm one complete result.
+  observed_behavior: Jiuwen accumulates the remote artifact before publishing. Smolagents invokes external Agents using SendMessage even when their card advertises streaming.
+  expected_behavior: Both Cores publish scoped answer previews during eligible streaming calls. One successful completion confirms the same preview slot and returns the full answer to the parent. Failed or interrupted calls never confirm previews.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: Existing collaboration and UI checks compare final results without checking A2A preview order or finalization.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-096, JIUWEN-OUTPUT, JIUWEN-RESOURCES]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [JIUWEN-RESOURCES-D3-002, JIUWEN-OUTPUT-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Streaming HTTP+JSON and JSON-RPC calls publish invocation-scoped deltas before the terminal.
+    - Artifact replacements restart the preview slot, and split internal markup stays out of the public stream.
+    - An error or a missing terminal cannot confirm a successful answer.
+    - Existing non-streaming calls retain their configured transport.
+    test_selectors:
+    - test/sdk/core/agents/test_a2a_subagent_stream.py
+    - test/sdk/core/agents/test_jiuwen_native_a2a.py
+    - test/sdk/core/agents/test_jiuwen_adapter_lifecycle.py
+    - test/backend/utils/test_nexent_output.py
+    reason: Existing runner and output contracts keep their public event types, while targeted regressions assert the new timing and completion behavior.
+  notes: See the A2A preview section in the native collaboration design. D3 uses existing self-contained protocol fixtures and D4 uses the existing scoped browser fixture to verify display and history.

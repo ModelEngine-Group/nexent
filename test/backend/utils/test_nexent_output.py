@@ -141,6 +141,24 @@ def test_child_completes_at_its_boundary_without_completing_parent():
     assert adapter.close()[0]["type"] == "error"
 
 
+def test_remote_answer_previews_are_forwarded_and_confirmed_in_the_same_invocation():
+    adapter = NexentOutputAdapter()
+    child = {"turn_id": "remote", "invocation_id": "child"}
+    for sequence, text in enumerate(("First ", "second"), start=1):
+        preview = event("final_answer", sequence, content=text, answer_phase="delta",
+                        answer_preview=True, step_id="remote-text", **child)
+        projected, = adapter.push(preview)
+        assert projected["content"] == text
+        assert projected["answer_phase"] == "delta" and projected["answer_preview"] is True
+        assert projected["invocation_id"] == "child"
+
+    assert adapter.push(terminal(3, final_content="First second", final_block_ids=[], **child)) == []
+    confirmed, ended = adapter.push({"type": "subagent_end", "content": '{"invocation_id":"child"}'})
+    assert confirmed["type"] == "final_answer" and confirmed["answer_phase"] == "complete"
+    assert confirmed["content"] == "First second" and confirmed["invocation_id"] == "child"
+    assert ended["type"] == "subagent_end" and adapter.close() == []
+
+
 def test_history_is_normalized_once_without_modifying_source_or_interpreting_literal_json():
     literal = json.dumps(terminal(99))
     events = saved([body(), terminal()])

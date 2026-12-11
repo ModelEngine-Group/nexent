@@ -344,10 +344,16 @@ async def test_acceptance_cancellation_and_empty_results_never_leak_to_checkpoin
 
 
 @pytest.mark.asyncio
-async def test_native_transaction_closes_before_summary_and_is_kept_as_a_pair(saved_profile):
+@pytest.mark.parametrize("summary_available", [True, False], ids=["accepted", "empty"])
+async def test_native_transaction_closes_before_summary_and_is_kept_as_a_pair(saved_profile, summary_available, mocker):
     from test_jiuwen_model_service import TOOLS
 
     sender, runtime, model, state = setup_core("jiuwen", saved_profile, (70, 30))
+    statuses = []
+    runtime.context_manager.config.history_summary_status_sink = statuses.append
+    if not summary_available:
+        mocker.patch.object(runtime.context_manager._llm, "generate_summary",
+                            return_value=SimpleNamespace(summary_text=""))
     sender.first_tool_call = True
     messages = [{"role": "user", "content": state.query}]
     native = await model.invoke(messages, tools=TOOLS)
@@ -355,6 +361,12 @@ async def test_native_transaction_closes_before_summary_and_is_kept_as_a_pair(sa
     assert runtime._maintenance_execution is None and sender.summary_count == 0
     runtime.completed_tool("add", "AFTER_ACCEPTED_TOOL", "local", provider_call_id="new-call")
     await asyncio.wrap_future(runtime._maintenance_execution.future)
+    if not summary_available:
+        assert [status["status"] for status in statuses] == ["compacting", "idle"]
+        assert runtime.context_manager._agent_history is None
+        return
+    assert [status["status"] for status in statuses] == ["compacting", "accepted"]
+    assert 0 <= statuses[-1]["history_tokens_after"] < statuses[-1]["history_tokens_before"]
     assert sender.summary_count == 1
     summary = sender.bodies[-1]
     tool_calls = [call for message in summary["messages"] for call in message.get("tool_calls", ())]

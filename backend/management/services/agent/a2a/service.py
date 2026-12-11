@@ -16,7 +16,11 @@ from uuid import uuid4
 from management.db.a2a import repository as a2a_agent_db
 from contracts.constants.constants import PROTOCOL_HTTP_JSON, PROTOCOL_JSONRPC
 from infrastructure.agent_output.a2a import (
-    build_agent_run_event_parts, coalesce_consecutive_events, extract_final_answer,
+    A2AOutput,
+    answer_artifact,
+    build_agent_run_event_parts,
+    coalesce_consecutive_events,
+    extract_final_answer,
 )
 from infrastructure.rdb.client import get_db_session
 from contracts.a2a import A2AAgentCard, A2AAgentCapabilities, A2AAgentProvider
@@ -447,6 +451,9 @@ class A2AServerService:
                     del agent_card[field]
             agent_card.update(card_overrides)
 
+        if use_northbound:
+            agent_card["capabilities"] = {**agent_card["capabilities"], "streaming": True}
+
         return agent_card
 
     def _build_supported_interfaces(self, base_url: str, endpoint_id: str, prefix: str = "/a2a") -> List[Dict[str, Any]]:
@@ -511,6 +518,8 @@ class A2AServerService:
         user_id: Optional[str],
         tenant_id: Optional[str],
         server_agent: Dict[str, Any],
+        *,
+        force_task: bool = False,
     ) -> tuple[Optional[str], Optional[str], bool]:
         """Resolve task_id, context_id, and is_complex flag from parsed A2A message.
 
@@ -522,7 +531,7 @@ class A2AServerService:
         client_task_id = message_obj.get("taskId")
         context_id = message_obj.get("contextId")
         has_history = bool(parsed_message.get("history"))
-        is_complex_request = bool(context_id or has_history or client_task_id)
+        is_complex_request = bool(force_task or context_id or has_history or client_task_id)
 
         if client_task_id:
             existing_task = a2a_agent_db.get_task(client_task_id)
@@ -531,11 +540,13 @@ class A2AServerService:
             if existing_task.get("task_state") in self.TERMINAL_STATES:
                 raise UnsupportedOperationError(f"Task {client_task_id} is already terminated")
             task_id = client_task_id
+            context_id = existing_task.get("context_id") or context_id or task_id
         elif is_complex_request:
             task_id = _generate_task_id()
         else:
             task_id = None
 
+        context_id = context_id or f"ctx_{uuid4().hex}"
         if is_complex_request and not client_task_id:
             a2a_agent_db.create_task(
                 task_id=task_id,
@@ -679,6 +690,8 @@ class A2AServerService:
         token_id: int | None,
         user_id: str | None,
         tenant_id: str | None,
+        *,
+        force_task: bool = False,
     ) -> A2AMessagePreparation:
         server_agent = self._validate_endpoint(endpoint_id)
         version_no = self._published_version_no(server_agent)
@@ -686,7 +699,7 @@ class A2AServerService:
         parsed_message = self.adapter.parse_a2a_message(message)
         message_obj = parsed_message.get("message", {})
         task_id, context_id, is_complex = self._resolve_task_id(
-            parsed_message, endpoint_id, user_id, tenant_id, server_agent,
+            parsed_message, endpoint_id, user_id, tenant_id, server_agent, force_task=force_task,
         )
         context = A2AExecutionContext(
             task_id=task_id or "simple",
@@ -763,23 +776,19 @@ class A2AServerService:
             events = await self._collect_stream_events(stream_response)
             final_answer = self._extract_final_answer(events)
             self._store_agent_response(task_id, final_answer, endpoint_id)
-            raw_parts = self._build_agent_run_event_parts(
-                self._coalesce_consecutive_events(events)
-            )
 
             if prepared.is_complex:
                 return self.adapter.build_a2a_task_response(
                     task_id=task_id,
                     status="TASK_STATE_COMPLETED",
-                    parts=raw_parts or None,
+                    artifacts=[answer_artifact(final_answer)] if final_answer else None,
                     context_id=context_id,
                     timestamp=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
                 )
             else:
                 return self.adapter.build_a2a_message_response(
                     role="ROLE_AGENT",
-                    parts=raw_parts,
-                    text=final_answer if not raw_parts else None,
+                    text=final_answer,
                     context_id=context_id,
                     task_id=task_id
                 )
@@ -821,14 +830,9 @@ class A2AServerService:
             EndpointNotFoundError: If endpoint not found.
             AgentNotEnabledError: If agent is not enabled.
         """
-        prepared = self.prepare_message(endpoint_id, message, token_id, user_id, tenant_id)
+        prepared = self.prepare_message(endpoint_id, message, token_id, user_id, tenant_id, force_task=True)
         task_id, context_id = prepared.task_id, prepared.context_id
-        yield self.adapter.build_a2a_task_event(
-            task_id=task_id or "simple",
-            event_type="taskStatusUpdate",
-            data={"status": {"state": "TASK_STATE_WORKING"}},
-            context_id=context_id,
-        )
+        yield self.adapter.build_a2a_task_response(task_id, "TASK_STATE_WORKING", context_id=context_id)
 
         internal_request = self.build_run_request(prepared)
         try:
@@ -839,41 +843,20 @@ class A2AServerService:
             )
             await self._ensure_runtime_stream_success(stream_response)
 
-            events = []
+            output = A2AOutput()
             event_iterator = self._iter_stream_events(stream_response)
             try:
-                async for chunk_data in event_iterator:
-                    events.append(chunk_data)
-                    yield self.adapter.build_a2a_task_event(
-                        task_id=task_id or "simple",
-                        event_type="taskArtifact",
-                        data={
-                            "artifact": {"parts": self._build_agent_run_event_parts([chunk_data])},
-                            "append": True,
-                            "lastChunk": False,
-                        },
-                        context_id=context_id
-                    )
+                async for event in event_iterator:
+                    update = output.update(event, task_id, context_id)
+                    if update is not None:
+                        yield update
             finally:
                 await event_iterator.aclose()
 
-            final_answer = self._extract_final_answer(events)
-            self._store_agent_response(task_id, final_answer, endpoint_id)
+            self._store_agent_response(task_id, output.finish(), endpoint_id)
 
             yield self.adapter.build_a2a_task_event(
-                task_id=task_id or "simple",
-                event_type="taskArtifact",
-                data={
-                    "artifact": {"parts": []},
-                    "append": True,
-                    "lastChunk": True,
-                },
-                context_id=context_id
-            )
-
-            from datetime import datetime, timezone
-            yield self.adapter.build_a2a_task_event(
-                task_id=task_id or "simple",
+                task_id=task_id,
                 event_type="taskStatusUpdate",
                 data={
                     "status": {
@@ -887,11 +870,14 @@ class A2AServerService:
         except Exception as e:
             logger.error(f"A2A streaming task failed: {e}")
             self._store_error_response(task_id, str(e), endpoint_id)
+            status_message = self.adapter.build_a2a_message_response(
+                text="Agent execution failed", context_id=context_id, task_id=task_id,
+            )["message"]
             yield self.adapter.build_a2a_task_event(
-                task_id=task_id or "simple",
+                task_id=task_id,
                 event_type="taskStatusUpdate",
-                data={"status": {"state": "TASK_STATE_FAILED", "message": str(e)}},
-                context_id=context_id
+                data={"status": {"state": "TASK_STATE_FAILED", "message": status_message}},
+                context_id=context_id,
             )
 
     def get_task(
@@ -936,7 +922,13 @@ class A2AServerService:
         }
         a2a_state = state_map.get(task_state, task_state)
 
-        current_time = task.get("update_time") or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        updated = task.get("update_time")
+        current_time = updated or datetime.now(timezone.utc).isoformat()
+        if isinstance(current_time, str):
+            parsed_time = datetime.fromisoformat(current_time)
+            if parsed_time.tzinfo is None:
+                parsed_time = parsed_time.replace(tzinfo=timezone.utc)
+            current_time = parsed_time.isoformat().replace("+00:00", "Z")
 
         # Build task object
         task_obj = {
@@ -947,19 +939,14 @@ class A2AServerService:
             }
         }
 
-        # Add contextId if available
-        if task.get("context_id"):
-            task_obj["contextId"] = task["context_id"]
+        task_obj["contextId"] = task.get("context_id") or task["id"]
 
         # Add result as artifact if exists
-        result = task.get("result")
-        if result:
-            message = result.get("message", "")
+        result = task.get("result_data")
+        if result and a2a_state == "TASK_STATE_COMPLETED":
+            message = result.get("message")
             if message:
-                task_obj["artifacts"] = [{
-                    "parts": [{"text": str(message)}],
-                    "lastChunk": True
-                }]
+                task_obj["artifacts"] = [answer_artifact(str(message))]
 
         return task_obj
 

@@ -8,7 +8,7 @@ from concurrent.futures import Future
 from contextlib import nullcontext
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import pytest
 from openjiuwen.core.foundation.tool import ToolCard
@@ -213,7 +213,7 @@ async def test_remote_delegate_emits_public_terminal_and_uses_owned_settings(ada
             external.to_a2a_agent_info.return_value, "search", scope=adapter.scope,
             runtime_metadata=info.runtime_metadata, user_context=info.user_context,
             timeout=3, close_timeout=info.mcp_close_timeout_seconds, batch_slots=slots if parallel else None,
-            manager=adapter.manager if parallel else None,
+            manager=adapter.manager if parallel else None, on_preview=ANY,
         )
     events = [json.loads(item) for item in info.observer.message_query]
     terminal, = [event for event in events if event["type"] == ProcessType.RUN_TERMINAL.value]
@@ -221,6 +221,38 @@ async def test_remote_delegate_emits_public_terminal_and_uses_owned_settings(ada
     assert terminal["final_content"] == ("Public reply" if outcome == "answer" else "")
     assert (terminal["error"]["category"] if terminal.get("error") else None) == category
     assert "private response" not in json.dumps(events) and "private response" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_remote_delegate_publishes_preview_without_a_second_body(adapter, mocker):
+    external = SimpleNamespace(name="External", timeout=9, agent_id="remote-id", to_a2a_agent_info=Mock())
+    observer = adapter.run_info.observer
+    mocker.patch.object(adapter, "_collaboration_deadline", return_value=float("inf"))
+
+    async def remote(*args, on_preview, **kwargs):
+        on_preview("First ")
+        on_preview("First second")
+        events = [json.loads(item) for item in observer.message_query]
+        assert [e["content"] for e in events if e["type"] == "final_answer"] == ["First ", "second"]
+        assert not any(e["type"] == "run_terminal" for e in events)
+        return "First second"
+
+    async def invoke_observed(forward, *, task):
+        return await forward(task)
+
+    mocker.patch.object(a2a, "invoke_native_a2a", side_effect=remote)
+    tool = SimpleNamespace(name="remote_lookup", invoke_async=AsyncMock(side_effect=invoke_observed))
+    observer.add_subagent_start("remote-id", "External", invocation_id="child")
+    try:
+        assert await adapter._remote_handler(tool, external)("search") == "First second"
+    finally:
+        observer.add_subagent_end("remote-id", "External", invocation_id="child")
+
+    events = [json.loads(item) for item in observer.message_query if '"sequence"' in item]
+    assert [e["type"] for e in events] == ["final_answer", "final_answer", "run_terminal"]
+    assert all(e["invocation_id"] == "child" for e in events)
+    assert all(e["answer_phase"] == "delta" and e["answer_preview"] for e in events[:2])
+    assert events[-1]["final_content"] == "First second"
 
 
 @pytest.mark.parametrize("mode,completed,stopped,stuck", [

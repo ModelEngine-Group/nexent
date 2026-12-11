@@ -4478,6 +4478,8 @@
   "a2a.service.updateProtocolFailed": "更新协议失败",
   "a2a.service.listServerAgentsFailed": "获取 A2A Server 列表失败",
   "a2a.service.chatFailed": "发送聊天消息失败",
+  "a2a.service.chatCredentialsRequired": "缺少调用凭证或认证项未填齐。请在「已发现列表」的「Agent 认证」中配置后重试。",
+  "a2a.service.chatCredentialsRejected": "目标 Agent 拒绝了调用凭证。请在「已发现列表」的「Agent 认证」中检查凭证是否有效后重试。",
   "collaborativeAgent.internalAgents": "内部 Agent",
   "collaborativeAgent.externalAgents": "外部 Agent",
   "collaborativeAgent.addExternal": "添加外部 Agent",
