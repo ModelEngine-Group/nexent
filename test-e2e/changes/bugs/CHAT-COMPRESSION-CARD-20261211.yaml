@@ -3,10 +3,10 @@ change:
   change_id: CHAT-COMPRESSION-CARD-20261211
   change_type: bugfix
   bug_id: CHAT-COMPRESSION-CARD-20261211
-  title: Show token savings on the context compression card
+  title: Show token estimates on the context compression card
   description: Put each compression result in the corresponding summary card header in live chat and saved history.
   observed_behavior: A turn's token popover shows the latest compression estimate without identifying the summary event that produced it.
-  expected_behavior: The summary card shows the estimated tokens saved and reduction percentage when its event supplies valid before and after counts. Turn metrics alone never create a card or show a compression result.
+  expected_behavior: The summary card shows the estimated before and after token counts and percentage reduction on the right of its header. Turn metrics alone never create a card or show a compression result.
   escaped_stage: production
   coverage_gap:
     type: missing_assertion

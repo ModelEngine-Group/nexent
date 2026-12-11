@@ -16,7 +16,7 @@
     "priority": "P1",
     "status": "active",
     "automation": "automated",
-    "objective": "Turn metrics survive reload, and each context compression card shows its own confirmed token savings and percentage.",
+    "objective": "Turn metrics survive reload, and each context compression card shows its own estimated before and after token counts and percentage reduction.",
     "preconditions": [
       "Use an isolated authorized conversation and a controlled provider or browser fixture."
     ],
@@ -27,11 +27,11 @@
       {
         "order": 1,
         "action": "Send a message that triggers compression, open its statistics, and reload saved history containing cards with and without estimates.",
-        "expected": "Token usage matches after reload, zero and unknown differ, and compression savings appear in the matching card header both live and after reload."
+        "expected": "Token usage matches after reload, zero and unknown differ, and compression estimates appear on the right of the matching card header both live and after reload."
       }
     ],
     "expected_results": [
-      "Token usage matches after reload, zero and unknown differ, and compression savings appear in the matching card header both live and after reload."
+      "Token usage matches after reload, zero and unknown differ, and compression estimates appear on the right of the matching card header both live and after reload."
     ],
     "forbidden_side_effects": [
       "No compression result in the token popover, no card based on turn metrics alone, no duplicate or cross-run metrics, and no invented missing estimates."
@@ -41,7 +41,7 @@
       "Send a message, open its statistics, and reconnect or reload saved history."
     ],
     "final_business_result": [
-      "The matching compression card keeps its savings after reload, and the message footer keeps its token usage statistics."
+      "The matching compression card keeps its estimates after reload, and the message footer keeps its token usage statistics."
     ],
     "failure_evidence": [
       "Sanitized terminal event and browser assertion."
@@ -49,7 +49,7 @@
     "acceptance": [
       {
         "id": "AC-01",
-        "description": "Token usage matches after reload, zero and unknown differ, and only cards with valid compression estimates show token savings and percentage.",
+        "description": "Token usage matches after reload, zero and unknown differ, and only cards with valid compression estimates show before and after counts and percentage reduction on the right of the header.",
         "steps": [
           1
         ],

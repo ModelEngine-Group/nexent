@@ -74,7 +74,11 @@ journey("CHAT-TURN-METRICS-D4-001", async ({ page, contract, expect }) => {
     await expect(page.getByTestId("turn-metrics")).toContainText("0%");
     const cardHeader = page.locator("summary").filter({ hasText: label("taskWindow.historySummary.title") });
     await expect(cardHeader).toHaveCount(1);
-    await expect(cardHeader).toContainText("约减少 12,000 Token（75%）");
+    const estimate = cardHeader.getByText("约 16,000 → 4,000 Token（−75%）", { exact: true });
+    await expect(estimate).toBeVisible();
+    const headerBox = (await cardHeader.boundingBox())!;
+    const estimateBox = (await estimate.boundingBox())!;
+    expect(headerBox.x + headerBox.width - estimateBox.x - estimateBox.width).toBeLessThanOrEqual(2);
     await expect(page.getByText("Completed context summary", { exact: true })).toBeHidden();
     await cardHeader.click();
     await expect(page.getByText("Completed context summary", { exact: true })).toBeVisible();

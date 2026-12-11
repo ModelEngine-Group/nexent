@@ -186,35 +186,35 @@ const HistorySummaryCard: FC<{ data: HistorySummaryData }> = ({ data }) => {
   if (!markdown) return null;
   const before = data.history_tokens_before;
   const after = data.history_tokens_after;
-  const hasSavings =
+  const hasCompressionEstimate =
     typeof before === "number" &&
     typeof after === "number" &&
     Number.isSafeInteger(before) &&
     Number.isSafeInteger(after) &&
     after >= 0 &&
     before > after;
+  const numberFormat = new Intl.NumberFormat(i18n.language);
   return (
     <details className="my-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm">
       <summary className="flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 font-medium">
         <FileTextIcon className="size-4 shrink-0" aria-hidden="true" />
         {t("taskWindow.historySummary.title")}
-        {hasSavings && (
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {t("taskWindow.historySummary.tokensSaved", {
-              tokens: new Intl.NumberFormat(i18n.language).format(
-                before - after
-              ),
-              percent: new Intl.NumberFormat(i18n.language, {
-                style: "percent",
-                maximumFractionDigits: 1,
-              }).format((before - after) / before),
-            })}
-          </span>
-        )}
         {typeof data.covered_through_message_id === "number" && (
           <span className="text-xs font-normal text-muted-foreground">
             {t("taskWindow.historySummary.coveredThrough", {
               id: data.covered_through_message_id,
+            })}
+          </span>
+        )}
+        {hasCompressionEstimate && (
+          <span className="ml-auto text-right text-xs text-muted-foreground tabular-nums">
+            {t("taskWindow.historySummary.compressionEstimate", {
+              before: numberFormat.format(before),
+              after: numberFormat.format(after),
+              percent: new Intl.NumberFormat(i18n.language, {
+                style: "percent",
+                maximumFractionDigits: 1,
+              }).format((before - after) / before),
             })}
           </span>
         )}

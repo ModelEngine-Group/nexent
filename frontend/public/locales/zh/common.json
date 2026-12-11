@@ -804,7 +804,7 @@
   "chatStreamHandler.maxStepsNotification": "已达到最大步数限制（{{completedSteps}} 步）。",
   "chatStreamHandler.parseMaxStepsDataFailed": "解析最大步数数据失败:",
   "taskWindow.historySummary.title": "上下文已压缩",
-  "taskWindow.historySummary.tokensSaved": "约减少 {{tokens}} Token（{{percent}}）",
+  "taskWindow.historySummary.compressionEstimate": "约 {{before}} → {{after}} Token（−{{percent}}）",
   "taskWindow.historySummary.compacting": "正在压缩上下文…",
   "taskWindow.historySummary.coveredThrough": "覆盖至消息 {{id}}",
   "taskWindow.historySummary.trigger": "触发原因：{{trigger}}",
