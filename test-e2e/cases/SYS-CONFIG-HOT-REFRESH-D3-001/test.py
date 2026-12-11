@@ -225,7 +225,7 @@ def test_repeat_and_concurrent_migration_preserve_user_values():
                 "FROM nexent.sys_configuration_t WHERE delete_flag = 'N'"
             )
         ).one()
-    assert (count, tenant_limit) == (18, 100)
+    assert (count, tenant_limit) == (19, 100)
     with engine.connect() as connection:
         assert connection.execute(
             text(

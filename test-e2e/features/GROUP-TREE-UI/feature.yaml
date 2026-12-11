@@ -14,27 +14,34 @@ feature:
   business_rules:
   - rule_id: GROUP-TREE-UI-RULE-001
     description: The tab position is unchanged; content becomes a left organization tree and
-      right selected-group detail, with a top search box and a "new group" button.
+      right selected-group detail, with a top search box, a refresh button and a "new group"
+      button. Activating the tab and pressing refresh re-read the tree and the member lists,
+      so membership changes made on the Users tab are shown here.
   - rule_id: GROUP-TREE-UI-RULE-002
     description: The tree shows all tenant groups by level with expand/collapse, a direct
       member count per node and hover actions (new child, edit, move, delete). Same-name groups
       are distinguished by position. Search highlights matches and auto-expands their path. The
-      right detail shows name, level, full path, direct member count, child count and the
-      "members" / "resources granted to this group" tabs.
+      right detail shows name, level, full path, direct member count, child count and, when
+      the group has child groups, the member total including them, and the "members" /
+      "resources granted to this group" tabs.
   - rule_id: GROUP-TREE-UI-RULE-003
-    description: Creation is a two-step drawer. Step 1 requires a name, optional description and
-      an optional parent selected from a group-tree dropdown showing the full path (none = top
-      level). Step 2 binds users (skippable), searchable by email/name, showing email/name/role;
+    description: Creation is a two-step drawer. Step 1 requires a name (trimmed, 1 to 100
+      characters, without "/"), optional description and an optional parent selected from a
+      group-tree dropdown showing the full path (none = top level). Step 2 binds users
+      (skippable), searchable by email and, when CAS sign-in is enabled, by name, showing email,
+      name when CAS sign-in is enabled, and role;
       checked users join while keeping their existing groups. Submit creates the group and binds
       checked users in one backend transaction.
   - rule_id: GROUP-TREE-UI-RULE-004
     description: The new-child action opens the same creation drawer with the parent preselected.
-      Edit changes name/description; rename is checked by the backend under the sibling-name rule.
+      Edit changes name/description under the name rules of creation; rename is checked by the
+      backend under the sibling-name rule.
   - rule_id: GROUP-TREE-UI-RULE-005
     description: Move supports drag and dialog. In the dialog the moving group and its current
       parent are greyed out and unselectable; backend rejection reasons show in the dialog. On
       drag rejection the node returns to its original position with the reason. Dropping on blank
-      space outside the tree makes the group top level. Non-managers see neither the top "new
+      space outside the tree, or ticking the dialog's "move to top level" choice, makes the group
+      top level. Non-managers see neither the top "new
       group" button nor the four node actions.
   - rule_id: GROUP-TREE-UI-RULE-006
     description: Delete first opens a confirmation stating that resources granted to the group
@@ -48,6 +55,7 @@ feature:
   source:
     requirement_ids:
     - GROUP-HIERARCHY-20261208
+    - GROUP-HIERARCHY-20261210
     notes: SDD handoff package group-hierarchy/management-group-tree-ui. All rules are accepted
       manually in the browser with archived screenshots (reply 10); no automated stage applies.
       Per-rule automation exclusion rationale is recorded in the requirement change record. The

@@ -4,7 +4,7 @@ module: GROUP-TREE-UI
 case:
   case_id: GROUP-TREE-UI-TAB-D4-001
   feature_id: GROUP-TREE-UI
-  requirement_ids: [GROUP-HIERARCHY-20261208]
+  requirement_ids: [GROUP-HIERARCHY-20261208, GROUP-HIERARCHY-20261210]
   business_rule_ids:
   - GROUP-TREE-UI-RULE-001
   - GROUP-TREE-UI-RULE-002
@@ -33,15 +33,17 @@ case:
   steps:
   - order: 1
     action: Open resource management -> user groups and confirm the tab position is unchanged with a left
-      organization tree, right detail, top search box and "new group" button.
+      organization tree, right detail, top search box, refresh button and "new group" button.
     expected: Layout matches RULE-001; screenshot archived.
   - order: 2
     action: Expand/collapse the tree, check per-node direct member counts and hover actions, select each of two
       same-name groups, and search a shared name fragment.
     expected: Both same-name groups show with their distinct full paths in the detail; search highlights both and
-      auto-expands their paths; detail shows name, level, full path, direct member count, child count and the two tabs.
+      auto-expands their paths; detail shows name, level, full path, direct member count, child count, the member
+      total including child groups (for a group that has child groups) and the two tabs.
   - order: 3
-    action: Open the creation drawer, fill step 1 (name required, description optional, parent dropdown showing the
+    action: Open the creation drawer, fill step 1 (name required, trimmed, at most 100 characters and without "/",
+      description optional, parent dropdown showing the
       full path), advance to step 2, search and check users, and submit; also submit with step 2 skipped.
     expected: Two-step drawer behaves per RULE-003; checked users join while keeping existing groups; skipping step 2
       still creates the group.
@@ -53,7 +55,8 @@ case:
     action: Move a group by drag and by dialog; attempt an invalid move (onto its descendant) and a drop on blank space;
       view the tab as a non-manager.
     expected: Invalid moves show the backend reason and the dragged node returns to its original position; blank-space drop
-      makes the group top level; the dialog greys out the moving group and its current parent; non-managers see no create
+      and the dialog's "move to top level" choice make the group top level; the dialog greys out the moving group and its
+      current parent; non-managers see no create
       button or node actions.
   - order: 6
     action: Delete a group with members and a group with children, confirming the prompt text; then delete an empty group.
