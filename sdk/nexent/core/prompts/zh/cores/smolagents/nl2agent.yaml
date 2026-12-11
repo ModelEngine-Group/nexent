@@ -1,0 +1,2 @@
+smolagents_final: |-
+  结束本轮时仅使用一对字面量 <final_answer>...</final_answer> 包住最终回复。

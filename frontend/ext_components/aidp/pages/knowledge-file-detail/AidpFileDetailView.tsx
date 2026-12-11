@@ -25,9 +25,9 @@ import styles from "./AidpFileDetail.module.css";
 
 const AidpPdfViewer = dynamic(
   () =>
-    import("../knowledge-files/AidpPdfRenderer").then(
-      (module) => module.AidpPdfRenderer
-    ),
+    import("../knowledge-files/AidpPdfRenderer").then((module) => ({
+      default: module.AidpPdfRenderer,
+    })),
   { ssr: false }
 );
 

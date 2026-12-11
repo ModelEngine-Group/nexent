@@ -271,7 +271,10 @@ async def link_installed_resource(scope: ResourceScope, request: ResourceLinkReq
             "nl2agent-linked-mcp", get_mcp_record_by_id_and_tenant, request.resource_id, scope.tenant_id,
             lane="control-io", owner="services.nl2agent_resource_flow",
         )
-        service_name = mcp.get("mcp_name") if mcp and mcp.get("created_by") == scope.user_id else None
+        service_name = mcp.get("mcp_name") if (
+            mcp and mcp.get("created_by") == scope.user_id
+            and (not request.user_confirmed or mcp.get("enabled") is True)
+        ) else None
         linked = [
             item["candidate_ref"] for item in installed
             if service_name and item["source"] == "MCP_TOOL" and item.get("mcp_service_name") == service_name
@@ -308,8 +311,12 @@ async def link_installed_resource(scope: ResourceScope, request: ResourceLinkReq
             return {**current, "pending_links": pending}
         requirements = {**current["requirements"]}
         row = {**requirements[request.requirement_id]}
-        row["linked_refs"] = list(dict.fromkeys([*row.get("linked_refs", []), *linked]))
-        row["needs_link_verification"] = True
+        if request.user_confirmed:
+            selected = {item["candidate_ref"]: item for item in installed if item["candidate_ref"] in linked}
+            flow.confirm_installed_resources(row, selected)
+        else:
+            row["linked_refs"] = list(dict.fromkeys([*row.get("linked_refs", []), *linked]))
+            row["needs_link_verification"] = True
         requirements[request.requirement_id] = row
         return {**current, "requirements": requirements}
 

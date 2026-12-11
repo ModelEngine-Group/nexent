@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: NL2AGENT-USER-CONFIRMED-COVERAGE-20261209
+  change_type: requirement
+  requirement_id: NL2AGENT-USER-CONFIRMED-COVERAGE-20261209
+  title: Use resources added from a requirement as user-confirmed coverage
+  description: Confirm an available Skill or MCP resource against its originating requirement and automatically open the refreshed binding card.
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-045]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [NL2A-SKILL-CREATE-D3-001, NL2A-SKILL-IMPORT-D3-001, NL2A-MCP-CREATE-D3-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - User-confirmed links apply only to a current concrete requirement and visible resources.
+    - Skill and MCP save callbacks advance the existing card automatically and retry linking after failure.
+    reason: Keep authorization and card-state coverage alongside frontend continuation and real persistence tests.
+    test_selectors:
+    - test/backend/services/test_nl2agent_resource_links.py
+    - test/backend/services/test_nl2agent_resource_flow.py
+    - test/backend/services/test_nl2agent_unified_card.py
+    - test/backend/app/test_nl2agent_resource_operations.py
+    - frontend/tests/workbench/Nl2AgentRequirementCoverage.test.tsx
+    - frontend/tests/workbench/Nl2AgentUnifiedCard.test.tsx
+    - frontend/tests/workbench/Nl2AgentUnifiedBinding.test.tsx
+  notes: >-
+    SPEC: ../nexent-doc/nexent/nl2agent-resource-recommendation-flow/.
+    F-045 routes to Agent configuration. Existing formal cases own their database
+    schema, Redis keys, skill files and MCP listener.

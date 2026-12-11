@@ -241,17 +241,23 @@ def test_runtime_output_roundtrip(monkeypatch,tmp_path,protocol,resource):
         assert "<final_answer>" not in assistant["message_content"]
 
 
-@pytest.mark.parametrize("protocol", ["native", "text"])
-def test_clarification_terminal_history_before_and_after_submission(monkeypatch, protocol):
+@pytest.mark.parametrize(("protocol", "scenario"), [
+    ("native", "clarify"),
+    ("text", "clarify"),
+    ("native", "clarify_text_options"),
+])
+def test_clarification_terminal_history_before_and_after_submission(monkeypatch, protocol, scenario):
     from infrastructure.rdb.client import get_db_session
     from management.db.models import ConversationMessage, ConversationMessageUnit
     from management.db.conversation.repository import create_conversation_message, get_conversation_history
     from management.services.conversation.service import get_conversation_history_service
 
     with context_database(monkeypatch):
-        info, state, output = asyncio.run(run_worker(monkeypatch, protocol, "clarify"))
+        info, state, output = asyncio.run(run_worker(monkeypatch, protocol, scenario))
         assert info.run_result.status == "completed" and info.run_result.end_reason == "awaiting_input"
-        assert len(state["requests"]) == 1 and not state["tool_calls"]
+        assert len(state["requests"]) == (2 if scenario == "clarify_text_options" else 1)
+        assert not state["tool_calls"]
+        assert sum(event["type"] == "human_interaction" for event in output) == 1
         assistant, saved, _ = asyncio.run(persist_output(monkeypatch, info, output))
 
         def check_waiting(record):
@@ -280,6 +286,8 @@ def test_clarification_terminal_history_before_and_after_submission(monkeypatch,
         check_public_history()
         card = next(u for u in assistant["units"] if u["unit_type"] == "human_interaction")
         form = json.loads(json.loads(card["unit_content"])["content"])
+        assert form["questions"][0]["type"] == "text"
+        assert form["questions"][0]["options"] == [] and form["questions"][0]["allow_other"] is False
         create_conversation_message({"conversation_id": info.conversation_id, "message_idx": 2, "role": "user",
             "content": "Birth date supplied", "clarification_response": {
                 "schema_version": 1, "form": form,

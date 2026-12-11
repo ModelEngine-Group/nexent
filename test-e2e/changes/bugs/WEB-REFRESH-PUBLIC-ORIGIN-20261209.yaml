@@ -1,0 +1,31 @@
+schema_version: '1.0'
+change:
+  change_id: WEB-REFRESH-PUBLIC-ORIGIN-20261209
+  change_type: bugfix
+  bug_id: WEB-REFRESH-PUBLIC-ORIGIN-20261209
+  title: 按公开来源校验浏览器会话续期
+  description: 浏览器使用标准端口访问 Web，或部署使用显式配置的公开来源时，可以在同一来源续期。
+  observed_behavior: 浏览器从标准 HTTPS 入口发送同源刷新请求时，Gateway 因只允许端口 3000 和 30000 而返回 403。
+  expected_behavior: 同源校验按公开协议、主机和有效端口比较，默认端口与其省略形式等价，来源不匹配时拒绝刷新。
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_boundary
+    description: 原用例只允许提供 3000 或 30000 端口的 Web 地址，缺少标准 HTTPS 入口和同主机异端口的验证。
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-173]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [WEB-STATIC-ENTRY-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors: [test/backend/gateway/test_browser_session.py, test/backend/gateway/test_browser_auth.py, test/backend/gateway/test_configuration.py]
+    behaviors:
+    - 识别默认端口及显式配置的公开来源，拒绝协议、主机或有效端口不匹配的刷新请求。
+    reason: Gateway 单测独立覆盖来源比较边界，D3 通过真实 Web 入口检查登录、续期和拒绝响应。
+  notes: 复用 deploy-nginx-static-web 的 AC-03，https-root 通过真实 443 入口验证显式及省略默认端口的 Origin。账号、会话及测试资源按原用例清理。

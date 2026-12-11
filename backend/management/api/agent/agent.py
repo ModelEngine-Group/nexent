@@ -72,9 +72,13 @@ from management.services.agent.versions import (
     get_published_agent_for_chat,
     list_published_agents_impl,
     list_published_discovery_page,
+    list_agent_monitoring_statuses,
 )
-from management.services.permission.identity.session import get_current_user_info, get_current_user_id, verify_internal_runtime_jwt
-from permissions.resource_access import resource_read_tenant
+from management.services.permission.identity.session import (
+    get_current_user_context, get_current_user_info, get_current_user_id, verify_internal_runtime_jwt,
+)
+from permissions.models import CurrentUser
+from permissions.resource_access import require_inventory_scope, resource_read_tenant
 
 agent_config_router = APIRouter(prefix="/agent")
 
@@ -638,10 +642,21 @@ async def list_all_agent_info_api(
     authorization: Optional[str] = Header(None),
     request: Request = None,
     include_version_label: bool = Query(False, description="Include current version display label"),
+    monitoring_status_only: bool = Query(False, description="Read tenant monitoring statuses only"),
 ):
     """
     list all agent info
     """
+    if monitoring_status_only is True:
+        user_id, auth_tenant_id, roles = await run_management_read(
+            "agent-list-identity", get_current_user_context, authorization,
+        )
+        tenant = require_inventory_scope(
+            CurrentUser(user_id, auth_tenant_id, roles[0], roles=roles), tenant_id or auth_tenant_id,
+        )
+        statuses = await run_management_read("agent-monitoring-statuses", list_agent_monitoring_statuses, tenant)
+        return {"data": statuses}
+
     label_options = {"include_version_label": True} if include_version_label is True else {}
     try:
         user_id, auth_tenant_id, _ = await run_management_read(

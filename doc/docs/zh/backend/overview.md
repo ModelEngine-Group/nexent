@@ -181,14 +181,14 @@ backend/
 sequenceDiagram
     autonumber
     participant U as 用户
-    participant F as 前端 Next.js
+    participant F as React 前端
     participant A as 应用层 apps
     participant S as 服务层 services
     participant G as 智能体层 agents 与 SDK
     participant D as 数据层 database
 
     U->>F: 发起操作或提问
-    F->>A: HTTP 请求（网关前缀 /api）
+    F->>A: 通过 Nginx 和 Gateway 发送浏览器 API 请求（/api）
     A->>A: 参数校验、鉴权与租户隔离
     A->>S: 调用业务逻辑
     S->>D: 读写业务数据

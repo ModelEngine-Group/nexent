@@ -37,8 +37,7 @@ config:
     mcpServer: "http://nexent-mcp:5011"
     mcpManagementServer: "http://nexent-mcp:5015"
     dataProcessService: "http://nexent-data-process:5012/api"
-    northboundServer: "http://nexent-gateway:5013/api"
-    northboundExternalUrl: "" # Set this to the public-facing URL for external A2A clients. Example: https://api.yourdomain.com/api or http://your-public-ip:5013/api
+    northboundExternalUrl: "" # Optional public base URL for Agent Cards and file links. Empty lets cards use the request entry point. Example: https://example.com/team/web
   postgres:
     host: "nexent-postgresql"
     user: "root"
@@ -152,14 +151,14 @@ config:
     gdeClientSecret: ""
     sslVerify: "true"
     caBundle: ""
-    callbackBaseUrl: "http://localhost:30000"
+    callbackBaseUrl: ""
     # Supported values: disabled, button, force.
     loginMode: "button"
   cas:
     enabled: "false"
     serverUrl: ""
     validatePath: "/p3/serviceValidate"
-    callbackBaseUrl: "http://localhost:30000"
+    callbackBaseUrl: ""
     # Supported values:
     # - disabled: disable CAS login entry and automatic CAS redirects.
     # - button: show CAS as an optional login entry.

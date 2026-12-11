@@ -131,7 +131,7 @@ def _agent_options(resource, language, sandbox_enabled):
         if any(item.get("id") in EXECUTOR_CONTEXT_IDS for item in items):
             raise ValueError("Executor context must be rendered by Runtime")
         role = "manager" if resource.subagents or resource.external_a2a else "managed"
-        composer = AgentPromptComposer(AgentPromptBundle.from_resource(role=role, language=language))
+        composer = AgentPromptComposer(AgentPromptBundle.from_resource(role=role, language=language, portable=True))
         context = composer.executor_context_item(
             sandbox_workspace_enabled=sandbox_enabled,
             restricted_python_authorized_imports=None if sandbox_enabled else get_local_python_authorized_imports(),

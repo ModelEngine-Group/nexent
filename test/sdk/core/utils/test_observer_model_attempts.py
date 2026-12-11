@@ -48,6 +48,18 @@ def test_cmsr_003_new_attempt_never_inherits_failed_attempt_identity():
     assert events[-1]["phase"] == "commit"
 
 
+def test_native_skill_attempt_keeps_rollback_identity():
+    observer = MessageObserver(lang="en")
+    observer.add_message("skill-creator", ProcessType.MODEL_ATTEMPT_CONTROL, "", runtime_envelope={
+        "schema_version": 1, "runtime_mode": "native_agent", "agent_core": "jiuwen",
+        "turn_id": "turn", "sequence": 3, "phase": "rollback", "attempt_id": "candidate",
+    })
+
+    [event] = _events(observer)
+    assert event["type"] == "model_attempt_control"
+    assert event["phase"] == "rollback" and event["attempt_id"] == "candidate"
+
+
 def test_cmsr_004_terminal_error_keeps_string_content_and_stable_metadata():
     observer = MessageObserver(lang="en")
     observer.add_message(

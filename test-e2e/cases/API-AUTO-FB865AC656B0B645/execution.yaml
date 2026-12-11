@@ -4,9 +4,13 @@ implementations:
 - framework: pytest
   file: test.py
   selector: API-AUTO-FB865AC656B0B645
-notes: V5 source binding migrated; runtime parity is not yet certified.
+  profiles: [mock]
+acceptance_bindings:
+  AC-05: [test_super_admin_project_config_asset_persistence]
+  AC-FILES: [test_fixed_brand_files_survive_restart_and_follow_volume_edits, test_concurrent_project_edits_preserve_independent_fields]
 preparation:
   families: []
-  anchors: true
+  anchors: false
   special_assets: false
   d4_groups: []
+notes: Uses a locally built Web image, temporary branding data, two short-lived HTTP servers and a case-owned container. A loopback-only test listener on port 5013 forwards the fixed Gateway address to the real Gateway on its temporary port. Only the identity repository is controlled. The fixture removes the container and stops both HTTP servers on failure and success.

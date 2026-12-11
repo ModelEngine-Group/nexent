@@ -23,6 +23,8 @@ journey("PW-A2A-PUBLISH-01", async (context) => {
   let editorUrl = "";
   let agentId = 0;
   let endpoint = "";
+  let webA2ABase = "";
+  let cardUrl = "";
   let version = "";
   let card: any;
   let called = false;
@@ -148,29 +150,20 @@ journey("PW-A2A-PUBLISH-01", async (context) => {
         return "published a real version and captured its dynamic A2A endpoint";
       },
       async () => {
-        const response = await page.request.get(
-          `/api/a2a/management/agents/${agentId}/settings`,
-        );
+        const webBase = await page.evaluate(() => document.baseURI);
+        const response = await page.request.get(new URL(`api/a2a/management/agents/${agentId}/settings`, webBase).href);
         expect(response.status()).toBe(200);
         const row = (await response.json()).data;
         expect(row.endpoint_id).toBe(endpoint);
         expect(String(row.version)).toBe(version);
         await publicationPage.assertLanding(editorUrl);
-        await expect(
-          publicationPage.content.getByLabel("Agent Card URL", { exact: true }),
-        ).toHaveValue(`/nb/a2a/${endpoint}/.well-known/agent-card.json`);
-        await expect(
-          publicationPage.content.getByLabel("本地开发 Docker", {
-            exact: true,
-          }),
-        ).toHaveValue("http://localhost:5013/api");
-        await expect(
-          publicationPage.content.getByLabel("本地开发 K8s", { exact: true }),
-        ).toHaveValue("http://localhost:30013/api");
+        webA2ABase = new URL(`nb/a2a/${encodeURIComponent(endpoint)}`, webBase).href;
+        const cardField = publicationPage.content.getByLabel("Agent Card URL", { exact: true });
+        await expect(cardField).toHaveValue(`${webA2ABase}/.well-known/agent-card.json`);
+        cardUrl = await cardField.inputValue();
         expect(row.supported_interfaces.length).toBeGreaterThan(0);
         for (const entry of row.supported_interfaces) {
           if (/http\+json|httprest/i.test(entry.protocolBinding)) {
-            const base = entry.url.replace(/\/$/, "");
             for (const path of [
               "/message:send",
               "/message:stream",
@@ -178,13 +171,13 @@ journey("PW-A2A-PUBLISH-01", async (context) => {
             ])
               await expect(
                 publicationPage.content
-                  .getByText(`${base}${path}`, { exact: false })
+                  .getByText(`${webA2ABase}${path}`, { exact: false })
                   .last(),
               ).toBeVisible();
           } else if (/json-?rpc/i.test(entry.protocolBinding)) {
             await expect(
               publicationPage.content
-                .getByText(entry.url, { exact: false })
+                .getByText(`${webA2ABase}/v1`, { exact: false })
                 .last(),
             ).toBeVisible();
             await expect(
@@ -195,11 +188,13 @@ journey("PW-A2A-PUBLISH-01", async (context) => {
             ).toBeVisible();
           }
         }
-        return "A2A registration, displayed card and advertised interface endpoints agree";
+        return "A2A discovery and supported protocol URLs use the Web address and the registered endpoint ID";
       },
       async () => {
         card = await a2aProbe([
           "card",
+          "--card-url",
+          cardUrl,
           "--endpoint",
           endpoint,
           "--version",
@@ -209,15 +204,15 @@ journey("PW-A2A-PUBLISH-01", async (context) => {
       },
       async () => {
         expect(String(card.version)).toBe(version);
-        expect(card.interfaces.length).toBeGreaterThan(0);
-        expect(
-          card.interfaces.some((row: any) => row.url.includes(endpoint)),
-        ).toBe(true);
-        return "the Card exposes this exact endpoint and published version";
+        expect(card.interfaces.map((row: { protocolBinding: string }) => row.protocolBinding))
+          .toEqual(expect.arrayContaining(["HTTP+JSON", "JSONRPC"]));
+        return "the independent client verified both advertised URLs against the expected public base and version";
       },
       async () => {
         const result = await a2aProbe([
           "call",
+          "--card-url",
+          cardUrl,
           "--endpoint",
           endpoint,
           "--version",
@@ -256,7 +251,7 @@ journey("PW-A2A-PUBLISH-01", async (context) => {
           .click();
         await expect(
           publicationPage.content.getByLabel("Agent Card URL", { exact: true }),
-        ).toHaveValue(`/nb/a2a/${endpoint}/.well-known/agent-card.json`);
+        ).toHaveValue(`${webA2ABase}/.well-known/agent-card.json`);
         await expect(
           publicationPage.content.getByText("接入信息加载失败，请重试。", {
             exact: true,
@@ -280,7 +275,7 @@ journey("PW-A2A-PUBLISH-01", async (context) => {
         await publicationPage.assertLanding(editorUrl);
         await expect(
           publicationPage.content.getByLabel("Agent Card URL", { exact: true }),
-        ).toHaveValue(`/nb/a2a/${endpoint}/.well-known/agent-card.json`);
+        ).toHaveValue(`${webA2ABase}/.well-known/agent-card.json`);
         return "404 guidance and retry recovery preserved correct access details";
       },
     ],

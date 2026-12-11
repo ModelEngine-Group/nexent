@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-707-rows",
+  "revision": "generated-724-rows",
   "routes": [
     {
       "method": "GET",
@@ -1901,6 +1901,17 @@
       "target": "management",
       "source": "backend/management/api/configuration/config_sync.py",
       "route_id": "route-e415a1e443c55bc9",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/config/project-config",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-2ba592ac71a5e39f",
       "credential_kinds": [
         "session"
       ]
@@ -6824,6 +6835,182 @@
       "route_id": "route-766cca773d9f409e",
       "credential_kinds": [
         "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/web_branding/assets/browser-tab-logo.jpg",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-8ab4ad2427a7fc30",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/browser-tab-logo.jpg",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-63aecee092a548b1",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/web_branding/assets/browser-tab-logo.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-59d3f62f17f1f3bd",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/browser-tab-logo.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-103a24ba53daab8d",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/web_branding/assets/home-logo.jpg",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-b29b4c390adf76b8",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/home-logo.jpg",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-bd5d0d4f6685a515",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/web_branding/assets/home-logo.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-a284df3842e50cb1",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/home-logo.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-c4d42337ce26a4b6",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/web_branding/assets/locales/en/custom.json",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-6fd26cbec56bf5fb",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/locales/en/custom.json",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-be1bf4b5a29e7eb7",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/web_branding/assets/locales/zh/custom.json",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-5e74826e58942ad2",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/locales/zh/custom.json",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-7767a55efd9aa6e7",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/web_branding/assets/modelengine-logo.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-6e25d4ee70983918",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/modelengine-logo.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-f83b13c4654d1890",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/web_branding/assets/modelengine-logo2.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-be5cd87613be9573",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/modelengine-logo2.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-b2d1d5a11fb5ad7d",
+      "credential_kinds": [
+        "anonymous"
       ]
     },
     {

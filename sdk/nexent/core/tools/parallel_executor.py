@@ -16,20 +16,10 @@ class ParallelExecutorTool(Tool):
     tool_sign = None
     description = (
         "Run independent available tools or sub-agents in parallel. "
-        "Dependent calls must run sequentially. Example:\n"
-        "<code>\n"
-        "# Search KB-A and KB-B concurrently\n"
-        'parallel_executor(tasks=[(knowledge_base_search, {"query": "test", "index_names": ["KB-A"]}, "kb_a"), '
-        '(knowledge_base_search, {"query": "test", "index_names": ["KB-B"]}, "kb_b")])\n'
-        "</code>"
+        "Dependent calls must run sequentially."
     )
     description_zh = (
-        "并行执行多个互不依赖的可用工具或子智能体调用。有依赖的调用须串行执行。示例：\n"
-        "<code>\n"
-        "# 并发调用知识库工具检索知识库 KB-A 与 KB-B\n"
-        'parallel_executor(tasks=[(knowledge_base_search, {"query": "test", "index_names": ["KB-A"]}, "kb_a"), '
-        '(knowledge_base_search, {"query": "test", "index_names": ["KB-B"]}, "kb_b")])\n'
-        "</code>"
+        "并行执行多个互不依赖的可用工具或子智能体调用。有依赖的调用须串行执行。"
     )
     inputs = {
         "tasks": {
@@ -88,7 +78,6 @@ class ParallelExecutorTool(Tool):
         self.default_timeout_seconds = default_timeout_seconds
         self.execution_lane = execution_lane
         self.inputs = self.inputs_for_timeout(default_timeout_seconds)
-        self.description_zh = self.description_zh.replace("默认120秒", f"默认{default_timeout_seconds}秒")
 
     def forward(self, tasks, timeout: float | None = None, max_workers: int = DEFAULT_PARALLEL_TASK_WORKERS):
         """Execute the tasks in parallel.
