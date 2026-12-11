@@ -103,9 +103,8 @@ export function DeploymentProvider({ children }: { children: ReactNode }) {
 
   const isDeploymentReady =
     !isAuthChecking && (!isAuthenticated || deployment !== undefined);
-  // Anonymous visitors never received deployment config before the anonymous
-  // fetch was introduced; keep every pre-existing field at its guest default
-  // and apply only the new enable_invitation flag.
+  // Guests use the app version and invitation state from the public response.
+  // Other deployment settings keep their guest defaults.
   const authenticatedDeployment = isAuthenticated ? deployment : undefined;
   const enableAidpKnowledge =
     authenticatedDeployment?.enable_aidp_knowledge ?? false;
@@ -117,7 +116,7 @@ export function DeploymentProvider({ children }: { children: ReactNode }) {
         agentCore: authenticatedDeployment?.agent_core ?? "smolagents",
         isSpeedMode: false,
         isDeploymentReady,
-        appVersion: authenticatedDeployment?.app_version || APP_VERSION,
+        appVersion: deployment?.app_version || APP_VERSION,
         deploymentVersion: authenticatedDeployment?.deployment_version ?? "",
         enableAidpKnowledge,
         enableAgentWorkbench:
