@@ -969,6 +969,7 @@
   "agent.debug.maximize": "Maximize debug",
   "agent.debug.restore": "Restore debug layout",
   "agent.debug.title": "Agent Debug",
+  "agent.debug.permissionDenied": "You do not have permission to debug this agent.",
   "agent.noEditPermission": "No permission to edit this agent",
   "agent.prompts.noPermission": "You do not have permission to view prompts.",
   "mcpConfig.permission.noEdit": "No permission to edit MCP",

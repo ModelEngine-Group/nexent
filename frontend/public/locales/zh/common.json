@@ -968,6 +968,7 @@
   "agent.debug.maximize": "全屏调试",
   "agent.debug.restore": "还原调试布局",
   "agent.debug.title": "智能体调试",
+  "agent.debug.permissionDenied": "您没有权限调试此智能体。",
   "agent.noEditPermission": "无智能体编辑权限",
   "agent.prompts.noPermission": "您无权查看提示词内容。",
   "mcpConfig.permission.noEdit": "无MCP编辑权限",
