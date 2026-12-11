@@ -1328,9 +1328,11 @@ assert_eq "$NEXENT_MANAGEMENT_IMAGE" "$(head -n 1 "$AUTH_HOOK_ARGUMENTS")" "depl
 assert_contains "$(cat "$AUTH_HOOK_ARGUMENTS")" "migrate.sh" "deployment must use the Shell migration coordinator"
 assert_contains "$(cat "$AUTH_HOOK_ARGUMENTS")" "$DEPLOYMENT_ROOT_ENV" "deployment must pass its actual root environment path"
 assert_contains "$(cat "$AUTH_HOOK_ARGUMENTS")" "--apply" "deployment must complete migration before rollout"
+assert_not_contains "$(cat "$AUTH_HOOK_ARGUMENTS")" "--review-preflight" "Docker must leave review validation to the SQL migration"
 deployment_upgrade_local_accounts kubernetes custom-namespace
 assert_contains "$(cat "$AUTH_HOOK_ARGUMENTS")" "kubernetes" "Kubernetes must select its Shell transport"
 assert_contains "$(cat "$AUTH_HOOK_ARGUMENTS")" "custom-namespace" "Kubernetes hook must preserve the namespace"
+assert_not_contains "$(cat "$AUTH_HOOK_ARGUMENTS")" "--review-preflight" "Kubernetes must leave review validation to the SQL migration"
 assert_not_contains "$(cat "$AUTH_HOOK_ARGUMENTS")" "python" "host hook must not invoke Python"
 
 # Guard the real deployment call sites, including HTTPS and bootstrap paths
