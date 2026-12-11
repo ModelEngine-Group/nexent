@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from contracts.errors.exceptions import ValidationError
 
+from infrastructure.official_email_skill import EMAIL_OPERATIONS, validate_email_tool_parameters
 from infrastructure.rdb.agent_tool_records import (
     read_agent_tools,
     read_tool_definitions,
@@ -37,18 +38,27 @@ def merge_runtime_tool_records(
             continue
         if skill_instance and skill_instance.get("uses_shared_tool_config"):
             tool_ids = skill.get("tool_ids") or []
-            if len(tool_ids) != 1:
+            selected = skill_instance.get("selected_tool_ids")
+            if selected is None and len(tool_ids) != 1 or (
+                selected is not None and (not selected or len(selected) != len(set(selected))
+                                          or not set(selected).issubset(tool_ids))
+            ):
                 raise ValidationError("Official Skill requires an enabled shared Tool binding")
-            matching = [tool for tool in explicit_tools if tool.get("tool_id") == tool_ids[0]]
-            if len(matching) != 1:
-                raise ValidationError("Official Skill requires an enabled shared Tool binding")
-            tool, = matching
-            if (tool.get("source") != "local" or tool.get("is_available") is not True
-                    or (skill.get("tenant_id") and skill["tenant_id"] != tool.get("author"))
-                    or (shared_policy and (shared_policy.blocks_skill(skill.get("name"), skill.get("skill_id"))
-                                           or shared_policy.blocks(tool.get("name"), tool_ids[0])))):
-                raise ValidationError("Official Skill shared Tool is unavailable")
-            merge_shared_values(tool, {}, {})
+            for tool_id in selected if selected is not None else tool_ids:
+                matching = [tool for tool in explicit_tools if tool.get("tool_id") == tool_id]
+                if len(matching) != 1:
+                    raise ValidationError("Official Skill requires an enabled shared Tool binding")
+                tool, = matching
+                if (tool.get("source") != "local" or tool.get("is_available") is not True
+                        or (skill.get("tenant_id") and skill["tenant_id"] != tool.get("author"))
+                        or (shared_policy and (shared_policy.blocks_skill(skill.get("name"), skill.get("skill_id"))
+                                               or shared_policy.blocks(tool.get("name"), tool_id)))):
+                    raise ValidationError("Official Skill shared Tool is unavailable")
+                merge_shared_values(tool, {}, {})
+                if selected is not None:
+                    if tool.get("name") not in EMAIL_OPERATIONS:
+                        raise ValidationError("Unknown shared email operation")
+                    validate_email_tool_parameters(tool, {})
             continue
         effective_config = dict(skill.get("config_values") or {})
         if not use_snapshot_definitions:

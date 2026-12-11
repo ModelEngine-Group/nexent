@@ -100,10 +100,12 @@ async def _repository_tools_to_recheck(scope, state, edits):
 
 
 async def _bound_refs(scope):
+    from infrastructure.nl2agent_binding_facts import verified_binding_refs
+
     _, bound = await legacy._load_verified_nl2agent_state(
         agent_id=scope.agent_id, tenant_id=scope.tenant_id, user_id=scope.user_id,
     )
-    return {f'{item["resource_type"]}:{item["resource_id"]}' for item in bound}
+    return verified_binding_refs(bound)
 
 
 async def apply_card_action(
@@ -203,9 +205,9 @@ async def installation_attempt(scope: ResourceScope, request: ResourceInstallati
         "nl2agent-installation-lookup", _lookup_installation, scope, candidate, target_name,
         lane="control-io", owner="services.nl2agent_resource_flow",
     )
-    from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
+    from infrastructure.official_skill_packages import OFFICIAL_TOOL_PACKAGES
 
-    scoped_official = candidate["source"] == "NEXENT_OFFICIAL_SKILL" and candidate["name"] in OFFICIAL_SINGLE_TOOL_PACKAGES
+    scoped_official = candidate["source"] == "NEXENT_OFFICIAL_SKILL" and candidate["name"] in OFFICIAL_TOOL_PACKAGES
     if result:
         if scoped_official:
             ref = f"skill:{result['resource_id']}"

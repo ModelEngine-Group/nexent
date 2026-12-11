@@ -13,7 +13,7 @@ from infrastructure.local_tool_catalog import (
 )
 from infrastructure.nl2agent_catalog import build_creator_catalog
 from infrastructure.official_skill_packages import (
-    OFFICIAL_SINGLE_TOOL_PACKAGES,
+    OFFICIAL_TOOL_PACKAGES,
     installed_manifest_exists,
     read_official_declaration,
 )
@@ -69,7 +69,7 @@ def load_installable_catalog(agent_id: int, tenant_id: str, user_id: str) -> lis
     eligible = []
     for row in official:
         name = row["name"]
-        if name in OFFICIAL_SINGLE_TOOL_PACKAGES:
+        if name in OFFICIAL_TOOL_PACKAGES:
             declaration = read_official_declaration(environment.OFFICIAL_SKILLS_ZIP_PATH, name)
             if declaration is None:
                 continue

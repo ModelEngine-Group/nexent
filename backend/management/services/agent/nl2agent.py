@@ -355,7 +355,7 @@ async def search_uninstalled_resources_impl(
         tenant_id=tenant_id,
         user_id=user_id,
     )
-    if any(item.get("declared_tool_name") for item in catalog):
+    if any((item.get("declared_tool_name") or item.get("declared_tool_names")) for item in catalog):
         installed = await _load_installed_resource_catalog(tenant_id=tenant_id, user_id=user_id)
         _, catalog = recommendation_catalogs(installed, catalog, tenant_id=tenant_id)
     excluded = set(exclude_refs)
@@ -380,7 +380,7 @@ async def recommend_uninstalled_resources_impl(
         tenant_id=tenant_id,
         user_id=user_id,
     )
-    if any(item.get("declared_tool_name") for item in internal_catalog):
+    if any((item.get("declared_tool_name") or item.get("declared_tool_names")) for item in internal_catalog):
         installed = await _load_installed_resource_catalog(tenant_id=tenant_id, user_id=user_id)
         _, internal_catalog = recommendation_catalogs(installed, internal_catalog, tenant_id=tenant_id)
     return recommend_installable_resources(internal_catalog, candidates, recommended_refs)
@@ -411,11 +411,14 @@ async def recommend_installed_resources_impl(
     )
     bound_skill_params = {}
     shared_bound_skill_refs = set()
+    selected_skill_tools = {}
     if any(item.resource_type == "skill" for item in candidates):
         skill_instances = query_enabled_skill_instances(agent_id=agent_id, tenant_id=tenant_id, version_no=0)
         bound_skill_params = {f"skill:{row['skill_id']}": row.get("config_values") for row in skill_instances}
         shared_bound_skill_refs = {f"skill:{row['skill_id']}" for row in skill_instances
                                    if row.get("uses_shared_tool_config")}
+        selected_skill_tools = {f"skill:{row['skill_id']}": row["selected_tool_ids"] for row in skill_instances
+                                if row.get("selected_tool_ids")}
     async def load_knowledge(tool_name):
         return await run_blocking(
             "nl2agent-visible-knowledge", load_visible_knowledge, tool_name,
@@ -432,6 +435,7 @@ async def recommend_installed_resources_impl(
         load_knowledge=load_knowledge if include_knowledge_recommendations else None,
         draft_description=draft_description, binding_facts=binding_facts,
         shared_bound_skill_refs=shared_bound_skill_refs,
+        selected_skill_tools=selected_skill_tools,
     )
 
 

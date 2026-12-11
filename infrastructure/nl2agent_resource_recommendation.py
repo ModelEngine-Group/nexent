@@ -17,6 +17,7 @@ from contracts.nl2agent_resource_tools import (
 
 from infrastructure.nl2agent_binding_facts import _bound_config_ready, selection_values
 from infrastructure.nl2agent_knowledge_ranking import merge_selection, rank_knowledge
+from infrastructure.official_email_skill import ready_email_tool_refs
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,7 @@ def _verified_resource_candidate(
         requirement_ids=supplied.requirement_ids,
         score=supplied.score,
         knowledge_queries=supplied.knowledge_queries,
+        email_operations=[name for name in supplied.email_operations if name in actual.get("email_tool_refs", {})],
     )
 
 
@@ -109,6 +111,7 @@ async def recommend_installed_resources(
     draft_description: Callable[[], Awaitable[str]],
     binding_facts: dict[str, dict[str, Any]] | None = None,
     shared_bound_skill_refs: set[str] = frozenset(),
+    selected_skill_tools: dict[str, list[int]] | None = None,
 ) -> RecommendResourcesOutput:
     """Resolve authorized installed resources and enrich knowledge tool cards."""
     by_ref = {item["candidate_ref"]: item for item in catalog}
@@ -212,7 +215,14 @@ async def recommend_installed_resources(
             saved_params = bound_skill_params if actual["resource_type"] == "skill" else bound_tool_params
             exists = supplied.candidate_ref in saved_params
             pair = actual.get("paired_tool_ref")
-            if pair:
+            if email := actual.get("email_tool_refs"):
+                ready_refs = ready_email_tool_refs(
+                    actual, bound_tool_params, (selected_skill_tools or {}).get(supplied.candidate_ref),
+                )
+                expected = {email[name] for name in supplied.email_operations if name in email}
+                ready = bool(ready_refs) and expected.issubset(ready_refs) and len(expected) == len(supplied.email_operations)
+                resource.is_bound = ready
+            elif pair:
                 ready = (supplied.candidate_ref in shared_bound_skill_refs and pair in bound_tool_params
                          and _bound_config_ready(actual, bound_tool_params[pair]))
             else:

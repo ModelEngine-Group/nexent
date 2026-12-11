@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Read the bundled single-tool Skill declarations for Creator recommendations."""
+"""Read trusted bundled Skill dependencies."""
 
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
@@ -9,12 +9,15 @@ OFFICIAL_SINGLE_TOOL_PACKAGES = frozenset({
     "analyze-image", "analyze-text-file", "run-shell-ssh", "search-datamate", "search-dify",
     "search-idata", "search-knowledge-base", "search-web-exa", "search-web-linkup", "search-web-tavily",
 })
+OFFICIAL_EMAIL_PACKAGE = "email-utils"
+OFFICIAL_EMAIL_TOOLS = ("get_email", "send_email")
+OFFICIAL_TOOL_PACKAGES = OFFICIAL_SINGLE_TOOL_PACKAGES | {OFFICIAL_EMAIL_PACKAGE}
 _MAX_MANIFEST_BYTES = 128 * 1024
 
 
 def read_official_declaration(directory, name):
     """Read only the bounded root manifest of a bundled archive."""
-    if name not in OFFICIAL_SINGLE_TOOL_PACKAGES or not directory:
+    if name not in OFFICIAL_TOOL_PACKAGES or not directory:
         return None
     archive = Path(directory) / f"{name}.zip"
     if archive.is_symlink():
@@ -24,7 +27,10 @@ def read_official_declaration(directory, name):
     member = f"{name}/SKILL.md"
     try:
         with ZipFile(archive) as package:
-            manifests = [item for item in package.infolist() if item.filename == member]
+            manifests = [
+                item for item in package.infolist()
+                if item.orig_filename.replace("\\", "/") == member
+            ]
             if len(manifests) != 1 or manifests[0].file_size > _MAX_MANIFEST_BYTES:
                 return None
             with package.open(manifests[0]) as file:
@@ -34,10 +40,23 @@ def read_official_declaration(directory, name):
         manifest = SkillLoader.parse(raw.decode("utf-8-sig"))
     except (OSError, BadZipFile, ValueError, RuntimeError):
         return None
-    tool = declared_official_tool(manifest, name)
-    if tool is None:
+    tools = declared_official_tools(manifest, name)
+    if not tools:
         return None
-    return {"declared_tool_name": tool, "description": manifest.get("description", "")}
+    dependencies = ({"declared_tool_names": list(tools)} if name == OFFICIAL_EMAIL_PACKAGE
+                    else {"declared_tool_name": tools[0]})
+    return {**dependencies, "description": manifest.get("description", "")}
+
+
+def declared_official_tools(manifest, name):
+    if name == OFFICIAL_EMAIL_PACKAGE:
+        tools = manifest.get("allowed_tools")
+        return OFFICIAL_EMAIL_TOOLS if (
+            manifest.get("name") == name and isinstance(tools, list)
+            and len(tools) == len(OFFICIAL_EMAIL_TOOLS) and all(tool in tools for tool in OFFICIAL_EMAIL_TOOLS)
+        ) else ()
+    tool = declared_official_tool(manifest, name)
+    return (tool,) if tool else ()
 
 
 def declared_official_tool(manifest, name):

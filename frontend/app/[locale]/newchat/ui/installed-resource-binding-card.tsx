@@ -370,8 +370,15 @@ export const InstalledResourceBindingCard: FC<{
           throw new Error("Skill configuration unavailable");
         if (detail.data?.config_source === "tool") {
           const shared = await fetchSkillInstanceConfig(id, payload.agent_id);
+          const operations = new Set(item.resource.candidate.email_operations ?? []);
           dispatch({ type: "save_config", ref,
-            params: (shared.config_schemas ?? []).map((param) => ({ ...param, changed: false })),
+            params: (shared.config_schemas ?? []).map((param) => {
+              const suggested = item.bindingStatus !== "bound" && (
+                (param.name === "email_receive_enabled" && operations.has("get_email")) ||
+                (param.name === "email_send_enabled" && operations.has("send_email"))
+              );
+              return { ...param, value: suggested || param.value, changed: suggested && param.value !== true };
+            }),
           });
           setConfiguringRef(ref);
           return;

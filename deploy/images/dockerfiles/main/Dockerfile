@@ -123,6 +123,7 @@ COPY deploy/sql/tools/supabase_to_postgres /opt/deploy/sql/tools/supabase_to_pos
 COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migrations/v2.9.0_merged_migrations.sql
 COPY deploy/sql/migrations/v2.9.1_001_official_skill_package.sql /opt/deploy/sql/migrations/
 COPY deploy/sql/migrations/v2.9.1_002_skill_dependency_tool_selection.sql /opt/deploy/sql/migrations/
+COPY deploy/sql/migrations/v2.9.2_001_official_skill_selected_tools.sql /opt/deploy/sql/migrations/
 COPY deploy/common/run-sql-migrations.sh /opt/nexent/scripts/
 RUN chmod +x /opt/nexent/scripts/run-sql-migrations.sh
 

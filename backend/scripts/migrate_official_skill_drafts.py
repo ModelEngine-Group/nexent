@@ -14,12 +14,12 @@ sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "sdk"), str(ROOT)]
 
 
 def main():
-    from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
+    from infrastructure.official_skill_packages import OFFICIAL_EMAIL_PACKAGE, OFFICIAL_TOOL_PACKAGES
     from management.services.skill.draft_migration import run_draft_migration
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tenant", required=True)
-    parser.add_argument("--package", choices=sorted(OFFICIAL_SINGLE_TOOL_PACKAGES))
+    parser.add_argument("--package", choices=sorted(OFFICIAL_TOOL_PACKAGES))
     parser.add_argument("--archive-dir", type=Path, help="Bundled archive directory; defaults to the deployment setting")
     parser.add_argument("--apply", action="store_true", help="Write changes; default is a read-only preview")
     parser.add_argument("--actor", help="Audit identity required with --apply")
@@ -34,6 +34,8 @@ def main():
         parser.error("--skill-id requires --repair-provenance and a positive ID")
     if args.repair_provenance and args.apply and not (args.package and args.skill_id):
         parser.error("Provenance repair writes require --package and an independently reviewed --skill-id")
+    if args.package == OFFICIAL_EMAIL_PACKAGE and not args.repair_provenance:
+        parser.error("Email Skills require explicit operation selection in the Agent editor")
     scope = {"package": args.package, "apply": args.apply, "actor": args.actor, "archive_dir": args.archive_dir}
     try:
         if args.repair_provenance:

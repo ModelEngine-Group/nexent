@@ -75,7 +75,7 @@ from management.db.skill import repository as skill_db
 from management.db.tool.repository import delete_tools_by_agent_id
 from management.services.permission.identity import users as user_service
 from management.services.skill.transfer import (
-    OFFICIAL_SINGLE_TOOL_PACKAGES,
+    OFFICIAL_TOOL_PACKAGES,
     install_skills_for_tenant as install_by_ids,
 )
 from management.services.skill.transfer import install_skills_from_zip_for_tenant
@@ -290,7 +290,7 @@ def create_tenant(
         installed_skill_names: List[str] = []
         if skill_names:
             try:
-                if OFFICIAL_SINGLE_TOOL_PACKAGES.intersection(name.strip() for name in skill_names):
+                if OFFICIAL_TOOL_PACKAGES.intersection(name.strip() for name in skill_names):
                     _register_static_tools(tenant_id, created_by or "system")
                 installed_skill_names = install_skills_from_zip_for_tenant(
                     skill_names=skill_names,

@@ -14,7 +14,8 @@ from infrastructure.nl2agent_binding_facts import (
     _normalize_tool_config,
     _parse_tool_inputs,
 )
-from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
+from infrastructure.official_skill_packages import OFFICIAL_EMAIL_PACKAGE, OFFICIAL_EMAIL_TOOLS, OFFICIAL_TOOL_PACKAGES
+from infrastructure.official_email_skill import EMAIL_OPERATIONS
 from infrastructure.official_skill_rollout import recommendation_preferred, shared_write_enabled
 from infrastructure.nl2agent_tool_config import (
     NL2A_MCP_LEGACY_TOOL_NAMES,
@@ -98,16 +99,21 @@ def build_creator_catalog(tools, skills, visible_mcp_names, *, policy, enable_ai
         source = skill.get("official_package")
         package = source.get("name") if isinstance(source, dict) else None
         trusted = skill.get("config_source") == "tool" or (
-            isinstance(package, str) and package in OFFICIAL_SINGLE_TOOL_PACKAGES
+            isinstance(package, str) and package in OFFICIAL_TOOL_PACKAGES
         )
         pair = None
+        email_tools = {}
         if trusted:
             ids = skill.get("tool_ids") or []
-            if len(ids) != 1 or not skill.get("official_manifest_available"):
+            if not skill.get("official_manifest_available"):
                 continue
-            pair = local_tools.get(f"tool:{ids[0]}")
-            if pair is None:
-                continue
+            if package == OFFICIAL_EMAIL_PACKAGE:
+                email_tools = _email_tool_refs(local_tools.get(f"tool:{tool_id}") for tool_id in ids)
+                if not email_tools:
+                    continue
+            else:
+                if len(ids) != 1 or (pair := local_tools.get(f"tool:{ids[0]}")) is None:
+                    continue
         catalog.append({
             "candidate_ref": f"skill:{skill_id}",
             "resource_type": "skill",
@@ -126,12 +132,30 @@ def build_creator_catalog(tools, skills, visible_mcp_names, *, policy, enable_ai
             }),
             "config": pair["config"] if pair else _normalize_skill_config(skill),
             **({"paired_tool_ref": pair["candidate_ref"], "official_package_name": package} if pair else {}),
+            **({"email_tool_refs": email_tools, "official_package_name": package} if email_tools else {}),
             "form_kind": "SKILL_CONFIG",
             "inputs": {},
             "installed": True,
             "quality": 1.0,
         })
     return catalog
+
+
+def _email_tool_refs(tools):
+    groups = {}
+    for tool in tools:
+        if tool and tool["name"] in OFFICIAL_EMAIL_TOOLS:
+            groups.setdefault(tool["name"], []).append(tool["candidate_ref"])
+    return {name: refs[0] for name, refs in groups.items() if len(refs) == 1}
+
+
+def _present_email_capability(item, dependencies, tools_by_ref, *, preferred):
+    for ref in dependencies.values():
+        item = _present_tool_capability(item, tools_by_ref[ref])
+        item.pop("paired_tool_ref", None)
+    config = [{"name": f"{EMAIL_OPERATIONS[name][0]}_enabled", "type": "boolean", "required": False}
+              for name in dependencies]
+    return {**item, "config": config, "email_tool_refs": dependencies, "email_preferred": preferred}
 
 
 def recommendation_catalogs(
@@ -149,7 +173,15 @@ def recommendation_catalogs(
 
     chosen = set()
     visible = []
+    installed_email = False
     for item in sorted(installed, key=lambda entry: entry["candidate_ref"]):
+        if dependencies := item.get("email_tool_refs"):
+            package = item["official_package_name"]
+            if not installed_email and shared_write_enabled(tenant_id, package):
+                visible.append(_present_email_capability(item, dependencies, tools_by_ref,
+                               preferred=recommendation_preferred(tenant_id, package)))
+                installed_email = True
+            continue
         pair = item.get("paired_tool_ref")
         if pair is None:
             visible.append(item)
@@ -164,6 +196,13 @@ def recommendation_catalogs(
             chosen.add(pair)
     eligible_official = []
     for item in sorted(installable, key=lambda entry: entry["candidate_ref"]):
+        if names := item.get("declared_tool_names"):
+            package = item["name"]
+            dependencies = _email_tool_refs(tool for name in names for tool in tools_by_name.get(name, []))
+            if dependencies and not installed_email and shared_write_enabled(tenant_id, package):
+                eligible_official.append(_present_email_capability(item, dependencies, tools_by_ref,
+                                         preferred=recommendation_preferred(tenant_id, package)))
+            continue
         dependency = item.get("declared_tool_name")
         if dependency is None:
             eligible_official.append(item)

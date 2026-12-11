@@ -33,6 +33,7 @@ from infrastructure.workbench_skill_execution import (
     workbench_shared_tool,
     workbench_tool_params,
 )
+from infrastructure.official_skill_packages import OFFICIAL_EMAIL_PACKAGE
 
 _PUBLISHED_WORKBENCH = text("""
     SELECT 1 FROM nexent.ag_tenant_agent_t
@@ -139,6 +140,9 @@ def resolve_workbench_skill_rows(
         policy = None
         for skill_id in selected:
             skill = catalog[skill_id]
+            package = getattr(skill, "official_package", None)
+            if isinstance(package, dict) and package.get("name") == OFFICIAL_EMAIL_PACKAGE:
+                raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
             tool_ids = sorted(dependencies[skill_id])
             shared = workbench_shared_tool(
                 trusted_official_skill(skill.source, getattr(skill, "official_package", None)),

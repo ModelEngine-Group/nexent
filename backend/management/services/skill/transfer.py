@@ -11,7 +11,7 @@ import aiofiles
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.constants.environment import OFFICIAL_SKILLS_ZIP_PATH
 from contracts.errors.exceptions import AppException
-from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES, read_official_declaration
+from infrastructure.official_skill_packages import OFFICIAL_TOOL_PACKAGES, read_official_declaration
 from management.db.skill import repository as skill_db
 from management.services.skill.files import (
     _local_skill_schema_yaml_path,
@@ -287,7 +287,7 @@ def install_skills_from_zip_for_tenant(
         official_name, zip_path = zip_resource
         validation = (
             {"official_package_name": official_name}
-            if official_name in OFFICIAL_SINGLE_TOOL_PACKAGES
+            if official_name in OFFICIAL_TOOL_PACKAGES
             else {}
         )
 
@@ -442,7 +442,7 @@ def get_official_skills_with_status(
         if tenant_id:
             installed_name = (
                 skill_db_module.find_official_install(tenant_id, skill_name)
-                if skill_name in OFFICIAL_SINGLE_TOOL_PACKAGES else skill_name
+                if skill_name in OFFICIAL_TOOL_PACKAGES else skill_name
             )
             existing = skill_db_module.get_skill_by_name(installed_name, tenant_id) if installed_name else None
             if existing:
@@ -481,12 +481,12 @@ def get_official_skills_with_status(
                 description = db_global.get("description", "")
 
         dependency = {}
-        if include_dependency and skill_name in OFFICIAL_SINGLE_TOOL_PACKAGES and status == "installable":
+        if include_dependency and skill_name in OFFICIAL_TOOL_PACKAGES and status == "installable":
             declaration = read_official_declaration(zip_dir, skill_name)
             if declaration is None:
                 continue
             description = declaration["description"] or description
-            dependency["declared_tool_name"] = declaration["declared_tool_name"]
+            dependency = {key: value for key, value in declaration.items() if key != "description"}
         result.append(
             {
                 "skill_id": skill_id if skill_id is not None else 0,

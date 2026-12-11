@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from contracts.constants import environment
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from contracts.errors.exceptions import ResourceBindingError, SkillException
-from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES, declared_official_tool
+from infrastructure.official_skill_packages import OFFICIAL_EMAIL_PACKAGE, OFFICIAL_TOOL_PACKAGES, declared_official_tools
 from infrastructure.rdb.client import get_db_session
 from infrastructure.skill_execution import (
     MAX_SKILL_BYTES, MAX_SKILL_FILES, capture_skill_files, skill_bundle_digest, skill_path_segment,
@@ -36,7 +36,7 @@ def build_expected_skill_files(directory, package, skill_name):
     files, names = {}, set()
     remaining = MAX_SKILL_BYTES
     try:
-        if package not in OFFICIAL_SINGLE_TOOL_PACKAGES or archive.is_symlink() or not _matches_package(
+        if package not in OFFICIAL_TOOL_PACKAGES or archive.is_symlink() or not _matches_package(
             skill_name, package,
         ):
             raise ValueError
@@ -62,12 +62,12 @@ def build_expected_skill_files(directory, package, skill_name):
                     raise ValueError
                 names.add(relative.casefold())
         text = str(decode_skill_text(files["SKILL.md"]))
-        tool = declared_official_tool(SkillLoader.parse(text), package)
-        if not tool or tool in SYSTEM_MANAGED_TOOL_NAMES:
+        tools = declared_official_tools(SkillLoader.parse(text), package)
+        if not tools or any(tool in SYSTEM_MANAGED_TOOL_NAMES for tool in tools):
             raise ValueError
         if skill_name != package:
             files["SKILL.md"] = _replace_skill_frontmatter_name(text, skill_name).encode("utf-8")
-        return files, tool
+        return files, tools if package == OFFICIAL_EMAIL_PACKAGE else tools[0]
     except (BadZipFile, KeyError, OSError, RuntimeError, SkillException, ValueError) as error:
         raise ResourceBindingError("invalid_official_archive") from error
 
@@ -91,7 +91,7 @@ def _candidate_packages(session, tenant_id, packages, skill_id):
 def _verify_installation(session, tenant_id, skill, package, directory, actor, apply):
     if skill.source != "official":
         raise ResourceBindingError("legacy_skill_not_official")
-    expected, tool_name = build_expected_skill_files(directory, package, skill.skill_name)
+    expected, declared = build_expected_skill_files(directory, package, skill.skill_name)
     try:
         installed = capture_skill_files(tenant_id, skill.skill_name)
     except (OSError, ValueError) as error:
@@ -108,17 +108,22 @@ def _verify_installation(session, tenant_id, skill, package, directory, actor, a
     identity = {"name": package, "sha256": digest}
     if skill.official_package is not None and skill.official_package != identity:
         raise ResourceBindingError("official_installation_identity_mismatch")
-    tool_ids = repository.find_available_local_tool_ids(tool_name, tenant_id, db_session=session, lock=apply)
-    if len(tool_ids) != 1:
-        raise ResourceBindingError("ambiguous_local_tool" if tool_ids else "missing_local_tool")
     require_skill_allowed(tenant_id, skill.skill_name, skill.skill_id, session=session)
-    require_tool_allowed(tenant_id, tool_name, tool_ids[0], session=session)
+    tool_names = (declared,) if isinstance(declared, str) else declared
+    tool_ids = []
+    for tool_name in tool_names:
+        options = {} if isinstance(declared, str) else {"available_only": False}
+        matches = repository.find_available_local_tool_ids(tool_name, tenant_id, db_session=session, lock=apply, **options)
+        if len(matches) != 1:
+            raise ResourceBindingError("ambiguous_local_tool" if matches else "missing_local_tool")
+        require_tool_allowed(tenant_id, tool_name, matches[0], session=session)
+        tool_ids.append(matches[0])
     relations = list(session.scalars(select(SkillToolRelation.tool_id).where(
         SkillToolRelation.skill_id == skill.skill_id, SkillToolRelation.delete_flag != "Y",
-    ).limit(2)))
-    if len(relations) > 1:
+    ).limit(len(tool_names) + 1)))
+    if len(relations) != len(set(relations)) or len(relations) > len(tool_names):
         raise ResourceBindingError("duplicate_skill_relation")
-    repair_relation = relations != tool_ids
+    repair_relation = set(relations) != set(tool_ids)
     if repair_relation and session.scalar(select(SkillInstance.skill_id).where(
         SkillInstance.skill_id == skill.skill_id, SkillInstance.delete_flag != "Y",
         or_(SkillInstance.version_no > 0, SkillInstance.uses_shared_tool_config.is_(True)),
@@ -128,7 +133,8 @@ def _verify_installation(session, tenant_id, skill, package, directory, actor, a
     if any(owner != skill.skill_id for owner in owners):
         raise ResourceBindingError("official_package_already_claimed")
 
-    outcome = {"sha256": digest, "tool_id": tool_ids[0], "repair_relation": repair_relation}
+    outcome = {"sha256": digest, "repair_relation": repair_relation,
+               **({"tool_ids": tool_ids} if len(tool_ids) > 1 else {"tool_id": tool_ids[0]})}
     if skill.official_package == identity and not repair_relation:
         return {**outcome, "status": "already_verified"}
     if not apply:
@@ -142,11 +148,11 @@ def _verify_installation(session, tenant_id, skill, package, directory, actor, a
 
 def run_provenance_repair(tenant_id, *, package=None, skill_id=None, apply=False, actor=None, archive_dir=None):
     """Preview tenant candidates or commit one explicitly reviewed Skill."""
-    if not tenant_id or (package is not None and package not in OFFICIAL_SINGLE_TOOL_PACKAGES):
+    if not tenant_id or (package is not None and package not in OFFICIAL_TOOL_PACKAGES):
         raise ValueError("A tenant and a supported official package scope are required")
     if apply and (not actor or not package or not skill_id):
         raise ValueError("Repair requires a reviewed Skill ID, package and audit actor")
-    packages = (package,) if package else tuple(sorted(OFFICIAL_SINGLE_TOOL_PACKAGES))
+    packages = (package,) if package else tuple(sorted(OFFICIAL_TOOL_PACKAGES))
     directory = archive_dir or environment.OFFICIAL_SKILLS_ZIP_PATH
     with get_db_session() as session:
         candidates = _candidate_packages(session, tenant_id, packages, skill_id)

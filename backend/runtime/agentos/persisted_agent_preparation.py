@@ -94,6 +94,7 @@ from infrastructure.agent_tool_config import (
 )
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.knowledge_search import MANAGED_KNOWLEDGE_TOOL_CLASSES
+from infrastructure.official_email_skill import email_runtime_description
 from infrastructure.rdb.a2a_execution_records import read_external_agent_bindings
 from infrastructure.rdb.agent_snapshot_records import (
     read_child_agent_relations,
@@ -383,8 +384,11 @@ class _PersistedAgentPreparation:
         bundle = load_agent_prompt_bundle(is_manager=is_manager, language=self.language, portable=True)
         verification, local_python = resolve_prompt_runtime_flags(info)
         prompt_tools = filter_agent_prompt_tools(tools, tool_policy)
+        prompt = localized_system_prompt(info, self.language)
+        if any(skill.get("selected_tool_ids") is not None for skill in skills):
+            prompt = f"{prompt}\n\n{email_runtime_description(prompt_tools, self.language)}".strip()
         context = build_context_inputs(
-            prompt=localized_system_prompt(info, self.language), language=self.language, is_manager=is_manager,
+            prompt=prompt, language=self.language, is_manager=is_manager,
             verification_enabled=verification.enabled, tools=prompt_tools, enable_planning=enable_planning,
             enable_automation_tool_policy=should_enable_automation_tool_policy(prompt_tools),
             skills=[{"name": skill["name"], "description": skill["description"]} for skill in skills],

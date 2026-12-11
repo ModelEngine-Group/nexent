@@ -96,6 +96,8 @@ class SkillInstance(TableBase):
         JSON, doc="Per-agent parameter schema overrides from config/schema.yaml")
     uses_shared_tool_config = Column(Boolean, nullable=False, default=False, server_default=text("false"),
                                      doc="Use the explicit paired Tool configuration for this Agent version")
+    selected_tool_ids = Column(JSONB(none_as_null=True), nullable=True,
+                               doc="User-selected Tool IDs for this versioned Skill binding")
 
 
 class SkillToolRelation(TableBase):
@@ -133,6 +135,7 @@ def read_bound_skills(agent_id: int, version_no: int, tenant_id: str) -> list[di
         select(
             SkillInstance.skill_instance_id, SkillInstance.skill_id, SkillInfo.skill_name, SkillInfo.skill_description,
             SkillInfo.config_values, SkillInstance.config_values, SkillInstance.uses_shared_tool_config,
+            SkillInstance.selected_tool_ids,
         )
         .join(SkillInfo, SkillInfo.skill_id == SkillInstance.skill_id)
         .where(*bound_skill_predicates(agent_id, version_no, tenant_id))
@@ -141,8 +144,9 @@ def read_bound_skills(agent_id: int, version_no: int, tenant_id: str) -> list[di
         return [
             {"instance_id": instance_id, "skill_id": skill_id, "name": name, "description": description,
              "config": {} if shared else {**(defaults or {}), **(overrides or {})},
-             **({"uses_shared_tool_config": True} if shared else {})}
-            for instance_id, skill_id, name, description, defaults, overrides, shared in session.execute(statement)
+             **({"uses_shared_tool_config": True} if shared else {}),
+             **({"selected_tool_ids": selected} if selected is not None else {})}
+            for instance_id, skill_id, name, description, defaults, overrides, shared, selected in session.execute(statement)
         ]
 
 
@@ -165,12 +169,12 @@ def read_tool_skill_pairs(agent_id: int, version_no: int, tenant_id: str, *, db_
         SkillInstance.tenant_id.in_((tenant_id, ASSET_OWNER_TENANT_ID)),
         SkillInstance.enabled.is_(True),
         SkillInstance.delete_flag != "Y",
-    ).add_columns(SkillInstance.skill_instance_id, SkillInstance.uses_shared_tool_config)
+    ).add_columns(SkillInstance.skill_instance_id, SkillInstance.uses_shared_tool_config, SkillInstance.selected_tool_ids)
     pairs = {}
     with get_db_session(db_session) if db_session is not None else get_db_session() as session:
-        for overrides, skill_id, name, config, tool_id, owner, instance_id, shared in session.execute(statement):
+        for overrides, skill_id, name, config, tool_id, owner, instance_id, shared, selected in session.execute(statement):
             _, skill = pairs.setdefault(instance_id, (
-                {"config_values": overrides, "uses_shared_tool_config": shared},
+                {"config_values": overrides, "uses_shared_tool_config": shared, "selected_tool_ids": selected},
                 {"skill_id": skill_id, "name": name, "config_values": config, "tool_ids": [], "tenant_id": owner},
             ))
             if tool_id is not None:

@@ -20,22 +20,29 @@ export const validateNl2AgentResourceConfig = (
   params: Nl2AgentResourceParam[]
 ): Nl2AgentConfigFieldError[] => {
   const values = new Map(params.map((param) => [param.name, param.value]));
-  return params.flatMap((param) => {
+  const emailOptions = ["email_receive_enabled", "email_send_enabled"].filter((name) => values.has(name));
+  const selectionErrors = emailOptions.length && !emailOptions.some((name) => values.get(name) === true)
+    ? [{ field: emailOptions[0], message: "Select at least one email operation" }]
+    : [];
+  return [...selectionErrors, ...params.flatMap((param) => {
     if (param.depends_on && !values.get(param.depends_on)) return [];
     if (!param.required || !isMissingValue(param.value) ||
         ("configured" in param && param.configured && param.value == null)) return [];
     return [
       { field: param.name, message: "Required configuration is missing" },
     ];
-  });
+  })];
 };
 
 export const nl2AgentParamsToRecord = (
   params: Nl2AgentResourceParam[]
-): Record<string, unknown> =>
-  Object.fromEntries(params
+): Record<string, unknown> => {
+  const values = new Map(params.map((param) => [param.name, param.value]));
+  return Object.fromEntries(params
+    .filter((param) => !param.name.startsWith("email_") || !param.depends_on || values.get(param.depends_on) === true)
     .filter((param) => !("changed" in param) || param.changed !== false)
     .map((param) => [param.name, param.value]));
+};
 
 export const readApiFieldErrors = (
   details: unknown

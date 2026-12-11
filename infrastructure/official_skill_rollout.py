@@ -3,11 +3,11 @@
 """Select the tenant and trusted package pairs enabled for official Skill rollout."""
 
 from contracts.constants import environment
-from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
+from infrastructure.official_skill_packages import OFFICIAL_TOOL_PACKAGES
 
 
 def _in_scope(scope: str, tenant_id: str, package_name: str | None) -> bool:
-    if not tenant_id or not isinstance(package_name, str) or package_name not in OFFICIAL_SINGLE_TOOL_PACKAGES:
+    if not tenant_id or not isinstance(package_name, str) or package_name not in OFFICIAL_TOOL_PACKAGES:
         return False
     if scope.strip() == "*":
         return True

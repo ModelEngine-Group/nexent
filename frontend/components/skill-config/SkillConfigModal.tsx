@@ -443,8 +443,15 @@ export default function SkillConfigModal({
 
     setHasSubmitted(true);
 
+    const emailOptions = currentParams.filter(({ name }) =>
+      name === "email_receive_enabled" || name === "email_send_enabled");
+    if (emailOptions.length && !emailOptions.some(({ value }) => value === true)) {
+      message.error(t("agentConfig.skill.selectEmailOperation", "Select at least one email operation."));
+      return;
+    }
     // Validate required params manually (replacing antd Form.validateFields)
-    for (const param of currentParams) {
+    for (const [index, param] of currentParams.entries()) {
+      if (!visibleIndices.has(index) && param.name.startsWith("email_")) continue;
       if (skillRequiresKbSelection && param.name === kbParamName) {
         if (param.required && selectedKbIds.length === 0) {
           message.error(t("toolConfig.validation.selectKb"));
@@ -466,7 +473,8 @@ export default function SkillConfigModal({
       }
     }
 
-    const paramsToSave = currentParams.map((param) => {
+    const paramsToSave = currentParams.flatMap((param, index) => {
+      if (!visibleIndices.has(index) && param.name.startsWith("email_")) return [];
       const value =
         skillRequiresKbSelection && param.name === kbParamName ? selectedKbIds : param.value;
       if (skill.config_source !== "tool") return { ...param, value };
@@ -510,6 +518,9 @@ export default function SkillConfigModal({
         currentParams.map((param, index) => {
           if (!visibleIndices.has(index)) return null;
           const description = getLocalizedDescription(param);
+          const label = param.name.endsWith("_enabled") && param.name.startsWith("email_")
+            ? description || param.name
+            : param.name.startsWith("email_") ? param.name.split("__").at(-1) ?? param.name : param.name;
           const isKbParam =
             skillRequiresKbSelection && param.name === kbParamName;
 
@@ -517,7 +528,7 @@ export default function SkillConfigModal({
             return (
               <ParamField
                 key={param.name}
-                label={param.name}
+                label={label}
                 required={param.required}
                 info={!!description}
                 infoText={description}
@@ -533,7 +544,7 @@ export default function SkillConfigModal({
           return (
             <ParamField
               key={param.name}
-              label={param.name}
+              label={label}
               required={param.required}
               info={!!description}
               infoText={description}

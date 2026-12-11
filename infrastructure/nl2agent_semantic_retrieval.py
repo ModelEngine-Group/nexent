@@ -116,6 +116,8 @@ def resource_revision(resource):
     identity = [resource["candidate_ref"], PROJECTION_VERSION, digest(_text(resource))]
     if resource.get("paired_tool_ref"):
         identity.append(resource["paired_tool_ref"])
+    if resource.get("email_tool_refs"):
+        identity.append(sorted(resource["email_tool_refs"].items()))
     return digest(identity)
 
 

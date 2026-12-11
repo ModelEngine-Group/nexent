@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any
 
+from infrastructure.official_email_skill import ready_email_tool_refs
 
 def selection_values(value: Any) -> list[str]:
     """Read local arrays and legacy AIDP JSON/CSV ranges without losing IDs."""
@@ -219,7 +220,17 @@ def verified_binding_facts(catalog, tools, skills, *, config_ready=_bound_config
         if resource is None:
             continue
         pair = resource.get("paired_tool_ref")
-        if pair:
+        operations = {}
+        if email := resource.get("email_tool_refs"):
+            ready = ready_email_tool_refs(resource, bound_tools, instance.get("selected_tool_ids"))
+            if not instance.get("uses_shared_tool_config") or not ready:
+                continue
+            operations = {
+                name: runtime_input_contract(by_ref[tool_ref], set(bound_tools[tool_ref] or {}))
+                for name, tool_ref in email.items() if tool_ref in ready
+            }
+            paired_refs.update(ready)
+        elif pair:
             if (not instance.get("uses_shared_tool_config") or pair not in bound_tools
                     or not config_ready(resource, bound_tools[pair])):
                 continue
@@ -233,7 +244,17 @@ def verified_binding_facts(catalog, tools, skills, *, config_ready=_bound_config
             "description": resource["description"],
             "runtime_inputs": runtime_input_contract(by_ref[pair], set(bound_tools[pair] or {}))
             if pair else [],
+            **({"email_operations": operations} if operations else {}),
         })
     facts = [item for item in facts if f'{item["resource_type"]}:{item["resource_id"]}' not in paired_refs]
     facts.sort(key=lambda item: (item["resource_type"], item["resource_id"]))
     return facts
+
+
+def verified_binding_refs(facts):
+    refs = set()
+    for item in facts:
+        ref = f'{item["resource_type"]}:{item["resource_id"]}'
+        refs.add(ref)
+        refs.update(f"{ref}:{operation}" for operation in item.get("email_operations", {}))
+    return refs

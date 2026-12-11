@@ -18,7 +18,7 @@ from infrastructure.rdb.mcp_execution_records import McpMarketRecord, McpRecord
 from infrastructure.rdb.nl2agent_drafts import _owned_editable_draft
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillRepository
 from infrastructure.resource_denylist import load_tool_denylist
-from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
+from infrastructure.official_skill_packages import OFFICIAL_TOOL_PACKAGES
 
 
 def mcp_market_visibility(user_id: str, group_ids: list[int]):
@@ -44,9 +44,9 @@ def _official_skills(session, tenant_id, archive_names):
     descriptions = {}
     for name, owner, description, official_name in rows:
         if owner == tenant_id:
-            if official_name in OFFICIAL_SINGLE_TOOL_PACKAGES:
+            if official_name in OFFICIAL_TOOL_PACKAGES:
                 installed.add(official_name)
-            elif name not in OFFICIAL_SINGLE_TOOL_PACKAGES:
+            elif name not in OFFICIAL_TOOL_PACKAGES:
                 installed.add(name)
         else:
             descriptions[name] = description

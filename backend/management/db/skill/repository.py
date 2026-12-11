@@ -389,7 +389,8 @@ def _to_dict(skill: SkillInfo, *, include_content: bool = True) -> Dict[str, Any
         "config_schemas": skill.config_schemas,
         "config_values": skill.config_values,
         "source": skill.source,
-        **({"config_source": "tool"} if isinstance(getattr(skill, "official_package", None), dict) else {}),
+        **({"config_source": "tool", "official_package_name": skill.official_package.get("name")}
+           if isinstance(getattr(skill, "official_package", None), dict) else {}),
         "group_ids": convert_string_to_list(skill.group_ids),
         "ingroup_permission": skill.ingroup_permission,
         "created_by": skill.created_by,
@@ -908,7 +909,9 @@ def official_install_ids(session, tenant_id: str, package_name: str) -> list[int
     ).order_by(SkillInfo.skill_id).limit(2)))
 
 
-def find_available_local_tool_ids(tool_name: str, tenant_id: str, *, db_session=None, lock=False) -> list[int]:
+def find_available_local_tool_ids(
+    tool_name: str, tenant_id: str, *, db_session=None, lock=False, available_only=True,
+) -> list[int]:
     """Return up to two eligible matches so callers can detect ambiguity."""
     statement = (
         select(ToolInfo.tool_id)
@@ -917,10 +920,11 @@ def find_available_local_tool_ids(tool_name: str, tenant_id: str, *, db_session=
             ToolInfo.author == tenant_id,
             ToolInfo.source == ToolSourceEnum.LOCAL.value,
             ToolInfo.delete_flag == "N",
-            ToolInfo.is_available.is_(True),
         )
         .limit(2)
     )
+    if available_only:
+        statement = statement.where(ToolInfo.is_available.is_(True))
     with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         return list(session.scalars(statement.with_for_update(read=True) if lock else statement))
 
