@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import {
@@ -24,6 +26,8 @@ const documentReducer = (
 ): DocumentState => {
   switch (action.type) {
     case DOCUMENT_ACTION_TYPES.FETCH_SUCCESS:
+      const { [action.payload.kbId]: previousError, ...loadErrorsByKbId } =
+        state.loadErrorsByKbId ?? {};
       const documentsUnchanged = areDocumentsEqual(
         state.documentsMap[action.payload.kbId],
         action.payload.documents
@@ -31,7 +35,8 @@ const documentReducer = (
       if (
         documentsUnchanged &&
         !state.isLoadingDocuments &&
-        state.error === null
+        state.error === null &&
+        !previousError
       ) {
         return state;
       }
@@ -46,6 +51,7 @@ const documentReducer = (
         },
         isLoadingDocuments: false,
         error: null,
+        loadErrorsByKbId,
       };
     case DOCUMENT_ACTION_TYPES.SELECT_DOCUMENT:
       // Toggle document selection
@@ -131,8 +137,19 @@ const documentReducer = (
         documentsMap: {},
         selectedIds: [],
         error: null,
+        loadErrorsByKbId: {},
       };
     case DOCUMENT_ACTION_TYPES.ERROR:
+      if (action.kbId) {
+        return {
+          ...state,
+          loadErrorsByKbId: {
+            ...state.loadErrorsByKbId,
+            [action.kbId]: action.payload,
+          },
+          isLoadingDocuments: false,
+        };
+      }
       return {
         ...state,
         error: action.payload,
@@ -267,6 +284,7 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
         log.error(t("document.error.fetch"), error);
         dispatch({
           type: DOCUMENT_ACTION_TYPES.ERROR,
+          kbId,
           payload: t("document.error.load"),
         });
       } finally {
@@ -296,23 +314,20 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
           payload: true,
         });
 
-        // Get latest status immediately after upload
-        const latestDocuments = await knowledgeBaseService.getAllFiles(kbId);
-        // Update document status
-        dispatch({
-          type: DOCUMENT_ACTION_TYPES.FETCH_SUCCESS,
-          payload: { kbId, documents: latestDocuments },
-        });
-
-        // Trigger document status update event to notify other components
-        window.dispatchEvent(
-          new CustomEvent("documentsUpdated", {
-            detail: {
-              kbId,
-              documents: latestDocuments,
-            },
-          })
-        );
+        try {
+          const latestDocuments = await knowledgeBaseService.getAllFiles(kbId);
+          dispatch({
+            type: DOCUMENT_ACTION_TYPES.FETCH_SUCCESS,
+            payload: { kbId, documents: latestDocuments },
+          });
+          window.dispatchEvent(
+            new CustomEvent("documentsUpdated", {
+              detail: { kbId, documents: latestDocuments },
+            })
+          );
+        } catch (error) {
+          log.error("Failed to refresh documents after upload", error);
+        }
 
         // Clear upload files
         dispatch({ type: DOCUMENT_ACTION_TYPES.SET_UPLOAD_FILES, payload: [] });

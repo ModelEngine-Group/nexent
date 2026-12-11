@@ -3,14 +3,7 @@
 
 import { useAuiState } from "@assistant-ui/react";
 import { Popover, Tooltip, theme } from "antd";
-import {
-  ChevronDown,
-  ClockIcon,
-  Database,
-  Gauge,
-  Layers,
-  Minimize2,
-} from "lucide-react";
+import { ChevronDown, ClockIcon, Database, Gauge, Layers } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -31,7 +24,7 @@ function width(value: number) {
 function TurnMetricsDetails({ metrics }: { metrics: TurnMetricsData }) {
   const { t, i18n } = useTranslation();
   const { token } = theme.useToken();
-  const { usage, context, compaction } = metrics;
+  const { usage, context } = metrics;
   const number = new Intl.NumberFormat(i18n.language);
   const compact = new Intl.NumberFormat(i18n.language, {
     notation: "compact",
@@ -72,7 +65,6 @@ function TurnMetricsDetails({ metrics }: { metrics: TurnMetricsData }) {
     usage.total > 0 &&
     usage.inputCoverage === "complete" &&
     usage.outputCoverage === "complete";
-  const history = compaction.latest;
   const content = (
     <div className="w-72 max-w-[75vw] space-y-3 text-xs">
       <section className="space-y-2">
@@ -168,29 +160,6 @@ function TurnMetricsDetails({ metrics }: { metrics: TurnMetricsData }) {
             </span>
           )}
         </div>
-        {history && (
-          <div
-            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-muted p-2"
-            data-testid="turn-compaction"
-          >
-            <Minimize2 size={13} />
-            <span className="mr-auto">
-              {t("chat.turnMetrics.compacted")}
-              {compaction.count !== null &&
-                compaction.count > 1 &&
-                ` · ${t("chat.turnMetrics.compactions", { count: compaction.count })}`}
-            </span>
-            <span>
-              {t("chat.turnMetrics.estimated", {
-                count: compact.format(history.before),
-              })}{" "}
-              → {compact.format(history.after)}
-            </span>
-            <strong style={{ color: token.colorPrimary }}>
-              −{percent(history.before - history.after, history.before)}%
-            </strong>
-          </div>
-        )}
       </section>
     </div>
   );

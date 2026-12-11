@@ -503,3 +503,24 @@ async def test_background_recovers_only_matching_completed_run_after_lost_respon
     client.inspect_run.assert_awaited_once_with(
         AgentRunLookup(run_id=CURSOR.run_id, conversation_id=CURSOR.conversation_id), "actor", "tenant",
     )
+
+
+@pytest.mark.asyncio
+async def test_ready_summary_uses_legacy_card_status_before_model_output():
+    request = CURSOR.model_copy(update={"after_event_id": None})
+    summary = {"status": "ready", "display_id": "recovery:a", "display_scope": "run",
+               "summary": {"markdown": "Earlier messages"}}
+    source = response(
+        observer(1, {"type": "history_summary", "content": json.dumps(summary)}),
+        observer(2, {"type": "model_output_thinking", "content": "Answering"}),
+        observer(3, {"type": "history_summary", "content": json.dumps({**summary, "status": "idle"})}),
+        terminal(4, "failed"),
+    )
+
+    output = public_events.present_public_resume(source, request, "actor")
+    messages = [json.loads(line[6:]) for frame in [frame async for frame in output.body_iterator]
+                for line in frame.splitlines() if line.startswith(b"data: ")][:-1]
+
+    assert [item["type"] for item in messages] == ["history_summary", "model_output_thinking", "history_summary"]
+    assert json.loads(messages[0]["content"]) == {**summary, "status": "accepted", "provisional": True}
+    assert json.loads(messages[2]["content"])["status"] == "idle"

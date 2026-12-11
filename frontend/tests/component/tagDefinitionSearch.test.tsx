@@ -1,11 +1,12 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { App } from "antd";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { render } from "./resourceDrawerTestUtils";
 import TagDefinitionManagementPanel from "@/components/tag/TagDefinitionManagementPanel";
+import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import { tagManagementApi } from "@/services/tagManagementService";
 import type { TagDefinition } from "@/types/tagManagement";
 
@@ -128,6 +129,54 @@ function renderPanel({
   );
   return view;
 }
+
+it("manages document tag dimensions and values in the document drawer", async () => {
+  const user = userEvent.setup();
+  render(
+    <App>
+      <TagDefinitionManagementModal
+        open
+        onClose={vi.fn()}
+        bucketId={1}
+        bucketName="Documents"
+        documentTags
+        canManage
+      />
+    </App>
+  );
+
+  const drawer = await screen.findByRole("dialog");
+  expect(within(drawer).getByText("knowledge_content")).toBeVisible();
+  const dimension = await within(drawer).findByRole("region", {
+    name: "关键词",
+  });
+  const standalone = within(drawer).getByRole("region", { name: "Region" });
+  expect(
+    within(standalone).getByText("tagManagement.documentDrawer.noValue")
+  ).toBeVisible();
+  expect(
+    within(standalone).queryByRole("button", { name: "Region" })
+  ).not.toBeInTheDocument();
+  await user.click(within(dimension).getByRole("button", { name: "关键词" }));
+  await user.click(within(dimension).getByRole("switch", { name: "Cache" }));
+  expect(tagManagementApi.updateValueStatus).toHaveBeenCalledWith(1, 1, 11, {
+    status: "disabled",
+  });
+
+  const search = within(drawer).getByRole("textbox", {
+    name: "tagManagement.documentDrawer.search",
+  });
+  await user.type(search, "Legacy");
+  expect(
+    within(drawer).queryByRole("region", { name: "Department" })
+  ).not.toBeInTheDocument();
+  expect(
+    within(dimension).queryByRole("switch", { name: "Cache" })
+  ).not.toBeInTheDocument();
+  expect(
+    within(dimension).getByRole("switch", { name: "Legacy" })
+  ).toBeVisible();
+});
 
 async function searchFor(keyword: string) {
   const user = userEvent.setup();

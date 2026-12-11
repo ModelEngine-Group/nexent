@@ -162,7 +162,6 @@ function Editor({
           values={parameters}
           defaults={defaults}
           mode={thinkingMode}
-          outputLimit={outlet.profile.capabilities.context.output_limit}
           pending={disabled}
           onToggle={(enabled) =>
             change(

@@ -38,8 +38,8 @@ case:
   steps:
   - order: 1
     action: Run short and multi-code-block tasks and inspect subsequent real model input.
-    expected: One assistant read-only completed_action_history contains completed_action, actual tool/input and
-      outcome/recorded_result/recorded_error fields. Code and identical result text appear once, including Docker
+    expected: The executed code is followed by one RESULT observation with output, return value and error as applicable.
+      No completed_action_history is sent. Code and identical result text appear once, including Docker
       OUTPUT versus its Python string representation in RETURN_VALUE; false values, distinct returns and partial
       errors remain.
   - order: 2
@@ -75,8 +75,8 @@ case:
       user turn; repeat after accepted post-response summary or preview. In a separate run, send an invalid model
       code candidate with a distinct marker and inspect executor dispatch, stored units and the next user turn.
     expected: Authorized persisted history restores the actual dispatched interpreter source and original result
-      or committed compact view exactly once. Expanded business arguments stay in raw storage; uncovered or unproven
-      records remain conservative evidence, and rejected code is never promoted to execution.
+      or committed compact view exactly once. Expanded business arguments and unproven records stay in raw storage,
+      and rejected code is never promoted to execution.
   - order: 7
     action: Submit an input whose local estimate exceeds the effective window through the real Runtime and model
       HTTP sender. Capture the real-provider usage path and the deterministic HTTP rejection path separately;

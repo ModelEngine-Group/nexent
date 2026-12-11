@@ -113,7 +113,7 @@ export default function AgentsPage() {
         );
         return null;
       }
-      initialize(result.data);
+      if (result.data.execution_mode !== "hosted") initialize(result.data);
       return result.data;
     },
     [initialize, message, t]
