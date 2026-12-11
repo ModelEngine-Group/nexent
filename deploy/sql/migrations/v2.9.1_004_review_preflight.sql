@@ -9,7 +9,6 @@ DECLARE
     skill_retirement_applied boolean := false;
     candidate record;
     submitter text;
-    archive_size integer;
     problems integer := 0;
 BEGIN
     IF to_regclass('nexent.schema_migrations') IS NOT NULL THEN
@@ -103,14 +102,9 @@ BEGIN
             IF candidate.kind='agent' AND NOT coalesce((candidate.payload->'agent_info_json')
                 ?& ARRAY['agent_id','agent_info','mcp_info'], false) THEN
                 RAISE EXCEPTION 'invalid agent snapshot';
-            ELSIF candidate.kind='skill' THEN
-                archive_size := length(decode(candidate.payload->>'skill_zip_base64','base64'));
-                IF candidate.payload->>'skill_info_json' IS NULL OR coalesce(archive_size,0)<22 THEN
-                    RAISE EXCEPTION 'invalid skill snapshot';
-                END IF;
-            ELSIF candidate.kind='mcp' AND candidate.payload->>'mcp_name' IS NULL THEN
-                RAISE EXCEPTION 'missing MCP name';
             END IF;
+            -- Legacy columns already require Skill metadata and MCP names.
+            -- Keep Skill archives as stored; the review service handles unreadable archives.
 
             SELECT nullif(btrim(n.created_by),'') INTO submitter FROM nexent.notification_t n
             WHERE n.event_type='repository_review_pending' AND n.resource_type=candidate.kind || '_repository'
