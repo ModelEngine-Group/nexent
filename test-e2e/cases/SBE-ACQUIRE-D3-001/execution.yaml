@@ -1,0 +1,21 @@
+schema_version: '1.0'
+case_id: SBE-ACQUIRE-D3-001
+implementations:
+  - framework: pytest
+    file: test.py
+    selector: test_docker_environment_lease_lifecycle
+    profiles: [mock]
+timeout_seconds: 300
+notes: Self-contained. The pytest fixture uses a preloaded sandbox image and uniquely named live Docker owners. It uses no deployed application, provider, or database and verifies owned cleanup.
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+acceptance_bindings:
+  AC-01: [test_docker_environment_lease_lifecycle, test_python_and_direct_execution_share_the_session]
+  AC-02: [test_cancelled_or_denied_docker_borrow_preserves_existing_owner]
+  AC-03: [test_offline_policy_cannot_reuse_an_online_or_legacy_bridge_owner]
+  AC-04: [test_running_exec_keeps_its_session_until_exit_is_confirmed]
+  AC-05: [test_shutdown_reclaims_outstanding_session_kernel]
+  AC-06: [test_legacy_workspace_requirement_rejects_unmounted_system_owner]
