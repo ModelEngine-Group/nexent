@@ -376,8 +376,9 @@ class TestConfigAppRouterConfiguration:
             "/api-keys",
             "/api-keys/refresh",
         }
-        assert [route[0] for route in config_app.app.get_routes] == [
-            "/internal/thread-capacity"
+        assert config_app.app.get_routes == [
+            ("/internal/thread-capacity", {"include_in_schema": False}, config_app.thread_capacity),
+            ("/ops/v1/thread-capacity/management", {}, config_app.management_capacity_for_operator),
         ]
         assert asyncio.run(config_app.thread_capacity()) == {
             "service_name": "config",

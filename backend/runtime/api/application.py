@@ -6,6 +6,7 @@ import time
 from contextlib import asynccontextmanager
 
 from backend.http.server.app_factory import create_app
+from backend.http.server.thread_capacity import operator_thread_capacity
 from runtime.agentos.automation_completion import recover_pending_manual_projections
 from runtime.agentos.memory import create_memory_store_router
 from runtime.agentos.middleware import AgentOSMiddleware
@@ -206,6 +207,11 @@ if hasattr(app, "state"):
 async def thread_capacity():
     """Return the Runtime process-local thread capacity snapshot."""
     return runtime_thread_manager.snapshot()
+
+
+@app.get("/ops/v1/thread-capacity/runtime")
+async def runtime_capacity_for_operator():
+    return operator_thread_capacity(runtime_thread_manager)
 
 
 app.add_middleware(ExceptionHandlerMiddleware)

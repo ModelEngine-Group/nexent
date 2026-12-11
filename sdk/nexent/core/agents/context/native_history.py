@@ -2,9 +2,14 @@
 """Decode bound storage events and render closed native calls as historical data."""
 
 import json
+import logging
 from collections import OrderedDict
 
-from .history_facts import turn_execution_text, turn_user_text
+from .execution_history import result_text
+from .history_facts import turn_user_text
+
+
+logger = logging.getLogger(__name__)
 
 
 def decode_history_event(record):
@@ -58,12 +63,8 @@ def decode_history_event(record):
             "name": event["tool_name"], "arguments": arguments}
 
 
-def _reference(records):
-    return {"role": "assistant", "content": turn_execution_text({"execution_records": records})}
-
-
 def _fact(record):
-    if not isinstance(record, dict):
+    if not isinstance(record, dict) or record.get("invocation_id"):
         return {}
     event = record.get("execution_event")
     if not isinstance(event, dict) or any(not isinstance(event.get(key), str) or not event[key]
@@ -79,13 +80,37 @@ def _fact(record):
     return event
 
 
+def _has_matching_readback(records, result_record, output):
+    """Match the readback copy emitted after a native tool result."""
+    result_index = result_record.get("unit_index")
+    if type(result_index) is not int or result_index < 0:
+        return False
+    expected = {"content": result_text({"OUTPUT": output})}
+    for record in records:
+        index = record.get("unit_index")
+        if type(index) is not int or index <= result_index:
+            continue
+        try:
+            payload = json.loads(record.get("content") or "")
+        except (TypeError, ValueError):
+            continue
+        if payload == expected:
+            return True
+    return False
+
+
 def render_native_turn(item):
-    """Preserve response boundaries; only complete, unambiguous groups become FC."""
+    """Restore root calls with verified results or an explicit history diagnostic."""
     content = item.content
     records = content.get("execution_records") or []
     groups = OrderedDict()
     results = {}
+    readbacks = {}
+    message_id = content.get("assistant_message_id")
     for record in records:
+        if (isinstance(record, dict) and record.get("record_type") == "execution_result"
+                and not record.get("invocation_id") and isinstance(record.get("tool_call_id"), str)):
+            readbacks.setdefault(record["tool_call_id"], []).append(record)
         event = _fact(record)
         if not event:
             continue
@@ -96,6 +121,7 @@ def render_native_turn(item):
             key = (event.get("turn_id"), event.get("local_id"))
             results.setdefault(key, []).append((record, event))
     projections, used_ids = {}, set()
+    order = {id(record): i for i, record in enumerate(records)}
     for key, entries in groups.items():
         calls, paired, seen = {}, [], {}
         valid = True
@@ -113,43 +139,41 @@ def render_native_turn(item):
             if index in calls or call_id in used_ids or any(c["id"] == call_id for c in calls.values()):
                 valid = False
                 break
-            observations = results.get((event["turn_id"], local_id), [])
-            values = [e for _, e in observations]
-            if (not values or any(e != values[0] for e in values[1:])
-                    or values[0].get("call_id") != call_id):
-                valid = False
-                break
             calls[index] = {"id": call_id, "type": "function", "function": {
                 "name": event["name"], "arguments": event["arguments"]}}
-            paired.append((observations[0][0], {"role": "tool", "tool_call_id": call_id,
-                                               "content": values[0]["result"]}))
+            observations = results.get((event["turn_id"], local_id), [])
+            values = [e for _, e in observations]
+            reason = None
+            if not values:
+                reason = "missing_result"
+            elif values[0].get("call_id") != call_id or any(e != values[0] for e in values[1:]):
+                reason = "conflicting_result"
+            if reason is not None:
+                paired.append((len(records) + index, {"role": "tool", "tool_call_id": call_id,
+                    "content": json.dumps({"history_diagnostic": reason, "execution_status": "unknown"})}))
+                continue
+            result_record, observation = observations[0]
+            output = observation["result"]
+            if (not observation.get("is_error") and type(message_id) is int and message_id > 0
+                    and _has_matching_readback(readbacks.get(local_id, ()), result_record, output)):
+                reference = f"message:{message_id}/unit-index:{result_record['unit_index']}"
+                output += f"\n<OUTPUT_REF>{reference}</OUTPUT_REF>"
+            paired.append((order[id(result_record)], {"role": "tool", "tool_call_id": call_id, "content": output}))
         counts = {e.get("count") for _, e in entries}
         count = next(iter(counts), 0)
         if not valid or len(counts) != 1 or count > len(entries) or sorted(calls) != list(range(count)):
+            logger.debug("native_history_group_skipped reason=ambiguous_or_incomplete_call_group")
             continue
         used_ids.update(c["id"] for c in calls.values())
-        # Preserve recorded result completion order, independently of call order.
-        order = {id(record): i for i, record in enumerate(records)}
-        paired.sort(key=lambda pair: order[id(pair[0])])
-        consumed = {id(record) for record, _ in entries}
-        for _, e in entries:
-            consumed.update(id(r) for r, _ in results.get((e["turn_id"], e["local_id"]), []))
-        projections[key] = ([{"role": "assistant", "content": None,
+        paired.sort(key=lambda pair: pair[0])
+        projections[key] = [{"role": "assistant", "content": None,
                              "tool_calls": [calls[i] for i in sorted(calls)]},
-                            *[message for _, message in paired]], consumed)
+                            *[message for _, message in paired]]
     messages = [{"role": "user", "content": turn_user_text(content)}]
-    emitted, consumed = set(), set()
     for record in records:
-        if id(record) in consumed:
-            continue
         event = _fact(record)
         key = (event.get("turn_id"), event.get("group_id"))
-        if key in projections and key not in emitted:
-            projected, group_records = projections[key]
-            messages.extend(projected)
-            consumed.update(group_records)
-            emitted.add(key)
-        else:
-            messages.append(_reference([record]))
+        if key in projections:
+            messages.extend(projections.pop(key))
     messages.append({"role": "assistant", "content": str(content["assistant_final_answer"])})
     return messages

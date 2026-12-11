@@ -5,6 +5,7 @@ import logging
 from dataclasses import dataclass, field
 
 from nexent.core.model_service.turn_usage import root_turn_metrics
+from .bounded_summary import summarize_messages
 
 
 logger = logging.getLogger("agent_context.runtime")
@@ -20,7 +21,21 @@ class AgentHistoryBoundary:
     current: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
 
-def complete_agent_context(*, manager, response, model, cancelled):
+def summarize_history(manager, messages, model, cancelled, *, deadline=None):
+    attempts = 0
+
+    def generate(source_messages):
+        nonlocal attempts
+        attempts += 1
+        return manager._llm.generate_summary(
+            "", model, call_type="history_summary", retry_context_error=False, source_messages=source_messages,
+        )
+
+    return summarize_messages(messages, generate, cancelled=cancelled, deadline=deadline), attempts
+
+
+def complete_agent_context(*, manager, response, model, cancelled, display=False, defer_to_next_turn=False,
+                           completed_tool_results=()):
     """Summarize one accepted physical completion, only into a run-local view."""
     from nexent.core.model_service.contracts import AgentCompletionInput
 
@@ -51,6 +66,9 @@ def complete_agent_context(*, manager, response, model, cancelled):
     total = sum(counts)
     if manager.processing_mode != "adaptive_compact" or total < manager._compaction_trigger_threshold_tokens():
         return None
+    if defer_to_next_turn:
+        manager._defer_next_turn_summary = True
+        return None
     manager._agent_triggered = True
     if not boundary.items:
         return None
@@ -59,15 +77,27 @@ def complete_agent_context(*, manager, response, model, cancelled):
                   "name": call.name, "arguments": call.raw_arguments}} for call in response.tool_calls]}
     if response.refusal is not None:
         output["refusal"] = response.refusal
-    material = json.dumps({"input": json.loads(snapshot.semantic_json), "output": output}, ensure_ascii=False)
-    generated = manager._llm.generate_summary(material, model, call_type="history_summary", retry_context_error=False)
-    text = generated.summary_text
-    if (cancelled() or not isinstance(text, str) or not text.strip()
-            or boundary.epoch != manager._agent_epoch or boundary.items != manager._selected_agent_history):
-        return None
-    last_valid, attempts = text.strip(), 1
-    if not manager.adopt_agent_summary(boundary, last_valid, snapshot.request_id):
-        return None
+    source = json.loads(snapshot.semantic_json)
+
+    display_fields = {"display_id": f"maintenance:{snapshot.request_id}:{snapshot.attempt}", "display_scope": "run"}
+    adopted = False
+    if display:
+        manager._emit_history_summary_status("compacting", **display_fields)
+    try:
+        text, attempts = summarize_history(
+            manager, [*source["messages"], output, *completed_tool_results], model, cancelled,
+        )
+        if cancelled() or not text:
+            return None
+        adopted = manager.adopt_agent_summary(boundary, text, snapshot.request_id)
+        if not adopted:
+            return None
+    finally:
+        if display:
+            if adopted:
+                manager._emit_history_summary_status("accepted", summary={"markdown": text}, **display_fields)
+            else:
+                manager._emit_history_summary_status("idle", **display_fields)
     manager._agent_summary_current = boundary.current
     metrics = root_turn_metrics()
     if metrics is not None:
@@ -121,16 +151,15 @@ def finish_agent_context(*, manager, run_context, current_items, final_output, m
             (item.id, manager._fingerprint(item.content)) not in manager._agent_covered for item in history)):
         return None
     covered = set(manager._agent_summary_current) if base is not None else set()
-    tail = [{"type": item.type.value, "content": item.content} for item in current_items
-            if item.type not in {ContextItemType.SYSTEM, ContextItemType.HISTORY_SUMMARY,
-                                 ContextItemType.CONVERSATION_TURN}
-            and (item.id, manager._fingerprint(item.content)) not in covered]
-    material = {"completed_turn_tail": tail, "final_output": final_output}
-    if base is not None:
-        material["accepted_summary"] = base.content["summary"]
-    generated = manager._llm.generate_summary(json.dumps(material, ensure_ascii=False), model,
-        call_type="history_summary", retry_context_error=False)
-    text = generated.summary_text
+    tail_items = [item for item in current_items
+                  if item.type not in {ContextItemType.SYSTEM, ContextItemType.HISTORY_SUMMARY,
+                                       ContextItemType.CONVERSATION_TURN}
+                  and (item.id, manager._fingerprint(item.content)) not in covered]
+    messages = manager.build_context_messages(([base] if base is not None else []) + tail_items)
+    final_message = {"role": "assistant", "content": final_output}
+    if not messages or messages[-1] != final_message:
+        messages.append(final_message)
+    text, _ = summarize_history(manager, messages, model, cancelled)
     if (cancelled() or epoch != manager._agent_epoch or base is not manager._agent_history
             or not isinstance(text, str) or not text.strip()):
         return None
@@ -144,6 +173,7 @@ def finish_agent_context(*, manager, run_context, current_items, final_output, m
         return None
     event = {"status": "accepted", "persist_status": "not_configured",
              "coverage_scope": "current_completed_turn", "summary": {"markdown": text.strip()},
+             "display_in_next_turn": True,
              "history_tail_message_id": tail_id or None,
              "previous_summary_unit_id": checkpoint.content.get("unit_id") if checkpoint else None,
              "trigger": "completed_turn"}
@@ -157,5 +187,57 @@ def finish_agent_context(*, manager, run_context, current_items, final_output, m
         before = manager.estimate_reusable_context(next_items, messages=[answer], tools=tools)
         after = manager.estimate_reusable_context([*retained, replacement], tools=tools)
         metrics.update_context(checkpoint_used_tokens=after, checkpoint_before_tokens=before)
-    logger.info("event=context_completed_turn_checkpoint tail_items=%s", len(tail))
+    logger.info("event=context_completed_turn_checkpoint tail_items=%s", len(tail_items))
     return event
+
+
+def deferred_history_receipt(manager, cancelled):
+    if manager._defer_next_turn_summary and not cancelled():
+        return {"status": "deferred"}
+    return None
+
+
+def compact_deferred_history(manager, run_context, model):
+    """Summarize the authorized history before the new turn's first model call."""
+    from .models import ContextItemType
+
+    boundary_id = manager.config.pending_history_summary_message_id
+    if manager.processing_mode != "adaptive_compact":
+        return
+    turns = [item for item in run_context.items if item.type == ContextItemType.CONVERSATION_TURN]
+    if (not turns or turns[-1].content.get("assistant_message_id") != boundary_id
+            or any(type(item.content.get("assistant_message_id")) is not int
+                   or item.content["assistant_message_id"] <= 0 for item in turns)):
+        return
+    checkpoint = next((item for item in run_context.items if item.type == ContextItemType.HISTORY_SUMMARY), None)
+    items = ([checkpoint] if checkpoint is not None else []) + turns
+    original = manager.build_context_messages(items)
+    display = {"display_id": f"deferred:{boundary_id}", "display_scope": "turn_start"}
+    stop = getattr(model, "stop_event", None)
+    scope = getattr(getattr(model, "model", model), "scope", None)
+
+    def cancelled():
+        return bool((stop is not None and stop.is_set()) or (scope is not None and scope.cancelled))
+
+    if cancelled():
+        return
+    manager._emit_history_summary_status("compacting", **display)
+    adopted = False
+    try:
+        text, attempts = summarize_history(manager, original, model, cancelled)
+        if not text or cancelled():
+            return
+        identity = tuple((item.id, manager._fingerprint(item.content)) for item in items)
+        manager._selected_agent_history = identity
+        adopted = manager.adopt_agent_summary(AgentHistoryBoundary(manager._agent_epoch, identity),
+                                             text, f"deferred:{boundary_id}")
+        if adopted:
+            manager._emit_history_summary_status("accepted", **display, persist_status="not_configured",
+                summary={"markdown": text}, covered_through_message_id=boundary_id,
+                previous_summary_unit_id=checkpoint.content.get("unit_id") if checkpoint else None,
+                compaction_attempts=attempts, trigger="deferred_completed_turn")
+    except Exception:
+        logger.warning("event=context_deferred_history_failed", exc_info=True)
+    finally:
+        if not adopted:
+            manager._emit_history_summary_status("idle", **display)

@@ -318,6 +318,17 @@ def test_http_and_websocket_do_not_share_an_implicit_get_grant():
     assert select_upstream("GET", "/api/model/list", transport="websocket") is None
 
 
+@pytest.mark.parametrize("service", ["runtime", "management"])
+def test_thread_capacity_is_a_read_only_session_route(service):
+    path = f"/api/ops/v1/thread-capacity/{service}"
+    registry = default_registry()
+    route = registry.match("GET", path)
+    assert route is not None
+    assert route.target == service
+    assert route.credential_kinds == ("session",)
+    assert registry.match("POST", path) is None
+
+
 @pytest.mark.parametrize("path,raw", [
     ("/api/internal/thread-capacity", None), ("/api/../models/x", None),
     ("/api//models/x", None), ("/api/models\\x", None),

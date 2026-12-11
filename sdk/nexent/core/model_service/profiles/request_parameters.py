@@ -11,6 +11,12 @@ from nexent.core.model_service.profiles.parameter_schema import ParameterValidat
 
 PROTECTED_CONNECTION_PATHS = ("/api_key", "/authorization", "/headers", "/credentials", "/base_url")
 
+THINKING_SWITCH_PATHS = ("/enable_thinking", "/thinking/type", "/chat_template_kwargs/enable_thinking")
+THINKING_DEGREE_PATHS = (
+    "/reasoning_effort", "/reasoning_budget_tokens", "/thinking_budget", "/thinking/budget_tokens",
+)
+THINKING_API_PATHS = (*THINKING_SWITCH_PATHS, *THINKING_DEGREE_PATHS)
+
 _CONTROLLED_PATHS = ("/model", "/messages", "/tools", "/tool_choice", "/stream", "/stream_options")
 _MAX_BYTES, _MAX_DEPTH, _MAX_LEAVES = 64 * 1024, 16, 128
 
@@ -79,12 +85,24 @@ def _set(body: dict, tokens: tuple[str, ...], value: object, path: str) -> None:
         raise ParameterValidationError("API_PATH_CONFLICT", path)
 
 
+def _exclude_paths(tokens, value, excluded):
+    """Drop managed leaves, splitting a shared object only when needed."""
+    if any(tokens[:len(path)] == path for path in excluded):
+        return
+    if isinstance(value, dict) and any(path[:len(tokens)] == tokens for path in excluded):
+        for name, child in value.items():
+            yield from _exclude_paths((*tokens, name), child, excluded)
+    else:
+        yield tokens, value
+
+
 def apply_extra_api_parameters(
     body: Mapping[str, object],
     extras: Sequence[Mapping[str, object]],
     *,
     parameter_paths: Sequence[str] = (),
     protected_paths: Sequence[str] = (),
+    ignored_thinking_paths: Sequence[str] = (),
 ) -> dict:
     """Apply validated extras to a detached body, never to headers, URL or auth."""
     copied_body, _ = _clone(body)
@@ -94,23 +112,27 @@ def apply_extra_api_parameters(
     if len(encoded) > _MAX_BYTES:
         raise ParameterValidationError("EXTRA_API_PARAMETERS_LIMIT", keyword="bytes")
     protected = [_tokens(path) for path in (*_CONTROLLED_PATHS, *parameter_paths, *protected_paths)]
-    accepted, leaf_count = [], 0
+    excluded = tuple(_tokens(path) for path in THINKING_API_PATHS
+                     if path in parameter_paths or path in ignored_thinking_paths)
+    seen, accepted, leaf_count = [], [], 0
     for entry in copied_extras:
         if not isinstance(entry, dict) or set(entry) != {"path", "value"}:
             raise ParameterValidationError("EXTRA_API_PARAMETER_INVALID")
         path = entry["path"]
         tokens = _tokens(path)
-        if any(_overlap(tokens, controlled) for controlled in protected):
-            raise ParameterValidationError("RESERVED_API_PATH", path)
-        if any(_overlap(tokens, existing) for existing, _ in accepted):
+        if any(_overlap(tokens, existing) for existing in seen):
             raise ParameterValidationError("API_PATH_CONFLICT", path)
+        seen.append(tokens)
         # Preserve sixteen levels under a top-level parameter, counting nested pointer segments too.
         leaf_count += _leaves(entry["value"], depth=len(tokens) - 1)
         if leaf_count > _MAX_LEAVES:
             raise ParameterValidationError("EXTRA_API_PARAMETERS_LIMIT", keyword="leaves")
-        accepted.append((tokens, entry))
-    for tokens, entry in accepted:
-        _set(copied_body, tokens, entry["value"], entry["path"])
+        for child_tokens, value in _exclude_paths(tokens, entry["value"], excluded):
+            if any(_overlap(child_tokens, controlled) for controlled in protected):
+                raise ParameterValidationError("RESERVED_API_PATH", path)
+            accepted.append((child_tokens, value, path))
+    for tokens, value, path in accepted:
+        _set(copied_body, tokens, value, path)
     return copied_body
 
 

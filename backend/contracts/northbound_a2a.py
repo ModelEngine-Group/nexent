@@ -10,6 +10,7 @@ class NorthboundA2APrepare(RunSpecModel):
     endpoint_id: str
     message: dict[str, JsonValue]
     token_id: int | None = None
+    streaming: bool = False
 
 
 class NorthboundA2APrepared(RunSpecModel):
