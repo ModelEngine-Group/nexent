@@ -36,7 +36,7 @@ vi.mock("@/hooks/agent/useSkillList", () => ({
     availableSkills: [],
   }),
 }));
-vi.mock("@/app/agents/components/capability/SkillDetailModal", () => ({
+vi.mock("@/components/skill/SkillDetailModal", () => ({
   default: () => null,
 }));
 vi.mock("@/components/skill-config/SkillConfigModal", () => ({

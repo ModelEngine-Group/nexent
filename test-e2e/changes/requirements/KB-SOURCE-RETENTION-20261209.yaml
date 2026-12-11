@@ -1,0 +1,31 @@
+schema_version: '1.0'
+change:
+  change_id: KB-SOURCE-RETENTION-20261209
+  change_type: requirement
+  requirement_id: KB-SOURCE-RETENTION
+  title: Edit document source retention in knowledge base details
+  description: Save the source-retention setting through the existing knowledge base update route. The document cleanup task uses the saved setting when processing finishes.
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-098]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [API-099]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - frontend/tests/component/knowledgeDetail.test.tsx
+      - test/backend/app/test_vectordatabase_app.py::test_update_index_source_retention
+      - test/backend/database/test_knowledge_db.py::test_update_knowledge_record_updates_all_fields
+      - test/backend/services/test_vectordatabase_service.py
+      - test/backend/data_process/test_celery_prefork_coverage.py
+    behaviors:
+      - An editor can save either checkbox value independently of group settings. Failed requests restore the previous selection; readers see the saved value.
+      - The update route accepts JSON booleans including false, rejects non-booleans, and persists retention without changing unrelated settings.
+      - Document cleanup continues to use the knowledge base setting when processing completes.
+    reason: Extend the existing D3 lifecycle case to verify both values through the update and list endpoints using its temporary knowledge base and existing cleanup. Keep UI, validation and worker branch assertions in the traditional suites.
+  notes: The sibling Nexent SPEC checkout is unavailable. The requested detail checkbox behavior and the existing knowledge base lifecycle are the acceptance baseline.

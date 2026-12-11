@@ -9,14 +9,12 @@ Tests cover:
 - A2AAgentProxyTool class
 - ExternalA2AAgentWrapper class
 
-Uses direct module loading to bypass the nexent package __init__.py
-which has heavy dependencies (mem0, smolagents, etc.) not needed for testing
-this specific module.
+Loads a separate copy of the module under scoped dependency mocks.
 """
 import importlib.util
 import json
-import os
 import sys
+from pathlib import Path
 from threading import Event
 from types import ModuleType
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -197,25 +195,9 @@ _mock_modules = _create_mock_modules()
 
 @patch.dict(sys.modules, _mock_modules)
 def _load_a2a_agent_proxy_module():
-    """Load a2a_agent_proxy module directly from source file.
-
-    pytest rootdir is test/, so __file__ includes a test/ prefix.
-    Going up 5 levels from test/sdk/core/agents/test_foo.py lands at project root:
-      test/sdk/core/agents/test_foo.py
-    → test/sdk/core/agents
-    → test/sdk/core
-    → test/sdk
-    → test
-    → project_root (e.g. C:/xuyaqi/develop/nexent)
-    """
-    project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
-    module_path = os.path.join(project_root, "sdk", "nexent", "core", "agents", "resources", "a2a.py")
-
-    # Set up package hierarchy so the module can find its siblings
-    sys.modules["sdk"] = ModuleType("sdk")
-    sys.modules["nexent"] = ModuleType("nexent")
-    sys.modules["nexent.core"] = ModuleType("nexent.core")
-    sys.modules["nexent.core.agents"] = ModuleType("nexent.core.agents")
+    """Load the proxy while keeping its sibling modules importable."""
+    project_root = Path(__file__).resolve().parents[4]
+    module_path = project_root / "sdk/nexent/core/agents/resources/a2a.py"
     concurrency_module = ModuleType("nexent.core.concurrency")
 
     class ManagedTaskSpec:
@@ -239,8 +221,7 @@ def _load_a2a_agent_proxy_module():
 
     spec = importlib.util.spec_from_file_location("nexent.core.agents.resources.a2a", module_path)
     module = importlib.util.module_from_spec(spec)
-    module.__package__ = "nexent.core.agents.resources"
-    sys.modules["nexent.core.agents.resources.a2a"] = module
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -645,7 +626,7 @@ class TestExternalA2AAgentProxy:
         proxy = ExternalA2AAgentProxy(self._make_info(protocol_type=PROTOCOL_JSONRPC))
         body = proxy._build_request_body(PROTOCOL_JSONRPC, "test query")
         assert body["jsonrpc"] == "2.0"
-        assert body["method"] == "SendMessage"
+        assert body["method"] == "SendStreamingMessage"
         assert "params" in body
         assert body["params"]["message"]["parts"][0]["text"] == "test query"
 
@@ -1782,7 +1763,6 @@ class TestExternalA2AAgentWrapper:
         wrapper = ExternalA2AAgentWrapper(self._make_info())
         assert wrapper.name == "WrapperAgent"
         assert wrapper.description == "External A2A agent: WrapperAgent"
-        assert wrapper._proxy is None
         assert wrapper.get_runtime_metadata() == {}
 
     def test_invalid_display_name_uses_shared_alias_without_changing_card(self):

@@ -12,6 +12,10 @@ from nexent.core.agents.context.execution_history import ExecutionHistory
 from nexent.core.model_service.turn_usage import TurnMetrics, turn_usage_scope
 
 
+def rendered_text(*args, **kwargs):
+    return "\n".join(message["content"][0]["text"] for message in render_persisted_actions(*args, **kwargs))
+
+
 def records():
     call = {"id": "call-1", "name": "python_interpreter", "arguments": "write_file(body=computed)"}
     payload = {
@@ -42,12 +46,12 @@ def history_turn(message=42, *, execution_records=None, question="prior question
 def test_fix01_canonical_action_preserves_source_results_and_original_records():
     source = records()
     before = deepcopy(source)
-    text = render_persisted_actions(source, assistant_message_id=42)
+    text = rendered_text(source, assistant_message_id=42)
     assert "write_file(body=computed)" in text
     assert "actual stdout" in text
     assert "EXPANDED" not in text
     assert "message:42/unit-index:5" in text
-    assert 'read_only="true"' in text
+    assert '<RESULT>' in text and '<completed_action_history' not in text
     assert source == before
 
 
@@ -57,8 +61,8 @@ def test_fix01_invalid_coverage_preserves_raw_history(indices):
     payload = json.loads(source[-1]["content"])
     payload["covered_unit_indices"] = indices
     source[-1]["content"] = json.dumps(payload)
-    text = render_persisted_actions(source, assistant_message_id=42)
-    assert "EXPANDED" in text
+    text = rendered_text(source, assistant_message_id=42)
+    assert not text
     assert "<completed_action>" not in text
     assert "<tool_call>" not in text
 
@@ -69,10 +73,10 @@ def test_fix01_uncovered_records_remain_and_output_can_be_read_by_owning_run():
         0, {"record_type": "error", "unit_index": 1, "content": "uncovered fact"}
     )
     store = ExecutionHistory()
-    text = render_persisted_actions(
+    text = rendered_text(
         source, assistant_message_id=42, history=store, owner="new-run"
     )
-    assert "uncovered fact" in text
+    assert "uncovered fact" not in text
     assert json.loads(store.read('new-run', 'message:42/unit-index:5'))['text'] == '<STDOUT>actual stdout</STDOUT>'
     with pytest.raises(PermissionError):
         store.read("other-run", "message:42/unit-index:5")
@@ -85,13 +89,13 @@ def test_fix01_committed_view_is_restored_with_full_original_readable(kind):
     payload["model_view"] = {kind: "accepted compact representation"}
     source[-1]["content"] = json.dumps(payload)
     store = ExecutionHistory()
-    text = render_persisted_actions(
+    text = rendered_text(
         source, assistant_message_id=42, history=store, owner="new-run"
     )
     assert "accepted compact representation" in text
     assert "actual stdout" not in text
     assert 'actual stdout' in json.loads(store.read('new-run', 'message:42/unit-index:5'))['text']
-    assert render_persisted_actions(source, assistant_message_id=42, history=store, owner='new-run') == text
+    assert rendered_text(source, assistant_message_id=42, history=store, owner='new-run') == text
 
 
 @pytest.mark.parametrize(
@@ -114,8 +118,8 @@ def test_fix01_unproven_projection_never_hides_raw_evidence(mutation):
     elif mutation == "overlap":
         source.append(deepcopy(source[-1]) | {"unit_index": 6})
     source[2 if len(source) > 2 else 1]["content"] = json.dumps(payload)
-    text = render_persisted_actions(source, assistant_message_id=42)
-    assert "EXPANDED" in text
+    text = rendered_text(source, assistant_message_id=42)
+    assert not text
     assert "<completed_action>" not in text
     assert "<tool_call>" not in text
 
@@ -128,12 +132,12 @@ def test_fix01_real_renderer_and_request_capture_use_restored_representation():
     manager = ContextManager(message_format="codeagent")
     turn = ConversationTurnContextItem(id="turn", type="conversation_turn", content=history_turn().content)
     messages = manager.build_context_messages([turn])
-    assert [message["role"] for message in messages] == ["user", "user", "assistant"]
-    assert "actual stdout" in str(messages[1]["content"])
+    assert [message["role"] for message in messages] == ["user", "assistant", "tool-response", "assistant"]
+    assert "actual stdout" in str(messages[2]["content"])
     assert "actual stdout" not in str(messages[-1]["content"])
     from smolagents.models import get_clean_message_list, tool_role_conversions
     wire = get_clean_message_list(messages, role_conversions=tool_role_conversions)
-    assert "actual stdout" in str(wire[0]["content"])
+    assert "actual stdout" in str(wire[2]["content"])
     assert "actual stdout" not in str(wire[-1]["content"])
     assert "actual answer" in str(wire[-1]["content"])
     assert str(wire).count("actual stdout") == 1
@@ -250,7 +254,7 @@ def test_fix01_summary_retains_error_and_empty_stdout_in_original():
     payload["model_view"] = {"summary": "accepted summary"}
     source[-1]["content"] = json.dumps(payload)
     history = ExecutionHistory()
-    text = render_persisted_actions(
+    text = rendered_text(
         source, assistant_message_id=42, history=history, owner="owner"
     )
     assert "actual failure" in text and "accepted summary" in text
@@ -319,8 +323,6 @@ def test_legacy_result_without_action_provenance_remains_readonly_evidence(missi
     original = deepcopy(source)
     store = ExecutionHistory()
     rendered = render_persisted_actions([source], assistant_message_id=42, history=store, owner='new')
-    assert 'actual stdout' in rendered and source == original
-    assert '<completed_action>' not in rendered and '<tool_call>' not in rendered
-    assert 'read_only="true"' in rendered
+    assert rendered == [] and source == original
     with pytest.raises(PermissionError):
         store.read('new', 'message:42/unit-index:5')

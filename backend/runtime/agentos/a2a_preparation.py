@@ -58,7 +58,9 @@ def _prepare_northbound_a2a(payload: NorthboundA2APrepare, actor: ServicePrincip
     except ValueError as exc:
         raise HTTPException(400, detail={"code": "A2A_INVALID_MESSAGE"}) from exc
     try:
-        task_id, context_id, is_complex = record_inbound_message(endpoint_id, actor.tenant_id, actor.user_id, parsed)
+        task_id, context_id, is_complex = record_inbound_message(
+            endpoint_id, actor.tenant_id, actor.user_id, parsed, force_task=payload.streaming,
+        )
     except A2ATaskUnavailableError as exc:
         raise HTTPException(404, detail={"code": "A2A_TASK_NOT_FOUND"}) from exc
     except A2ATaskTerminalError as exc:

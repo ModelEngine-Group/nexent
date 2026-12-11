@@ -297,6 +297,10 @@ feature_overrides:
   V5-UT-BE-022: model
   V5-UT-BE-023: system
   V5-UT-FE-039: runtime
+  RESOURCE-CENTER-ACCESS: system
+  RESOURCE-CENTER-REVIEW: system
+  RESOURCE-CENTER-LIFECYCLE: system
+  RESOURCE-CENTER-MANAGE: system
 case_overrides:
   AGENT-CORE-WARMUP-D3-001: runtime
   NEXENT-CONFIG-JOBS-D3-001: system

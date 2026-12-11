@@ -17,6 +17,7 @@ const api = vi.hoisted(() => ({
   getModelOutlet: vi.fn(),
   listModelProfiles: vi.fn(),
   listProviderProfiles: vi.fn(),
+  previewModelProfile: vi.fn(),
   previewModelOutletPatch: vi.fn(),
   updateModelOutlet: vi.fn(),
   validateModelOutlet: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock("react-i18next", () => ({
 }));
 // The shared field's actual structured-value behavior is covered by modelOutletAddForm.
 vi.mock("../../components/model/ModelParameterField", () => ({
+  ThinkingDegreeHint: () => null,
   ModelParameterField: ({
     rule,
     onChange,
@@ -147,6 +149,71 @@ beforeEach(() => {
   });
   api.patchConversationModelPreferences.mockResolvedValue(undefined);
 });
+
+it("shows the saved thinking format only while thinking is enabled", async () => {
+  const saved = await api.getModelOutlet();
+  saved.profile.parameter_rules.push({
+    ...rule,
+    key: "enable_thinking",
+    ui_group: "reasoning",
+    schema: { type: "boolean" },
+  });
+  saved.profile.parameter_values.enable_thinking = false;
+  saved.profile.capabilities.reasoning = { status: "supported" };
+  saved.profile.provenance = {
+    provider_metadata: { operator_thinking: { preset: "chat_template" } },
+  };
+  saved.profile.extra_api_parameters = [
+    { path: "/chat_template_kwargs/enable_thinking", value: "false" },
+  ];
+  api.updateModelOutlet.mockImplementation(async (_id, patch) => {
+    Object.assign(saved.profile.parameter_values, patch.parameter_values);
+    return { config_revision: ++saved.config_revision };
+  });
+
+  const open = () => setup(
+    <ModelOutletEditDialog modelId={42} onClose={vi.fn()} onSuccess={vi.fn()} />
+  );
+  const format = "modelProfile.thinkingControl";
+  const toggle = () => screen.getByRole("switch", { name: "modelProfile.thinkingToggle" });
+  const save = async (enabled: boolean, call: number) => {
+    await waitFor(() => expect(api.previewModelOutletPatch.mock.calls.at(-1)?.[1]).toMatchObject({
+      parameter_values: { enable_thinking: enabled },
+    }));
+    await waitForEditSaveReady();
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(api.updateModelOutlet).toHaveBeenCalledTimes(call));
+    expect(api.updateModelOutlet.mock.calls[call - 1][1]).toMatchObject({
+      parameter_values: { enable_thinking: enabled },
+      thinking_control: "chat_template",
+      extra_api_parameters: saved.profile.extra_api_parameters,
+    });
+  };
+
+  const first = open();
+  await screen.findByRole("switch", { name: "modelProfile.thinkingToggle" });
+  expect(toggle()).not.toBeChecked();
+  expect(screen.queryByText(format, { selector: "summary" })).not.toBeInTheDocument();
+  fireEvent.click(toggle());
+  expect(screen.getByText(format, { selector: "summary" })).toBeInTheDocument();
+  fireEvent.click(toggle());
+  expect(screen.queryByText(format, { selector: "summary" })).not.toBeInTheDocument();
+  fireEvent.click(toggle());
+  await save(true, 1);
+  first.unmount();
+
+  const reopened = open();
+  expect(await screen.findByRole("switch", { name: "modelProfile.thinkingToggle" })).toBeChecked();
+  expect(screen.getByText(format, { selector: "summary" })).toBeInTheDocument();
+  fireEvent.click(toggle());
+  expect(screen.queryByText(format, { selector: "summary" })).not.toBeInTheDocument();
+  await save(false, 2);
+  reopened.unmount();
+
+  open();
+  expect(await screen.findByRole("switch", { name: "modelProfile.thinkingToggle" })).not.toBeChecked();
+  expect(screen.queryByText(format, { selector: "summary" })).not.toBeInTheDocument();
+}, 30000);
 
 it("UI-LAYOUT-08 edits visible saved parameters and the displayed revision without echoing credential references or clearing an omitted key", async () => {
   const success = vi.fn();
@@ -289,7 +356,7 @@ it("explicitly removes a preference without copying the outlet default", async (
   setup(<ConversationModelParameters conversationId={11} modelId={42} />);
   await openSessionSettings();
   fireEvent.click(
-    await screen.findByRole("button", { name: "workbench.controls.restore" })
+    await screen.findByRole("button", { name: "modelProfile.clearParameter" })
   );
   await waitFor(() =>
     expect(
@@ -743,6 +810,52 @@ it("AC-RF1 invalidates a successful check when reselecting the same upgraded pro
     },
   });
   expect(api.updateModelOutlet.mock.calls[0][1].connect_status).toBeUndefined();
+});
+
+it.each([false, true])("switches model profiles from catalog defaults, custom=%s", async (custom) => {
+  const original = { key: "zhipuai/glm-5.3", name: "GLM-5.3", revision: "current" };
+  const next = { key: "zhipuai/glm-5.2", name: "GLM-5.2", revision: "next" };
+  const saved = await api.getModelOutlet();
+  saved.profile.provenance = { atomic_refs: { model: original } };
+  saved.profile.parameter_values = custom ? { reasoning_effort: "high" } : {};
+  saved.profile.context_configuration.output_reserve_tokens = null;
+  api.getModelOutlet.mockResolvedValue(saved);
+  api.listModelProfiles.mockResolvedValue({ catalog_revision: "catalog", items: [original, next] });
+  api.previewModelProfile.mockResolvedValue({
+    parameter_values: {},
+    capabilities: saved.profile.capabilities,
+  });
+  setup(<ModelOutletEditDialog modelId={42} onClose={vi.fn()} onSuccess={vi.fn()} />);
+  await screen.findByRole("button", { name: "common.save" });
+  await waitForEditSaveReady();
+  const switchProfile = async () => {
+    fireEvent.mouseDown(screen.getByLabelText("modelProfile.modelProfile"));
+    fireEvent.click(await screen.findByText(next.name, { selector: ".ant-select-item-option-content" }));
+  };
+  const nextPatch = () => api.previewModelOutletPatch.mock.calls.find(
+    ([, patch]) => patch.profile_selection?.model_profile?.key === next.key
+  )?.[1];
+  await switchProfile();
+  if (custom) {
+    const title = await screen.findByText("modelProfile.switchProfileTitle");
+    const confirm = title.closest<HTMLElement>(".ant-modal")!;
+    fireEvent.click(within(confirm).getByRole("button", { name: "common.cancel" }));
+    await waitFor(() => expect(confirm).not.toBeVisible());
+    expect(nextPatch()).toBeUndefined();
+    await switchProfile();
+    fireEvent.click(await screen.findByRole("button", { name: "modelProfile.switchProfileConfirm" }));
+  }
+  await waitFor(() => expect(nextPatch()).toMatchObject({
+    reset_parameters: true,
+    parameter_values: {},
+    context_limits: {},
+    extra_api_parameters: [],
+    connection: { base_url: "https://models.invalid/v1" },
+  }));
+  await waitFor(() => {
+    const title = screen.queryByText("modelProfile.switchProfileTitle");
+    if (title) expect(title).not.toBeVisible();
+  });
 });
 
 it.each([100000, 250000])(

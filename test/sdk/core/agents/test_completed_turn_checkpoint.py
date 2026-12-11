@@ -67,6 +67,8 @@ async def test_ever_triggered_round_finishes_after_usage_drops(saved_profile, co
     assert context["compaction_trigger_tokens"] == 100
     assert context["checkpoint_before_tokens"] == context["used_tokens"]
     assert context["checkpoint_used_tokens"] < context["checkpoint_before_tokens"]
+    assert event["history_tokens_before"] == context["checkpoint_before_tokens"]
+    assert event["history_tokens_after"] == context["checkpoint_used_tokens"]
     assert event["coverage_scope"] == "current_completed_turn"
     assert "covered_through_message_id" not in event
     assert event["history_tail_message_id"] == 4
@@ -82,6 +84,33 @@ async def test_ever_triggered_round_finishes_after_usage_drops(saved_profile, co
     assert finish(core, runtime, model, state) is None
     assert sender.summary_count == 2
     assert runtime.context_manager.consume_history_summary_event() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("core", ["jiuwen", "smolagents"])
+@pytest.mark.parametrize("after_tokens", [100, 120], ids=["unchanged", "increased"])
+async def test_completed_summary_omits_estimates_without_token_reduction(saved_profile, core, after_tokens, mocker):
+    sender, runtime, model, state = setup_core(core, saved_profile, (70, 30), history=False)
+    sender.first_tool_call = core == "jiuwen"
+    await accept(core, runtime, model, state)
+
+    before_tokens = 100
+    mocker.patch.object(
+        runtime.context_manager,
+        "estimate_reusable_context",
+        side_effect=lambda _items, *, messages=(), **_: before_tokens if messages else after_tokens,
+    )
+    metrics = TurnMetrics("no-reduction")
+    with turn_usage_scope(metrics, "root"):
+        event = finish(core, runtime, model, state)
+
+    assert event["status"] == "accepted"
+    assert event["summary"] == {"markdown": "LOCAL_COMPACT_VIEW"}
+    assert "history_tokens_before" not in event
+    assert "history_tokens_after" not in event
+    context = metrics.finish()["context"]
+    assert context["checkpoint_before_tokens"] == before_tokens
+    assert context["checkpoint_used_tokens"] == after_tokens
 
 
 @pytest.mark.asyncio
@@ -207,6 +236,8 @@ async def test_first_round_and_untriggered_estimates(saved_profile, core, histor
     if expected:
         assert event["history_tail_message_id"] is None
         assert event["previous_summary_unit_id"] is None
+        assert "history_tokens_before" not in event
+        assert "history_tokens_after" not in event
         assert "CURRENT_TASK" in json.dumps(sender.bodies[-1])
         assert "REAL_RESULT" in json.dumps(sender.bodies[-1])
         assert sender.summary_count == 1

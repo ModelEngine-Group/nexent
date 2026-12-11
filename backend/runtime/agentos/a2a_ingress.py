@@ -10,10 +10,9 @@ from fastapi import HTTPException
 
 from contracts.northbound_a2a import NorthboundA2ATask
 from infrastructure.agent_output.a2a import (
+    A2AOutput,
     a2a_agent_adapter as adapter,
-    build_agent_run_event_parts,
-    coalesce_consecutive_events,
-    extract_final_answer,
+    answer_artifact,
 )
 from infrastructure.agent_output.agentos_events import iter_sse_frames, present_ephemeral_stream
 from infrastructure.rdb.a2a_task_records import load_task_view, store_task_result
@@ -87,9 +86,11 @@ async def _report_failure(actor, endpoint_id, prepared, exc):
 
 async def send_message(request, endpoint_id, prepared, actor):
     try:
+        output = A2AOutput()
         async with _run_events(request, prepared, actor) as events:
-            collected = [event async for event in events]
-        final_answer = extract_final_answer(collected)
+            async for event in events:
+                output.observe(event)
+        final_answer = output.finish()
         await _project(actor, endpoint_id, prepared, final_answer)
     except Exception as exc:
         message = await _report_failure(actor, endpoint_id, prepared, exc)
@@ -97,46 +98,40 @@ async def send_message(request, endpoint_id, prepared, actor):
             role="ROLE_AGENT", text=f"Error: {message}", context_id=prepared.context_id, task_id=prepared.task_id,
         )
 
-    parts = build_agent_run_event_parts(coalesce_consecutive_events(collected))
     if prepared.is_complex:
         return adapter.build_a2a_task_response(
-            task_id=prepared.task_id, status="TASK_STATE_COMPLETED", parts=parts or None,
+            task_id=prepared.task_id, status="TASK_STATE_COMPLETED",
+            artifacts=[answer_artifact(final_answer)] if final_answer else None,
             context_id=prepared.context_id, timestamp=_timestamp(),
         )
     return adapter.build_a2a_message_response(
-        role="ROLE_AGENT", parts=parts, text=None if parts else final_answer,
+        role="ROLE_AGENT", text=final_answer,
         context_id=prepared.context_id, task_id=prepared.task_id,
     )
 
 
 async def stream_message(request, endpoint_id, prepared, actor):
-    task_id = prepared.task_id or "simple"
-    context_id = prepared.context_id
-    yield adapter.build_a2a_task_event(
-        task_id, "taskStatusUpdate", {"status": {"state": "TASK_STATE_WORKING"}}, context_id,
-    )
+    task_id, context_id = prepared.task_id, prepared.context_id
+    yield adapter.build_a2a_task_response(task_id, "TASK_STATE_WORKING", context_id=context_id)
+    output = A2AOutput()
     try:
-        answers = []
         async with _run_events(request, prepared, actor) as events:
             async for event in events:
-                if event.get("type") == "final_answer":
-                    answers.append(str(event.get("content", "")))
-                yield adapter.build_a2a_task_event(
-                    task_id, "taskArtifact",
-                    {"artifact": {"parts": build_agent_run_event_parts([event])}, "append": True, "lastChunk": False},
-                    context_id,
-                )
-        await _project(actor, endpoint_id, prepared, "".join(answers))
+                update = output.update(event, task_id, context_id)
+                if update is not None:
+                    yield update
+        await _project(actor, endpoint_id, prepared, output.finish())
     except Exception as exc:
         message = await _report_failure(actor, endpoint_id, prepared, exc)
+        status_message = adapter.build_a2a_message_response(
+            text=message, context_id=context_id, task_id=task_id,
+        )["message"]
         yield adapter.build_a2a_task_event(
-            task_id, "taskStatusUpdate", {"status": {"state": "TASK_STATE_FAILED", "message": message}}, context_id,
+            task_id, "taskStatusUpdate",
+            {"status": {"state": "TASK_STATE_FAILED", "message": status_message}}, context_id,
         )
         return
 
-    yield adapter.build_a2a_task_event(
-        task_id, "taskArtifact", {"artifact": {"parts": []}, "append": True, "lastChunk": True}, context_id,
-    )
     yield adapter.build_a2a_task_event(
         task_id, "taskStatusUpdate",
         {"status": {"state": "TASK_STATE_COMPLETED", "timestamp": _timestamp()}}, context_id,

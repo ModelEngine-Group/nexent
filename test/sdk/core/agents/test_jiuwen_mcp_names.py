@@ -12,7 +12,7 @@ from nexent.core.concurrency import RunCancellationScope
 from openjiuwen.core.foundation.tool.mcp.base import McpToolCard
 
 
-def _owner(monkeypatch, client, raw, saved):
+def _owner(monkeypatch, client, raw, saved, observer=None):
     """Build a lazy jiuwen collection with a mocked native client."""
     monkeypatch.setattr(mcp, "_ConfiguredNativeClient", Mock(return_value=client))
     proxies = []
@@ -26,7 +26,7 @@ def _owner(monkeypatch, client, raw, saved):
     monkeypatch.setattr(mcp, "_ManagedNativeClient", track)
     owner = mcp.JiuwenMCPCollection(manager=Mock(), cancellation_scope=RunCancellationScope(),
         server_parameters=[{"url": "http://fixture/mcp", "transport": "streamable-http", "name": "fixture"}],
-        tool_timeout_seconds=1, close_timeout_seconds=1, observe=Mock())
+        tool_timeout_seconds=1, close_timeout_seconds=1, observe=Mock(), observer=observer)
     return owner, proxies
 
 
@@ -126,3 +126,14 @@ async def test_first_connect_backfills_verified_read_only_hint_onto_cached_cards
     owner._server_close_events["fixture"].set()
     await asyncio.wait_for(owner._workers["fixture"], timeout=1)
     client.disconnect.assert_awaited_once()
+
+
+def test_lazy_tool_preserves_citation_observer_without_connecting(monkeypatch):
+    observer = Mock()
+    client = Mock(connect=AsyncMock())
+    owner, _ = _owner(monkeypatch, client, "search", "search", observer=observer)
+    tool = owner.create_tool(ToolConfig(
+        name="search", class_name="search", source="mcp", inputs="{}", origin_name="search",
+    ))
+    assert tool._observer is observer
+    client.connect.assert_not_awaited()

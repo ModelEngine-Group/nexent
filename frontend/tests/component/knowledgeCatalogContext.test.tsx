@@ -17,10 +17,26 @@ vi.mock("@/hooks/useConfig", () => ({
   useConfig: () => ({ appConfig: configuration }),
 }));
 vi.mock("@/services/knowledgeBaseService", () => ({
-  default: { getKnowledgeBasesInfo: vi.fn() },
+  default: { getKnowledgeBasesInfo: vi.fn(), deleteKnowledgeBase: vi.fn() },
 }));
 
 describe("local catalog server pagination", () => {
+  it("keeps a failed deletion separate from list loading errors", async () => {
+    const failure = new Error("indexing");
+    vi.mocked(knowledgeBaseService.deleteKnowledgeBase).mockRejectedValueOnce(
+      failure
+    );
+    const { result } = renderHook(useKnowledgeBaseContext, {
+      wrapper: KnowledgeBaseProvider,
+    });
+    await act(async () => {
+      await expect(result.current.deleteKnowledgeBase("kb")).rejects.toBe(
+        failure
+      );
+    });
+    expect(result.current.state.error).toBeNull();
+  });
+
   beforeEach(() => {
     configuration.datamateUrl = null;
     vi.mocked(knowledgeBaseService.getKnowledgeBasesInfo)

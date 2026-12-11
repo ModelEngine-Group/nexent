@@ -186,18 +186,15 @@ def persist_prepared_assistant_projection(
         return message_id
 
 
-def _completed_turn_checkpoint(session, parent, checkpoint):
-    """Resolve a Runtime proposal only inside its authorized completed projection transaction."""
-    from contracts.agentos import CompletedTurnHistoryCheckpointCandidate
-
-    candidate = CompletedTurnHistoryCheckpointCandidate.model_validate(checkpoint)
+def _validate_projection_history_boundary(session, parent, tail_message_id, previous_summary_unit_id):
+    """Check the completed prefix against the branch locked by the projection."""
     prior = session.scalar(select(ConversationMessage.message_id).where(
         ConversationMessage.conversation_id == parent.conversation_id,
         ConversationMessage.message_role == "assistant", ConversationMessage.delete_flag == "N",
         ConversationMessage.message_index < parent.message_index)
-        .order_by(desc(ConversationMessage.message_index)).limit(1))
-    if prior != candidate.history_tail_message_id:
-        raise HistorySummaryPersistenceError("completed-turn history boundary changed")
+        .order_by(desc(ConversationMessage.message_index), desc(ConversationMessage.message_id)).limit(1))
+    if prior != tail_message_id:
+        raise HistorySummaryPersistenceError("projection history boundary changed")
     checkpoints = session.execute(select(ConversationMessageUnit.unit_id, ConversationMessageUnit.unit_content,
                                          ConversationMessage.message_id)
         .join(ConversationMessage, ConversationMessage.message_id == ConversationMessageUnit.message_id)
@@ -211,10 +208,21 @@ def _completed_turn_checkpoint(session, parent, checkpoint):
     latest = next((row.unit_id for row in checkpoints
                    if (parsed := parse_history_summary_content(row.unit_content))
                    and parsed["covered_through_message_id"] == row.message_id), None)
-    if latest != candidate.previous_summary_unit_id:
-        raise HistorySummaryPersistenceError("completed-turn previous checkpoint changed")
+    if latest != previous_summary_unit_id:
+        raise HistorySummaryPersistenceError("projection previous checkpoint changed")
+
+def _completed_turn_checkpoint(session, parent, checkpoint):
+    """Resolve a Runtime proposal inside its authorized completed projection transaction."""
+    from contracts.agentos import CompletedTurnHistoryCheckpointCandidate
+
+    candidate = CompletedTurnHistoryCheckpointCandidate.model_validate(checkpoint)
+    _validate_projection_history_boundary(session, parent, candidate.history_tail_message_id,
+                                          candidate.previous_summary_unit_id)
     return {"summary": candidate.summary, "covered_through_message_id": parent.message_id,
-            "previous_summary_unit_id": candidate.previous_summary_unit_id, "trigger": candidate.trigger}
+            "previous_summary_unit_id": candidate.previous_summary_unit_id, "trigger": candidate.trigger,
+            "display_in_next_turn": True,
+            "history_tokens_before": candidate.history_tokens_before,
+            "history_tokens_after": candidate.history_tokens_after}
 
 
 def persist_assistant_run_batch(
@@ -435,11 +443,17 @@ def persist_assistant_run_batch(
         for checkpoint in history_checkpoints or ():
             try:
                 with session.begin_nested():
-                    if checkpoint.get("coverage_scope") == "current_completed_turn":
+                    whole_turn = checkpoint.get("coverage_scope") == "current_completed_turn"
+                    recovery = checkpoint.get("trigger") == "provider_overflow_recovery"
+                    if whole_turn or recovery:
                         if terminal_status != "completed" or any(
                                 unit.get("unit_type") == "human_interaction" for unit in message_units):
                             continue
-                        checkpoint = _completed_turn_checkpoint(session, parent, checkpoint)
+                        if whole_turn:
+                            checkpoint = _completed_turn_checkpoint(session, parent, checkpoint)
+                        else:
+                            _validate_projection_history_boundary(session, parent,
+                                checkpoint["covered_through_message_id"], checkpoint.get("previous_summary_unit_id"))
                     save_history_summary_in_session(
                         session, conversation_id, user_id, tenant_id, **checkpoint,
                     )
@@ -482,6 +496,7 @@ def save_history_summary_in_session(
     compaction_attempts: Optional[int] = None,
     compaction_trigger_threshold_tokens: Optional[int] = None,
     compaction_target_tokens: Optional[int] = None,
+    *, display_in_next_turn: bool = False,
 ) -> int:
     """Persist a validated checkpoint on its last covered assistant message."""
     if not user_id or not tenant_id or not isinstance(summary, dict):
@@ -560,6 +575,8 @@ def save_history_summary_in_session(
         "summary": summary,
         "covered_through_message_id": covered_through_message_id,
     }
+    if display_in_next_turn:
+        payload["display_in_next_turn"] = True
     if previous_summary_unit_id is not None:
         payload["previous_summary_unit_id"] = int(previous_summary_unit_id)
     if trigger:

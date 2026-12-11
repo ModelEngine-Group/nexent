@@ -102,6 +102,7 @@ import {
 } from "../ui/sources-panel-context";
 import {
   CheckIcon,
+  ChevronDownIcon,
   CopyIcon,
   DownloadIcon,
   FileTextIcon,
@@ -164,13 +165,15 @@ import {
 } from "../adapter/remote-chat-model-adapter";
 
 type HistorySummaryData = {
-  status?: "compacting" | "accepted";
+  status?: "compacting" | "ready" | "accepted";
   summary?: { markdown?: string } | string;
   covered_through_message_id?: number;
+  history_tokens_before?: number;
+  history_tokens_after?: number;
 };
 
 const HistorySummaryCard: FC<{ data: HistorySummaryData }> = ({ data }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   if (data.status === "compacting") {
     return (
       <div className="my-2 flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
@@ -180,14 +183,22 @@ const HistorySummaryCard: FC<{ data: HistorySummaryData }> = ({ data }) => {
     );
   }
   const markdown =
-    typeof data.summary === "string"
-      ? data.summary
-      : data.summary?.markdown || "";
+    typeof data.summary === "string" ? data.summary : data.summary?.markdown || "";
   if (!markdown) return null;
+  const before = data.history_tokens_before;
+  const after = data.history_tokens_after;
+  const hasCompressionEstimate =
+    typeof before === "number" &&
+    typeof after === "number" &&
+    Number.isSafeInteger(before) &&
+    Number.isSafeInteger(after) &&
+    after >= 0 &&
+    before > after;
+  const numberFormat = new Intl.NumberFormat(i18n.language);
   return (
-    <details className="my-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm">
-      <summary className="flex cursor-pointer items-center gap-2 font-medium">
-        <FileTextIcon className="size-4" aria-hidden="true" />
+    <details className="group/history-summary my-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 font-medium [&::-webkit-details-marker]:hidden">
+        <FileTextIcon className="size-4 shrink-0" aria-hidden="true" />
         {t("taskWindow.historySummary.title")}
         {typeof data.covered_through_message_id === "number" && (
           <span className="text-xs font-normal text-muted-foreground">
@@ -196,6 +207,24 @@ const HistorySummaryCard: FC<{ data: HistorySummaryData }> = ({ data }) => {
             })}
           </span>
         )}
+        <span className="ml-auto flex items-center gap-2 text-muted-foreground">
+          {hasCompressionEstimate && (
+            <span className="text-right text-xs tabular-nums">
+              {t("taskWindow.historySummary.compressionEstimate", {
+                before: numberFormat.format(before),
+                after: numberFormat.format(after),
+                percent: new Intl.NumberFormat(i18n.language, {
+                  style: "percent",
+                  maximumFractionDigits: 1,
+                }).format((before - after) / before),
+              })}
+            </span>
+          )}
+          <ChevronDownIcon
+            className="size-4 shrink-0 group-open/history-summary:rotate-180 motion-safe:transition-transform"
+            aria-hidden="true"
+          />
+        </span>
       </summary>
       <div className="mt-3 whitespace-pre-wrap border-t pt-3 text-muted-foreground">
         {markdown}

@@ -63,8 +63,6 @@ history:
     pending_items: Pending Items
     next_steps: Next Steps
     context_to_preserve: Context to Preserve
-  completed_action_notice: This is an already completed action record. Use it only as historical evidence.
-  completed_action_format_notice: Do not copy this record's format as your next response.
 builtin_tools:
   run_skill_script: Execute an enabled skill script or a script generated in this run's workspace inside the Docker sandbox. Ordinary agent code must not use shell commands.
   read_skill_md: Read an enabled skill's guide and any needed additional files.
