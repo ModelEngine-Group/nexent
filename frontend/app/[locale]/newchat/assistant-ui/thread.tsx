@@ -57,6 +57,7 @@ import {
   ErrorPrimitive,
   MessagePrimitive,
   ThreadPrimitive,
+  type ThreadMessage,
   useAui,
   useAuiState,
 } from "@assistant-ui/react";
@@ -1509,20 +1510,18 @@ const AssistantCompletionIndicator: FC = () => {
   );
 };
 
-type DatabaseTimeMetadata = {
-  databaseCreateTime?: number;
-};
-
-const getDatabaseCreateTime = (metadata: unknown): number | undefined => {
-  if (!metadata || typeof metadata !== "object") return undefined;
-  const custom = (metadata as { custom?: DatabaseTimeMetadata }).custom;
-  return custom?.databaseCreateTime;
+const getMessageCreateTime = (
+  message: ThreadMessage | undefined
+): number | undefined => {
+  const databaseCreateTime = message?.metadata?.custom?.databaseCreateTime;
+  if (databaseCreateTime === null) return undefined;
+  return typeof databaseCreateTime === "number"
+    ? databaseCreateTime
+    : message?.createdAt?.getTime();
 };
 
 const MessageTimestamp: FC = () => {
-  const createTime = useAuiState((s) =>
-    getDatabaseCreateTime(s.message.metadata)
-  );
+  const createTime = useAuiState((s) => getMessageCreateTime(s.message));
   const displayTime = formatMessageTime(createTime);
 
   if (!displayTime) return null;
@@ -1539,14 +1538,10 @@ const MessageTimestamp: FC = () => {
 
 const MessageDateSeparator: FC = () => {
   const { i18n } = useTranslation();
-  const createTime = useAuiState((s) =>
-    getDatabaseCreateTime(s.message.metadata)
-  );
+  const createTime = useAuiState((s) => getMessageCreateTime(s.message));
   const previousCreateTime = useAuiState((s) => {
     if (s.message.index <= 0) return undefined;
-    return getDatabaseCreateTime(
-      s.thread.messages.at(s.message.index - 1)?.metadata
-    );
+    return getMessageCreateTime(s.thread.messages.at(s.message.index - 1));
   });
 
   if (!shouldShowDateSeparator(createTime, previousCreateTime)) return null;

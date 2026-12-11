@@ -7,11 +7,16 @@ import {
   type AssistantRuntime,
   type ChatModelAdapter,
 } from "@assistant-ui/react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useEffect } from "react";
+import { useEffect, type PropsWithChildren } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { RemoteConversationHistoryAdapter } from "@/app/newchat/adapter/conversation-thread-list-adapter";
 import { ThreadMessages } from "@/app/newchat/assistant-ui/thread";
+import {
+  SourcesPanelProvider,
+  useSourcesPanelState,
+} from "@/app/newchat/ui/sources-panel-context";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { Agent } from "@/types/agentConfig";
 
@@ -25,14 +30,11 @@ vi.mock("react-i18next", async (importOriginal) => ({
 vi.mock("@/app/newchat/assistant-ui/composer", () => ({
   Composer: () => null,
 }));
-vi.mock("react-shiki", () => ({ useShikiHighlighter: vi.fn() }));
-vi.mock("@/app/newchat/adapter/remote-chat-model-adapter", () => ({
-  searchSourcesRegistry: new Map(),
-  searchImagesRegistry: new Map(),
-  conversationSourcesRegistry: new Map(),
-  skillFileUploadsRegistry: new Map(),
-  stepTokenCounts: [],
+vi.mock("@/app/newchat/assistant-ui/read-aloud", () => ({
+  ReadAloudProvider: ({ children }: PropsWithChildren) => children,
+  ReadAloudButton: () => null,
 }));
+vi.mock("react-shiki", () => ({ useShikiHighlighter: vi.fn() }));
 
 const originalQuestion = "Original question";
 const originalAnswer = "Original answer";
@@ -42,14 +44,17 @@ const run = vi.fn<ChatModelAdapter["run"]>(async () => ({
 }));
 let runtime: AssistantRuntime;
 
-function Harness({ readOnly = false, shareMode = false } = {}) {
+function Harness({ readOnly = false, shareMode = false, empty = false } = {}) {
+  const sourcesPanel = useSourcesPanelState();
   const localRuntime = useLocalRuntime(
     { run },
     {
-      initialMessages: [
-        { id: "question", role: "user", content: originalQuestion },
-        { id: "answer", role: "assistant", content: originalAnswer },
-      ],
+      initialMessages: empty
+        ? []
+        : [
+            { id: "question", role: "user", content: originalQuestion },
+            { id: "answer", role: "assistant", content: originalAnswer },
+          ],
     }
   );
   useEffect(() => {
@@ -59,11 +64,13 @@ function Harness({ readOnly = false, shareMode = false } = {}) {
     <AssistantRuntimeProvider runtime={localRuntime}>
       <TooltipProvider>
         <ThreadPrimitive.Root>
-          <ThreadMessages
-            agent={agent}
-            readOnly={readOnly}
-            shareMode={shareMode}
-          />
+          <SourcesPanelProvider value={sourcesPanel}>
+            <ThreadMessages
+              agent={agent}
+              readOnly={readOnly}
+              shareMode={shareMode}
+            />
+          </SourcesPanelProvider>
         </ThreadPrimitive.Root>
       </TooltipProvider>
     </AssistantRuntimeProvider>
@@ -71,6 +78,50 @@ function Harness({ readOnly = false, shareMode = false } = {}) {
 }
 
 beforeEach(() => run.mockClear());
+
+it("shows timestamps for new messages and prefers saved timestamps when opening history", async () => {
+  const { container } = render(<Harness empty />);
+  act(() => runtime.thread.append("First message in a new conversation"));
+  expect(await screen.findByText("Edited answer")).toBeVisible();
+
+  expect(screen.getAllByRole("separator")).toHaveLength(1);
+  const messageTimes = [...container.querySelectorAll("time")].slice(1);
+  expect(messageTimes.map((time) => time.dateTime)).toEqual(
+    runtime.thread.getState().messages.map((message) =>
+      message.createdAt.toISOString()
+    )
+  );
+  expect(messageTimes).toHaveLength(2);
+
+  const savedTime = new Date(2026, 0, 3, 14, 27);
+  const history = await new RemoteConversationHistoryAdapter(
+    () => "42",
+    async () => ({ remoteId: "42", externalId: "42" }),
+    async () => ({
+      conversation_id: 42,
+      create_time: savedTime.getTime(),
+      message: [
+        { role: "user", message_id: 1, message: "Older message" },
+        {
+          role: "assistant",
+          message_id: 2,
+          message: [{ type: "final_answer", content: "Saved message" }],
+          create_time: savedTime.getTime(),
+        },
+      ],
+    })
+  ).load();
+  act(() => runtime.thread.import(history));
+
+  expect(screen.getByText("Older message")).toBeVisible();
+  expect(screen.getByText("Saved message")).toBeVisible();
+  expect(screen.getByText("14:27")).toHaveAttribute(
+    "datetime",
+    savedTime.toISOString()
+  );
+  expect(screen.getAllByRole("separator")).toHaveLength(1);
+  expect(container.querySelectorAll("time")).toHaveLength(2);
+});
 
 async function openEditor(user: ReturnType<typeof userEvent.setup>) {
   await user.hover(await screen.findByText(originalQuestion));
