@@ -185,6 +185,16 @@ def test_missing_local_root_or_name_preserves_database_values(service, mocker):
     assert service._enrich_configs_from_yaml(dict(row, name="")) == dict(row, name="")
 
 
+def test_skill_without_local_directory_preserves_required_configuration(service):
+    row = skill(
+        1, name="search-web-exa", source="official",
+        config_schemas=[{"name": "exa_api_key", "type": "string", "required": True}],
+        config_values={"max_results": 5},
+    )
+
+    assert service._enrich_configs_from_yaml(row) == row
+
+
 def test_local_read_failure_preserves_current_database_value(service, tmp_path, mocker):
     path = tmp_path / "skill-1" / "config" / "config.yaml"
     path.parent.mkdir(parents=True)

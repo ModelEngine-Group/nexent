@@ -3,6 +3,11 @@
 
 import re
 
+_BRANDING_READS = frozenset("/web_branding/assets/" + name for name in (
+    "modelengine-logo.png", "modelengine-logo2.png", "browser-tab-logo.png", "browser-tab-logo.jpg",
+    "home-logo.png", "home-logo.jpg", "locales/zh/custom.json", "locales/en/custom.json",
+))
+
 _PUBLIC = {
     "POST": {"/user/signup", "/user/signin", "/user/refresh_token", "/user/logout",
              "/user/oauth/complete", "/user/cas/callback", "/user/cas/logout_callback"},
@@ -18,11 +23,16 @@ def canonical_path(path: str) -> str:
     return path[4:] if path.startswith("/api/") else path
 
 
+def is_agent_card_request(method: str, path: str) -> bool:
+    return method == "GET" and bool(re.fullmatch(r"/nb/a2a/[^/]+/\.well-known/agent-card\.json", canonical_path(path)))
+
+
 def is_public_request(method: str, path: str) -> bool:
+    if is_agent_card_request(method, path):
+        return True
     path = canonical_path(path)
+    if method in {"GET", "HEAD"} and path in _BRANDING_READS:
+        return True
     if path in _PUBLIC.get(method, set()):
         return True
-    return method == "GET" and bool(
-        re.fullmatch(r"/nb/a2a/[^/]+/\.well-known/agent-card\.json", path)
-        or re.fullmatch(r"/share/[^/]+(?:/assets/[^/]+/(?:download|preview))?", path)
-    )
+    return method == "GET" and bool(re.fullmatch(r"/share/[^/]+(?:/assets/[^/]+/(?:download|preview))?", path))

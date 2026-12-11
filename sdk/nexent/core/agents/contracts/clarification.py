@@ -24,8 +24,13 @@ class ClarificationQuestion(BaseModel):
     type: Literal["text", "single_choice", "multiple_choice"]
     title: str = Field(min_length=1, max_length=500)
     required: bool = True
-    options: list[ClarificationOption] = Field(default_factory=list, max_length=12)
-    allow_other: bool = False
+    options: list[ClarificationOption] = Field(
+        default_factory=list, max_length=12,
+        description="Provide 2-12 options for a choice question. Omit this field for text questions.",
+    )
+    allow_other: bool = Field(
+        default=False, description="Allow a custom option on a choice question. Omit this field for text questions.",
+    )
     placeholder: str = Field(default="", max_length=300)
     creation_request: str | None = Field(default=None, min_length=1, max_length=8000)
 

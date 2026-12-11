@@ -261,6 +261,7 @@ interface Nl2aCoverageResource {
   resource_type?: "tool" | "skill" | "mcp_server";
   source?: string;
   retrieval_score?: number;
+  user_confirmed?: boolean;
   installation_status?: "installed" | "disabled";
 }
 

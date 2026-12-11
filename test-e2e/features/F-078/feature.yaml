@@ -10,6 +10,8 @@ feature:
   business_rules:
   - rule_id: F-078-RULE-01
     description: 自然语言生成 Skill、流式/错误/保存
+  - rule_id: F-078-RULE-02
+    description: 两种 Core 使用相同的 Skill 元数据和文件契约，按当前模式完成输出并保留定向编辑及失败重试语义。
   required_test_stages:
   - D3
   source:

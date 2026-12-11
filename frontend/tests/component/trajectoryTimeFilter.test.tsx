@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { MemoryRouter } from "react-router";
 import { App, ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -40,7 +41,8 @@ function center() {
           <ObservabilityCenter user={user} />
         </App>
       </ConfigProvider>
-    </QueryClientProvider>
+    </QueryClientProvider>,
+    { wrapper: MemoryRouter }
   );
 }
 

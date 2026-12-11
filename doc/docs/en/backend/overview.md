@@ -181,14 +181,14 @@ File Upload → Temporary Storage → Data Processing → Agent → Response
 sequenceDiagram
     autonumber
     participant U as User
-    participant F as Frontend Next.js
+    participant F as React Web application
     participant A as App layer (apps)
     participant S as Service layer (services)
     participant G as Agent layer (agents) & SDK
     participant D as Data layer (database)
 
     U->>F: Initiates an operation or asks a question
-    F->>A: HTTP request (gateway prefix /api)
+    F->>A: Browser API request via Nginx and Gateway (/api)
     A->>A: Parameter validation, authentication, and tenant isolation
     A->>S: Invokes business logic
     S->>D: Reads/writes business data

@@ -3,7 +3,10 @@
 
 import math
 import os
+import re
 from dataclasses import dataclass, field
+
+from gateway.origin import HttpOrigin
 
 
 @dataclass(frozen=True)
@@ -36,8 +39,18 @@ class GatewaySettings:
     log_rotation_interval: int = 1
     log_max_bytes: int = 50 * 1024 * 1024
     log_backup_count: int = 30
+    web_base_path: str = ""
+    web_scheme: str = "http"
+    auth_cookie_secure: bool = True
+    web_public_origin: HttpOrigin | None = None
 
     def __post_init__(self):
+        if self.web_base_path and not re.fullmatch(r"(?:/[a-zA-Z0-9._~-]+)+", self.web_base_path):
+            raise ValueError("NEXT_PUBLIC_BASE_PATH must be a normalized URL path prefix")
+        if any(part in {".", ".."} for part in self.web_base_path.split("/")):
+            raise ValueError("NEXT_PUBLIC_BASE_PATH cannot contain dot segments")
+        if self.web_scheme not in {"http", "https"}:
+            raise ValueError("Browser entry scheme must be HTTP or HTTPS")
         if type(self.port) is not int or not 1 <= self.port <= 65535:
             raise ValueError("GATEWAY_PORT must be an integer between 1 and 65535")
         if type(self.log_rotation_interval) is not int or self.log_rotation_interval < 1:
@@ -83,12 +96,27 @@ def load_settings(environ=None):
     except (TypeError, ValueError) as exc:
         raise ValueError("GATEWAY_PORT must be an integer between 1 and 65535") from exc
     management = values.get("GATEWAY_MANAGEMENT_URL", "http://localhost:5010").rstrip("/")
+    prefix = values.get("NEXT_PUBLIC_BASE_PATH", "").strip()
+    https_mode = values.get("NEXENT_HTTPS_MODE", "disabled") or "disabled"
+    if https_mode not in {"disabled", "self-signed", "custom"}:
+        raise ValueError("Invalid NEXENT_HTTPS_MODE")
+    origin = values.get("NEXENT_WEB_PUBLIC_ORIGIN", "")
+    try:
+        public_origin = HttpOrigin.parse(origin) if origin else None
+    except ValueError as exc:
+        raise ValueError("NEXENT_WEB_PUBLIC_ORIGIN must be an HTTP or HTTPS origin without a path") from exc
+    # The public entry may use HTTPS even when the outer proxy forwards over HTTP.
+    https_entry = https_mode != "disabled" or (public_origin is not None and public_origin.scheme == "https")
     return GatewaySettings(
         host=values.get("GATEWAY_HOST", "0.0.0.0"), port=port,
         management_url=management,
         runtime_url=values.get("GATEWAY_RUNTIME_URL", "http://localhost:5014").rstrip("/"),
         northbound_url=values.get("GATEWAY_NORTHBOUND_URL", management).rstrip("/"),
         ops_url=values.get("GATEWAY_OPS_URL", "http://localhost:5016").rstrip("/"),
+        web_base_path="" if prefix == "/" else prefix,
+        web_scheme="http" if https_mode == "disabled" else "https",
+        web_public_origin=public_origin,
+        auth_cookie_secure=https_entry or values.get("NEXENT_AUTH_COOKIE_SECURE", "true") != "false",
         auth_enabled=flag == "true", jwt_secret=values.get("JWT_SECRET", ""),
         jwt_issuer=values.get("JWT_ISSUER", "nexent"),
         signing_secret=values.get("GATEWAY_SIGNING_SECRET", ""),

@@ -34,7 +34,7 @@ def test_ut_sdk_fps_001_dynamic_fields_render_with_supplied_parameters():
     from nexent.core.prompts import load_prompt, render_prompt_text
 
     duty = render_prompt_text(
-        load_prompt("zh", "agent/agent_manager")["system_sections"]["duty"],
+        load_prompt("zh", "agent/common_system")["system_sections"]["duty"],
         {"prompt": "负责核对账目"},
     )
     assert "负责核对账目" in duty
@@ -50,7 +50,7 @@ def test_ut_sdk_fps_001_dynamic_fields_render_with_supplied_parameters():
 
     with pytest.raises(UndefinedError):
         render_prompt_text(
-            load_prompt("zh", "agent/agent_manager")["system_sections"]["duty"], {},
+            load_prompt("zh", "agent/common_system")["system_sections"]["duty"], {},
         )
 
 
@@ -74,9 +74,9 @@ def test_ut_sdk_fps_001_loaded_templates_are_independent():
     """UT-SDK-FPS-001: one consumer cannot change the next caller's template."""
     from nexent.core.prompts import load_prompt
 
-    first = load_prompt("zh", "agent/agent_manager")
+    first = load_prompt("zh", "agent/common_system")
     original = first["system_sections"]["header"]
     first["system_sections"]["header"] = "changed"
-    assert load_prompt("zh", "agent/agent_manager")[
+    assert load_prompt("zh", "agent/common_system")[
         "system_sections"
     ]["header"] == original

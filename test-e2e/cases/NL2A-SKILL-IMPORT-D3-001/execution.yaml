@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: NL2A-SKILL-IMPORT-D3-001
+timeout_seconds: 180
+implementations:
+- framework: pytest
+  file: test_runtime.py
+  selector: test_imported_skill_resumes_generation
+acceptance_bindings:
+  AC-RESOURCE-RESUME: [test_imported_skill_resumes_generation]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: A local test database and Redis endpoint back the case-owned schema and
+  namespaced keys. The case owns the Skill files and any MCP listener and releases
+  them on exit. No shared asset factories are needed.
