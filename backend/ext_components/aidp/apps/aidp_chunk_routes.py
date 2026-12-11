@@ -269,10 +269,11 @@ async def view_chunk_image(
 ) -> Response:
     """Return an image chunk's picture as PNG bytes through AIDP ViewImage.
 
-    The ``file_id`` is derived on the page from the chunk's ``file_url``
-    (``{kds_id}/{file_ino_no}/{image_uuid}.png`` → ``{file_ino_no}_
-    {image_uuid}.png``). The upstream answer is binary, so the proxy returns
-    the bytes as PNG instead of a JSON body.
+    The Chunks API reports the picture path as
+    ``{kds_id}/{file_ino_no}/{image_uuid}.png``; the page derives the
+    ViewImage ``file_id = {file_ino_no}_{image_uuid}.png`` from it. FusionSearch
+    reports the ViewImage locator directly. The upstream answer is binary, so
+    the proxy returns the bytes as PNG instead of a JSON body.
     """
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="READ")
