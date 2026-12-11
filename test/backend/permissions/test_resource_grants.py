@@ -544,9 +544,33 @@ def test_page_and_page_size_stay_within_their_bounds(params):
     assert read_grants("aidp_kb", **params).status_code == 422
 
 
-@pytest.mark.parametrize("resource_type", ["model", "knowledge"])
-def test_only_connected_resource_types_are_accepted(resource_type):
-    assert read_grants(resource_type).status_code == 422
+def test_only_connected_resource_types_are_accepted():
+    assert read_grants("knowledge").status_code == 422
+
+
+def test_model_grant_list_exposes_use_scope_and_enforces_tenant(database, monkeypatch):
+    monkeypatch.setattr(grant_api, "has_permission", lambda _, name: name == "model:read")
+    lookup = Mock(return_value={"model_id": 7})
+    monkeypatch.setattr(resource_grants, "get_model_by_model_id", lookup)
+    with database.begin() as connection:
+        connection.execute(insert(ResourceGrant), {
+            "grant_id": 41, "tenant_id": TENANT, "resource_type": ResourceType.MODEL, "resource_id": "7",
+            "scope": GrantScope.ALL, "action": GrantAction.USE, "delete_flag": "N",
+        })
+
+    response = read_grants("model", resource_id="7")
+
+    assert response.status_code == 200
+    assert response.json()["data"] == {
+        "resource_type": "model", "resource_id": "7", "scope": "all", "total": 0, "items": [], "action": "use",
+    }
+    assert read_grants("model", resource_id="7", tenant_id="other").status_code == 403
+    lookup.assert_called_once_with(7, TENANT)
+
+
+def test_model_grant_list_requires_model_permission(monkeypatch):
+    monkeypatch.setattr(grant_api, "has_permission", lambda *_: False)
+    assert read_grants("model", resource_id="7").status_code == 403
 
 
 def test_resource_type_is_required():

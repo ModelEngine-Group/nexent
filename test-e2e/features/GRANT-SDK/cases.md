@@ -11,6 +11,7 @@
 - D3 [KB-GRANT-D3-001](../../cases/KB-GRANT-D3-001/case.yaml) · active
 - D3 [KB-GRANT-D3-004](../../cases/KB-GRANT-D3-004/case.yaml) · active
 - D3 [MCP-GRANT-D3-001](../../cases/MCP-GRANT-D3-001/case.yaml) · active
+- D3 [MODEL-GRANT-D3-001](../../cases/MODEL-GRANT-D3-001/case.yaml) · active
 - D3 [SKILL-GRANT-D3-001](../../cases/SKILL-GRANT-D3-001/case.yaml) · active
 - D4 [GRANT-UI-D4-001](../../cases/GRANT-UI-D4-001/case.yaml) · active
 - D5 [SCHEMA-MIGRATION-D5-012](../../cases/SCHEMA-MIGRATION-D5-012/case.yaml) · active

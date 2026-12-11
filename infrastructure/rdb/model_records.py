@@ -11,6 +11,9 @@ from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.model_record import ModelRecord
 from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
+from permissions import grant_storage
+from permissions.grants import ResourceType
+from permissions.model_grants import save_model_grant
 
 logger = logging.getLogger("management.db.model.repository")
 
@@ -47,7 +50,7 @@ def create_model_record(model_data: Dict[str, Any], user_id: str, tenant_id: str
     """
     with get_db_session() as session:
         # Data cleaning
-        cleaned_data = db_client.clean_string_values(model_data)
+        cleaned_data = db_client.clean_string_values({key: value for key, value in model_data.items() if key != "grant"})
 
         # Add creation timestamp
         cleaned_data["create_time"] = func.current_timestamp()
@@ -66,16 +69,17 @@ def create_model_record(model_data: Dict[str, Any], user_id: str, tenant_id: str
             cleaned_data["extra_params"] = filter_extra_params(model_type, extra_params)
 
         # Build the insert statement
-        stmt = insert(ModelRecord).values(cleaned_data)
+        stmt = insert(ModelRecord).values(cleaned_data).returning(ModelRecord.model_id)
 
         # Execute the insert statement
-        result = session.execute(stmt)
-
-        return result.rowcount > 0
+        model_id = session.execute(stmt).scalar_one()
+        save_model_grant(session, tenant_id=tenant_id, model_id=model_id, actor_id=user_id, grant=model_data.get("grant"))
+        return True
 
 
 def update_model_record(
-    model_id: int, update_data: Dict[str, Any], user_id: Optional[str] = None, tenant_id: Optional[str] = None
+    model_id: int, update_data: Dict[str, Any], user_id: Optional[str] = None, tenant_id: Optional[str] = None,
+    *, db_session=None,
 ) -> bool:
     """
     Update a model record
@@ -89,9 +93,9 @@ def update_model_record(
     Returns:
         bool: Whether the operation was successful
     """
-    with get_db_session() as session:
+    with get_db_session(db_session) as session:
         # Data cleaning
-        cleaned_data = db_client.clean_string_values(update_data)
+        cleaned_data = db_client.clean_string_values({key: value for key, value in update_data.items() if key != "grant"})
 
         # Add update timestamp
         cleaned_data["update_time"] = func.current_timestamp()
@@ -119,6 +123,14 @@ def update_model_record(
 
         # Execute the update statement
         result = session.execute(stmt)
+        if update_data.get("grant") is not None:
+            if not result.rowcount:
+                raise LookupError("Model not found")
+            if tenant_id is None:
+                raise ValueError("A tenant is required to update model grants")
+            save_model_grant(
+                session, tenant_id=tenant_id, model_id=model_id, actor_id=user_id, grant=update_data["grant"],
+            )
 
         return result.rowcount > 0
 
@@ -169,6 +181,8 @@ def delete_model_record(model_id: int, user_id: str, tenant_id: str) -> bool:
         result = session.execute(stmt)
 
         # Check if any rows were affected
+        if result.rowcount > 0:
+            grant_storage.delete(session, tenant_id=tenant_id, resource_type=ResourceType.MODEL, resource_id=str(model_id))
         return result.rowcount > 0
 
 
@@ -472,5 +486,9 @@ def deactivate_tenant_models(user_id: str, tenant_id: str) -> int:
             update(ModelRecord)
             .where(ModelRecord.tenant_id == tenant_id, ModelRecord.delete_flag == "N")
             .values(delete_flag="Y", update_time=func.current_timestamp(), updated_by=user_id)
+            .returning(ModelRecord.model_id)
         )
-        return session.execute(stmt).rowcount
+        deleted_ids = session.scalars(stmt).all()
+        for model_id in deleted_ids:
+            grant_storage.delete(session, tenant_id=tenant_id, resource_type=ResourceType.MODEL, resource_id=str(model_id))
+        return len(deleted_ids)

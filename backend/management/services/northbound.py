@@ -31,6 +31,7 @@ from management.thread_management import config_thread_manager
 from infrastructure.agent_output.northbound import SSE_HEARTBEAT as _SSE_HEARTBEAT
 from infrastructure.agent_output.northbound import announce_chat_creation, finish_chat_response, with_sse_heartbeat
 from infrastructure.redis.run_state import runtime_state_service
+from infrastructure.rdb.account_access import get_user_role_by_tenant
 from management.services.agent.versions import list_published_agents_impl
 from management.services.knowledge_base.scope import (
     AIDP_TOOL_CLASS,
@@ -53,6 +54,7 @@ from contracts.runtime_metadata import (
 )
 from management.services.file.service import upload_to_minio, resolve_minio_upload_folder, validate_urls_access
 from management.db.file.attachment import get_file_url, get_file_size_from_minio
+from permissions.models import CurrentUser
 
 logger = logging.getLogger("northbound_service")
 
@@ -466,7 +468,8 @@ async def list_conversations(ctx: NorthboundContext) -> Dict[str, Any]:
 
 async def list_configured_models(ctx: NorthboundContext) -> Dict[str, Any]:
     """List the models configured for the authenticated tenant."""
-    models = await list_models_for_tenant(ctx.tenant_id)
+    role = get_user_role_by_tenant(user_id=ctx.user_id, tenant_id=ctx.tenant_id)
+    models = await list_models_for_tenant(ctx.tenant_id, user=CurrentUser(ctx.user_id, ctx.tenant_id, "", roles=role))
     return {"message": "success", "data": sanitize_model_credentials(models), "requestId": ctx.request_id}
 
 

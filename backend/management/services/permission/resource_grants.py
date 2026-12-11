@@ -12,6 +12,7 @@ from infrastructure.rdb.account_access import get_user_role_by_tenant
 from infrastructure.rdb.account_record import TenantGroupInfo
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.model_records import get_model_by_model_id
 from management.db.skill.repository import get_skill_by_id
 from management.services.mcp.access import load_visible_mcp_record
 from management.services.permission.identity.group_tree import path_ids
@@ -64,10 +65,11 @@ def build_grant_list(
     result = {
         "resource_type": resource_type, "resource_id": resource_id,
         "scope": "all" if everyone is not None else "groups", "total": len(items),
-        "total_edit": sum(item["action"] == GrantAction.EDIT for item in items),
-        "total_view": sum(item["action"] == GrantAction.VIEW for item in items),
         "items": items,
     }
+    if resource_type != ResourceType.MODEL:
+        result["total_edit"] = sum(item["action"] == GrantAction.EDIT for item in items)
+        result["total_view"] = sum(item["action"] == GrantAction.VIEW for item in items)
     if everyone is not None:
         result["action"] = everyone.action
     if page is not None and page_size is not None:
@@ -75,6 +77,17 @@ def build_grant_list(
         result.update(page=page, page_size=page_size, total_pages=(len(items) + page_size - 1) // page_size)
         result["items"] = items[start:start + page_size]
     return result
+
+
+def list_model_grants(model_id, _user_id, tenant_id, *, page=None, page_size=None):
+    identifier = int(model_id)
+    if not 0 < identifier < 2**31 or get_model_by_model_id(identifier, tenant_id) is None:
+        raise ValueError("Model not found")
+    with get_db_session() as session:
+        records = grant_storage.list_for_resource(
+            session, tenant_id=tenant_id, resource_type=ResourceType.MODEL, resource_id=str(identifier),
+        )
+    return build_grant_list(ResourceType.MODEL, str(identifier), tenant_id, records, page=page, page_size=page_size)
 
 
 def list_aidp_knowledge_grants(kb_id, user_id, tenant_id, *, page=None, page_size=None):

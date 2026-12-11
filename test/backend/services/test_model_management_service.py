@@ -513,8 +513,11 @@ def _add_repo_to_name(model_repo, model_name):
 
 
 @pytest.fixture(autouse=True)
-def isolate_embedding_probe():
-    """Keep real URL resolution while isolating external dimension requests."""
+def isolate_embedding_probe(monkeypatch):
+    """Keep model orchestration real while isolating its external reads."""
+    grant_service = types.ModuleType("management.services.model.grants")
+    grant_service.attach_model_grant_scopes = mock.Mock()
+    monkeypatch.setitem(sys.modules, grant_service.__name__, grant_service)
     with mock.patch(
         "runtime.model.probe.embedding_dimension_check",
         new=mock.AsyncMock(return_value=0),
@@ -547,6 +550,8 @@ def import_svc(module="management", *, isolate_storage=True):
             return fn(*args, **kwargs)
 
         concurrency.run_blocking = run_blocking
+        concurrency.ThreadCapacityExceeded = type("ThreadCapacityExceeded", (Exception,), {})
+        concurrency.ThreadQueueTimedOut = type("ThreadQueueTimedOut", (Exception,), {})
         sys.modules["nexent.core.concurrency"] = concurrency
     with mock.patch("infrastructure.object_storage.client.MinioClient", return_value=minio_client_mock):
         path = {

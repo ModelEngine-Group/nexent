@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import logging
+from contextlib import nullcontext
 from runtime.model.configuration import (
     create_model_configuration as _create_model_configuration,
     update_model_configuration as _update_model_configuration,
@@ -588,15 +589,16 @@ async def update_single_model_for_tenant(
             model_data["base_url"] = resolved_url
 
         if has_multi_embedding:
-            # Update both embedding and multi_embedding records
-            for model in existing_models:
-                # Prepare update data, excluding model_type to preserve original type
-                update_data = {
-                    k: v
-                    for k, v in model_data.items()
-                    if k not in ["model_id", "model_type"]
-                }
-                _update_model_configuration(model["model_id"], update_data, user_id, tenant_id)
+            update_data = {key: value for key, value in model_data.items() if key not in {"model_id", "model_type"}}
+            transaction = nullcontext()
+            if update_data.get("grant") is not None:
+                from infrastructure.rdb.client import get_db_session
+
+                transaction = get_db_session()
+            with transaction as session:
+                options = {"db_session": session} if session is not None else {}
+                for model in sorted(existing_models, key=lambda row: row["model_id"]):
+                    _update_model_configuration(model["model_id"], update_data, user_id, tenant_id, **options)
             logging.debug(
                 f"Model {current_display_name} (embedding + multi_embedding) updated successfully"
             )

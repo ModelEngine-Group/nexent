@@ -131,7 +131,8 @@ def create_model_outlet(request, user_id, tenant_id):
         raise DuplicateError()
     model_id = create_resolved_model_record(profile, user_id, tenant_id,
         registered_references=model_service_references(), api_key=request.api_key, http_headers=request.http_headers,
-        connect_status=request.connect_status or "not_detected")
+        connect_status=request.connect_status or "not_detected",
+        **({"grant": request.grant} if getattr(request, "grant", None) is not None else {}))
     data = profile.model_dump(mode="json")
     data["outlet_id"] = model_id
     data["connection"]["credential_ref"]["model_id"] = model_id
@@ -217,7 +218,9 @@ def update_model_outlet(model_id, request, user_id, tenant_id):
         credentials["connect_status"] = status
     revision = update_resolved_model_record(proposed, request.expected_revision, user_id, tenant_id,
                                            registered_references=refs, replacement_base=reselect_outlet_profile(current, request)
-                                           if request.profile_selection is not None else None, **credentials)
+                                           if request.profile_selection is not None else None,
+                                           **({"grant": request.grant} if getattr(request, "grant", None) is not None else {}),
+                                           **credentials)
     data = proposed.model_dump(mode="json")
     data["config_revision"] = revision
     return {"model_id": model_id, "config_revision": revision, "profile": data,

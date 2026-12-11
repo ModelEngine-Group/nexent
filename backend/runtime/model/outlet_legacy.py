@@ -29,10 +29,11 @@ def create_legacy_llm_outlet(model_data, user_id, tenant_id):
     data["provenance"]["provider_metadata"].pop("migration", None)
     return create_resolved_model_record(ResolvedModelProfile.model_validate(data), user_id, tenant_id,
         registered_references=model_service_references(), api_key=model_data.get("api_key"),
-        connect_status=model_data.get("connect_status") or "not_detected")
+        connect_status=model_data.get("connect_status") or "not_detected",
+        **({"grant": model_data["grant"]} if model_data.get("grant") is not None else {}))
 
 
-def update_legacy_llm_outlet(record, changes, user_id, tenant_id):
+def update_legacy_llm_outlet(record, changes, user_id, tenant_id, **transaction):
     """Translate partial old updates using saved rules, without consulting current TOML."""
     from contracts.model import ModelOutletPatchRequest
     from nexent.core.agents.contracts.config import ModelConfig
@@ -45,7 +46,7 @@ def update_legacy_llm_outlet(record, changes, user_id, tenant_id):
     from nexent.core.model_service.compatibility.model_names import add_repo_to_name
 
     if not record.get("profile_schema_version"):
-        return _repair_legacy_outlet(record, changes, user_id, tenant_id)
+        return _repair_legacy_outlet(record, changes, user_id, tenant_id, **transaction)
     profile = decode_resolved_model_profile(record, registered_references=model_service_references())
     if "model_name" in changes:
         name = add_repo_to_name(changes.get("model_repo") or "", changes["model_name"])
@@ -71,7 +72,7 @@ def update_legacy_llm_outlet(record, changes, user_id, tenant_id):
         # A legacy client may echo the combined window in max_tokens. Omit that
         # echo from the output budget patch; max_output_tokens is unambiguous.
     patch = {"expected_revision": changes.get("config_revision", profile.config_revision), "parameter_values": values}
-    for field in ("display_name", "api_key"):
+    for field in ("display_name", "api_key", "grant"):
         if field in changes:
             patch[field] = changes[field]
     connection = {key: changes[key] for key in ("base_url", "ssl_verify", "timeout_seconds", "concurrency_limit")
@@ -98,10 +99,10 @@ def update_legacy_llm_outlet(record, changes, user_id, tenant_id):
         ("capability_profile_version", "capability_profile_version")) if column in changes}
     if configuration:
         patch["context_configuration"] = configuration
-    return update_model_outlet(record["model_id"], ModelOutletPatchRequest(**patch), user_id, tenant_id)
+    return update_model_outlet(record["model_id"], ModelOutletPatchRequest(**patch), user_id, tenant_id, **transaction)
 
 
-def _repair_legacy_outlet(record, changes, user_id, tenant_id):
+def _repair_legacy_outlet(record, changes, user_id, tenant_id, **transaction):
     from configs.model_catalog_loader import resolve_reasoning_capability
     from infrastructure.rdb.outlets import repair_legacy_model_record
     from nexent.core.model_service.registry import model_service_references
@@ -123,4 +124,6 @@ def _repair_legacy_outlet(record, changes, user_id, tenant_id):
 
     return repair_legacy_model_record(record["model_id"], tenant_id, user_id,
         changes.get("config_revision", record.get("config_revision") or 1), construct,
-        registered_references=model_service_references())
+        registered_references=model_service_references(),
+        **transaction,
+        **({"grant": changes["grant"]} if changes.get("grant") is not None else {}))

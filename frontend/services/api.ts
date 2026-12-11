@@ -933,8 +933,10 @@ export const API_ENDPOINTS = {
   grants: {
     config: (type: string) =>
       `${API_BASE_URL}/grant/config?${new URLSearchParams({ resource_type: type })}`,
-    list: (type: string, id: string) =>
-      `${API_BASE_URL}/grant/list?${new URLSearchParams({ resource_type: type, resource_id: id })}`,
+    list: (type: string, id: string, tenantId?: string) =>
+      `${API_BASE_URL}/grant/list?${new URLSearchParams({
+        resource_type: type, resource_id: id, ...(tenantId && { tenant_id: tenantId }),
+      })}`,
     byGroup: (tenantId: string, groupId: number) =>
       `${API_BASE_URL}/grant/list_by_group?${new URLSearchParams({ tenant_id: tenantId, group_id: String(groupId) })}`,
   },

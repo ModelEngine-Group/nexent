@@ -85,6 +85,7 @@ from management.services.model.commands import (
     verify_model_config_connectivity,
 )
 from management.services.model.commands import (batch_create_models_for_tenant, batch_update_models_for_tenant, create_model_for_tenant, create_provider_models_for_tenant, delete_model_for_tenant, list_provider_models_for_tenant, update_single_model_for_tenant)
+from permissions.model_grants import ModelGrantValidationError
 from management.services.model.management import (_backfill_default_model_slots, _ids_for_created_models, list_llm_models_for_tenant, list_models_for_admin, list_models_for_tenant)
 from management.services.model.profiles import (
     confirm_outlet_migration,
@@ -701,7 +702,7 @@ async def get_model_list(
     try:
         tenant_id = current_user.tenant_id
         logger.debug(f"Start to list models, user_id: {current_user.user_id}, tenant_id: {tenant_id}")
-        model_list = await list_models_for_tenant(tenant_id)
+        model_list = await list_models_for_tenant(tenant_id, user=current_user)
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content={
@@ -724,7 +725,7 @@ async def get_llm_model_list(
     """Get list of LLM models for the current tenant."""
     try:
         tenant_id = current_user.tenant_id
-        llm_list = await list_llm_models_for_tenant(tenant_id)
+        llm_list = await list_llm_models_for_tenant(tenant_id, user=current_user)
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content={
@@ -1533,6 +1534,8 @@ async def create_model_outlet_endpoint(
     except ModelOutletValidationError as error:
         raise HTTPException(HTTPStatus.BAD_REQUEST, detail={"code": "MODEL_OUTLET_INVALID",
             "details": {"category": error.category, "field": error.path}}) from None
+    except ModelGrantValidationError as error:
+        raise HTTPException(HTTPStatus.BAD_REQUEST, detail=str(error)) from None
 
 
 @router.get("/outlets/{model_id}")
@@ -1591,6 +1594,8 @@ async def patch_model_outlet_endpoint(
     except ModelOutletValidationError as error:
         raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, detail={"code": "MODEL_OUTLET_INVALID",
             "details": {"category": error.category, "field": error.path}}) from None
+    except ModelGrantValidationError as error:
+        raise HTTPException(HTTPStatus.BAD_REQUEST, detail=str(error)) from None
 
 
 @router.post("/outlet_validations")

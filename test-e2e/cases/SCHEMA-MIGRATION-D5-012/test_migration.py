@@ -11,6 +11,7 @@ MIGRATION = (
     Path(__file__).resolve().parents[3]
     / "deploy/sql/migrations/v2.9.0_021_permission_evolution.sql"
 )
+MODEL_BACKFILL = MIGRATION.with_name("v2.9.1_023_model_grant_backfill.sql")
 
 
 @pytest.mark.case_id("SCHEMA-MIGRATION-D5-012")
@@ -61,6 +62,30 @@ def test_resource_grant_upgrade():
             connection.exec_driver_sql("DELETE FROM resource_grant_t WHERE resource_type = 'kb'")
             connection.exec_driver_sql(source)
             assert _grant_rows(connection) == [row for row in initial if row[1] != "kb"]
+
+            # Model creation between the grant-table upgrade and model-grant rollout
+            # did not create grant rows. A later deployment must fill just that gap.
+            model_backfill = MODEL_BACKFILL.read_text(encoding="utf-8").replace("nexent.", f"{schema}.")
+            connection.exec_driver_sql(
+                "INSERT INTO model_record_t VALUES ('a', 53, 'N', 'model-owner', 'model-owner'), "
+                "('a', 54, 'Y', 'deleted-owner', 'deleted-owner')"
+            )
+            connection.exec_driver_sql(
+                "UPDATE resource_grant_t SET scope = 'groups', group_id = 2 WHERE resource_type = 'model'"
+            )
+            connection.exec_driver_sql(model_backfill)
+            assert [row for row in _grant_rows(connection) if row[1] == "model"] == [
+                ("a", "model", "51", "groups", 2, "use", ""),
+                ("a", "model", "53", "all", None, "use", "model-owner"),
+            ]
+            connection.exec_driver_sql(
+                "INSERT INTO schema_migrations VALUES (%s)", (MODEL_BACKFILL.name,)
+            )
+            connection.exec_driver_sql("DELETE FROM resource_grant_t WHERE resource_type = 'model' AND resource_id = '53'")
+            connection.exec_driver_sql(model_backfill)
+            assert [row for row in _grant_rows(connection) if row[1] == "model"] == [
+                ("a", "model", "51", "groups", 2, "use", ""),
+            ]
     finally:
         engine.dispose()
 
@@ -114,6 +139,10 @@ def _seed_legacy_resources(connection):
         CREATE TABLE mcp_market_record_t (group_ids text, ingroup_permission text);
         INSERT INTO mcp_market_record_t VALUES ('1', 'EDIT');
 
-        CREATE TABLE model_record_t (tenant_id text, model_id integer, delete_flag text);
-        INSERT INTO model_record_t VALUES ('a', 51, 'N'), ('a', 52, 'Y');
+        CREATE TABLE schema_migrations (migration_id text PRIMARY KEY);
+        CREATE TABLE model_record_t (
+            tenant_id text, model_id integer, delete_flag text, created_by text, updated_by text
+        );
+        INSERT INTO model_record_t VALUES
+            ('a', 51, 'N', 'existing-owner', 'existing-owner'), ('a', 52, 'Y', 'deleted-owner', 'deleted-owner');
     """)

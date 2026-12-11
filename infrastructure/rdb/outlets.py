@@ -85,6 +85,7 @@ def create_resolved_model_record(
     connect_status: str = "not_detected",
     db_session=None,
     protected_paths: Sequence[str] = (),
+    grant=None,
 ) -> int:
     """Insert one complete snapshot; return its assigned identifier without committing shared sessions."""
     _string(user_id)
@@ -119,9 +120,13 @@ def create_resolved_model_record(
         update_time=func.current_timestamp(),
     )
     with get_db_session(db_session) as session:
-        return _execute(
+        model_id = _execute(
             session, insert(ModelRecord).values(values).returning(ModelRecord.model_id)
         ).scalar_one()
+        from permissions.model_grants import save_model_grant
+
+        save_model_grant(session, tenant_id=tenant_id, model_id=model_id, actor_id=user_id, grant=grant)
+        return model_id
 
 
 def get_resolved_model_record(
@@ -273,6 +278,7 @@ def update_resolved_model_record(
     connect_status=None,
     db_session=None,
     protected_paths: Sequence[str] = (),
+    grant=None,
 ) -> int:
     """Atomically update a permitted snapshot; return the new revision or raise a safe conflict."""
     if connect_status not in (None, "available", "unavailable"):
@@ -355,6 +361,10 @@ def update_resolved_model_record(
         revision = _execute(session, statement).scalar_one_or_none()
         if revision is None:
             raise ModelOutletConflictError()
+        if grant is not None:
+            from permissions.model_grants import save_model_grant
+
+            save_model_grant(session, tenant_id=tenant_id, model_id=profile.outlet_id, actor_id=user_id, grant=grant)
         return revision
 
 
@@ -464,7 +474,7 @@ def confirm_model_outlet_migration(model_id, tenant_id, user_id, expected_revisi
 
 
 def repair_legacy_model_record(model_id, tenant_id, user_id, expected_revision, builder, *,
-                               registered_references, db_session=None):
+                               registered_references, db_session=None, grant=None):
     """Repair a failed legacy migration under the same row lock without changing its ID."""
     _string(user_id)
     with get_db_session(db_session) as session:
@@ -490,4 +500,8 @@ def repair_legacy_model_record(model_id, tenant_id, user_id, expected_revision, 
         _execute(session, update(ModelRecord).where(ModelRecord.model_id == model_id,
             ModelRecord.tenant_id == tenant_id, ModelRecord.profile_schema_version.is_(None),
             ModelRecord.config_revision == expected_revision).values(values))
+        if grant is not None:
+            from permissions.model_grants import save_model_grant
+
+            save_model_grant(session, tenant_id=tenant_id, model_id=model_id, actor_id=user_id, grant=grant)
         return {"model_id": model_id, "config_revision": expected_revision + 1}

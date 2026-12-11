@@ -3,6 +3,10 @@
 "use client";
 
 import { profileOutputLimit } from "@/lib/modelProfileLimits";
+import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { grantQueryKeys, toGrantPayload } from "@/services/resourceGrantService";
+import type { GrantDraft } from "@/types/resourceGrant";
 
 import { ModelCapacityFields } from "@/components/model/ModelCapacityFields";
 import { ModelParameterPanel } from "@/components/model/ModelParameterPanel";
@@ -17,7 +21,7 @@ import {
 import { parseRequestParameters } from "@/components/model/RequestParametersEditor";
 import { ModelRequestSettings } from "@/components/model/ModelRequestSettings";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, App, Button, Form, Input, Select, Switch } from "antd";
 import { useTranslation } from "react-i18next";
 
@@ -83,6 +87,10 @@ export function ModelOutletAddForm({
 }: ModelOutletAddFormProps) {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const { user } = useAuthorizationContext();
+  const queryClient = useQueryClient();
+  const [grant, setGrant] = useState<GrantDraft>();
+  useEffect(() => setGrant(undefined), [editing?.model_id]);
   const initial = useMemo<ModelProfileDraftRequest | undefined>(() => {
     if (!editing) return configuration?.draft;
     const p = editing.profile;
@@ -595,6 +603,7 @@ export function ModelOutletAddForm({
         const saved = await updateModelOutlet(editing.model_id, {
           ...makeEditPatch(draft),
           connect_status: connectStatus,
+          grant: grant && toGrantPayload(grant),
         });
         if (reviewMigration) {
           try {
@@ -615,11 +624,19 @@ export function ModelOutletAddForm({
         parameter_values: sampling,
         catalog_revision: preview.data.catalog_revision,
         api_key: apiKey.trim() || null,
+        grant: grant && toGrantPayload(grant),
       });
       return saved;
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
       if (configuration) return;
+      if (grant && saved) {
+        void queryClient.invalidateQueries({
+          queryKey: grantQueryKeys.resource("model", String(saved.model_id)),
+        });
+        void queryClient.invalidateQueries({ queryKey: ["grants-by-group"] });
+        void queryClient.invalidateQueries({ queryKey: ["models"] });
+      }
       if (!reviewFailed.current)
         message.success(
           reviewOnly
@@ -1150,6 +1167,18 @@ export function ModelOutletAddForm({
           />
         </div>
       </ModelOutletForm>
+      {!configuration && !reviewOnly && (
+        <div className="border-t px-6 py-3">
+          <ResourceGrantField
+            resourceType="model"
+            resourceId={editing ? String(editing.model_id) : undefined}
+            tenantId={user?.tenantId}
+            value={grant}
+            onChange={setGrant}
+            help={t("resourceGrant.modelHelp")}
+          />
+        </div>
+      )}
       <div className="flex shrink-0 items-center justify-between gap-3 border-t px-6 py-4">
         <div className="flex flex-wrap items-center gap-3">
           {!configuration && (

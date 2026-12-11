@@ -14,11 +14,13 @@ from management.services.permission.resource_grants import (
     list_agent_grants,
     list_aidp_knowledge_grants,
     list_mcp_grants,
+    list_model_grants,
     list_skill_grants,
 )
 from permissions.models import CurrentUser
 from permissions.grants import ResourceType, get_grant_config
 from permissions.tenant_scope import resolve_tenant_scope
+from permissions.rbac import has_permission
 
 router = APIRouter(prefix="/grant", tags=["resource grants"], dependencies=[Depends(authenticate)])
 
@@ -30,6 +32,7 @@ _GRANT_LISTERS = {
     ResourceType.AGENT: list_agent_grants,
     ResourceType.MCP: list_mcp_grants,
     ResourceType.SKILL: list_skill_grants,
+    ResourceType.MODEL: list_model_grants,
 }
 _NOT_FOUND_ERRORS = (ValueError, AidpKbNotFoundError, AgentNotFoundError, McpNotFoundError, SkillException)
 _DENIED_ERRORS = (PermissionError, AidpKbPermissionDeniedError)
@@ -42,17 +45,24 @@ def get_config(resource_type: ResourceType):
 
 @router.get("/list")
 def list_grants(
-    resource_type: Literal["kb", "aidp_kb", "agent", "mcp", "skill"],
+    resource_type: Literal["kb", "aidp_kb", "agent", "mcp", "skill", "model"],
     resource_id: Annotated[str, Query(min_length=1, max_length=128)],
     user: Annotated[CurrentUser, Depends(authenticate)],
     page: Annotated[int | None, Query(ge=1)] = None,
     page_size: Annotated[int | None, Query(ge=1, le=100)] = None,
+    tenant_id: Annotated[str | None, Query(min_length=1)] = None,
 ):
     if (page is None) != (page_size is None):
         raise HTTPException(status_code=422, detail="Provide page and page_size together")
     try:
+        tenant = user.tenant_id
+        if resource_type == ResourceType.MODEL:
+            tenant = resolve_tenant_scope(user, tenant_id)
+            if not tenant or not any(has_permission(user.effective_roles, permission)
+                                     for permission in ("model:update", "model:full_scope", "model:read")):
+                raise PermissionError("Cannot read model grants")
         data = _GRANT_LISTERS[resource_type](
-            resource_id, user.user_id, user.tenant_id, page=page, page_size=page_size,
+            resource_id, user.user_id, tenant, page=page, page_size=page_size,
         )
     except _NOT_FOUND_ERRORS as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

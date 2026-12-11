@@ -192,7 +192,7 @@ def access(
     has_full_scope: bool,
 ) -> GrantAction | None:
     if user_id == created_by or has_full_scope:
-        return GrantAction.EDIT
+        return GrantAction.USE if resource_type == ResourceType.MODEL else GrantAction.EDIT
     records = list_for_resource(session, tenant_id=tenant_id, resource_type=resource_type, resource_id=resource_id)
     group_ids = groups_of_user(session, tenant_id=tenant_id, user_id=user_id) if (
         records and all(record.scope == GrantScope.GROUPS for record in records)

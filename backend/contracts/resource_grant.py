@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import List, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ResourceGrantItem(BaseModel):
@@ -33,3 +33,24 @@ class ResourceGrantRequest(BaseModel):
         if len({item.group_id for item in items}) != len(items):
             raise ValueError("group_id must be unique within a resource grant")
         return items
+
+
+class ModelGrantItem(ResourceGrantItem):
+    action: Literal["use"]
+
+
+class ModelGrantRequest(BaseModel):
+    """Model use may be granted to the whole tenant or to direct groups."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["all", "groups"]
+    items: list[ModelGrantItem]
+
+    @model_validator(mode="after")
+    def validate_items(self):
+        if self.scope == "all" and self.items:
+            raise ValueError("An everyone grant cannot contain group entries")
+        if len({item.group_id for item in self.items}) != len(self.items):
+            raise ValueError("group_id must be unique within a model grant")
+        return self

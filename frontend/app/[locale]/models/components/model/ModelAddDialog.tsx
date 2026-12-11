@@ -2,6 +2,11 @@
 
 "use client";
 
+import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { toGrantPayload } from "@/services/resourceGrantService";
+import type { GrantDraft } from "@/types/resourceGrant";
+
 import { samplingComplete } from "@/lib/modelSamplingParameters";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -392,6 +397,8 @@ function SingleAddForm({
   const { t } = useTranslation();
   const { message } = App.useApp();
   const typeOptions = useTypeOptions();
+  const { user } = useAuthorizationContext();
+  const [grant, setGrant] = useState<GrantDraft>();
 
   const [provider, setProvider] = useState<string>(CUSTOM_PROVIDER_KEY);
   const [type, setType] = useState<ModelType>(MODEL_TYPES.LLM as ModelType);
@@ -523,6 +530,7 @@ function SingleAddForm({
         url: baseUrl.trim(),
         apiKey: apiKey.trim(),
         displayName: displayName.trim() || name.trim(),
+        grant: grant && toGrantPayload(grant),
         // Embedding-family rows use max_tokens as the vector-dimension
         // placeholder (V2 parity); other types keep the generic default.
         maxTokens: isEmbeddingModelType(type) ? 1024 : 4096,
@@ -718,6 +726,15 @@ function SingleAddForm({
           </div>
         </div>
 
+        <div className="mt-5">
+          <ResourceGrantField
+            resourceType="model"
+            tenantId={tenantId ?? user?.tenantId}
+            value={grant}
+            onChange={setGrant}
+            help={t("resourceGrant.modelHelp")}
+          />
+        </div>
         {/* Auto-detected capacity / reasoning summary (catalog lookup) */}
         {(suggestion?.settings || capability?.status === "supported") && (
           <div className="mt-4 rounded-lg border bg-secondary/30 px-4 py-3 text-xs text-muted-foreground">

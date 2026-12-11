@@ -4,12 +4,13 @@ change:
   change_type: requirement
   requirement_id: RESOURCE-GRANT-CONFIG-20261209
   title: Resource grant configuration and access rules
-  description: Add grant configuration, tenant-scoped persistence, the resource grant migration, group resource lookup and cleanup, and grants for ordinary knowledge bases, AIDP knowledge bases, Agents, MCP services, and skills.
+  description: Add grant configuration, tenant-scoped persistence, the resource grant migration, group resource lookup and cleanup, and grants for ordinary knowledge bases, AIDP knowledge bases, Agents, MCP services, skills, and models.
   affected_features: {existing: [], added: [GRANT-SDK], modified: [], retired: []}
-  affected_cases: {existing: [], added: [GRANT-SDK-D2-001, GRANT-SDK-D3-002, KB-GRANT-D3-001, GRANT-UI-D4-001, SCHEMA-MIGRATION-D5-012, KB-GRANT-D3-004, KB-GRANT-D2-007, AGENT-GRANT-D3-001, AGENT-GRANT-D2-001, MCP-GRANT-D3-001, MCP-GRANT-D2-001, SKILL-GRANT-D3-001], modified: [UT-FE-AUTO-BA4BBC902BC06BE6, UT-BE-AUTO-C41A646DB91F8B53, API-AUTO-3B8A8FB947806F0E, API-AUTO-22F6CB69A36D094D, API-AUTO-0A1F1A158A053D79, AOS-TRANSPORT-D3-001], retired: []}
+  affected_cases: {existing: [], added: [GRANT-SDK-D2-001, GRANT-SDK-D3-002, KB-GRANT-D3-001, GRANT-UI-D4-001, SCHEMA-MIGRATION-D5-012, KB-GRANT-D3-004, KB-GRANT-D2-007, AGENT-GRANT-D3-001, AGENT-GRANT-D2-001, MCP-GRANT-D3-001, MCP-GRANT-D2-001, SKILL-GRANT-D3-001, MODEL-GRANT-D3-001], modified: [UT-FE-AUTO-BA4BBC902BC06BE6, UT-BE-AUTO-C41A646DB91F8B53, API-AUTO-3B8A8FB947806F0E, API-AUTO-22F6CB69A36D094D, API-AUTO-0A1F1A158A053D79, AOS-TRANSPORT-D3-001], retired: []}
   traditional_ut:
     decision: add
     behaviors:
+    - Model grant saves apply the everyone default and validate scope, the use action, and distinct group IDs.
     - Resource option declarations and access precedence for owner, full scope, all-tenant and direct group grants.
     - No matching group or grant, model use and legacy public MCP access.
     - Knowledge base payload accepts explicit group grants or an empty list and rejects malformed scope, group IDs and duplicate groups.
@@ -90,3 +91,10 @@ change:
     - test/backend/app/test_skill_grant_app.py
     - test/backend/app/test_northbound_knowledge_app.py::TestCreateIndex
     - frontend/tests/component/skillGrantRequests.test.tsx
+    - test/backend/permissions/test_model_grants.py
+  notes: >-
+    The PostgreSQL upgrade case covers migration 021 and the supplemental model backfill,
+    including preservation of restricted models and revocations. Legacy-column removal
+    remains open. The five resource mappings still include these columns, Ops queries
+    use them, and historical migrations refer to them when the migration runner replays
+    an earlier file. The current upgrade case asserts that the columns remain available.

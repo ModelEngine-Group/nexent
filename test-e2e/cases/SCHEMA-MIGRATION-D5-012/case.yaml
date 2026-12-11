@@ -21,6 +21,9 @@ case:
   - order: 2
     action: Reapply the migration, revoke one grant, then reapply again.
     expected: No duplicate grants are created and a revoked grant remains absent.
+  - order: 3
+    action: Apply the supplemental model migration with an existing restricted model, an active model created after the initial migration, and a deleted model. Reapply the migration after clearing the supplemental grant.
+    expected: Only the missing active model receives an everyone grant. The restricted grant keeps its group, and reapplying the recorded migration does not restore the cleared grant.
   expected_results:
   - The resulting grants exactly match the expected migrated records and legacy columns remain available.
   - Replays do not duplicate migrated rows or restore revoked grants.
@@ -37,6 +40,11 @@ case:
     description: Reapplying the migration preserves row counts and revocations.
     steps: [2]
     expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: Supplemental model backfill preserves restrictions and revocations.
+    steps: [3]
+    expected_results: [1, 2]
     forbidden_side_effects: [1]
   risk: Incorrect exposure or loss of existing permissions during upgrade.
   metrics: [Exact migrated grant rows and count of replayed grants.]

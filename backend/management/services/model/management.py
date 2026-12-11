@@ -174,10 +174,15 @@ def _backfill_default_model_slots(
     return auto_configured
 
 
-async def list_models_for_tenant(tenant_id: str):
+async def list_models_for_tenant(tenant_id: str, *, user=None):
     """Get detailed information for all models for a tenant with normalized fields."""
     try:
         records = get_model_records(None, tenant_id)
+        if user is not None:
+            from management.services.model.grants import attach_model_grant_scopes, selectable_models
+
+            records = selectable_models(records, user, tenant_id)
+            attach_model_grant_scopes(records, tenant_id)
         result: List[Dict[str, Any]] = []
 
         # Type mapping for backwards compatibility (chat -> llm for frontend)
@@ -212,10 +217,14 @@ async def list_models_for_tenant(tenant_id: str):
         raise Exception(f"Failed to retrieve model list: {str(e)}")
 
 
-async def list_llm_models_for_tenant(tenant_id: str):
+async def list_llm_models_for_tenant(tenant_id: str, *, user=None):
     """Get detailed information for all models for a tenant with normalized fields."""
     try:
         records = get_model_records({"model_type": "llm"}, tenant_id)
+        if user is not None:
+            from management.services.model.grants import selectable_models
+
+            records = selectable_models(records, user, tenant_id)
         result: List[Dict[str, Any]] = []
         for record in records:
             _enrich_model_reasoning_capability(record)
@@ -305,6 +314,10 @@ def list_models_for_admin(
         end_index = start_index + page_size
         paginated_models = (normalized_models if page > 0 and page_size > 0
                             else normalized_models[start_index:end_index])
+        if paginated_models:
+            from management.services.model.grants import attach_model_grant_scopes
+
+            attach_model_grant_scopes(paginated_models, tenant_id)
 
         # Get tenant name
         from management.services.permission.identity.tenants import get_tenant_info

@@ -76,6 +76,8 @@ export interface ModelMigrationDetails {
 }
 
 export interface ModelOption {
+  grantScope?: "all" | "groups";
+  grantGroupNames?: string[];
   id: number;
   name: string;
   type: ModelType;

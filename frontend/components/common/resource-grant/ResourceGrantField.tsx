@@ -35,8 +35,12 @@ export function ResourceGrantField({
   const { t } = useTranslation("common");
   const [open, setOpen] = useState(false);
   const existing = useQuery({
-    queryKey: grantQueryKeys.resource(resourceType, resourceId),
-    queryFn: () => getResourceGrants(resourceType, resourceId!),
+    queryKey: resourceType === "model"
+      ? [...grantQueryKeys.resource(resourceType, resourceId), tenantId]
+      : grantQueryKeys.resource(resourceType, resourceId),
+    queryFn: () => resourceType === "model"
+      ? getResourceGrants(resourceType, resourceId!, tenantId ?? undefined)
+      : getResourceGrants(resourceType, resourceId!),
     enabled: Boolean(resourceId) && (!value || resourceType === "skill"),
     retry: false,
   });
@@ -61,7 +65,9 @@ export function ResourceGrantField({
       existing.data?.can_manage_grants !== true);
   const label = t(readOnly ? "resourceGrant.view" : "resourceGrant.edit");
   const close = () => setOpen(false);
-  let summary = t("resourceGrant.empty");
+  let summary = t(
+    resourceType === "model" ? "resourceGrant.modelNoGroups" : "resourceGrant.empty"
+  );
   if (
     draft?.scope === "all" ||
     (!draft && !resourceId && config.data?.default_scope === "all")

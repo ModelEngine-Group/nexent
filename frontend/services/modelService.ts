@@ -2,6 +2,7 @@
 
 "use client";
 
+import type { GrantPayload } from "@/types/resourceGrant";
 import { t as translate } from "i18next";
 
 import { API_ENDPOINTS } from "./api";
@@ -293,6 +294,8 @@ export const modelService = {
           hasAccessToken: model.has_access_token ?? Boolean(model.access_token),
           apiUrl: model.base_url,
           displayName: model.display_name || model.model_name,
+          grantScope: model.grant_scope,
+          grantGroupNames: model.grant_group_names,
           connect_status:
             (model.connect_status as ModelConnectStatus) || "not_detected",
           expectedChunkSize: model.expected_chunk_size,
@@ -394,6 +397,7 @@ export const modelService = {
 
   // Add custom model
   addCustomModel: async (model: {
+    grant?: GrantPayload;
     name: string;
     type: ModelType;
     url: string;
@@ -432,6 +436,7 @@ export const modelService = {
   }): Promise<any> => {
     try {
       const requestBody: any = {
+        grant: model.grant,
         model_repo: "",
         model_name: model.name,
         model_type: model.type,
@@ -683,6 +688,7 @@ export const modelService = {
   },
 
   updateSingleModel: async (model: {
+    grant?: GrantPayload;
     currentDisplayName: string;
     name?: string;
     displayName?: string;
@@ -725,6 +731,7 @@ export const modelService = {
           method: "POST",
           headers: getAuthHeaders(),
           body: JSON.stringify({
+            grant: model.grant,
             ...(model.displayName !== undefined
               ? { display_name: model.displayName }
               : {}),
@@ -1258,6 +1265,8 @@ export const modelService = {
               model.has_access_token ?? Boolean(model.access_token),
             apiUrl: model.base_url || "",
             displayName: model.display_name || model.model_name,
+            grantScope: model.grant_scope,
+            grantGroupNames: model.grant_group_names,
             connect_status: model.connect_status as ModelConnectStatus,
             expectedChunkSize: model.expected_chunk_size,
             maximumChunkSize: model.maximum_chunk_size,
@@ -1303,6 +1312,7 @@ export const modelService = {
 
   // Create model for a specific tenant
   createManageTenantModel: async (params: {
+    grant?: GrantPayload;
     tenantId: string;
     name: string;
     type: ModelType;
@@ -1337,6 +1347,7 @@ export const modelService = {
   }): Promise<any> => {
     try {
       const requestBody: any = {
+        grant: params.grant,
         tenant_id: params.tenantId,
         model_repo: "",
         model_name: params.name,
@@ -1400,6 +1411,7 @@ export const modelService = {
 
   // Update model for a specific tenant
   updateManageTenantModel: async (params: {
+    grant?: GrantPayload;
     tenantId: string;
     currentDisplayName: string;
     name?: string;
@@ -1443,6 +1455,7 @@ export const modelService = {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
+            grant: params.grant,
             tenant_id: params.tenantId,
             current_display_name: params.currentDisplayName,
             ...(params.name !== undefined ? { model_name: params.name } : {}),

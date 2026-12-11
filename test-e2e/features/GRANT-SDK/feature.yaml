@@ -34,6 +34,8 @@ feature:
     description: MCP services resolve the list, the record, the changes, the tool routes, the containers and their logs, the service selection of the Agent configuration and the right to bind a tool of the service from the stored grants, accept grants only for groups of the service tenant, let any grant, full scope or being the creator bind the tools of a service while an inventory point alone binds none, keep a service that the whole tenant used before grants existed editable through one tenant-wide grant, let a declared full-scope point edit every service and a declared inventory point read them without a grant, and lose their grants when they are deleted.
   - rule_id: GRANT-SDK-RULE-018
     description: Skill grants govern visibility and binding, are removed with the skill, and can only be changed by the creator or a caller with full scope. A group-level edit grant permits editing content while leaving grant management to those callers.
+  - rule_id: GRANT-SDK-RULE-019
+    description: Model use grants default to everyone in the tenant and restrict model selection without changing execution-time model resolution. Model changes and grant changes persist together.
   required_test_stages: [D2, D3, D4, D5]
   source:
     requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]

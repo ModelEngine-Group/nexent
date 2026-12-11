@@ -186,6 +186,17 @@ export default function ModelList({
 
   const columns: ColumnsType<ModelOption> = [
     {
+      title: t("resourceGrant.scope"),
+      key: "grantScope",
+      width: 160,
+      ellipsis: true,
+      render: (_, model) => model.grantScope === "all"
+        ? t("resourceGrant.everyone")
+        : model.grantScope === "groups"
+          ? model.grantGroupNames?.join(t("resourceGrant.separator")) || t("resourceGrant.modelNoGroups")
+          : "—",
+    },
+    {
       title: t("common.name"),
       dataIndex: "displayName",
       key: "displayName",

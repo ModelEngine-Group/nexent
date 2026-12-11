@@ -39,9 +39,10 @@ export async function getGrantConfig(
 
 export async function getResourceGrants(
   type: GrantResourceType,
-  id: string
+  id: string,
+  tenantId?: string
 ): Promise<GrantDraft> {
-  const response = await fetchWithAuth(API_ENDPOINTS.grants.list(type, id));
+  const response = await fetchWithAuth(API_ENDPOINTS.grants.list(type, id, tenantId));
   return (await response.json()).data;
 }
 

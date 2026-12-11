@@ -28,11 +28,11 @@ def create_model_configuration(data, user_id, tenant_id):
     return create_model_record(data, user_id, tenant_id)
 
 
-def update_model_configuration(model_id, changes, user_id=None, tenant_id=None):
+def update_model_configuration(model_id, changes, user_id=None, tenant_id=None, **transaction):
     _validate_configured_sampling(changes)
     record = get_model_by_model_id(model_id, tenant_id=tenant_id)
     if record is None:
         raise LookupError("MODEL_OUTLET_NOT_FOUND")
     if record.get("model_type") in {"llm", "chat"}:
-        return update_legacy_llm_outlet(record, changes, user_id, tenant_id)
-    return update_model_record(model_id, changes, user_id, tenant_id)
+        return update_legacy_llm_outlet(record, changes, user_id, tenant_id, **transaction)
+    return update_model_record(model_id, changes, user_id, tenant_id, **transaction)

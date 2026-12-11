@@ -17,6 +17,8 @@
     "mcpHelp": "Without a grant, only the creator and users who manage all MCP services can use this MCP service and bind its tools.",
     "everyone": "Everyone",
     "scope": "Grant scope",
+    "modelHelp": "Model selection follows these grants. The creator and users with full model scope retain access.",
+    "modelNoGroups": "No groups granted",
     "search": "Search user groups",
     "group": "User group",
     "permission": "Permission",

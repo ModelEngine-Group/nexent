@@ -43,7 +43,7 @@ def _safe_result(value):
 
 
 async def _probe(payload: ModelProbe, actor):
-    config = payload.model_dump(exclude={"probe_model_id"})
+    config = payload.model_dump(exclude={"probe_model_id", "grant"})
     needs_key = payload.api_key in (None, "", "sk-no-api-key")
     needs_token = payload.model_type in {"stt", "tts"} and not payload.access_token
     if payload.probe_model_id is not None and (needs_key or needs_token):
