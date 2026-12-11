@@ -260,8 +260,8 @@ async def test_agent_run_api(mocker, mock_auth_header):
 
 
 @pytest.mark.parametrize(("expected_code", "message", "retry_after"), [
-    ("RUNTIME_CAPACITY_FULL", "Agent runtime is at capacity.", "1"),
-    ("RUNTIME_QUEUE_TIMEOUT", "Agent runtime queue wait timed out.", "3"),
+    ("THREAD_POOL_CAPACITY_FULL", "The thread pool is at capacity.", "1"),
+    ("THREAD_POOL_QUEUE_TIMEOUT", "Thread pool queue wait timed out.", "3"),
 ])
 def test_ut_be_tlm_027_agent_run_overload_is_json_before_sse(mocker, mock_auth_header, expected_code, message, retry_after):
     from contracts.errors.exceptions import RuntimeUpstreamError

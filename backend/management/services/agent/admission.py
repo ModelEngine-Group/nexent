@@ -12,14 +12,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from contracts.constants.environment import NEXENT_RECOVERY_MODE, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError, AgentRunConcurrencyExceededError, ForbiddenError,
-    RuntimeCapacityExceededError, RuntimeCoordinationUnavailableError,
+    RuntimeCapacityExceededError, RuntimeCoordinationUnavailableError, RuntimeQueueTimeoutError,
 )
 from infrastructure.rdb.agent_execution import (
     ActiveExecutionError, RunIdentity, begin_execution, finish_execution, mark_running, track_execution,
     untrack_execution,
 )
 from infrastructure.redis.run_state import creator_runtime_state_service as runtime_state_service
-from nexent.core.concurrency import ManagedTaskSpec, ThreadCapacityExceeded
+from nexent.core.concurrency import ManagedTaskSpec, ThreadCapacityExceeded, ThreadQueueTimedOut
 from management.thread_management import config_thread_manager
 
 logger = logging.getLogger(__name__)
@@ -153,6 +153,8 @@ async def reserve_agent_scope(agent_scope, identifier, user_id, tenant_id, worke
         raise AgentRunAlreadyActiveError("An agent run is already active for this conversation") from exc
     except (AgentRunConcurrencyExceededError, ThreadCapacityExceeded) as exc:
         raise RuntimeCapacityExceededError() from exc
+    except ThreadQueueTimedOut as exc:
+        raise RuntimeQueueTimeoutError(exc.timeout_seconds) from exc
     except PermissionError as exc:
         raise ForbiddenError("Conversation is not accessible to the current identity") from exc
     except SQLAlchemyError as exc:

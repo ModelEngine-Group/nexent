@@ -597,10 +597,32 @@ class AgentRunConcurrencyExceededError(RuntimeError):
     """Raised when an agent has reached its admitted run limit."""
 
 
+THREAD_POOL_CAPACITY_FULL = "THREAD_POOL_CAPACITY_FULL"
+THREAD_POOL_QUEUE_TIMEOUT = "THREAD_POOL_QUEUE_TIMEOUT"
+AGENT_QUEUE_TIMEOUT_MESSAGE = "Thread pool queue wait timed out."
+AGENT_THREAD_POOL_CAPACITY_MESSAGE = "The thread pool is at capacity."
+AGENT_THREAD_POOL_TERMINATION_MESSAGES = {
+    THREAD_POOL_CAPACITY_FULL: (
+        "The agent task was terminated because the thread pool was full. Please try again shortly."
+    ),
+    THREAD_POOL_QUEUE_TIMEOUT: (
+        "The agent task was terminated because its thread pool queue wait timed out. Please try again shortly."
+    ),
+}
+LEGACY_THREAD_POOL_ERROR_CODES = {
+    "RUNTIME_CAPACITY_FULL": THREAD_POOL_CAPACITY_FULL,
+    "RUNTIME_QUEUE_TIMEOUT": THREAD_POOL_QUEUE_TIMEOUT,
+}
+
+
 class RuntimeCapacityExceededError(RuntimeError):
     """Raised when Runtime agent worker and queue capacity is full."""
 
     retry_after_seconds = 1
+    code = THREAD_POOL_CAPACITY_FULL
+
+    def __init__(self, message: str = AGENT_THREAD_POOL_CAPACITY_MESSAGE):
+        super().__init__(message)
 
 
 class RuntimeCoordinationUnavailableError(RuntimeError):
@@ -637,10 +659,12 @@ class ManagementReadBusyError(RuntimeError):
 class RuntimeQueueTimeoutError(RuntimeError):
     """Raised when an accepted Runtime agent request expires in the queue."""
 
+    code = THREAD_POOL_QUEUE_TIMEOUT
+
     def __init__(self, timeout_seconds: float):
         self.timeout_seconds = timeout_seconds
         self.retry_after_seconds = max(1, int(timeout_seconds + 0.999))
-        super().__init__("Agent runtime queue wait timed out")
+        super().__init__(AGENT_QUEUE_TIMEOUT_MESSAGE)
 
 
 class AgentToolImportError(ValueError):

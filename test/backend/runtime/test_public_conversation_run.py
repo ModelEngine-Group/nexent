@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from starlette.responses import JSONResponse
 
@@ -66,6 +67,22 @@ def test_runtime_starts_a_public_turn_with_identity_and_request_context(client, 
     assert payload.request["agent_id"] == 7
     assert payload.metrics_started_ns > 0
     assert (payload.idempotency_key, payload.language, payload.timezone) == ("submit-once", "en", "Asia/Shanghai")
+
+
+@pytest.mark.parametrize(("failure", "code", "message", "retry_after"), [
+    (ThreadCapacityExceeded("agent-run", 16, 8), "THREAD_POOL_CAPACITY_FULL", "The thread pool is at capacity.", "1"),
+    (ThreadQueueTimedOut("agent-run", 2.5), "THREAD_POOL_QUEUE_TIMEOUT", "Thread pool queue wait timed out.", "3"),
+])
+def test_runtime_returns_retryable_thread_pool_errors(client, mocker, failure, code, message, retry_after):
+    dispatch = mocker.patch.object(conversation_run, "open_conversation", side_effect=failure)
+
+    response = call(client, {"agent_id": 7, "query": "hello"})
+
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == retry_after
+    assert response.json() == {"code": code, "message": message, "retryable": True}
+    dispatch.assert_awaited_once()
+    assert dispatch.await_args.args[1] == ACTOR
 
 
 def test_first_submission_key_routes_to_the_durable_first_turn(client, mocker):

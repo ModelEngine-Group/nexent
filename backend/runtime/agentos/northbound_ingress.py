@@ -30,7 +30,6 @@ from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.rdb.conversation_admission_state import read_pending_turn
 from infrastructure.rdb.token_usage import log_token_usage
 from nexent.core.concurrency import run_blocking
-from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.conversation_ingress import (
     open_staged_conversation,
     resume_conversation,
@@ -131,7 +130,7 @@ async def _pending_turn(conversation_id: int, actor: ServicePrincipal):
         )
     except AdmissionScopeError:
         return None
-    except (SQLAlchemyError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+    except SQLAlchemyError as exc:
         raise RuntimeServiceUnavailableError("Conversation admission state is unavailable") from exc
 
 
@@ -147,7 +146,7 @@ async def _wait_for_stop(reference: AgentRunReference, actor: ServicePrincipal):
                         return
                     try:
                         await reconcile_turn(pending)
-                    except (SQLAlchemyError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+                    except SQLAlchemyError as exc:
                         raise RuntimeServiceUnavailableError("Conversation admission state is unavailable") from exc
                     pending = await _pending_turn(reference.conversation_id, actor)
                     if pending is None or pending.reference != reference:

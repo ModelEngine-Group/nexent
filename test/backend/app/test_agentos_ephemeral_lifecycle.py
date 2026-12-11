@@ -47,8 +47,8 @@ async def test_public_projection_preserves_local_debug_registration_and_release(
 
 
 @pytest.mark.parametrize(("error", "code"), [
-    (ThreadCapacityExceeded("agent-run", 1, 0), "RUNTIME_CAPACITY_FULL"),
-    (ThreadQueueTimedOut("agent-run", 1.0), "RUNTIME_QUEUE_TIMEOUT"),
+    (ThreadCapacityExceeded("agent-run", 1, 0), "THREAD_POOL_CAPACITY_FULL"),
+    (ThreadQueueTimedOut("agent-run", 1.0), "THREAD_POOL_QUEUE_TIMEOUT"),
 ])
 async def test_local_ephemeral_admission_maps_queue_rejection_without_streaming(payload, mocker, error, code):
     submit = mocker.patch.object(ephemeral, "_open_ephemeral", side_effect=error)

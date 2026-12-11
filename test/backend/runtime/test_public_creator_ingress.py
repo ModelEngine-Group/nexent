@@ -12,10 +12,12 @@ from contracts.agent import NL2AgentRunRequest
 from contracts.agentos import ManagementOperation, PreparedAgentCreatorRun, PreparedSkillCreatorRun
 from contracts.constants import environment
 from contracts.creator_ingress import CreatorIngressRequest
+from contracts.errors.exceptions import RuntimeCapacityExceededError, RuntimeQueueTimeoutError
 from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
 from gateway.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from management.api.agent import creator_ingress as management_ingress
+from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos import creator_local, creator_resume
 from runtime.api import creator_ingress as public_ingress
 
@@ -78,6 +80,29 @@ def test_transient_creator_executes_without_management(mocker, monkeypatch, kind
         revoked.assert_called_once_with(RUN_ID)
     else:
         assert '"type": "target_files"' in response.text and '"type": "done"' in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("failure", "error_type", "code", "retry_after"), [
+    (ThreadCapacityExceeded("control-io", 48, 32), RuntimeCapacityExceededError, "THREAD_POOL_CAPACITY_FULL", 1),
+    (ThreadQueueTimedOut("control-io", 2.5), RuntimeQueueTimeoutError, "THREAD_POOL_QUEUE_TIMEOUT", 3),
+])
+async def test_persisted_creator_translates_control_io_rejection(mocker, failure, error_type, code, retry_after):
+    from runtime.agentos import creator_turn
+
+    mocker.patch.object(environment, "NEXENT_RECOVERY_MODE", "startup")
+    run = mocker.patch.object(creator_turn, "run_blocking", side_effect=failure)
+    prepare = mocker.patch.object(creator_turn, "_prepare_snapshot")
+    request = NL2AgentRunRequest(query="Continue with history", conversation_id=42)
+
+    with pytest.raises(error_type) as error:
+        await creator_turn._admit(request, "agent", ACTOR, "en")
+
+    assert (error.value.code, error.value.retry_after_seconds) == (code, retry_after)
+    assert error.value.__cause__ is failure
+    run.assert_awaited_once_with("creator-find-executor", creator_turn.find_system_creator_id, "nl2agent_main",
+                                 lane="control-io", owner="runtime")
+    prepare.assert_not_awaited()
 
 
 @pytest.mark.asyncio

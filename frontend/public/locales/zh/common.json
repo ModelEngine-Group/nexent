@@ -7256,6 +7256,11 @@
   "nl2agent.history.newFailed": "新会话创建失败，请重试",
   "modelProfile.selectionUnchecked": "未检测",
   "modelProfile.capacityNotConfigured": "该模型缺少上下文窗口配置，请切换模型或联系管理员。",
+  "chat.threadPoolCapacityFull": "线程池已满，请稍后重试。",
+  "chat.threadPoolCapacityTerminated": "线程池已满，本次智能体任务已终止，请稍后重试。",
+  "chat.threadPoolQueueTimeout": "任务在线程池中排队超时，请稍后重试。",
+  "chat.threadPoolQueueTerminated": "本次智能体任务因线程池排队超时已终止，请稍后重试。",
+  "chat.redisAsyncConnectionUnavailable": "用于接收事件的 Redis 异步连接暂不可用，请稍后重连查看任务输出。",
   "modelProfile": {
     "legacyConnectionUnsupported": "自定义 Header、忽略 TLS 校验和修改超时目前仅支持当前租户的 LLM 模型出口。列表仍可获取；请取消选择其他模型，或恢复这些连接选项的默认值后再检测、添加，避免保存时丢失配置。",
     "provider": "模型服务提供商",

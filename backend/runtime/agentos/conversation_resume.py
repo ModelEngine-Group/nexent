@@ -15,7 +15,6 @@ from contracts.errors.exceptions import RuntimeServiceUnavailableError, Workbenc
 from infrastructure.rdb import conversation_admission_state as store
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from nexent.core.concurrency import run_blocking
-from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.resume import find_active, inspect_run
 
 
@@ -26,7 +25,7 @@ async def _read(task, function, *args):
         raise HTTPException(status_code=403, detail="Conversation is not accessible to the current identity") from exc
     except WorkbenchError as exc:
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
-    except (SQLAlchemyError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+    except SQLAlchemyError as exc:
         raise RuntimeServiceUnavailableError("Conversation resume state is unavailable") from exc
 
 

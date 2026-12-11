@@ -798,6 +798,19 @@ function parseSseChunk(line: string): SseChunk | HumanInteractionEvent | null {
     if (parsed.type === "error" && parsed.code === "model_capacity_not_configured") {
       parsed.content = i18next.t("modelProfile.capacityNotConfigured");
     }
+    if (parsed.type === "error" && parsed.code === "THREAD_POOL_CAPACITY_FULL") {
+      parsed.content = i18next.t(
+        parsed.retryable === true ? "chat.threadPoolCapacityFull" : "chat.threadPoolCapacityTerminated"
+      );
+    }
+    if (parsed.type === "error" && parsed.code === "THREAD_POOL_QUEUE_TIMEOUT") {
+      parsed.content = i18next.t(
+        parsed.retryable === true ? "chat.threadPoolQueueTimeout" : "chat.threadPoolQueueTerminated"
+      );
+    }
+    if (parsed.type === "error" && parsed.code === "AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE") {
+      parsed.content = i18next.t("chat.redisAsyncConnectionUnavailable");
+    }
     if (typeof parsed.type === "string") {
       // Preview and confirmation share one answer slot, separate from reasoning.
       if (
