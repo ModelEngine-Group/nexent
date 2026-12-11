@@ -28,6 +28,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useResourceReviews } from "@/hooks/resourceReview/useResourceReviews";
+import { useRepositoryQueryState } from "@/hooks/useRepositoryQueryState";
 import { buildResourceRepositoryHref } from "@/lib/resourceRepositoryRoutes";
 import type {
   ResourceRepositoryTarget,
@@ -39,6 +40,9 @@ import type {
   ReviewDecision,
   ReviewStatus,
 } from "@/types/resourceReview";
+import RepositorySearchBar from "./RepositorySearchBar";
+
+const SEARCH_DEBOUNCE_MS = 300;
 
 const dateText = (value: string | null) =>
   value ? new Date(value).toLocaleString() : "—";
@@ -85,6 +89,17 @@ export default function ResourceReviewCenter({
   const filterType = params.get("review_type") || target.resourceType || "all";
   const filterStatus = params.get("status") || "all";
   const page = Math.max(1, Number(params.get("page")) || 1);
+  const [search, setSearch] = useRepositoryQueryState("search", "");
+  const searchTerm = search.trim();
+  const [debouncedSearch, setDebouncedSearch] = useState(searchTerm);
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setDebouncedSearch(searchTerm),
+      SEARCH_DEBOUNCE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [searchTerm]);
+
   const query: ResourceReviewQuery = {
     type: ["agent", "skill", "mcp"].includes(filterType)
       ? (filterType as ResourceType)
@@ -92,7 +107,7 @@ export default function ResourceReviewCenter({
     status: ["pending_review", "approved", "rejected"].includes(filterStatus)
       ? (filterStatus as ReviewStatus)
       : "all",
-    search: params.get("search") || "",
+    search: debouncedSearch,
     page,
     page_size: [10, 20, 50, 100].includes(Number(params.get("page_size")))
       ? Number(params.get("page_size"))
@@ -226,22 +241,19 @@ export default function ResourceReviewCenter({
     >
       {!detailOnly && (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            <Input.Search
-              key={query.search}
-              defaultValue={query.search}
-              placeholder={t("resourceCenter.search")}
-              allowClear
-              onSearch={(value) => filter("search", value.trim())}
-              className="w-full min-w-0 max-w-[800px] sm:flex-[1_1_320px]"
-            />
-            <Select
-              aria-label={t("resourceCenter.type")}
-              value={query.type}
-              options={typeOptions}
-              onChange={(value) => filter("review_type", value)}
-              className="!w-full sm:!w-[296px]"
-            />
+          <RepositorySearchBar
+            value={search}
+            placeholder={t("resourceCenter.search")}
+            onChange={setSearch}
+            filter={
+              <Select
+                aria-label={t("resourceCenter.type")}
+                value={query.type}
+                options={typeOptions}
+                onChange={(value) => filter("review_type", value)}
+              />
+            }
+          >
             <Select
               aria-label={t("resourceCenter.statusLabel")}
               value={query.status}
@@ -249,7 +261,7 @@ export default function ResourceReviewCenter({
               onChange={(value) => filter("status", value)}
               className="!w-full sm:!w-[296px]"
             />
-          </div>
+          </RepositorySearchBar>
           {list.isError && (
             <Alert
               type="error"

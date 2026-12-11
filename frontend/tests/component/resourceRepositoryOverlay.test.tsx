@@ -14,6 +14,10 @@ import { expect, test, vi } from "vitest";
 import ResourceRepositoryPage from "@/app/resource-space/page";
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 
+const { useResourceReviews } = vi.hoisted(() => ({
+  useResourceReviews: vi.fn(() => ({ list: {}, detail: {}, decision: {} })),
+}));
+
 vi.mock("@/base-path.mjs", () => ({ BASE_PATH: "/team/web" }));
 
 vi.mock("react-i18next", () => ({
@@ -56,8 +60,11 @@ vi.mock("@/app/resource-space/mcp-space", () => ({
 vi.mock("@/app/resource-space/my-mcp", () => ({
   MyMcp: () => <div>My MCP view</div>,
 }));
-vi.mock("@/app/resource-space/components/ResourceReviewCenter", () => ({
-  default: () => null,
+vi.mock("@/hooks/resourceReview/useResourceReviews", () => ({
+  useResourceReviews,
+}));
+vi.mock("@/hooks/auth/useUserDisplayName", () => ({
+  useUserDisplayName: () => () => "",
 }));
 vi.mock("@/app/resource-space/agent-space", () => ({
   AgentSpace: function OverlayFixture() {
@@ -250,6 +257,49 @@ test("switches MCP views and filters after a routed search update", async () => 
     expect(await screen.findByText("My MCP view")).toBeVisible();
     fireEvent.click(screen.getByRole("tab", { name: "resourceCenter.all" }));
     expect(await screen.findByText("MCP repository: all")).toBeVisible();
+  } finally {
+    cleanup();
+  }
+});
+
+test("automatically searches review names after Chinese input and clears the search", async () => {
+  const { router, cleanup } = renderRepository(
+    "tab=review&status=approved&page=3",
+  );
+  try {
+    const input = await screen.findByPlaceholderText("resourceCenter.search");
+    input.focus();
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "yi" } });
+    expect(router.state.location.search).not.toContain("search=");
+    fireEvent.change(input, { target: { value: "医疗" } });
+    fireEvent.compositionEnd(input, { data: "医疗" });
+
+    await waitFor(() => {
+      expect(useResourceReviews).toHaveBeenLastCalledWith(
+        expect.objectContaining({ search: "医疗", status: "approved", page: 1 }),
+        undefined,
+        undefined,
+        false,
+        undefined,
+      );
+    });
+    expect(input).toHaveFocus();
+    expect(router.state.historyAction).toBe("REPLACE");
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => {
+      expect(useResourceReviews).toHaveBeenLastCalledWith(
+        expect.objectContaining({ search: "", status: "approved", page: 1 }),
+        undefined,
+        undefined,
+        false,
+        undefined,
+      );
+    });
+    expect(new URLSearchParams(router.state.location.search).has("search")).toBe(
+      false,
+    );
   } finally {
     cleanup();
   }
