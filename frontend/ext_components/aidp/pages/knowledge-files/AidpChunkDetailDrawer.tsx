@@ -317,7 +317,6 @@ const AidpChunkDetailDrawer: React.FC<AidpChunkDetailDrawerProps> = ({
                       <Spin size="small" />
                     </div>
                   ) : image.url ? (
-                    // eslint-disable-next-line @next/next/no-img-element -- object URL from an authenticated fetch cannot be an optimized <Image>.
                     <img
                       className={styles.detailImage}
                       src={image.url}

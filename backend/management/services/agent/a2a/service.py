@@ -24,7 +24,7 @@ from infrastructure.agent_output.a2a import (
 )
 from infrastructure.rdb.client import get_db_session
 from contracts.a2a import A2AAgentCard, A2AAgentCapabilities, A2AAgentProvider
-from contracts.constants.environment import NORTHBOUND_EXTERNAL_URL
+from contracts.constants.environment import CONFIGURED_NORTHBOUND_EXTERNAL_URL
 from contracts.errors.exceptions import RuntimeUpstreamError
 from contracts.agent import AgentRequest
 from management.services.agent.a2a.adapter import A2AAgentAdapter, A2AExecutionContext
@@ -326,8 +326,8 @@ class A2AServerService:
 
     def _resolve_base_url(self, use_northbound: bool, base_url: Optional[str]) -> str:
         """Resolve effective base URL with priority: NORTHBOUND_EXTERNAL_URL > base_url > empty."""
-        if use_northbound:
-            return NORTHBOUND_EXTERNAL_URL
+        if use_northbound and CONFIGURED_NORTHBOUND_EXTERNAL_URL:
+            return CONFIGURED_NORTHBOUND_EXTERNAL_URL
         if base_url:
             return base_url
         logger.warning("A2A Agent Card: no base URL available")
@@ -370,8 +370,20 @@ class A2AServerService:
             "skills": self._build_skills_from_agent(agent_info),
             "supportedInterfaces": supported_interfaces,
             "url": agent_url,
-            "securitySchemes": {},
-            "security": [],
+            "securitySchemes": {
+                "nexentApiKey": {
+                    "httpAuthSecurityScheme": {
+                        "scheme": "Bearer",
+                        "bearerFormat": "Nexent API Key",
+                        "description": (
+                            "Generate an API key in Personal Info on the Nexent instance hosting this agent. "
+                            "Send it with each invocation as Authorization: Bearer <key>."
+                        ),
+                    }
+                }
+            },
+            "securityRequirements": [{"schemes": {"nexentApiKey": {"list": []}}}],
+            "security": [{"nexentApiKey": []}],
         }
 
     def get_agent_card(
@@ -432,16 +444,15 @@ class A2AServerService:
 
         card_overrides = server_agent.get("card_overrides", {})
         if card_overrides:
+            # Custom authentication replaces the whole declaration to keep scheme references consistent.
+            security_fields = ("securitySchemes", "securityRequirements", "security")
+            if any(field in card_overrides for field in security_fields):
+                for field in security_fields:
+                    del agent_card[field]
             agent_card.update(card_overrides)
 
         if use_northbound:
             agent_card["capabilities"] = {**agent_card["capabilities"], "streaming": True}
-            # Card overrides cannot change the gateway's invocation authentication.
-            agent_card["securitySchemes"] = {
-                "nexentApiKey": {"httpAuthSecurityScheme": {"scheme": "bearer"}},
-            }
-            agent_card["securityRequirements"] = [{"schemes": {"nexentApiKey": {}}}]
-            agent_card.pop("security", None)
 
         return agent_card
 

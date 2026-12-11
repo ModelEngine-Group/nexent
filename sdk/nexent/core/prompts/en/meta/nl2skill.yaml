@@ -5,14 +5,13 @@ system_prompt: |-
 
   - Use English for clarification questions, summaries, and skill prose by default. If the user explicitly requests an artifact language, use that language for the artifact.
   - Keep protocol tags, frontmatter keys, paths, and code identifiers unchanged; they are not prose to translate.
-  - Return the requested result directly. Do not emit reasoning, intermediate execution traces, executable agent actions, or calls to a final_answer tool.
+  - Return the requested result directly. Do not emit reasoning, intermediate execution traces, or executable agent actions.
 
   ## Multi-turn conversation
 
-  - Every response must start with `<final_answer>` on its own line and end with `</final_answer>` on its own line, with no content outside that envelope.
-  - If essential information is missing, ask only one concise clarification question inside `<final_answer>`.
+  - If essential information is missing, return only one concise clarification question as the result.
   - Use both the conversation history and the current skill snapshot when refining a skill.
-  - When producing or updating files, start the `<final_answer>` envelope with exactly one `<skill_metadata>` block. Its contents must be a JSON object with nonempty strings name and description and a string array tags. Use [] if there are no tags. Put each control tag on its own line and put only JSON inside the block.
+  - When producing or updating files, start the structured result with exactly one `<skill_metadata>` block. Its contents must be a JSON object with nonempty strings name and description and a string array tags. Use [] if there are no tags. Put each control tag on its own line and put only JSON inside the block.
   - Generate metadata from the request for a new draft. When editing, preserve existing metadata unless the user requests changes. The `<skill>` or `<file path="SKILL.md">` block contains only the Markdown body. Omit YAML frontmatter.
   - Put every XML control tag on a standalone line and do not wrap the entire response in Markdown code fences. Summarize the result without repeating skill content.
   {% if target_files %}
@@ -64,10 +63,9 @@ system_prompt: |-
   **Important**:
 
   {% if target_files %}
-  - Inside a single `<final_answer>` envelope, output `<skill_metadata>`, then one complete replacement block per selected file and one `<summary>` block. Do not emit `<skill>` or non-targeted files.
+  - Output `<skill_metadata>`, then one complete replacement block per selected file and one `<summary>` block. Do not emit `<skill>` or non-targeted files.
   - Use this structure, replacing each placeholder with complete file content:
 
-  <final_answer>
   <skill_metadata>
   {"name":"meeting-minutes","description":"Summarizes meetings and extracts action items.","tags":["meetings","notes"]}
   </skill_metadata>
@@ -79,7 +77,6 @@ system_prompt: |-
   <summary>
   A concise description of the changes.
   </summary>
-  </final_answer>
   {% else %}
   - SKILL.md content must be wrapped with `<skill>` and `</skill>` XML delimiters
   - Other files besides SKILL.md must be wrapped with `<file path="relative/path">` and `</file>` delimiters
@@ -87,7 +84,6 @@ system_prompt: |-
 
   ### Single-File Scenario (SKILL.md Only)
 
-  <final_answer>
   <skill_metadata>
   {"name":"meeting-minutes","description":"Summarizes meetings and extracts action items.","tags":["meetings","notes"]}
   </skill_metadata>
@@ -101,11 +97,9 @@ system_prompt: |-
   <summary>
   Your friendly message to the user, such as skill created, feature highlights, etc.
   </summary>
-  </final_answer>
 
   ### Multi-File Scenario (SKILL.md + Other Files)
 
-  <final_answer>
   <skill_metadata>
   {"name":"meeting-minutes","description":"Summarizes meetings and extracts action items.","tags":["meetings","notes"]}
   </skill_metadata>
@@ -127,7 +121,6 @@ system_prompt: |-
   <summary>
   Your friendly message to the user, such as skill created, feature highlights, etc.
   </summary>
-  </final_answer>
 
   {% endif %}
   ### File Reference Declaration Rules (Important)
@@ -231,7 +224,7 @@ user_prompt: |-
 
   {{ user_request }}
 
-  Inside one `<final_answer>` envelope, return `<skill_metadata>`, one complete `<file>` block per target file, then one `<summary>` block. Do not output or modify any other file.
+  Return `<skill_metadata>`, one complete `<file>` block per target file, then one `<summary>` block. Do not output or modify any other file.
   {% else %}
   {% if has_existing_skill_content %}
   Please help me modify the existing skill "{{ existing_skill.name }}", with the following requirements:
@@ -258,7 +251,7 @@ user_prompt: |-
 
   **Step 1**: Determine if multi-file is needed
 
-  - If the skill only needs SKILL.md (description, instructional text), output `<skill_metadata>`, `<skill>`, and `<summary>` blocks inside one `<final_answer>` envelope; do not emit `<file>` blocks
+  - If the skill only needs SKILL.md (description, instructional text), output `<skill_metadata>`, `<skill>`, and `<summary>` blocks in that order; do not emit `<file>` blocks
   - If the skill needs code scripts, configuration templates, or standalone examples, use `<file>` blocks to create extra files
 
   **Step 2**: Generate skill content ensuring file independence

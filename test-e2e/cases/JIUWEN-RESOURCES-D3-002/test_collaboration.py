@@ -63,13 +63,32 @@ def test_only_root_clarifies_after_child_returns_missing_information(monkeypatch
     ("jiuwen", "smolagents", "native", "JSONRPC"),
     ("jiuwen", "smolagents", "text", "JSONRPC"),
     ("smolagents", "jiuwen", "native", "JSONRPC"),
+    ("smolagents", "a2a", "native", "JSONRPC"),
     ("jiuwen", "a2a", "native", "JSONRPC"),
     ("jiuwen", "a2a", "text", "HTTP+JSON"),
 ])
 def test_configured_collaboration(monkeypatch, parent, child, protocol, remote_protocol):
-    info, state, output, cores = asyncio.run(run_collaboration(monkeypatch, parent, child, protocol, remote_protocol))
+    info, state, output, cores = asyncio.run(run_collaboration(
+        monkeypatch, parent, child, protocol, remote_protocol, structured_context=True,
+    ))
     assert info.attempt_outcome == "completed", output[-2:]
     assert len(state["parent"]) == 2
+    request = state["parent"][0]
+    system = "\n".join(str(message["content"]) for message in request["messages"] if message["role"] == "system")
+    if parent == "smolagents":
+        assert system.count("result = delegate(task=") == 1
+        assert "'task': {'type': 'string'" in system and "Returns output type: string" in system
+        assert "additional_args" not in system
+    elif protocol == "native":
+        delegate = next(tool["function"] for tool in request["tools"] if tool["function"]["name"] == "delegate")
+        assert delegate["parameters"]["required"] == ["task"]
+        assert delegate["parameters"]["properties"]["task"]["type"] == "string"
+        assert "result = delegate(task=" not in system
+    else:
+        assert not request.get("tools")
+        messages = json.dumps(request["messages"])
+        assert "available_tools" in messages and "delegate" in messages and "Task to execute." in messages
+        assert "result = delegate(task=" not in system
     assert state["parent_effects"] == []
     assert ("parent", parent) in cores
     assert state["auth_ok"] and all(state["auth_ok"])

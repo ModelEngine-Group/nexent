@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { API_ENDPOINTS, fetchWithErrorHandling } from "./api";
 import { GlobalConfig } from "@/types/modelConfig";
 import { getAuthHeaders } from "@/lib/auth";
@@ -22,14 +24,7 @@ export class ConfigService {
     return result.config;
   }
 
-  /**
-   * Save config to backend API
-   * @param config GlobalConfig to save
-   */
-  async fetchRuntimeFrontendConfig(): Promise<{
-    shareBaseUrl?: string;
-    northboundBaseUrl?: string;
-  }> {
+  async fetchRuntimeFrontendConfig(): Promise<{ shareBaseUrl?: string }> {
     const response = await fetch(API_ENDPOINTS.config.frontend, { cache: "no-store" });
     if (!response.ok) {
       throw new Error(`Request failed: ${response.status}`);
@@ -37,6 +32,10 @@ export class ConfigService {
     return response.json();
   }
 
+  /**
+   * Save config to backend API
+   * @param config GlobalConfig to save
+   */
   async saveConfig(config: GlobalConfig): Promise<void> {
     const app = { ...config.app } as Record<string, unknown>;
     delete app.appName;

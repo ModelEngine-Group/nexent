@@ -9,6 +9,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 AUTOMATION = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(AUTOMATION))
@@ -69,10 +70,25 @@ async def run(args):
         finally:
             await mock.close()
     async with client('northbound', timeout=600) as external:
-        card = await external.get(f'/nb/a2a/{args.endpoint}/.well-known/agent-card.json')
+        card = await external.get(args.card_url)
         assert_status(card, 200)
         body = card.json()
         assert str(body['version']) == args.version
+        # Check the owned endpoint before using any test credential on a URL from the card.
+        suffix = f'/nb/a2a/{quote(args.endpoint, safe="")}'
+        card_suffix = '/.well-known/agent-card.json'
+        if not args.card_url.endswith(suffix + card_suffix):
+            raise ProbeFailure('discovery URL does not identify the owned published endpoint')
+        configured_base = os.environ.get('NORTHBOUND_EXTERNAL_URL', '').strip().rstrip('/')
+        expected = configured_base + suffix if configured_base else args.card_url.removesuffix(card_suffix)
+        interfaces = {entry['protocolBinding']: entry['url'] for entry in body['supportedInterfaces']}
+        if interfaces.get('HTTP+JSON') != expected or interfaces.get('JSONRPC') != expected + '/v1':
+            raise ProbeFailure('Agent Card protocol URLs do not match the expected public entry')
+        bearer = body.get('securitySchemes', {}).get('nexentApiKey', {}).get('httpAuthSecurityScheme', {})
+        if bearer.get('scheme', '').lower() != 'bearer' or bearer.get('bearerFormat') != 'Nexent API Key':
+            raise ProbeFailure('Agent Card must advertise the Nexent API key as an HTTP bearer credential')
+        if body.get('securityRequirements') != [{'schemes': {'nexentApiKey': {'list': []}}}]:
+            raise ProbeFailure('Agent Card must require its advertised Nexent API key for invocation')
         if args.command == 'card':
             return {'name': body['name'], 'version': body['version'], 'interfaces': body['supportedInterfaces']}
         identity = await sign_in('tenant_a_admin')
@@ -96,7 +112,7 @@ async def run(args):
                                    owner_case_id='PW-A2A-PUBLISH-01', cleanup={
                                        'service': 'config', 'identity': identity.id, 'method': 'DELETE',
                                        'path': f'/user/tokens/{owned_token_id}', 'allowed_statuses': [200, 404]})
-                response = await external.post(f'/nb/a2a/{args.endpoint}/message:send', headers={
+                response = await external.post(interfaces['HTTP+JSON'] + '/message:send', headers={
                     'Authorization': f'Bearer {secret}', 'A2A-Version': '1.0',
                 }, json={'message': {'messageId': args.nonce, 'role': 'ROLE_USER',
                                     'parts': [{'text': f'只回复 {args.marker}'}]}})
@@ -127,6 +143,7 @@ def main():
     parser.add_argument('--nonce', default='')
     parser.add_argument('--after', default='')
     parser.add_argument('--endpoint', default='')
+    parser.add_argument('--card-url', default='')
     parser.add_argument('--version', default='')
     parser.add_argument('--marker', default='')
     args = parser.parse_args()

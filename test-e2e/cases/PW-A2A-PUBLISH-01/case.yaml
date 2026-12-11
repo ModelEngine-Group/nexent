@@ -14,7 +14,7 @@ case:
   objective: 本地Agent发布为A2A→外部发现/调用Smoke
   preconditions:
   - 配置真实 LLM 和本地身份，真实 Nexent 服务与 Agent 编辑页面可用。
-  - 北向服务地址读取统一配置，NORTHBOUND_EXTERNAL_URL 已配置，运行依赖（runtime、Redis、MinIO）就绪，不依赖 A2A Mock。
+  - 独立客户端可以访问 Web 入口。若部署显式配置 NORTHBOUND_EXTERNAL_URL，测试进程使用同一值。运行依赖（runtime、Redis、MinIO）已就绪。
   - 本次隔离 Agent 可编辑；独立客户端可访问配置的服务。
   test_data:
     configuration: config/environment.yaml; config/models.yaml; config/users.yaml
@@ -31,17 +31,17 @@ case:
     expected: 返回本次动态 A2A endpoint_id 和 version_no
   - order: 4
     action: 读取该 Agent A2A 设置
-    expected: Registration matches the published version and the publication page shows its Agent Card URL, development
-      links and advertised REST/JSON-RPC interfaces.
+    expected: Registration matches the published version. The publication page shows complete Agent Card and supported
+      REST and JSON-RPC URLs under /nb/a2a/{endpoint_id} at the current Web origin and deployment prefix.
   - order: 5
     action: 独立外部客户端实际发现卡片
-    expected: 真实 Northbound 返回已发布 Agent Card
+    expected: 匿名访问发布页提供的 URL 可以获取当前版本的卡片。卡片的认证要求引用 HTTP Bearer 方案，凭据为 Nexent API Key。
   - order: 6
     action: 检查已发布 endpoint 和版本
-    expected: 卡片接口引用当前 endpoint，版本一致
+    expected: HTTP+JSON 和 JSON-RPC 完整地址均匹配显式配置的基址，或在未配置时匹配获取卡片的 Web 地址和前缀。
   - order: 7
     action: 外部客户端认证调用已发布 Agent，不携带Message.metadata且不启用allow_chat_metadata。
-    expected: 真实模型回答通过 `message.parts[].text` 返回本次 marker。不因隐式空 metadata 触发权限拒绝，不重新生成已有 API Key。
+    expected: 使用卡片公布的 HTTP+JSON 地址调用。真实模型回答通过 `message.parts[].text` 返回本次 marker。不因隐式空 metadata 触发权限拒绝，不重新生成已有 API Key。
   - order: 8
     action: Temporarily abort only the owned agent settings request, reopen publication, then restore transport
       and retry.
@@ -70,7 +70,7 @@ case:
   final_business_result: *id001
   acceptance:
   - id: AC-01
-    description: 本次隔离 Agent 通过 UI 开启 A2A 并发布，登记信息和北向卡片对应同一 endpoint 与版本。
+    description: 本次隔离 Agent 通过 UI 开启 A2A 并发布。匿名获取的北向卡片对应已登记的 endpoint 与版本，并声明调用所需的 Bearer API Key。
     steps:
     - 1
     - 2

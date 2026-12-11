@@ -254,6 +254,7 @@ def test_common_manager_instruction_survives_native_prompt_compilation(mocker):
         SimpleNamespace(
             query="Create a file",
             parallel_child_mode=None,
+            observer=SimpleNamespace(lang="en"),
             agent_config=SimpleNamespace(name="files", instructions="User duties", description="", response_mode="chat"),
         )
     )
@@ -270,6 +271,7 @@ def test_explicit_delegation_takes_precedence_over_direct_file_guidance(mocker):
         SimpleNamespace(
             query="调用子智能体，帮我生成一个docx文件",
             parallel_child_mode=None,
+            observer=SimpleNamespace(lang="en"),
             agent_config=SimpleNamespace(
                 name="files", instructions="User duties", description="", worker_agents=[child], response_mode="chat"
             ),

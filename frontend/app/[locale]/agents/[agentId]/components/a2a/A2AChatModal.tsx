@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { useState, useRef, useEffect } from "react";
@@ -121,7 +123,7 @@ export default function A2AChatModal({
       const result = await a2aClientService.sendChatMessage(
         String(agent.id),
         userMessage.content,
-        runtimeMetadata
+        Object.keys(runtimeMetadata).length > 0 ? runtimeMetadata : undefined
       );
 
       if (result.success) {

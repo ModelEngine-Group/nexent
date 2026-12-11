@@ -4,6 +4,7 @@ import i18n, { ThirdPartyModule } from "i18next";
 import { initReactI18next } from "react-i18next";
 import { withBasePath } from "@/lib/basePath";
 import log from "@/lib/logger";
+import { brandingAsset } from "@/lib/publicAsset";
 
 type LocalePath = "en" | "zh";
 type ReplacementEntry = { pattern: string; str: string };
@@ -35,8 +36,8 @@ export const resourcesCustom: Record<LocalePath, CustomLocaleResources> = {
 const commonMessageRequests = new Map<LocalePath, Promise<unknown>>();
 let customMessageRequest: Promise<void> | undefined;
 
-const fetchLocaleJson = async (path: string) => {
-  const response = await fetch(withBasePath(path), { cache: "no-cache" });
+const fetchLocaleJson = async (path: string, cache: RequestCache = "no-cache") => {
+  const response = await fetch(path, { cache });
   if (!response.ok) {
     throw new Error(`Failed to load locale resource ${path}: ${response.status}`);
   }
@@ -72,19 +73,18 @@ const loadCustomMessages = () => {
     customMessageRequest = Promise.all(
       (["zh", "en"] as const).map(async (locale) => {
         const custom = await fetchLocaleJson(
-          `/locales/${locale}/custom.json`
+          brandingAsset(`/locales/${locale}/custom.json`),
+          "no-store"
         );
         return [locale, custom] as const;
       })
     )
       .then((entries) => {
         entries.forEach(([locale, custom]) => {
-          if (resourcesCustom[locale]) {
-            resourcesCustom[locale].custom = custom;
-            resourcesCustom[locale].replacemenKeyArr = Object.entries(custom).map(
-              ([pattern, str]) => ({ pattern, str: String(str) })
-            );
-          }
+          resourcesCustom[locale].custom = custom;
+          resourcesCustom[locale].replacemenKeyArr = Object.entries(custom).map(
+            ([pattern, str]) => ({ pattern, str: String(str) })
+          );
         });
       })
       .catch((error) => {
@@ -104,7 +104,7 @@ export const loadLocaleMessages = async (locale: string) => {
   try {
     const [common] = await Promise.all([
       loadCachedRequest(commonMessageRequests, localePath, () =>
-        fetchLocaleJson(`/locales/${localePath}/common.json`)
+        fetchLocaleJson(withBasePath(`/locales/${localePath}/common.json`))
       ),
       loadCustomMessages(),
     ]);

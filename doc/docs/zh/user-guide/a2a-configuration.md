@@ -185,11 +185,11 @@ curl 'https://nexent.example.com/api/nb/a2a/YOUR_ENDPOINT_ID/.well-known/agent-c
   "capabilities": { "streaming": true },
   "securitySchemes": {
     "nexentApiKey": {
-      "httpAuthSecurityScheme": { "scheme": "bearer" }
+      "httpAuthSecurityScheme": { "scheme": "Bearer", "bearerFormat": "Nexent API Key" }
     }
   },
   "securityRequirements": [
-    { "schemes": { "nexentApiKey": {} } }
+    { "schemes": { "nexentApiKey": { "list": [] } } }
   ],
   "defaultInputModes": ["text/plain", "application/json"],
   "defaultOutputModes": ["text/plain", "application/json"],

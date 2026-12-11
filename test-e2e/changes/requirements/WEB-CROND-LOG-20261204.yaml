@@ -1,0 +1,28 @@
+schema_version: '1.0'
+change:
+  change_id: WEB-CROND-LOG-20261204
+  change_type: requirement
+  requirement_id: WEB-CROND-LOG-20261204
+  title: Web 容器内 crond 日志持久化
+  description: 将 crond 诊断和轮转任务输出写入独立的持久化日志文件，使用现有 Web 轮转参数。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-173]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [DEPLOY-WEB-STATIC-D5-001]
+    retired: []
+  traditional_ut:
+    decision: add
+    reason: 配置测试核对任务输出和独立轮转参数，轮转调度测试核对日期边界。D5 验证实际容器日志和持久化。
+    behaviors:
+    - 三项定时任务的标准输出和标准错误追加到 crond 日志文件。
+    - crond 日志共用大小、时间和归档参数，独立维护轮转状态。
+    test_selectors:
+    - test/backend/deploy/test_web_config.py::test_file_logging_schedules_rotation_inside_web
+    - test/backend/deploy/test_web_logrotate_schedule.py::test_rotation_becomes_due_on_the_configured_local_midnight
+  notes: SPEC deploy-nginx-static-web AC-10。候选镜像测试自行创建并释放临时绑定目录及容器。

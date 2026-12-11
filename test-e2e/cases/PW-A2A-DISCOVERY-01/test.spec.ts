@@ -20,6 +20,7 @@ journey("PW-A2A-DISCOVERY-01", async (context) => {
   let externalName = "";
   let answer = "";
   let invokedAfter = "";
+  let directRequest: Record<string, unknown>;
   let wire: { get_count: number; post_count: number; authenticated: boolean };
   // Validate the field value, not the LLM's choice of localized punctuation.
   const totalField = /total(?:\s*\([^)]*\))?[^0-9\n]{0,24}1283\b/i;
@@ -115,11 +116,39 @@ journey("PW-A2A-DISCOVERY-01", async (context) => {
         await expect(page.getByText(externalName, { exact: true })).toHaveCount(0);
         return "removed the relation through UI and confirmed its absence after reload";
       },
+      async () => {
+        await page.getByRole("button", { name: "接入第三方智能体", exact: true }).click();
+        await modal().getByRole("tab", { name: "已发现列表", exact: true }).click();
+        const row = modal().locator(`tr[data-row-key="${externalId}"]`);
+        await row.getByRole("button", { name: "与 Agent 对话", exact: true }).click();
+        const chat = page.getByRole("dialog", { name: /与 Agent 对话/ });
+        await expect(chat.getByText(externalName, { exact: true })).toBeVisible();
+        await chat.getByPlaceholder("输入你的问题...").fill("Query pedestrian flow");
+        const responsePromise = page.waitForResponse(response =>
+          response.request().method() === "POST" &&
+          new URL(response.url()).pathname.endsWith(`/api/a2a/client/agents/${externalId}/chat`),
+        );
+        await chat.getByRole("button", { name: "发送", exact: true }).click();
+        const response = await responsePromise;
+        directRequest = response.request().postDataJSON();
+        expect(directRequest.message).toBe("Query pedestrian flow");
+        expect(directRequest).not.toHaveProperty("metadata");
+        expect(response.status()).toBe(200);
+        await expect(chat.getByText(totalField)).toBeVisible();
+        await chat.locator(".ant-modal-close").click();
+        await expect(chat).toBeHidden();
+        await modal().locator(".ant-modal-close").click();
+        return "the owned agent returned the expected pedestrian count for a chat without runtime metadata";
+      },
     ],
     assertions: [
       async () => { expect(localId).toBeGreaterThan(0); expect(externalId).toBeGreaterThan(0); return "discovery and binding used owned dynamic resources"; },
       async () => { expect(answer).toMatch(totalField); expect(wire.post_count).toBeGreaterThan(0); return "the Journey performed an actual external call, not a fabricated UI answer"; },
       async () => { const response = await page.request.get(`/api/a2a/client/relations/${localId}`); expect(response.status()).toBe(200); expect((await response.json()).data).toEqual([]); return "relationship removal persisted"; },
+      async () => {
+        expect(directRequest).not.toHaveProperty("metadata");
+        return "the browser omitted the unused metadata field when chatting directly with the discovered agent";
+      },
     ],
   });
 });

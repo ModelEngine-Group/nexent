@@ -86,7 +86,7 @@ The `application` component also prepares the agent sandbox image configuration.
 
 **Port policy**
 
-The default `development` policy exposes Web, Gateway, Ops, and selected internal services through NodePorts for debugging. The `production` policy uses ClusterIP for internal services such as Management, Runtime, and infrastructure. Web, Gateway, and Ops still have NodePorts. The port mapping table below lists the defaults.
+Both port policies expose Web on TCP port 30000 of each node. The default `development` policy exposes Gateway, Ops, and selected internal services through NodePorts for debugging. The `production` policy keeps Gateway and Ops NodePorts and uses ClusterIP for internal services.
 
 **Image source**
 
@@ -147,20 +147,21 @@ The offline package lists its components and images in `manifest.yaml`. The entr
 
 ### Access Your Installation
 
-Check the releases, workloads, and assigned NodePorts from the deployment host. After a default installation, both Helm releases should show `deployed`, and the `READY` column should show the desired number of replicas for each application you selected.
+Check the releases, workloads, and service addresses from the deployment host. Both Helm releases should show `deployed`, and each selected application should have the desired number of ready replicas.
 
 ```bash
 helm list -n nexent
 kubectl get deployments,svc -n nexent
 ```
 
-The default Web address is `http://<node-address>:30000`. For a temporary local check, run the following command and open `http://localhost:3000` on the same machine.
+For HTTP, open `http://<node-ip>:30000`. Use the following commands to find a node IP reachable from your browser and confirm that the Web Service shows type `NodePort` with the port mapping `3000:30000/TCP`.
 
 ```bash
-kubectl -n nexent port-forward svc/nexent-web 3000:3000
+kubectl get nodes -o wide
+kubectl -n nexent get svc nexent-web
 ```
 
-**Use HTTPS to sign in from another machine.** Web sets the `Secure` attribute on session cookies by default, so a browser connecting to a remote node over HTTP may not retain the session. Use the domain for your existing HTTPS endpoint, or enable the built-in Nginx proxy at deployment time. Its default HTTPS NodePort is `31000`. To use an existing certificate, replace the paths below with the PEM certificate and private key on the deployment host. Then open `https://<domain-on-certificate>:31000`.
+HTTPS uses the same node port, 30000. Nginx in the Web Pod terminates TLS on port 3000. Use `--https-mode self-signed` to generate a certificate, or supply the PEM certificate and private key as shown below. Open `https://<hostname-on-certificate>:30000` using a hostname that resolves to a reachable node.
 
 ```bash
 bash deploy.sh k8s --defaults --https-mode custom \
@@ -169,13 +170,32 @@ bash deploy.sh k8s --defaults --https-mode custom \
 
 Sign in as `suadmin@nexent.com` with the password set during the first deployment. Under **Tenant Resources**, create a tenant and its administrator. Sign in as the tenant administrator to configure models or agents. See the [User Guide](../user-guide/home-page).
 
+### Custom Web routes
+
+Deploy with a Web image and Helm chart that support custom routes. Create a ConfigMap named `nexent-web-routes` in the Web namespace. Each `.conf` file is a ConfigMap key, mounted read-only under `/etc/nexent-web/routes.d/` in the Web Pod. Use the [same fragment syntax as Docker](installation.md#custom-web-routes) and point `proxy_pass` at a Kubernetes Service reachable from the Web Pod.
+
+Put all fragments in a local `routes.d/` directory. Replace `nexent` with the Web namespace.
+
+```bash
+kubectl -n nexent create configmap nexent-web-routes \
+  --from-file=./routes.d --dry-run=client -o yaml | kubectl -n nexent apply -f -
+```
+
+Wait for the mounted files to match the ConfigMap in each Web Pod. Use `kubectl exec` to inspect the files, then validate and reload each Pod. A Pod that fails validation keeps its loaded configuration.
+
+```bash
+for pod in $(kubectl -n nexent get pods -l app=nexent-web -o name); do
+  kubectl -n nexent exec "$pod" -- sh -ec 'nginx -t && nginx -s reload' || break
+done
+```
+
 ## 🏗️ Service Architecture
 
 Helm charts deploy the following Nexent services.
 
 **Application Services**
 
-| Service | Description | Default Port |
+| Service | Description | In-cluster port |
 |---------|-------------|--------------|
 | nexent-config | Configuration and management API | 5010 |
 | nexent-runtime | Agent runtime API | 5014 |
@@ -200,14 +220,12 @@ Helm charts deploy the following Nexent services.
 |---------|-------------|
 | nexent-openssh-server | SSH terminal for AI agents |
 | nexent-otel-collector | OpenTelemetry Collector, deployed when `monitoring` is enabled |
-| nexent-nginx | Reverse proxy, deployed when built-in HTTPS is enabled |
 
 ## 🔌 Port Mapping
 
-| Service | Internal Port | NodePort | Description |
+| Service | Internal port | External port | Description |
 |---------|---------------|----------|-------------|
-| Web Interface | 3000 | 30000 | Main application access |
-| HTTPS endpoint | 3000 | 31000 | Nginx accepts TLS connections when built-in HTTPS is enabled |
+| Web interface | 3000 | 30000 | NodePort using the selected HTTP or HTTPS protocol |
 | Gateway | 5013 | 30013 | Northbound API |
 | Ops | 5016 | 30016 | Operations service |
 | SSH Server | 22 | 30022 | Available when the terminal component is enabled |
@@ -265,6 +283,12 @@ For multiple replicas, use a dynamic StorageClass that supports RWX or pre-creat
 To change the replica count on an existing installation, keep its storage settings and run `bash deploy.sh k8s --defaults --release-scope nexent --runtime-replicas 3` during a maintenance window with no active tasks. The standard deployment pauses the application Pods, runs bootstrap, and starts the configured replicas. Runtime uses the `Recreate` strategy and may be briefly unavailable. Set the count to `1` to return to one replica.
 
 For a healthy, initialized application where only the replica count is changing, you can add `--direct-upgrade` to the same command to skip the application-wide pause and bootstrap Job. Use the standard deployment flow for a first installation, a paused application, reinitialization of system agents, or an upgrade with incompatible database changes.
+
+### Deploy Multiple Web Replicas
+
+Set `nexent-web.replicaCount` in Helm values (default `1`). All replicas use the same image, protocol, and path prefix. Scaling directly with Helm keeps existing Pods serving when the Pod template stays the same. The standard deployment script pauses the application first.
+
+Web uses `Recreate` when its Pod template changes. Schedule a maintenance window. The Web entry point is unavailable between termination of the old Pods and readiness of the new ones, and active SSE and WebSocket connections close. For per-Pod log paths, see [View Logs](#view-logs).
 
 ### Use Kubernetes SYSTEM Sandboxes
 
@@ -368,7 +392,7 @@ To change the dashboard NodePort, set `K8S_PHOENIX_NODE_PORT` or `K8S_LANGFUSE_N
 OAuth login uses local Nexent accounts. When using the installer, enter the provider credentials in `deploy/env/.env` and set the callback base URL to the Web address users can reach from their browsers. This example configures GitHub login.
 
 ```dotenv
-OAUTH_CALLBACK_BASE_URL=https://nexent.example.com
+OAUTH_CALLBACK_BASE_URL=https://nexent.example.com:30000
 GITHUB_OAUTH_CLIENT_ID=your_github_client_id
 GITHUB_OAUTH_CLIENT_SECRET=your_github_client_secret
 OAUTH_LOGIN_MODE=button
@@ -401,7 +425,7 @@ Provider callback URLs:
 | GDE | `{OAUTH_CALLBACK_BASE_URL}/api/user/oauth/callback?provider=gde` |
 | WeChat | `{OAUTH_CALLBACK_BASE_URL}/api/user/oauth/callback?provider=wechat` |
 
-For local NodePort, a GitHub callback example is `http://localhost:30000/api/user/oauth/callback?provider=github`. In production, use a public HTTPS domain and register the exact same URL in the OAuth provider console.
+For HTTP access through a node, the GitHub callback URL is `http://<node-ip>:30000/api/user/oauth/callback?provider=github`. In production, use a public HTTPS domain and register the exact same URL in the OAuth provider console.
 
 ### CAS Login Configuration
 
@@ -410,7 +434,7 @@ CAS single sign-on uses local Nexent accounts. When using the installer, enter t
 ```dotenv
 CAS_ENABLED=true
 CAS_SERVER_URL=https://cas.example.com/cas
-CAS_CALLBACK_BASE_URL=https://nexent.example.com
+CAS_CALLBACK_BASE_URL=https://nexent.example.com:30000
 CAS_LOGIN_MODE=force
 CAS_LOGOUT_URL=/logout
 ```
@@ -454,18 +478,18 @@ Common CAS URLs:
 | CAS silent renewal callback | `{CAS_CALLBACK_BASE_URL}/api/user/cas/renew_callback` |
 | CAS single logout callback | `POST {CAS_CALLBACK_BASE_URL}/api/user/cas/logout_callback` |
 
-For Apereo CAS JSON Service Registry, create a service registration file such as `Nexent-10001.json` in the service registry directory configured by your CAS deployment. The `id` must be globally unique. This is a local NodePort example:
+For Apereo CAS JSON Service Registry, create a service registration file such as `Nexent-10001.json` in the service registry directory configured by your CAS deployment. The `id` must be globally unique. This HTTP example uses a reachable node hostname, `nexent-node`.
 
 ```json
 {
   "@class": "org.apereo.cas.services.RegexRegisteredService",
-  "serviceId": "http://localhost:30000.*",
+  "serviceId": "http://nexent-node:30000(/.*)?",
   "name": "Nexent CAS Client",
   "id": 10001,
   "description": "Nexent CAS SSO client",
   "evaluationOrder": 1,
   "logoutType": "BACK_CHANNEL",
-  "logoutUrl": "http://localhost:30000/api/user/cas/logout_callback"
+  "logoutUrl": "http://nexent-node:30000/api/user/cas/logout_callback"
 }
 ```
 
@@ -484,7 +508,7 @@ nexent-common:
       enabled: true
       serverUrl: "https://<ModelEngine IP>:5443/SSOSvr"
       validatePath: "/p3/serviceValidate"
-      callbackBaseUrl: "http://<Nexent IP>:30000"
+      callbackBaseUrl: "http://<node-ip>:30000"
       loginMode: "force"
       userAttribute: "userName"
       emailAttribute: "email"
@@ -501,7 +525,7 @@ nexent-common:
       renewBeforeSeconds: 300
       renewTimeoutSeconds: 10
       syntheticEmailDomain: "cas.local"
-      logoutUrl: "/logout?service=http://<Nexent IP>:30000"
+      logoutUrl: "/logout?service=http://<node-ip>:30000"
       sslVerify: false
       caBundle: ""
 ```
@@ -513,13 +537,13 @@ You also need to add a CAS client service registration file in the OMS container
 vim Nexent-10000001.json
 {
   "@class": "org.apereo.cas.services.CasRegisteredService",
-  "serviceId": "http://<Nexent IP>:30000.*",
+  "serviceId": "http://<node-ip>:30000(/.*)?",
   "name": "Nexent CAS Client",
   "id": 1000001,
   "description": "Nexent CAS SSO client",
   "evaluationOrder": 1,
   "logoutType": "BACK_CHANNEL",
-  "logoutUrl": "http://<Nexent IP>:30000/api/user/cas/logout_callback"
+  "logoutUrl": "http://<node-ip>:30000/api/user/cas/logout_callback"
 }
 
 # Run the following command to copy the registration file into the container.
@@ -537,6 +561,12 @@ kubectl describe pod <pod-name> -n nexent
 ```
 
 ### View Logs
+
+Use `kubectl logs` to read Web access and error output. Inside each Web Pod, `/mnt/nexent-data/logs/web/` contains `nexent_web.log`, `nexent_web_error.log`, and `nexent_web_crond.log`. Scheduler diagnostics and rotation task output go to the crond file. On the logs PVC (default `nexent-logs`), each Pod writes and rotates these files under `web/<Pod UID>/`.
+
+After a Pod is replaced, read its logs and archives from `/mnt/nexent-data/logs/web-history/<old Pod UID>/` in any Web Pod. Logs from deployments that wrote directly under `web/` appear at the root of this read-only mount. Operators manage retention for directories of deleted Pods. Cross-node replicas require shared RWX storage. Local storage is for single-node deployments.
+
+The Web access log starts with local time in `YYYY/MM/DD HH:MM:SS` format, followed by the request path relative to the site. Share tokens and invitation codes in paths are replaced with placeholders, such as `/api/share/{share_token}/assets/123/download`. Conversation IDs, asset IDs, and attachment names are recorded as requested, as are static files that return HTTP 304 and unknown paths that return 404. The log omits query parameters. The error log also records HTTP 4xx and 5xx requests in the same format.
 
 The installer prints the current stage and the path to the deployment log. It writes Helm output, Pod readiness checks, and available bootstrap Job output to `logs/deploy/deploy-YYYYMMDD-HHMMSS.log` under the deployment directory. If deployment fails, use the exit code and log path shown in the terminal to locate the failed step. To investigate a running service, check the logs for its Pods.
 

@@ -3,14 +3,16 @@
 # dependencies
 /node_modules
 
-# next.js
+# Ignore output left by earlier Next builds.
 /.next/
 /out/
+next-env.d.ts
 
-# PDF.js resources are copied from the installed package by Next configuration.
+# Vite copies PDF.js resources from the installed package.
 /public/pdfjs/
 
 # production
+/dist/
 /build
 
 # debug
@@ -28,9 +30,7 @@ pnpm-lock.yaml
 
 # typescript
 *.tsbuildinfo
-next-env.d.ts
 
-package-lock.json
 
 .idea
 

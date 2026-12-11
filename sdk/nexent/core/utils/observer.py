@@ -797,7 +797,7 @@ class MessageObserver:
             metadata={
                 **{key: kwargs[key] for key in ("error_code", "retryable") if key in kwargs},
                 **{key: value for key, value in (kwargs.get("runtime_envelope") or {}).items()
-                   if key in {"schema_version", "runtime_mode", "agent_core", "turn_id", "block_id", "sequence",
+                   if key in {"schema_version", "runtime_mode", "agent_core", "turn_id", "block_id", "sequence", "attempt_id",
                               "phase", "local_call_id", "provider_call_id", "tool_call_id", "tool_name",
                               "tool_arguments", "raw_arguments", "result", "is_error", "usage", "finish_reason",
                               "source_protocol", "call_group_id", "call_index", "call_count", "parent_call_id",

@@ -185,11 +185,11 @@ The server returns `200 OK` with a JSON response. For REST, append the operation
   "capabilities": { "streaming": true },
   "securitySchemes": {
     "nexentApiKey": {
-      "httpAuthSecurityScheme": { "scheme": "bearer" }
+      "httpAuthSecurityScheme": { "scheme": "Bearer", "bearerFormat": "Nexent API Key" }
     }
   },
   "securityRequirements": [
-    { "schemes": { "nexentApiKey": {} } }
+    { "schemes": { "nexentApiKey": { "list": [] } } }
   ],
   "defaultInputModes": ["text/plain", "application/json"],
   "defaultOutputModes": ["text/plain", "application/json"],
