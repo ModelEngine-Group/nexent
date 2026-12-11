@@ -728,7 +728,7 @@ class RunWriter:
                 meta["had_capture_gap"] = True
             yield directory, meta, run
 
-    def _prepare(self, requests):
+    def _prepare(self, requests, *, last_sequence=0):
         seen = {}
         selected = []
         for request in requests:
@@ -768,6 +768,10 @@ class RunWriter:
                                 raise TrajectoryConflict("OTLP Span content changed under the same identity")
                             continue
                         seen[key] = fingerprint
+                        last_sequence += 1
+                        safe_span["attributes"].append(
+                            {"key": "nexent.export_seq", "value": {"intValue": str(last_sequence)}}
+                        )
                         spans.append(safe_span)
                     if spans:
                         scopes.append({**scope, "spans": spans})
@@ -779,7 +783,8 @@ class RunWriter:
             raise TrajectoryConflict("Trajectory deduplication budget exhausted")
         return selected, seen
 
-    def append(self, requests, *, batch_id: str, expected_offset: int):
+    def append(self, requests, *, batch_id: str, expected_offset: int, collect_for_export=False):
+        """Return newly confirmed portable records only when the caller requests mirroring."""
         uuid_string(batch_id)
         if type(expected_offset) is not int or expected_offset < 0:
             raise ValueError("Trajectory offset must be a non-negative integer")
@@ -787,11 +792,13 @@ class RunWriter:
         fingerprint = digest(requests)
         with self._lock, self._state() as (directory, meta, run):
             previous = run["last_batch"]
+            portable = []
             if self._uncertain_batch:
-                uncertain_id, uncertain_seen = self._uncertain_batch
+                uncertain_id, uncertain_seen, uncertain_records = self._uncertain_batch
                 if previous and previous["batch_id"] == uncertain_id:
                     self._seen.update(uncertain_seen)
-                self._uncertain_batch = None
+                    if uncertain_id == batch_id:
+                        portable = uncertain_records
             if previous and previous["batch_id"] == batch_id:
                 if previous["sha256"] != fingerprint or previous["expected_offset"] != expected_offset:
                     raise TrajectoryConflict("Trajectory batch retry differs")
@@ -803,7 +810,11 @@ class RunWriter:
                 os.fsync(directory.fd)
                 _, seen = self._prepare(requests)
                 self._seen.update(seen)
-                return copy.deepcopy(previous["receipt"])
+                self._uncertain_batch = None
+                receipt = copy.deepcopy(previous["receipt"])
+                if collect_for_export:
+                    receipt["export_requests"] = portable
+                return receipt
             if run["business_status"] != "running" or run["capture_state"] not in {"writing", "incomplete"}:
                 raise TrajectoryConflict("Trajectory execution no longer accepts writes")
             if expected_offset != run["confirmed_bytes"]:
@@ -812,9 +823,11 @@ class RunWriter:
                 self._hash = prefix_hash(self.fd, expected_offset)
                 if self._hash.hexdigest() != run["confirmed_sha256"]:
                     raise TrajectoryCorrupt("Confirmed trajectory checksum differs")
-            selected, seen = self._prepare(requests)
+            last_sequence = int(run["last_export_seq"])
+            selected, seen = self._prepare(requests, last_sequence=last_sequence)
+            # Compaction replaces body attributes with references to local files.
+            portable = copy.deepcopy(selected) if collect_for_export else []
             original = self._hash.copy()
-            seq = int(run["last_export_seq"])
             os.ftruncate(self.fd, expected_offset)
             os.lseek(self.fd, expected_offset, os.SEEK_SET)
             size = expected_offset
@@ -828,10 +841,6 @@ class RunWriter:
                                 blocks, has_recipe = compact_request(span)
                                 pending_blocks.update(blocks)
                                 compacted |= has_recipe
-                                seq += 1
-                                span["attributes"].append(
-                                    {"key": "nexent.export_seq", "value": {"intValue": str(seq)}}
-                                )
                     for chunk in json_chunks(request):
                         write_all(self.fd, chunk)
                         self._hash.update(chunk)
@@ -848,7 +857,7 @@ class RunWriter:
                     confirmed_bytes=size,
                     confirmed_sha256=self._hash.hexdigest(),
                     last_durable_at=timestamp(self.store.clock()),
-                    last_export_seq=str(seq),
+                    last_export_seq=str(last_sequence + len(seen)),
                     last_batch={
                         "batch_id": batch_id,
                         "expected_offset": expected_offset,
@@ -884,7 +893,7 @@ class RunWriter:
                 self.store._save_manifest(directory, meta)
             except BaseException:
                 self._hash = original
-                self._uncertain_batch = (batch_id, seen)
+                self._uncertain_batch = (batch_id, seen, portable)
                 self._had_gap = True
                 try:
                     current = directory.read_json("meta.json")
@@ -898,7 +907,11 @@ class RunWriter:
                     pass
                 raise
             self._seen.update(seen)
-            return copy.deepcopy(receipt)
+            self._uncertain_batch = None
+            result = copy.deepcopy(receipt)
+            if collect_for_export:
+                result["export_requests"] = portable
+            return result
 
     def finish(self, status: str, *, finished_at=None):
         if status not in {"completed", "failed", "cancelled", "interrupted"}:

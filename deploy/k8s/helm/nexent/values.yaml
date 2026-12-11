@@ -62,6 +62,7 @@ global:
     enabled: false
     provider: otlp
     localFileEnabled: true
+    exportTrajectoryContent: false
     trajectoryRootDir: "/mnt/nexent-data/trajectory"
     trajectoryReadEnabled: false
     projectName: "nexent"

@@ -5,6 +5,7 @@ import asyncio
 import json
 from collections import Counter
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -14,13 +15,16 @@ from uuid import uuid4
 
 import pytest
 from jiuwen_bridge_fixture import provider as tool_provider
+from opentelemetry import metrics, trace
 from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.sampling import ALWAYS_OFF, ALWAYS_ON
 from shared.jiuwen_peer import model_config, provider as delegation_provider
 from shared.trajectory_exchange import Catalog, http_app
+from shared.trajectory_otlp import archived_requests, indexed_spans, portable_protobuf, telemetry_receiver
 
 import nexent.core.tools as tools
 from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
+from infrastructure.trace.trajectory_store import CaptureIdentity, RunWriter, TrajectoryFileStore
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.orchestration.entry import agent_run
@@ -67,7 +71,7 @@ def archive(tmp_path, monkeypatch):
     assert not root.exists()
 
 
-async def run(archive, url, *, tool=None, delegate=False, cancel_at=None, workspace=None):
+async def run(archive, url, *, tool=None, delegate=False, cancel_at=None, workspace=None, query=None):
     children = [AgentConfig(name="child", agent_core="jiuwen", agent_id=8, description="Delegate task",
                             model_name="child", tools=[], max_steps=3)] if delegate else []
     config = AgentConfig(agent_core="jiuwen", name="root", agent_id=7, description="Solve the request",
@@ -75,7 +79,7 @@ async def run(archive, url, *, tool=None, delegate=False, cancel_at=None, worksp
     models = [model_config(url, "source", "root", 7)]
     if delegate:
         models.append(model_config(url, "source", "child", 8))
-    info = AgentRunInfo(query="Delegate twice and then answer" if delegate else "Compute 2 plus 3",
+    info = AgentRunInfo(query=query or ("Delegate twice and then answer" if delegate else "Compute 2 plus 3"),
                         agent_config=config, model_config_list=models, history=[], observer=MessageObserver(lang="en"),
                         stop_event=Event(), conversation_id=123, user_id="owner", tenant_id="source")
     if workspace is not None:
@@ -352,3 +356,112 @@ def test_jiuwen_native_argument_rejection(archive, monkeypatch, recovers):
             assert tools_called[0]["name"] == "add"
         else:
             assert root["tool_argument_rejection"] == rejected[-1]
+
+
+@pytest.fixture
+def dual_capture(archive, telemetry_receiver, monkeypatch):
+    from nexent.monitor import monitoring
+
+    manager = get_monitoring_manager()
+    previous = dict(manager.__dict__)
+
+    def configure(mirror, sampled):
+        # Isolate the one-time global OTel registration while exercising product setup.
+        with monkeypatch.context() as patch:
+            patch.setattr(monitoring, "TracerProvider", lambda **kw: TracerProvider(
+                **kw, sampler=ALWAYS_ON if sampled else ALWAYS_OFF, shutdown_on_exit=False))
+            patch.setattr(trace, "set_tracer_provider", lambda provider: None)
+            patch.setattr(trace, "get_tracer", lambda *a, **kw: manager._tracer_provider.get_tracer(*a, **kw))
+            patch.setattr(metrics, "set_meter_provider", lambda provider: None)
+            patch.setattr(metrics, "get_meter", lambda *a, **kw: manager._meter_provider.get_meter(*a, **kw))
+            remote_config = MonitoringConfig(
+                enable_telemetry=True, provider="otlp", export_metrics=False,
+                otlp_endpoint=telemetry_receiver.endpoint, trace_content_mode="metrics",
+                export_trajectory_content=mirror,
+            )
+            # Runtime attaches its archive processor to an already configured remote provider.
+            manager.configure(remote_config)
+            manager.configure_local_capture(replace(remote_config, local_span_processor=archive.writer,
+                                                   capture_local_traces=True))
+        return manager
+
+    try:
+        yield configure
+    finally:
+        if manager._tracer_provider is not previous["_tracer_provider"]:
+            manager._tracer_provider.shutdown()
+            manager._meter_provider.shutdown()
+        manager.__dict__.clear()
+        manager.__dict__.update(previous)
+
+
+@pytest.mark.parametrize(("mirror", "sampled"), [(True, True), (True, False), (False, True)],
+                         ids=["complete-sampled", "complete-record-only", "default"])
+def test_jiuwen_local_and_otlp_capture(archive, dual_capture, telemetry_receiver, monkeypatch, mirror, sampled):
+    manager = dual_capture(mirror, sampled)
+    with manager.tracer.start_as_current_span("outside-conversation"):
+        pass
+    calls = []
+    tool = install_add_tool(monkeypatch, calls, [])
+    long_message = "会话字段对照 " * 12000
+    secret = "test-only-private-token"
+    query = long_message + "https://example.test/path?token=" + secret
+    bad = "{'a':2,'b':3}"
+
+    async def execute():
+        async with tool_provider("normal", "native", native_arguments=[bad, bad]) as (url, peer):
+            info, _ = await run(archive, url, tool=tool, query=query)
+        assert not peer["server_errors"] and len(peer["requests"]) == 2
+        assert info.attempt_outcome == "failed" and calls == []
+
+    asyncio.run(execute())
+    with snapshot(archive, "failed") as (client, nodes):
+        assert len([n for n in nodes if n["name"] == "jiuwen.tool_arguments.rejected"]) == 2
+        saved, = json.loads(next(archive.root.rglob("meta.json")).read_bytes())["runs"]
+        assert saved["body_blocks"]
+        expected = indexed_spans(portable_protobuf(row) for row in archived_requests(client))
+    assert manager._tracer_provider.force_flush(5000)
+    assert all(path == "/v1/traces" for path, _ in telemetry_receiver.requests)
+    received = indexed_spans(request for _, request in telemetry_receiver.requests)
+    outside = [key for key, record in received.items() if record[-1].name == "outside-conversation"]
+    assert len(outside) == int(sampled)
+    for key in outside:
+        del received[key]
+    local_bodies = b"".join(record[-1].SerializeToString() for record in expected.values())
+    assert long_message.encode() in local_bodies and secret.encode() not in local_bodies
+    if mirror:
+        assert received.keys() == expected.keys()
+        for identity, record in expected.items():
+            assert received[identity] == record, (record[-1].name, identity[-1].hex())
+        names = [record[-1].name for record in received.values()]
+        assert names.count("model.attempt") == names.count("jiuwen.tool_arguments.rejected") == 2
+        assert all(bool(record[-1].flags & 1) == sampled for record in received.values())
+    else:
+        assert sum(1 for record in received.values() if record[-1].name == "agent.run") == 1
+        assert all(record[-1].name not in {"model.attempt", "jiuwen.tool_arguments.rejected"}
+                   for record in received.values())
+        assert all(long_message.encode() not in record[-1].SerializeToString() for record in received.values())
+
+
+def test_jiuwen_mirror_excludes_unconfirmed_spans(archive, dual_capture, telemetry_receiver, monkeypatch):
+    manager = dual_capture(True, True)
+    attempted = []
+
+    def failed_write(self, requests, **options):
+        attempted.append(options["batch_id"])
+        raise OSError("Controlled archive failure")
+
+    monkeypatch.setattr(RunWriter, "append", failed_write)
+
+    async def execute():
+        async with tool_provider("plain", "native") as (url, peer):
+            info, _ = await run(archive, url)
+        assert len(peer["requests"]) == 1 and not peer["server_errors"]
+        assert info.attempt_outcome == "completed"
+
+    asyncio.run(execute())
+    assert manager._tracer_provider.force_flush(5000)
+    local, = TrajectoryFileStore(archive.root, authorize=lambda _: None).manifest(IDENTITY)["runs"]
+    assert local["confirmed_bytes"] == 0 and local["capture_state"] == "incomplete"
+    assert attempted and all(count == 2 for count in Counter(attempted).values())
+    assert not telemetry_receiver.requests

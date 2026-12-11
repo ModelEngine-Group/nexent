@@ -146,6 +146,34 @@ def test_append_retries_same_batch_and_marks_all_capture_gaps(processor):
     assert writer.append.call_count == 4
 
 
+def test_mirror_only_submits_confirmed_new_spans_and_isolates_delivery_errors(processor, caplog):
+    writer = processor._writers["run"] = Mock()
+    mirror = processor._mirror = Mock()
+    confirmed = [request(("saved", True))]
+    writer.append.side_effect = [
+        OSError("transient"),
+        {"confirmed_bytes": 24, "export_requests": confirmed},
+        {"confirmed_bytes": 24, "export_requests": []},
+    ]
+    mirror.submit.side_effect = RuntimeError("failed to enqueue")
+    processor._append("run", [request()])
+    processor._append("run", [request()])
+    assert writer.append.call_count == 3
+    assert writer.append.call_args_list[0] == writer.append.call_args_list[1]
+    mirror.submit.assert_called_once_with(confirmed)
+    assert processor._offsets["run"] == 24 and not processor._gaps
+    assert "trajectory.mirror_submit_failed" in caplog.text
+
+
+def test_revoked_archive_authorization_never_enqueues_a_remote_batch(processor):
+    writer = processor._writers["run"] = Mock()
+    mirror = processor._mirror = Mock()
+    writer.append.side_effect = PermissionError("revoked")
+    with pytest.raises(PermissionError):
+        processor._append("run", [request()])
+    mirror.submit.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "error", [PermissionError("revoked"), ValueError("bad payload")]
 )

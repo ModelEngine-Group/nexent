@@ -92,6 +92,8 @@ class LocalTrajectoryProcessor(SpanProcessor):
         self._gaps = set()
         self._stop = threading.Event()
         self._execution = None
+        self._thread_manager = None
+        self._mirror = None
         self._accepting = False
         self._writers = {}
         self._offsets = {}
@@ -111,6 +113,17 @@ class LocalTrajectoryProcessor(SpanProcessor):
         self._maintenance_pending = None
         self._next_maintenance = 0
 
+    def set_trajectory_export(self, config):
+        """Enable OTLP delivery of authorized, committed spans during Runtime startup."""
+        from .trajectory_mirror import TrajectoryMirror
+
+        if self._mirror is not None:
+            raise RuntimeError("Trajectory export is already configured")
+        mirror = TrajectoryMirror(config, queue_max_bytes=self.queue_max_bytes)
+        if self._thread_manager is not None:
+            mirror.start(self._thread_manager)
+        self._mirror = mirror
+
     def start(self, manager, service_spec):
         """Application lifespan supplies the process-local manager and task spec."""
         if self._execution is not None:
@@ -118,9 +131,14 @@ class LocalTrajectoryProcessor(SpanProcessor):
         self._execution = manager.register_service(service_spec, self._work)
         self._accepting = True
         try:
+            if self._mirror is not None:
+                self._mirror.start(manager)
             manager.start_service(self._execution.execution_id)
+            self._thread_manager = manager
         except BaseException:
             self._accepting = False
+            if self._mirror is not None:
+                self._mirror.shutdown()
             raise
 
     @staticmethod
@@ -281,13 +299,20 @@ class LocalTrajectoryProcessor(SpanProcessor):
     def force_flush(self, timeout_millis=30000):
         if not self._execution or not self._accepting:
             return False
+        deadline = time.monotonic() + timeout_millis / 1000
         event = threading.Event()
-        return self._enqueue("", "barrier", event) and event.wait(timeout_millis / 1000)
+        if not self._enqueue("", "barrier", event) or not event.wait(timeout_millis / 1000):
+            return False
+        return self._mirror is None or self._mirror.force_flush(max(0, (deadline - time.monotonic()) * 1000))
 
     def shutdown(self):
         self.request_stop()
-        if self._execution and self._execution.future:
-            self._execution.future.result(timeout=30)
+        try:
+            if self._execution and self._execution.future:
+                self._execution.future.result(timeout=30)
+        finally:
+            if self._mirror is not None:
+                self._mirror.shutdown()
 
     def _release_denied_writer(self, run_id):
         """Stop capture on revocation; maintenance may seal only durable bytes."""
@@ -322,14 +347,24 @@ class LocalTrajectoryProcessor(SpanProcessor):
         self._offsets[run_id] = run["confirmed_bytes"]
         if any(_has_dropped_data(request) for request in requests):
             writer.mark_incomplete("otel_dropped_data")
+        mirror = self._mirror
         for attempt in range(2):
             try:
-                receipt = writer.append(requests, batch_id=batch_id, expected_offset=self._offsets[run_id])
-                self._offsets[run_id] = receipt["confirmed_bytes"]
-                return
+                receipt = writer.append(
+                    requests, batch_id=batch_id, expected_offset=self._offsets[run_id],
+                    collect_for_export=mirror is not None,
+                )
+                break
             except OSError:
                 if attempt:
                     raise
+        self._offsets[run_id] = receipt["confirmed_bytes"]
+        if mirror is not None and receipt["export_requests"]:
+            # Sender failures must never cause a second file append or mark local data incomplete.
+            try:
+                mirror.submit(receipt["export_requests"])
+            except Exception:  # noqa: BLE001 - A delivery failure cannot undo the confirmed archive batch.
+                logger.warning("trajectory.mirror_submit_failed", exc_info=False)
 
     def _flush_pending(self):
         for run_id in list(self._pending):

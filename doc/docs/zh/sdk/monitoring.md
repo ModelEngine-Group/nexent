@@ -172,6 +172,7 @@ echo -n "$LANGFUSE_PUBLIC_KEY:$LANGFUSE_SECRET_KEY" | base64
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `ENABLE_TELEMETRY` | `false` | 启用/禁用监控 |
+| `OTEL_EXPORT_TRAJECTORY_CONTENT` | `false` | 同时启用本地采集和远端跟踪时，将新会话轨迹的节点和脱敏正文发送到已配置的 OTLP 接收端，包含已归档的提示词、模型响应和工具输入输出。Docker 在 `deploy/env/monitoring.env` 中设置，Helm 使用 `global.monitoring.exportTrajectoryContent`。 |
 | `MONITORING_PROVIDER` | `otlp` | 平台配置和本地部署形态：`otlp`、`phoenix`、`langfuse`、`langsmith`；另有 `local_file`（本地落盘采集，见下文 local_file 说明） |
 | `MONITORING_DASHBOARD_URL` | （空） | 前端顶栏监控入口跳转 URL，需配置为浏览器可访问地址 |
 | `MONITORING_DASHBOARD_ALLOWED_ROLES` | `SU` | 允许看到监控入口的角色（逗号分隔；为空时对所有角色隐藏）。前端会硬性排除 `SPEED` 角色，即使配置中包含也不会展示入口 |
@@ -201,7 +202,7 @@ echo -n "$LANGFUSE_PUBLIC_KEY:$LANGFUSE_SECRET_KEY" | base64
 | `LANGFUSE_POSTGRES_VERSION` | `15-alpine` | 本地 Langfuse Postgres 镜像版本 |
 | `LANGFUSE_CLICKHOUSE_VERSION` | `26.3-alpine` | 本地 Langfuse ClickHouse 镜像版本 |
 | `LANGFUSE_REDIS_VERSION` | `alpine` | 本地 Langfuse Redis 镜像版本 |
-| `LOCAL_FILE_MONITORING_ENABLED` | `true` | `MONITORING_PROVIDER=local_file` 时控制本地 trace 采集开关 |
+| `LOCAL_FILE_MONITORING_ENABLED` | `true` | 启用本地会话轨迹归档，可以和远端 OTLP 导出同时开启。 |
 | `MONITORING_FASTAPI_INCLUDED_URLS` | （空） | FastAPI 自动埋点仅包含的 URL（逗号分隔正则），优先于排除列表 |
 | `MONITORING_EXCLUDED_ELASTICSEARCH_OPERATIONS` | `search,indices.stats,…` | 按操作排除的 Elasticsearch span（显式置空可关闭过滤） |
 | `MONITORING_EXCLUDED_SPAN_NAMES` | `knowledge.process.submit,knowledge.upload.batch` | 按名称排除的 span（显式置空可关闭过滤） |
@@ -209,6 +210,8 @@ echo -n "$LANGFUSE_PUBLIC_KEY:$LANGFUSE_SECRET_KEY" | base64
 | `ENABLE_MODEL_MONITORING` | `true` | 启用模型调用记录（DB 记录 + OpenAI 客户端拦截） |
 | `MODEL_MONITORING_BATCH_SIZE` | `100` | 模型调用记录批量写入大小 |
 | `MODEL_MONITORING_FLUSH_INTERVAL_SECONDS` | `30` | 模型调用记录刷新间隔（秒） |
+
+开启完整轨迹转发后，Runtime 先确认本地写入成功，再将同一批记录发送到接收端。归档中按块保存的正文会以完整内容发送。队列已满或接收端在有限次数的重试后仍不可用时，Runtime 会记录告警。待发送队列保存在内存中，重启后不会自动补发历史归档。
 
 ## 代码集成
 

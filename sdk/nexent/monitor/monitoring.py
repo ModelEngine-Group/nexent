@@ -446,6 +446,7 @@ class MonitoringConfig:
         default_factory=lambda: list(DEFAULT_EXCLUDED_SPAN_NAMES)
     )
     capture_local_traces: bool = False
+    export_trajectory_content: bool = False
 
     def __post_init__(self):
         """Validate configuration and adjust based on OpenTelemetry availability."""
@@ -458,6 +459,7 @@ class MonitoringConfig:
         self.enable_telemetry = _as_bool(self.enable_telemetry)
         self.export_traces = _as_bool(self.export_traces, True)
         self.capture_local_traces = _as_bool(self.capture_local_traces, False)
+        self.export_trajectory_content = _as_bool(self.export_trajectory_content, False)
         if self.enable_telemetry and local_capture_configured(self) and self.local_span_processor is None:
             raise ValueError("Local monitoring requires an injected span processor")
         self.export_metrics = _as_bool(self.export_metrics, True) and self.provider != "local_file"
@@ -552,6 +554,7 @@ class MonitoringManager:
 
         self._config: Optional[MonitoringConfig] = None
         self._tracer_provider: Optional[Any] = None
+        self._remote_span_processor = None
         self._sampler: Optional[Any] = None
         self._meter_provider: Optional[Any] = None
         self._tracer: Optional[Any] = None
@@ -581,20 +584,39 @@ class MonitoringManager:
             f"protocol={config.otlp_protocol}"
         )
 
+        self._remote_span_processor = None
         if config.enable_telemetry:
             self._init_telemetry_otlp()
+            self._configure_trajectory_export(config)
 
     def configure_local_capture(self, config: MonitoringConfig) -> None:
         """Install local capture at startup on the same provider used by remote export."""
         if not self.is_enabled or self._sampler is None:
             self.configure(config)
             return
-        if local_capture_configured(self._config):
-            if self._config.local_span_processor is not config.local_span_processor:
-                raise ValueError("Local monitoring is already configured with a different span processor")
-        else:
+        attached = local_capture_configured(self._config)
+        if attached and self._config.local_span_processor is not config.local_span_processor:
+            raise ValueError("Local monitoring is already configured with a different span processor")
+        self._configure_trajectory_export(config)
+        if not attached:
             self._add_local_span_processor(config.local_span_processor)
         self._config = config
+
+    def _configure_trajectory_export(self, config: MonitoringConfig) -> None:
+        remote = self._remote_span_processor
+        if remote is None or not config.capture_local_traces:
+            return
+        enabled = (
+            config.export_trajectory_content and config.enable_telemetry
+            and config.export_traces and config.provider != "local_file"
+        )
+        if remote.exclude_trajectory_spans:
+            if not enabled:
+                raise ValueError("Changing an active trajectory export requires restarting monitoring")
+            return
+        if enabled:
+            config.local_span_processor.set_trajectory_export(config)
+            remote.exclude_trajectory_spans = True
 
     def _add_local_span_processor(self, processor) -> None:
         self._sampler.delegate = processor.wrap_sampler(self._sampler.delegate)
@@ -656,11 +678,13 @@ class MonitoringManager:
                     schedule_delay_millis=1000,  # 1 second
                     max_export_batch_size=512
                 )
-                self._tracer_provider.add_span_processor(MonitoringSpanProcessor(
+                remote = MonitoringSpanProcessor(
                     span_processor,
                     excluded_elasticsearch_operations=self._config.excluded_elasticsearch_operations,
                     excluded_span_names=self._config.excluded_span_names,
-                ))
+                )
+                self._tracer_provider.add_span_processor(remote)
+                self._remote_span_processor = remote
 
             metric_readers = []
             if self._config.export_metrics:

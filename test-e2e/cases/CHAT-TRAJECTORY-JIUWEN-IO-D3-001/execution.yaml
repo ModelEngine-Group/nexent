@@ -10,6 +10,7 @@ acceptance_bindings:
   AC-03: [test_jiuwen_no_final_answer]
   AC-04: [test_jiuwen_root_and_local_tool]
   AC-05: [test_jiuwen_native_argument_rejection]
+  AC-06: [test_jiuwen_local_and_otlp_capture, test_jiuwen_mirror_excludes_unconfirmed_spans]
 preparation:
   families: []
   anchors: false
@@ -23,3 +24,5 @@ notes: The case owns the loopback HTTP model peer, Jiuwen worker lanes, real loc
   all terminal variants confirm publication contains only real ended spans before accessing Ops.
   The Docker variant owns its test workspace and controls only the remote pool and executor.
   It checks preparation, allocation and workspace timestamps, confirms exactly one executor release and verifies workspace removal.
+  AC-06 owns a second loopback HTTP server for OTLP protobuf, a fresh meter and tracer provider,
+  and a private ZIP export. Both providers shut down and the server thread joins before teardown.

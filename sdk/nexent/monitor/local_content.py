@@ -18,6 +18,7 @@ _CREDENTIAL_FIELDS = frozenset(
         "cookie",
         "set_cookie",
         "api_key",
+        "x_api_key",
         "apikey",
         "access_token",
         "refresh_token",
@@ -41,6 +42,11 @@ _URL_CREDENTIAL_FIELDS = _CREDENTIAL_FIELDS | {
     "x_oss_credential", "sig", "token", "auth", "key",
 }
 _URL_REDACTED = "REDACTED_CREDENTIAL"
+
+
+def is_credential_field(key):
+    """Recognize credential field names across JSON and OTLP attributes."""
+    return key.lower().replace("-", "_") in _CREDENTIAL_FIELDS
 
 
 def _redact_url_parameters(query, depth):
@@ -144,7 +150,7 @@ def local_content_value(value, *, redact_json_strings=False):
             for key, value in item.items():
                 if not isinstance(key, str):
                     raise ValueError("Local content keys must be strings")
-                if key.lower().replace("-", "_") not in _CREDENTIAL_FIELDS:
+                if not is_credential_field(key):
                     result[key] = clean(value, depth + 1)
             return result
         if isinstance(item, (list, tuple)):

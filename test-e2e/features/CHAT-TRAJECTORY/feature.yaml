@@ -42,7 +42,7 @@ feature:
       OPS可保存本租户定时清理开关与1至365天天数；SU确认后在一个事务同步全部现有有效租户，手动清理须显式选择一个授权租户，游标绑定该租户；固定每天北京时间00:00执行，后台30秒刷新；管理员可主动清理当前可信租户1至365天以前的轨迹；统一时间边界、批次互斥、先撤引用后删除及失败幂等重试，活跃执行保持。
       单个或批量删除会话在同一PG事务中软删除会话和执行摘要，立即撤销业务访问。删除、巡检和重启均保留归档；缺少会话记录的归档也只由开启的定时清理按租户策略到期回收。
   - rule_id: TRJ-RULE-007
-    description: 后端注入导出目标及文件依赖，默认启用本地采集，由LOCAL_FILE_MONITORING_ENABLED控制。部署脚本的monitoring组件只提供OTLP、Phoenix、Langfuse和LangSmith。旧本地部署配置加载后关闭远端导出。两路可同时开启，沿用远端预览、采样和过滤，本地专用字段仅用于归档。历史读取独立，默认目录/mnt/nexent-data/trajectory，查询固定30秒，启动自动初始化且无需根UUID，SDK仅接参数，单节点/共享卷验证。
+    description: 后端注入导出目标及文件依赖，默认启用本地采集，由LOCAL_FILE_MONITORING_ENABLED控制。部署脚本的monitoring组件只提供OTLP、Phoenix、Langfuse和LangSmith。旧本地部署配置加载后关闭远端导出。两路可同时开启。默认沿用远端预览、采样和过滤。显式启用 OTEL_EXPORT_TRAJECTORY_CONTENT 后，同一会话的已确认归档 span 以相同的内容导出到配置的 OTLP 接收端。远端保留真实 ID、状态、事件、父子关系、未采样标记及脱敏正文，会话外遥测仍按原策略。历史读取独立，默认目录/mnt/nexent-data/trajectory，查询固定30秒，启动自动初始化且无需根UUID，SDK仅接参数，单节点/共享卷验证。
       Docker Compose 的 Config、Runtime 和 Ops 将同一宿主机轨迹目录挂载到固定的容器路径 /mnt/nexent-data/trajectory，并以该路径覆盖外部 TRAJECTORY_ROOT_DIR 值。
   - rule_id: TRJ-RULE-008
     description: trace_id=conversation_id；先PG确定owner，再有界定位固定会话目录，返回全部保留执行和覆盖；查找预算耗尽返回503，未采集判断须完成归属查找。
@@ -71,6 +71,7 @@ feature:
   - D5
   source:
     requirement_ids:
+    - CHAT-TRAJECTORY-OTLP-PARITY-20261211
     - CHAT-TRAJECTORY-YEAR-RETENTION-20261208
     - CHAT-TRAJECTORY-TASK-CLEANUP-20261208
     - CHAT-TRAJECTORY-SQL-PAGINATION-20261202

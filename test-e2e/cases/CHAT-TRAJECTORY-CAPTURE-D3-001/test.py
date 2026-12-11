@@ -13,6 +13,7 @@ from typing import ClassVar
 
 import pytest
 from opentelemetry import trace
+from shared.trajectory_otlp import archived_requests, telemetry_receiver
 from smolagents import Tool
 
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig, ToolConfig
@@ -23,6 +24,12 @@ pytestmark = [pytest.mark.case_id('CHAT-TRAJECTORY-CAPTURE-D3-001'), pytest.mark
 
 def attrs(span):
     return {item['key']: next(iter(item['value'].values())) for item in span.get('attributes', [])}
+
+
+def portable_spans(runtime):
+    with runtime.client() as client:
+        return [span for request in archived_requests(client) for resource in request["resourceSpans"]
+                for scope in resource["scopeSpans"] for span in scope["spans"]]
 
 
 def data(response):
@@ -179,7 +186,7 @@ def test_capture_actual_worker_retry_keeps_failed_partial_and_cold_reads(runtime
         info, _ = runtime.run(base)
         assert info.attempt_outcome == 'completed'
         assert len(requests) == 2
-    saved = runtime.spans(include_fragments=True)
+    saved = portable_spans(runtime)
     assert all(span['name'] != 'nexent.trajectory.fragment' and int(span['endTimeUnixNano']) > 0 for span in saved)
     models = [span for span in saved if attrs(span).get('openinference.span.kind') == 'LLM']
     assert len(models) == 2
@@ -540,7 +547,7 @@ def test_capture_actual_configuration_sinks_and_full_safety(runtime, telemetry_r
     assert all(path == '/v1/traces' for path, _ in telemetry_receiver.requests)
     if files:
         assert files[0].stat().st_size > 256 * 1024
-        models = [s for s in runtime.spans() if attrs(s).get('openinference.span.kind') == 'LLM']
+        models = [span for span in portable_spans(runtime) if attrs(span).get('openinference.span.kind') == 'LLM']
         assert len(models) == 1
         assert json.loads(attrs(models[0])['nexent.raw.value'])['request'] == requests[0]
         assert large in attrs(models[0])['input.value']
@@ -1077,7 +1084,7 @@ def test_capture_agent_query_matches_preview_and_cold_content(runtime, query):
         info, _ = runtime.run(base, query=query)
         assert info.attempt_outcome == 'completed'
         assert len(requests) == 1
-    saved = runtime.spans()
+    saved = portable_spans(runtime)
     root = next(span for span in saved if span['name'] == 'agent.run')
     assert attrs(root)['input.value'] == query
     execution = json.loads(attrs(root)['nexent.run.snapshot'])

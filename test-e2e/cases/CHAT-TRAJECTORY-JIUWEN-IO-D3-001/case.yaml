@@ -4,8 +4,8 @@ module: CHAT-MESSAGE
 case:
   case_id: CHAT-TRAJECTORY-JIUWEN-IO-D3-001
   feature_id: CHAT-TRAJECTORY
-  requirement_ids: [CHAT-LOCAL-TRAJECTORY-20261103, CHAT-TRAJECTORY-FINISH-ONLY-CAPTURE-20261202]
-  business_rule_ids: [TRJ-RULE-001, TRJ-RULE-004]
+  requirement_ids: [CHAT-LOCAL-TRAJECTORY-20261103, CHAT-TRAJECTORY-FINISH-ONLY-CAPTURE-20261202, CHAT-TRAJECTORY-OTLP-PARITY-20261211]
+  business_rule_ids: [TRJ-RULE-001, TRJ-RULE-004, TRJ-RULE-007]
   title: 从会话归档读取九问智能体的最终回复和工具输入输出
   type: AGENT-IT
   priority: P0
@@ -33,12 +33,16 @@ case:
   - order: 5
     action: 让模型返回含无效 JSON 的工具参数，下一次提供正确参数。另一次运行连续返回缺少必填字段的参数。分别归档并从新建 Ops 服务读取节点。
     expected: 参数拒绝阶段与对应的已完成模型节点能通过请求标识定位到同一诊断。纠正成功的运行执行一次工具；持续失败的运行没有执行工具，根节点展示最后一次拒绝的诊断。
+  - order: 6
+    action: 让模型连续两次为 add 返回带错误引号的参数。在本地采集和远端 OTLP 同时启用时，使用默认导出和完整轨迹导出，分别检查已采样及未采样执行。对照归档导出的完整正文与本机 HTTP 接收器收到的记录。
+    expected: 开启完整导出后，接收端收到的每个已确认 span 都能与归档逐字段对应。两条失败阶段、实际模型请求、脱敏长正文与业务状态一致；普通导出沿用原过滤。会话外的应用 span 沿用常规导出。
   expected_results:
   - 普通工具的执行参数、返回值和根最终答复能从快照预览及正文引用读取，成功归档只包含已结束的实际Span。
   - 委派工具的任务、结果和子智能体调用归属一致，根答复独立于子智能体返回值。
   - 失败和取消保留各自状态，根节点没有最终答复正文。执行中的刷盘不生成活动片段，终态归档只包含已结束的实际Span。
   - 运行准备、沙箱初始化和工作区初始化分别对应实际操作，冷读快照保留三段时间及其智能体归属。
   - 已收到完整响应的模型节点保留已完成状态。无效 JSON 和缺少必填字段分别有准确诊断，包含可确认的缺失字段。诊断不包含参数原文或值，后续有效响应不继承拒绝诊断。
+  - 完整导出保留归档中的真实 ID、父子关系、时间、状态、属性、事件和链接，长正文能在两侧完整还原。单次会话 span 不重复发送，合成凭证不进入轨迹。
   forbidden_side_effects:
   - 采集不得额外触发模型调用、工具或委派执行。
   - 不留下运行线程、HTTP 服务或本用例创建的轨迹目录。
@@ -68,9 +72,14 @@ case:
     steps: [5]
     expected_results: [5]
     forbidden_side_effects: [1, 2]
+  - id: AC-06
+    description: 使用本机 OTLP 接收器对照独立归档读取。完整导出时，同一执行的 span 集合与字段一致，含未采样执行；普通导出和非会话遥测保留既有行为。本地写入重试仍失败时，接收器没有收到未确认的 span，智能体完成原请求。
+    steps: [6]
+    expected_results: [6]
+    forbidden_side_effects: [1, 2]
   source:
     spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md
-    acceptance_criteria: [AC-003, AC-009, AC-JIUWEN-ARGUMENT-DIAGNOSTIC]
+    acceptance_criteria: [AC-003, AC-009, AC-JIUWEN-ARGUMENT-DIAGNOSTIC, AC-OTLP-PARITY]
   execution:
     profiles:
     - name: mock

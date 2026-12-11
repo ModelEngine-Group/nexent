@@ -57,6 +57,7 @@ class MonitoringSpanProcessor(SpanProcessor):
         self._parent_lock = RLock()
         self._local_parents = {}
         self._public_parents = {}
+        self.exclude_trajectory_spans = False
 
     @staticmethod
     def _identity(context):
@@ -90,9 +91,11 @@ class MonitoringSpanProcessor(SpanProcessor):
             return
         if span.kind == SpanKind.SERVER:
             forget_server_span(span.context.span_id)
+        attributes = span.attributes or {}
+        if self.exclude_trajectory_spans and attributes.get("nexent.local.nexent.trajectory_id"):
+            return
         if span.name in self._excluded_span_names:
             return
-        attributes = span.attributes or {}
         if (
             attributes.get("db.system") == "elasticsearch"
             and attributes.get("db.operation") in self._excluded_elasticsearch_operations

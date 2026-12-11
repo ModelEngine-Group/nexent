@@ -29,6 +29,7 @@ for name, value in {
     "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "",
     "OTEL_EXPORTER_OTLP_PROTOCOL": "http",
     "OTEL_EXPORTER_OTLP_METRICS_ENABLED": True,
+    "OTEL_EXPORT_TRAJECTORY_CONTENT": False,
     "MONITORING_INSTRUMENT_REQUESTS": False,
     "MONITORING_FASTAPI_INCLUDED_URLS": "",
     "MONITORING_FASTAPI_EXCLUDED_URLS": "",
@@ -45,10 +46,11 @@ for name, value in {
 
 fake_consts_package = types.ModuleType("consts")
 fake_consts_package.const = fake_consts
-sys.modules.setdefault("consts", fake_consts_package)
-sys.modules.setdefault("contracts.constants.environment", fake_consts)
-
 with pytest.MonkeyPatch.context() as platform:
+    if "contracts.constants.environment" not in sys.modules:
+        platform.setitem(sys.modules, "contracts.constants.environment", fake_consts)
+    if "consts" not in sys.modules:
+        platform.setitem(sys.modules, "consts", fake_consts_package)
     if os.name == "nt":
         # These tests exercise telemetry configuration without writing trajectory files.
         platform.setitem(sys.modules, "fcntl", types.ModuleType("fcntl"))
@@ -282,6 +284,7 @@ class TestMonitoringUtilsModule:
             "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "",
             "OTEL_EXPORTER_OTLP_PROTOCOL": "http",
             "OTEL_EXPORTER_OTLP_METRICS_ENABLED": True,
+            "OTEL_EXPORT_TRAJECTORY_CONTENT": True,
             "MONITORING_INSTRUMENT_REQUESTS": False,
             "MONITORING_FASTAPI_INCLUDED_URLS": "",
             "MONITORING_FASTAPI_EXCLUDED_URLS": "",
@@ -304,5 +307,6 @@ class TestMonitoringUtilsModule:
         reloaded_module = importlib.reload(monitoring_module)
 
         assert reloaded_module.environment is backend_consts
+        assert reloaded_module._monitoring_config.export_trajectory_content is True
         assert reloaded_module.monitoring_manager is not None
         assert reloaded_module.__all__ == ["monitoring_manager"]

@@ -14,6 +14,7 @@ from sdk.nexent.monitor.monitoring import AgentRunMetadata, MonitoringConfig, Mo
 
 def test_default_trace_sink_remains_otlp():
     assert MonitoringConfig().provider == "otlp"
+    assert not MonitoringConfig().export_trajectory_content
 
 
 @pytest.mark.parametrize("sink, capture_local_traces", [("local_file", False), ("otlp", True)])
@@ -82,6 +83,61 @@ def test_local_capture_reuses_an_enabled_provider_and_registers_processor_once(m
         assert provider.sampler is sampler
     assert provider.sampler.get_description() == "local capture sampler"
     assert "nexent.local.input.value" in manager._trace_payload_attributes("input", "answer")
+
+
+@pytest.mark.parametrize("attach_later", [False, True])
+def test_trajectory_export_attaches_once_and_keeps_service_spans(monkeypatch, mocker, attach_later):
+    monkeypatch.setattr(MonitoringManager, "_instance", None)
+    manager = MonitoringManager()
+    processor = mocker.Mock()
+    config = MonitoringConfig(enable_telemetry=True, export_trajectory_content=True, export_metrics=False)
+    dual = replace(config, capture_local_traces=True, local_span_processor=processor)
+    if attach_later:
+        manager.configure(config)
+        processor.set_trajectory_export.assert_not_called()
+        assert not manager._remote_span_processor.exclude_trajectory_spans
+        manager.configure_local_capture(dual)
+    else:
+        manager.configure(dual)
+    manager.configure_local_capture(replace(dual))
+    processor.set_trajectory_export.assert_called_once_with(dual)
+    assert manager._remote_span_processor.exclude_trajectory_spans
+
+
+@pytest.mark.parametrize("settings", [
+    {"export_trajectory_content": "false"},
+    {"export_traces": False},
+    {"provider": "local_file"},
+    {"enable_telemetry": False},
+    {"capture_local_traces": False},
+])
+def test_trajectory_export_requires_both_sinks_and_an_explicit_opt_in(monkeypatch, mocker, settings):
+    monkeypatch.setattr(MonitoringManager, "_instance", None)
+    manager = MonitoringManager()
+    processor = mocker.Mock()
+    config = MonitoringConfig(**{
+        "enable_telemetry": True, "capture_local_traces": True, "local_span_processor": processor,
+        "export_trajectory_content": True, "export_metrics": False, **settings,
+    })
+    manager.configure(config)
+    processor.set_trajectory_export.assert_not_called()
+    assert manager._remote_span_processor is None or not manager._remote_span_processor.exclude_trajectory_spans
+
+
+def test_late_export_setup_failure_keeps_regular_export_and_allows_retry(monkeypatch, mocker):
+    monkeypatch.setattr(MonitoringManager, "_instance", None)
+    manager = MonitoringManager()
+    config = MonitoringConfig(enable_telemetry=True, export_trajectory_content=True, export_metrics=False)
+    manager.configure(config)
+    processor = mocker.Mock()
+    processor.set_trajectory_export.side_effect = [ValueError("invalid endpoint"), None]
+    dual = replace(config, capture_local_traces=True, local_span_processor=processor)
+    with pytest.raises(ValueError, match="invalid endpoint"):
+        manager.configure_local_capture(dual)
+    assert not manager._remote_span_processor.exclude_trajectory_spans
+    manager.configure_local_capture(dual)
+    assert manager._remote_span_processor.exclude_trajectory_spans
+    processor.wrap_sampler.assert_called_once()
 
 
 def test_remote_agent_metadata_omits_local_trajectory_identifiers():

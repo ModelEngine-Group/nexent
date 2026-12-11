@@ -107,6 +107,7 @@ data:
   ENABLE_TELEMETRY: {{ ternary (get $monitoring "enabled") .Values.config.telemetry.enabled (hasKey $monitoring "enabled") | quote }}
   MONITORING_PROVIDER: {{ $provider | quote }}
   LOCAL_FILE_MONITORING_ENABLED: {{ $localCapture | quote }}
+  OTEL_EXPORT_TRAJECTORY_CONTENT: {{ ternary (get $monitoring "exportTrajectoryContent") .Values.config.telemetry.exportTrajectoryContent (hasKey $monitoring "exportTrajectoryContent") | quote }}
   TRAJECTORY_ROOT_DIR: {{ default "/mnt/nexent-data/trajectory" $monitoring.trajectoryRootDir | quote }}
   TRAJECTORY_READ_ENABLED: {{ ternary true (default false $monitoring.trajectoryReadEnabled) (eq $localCapture "true") | quote }}
   MONITORING_PROJECT_NAME: {{ default .Values.config.telemetry.projectName $monitoring.projectName | quote }}
