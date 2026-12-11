@@ -11,6 +11,14 @@ def as_dict(obj):
         result = {}
         for c in class_mapper(obj.__class__).columns:
             value = getattr(obj, c.key)
+            metadata = getattr(c, "info", {})
+            if metadata.get("private_binding"):
+                # Only the coarse status of a hosted deployment belongs in product projections.
+                if isinstance(value, dict) and "status" in value:
+                    result["hosted_status"] = value["status"]
+                continue
+            if metadata.get("omit_native_mode") and value == "native":
+                continue
             # Convert datetime to ISO format string for JSON serialization
             # Naive datetime (TIMESTAMP WITHOUT TIME ZONE) is treated as local time.
             # Append 'Z' so browsers interpret it as UTC-equivalent local time

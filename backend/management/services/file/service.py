@@ -679,6 +679,10 @@ async def delete_file_impl(
 
         reference = resolve_storage_reference(object_name)
         if reference:
+            from contracts.constants.environment import HOSTED_AGENT_STORAGE_BUCKET
+
+            if reference.bucket_name == HOSTED_AGENT_STORAGE_BUCKET:
+                raise PermissionError("Hosted images are managed by the deployment service")
             is_kb_source_path = reference.object_name.startswith((
                 "knowledge_base/",
                 f"{ASSET_OWNER_ATTACHMENTS_PREFIX}/",

@@ -328,6 +328,8 @@ class _PersistedAgentPreparation:
             raise ValidationError("Agent configuration contains a child Agent cycle")
         tenant = self.actor.tenant_id
         info = root_info if root_info is not None else self.read_agent(agent_id, version)
+        if info.get("execution_mode") == "hosted":
+            raise ValidationError("Hosted Agents require the published chat entrypoint")
         children = []
         for relation in read_child_agent_relations(agent_id, tenant, version):
             child_id = relation["selected_agent_id"]

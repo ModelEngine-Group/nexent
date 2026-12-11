@@ -489,8 +489,12 @@ def delete_agent_by_id(agent_id, tenant_id: str, user_id: str, *, protect_publis
 
     with get_db_session() as session:
         if protect_published_references:
-            lock_agent_versions(session, agent_id, tenant_id, 0)
-            lock_agent_versions(session, agent_id, tenant_id, None)
+            drafts = lock_agent_versions(session, agent_id, tenant_id, 0)
+            snapshots = lock_agent_versions(session, agent_id, tenant_id, None)
+            if drafts and drafts[0].execution_mode == "hosted":
+                from management.services.agent.hosted.retention import guard_deletion
+
+                guard_deletion(session, drafts[0], snapshots, user_id)
             reject_collaborator_references(session, agent_id, tenant_id, user_id)
         # Soft delete all agent versions (version_no >= 0)
         session.execute(
@@ -589,7 +593,7 @@ def query_published_discovery_candidates(tenant_id: str) -> list[dict]:
         rows = (
             session.query(
                 AgentInfo.agent_id, AgentInfo.created_by, AgentInfo.group_ids,
-                AgentInfo.enabled, AgentInfo.current_version_no,
+                AgentInfo.enabled, AgentInfo.current_version_no, AgentInfo.ingroup_permission, AgentInfo.execution_mode,
             )
             .filter(
                 AgentInfo.tenant_id == tenant_id,

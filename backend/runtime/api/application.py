@@ -8,9 +8,12 @@ from contextlib import asynccontextmanager
 from backend.http.server.app_factory import create_app
 from backend.http.server.thread_capacity import operator_thread_capacity
 from runtime.agentos.automation_completion import recover_pending_manual_projections
+from runtime.agentos.hosted import create_hosted_router
+from runtime.hosted.service import recover_operations as recover_hosted_operations
 from runtime.agentos.memory import create_memory_store_router
 from runtime.agentos.middleware import AgentOSMiddleware
 from runtime.api.agent_stop import router as agent_stop_router
+from runtime.api.hosted_session import router as hosted_session_router
 from runtime.api.agent_automation import router as agent_automation_router
 from runtime.api.conversation_run import router as conversation_run_router
 from runtime.api.creator_ingress import router as creator_ingress_router
@@ -140,6 +143,7 @@ async def runtime_lifespan(_app):
         first_recovery = asyncio.create_task(recover_first_turns(), name="first-conversation-recovery")
         memory_recovery = asyncio.create_task(recover_memory_jobs(), name="prepared-memory-recovery")
         automation_recovery = asyncio.create_task(recover_pending_manual_projections(), name="manual-automation-recovery")
+        hosted_recovery = asyncio.create_task(recover_hosted_operations(), name="hosted-operation-recovery")
         reconciler = asyncio.create_task(watch_executions(runtime_thread_manager))
         try:
             yield
@@ -148,8 +152,9 @@ async def runtime_lifespan(_app):
             first_recovery.cancel()
             memory_recovery.cancel()
             automation_recovery.cancel()
+            hosted_recovery.cancel()
             reconciler.cancel()
-            await asyncio.gather(recovery, first_recovery, memory_recovery, automation_recovery, reconciler, return_exceptions=True)
+            await asyncio.gather(recovery, first_recovery, memory_recovery, automation_recovery, hosted_recovery, reconciler, return_exceptions=True)
     finally:
         shutdown_deadline = time.monotonic() + RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
 
@@ -223,6 +228,7 @@ app.include_router(create_model_administration_router())
 app.include_router(create_evaluation_router())
 app.include_router(create_run_lifecycle_router())
 app.include_router(agent_stop_router)
+app.include_router(hosted_session_router)
 app.include_router(conversation_run_router)
 app.include_router(creator_ingress_router)
 app.include_router(agent_automation_router)
@@ -230,6 +236,7 @@ app.include_router(evaluation_trial_router)
 app.include_router(northbound_chat_router)
 app.include_router(northbound_a2a_router)
 app.include_router(create_prepared_run_router())
+app.include_router(create_hosted_router())
 app.include_router(create_ephemeral_run_router())
 app.include_router(voice_router)
 app.include_router(sandbox_router)

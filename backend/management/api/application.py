@@ -12,6 +12,8 @@ from management.api.identity.gateway_identity import router as gateway_identity_
 from backend.http.server.app_factory import create_app
 from backend.http.server.thread_capacity import operator_thread_capacity
 from management.api.agent.agent import agent_config_router as agent_router
+from management.api.agent.hosted import HostedError, hosted_error_handler, router as hosted_agent_router
+from management.services.agent.hosted.operations import reconcile as reconcile_hosted_operations
 from management.api.agent.conversation_run import router as conversation_run_router
 from management.api.agent.conversation_ingress import router as conversation_ingress_router
 from management.api.agent.northbound_ingress import router as northbound_ingress_router
@@ -166,7 +168,7 @@ async def _watch_creator_execution_leases():
 
 @asynccontextmanager
 async def config_lifespan(_app):
-    from contracts.constants.environment import NEXENT_RECOVERY_MODE
+    from contracts.constants.environment import HOSTED_AGENTS_ENABLED, NEXENT_RECOVERY_MODE
     from management.services.conversation.creator_runtime import shutdown_creator_streams
 
     # One Management manager owns ordinary and Northbound requests and recovery.
@@ -174,6 +176,7 @@ async def config_lifespan(_app):
         maintenance_started = False
         dreaming_started = False
         lease_watcher = None
+        hosted_watcher = None
         try:
             migration = await run_blocking("model-outlet-upgrade", migrate_legacy_outlets)
             logger.info("LLM outlet upgrade: migrated=%s failed=%s", migration["migrated"], migration["failed"])
@@ -183,6 +186,8 @@ async def config_lifespan(_app):
             dreaming_started = True
             await start_dreaming_scheduler()
             async with automation_lifespan():
+                if HOSTED_AGENTS_ENABLED:
+                    hosted_watcher = asyncio.create_task(reconcile_hosted_operations())
                 if NEXENT_RECOVERY_MODE == "fixed_replicas":
                     lease_watcher = asyncio.create_task(_watch_creator_execution_leases())
                 yield
@@ -191,6 +196,9 @@ async def config_lifespan(_app):
                 await shutdown_creator_streams(timeout=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
             finally:
                 try:
+                    if hosted_watcher is not None:
+                        hosted_watcher.cancel()
+                        await asyncio.gather(hosted_watcher, return_exceptions=True)
                     if lease_watcher is not None:
                         lease_watcher.cancel()
                         await asyncio.gather(lease_watcher, return_exceptions=True)
@@ -234,6 +242,8 @@ async def management_capacity_for_operator():
 app.include_router(model_manager_router)
 app.include_router(config_sync_router)
 app.include_router(web_branding_router)
+app.add_exception_handler(HostedError, hosted_error_handler)
+app.include_router(hosted_agent_router)
 app.include_router(agent_router)
 app.include_router(agent_creator_router)
 app.include_router(creator_stop_callback_router)

@@ -328,6 +328,17 @@ LOG_BACKUP_COUNT = int(os.getenv('LOG_BACKUP_COUNT', '30'))
 DISABLE_CELERY_FLOWER = os.getenv('DISABLE_CELERY_FLOWER', 'false').lower() == 'true'
 DOCKER_ENVIRONMENT = os.getenv('DOCKER_ENVIRONMENT', 'false').lower() == 'true'
 NEXENT_MCP_DOCKER_IMAGE = os.getenv('NEXENT_MCP_DOCKER_IMAGE', 'nexent/nexent-mcp:latest')
+HOSTED_AGENTS_ENABLED = os.getenv("HOSTED_AGENTS_ENABLED", "false").lower() == "true"
+HOSTED_AGENT_PUBLISHER_TENANTS = frozenset(
+    value.strip() for value in os.getenv("HOSTED_AGENT_PUBLISHER_TENANTS", "").split(",") if value.strip()
+)
+HOSTED_AGENT_UPLOAD_SLOTS = parse_positive_int(os.getenv("HOSTED_AGENT_UPLOAD_SLOTS"), "HOSTED_AGENT_UPLOAD_SLOTS", 32)
+HOSTED_AGENT_RETENTION_SECONDS = parse_positive_int(os.getenv("HOSTED_AGENT_RETENTION_SECONDS"), "HOSTED_AGENT_RETENTION_SECONDS", 604800)
+HOSTED_AGENT_STORAGE_BUCKET = os.getenv("HOSTED_AGENT_STORAGE_BUCKET", "nexent-hosted-images")
+HOSTED_AGENT_UPLOAD_BYTES = parse_positive_int(os.getenv("HOSTED_AGENT_UPLOAD_BYTES"), "HOSTED_AGENT_UPLOAD_BYTES", 1024 ** 3)
+HOSTED_AGENT_EXPANDED_BYTES = parse_positive_int(os.getenv("HOSTED_AGENT_EXPANDED_BYTES"), "HOSTED_AGENT_EXPANDED_BYTES", 4 * 1024 ** 3)
+HOSTED_AGENT_TENANT_BYTES = parse_positive_int(os.getenv("HOSTED_AGENT_TENANT_BYTES"), "HOSTED_AGENT_TENANT_BYTES", 8 * 1024 ** 3)
+HOSTED_AGENT_ARCHITECTURE = os.getenv("HOSTED_AGENT_ARCHITECTURE", "amd64")
 ENABLE_UPLOAD_IMAGE = os.getenv('ENABLE_UPLOAD_IMAGE', 'false').lower() == 'true'
 NEXENT_MCP_KUBERNETES_PRELOADED_IMAGES = os.getenv('NEXENT_MCP_KUBERNETES_PRELOADED_IMAGES', '{}')
 ENABLE_JIUWEN_SDK = os.getenv('NEXENT_ENABLE_JIUWEN_SDK', 'true').lower() == 'true'
@@ -548,3 +559,7 @@ NEXENT_LITELLM_JSON = os.environ.get('NEXENT_LITELLM_JSON', '/opt/nexent/litellm
 MODEL_RESPONSE_DIAGNOSTIC_CHUNKS = os.getenv('NEXENT_MODEL_DIAGNOSTIC_CHUNKS', os.getenv('NEXENT_PROTOCOL_DIAGNOSTIC_CONTENT', '0')) == '1'
 # Read OAuth settings centrally, including provider-specific credential names.
 GET_OAUTH_SETTING = os.getenv
+
+# Operator-owned hosted worker inventory and secret used to authenticate individual Agent instances.
+HOSTED_WORKERS_FILE = os.getenv("HOSTED_WORKERS_FILE", "")
+HOSTED_INSTANCE_SIGNING_KEY = os.getenv("HOSTED_INSTANCE_SIGNING_KEY", "")

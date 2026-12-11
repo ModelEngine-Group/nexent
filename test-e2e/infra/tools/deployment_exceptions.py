@@ -352,6 +352,7 @@ class ModeSwitch:
         self.baseline_values = {}
         self.switched = False
         self.a2a_retry_requested = False
+        self.hosted_requested = False
         self.tfp_requested = False
         self.tfp_switched = False
         self.jiuwen_requested = False
@@ -372,7 +373,8 @@ class ModeSwitch:
             raise RuntimeError("Deployment campaign must start from the configured Local baseline")
         self.baseline_values = {key: value for key, value in values.items()
                                 if key in {"ENABLE_AIDP_KNOWLEDGE", "MODEL_ENGINE_ENABLED", "AIDP_SERVER_URL",
-                                           "AIDP_API_KEY", "AIDP_TENANT_ID", A2A_TIMEOUT_KEY, CORE_KEY}}
+                                           "AIDP_API_KEY", "AIDP_TENANT_ID", A2A_TIMEOUT_KEY, CORE_KEY,
+                                           "HOSTED_AGENTS_ENABLED"}}
         if not self.settings["hooks"].get("deploy") or not self.settings["hooks"].get("preflight"):
             raise RuntimeError("Mode switching requires explicit deploy and preflight hooks")
         self.backup.mkdir(parents=True, mode=0o700)
@@ -389,7 +391,7 @@ class ModeSwitch:
         save(self.backup / "index.json", {"files": metadata})
         save(self.home / MARKER, {"batch": str(self.directory), "backup": str(self.backup),
                                  "status": "PREPARED", "owner_pid": os.getpid(), "files": metadata,
-                                 "jiuwen_requested": self.jiuwen_requested})
+                                 "jiuwen_requested": self.jiuwen_requested, "hosted_requested": self.hosted_requested})
         self.marker_digest = hashlib.sha256((self.home / MARKER).read_bytes()).hexdigest()
         if self.retry is not None:
             self.retry.record("ADOPTED_BY_REDEPLOY", batch=str(self.directory))
@@ -502,6 +504,12 @@ class ModeSwitch:
                     tfp_matched = tfp_matched and self.tfp_baseline_mount == (workspace, mount)
                     tfp_matched = tfp_matched and all(item.get("Destination") != self.tfp_workspace.as_posix()
                                                      for item in runtime.get("Mounts", []))
+                hosted = updates.get("HOSTED_AGENTS_ENABLED", self.baseline_values.get("HOSTED_AGENTS_ENABLED", "false"))
+                if self.hosted_requested:
+                    scoped = {container["Name"]: values.get("HOSTED_AGENTS_ENABLED", "false").lower()
+                              for container, values in zip(containers, actual)
+                              if container["Name"] in ("/nexent-config", "/nexent-runtime")}
+                    matched = matched and scoped == {"/nexent-config": hosted, "/nexent-runtime": hosted}
                 if data.get("enable_aidp_knowledge") is expected_aidp and matched and tfp_matched and a2a_matched and core_matched:
                     if label == "local" and self.tfp_requested:
                         self.tfp_baseline = tfp_actual
@@ -510,6 +518,7 @@ class ModeSwitch:
                         "aidp_enabled": expected_aidp, "modelengine_enabled": expected["MODEL_ENGINE_ENABLED"],
                         **({"agent_core": expected_core} if self.jiuwen_requested else {}),
                         **({"tfp_mode_verified": True} if label == "tfp" else {}),
+                        **({"hosted_agents_enabled": hosted == "true"} if self.hosted_requested else {}),
                         **({"a2a_invocation_timeout_seconds": a2a_timeout} if self.a2a_retry_requested else {}),
                         "containers_verified": [container["Name"] for container in containers], "verified_at": now()})
                     return
@@ -664,6 +673,7 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
         host_lock = BatchLock(Path("/tmp/nexent-e2e-primary-deployment.lock")) if sys.platform == "linux" else nullcontext()
         with host_lock, deployment_lock(repo):
             switch.a2a_retry_requested = A2A_RETRY_PROFILE in selected
+            switch.hosted_requested = "hosted-images" in selected
             tfp_blocked_reason = None
             jiuwen_blocked_reason = None
             if "jiuwen" in selected:

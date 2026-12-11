@@ -1,0 +1,24 @@
+schema_version: '1.0'
+case_id: AGENT-HOSTED-ISOLATION-D5-001
+timeout_seconds: 1200
+implementations:
+- framework: pytest
+  file: test_isolation.py
+  selector: test_hosted_
+  profiles: [mock]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+acceptance_bindings:
+  AC-01: [test_hosted_user_isolation_cancel_and_restart]
+  AC-02: [test_hosted_stale_candidate_does_not_replace_healthy_release]
+  AC-03: [test_hosted_minimum_engine_import_and_invoke]
+notes: >-
+  Creates an isolated test database, uniquely named Docker bridges, containers and volumes.
+  Requires the controlled release archives in the shared hosted D4 asset directory, and a
+  dedicated Engine 18.09 worker reachable through the operator inventory at
+  test-home/assets/d5/hosted-agents/docker-18.09.json. Legacy worker containers must
+  be routable from the fixture process. The image fixture runs DSH with a deterministic model.
+  Cleanup removes case-owned instances, volumes, bridges, newly imported images and database.

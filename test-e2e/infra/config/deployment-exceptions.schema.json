@@ -10,6 +10,7 @@
         "required": ["environment"], "properties": {
           "environment": {"type": "object", "minProperties": 1, "additionalProperties": false,
             "properties": {
+              "HOSTED_AGENTS_ENABLED": {"const": "true"},
               "ENABLE_AIDP_KNOWLEDGE": {"enum": ["true", "false"]},
               "MODEL_ENGINE_ENABLED": {"enum": ["true", "false"]},
               "AIDP_SERVER_URL": {"const": "{mock_product_url}"},

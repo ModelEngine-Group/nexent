@@ -16,6 +16,10 @@ config_thread_manager = ThreadManager(
             cancel_grace_seconds=2,
             shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
         ),
+        "hosted-image": LanePolicy(
+            name="hosted-image", max_workers=2, max_queue_size=0, queue_timeout_seconds=0,
+            cancel_grace_seconds=5, shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
         "background-service": LanePolicy(
             name="background-service",
             max_workers=12,

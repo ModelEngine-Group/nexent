@@ -25,6 +25,7 @@ import {
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 
 import AgentConfig from "./agent-config";
+import HostedAgentEditor from "./components/hosted/HostedAgentEditor";
 import AgentAvatar from "../components/agent-avatar";
 import { getAgentIcon } from "@/lib/chat/agentIconUtils";
 import { AgentCreationGuide } from "./components/agent-creation-guide";
@@ -651,7 +652,7 @@ export default function AgentEditor() {
   const [isVersionManageOpen, setIsVersionManageOpen] = useState(false);
   const isReturningRef = useRef(false);
   const { agentInfo, refetch: refetchAgentInfo } = useAgentInfo(currentAgentId);
-  const { isLoading: isDraftLoading, error: draftLoadError } =
+  const { isLoading: isDraftLoading, error: draftLoadError, hostedAgent } =
     useAgentEditorDraft(requestedAgentId);
 
   useEffect(() => {
@@ -678,6 +679,15 @@ export default function AgentEditor() {
         <Spin size="large" />
         <span>{t("common.loading")}</span>
       </div>
+    );
+  }
+
+  if (hostedAgent) {
+    return (
+      <HostedAgentEditor key={requestedAgentId} agent={hostedAgent}
+        onBack={() => router.push(`/${locale}/agents`)}
+        onChat={() => router.push(`/${locale}/newchat?agent_id=${requestedAgentId}`)}
+      />
     );
   }
 

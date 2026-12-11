@@ -161,10 +161,14 @@ export default function AgentsPage() {
     async (agentId: number) => {
       const loadedAgent = await loadAgent(agentId);
       if (!loadedAgent) return;
+      if (loadedAgent.execution_mode === "hosted") {
+        updateUrl(agentId);
+        return;
+      }
       setSelectedAgent(loadedAgent);
       setIsVersionManageOpen(true);
     },
-    [loadAgent]
+    [loadAgent, updateUrl]
   );
 
   const refreshSelectedAgentInfo = useCallback(async () => {

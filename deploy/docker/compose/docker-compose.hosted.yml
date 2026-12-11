@@ -1,0 +1,7 @@
+# Mount the administrator-owned worker inventory and client certificates in Runtime only.
+services:
+  nexent-runtime:
+    volumes:
+      - ${HOSTED_WORKER_CONFIG_DIR:?Set HOSTED_WORKER_CONFIG_DIR}:/run/nexent-hosted:ro
+    environment:
+      HOSTED_WORKERS_FILE: "/run/nexent-hosted/workers.json"

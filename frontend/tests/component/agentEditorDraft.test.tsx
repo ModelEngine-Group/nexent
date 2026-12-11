@@ -130,6 +130,15 @@ describe("Agent editor entry draft synchronization", () => {
     expect(useAgentStore.getState().isReadOnly).toBe(true);
   });
 
+  it("opens a hosted draft without initializing the native autosave store", async () => {
+    const hosted = { ...draft(), execution_mode: "hosted" };
+    vi.mocked(searchAgentInfo).mockResolvedValue({ success: true, data: hosted } as never);
+    const { result } = renderHook(() => useAgentEditorDraft(42));
+    await waitFor(() => expect(result.current.hostedAgent).toEqual(hosted));
+    expect(useAgentStore.getState().currentAgentId).not.toBe(42);
+    expect(updateAgentInfo).not.toHaveBeenCalled();
+  });
+
   it("reloads on reentry with the same selected ID", async () => {
     const first = renderHook(() => useAgentEditorDraft(42));
     await waitFor(() => expect(first.result.current.isLoading).toBe(false));

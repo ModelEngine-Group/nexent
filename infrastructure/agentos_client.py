@@ -117,6 +117,9 @@ class AgentOSClient:
         headers.update({"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
         return f"{self.runtime_url}/api{operation.value}", body, headers
 
+    async def hosted_operation(self, payload, user_id: str, tenant_id: str) -> dict:
+        return await self._post_json(AgentOperation.HOSTED_OPERATION, payload, user_id, tenant_id)
+
     async def stop_creator_run(
         self, payload: CreatorRunStop, user_id: str, tenant_id: str,
     ) -> CreatorRunStopResult:

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-724-rows",
+  "revision": "generated-738-rows",
   "routes": [
     {
       "method": "GET",
@@ -609,6 +609,17 @@
     },
     {
       "method": "POST",
+      "path": "/api/agent/hosted_drafts",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/hosted.py",
+      "route_id": "route-4028eb09ce6d16fb",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/agent/import",
       "transport": "http",
       "target": "management",
@@ -818,6 +829,105 @@
     },
     {
       "method": "GET",
+      "path": "/api/agent/{agent_id}/hosted_config",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/hosted.py",
+      "route_id": "route-74daf06eda55075c",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/agent/{agent_id}/hosted_config",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/hosted.py",
+      "route_id": "route-03dccf64eacdc755",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agent/{agent_id}/hosted_deployments",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/hosted.py",
+      "route_id": "route-e4f3655a31849f80",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/agent/{agent_id}/hosted_operations",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/hosted.py",
+      "route_id": "route-43856e0202e645a7",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agent/{agent_id}/hosted_operations/{operation_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/hosted.py",
+      "route_id": "route-13fef99a0dca1fa4",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agent/{agent_id}/hosted_sessions/{conversation_id}",
+      "transport": "http",
+      "target": "runtime",
+      "source": "backend/runtime/api/hosted_session.py",
+      "route_id": "route-2f064184fd4f531b",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/agent/{agent_id}/hosted_sessions/{conversation_id}/archive",
+      "transport": "http",
+      "target": "runtime",
+      "source": "backend/runtime/api/hosted_session.py",
+      "route_id": "route-a8e902c8fe2dcc13",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agent/{agent_id}/hosted_test_runs/{test_run_id}/events",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/hosted.py",
+      "route_id": "route-26252e4499a5e92b",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/agent/{agent_id}/hosted_test_runs/{test_run_id}/stop",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/hosted.py",
+      "route_id": "route-78410b0266a28049",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/agent/{agent_id}/icon",
       "transport": "http",
       "target": "management",
@@ -834,6 +944,39 @@
       "target": "management",
       "source": "backend/management/api/agent/agent.py",
       "route_id": "route-94cc91ed7af53d11",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/agent/{agent_id}/image_uploads",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/hosted.py",
+      "route_id": "route-052db603c7acbda2",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agent/{agent_id}/image_uploads/{upload_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/hosted.py",
+      "route_id": "route-0a37d0f6703af042",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/agent/{agent_id}/image_uploads/{upload_id}/content",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/hosted.py",
+      "route_id": "route-6e8e67ad4b9e7ef6",
       "credential_kinds": [
         "session"
       ]
@@ -6045,6 +6188,17 @@
       "route_id": "route-14cd6642d00b5714",
       "credential_kinds": [
         "anonymous",
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/tenant_config/hosted_capability",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/hosted.py",
+      "route_id": "route-168d671363549b54",
+      "credential_kinds": [
         "session"
       ]
     },

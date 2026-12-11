@@ -1,0 +1,25 @@
+schema_version: '1.0'
+case_id: AGENT-HOSTED-PUBLISH-D4-001
+timeout_seconds: 1200
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: AGENT-HOSTED-PUBLISH-D4-001
+  profiles: [mock]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+acceptance_bindings:
+  AC-01: [AGENT-HOSTED-PUBLISH-D4-001]
+  AC-02: [AGENT-HOSTED-PUBLISH-D4-001]
+  AC-03: [AGENT-HOSTED-PUBLISH-D4-001]
+notes: >-
+  Uses the configured tenant_a_admin identity with hosted publishing enabled, one dedicated Docker worker,
+  and its authorized model connection. Supply test-home/assets/d4/hosted-agents/v1.tar and v2.tar
+  (or NEXENT_HOSTED_TEST_IMAGE_V1/V2). Both archives implement the hosted v1 contract and initialize
+  release.txt with HOSTED_D4_V1 and HOSTED_D4_V2 respectively. The model must support the fixture's
+  release-file and multi-turn prompts. The journey creates its own private Agent, uploads, versions,
+  test run and conversations. Cleanup drains its versions, deletes its conversations, deletes the Agent,
+  and verifies the owned draft is inaccessible. Worker teardown owns retained volumes and artifacts.

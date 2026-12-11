@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import type { Agent } from "@/types/agentConfig";
 import { searchAgentInfo } from "@/services/agentConfigService";
 import { useAgentStore } from "@/stores/agentStore";
 
@@ -24,11 +25,17 @@ export function useAgentEditorDraft(agentId: number) {
   const isValidAgentId = Number.isInteger(agentId) && agentId > 0;
   const [loadState, setLoadState] = useState({
     agentId,
+    hostedAgent: null as Agent | null,
     isLoading: isValidAgentId,
     error: null as Error | null,
   });
   if (!Object.is(loadState.agentId, agentId)) {
-    setLoadState({ agentId, isLoading: isValidAgentId, error: null });
+    setLoadState({
+      agentId,
+      isLoading: isValidAgentId,
+      hostedAgent: null,
+      error: null,
+    });
   }
 
   useEffect(() => {
@@ -56,6 +63,15 @@ export function useAgentEditorDraft(agentId: number) {
         if (Number(result.data.id) !== agentId) {
           throw new Error("Agent draft does not match the requested Agent");
         }
+        if (result.data.execution_mode === "hosted") {
+          setLoadState({
+            agentId,
+            hostedAgent: result.data,
+            isLoading: false,
+            error: null,
+          });
+          return;
+        }
         if (state.currentAgentId === agentId) {
           if (!state.replaceServerSnapshot(agentId, result.data)) {
             throw new Error("Agent draft changed during synchronization");
@@ -63,11 +79,17 @@ export function useAgentEditorDraft(agentId: number) {
         } else {
           state.initialize(result.data);
         }
-        setLoadState({ agentId, isLoading: false, error: null });
+        setLoadState({
+          agentId,
+          hostedAgent: null,
+          isLoading: false,
+          error: null,
+        });
       } catch (requestError) {
         if (cancelled) return;
         setLoadState({
           agentId,
+          hostedAgent: null,
           isLoading: false,
           error:
             requestError instanceof Error
@@ -82,5 +104,9 @@ export function useAgentEditorDraft(agentId: number) {
     };
   }, [agentId, isValidAgentId]);
 
-  return { isLoading: loadState.isLoading, error: loadState.error };
+  return {
+    isLoading: loadState.isLoading,
+    error: loadState.error,
+    hostedAgent: loadState.hostedAgent,
+  };
 }

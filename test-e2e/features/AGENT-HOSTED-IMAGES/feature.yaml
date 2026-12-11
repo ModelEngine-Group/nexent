@@ -1,0 +1,20 @@
+schema_version: '1.0'
+module: {id: HOSTED-AGENTS, name: Hosted Agent deployment}
+feature:
+  feature_id: AGENT-HOSTED-IMAGES
+  name: Upload and serve hosted Agent images
+  status: active
+  description: Publish a private prebuilt image, run it from main chat and restore a ready version.
+  business_rules:
+  - rule_id: AGENT-HOSTED-IMAGES-RULE-001
+    description: Authorized members upload bounded single-image archives and test a private draft. Invalid content and unauthorized callers cannot run code.
+  - rule_id: AGENT-HOSTED-IMAGES-RULE-002
+    description: Publication and rollback commit only a ready candidate, preserve concurrent edits and pin existing conversations to their original release.
+  - rule_id: AGENT-HOSTED-IMAGES-RULE-003
+    description: Hosted main chat resumes the correct workspace and journal, deduplicates uncertain submissions and confirms remote cancellation.
+  - rule_id: AGENT-HOSTED-IMAGES-RULE-004
+    description: The server isolates principals, persists owned data across restarts and cleans up rejected or unused resources on the supported Docker engines.
+  required_test_stages: [D2, D3, D4, D5]
+  source:
+    requirement_ids: [AGENT-HOSTED-IMAGES-20261211]
+    spec_path: ../nexent-doc/docs/Developing/management-hosted-agent-images/design.md

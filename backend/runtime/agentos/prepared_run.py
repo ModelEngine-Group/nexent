@@ -11,12 +11,14 @@ from functools import partial
 from typing import Callable
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse
 
-from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, AgentOperation, AgentRunReference, PreparedAgentRun
+from contracts.agentos import (
+    BODY_KEY, PRINCIPAL_KEY, AgentOperation, AgentRunReference, PreparedConversationRun, PreparedHostedAgentRun,
+)
 from contracts.constants.environment import (
     NEXENT_RECOVERY_MODE, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS, RUNTIME_CANCEL_POLL_INTERVAL_SECONDS,
 )
@@ -37,6 +39,7 @@ from runtime.agentos.prepared_evaluation import (
     discard_prepared_workspace, load_prepared_run, prepare_run_snapshot, release_prepared_run,
 )
 from runtime.agentos.history_sources import discover_summary_sources
+from runtime.hosted.service import hosted_conversation
 from runtime.executions import AgentRunConcurrencyExceededError, agent_run_manager
 from runtime.sandbox_runtime import OwnedSandboxRun, release_agentos_sandbox, reserve_agentos_sandbox
 from runtime.thread_management import agent_stream_producer_tasks, runtime_thread_manager
@@ -281,10 +284,11 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
 
 
 async def _finish_producer(runner, monitor, identity, journal, status, slot=None):
-    for task in (runner, monitor):
+    tasks = (runner, monitor) if monitor is not None else (runner,)
+    for task in tasks:
         if not task.done():
             task.cancel()
-    await asyncio.gather(runner, monitor, return_exceptions=True)
+    await asyncio.gather(*tasks, return_exceptions=True)
     if slot is not None:
         slot.cancel_worker()
         if slot.worker is not None and not slot.worker.done():
@@ -306,21 +310,40 @@ async def _finish_producer(runner, monitor, identity, journal, status, slot=None
 
 async def _produce(payload, actor, identity, journal, slot=None):
     status = "failed"
-    runner = asyncio.create_task(_run_snapshot(payload, actor, identity, journal, slot))
+    is_hosted = isinstance(payload, PreparedHostedAgentRun)
+    index = 0
+
+    async def emit(event):
+        nonlocal index
+        index += 1
+        await _append_event(journal, index, "agentos_observer", event)
+
+    runner = asyncio.create_task(
+        hosted_conversation(payload, actor, identity, emit) if is_hosted else _run_snapshot(payload, actor, identity, journal, slot)
+    )
     lease_lost = slot.lease_lost if slot is not None else None
-    monitor = asyncio.create_task(_wait_for_stop(identity, lease_lost) if lease_lost is not None else _wait_for_stop(identity))
+    monitor = None if is_hosted else asyncio.create_task(
+        _wait_for_stop(identity, lease_lost) if lease_lost is not None else _wait_for_stop(identity)
+    )
     try:
-        done, _ = await asyncio.wait((runner, monitor), return_when=asyncio.FIRST_COMPLETED)
-        if runner in done:
-            status = "stopped" if runner.cancelled() else runner.result()
+        if is_hosted:
+            # The remote driver confirms task cancellation before returning a terminal state.
+            status = await runner
         else:
-            monitor.result()
-            status = "stopped"
+            done, _ = await asyncio.wait((runner, monitor), return_when=asyncio.FIRST_COMPLETED)
+            if runner in done:
+                status = "stopped" if runner.cancelled() else runner.result()
+            else:
+                monitor.result()
+                status = "stopped"
     except asyncio.CancelledError:
-        status = "stopped"
+        status = "failed" if is_hosted else "stopped"
         raise
-    except Exception:
-        logger.exception("Prepared AgentOS run failed run_id=%s", identity.run_id)
+    except Exception as exc:
+        if is_hosted:
+            logger.warning("Hosted AgentOS run failed run_id=%s reason=%s", identity.run_id, type(exc).__name__)
+        else:
+            logger.exception("Prepared AgentOS run failed run_id=%s", identity.run_id)
     finally:
         # Keep joining the owned worker and terminal write during repeated shutdown cancellation.
         async def finalize():
@@ -373,18 +396,20 @@ async def _start_journal(identity, *, agent_scope=None):
 
 async def _admit(payload, actor):
     identity = RunIdentity(actor.tenant_id, actor.user_id, payload.conversation_id, payload.run_id)
-    key = payload.resource.agent_id
+    is_hosted = isinstance(payload, PreparedHostedAgentRun)
+    key = payload.deployment.agent_id if is_hosted else payload.resource.agent_id
     if payload.workbench_config_version is not None:
         key = f"{actor.tenant_id}:workbench_main"
     slot = _AdmissionSlot(agent_run_manager.reserve_agent_capacity(key, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS))
     try:
         options = {}
         if NEXENT_RECOVERY_MODE == "fixed_replicas":
-            await slot.start_worker(identity.run_id)
+            if not is_hosted:
+                await slot.start_worker(identity.run_id)
             options["agent_scope"] = "workbench_main" if payload.workbench_config_version is not None else f"agent:{key}"
         loop = asyncio.get_running_loop()
         lost = asyncio.Event()
-        slot.ownership = await reserve_agentos_sandbox(
+        slot.ownership = None if is_hosted else await reserve_agentos_sandbox(
             identity.tenant_id, identity.user_id, identity.conversation_id, identity.run_id, kind="CHAT",
             cancel=lambda: loop.call_soon_threadsafe(lost.set),
         )
@@ -406,7 +431,7 @@ async def _admit(payload, actor):
     return AgentRunReference(conversation_id=identity.conversation_id, run_id=identity.run_id)
 
 
-async def start_prepared_run(payload: PreparedAgentRun, actor: ServicePrincipal) -> AgentRunReference:
+async def start_prepared_run(payload: PreparedConversationRun, actor: ServicePrincipal) -> AgentRunReference:
     if not runtime_state_service.enabled:
         raise HTTPException(status_code=503, detail={"code": "AGENTOS_EVENT_STORE_UNAVAILABLE"})
 
@@ -428,7 +453,7 @@ def create_prepared_run_router() -> APIRouter:
         if actor is None:
             return JSONResponse({"code": "AGENTOS_UNAUTHORIZED"}, status_code=401)
         try:
-            payload = PreparedAgentRun.model_validate_json(request.scope[BODY_KEY])
+            payload = TypeAdapter(PreparedConversationRun).validate_json(request.scope[BODY_KEY])
         except ValidationError:
             return JSONResponse({"code": "AGENTOS_INVALID_REQUEST"}, status_code=422)
         try:

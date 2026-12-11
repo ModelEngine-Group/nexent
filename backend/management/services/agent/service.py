@@ -357,6 +357,10 @@ async def get_agent_info_impl(
 ):
     try:
         agent_info = search_agent_info_by_agent_id(agent_id, tenant_id, version_no)
+        if agent_info.get("execution_mode") == "hosted" and user_id is not None:
+            from infrastructure.rdb.hosted_agent_access import require_hosted_visibility
+
+            require_hosted_visibility(agent_id, user_id, tenant_id)
         if (
             agent_info.get("agent_origin") == "SYSTEM"
             or agent_info.get("system_key") is not None
@@ -638,9 +642,11 @@ def _validate_agent_relationships(
         if user_id is not None:
             if version_no <= 0:
                 raise AgentRelationValidationError("New collaborator bindings require a published version")
-            authorize_debug_version(relation["agent_id"], version_no, user_id, tenant_id)
+            target = authorize_debug_version(relation["agent_id"], version_no, user_id, tenant_id)
         else:
-            search_agent_info_by_agent_id(relation["agent_id"], tenant_id, version_no=version_no)
+            target = search_agent_info_by_agent_id(relation["agent_id"], tenant_id, version_no=version_no)
+        if target and target.get("execution_mode") == "hosted":
+            raise AgentRelationValidationError("Hosted versions support primary conversations only")
 
     search_list = deque(
         (relation["agent_id"], relation["version_no"] or 0) for relation in changed
@@ -692,6 +698,8 @@ async def update_agent_info_impl(
     agent_id: Optional[int] = request.agent_id
     if agent_id is not None:
         agent_record = search_agent_info_by_agent_id(agent_id, tenant_id)
+        if agent_record.get("execution_mode") == "hosted":
+            raise ForbiddenError("hosted_operation_required")
         user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
         user_role = roles_from_record(user_tenant_record)
         permission = resolve_agent_list_permission(

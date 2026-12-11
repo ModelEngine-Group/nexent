@@ -1,0 +1,16 @@
+schema_version: '1.0'
+case_id: AGENT-HOSTED-UPLOAD-D2-001
+implementations:
+- framework: pytest
+  file: test_api.py
+  selector: ''
+acceptance_bindings:
+  AC-01: [test_private_bounded_upload]
+  AC-02: [test_idempotent_publication_and_private_test]
+  AC-03: [test_archive_retains_history_and_rejects_active_or_foreign]
+timeout_seconds: 120
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []

@@ -940,6 +940,7 @@ class AgentUnavailableReason:
 
     # Agent issues
     AGENT_NOT_FOUND = "agent_not_found"
+    HOSTED_STOPPED = "hosted_stopped"
 
     @classmethod
     def all_reasons(cls) -> list[str]:
@@ -953,6 +954,7 @@ class AgentUnavailableReason:
             cls.TOOL_UNAVAILABLE,
             cls.ALL_TOOLS_DISABLED,
             cls.AGENT_NOT_FOUND,
+            cls.HOSTED_STOPPED,
             cls.MCP_MODEL_UNAVAILABLE,
         ]
 

@@ -100,7 +100,7 @@ export default function AgentConfigActions({
           repository_info: agent.repository_info ?? [],
         }
       : null;
-  const canEvaluate = (listingAgent?.current_version_no ?? 0) > 0;
+  const canEvaluate = agent?.execution_mode !== "hosted" && (listingAgent?.current_version_no ?? 0) > 0;
   const canApplyListing =
     canEvaluate &&
     !isReadOnly &&
@@ -433,6 +433,10 @@ export default function AgentConfigActions({
     }
   );
 
+  const visibleItems = agent?.execution_mode === "hosted"
+    ? menuItems.filter((item) => item && "key" in item && ["versions", "delete"].includes(String(item.key)))
+    : menuItems;
+
   const handleDeleteAction = () =>
     confirm.confirm({
       title: t("businessLogic.config.modal.deleteTitle"),
@@ -467,7 +471,7 @@ export default function AgentConfigActions({
           </button>
           <Dropdown
             menu={{
-              items: menuItems?.filter(
+              items: visibleItems.filter(
                 (item) => item && (!("key" in item) || item.key !== "delete")
               ),
             }}
@@ -483,7 +487,7 @@ export default function AgentConfigActions({
           </Dropdown>
         </>
       ) : variant === "menu" ? (
-        <Dropdown menu={{ items: menuItems }} trigger={["click"]}>
+        <Dropdown menu={{ items: visibleItems }} trigger={["click"]}>
           <Button
             type="text"
             size="small"

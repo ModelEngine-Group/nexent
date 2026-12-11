@@ -101,6 +101,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
 
     for name, attribute in (
         ("runtime.agentos.memory", "create_memory_store_router"),
+        ("runtime.agentos.hosted", "create_hosted_router"),
         ("runtime.agentos.model", "create_model_router"),
         ("runtime.agentos.model_administration", "create_model_administration_router"),
         ("runtime.agentos.prepared_run", "create_prepared_run_router"),
@@ -111,6 +112,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         ("runtime.agentos.middleware", "AgentOSMiddleware"),
         ("runtime.agentos.debug", "stop_agentos_debug"),
         ("runtime.api.agent_stop", "router"),
+        ("runtime.api.hosted_session", "router"),
         ("runtime.api.agent_automation", "router"),
         ("runtime.api.conversation_run", "router"),
         ("runtime.api.creator_ingress", "router"),
@@ -177,6 +179,17 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
             configure_runtime_trajectory=MagicMock(return_value=trajectory_processor),
         ),
     )
+
+    hosted_events = []
+
+    async def recover_hosted():
+        hosted_events.append("started")
+        try:
+            await asyncio.Future()
+        finally:
+            hosted_events.append("stopped")
+
+    monkeypatch.setitem(sys.modules, "runtime.hosted.service", _module("runtime.hosted.service", recover_operations=recover_hosted))
 
     first_turn_events = []
     memory_events = []

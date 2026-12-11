@@ -93,7 +93,7 @@ async def delete_agent_impl(agent_id: int, tenant_id: str, user_id: str):
             TagManagementService.cleanup_resource_assignments(
                 tenant_id, "agent", str(agent_id), user_id
             )
-    except AgentRelationConflict:
+    except (AgentRelationConflict, ForbiddenError):
         raise
     except Exception as e:
         logger.error(f"Failed to delete agent: {str(e)}")
@@ -356,6 +356,7 @@ def _list_all_agent_info_sync(
             simple_agent_list.append(
                 {
                     "agent_id": agent["agent_id"],
+                    **({"execution_mode": "hosted"} if agent.get("execution_mode") == "hosted" else {}),
                     "name": agent["name"] if agent["name"] else agent["display_name"],
                     "display_name": agent["display_name"]
                     if agent["display_name"]

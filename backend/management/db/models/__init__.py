@@ -26,6 +26,7 @@ from management.db.conversation.models import (
     ConversationShareAsset,
 )
 from management.db.automation.models import AgentAutomationTask, AgentAutomationRun, AgentAutomationProposal
+from infrastructure.rdb.hosted_agent_access import HostedImage, HostedOperation
 from management.db.model.models import ModelRecord
 from management.db.monitoring.models import ModelMonitoringRecord
 from management.db.tool.models import ToolInfo, ToolInstance, OuterApiService, OuterApiTool

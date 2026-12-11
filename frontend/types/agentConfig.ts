@@ -113,6 +113,7 @@ export const DEFAULT_AGENT_VERIFICATION_CONFIG: AgentVerificationConfig = {
 // ========== Core Interfaces ==========
 
 export interface PublishedAgent {
+  execution_mode?: Agent["execution_mode"];
   id: string;
   knowledge_sources?: Agent["knowledge_sources"];
   agent_id: number;
@@ -169,6 +170,7 @@ export interface ModelParamsOverrideEntry {
 }
 
 export interface Agent {
+  execution_mode?: "nexent" | "hosted";
   id: string;
   name: string;
   display_name?: string;

@@ -1,0 +1,28 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-HOSTED-IMAGES-20261211
+  change_type: requirement
+  requirement_id: AGENT-HOSTED-IMAGES-20261211
+  title: Publish trusted tenant Agent images and run them in persistent main-chat sessions
+  description: Add scoped artifact import, draft testing, atomic ready-version publication, per-user execution and durable session routing.
+  affected_features:
+    existing: []
+    added: [AGENT-HOSTED-IMAGES]
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [AGENT-CORE-GLOBAL-D3-001, AGENT-COLLABORATOR-VERSIONS-D2-001]
+    added: [AGENT-HOSTED-UPLOAD-D2-001, AGENT-HOSTED-CONVERSATION-D3-001, AGENT-HOSTED-PUBLISH-D4-001, AGENT-HOSTED-ISOLATION-D5-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors: [Archive identity and byte limits, tenant authorization and publication compare-and-swap, stable task receipts, stop and resume semantics, frontend state transitions]
+    reason: Existing native Core and collaborator tests cover their own versioning and execution paths. New assertions must exercise hosted images and the external process lifetime.
+    test_selectors:
+    - test/backend/services/test_hosted_agent_management.py
+    - test/backend/runtime/test_hosted_agent.py
+    - frontend/tests/component/createAgentModal.test.tsx
+    - frontend/tests/component/hostedAgentEditor.test.tsx
+    - frontend/tests/component/agentEditorDraft.test.tsx
+  notes: Agent configuration owns the feature. D3 and D5 require actual execution boundaries. No additional D1 is needed for isolated parser and mapping rules.

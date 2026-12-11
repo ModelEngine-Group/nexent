@@ -171,6 +171,8 @@ class DailyRetry:
             allowed_settings = {key: {target} for key, target in managed_settings.items()}
             if jiuwen_requested:
                 allowed_settings.setdefault(CORE_KEY, set()).add(JIUWEN_MODE[CORE_KEY])
+            if value.get("hosted_requested") is True:
+                allowed_settings["HOSTED_AGENTS_ENABLED"] = {"true"}
             mode_keys = MODE_KEYS | allowed_settings.keys()
             originals = {}
             for index, path in enumerate(configuration_paths(self.repo, self.home, monitoring=has_tfp_state)):

@@ -35,6 +35,7 @@ dependencies = [
     "xlrd>=2.0.1",
     "croniter>=2.0.0",
     "charset-normalizer>=3.4.0",
+    "zstandard>=0.22,<1",
 ]
 
 [project.optional-dependencies]

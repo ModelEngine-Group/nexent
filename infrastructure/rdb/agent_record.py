@@ -20,6 +20,9 @@ class AgentInfo(TableBase):
         "ag_tenant_agent_t_agent_id_seq", schema=SCHEMA), nullable=False, primary_key=True, autoincrement=True, doc="ID")
     version_no = Column(Integer, default=0, nullable=False, primary_key=True,
                         doc="Version number. 0 = draft/editing state, >=1 = published snapshot")
+    execution_mode = Column(String(30), nullable=False, server_default=text("'native'"), info={"omit_native_mode": True},
+                            comment="Execution mode for native and hosted agents")
+    hosted_binding = Column(JSONB, info={"private_binding": True}, comment="Versioned hosted deployment binding or private draft configuration")
     name = Column(String(100), doc="Agent name")
     system_key = Column(
         String(100),

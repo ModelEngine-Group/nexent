@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!package.json
+!package-lock.json
+!*.mjs
+!seed
+!seed/**
+**/.git
+**/.env
+**/.env.*

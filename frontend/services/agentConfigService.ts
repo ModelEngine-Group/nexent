@@ -204,6 +204,7 @@ export const fetchTools = async () => {
  * @returns list of agents with basic info (id, name, description, is_available)
  */
 type AgentListApiItem = {
+  execution_mode?: Agent["execution_mode"];
   agent_id: number | string;
   name: string;
   display_name?: string;
@@ -240,6 +241,7 @@ type AgentListApiItem = {
 const formatAgentListItem = (agent: AgentListApiItem): Agent =>
   ({
     id: String(agent.agent_id),
+    execution_mode: agent.execution_mode,
     name: agent.name,
     display_name: agent.display_name || agent.name,
     description: agent.description,
@@ -1168,6 +1170,7 @@ export const searchAgentInfo = async (
     // convert backend data to frontend format
     const formattedAgent = {
       id: data.agent_id,
+      execution_mode: data.execution_mode,
       enable_context_manager: data.enable_context_manager ?? true,
       name: data.name,
       display_name: data.display_name,

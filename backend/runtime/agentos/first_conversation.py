@@ -27,7 +27,9 @@ from runtime.agentos.conversation_ingress import admit_staged_conversation, proj
 from runtime.agentos.conversation_preparation import _stage_claimed
 from runtime.agentos.conversation_title import generate_first_title
 from runtime.agentos.resume import resume_run
+from contracts.constants import environment
 from contracts.constants.environment import NEXENT_AGENT_CORE
+from infrastructure.rdb.hosted_agent_access import resolve_hosted_binding
 
 logger = logging.getLogger(__name__)
 FIRST_KEY = re.compile(r"first-[0-9a-f]{32}")
@@ -51,6 +53,8 @@ def _first_agent_id(request, actor):
         return root["agent_id"]
     if not request.agent_id:
         raise HTTPException(status_code=422, detail={"code": "AGENTOS_INVALID_REQUEST"})
+    if environment.HOSTED_AGENTS_ENABLED:
+        resolve_hosted_binding(request.agent_id, request.version_no, actor.user_id, actor.tenant_id)
     resolve_root_version(request.agent_id, actor.tenant_id, request.version_no, is_debug=False)
     return request.agent_id
 

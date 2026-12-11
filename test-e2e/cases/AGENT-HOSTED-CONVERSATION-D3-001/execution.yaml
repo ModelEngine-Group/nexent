@@ -1,0 +1,21 @@
+schema_version: '1.0'
+case_id: AGENT-HOSTED-CONVERSATION-D3-001
+implementations:
+- framework: pytest
+  file: test_hosted.py
+  selector: ''
+acceptance_bindings:
+  AC-01: [test_main_chat_pins_ready_release_across_publication]
+  AC-02: [test_recover_acceptance_and_cancel_one_session]
+  AC-03: [test_container_restart_restores_saved_workspace_and_session]
+timeout_seconds: 900
+preparation:
+  families: []
+  anchors: true
+  special_assets: false
+  d4_groups: []
+notes: >-
+  Requires the enabled hosted product on a disposable worker, a tenant_a_admin login, the two release
+  archives documented by the D4 journey, and the local reference image tag in NEXENT_HOSTED_FIXTURE_IMAGE.
+  The Case creates and removes its own private agent, uploads, versions, conversations, containers
+  and volumes. Stopped, unreferenced releases use the product retention period before final purge.

@@ -1,0 +1,56 @@
+schema_version: '1.0'
+stage: D3
+module: HOSTED-AGENTS
+case:
+  case_id: AGENT-HOSTED-CONVERSATION-D3-001
+  feature_id: AGENT-HOSTED-IMAGES
+  requirement_ids: [AGENT-HOSTED-IMAGES-20261211]
+  business_rule_ids: [AGENT-HOSTED-IMAGES-RULE-002, AGENT-HOSTED-IMAGES-RULE-003]
+  title: "Hosted conversations preserve version, workspace and task identity"
+  type: AGENT-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: "Drive the real hosted execution path against the reference A2A adapter and controlled ACP/model process."
+  preconditions:
+  - "Isolated deployment, persisted workspace and two versioned reference images."
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: "Open a hosted conversation, run a tool, then ask a follow-up after publishing another version."
+    expected: "The existing conversation uses its original version and workspace. A new conversation uses the new version."
+  - order: 2
+    action: "Reconnect after a lost submit response and replay the journal; concurrently cancel one of two active conversations."
+    expected: "One prompt was dispatched per stable submission. The cancelled task reaches its remote terminal state and the other conversation finishes."
+  - order: 3
+    action: "Restart the container and resume the saved conversation using the original volume."
+    expected: "A previously created file and saved session are recovered. Interrupted tools are not re-executed."
+  expected_results:
+  - "The existing conversation uses its original version and workspace. A new conversation uses the new version."
+  - "One prompt was dispatched per stable submission. The cancelled task reaches its remote terminal state and the other conversation finishes."
+  - "A previously created file and saved session are recovered. Interrupted tools are not re-executed."
+  forbidden_side_effects:
+  - No access to another principal's data, unintended execution, stale release activation or removal of retained resources.
+  integration_boundary:
+  - Runtime admission, task receipts, authenticated HTTP, container service, ACP process, persisted volume and conversation projection.
+  observations:
+  - Exact version, session identity, tool invocation count, remote stop outcome and journal cursors.
+  cleanup:
+  - Remove fixture containers, volumes, private artifacts, operation and conversation records.
+  acceptance:
+  - id: AC-01
+    description: "The existing conversation uses its original version and workspace. A new conversation uses the new version."
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: "One prompt was dispatched per stable submission. The cancelled task reaches its remote terminal state and the other conversation finishes."
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: "A previously created file and saved session are recovered. Interrupted tools are not re-executed."
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]

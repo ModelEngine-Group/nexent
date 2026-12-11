@@ -203,6 +203,24 @@ export const API_ENDPOINTS = {
         `${API_BASE_URL}/agent/${agentId}/versions/${versionNo}`,
     },
   },
+  hostedAgent: {
+    capability: `${API_BASE_URL}/tenant_config/hosted_capability`,
+    drafts: `${API_BASE_URL}/agent/hosted_drafts`,
+    config: (id: number) => `${API_BASE_URL}/agent/${id}/hosted_config`,
+    uploads: (id: number) => `${API_BASE_URL}/agent/${id}/image_uploads`,
+    uploadContent: (id: number, upload: string) =>
+      `${API_BASE_URL}/agent/${id}/image_uploads/${encodeURIComponent(upload)}/content`,
+    deployments: (id: number) => `${API_BASE_URL}/agent/${id}/hosted_deployments`,
+    operations: (id: number) => `${API_BASE_URL}/agent/${id}/hosted_operations`,
+    session: (id: number, conversation: number) =>
+      `${API_BASE_URL}/agent/${id}/hosted_sessions/${conversation}`,
+    archiveSession: (id: number, conversation: number) =>
+      `${API_BASE_URL}/agent/${id}/hosted_sessions/${conversation}/archive`,
+    testEvents: (id: number, run: string) =>
+      `${API_BASE_URL}/agent/${id}/hosted_test_runs/${encodeURIComponent(run)}/events`,
+    stopTest: (id: number, run: string) =>
+      `${API_BASE_URL}/agent/${id}/hosted_test_runs/${encodeURIComponent(run)}/stop`,
+  },
   agentAutomation: {
     list: `${API_BASE_URL}/agent/automations`,
     detail: (taskId: number) => `${API_BASE_URL}/agent/automations/${taskId}`,
@@ -1056,14 +1074,15 @@ export const toApiError = (
 // API request interceptor
 export const fetchWithErrorHandling = async (
   url: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  transport: (url: string, options: RequestInit) => Promise<Response> = fetch
 ) => {
   try {
     const headers = new Headers(options.headers);
     if (!headers.has("Accept-Language")) {
       headers.set("Accept-Language", i18n.language || "zh-CN");
     }
-    const response = await fetch(url, { ...options, headers });
+    const response = await transport(url, { ...options, headers });
 
     // Handle HTTP errors
     if (!response.ok) {

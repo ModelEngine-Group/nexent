@@ -9,12 +9,16 @@ from contracts.agentos import (
     MAX_REQUEST_BYTES,
     AgentRunReference,
     CompatibilityStop,
-    PreparedAgentRun,
     PreparedConversationIngress,
+    PreparedConversationRun,
+    PreparedHostedAgentRun,
+    RunInput,
     PreparedConversationScope,
 )
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
+from contracts.constants import environment
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
+from contracts.hosted_agent import HostedDeploymentSpec
 from contracts.conversation import MessageSource, format_annotations_for_llm
 from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
 from contracts.errors.exceptions import (
@@ -74,6 +78,8 @@ from infrastructure.automation_chat_confirmation import route_chat_confirmation
 from infrastructure.mcp_snapshot_headers import prepare_bound_mcp_header_metadata
 from infrastructure.monitoring.runtime_catalog import prepare_runtime_monitoring_catalog
 from infrastructure.rdb import conversation_staging as store
+from infrastructure.rdb.hosted_runtime import read_pin
+from infrastructure.rdb.hosted_agent_access import resolve_hosted_binding
 from infrastructure.rdb.agent_admission import (
     AdmissionScopeError,
     conversation_claim_scope,
@@ -109,7 +115,7 @@ def _active_conflict():
 
 
 def _preparation_error(exc):
-    if isinstance(exc, (AdmissionScopeError, ForbiddenError)):
+    if isinstance(exc, (AdmissionScopeError, ForbiddenError, PermissionError)):
         return _not_owned()
     if isinstance(exc, PreparedTurnConflict):
         return _active_conflict()
@@ -151,7 +157,7 @@ def _metadata(request, conversation, *, policy, northbound=False):
 
 @dataclass(frozen=True)
 class ConversationSnapshot:
-    snapshot: PreparedAgentRun
+    snapshot: PreparedConversationRun
     knowledge: ResolvedKnowledgeScope | None
     workbench: WorkbenchSessionConfig | None
     previous_workbench_version: int
@@ -182,6 +188,36 @@ def _validate_explicit_preferences(preferences, tenant_id, *, agent=None):
 
 def _compile_turn(payload, request, reference, actor, *, conversation, boundary, confirmation, northbound=False, saved_user=None):
     user, tenant = actor.user_id, actor.tenant_id
+    # A previously pinned conversation cannot be reassigned to a different Agent,
+    # including during an operator rollback that disables new hosted admissions.
+    check_pin = environment.HOSTED_AGENTS_ENABLED or (
+        conversation.get("agent_id") is not None and conversation.get("agent_id") != request.agent_id
+    )
+    pinned = read_pin(reference.conversation_id, actor) if conversation and check_pin else None
+    if pinned and not environment.HOSTED_AGENTS_ENABLED:
+        raise ForbiddenError("Hosted Agent execution is disabled")
+    if environment.HOSTED_AGENTS_ENABLED:
+        if pinned and pinned[0] != request.agent_id:
+            raise ForbiddenError("Conversation belongs to another Agent")
+        if request.agent_id and request.entrypoint != "workbench":
+            bound = resolve_hosted_binding(request.agent_id, pinned[1] if pinned else request.version_no, user, tenant)
+            if pinned and bound is None:
+                raise ForbiddenError("The pinned hosted Agent is unavailable")
+            if bound is not None:
+                if (northbound or request.entrypoint or request.knowledge_scope or request.model_parameter_preferences
+                        or request.minio_files or request.clarification_response or request.metadata or request.enable_plan
+                        or request.context_policy or request.requested_output_tokens or request.tool_params):
+                    raise ValidationError("This hosted Agent supports published text conversations")
+                deployment = HostedDeploymentSpec.model_validate(bound)
+                if (conversation and conversation.get("agent_id") not in (None, request.agent_id)) or (
+                    pinned and deployment.deployment_id != pinned[2]
+                ):
+                    raise ForbiddenError("Conversation belongs to a different deployment")
+                return ConversationSnapshot(PreparedHostedAgentRun(
+                    **reference.model_dump(), mode="hosted", deployment=deployment,
+                    input=RunInput(query=format_annotations_for_llm(request.query, request.annotations)),
+                    language=payload.language,
+                ), None, None, 0)
     model_id = request.model_id if request.model_id is not None else conversation.get("selected_model_id")
     preferences = request.model_parameter_preferences or conversation.get("model_parameter_preferences")
     history = None
@@ -323,7 +359,7 @@ async def _stage_claimed(payload, request, actor, *, northbound=False, first_job
             **({"saved_user": saved_user} if saved_user is not None else {}),
         )
         snapshot = prepared.snapshot
-        if not snapshot.automation_proposal_only:
+        if not isinstance(snapshot, PreparedHostedAgentRun) and not snapshot.automation_proposal_only:
             snapshot = await prepare_snapshot_memory(snapshot, actor, new_conversation=created)
         if not created and (await find_active(CompatibilityStop(conversation_id=conversation_id), actor)).run_id is not None:
             raise _active_conflict()
@@ -358,6 +394,9 @@ async def _stage_claimed(payload, request, actor, *, northbound=False, first_job
 
 
 def _turn_record(request, prepared, snapshot, conversation, confirmation):
+    if isinstance(snapshot, PreparedHostedAgentRun):
+        return {"query": request.query, "minio_files": [], "chat_mode": "execution",
+                "agent_id": snapshot.deployment.agent_id, "automation": None}, []
     automation = None
     if request.enable_automation_tool and any(tool.tool_id == AUTOMATION_PROPOSAL_TOOL for tool in snapshot.resource.tools):
         params = prepared.knowledge.tool_params if prepared.knowledge is not None else request.tool_params

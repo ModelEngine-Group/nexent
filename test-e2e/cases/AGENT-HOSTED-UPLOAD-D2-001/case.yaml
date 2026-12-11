@@ -1,0 +1,56 @@
+schema_version: '1.0'
+stage: D2
+module: HOSTED-AGENTS
+case:
+  case_id: AGENT-HOSTED-UPLOAD-D2-001
+  feature_id: AGENT-HOSTED-IMAGES
+  requirement_ids: [AGENT-HOSTED-IMAGES-20261211]
+  business_rule_ids: [AGENT-HOSTED-IMAGES-RULE-001, AGENT-HOSTED-IMAGES-RULE-002]
+  title: "Authorized uploads and idempotent version changes"
+  type: API-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: "Exercise public routes with two identities and a controlled deployment service."
+  preconditions:
+  - "A member owns a draft; an unrelated tenant has no resource access."
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: "Upload valid and invalid archives under the configured size boundary, using owner and foreign identities."
+    expected: "Only a valid authorized upload becomes available to bind. Failed uploads do not allocate deployable resources."
+  - order: 2
+    action: "Test and publish an authorized draft twice with one operation key, then attempt a conflicting revision and a failed candidate."
+    expected: "The test result is visible to its owner. Identical requests return one operation. Stale and failed candidates leave the old release in service."
+  - order: 3
+    action: "Read and archive a pinned conversation using an unrelated identity, then the owner with and without an active task."
+    expected: "Only its owner can archive an idle conversation. Archiving retains readable history, releases the release pin, and blocks further execution."
+  expected_results:
+  - "Only a valid authorized upload becomes available to bind. Failed uploads do not allocate deployable resources."
+  - "The test result is visible to its owner. Identical requests return one operation. Stale and failed candidates leave the old release in service."
+  - "Only its owner can archive an idle conversation. Archiving retains readable history, releases the release pin, and blocks further execution."
+  forbidden_side_effects:
+  - No access to another principal's data, unintended execution, stale release activation or removal of retained resources.
+  contract:
+    protocol: HTTP JSON, binary upload and SSE
+    method: POST, PUT, GET
+    endpoint: /api/agent/hosted_drafts and scoped Agent resources
+    request_expectations: [Verified tenant identity, bounded archive, expected draft revision and stable operation key]
+    response_expectations: [Private status, stable receipt, conflict on stale revision and no release on failure]
+  acceptance:
+  - id: AC-01
+    description: "Only a valid authorized upload becomes available to bind. Failed uploads do not allocate deployable resources."
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: "The test result is visible to its owner. Identical requests return one operation. Stale and failed candidates leave the old release in service."
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: "Only the owner of an idle hosted conversation can release its pin while retaining readable history."
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]

@@ -362,6 +362,8 @@ async def export_agent_by_agent_id(
     agent_info = search_agent_info_by_agent_id(
         agent_id=agent_id, tenant_id=tenant_id, version_no=version_no
     )
+    if agent_info.get("execution_mode") == "hosted":
+        raise ForbiddenError("Hosted executables are distributed as images")
     agent_relation_in_db = query_sub_agents_id_list(
         main_agent_id=agent_id, tenant_id=tenant_id, version_no=version_no
     )

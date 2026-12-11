@@ -191,6 +191,10 @@ def check_agent_availability(
         agent_info = search_agent_info_by_agent_id(agent_id, tenant_id)
     if not agent_info:
         return False, [AgentUnavailableReason.AGENT_NOT_FOUND]
+    if agent_info.get("execution_mode") == "hosted":
+        if agent_info.get("hosted_status") == "stopped":
+            return False, [AgentUnavailableReason.HOSTED_STOPPED]
+        return True, []
     if read_context is None:
         tools = search_tools_for_sub_agent(agent_id=agent_id, tenant_id=tenant_id)
     else:

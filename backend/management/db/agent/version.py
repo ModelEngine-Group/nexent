@@ -255,7 +255,8 @@ def query_published_discovery_snapshots(
         return {}
     columns = [
         AgentInfo.agent_id, AgentInfo.name, AgentInfo.display_name, AgentInfo.create_time,
-        AgentInfo.is_main_agent, AgentInfo.model_ids,
+        AgentInfo.is_main_agent, AgentInfo.model_ids, AgentInfo.execution_mode,
+        AgentInfo.hosted_binding["status"].astext.label("hosted_status"),
     ]
     if include_search_fields:
         columns.extend([AgentInfo.author, AgentInfo.description])
@@ -282,7 +283,7 @@ def query_published_discovery_cards(
         rows = (
             session.query(
                 AgentInfo.tenant_id, AgentInfo.agent_id, AgentInfo.name, AgentInfo.display_name,
-                AgentInfo.description, AgentInfo.author, AgentInfo.is_new,
+                AgentInfo.description, AgentInfo.author, AgentInfo.is_new, AgentInfo.execution_mode,
             )
             .filter(
                 tuple_(AgentInfo.tenant_id, AgentInfo.agent_id, AgentInfo.version_no).in_(page_keys),
@@ -458,6 +459,10 @@ def update_version_status(
                 AgentVersion.tenant_id == tenant_id,
                 AgentVersion.version_no == version_no,
                 AgentVersion.delete_flag == "N",
+                ~select(AgentInfo.agent_id).where(
+                    AgentInfo.agent_id == agent_id, AgentInfo.tenant_id == tenant_id, AgentInfo.version_no == 0,
+                    AgentInfo.execution_mode == "hosted",
+                ).exists(),
             )
             .values(status=status, updated_by=updated_by, update_time=func.now())
         )
@@ -498,6 +503,10 @@ def update_version(
                 AgentVersion.tenant_id == tenant_id,
                 AgentVersion.version_no == version_no,
                 AgentVersion.delete_flag == "N",
+                ~select(AgentInfo.agent_id).where(
+                    AgentInfo.agent_id == agent_id, AgentInfo.tenant_id == tenant_id, AgentInfo.version_no == 0,
+                    AgentInfo.execution_mode == "hosted",
+                ).exists(),
             )
             .values(**update_values)
         )

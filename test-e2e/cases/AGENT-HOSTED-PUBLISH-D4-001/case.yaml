@@ -1,0 +1,54 @@
+schema_version: '1.0'
+stage: D4
+module: HOSTED-AGENTS
+case:
+  case_id: AGENT-HOSTED-PUBLISH-D4-001
+  feature_id: AGENT-HOSTED-IMAGES
+  requirement_ids: [AGENT-HOSTED-IMAGES-20261211]
+  business_rule_ids: [AGENT-HOSTED-IMAGES-RULE-001, AGENT-HOSTED-IMAGES-RULE-002, AGENT-HOSTED-IMAGES-RULE-003]
+  title: "Upload, test and publish a hosted Agent in the browser"
+  type: E2E
+  priority: P0
+  status: active
+  automation: automated
+  objective: "Exercise the visible publisher journey and the published main-chat entry."
+  preconditions:
+  - "A logged-in publisher with a valid reference archive and a second release."
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: "Create a hosted draft, upload the archive and run a test prompt."
+    expected: "The page reports validation success, shows the answer and leaves the Agent as a draft."
+  - order: 2
+    action: "Publish, reopen the page and start a chat from the published list."
+    expected: "The ready version is shown and the user can ask two related questions."
+  - order: 3
+    action: "Upload a new version, inspect deployment state, roll back and open a new conversation."
+    expected: "The new conversation uses the rollback target. Historical messages remain readable."
+  expected_results:
+  - "The page reports validation success, shows the answer and leaves the Agent as a draft."
+  - "The ready version is shown and the user can ask two related questions."
+  - "The new conversation uses the rollback target. Historical messages remain readable."
+  forbidden_side_effects:
+  - No access to another principal's data, unintended execution, stale release activation or removal of retained resources.
+  actor: Authorized tenant member
+  journey: [Create a hosted draft, upload, test, publish, open main chat, upgrade and roll back]
+  final_business_result: [The published version is usable from the normal chat page and can be restored from version history.]
+  failure_evidence: [Browser trace, screenshot and sanitized operation receipts.]
+  acceptance:
+  - id: AC-01
+    description: "The page reports validation success, shows the answer and leaves the Agent as a draft."
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: "The ready version is shown and the user can ask two related questions."
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: "The new conversation uses the rollback target. Historical messages remain readable."
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]

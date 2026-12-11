@@ -436,6 +436,7 @@ export type PersistedReplay =
   | { state: "terminal"; result: ChatModelRunResult };
 
 interface NexentRunConfig {
+  hostedAgent?: boolean;
   modelPreferenceScope?: string;
   threadId?: string;
   onServerConversationId?: (serverId: string, initialQuestion?: string, titleManaged?: boolean) => void;
@@ -1770,7 +1771,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       ? structuredClone(custom.creationWorkbenchConfig)
       : undefined;
     const creatorTurn = custom?.turnModelControls ?? undefined;
-    const preferenceScope = custom?.modelPreferenceScope ?? unstable_threadId;
+    const preferenceScope = custom?.hostedAgent ? undefined : (custom?.modelPreferenceScope ?? unstable_threadId);
     const draftSnapshot = preferenceScope
       ? snapshotModelDrafts(preferenceScope)
       : {};
@@ -1945,7 +1946,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     if (isAgentDebug && modelIdFromCustom) {
       // Agent-debug mode: use the model from the compare panel selector
       requestBody.model_id = Number(modelIdFromCustom);
-    } else if (modelName) {
+    } else if (modelName && !custom?.hostedAgent) {
       // Normal mode: use the model from ModelContext
       requestBody.model_id = Number(modelName);
     }

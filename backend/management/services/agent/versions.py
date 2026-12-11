@@ -138,6 +138,8 @@ def publish_version_impl(
         agent_draft, tools_draft, relations_draft = query_agent_draft(agent_id, tenant_id, db_session=session)
         if not agent_draft:
             raise ValueError("Agent draft not found")
+        if agent_draft.get("execution_mode") == "hosted":
+            raise ValueError("hosted_operation_required")
         pin_unversioned_draft_collaborators(session, agent_id, tenant_id, user_id, relations_draft)
         require_collaborator_snapshots(session, tenant_id, relations_draft)
 
@@ -460,6 +462,10 @@ def _check_version_snapshot_availability(
     if not agent_info:
         return False, [AgentUnavailableReason.AGENT_NOT_FOUND]
 
+    if agent_info.get("execution_mode") == "hosted":
+        stopped = agent_info.get("hosted_status") == "stopped"
+        return not stopped, [AgentUnavailableReason.HOSTED_STOPPED] if stopped else []
+
     # Check model availability
     model_ids = agent_info.get('model_ids') or []
     if not model_ids:
@@ -506,6 +512,9 @@ def rollback_version_impl(
      target_relations) = query_agent_snapshot(agent_id, tenant_id, target_version_no)
     if not target_agent:
         raise ValueError(f"Agent snapshot for version {target_version_no} not found")
+
+    if target_agent.get("execution_mode") == "hosted":
+        raise ValueError("hosted_operation_required")
 
     # Ensure the draft still exists before attempting an in-place restore.
     draft_agent, _, _ = query_agent_draft(agent_id, tenant_id)
@@ -615,8 +624,12 @@ def delete_version_impl(
     _ensure_system_agent_mutation_allowed(agent_id, tenant_id)
 
     with get_db_session() as session:
-        lock_agent_versions(session, agent_id, tenant_id, 0)
-        lock_agent_versions(session, agent_id, tenant_id, version_no)
+        drafts = lock_agent_versions(session, agent_id, tenant_id, 0)
+        versions = lock_agent_versions(session, agent_id, tenant_id, version_no)
+        if drafts and drafts[0].execution_mode == "hosted":
+            from management.services.agent.hosted.retention import guard_deletion
+
+            guard_deletion(session, drafts[0], versions, user_id)
         # Check if version exists
         version = search_version_by_version_no(agent_id, tenant_id, version_no, db_session=session)
         if not version:
@@ -1001,6 +1014,9 @@ def _collect_published_agents(
         if not can_edit_all:
             agent_group_ids = set(convert_string_to_list(agent.get("group_ids")))
             is_creator = str(agent.get("created_by")) == str(user_id)
+            if (not is_creator and agent.get("execution_mode") == "hosted"
+                    and agent.get("ingroup_permission") == "PRIVATE"):
+                continue
             if not is_creator and len(user_group_ids.intersection(agent_group_ids)) == 0:
                 continue
 
@@ -1158,6 +1174,7 @@ def _list_published_agents_sync(tenant_id: str, user_id: str, agent_id: int | No
 
             simple_agent_list.append({
                 "agent_id": agent.get("agent_id"),
+                **({"execution_mode": "hosted"} if agent.get("execution_mode") == "hosted" else {}),
                 "name": agent.get("name") if agent.get("name") else agent.get("display_name"),
                 "display_name": agent.get("display_name") if agent.get("display_name") else agent.get("name"),
                 "description": agent.get("description"),

@@ -93,7 +93,11 @@ class TestConfigAppRouterConfiguration:
             def __init__(self, lifespan=None):
                 self.included_routers = []
                 self.get_routes = []
+                self.handlers = {}
                 self.lifespan = lifespan
+
+            def add_exception_handler(self, kind, callback):
+                self.handlers[kind] = callback
 
             def on_event(self, _event):
                 return lambda handler: handler
@@ -128,6 +132,9 @@ class TestConfigAppRouterConfiguration:
             "management.api.identity.gateway_identity": {"router": APIRouter()},
             "management.api.northbound": {"router": APIRouter(), "a2a_router": APIRouter()},
             "management.api.agent.agent": {"agent_config_router": APIRouter()},
+            "management.api.agent.hosted": {"router": APIRouter(), "HostedError": ValueError,
+                                             "hosted_error_handler": AsyncMock()},
+            "management.services.agent.hosted.operations": {"reconcile": AsyncMock()},
             "management.api.agent.conversation_run": {"router": APIRouter()},
             "management.api.agent.conversation_ingress": {"router": APIRouter()},
             "management.api.agent.northbound_ingress": {"router": APIRouter()},
@@ -233,6 +240,7 @@ class TestConfigAppRouterConfiguration:
         const_module.ENABLE_AIDP_KNOWLEDGE = False
         const_module.ENABLE_AGENT_WORKBENCH = False
         const_module.IS_SPEED_MODE = False
+        const_module.HOSTED_AGENTS_ENABLED = recovery_mode == "fixed_replicas"
         const_module.RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS = 1
         const_module.NEXENT_RECOVERY_MODE = recovery_mode
         monkeypatch.setitem(sys.modules, "contracts.constants.environment", const_module)
@@ -367,6 +375,8 @@ class TestConfigAppRouterConfiguration:
             for registered in config_app.app.included_routers
             for retired in (retired_router,)
         )
+        assert router_modules["management.api.agent.hosted"]["router"] in config_app.app.included_routers
+        assert config_app.app.handlers[ValueError] is router_modules["management.api.agent.hosted"]["hosted_error_handler"]
         assert api_key_router in config_app.app.included_routers
         assert router_modules["management.api.file.storage"]["router"] in config_app.app.included_routers
         for router in router_modules["management.api.northbound"].values():
@@ -402,6 +412,8 @@ class TestConfigAppRouterConfiguration:
         ):
             asyncio.run(exercise_lifespan())
 
+        hosted_reconcile = router_modules["management.services.agent.hosted.operations"]["reconcile"]
+        assert hosted_reconcile.await_count == int(const_module.HOSTED_AGENTS_ENABLED)
         shutdown_creators.assert_awaited_once_with(timeout=1)
         assert config_app.app.lifespan is config_app.config_lifespan
         migration.migrate_legacy_outlets.assert_called_once_with()

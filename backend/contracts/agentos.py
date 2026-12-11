@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, PositiveInt, field_validator, model_serializer, model_validator
 
+from contracts.hosted_agent import HostedDeploymentSpec
 from contracts.model import WorkbenchGenerationConfig
 from contracts.runtime_metadata import validate_runtime_metadata
 
@@ -87,6 +88,7 @@ class EvaluationAgentRun(BaseModel):
 
 class AgentOperation(str, Enum):
     RUN = NAMESPACE + "v1/agent/run"
+    HOSTED_OPERATION = NAMESPACE + "v1/hosted/operation"
     RUN_EPHEMERAL = NAMESPACE + "v1/agent/run-ephemeral"
     APPLY_CREATOR_PROMPT = NAMESPACE + "v1/creator/apply-prompt"
     EVALUATION_CASE = NAMESPACE + "v1/agent/evaluation-case"
@@ -171,11 +173,18 @@ class AgentResourceVersions(RunSpecModel):
     workbench_config_version: int | None = Field(default=None, ge=0)
 
 
+class HostedResourceVersions(RunSpecModel):
+    mode: Literal["hosted"]
+    agent_id: PositiveInt
+    agent_version_no: PositiveInt
+    deployment_id: str = Field(pattern=RUN_ID_PATTERN)
+
+
 class AgentRunState(AgentRunReference):
     status: Literal["starting", "running", "completed", "failed", "stopped"]
     latest_event_id: str | None = Field(pattern=EVENT_ID_PATTERN)
     cancellation_requested: bool
-    resource_versions: AgentResourceVersions | None = None
+    resource_versions: AgentResourceVersions | HostedResourceVersions | None = None
     assistant_message_id: PositiveInt | None = None
 
 
@@ -757,10 +766,22 @@ class PreparedAgentRun(AgentRunSpec, PreparedConversationScope):
     """Execute an authorized snapshot for an existing conversation."""
 
 
+class PreparedHostedAgentRun(PreparedConversationScope):
+    """Run a hosted version without constructing native models or tools."""
+
+    mode: Literal["hosted"]
+    deployment: HostedDeploymentSpec
+    input: RunInput
+    language: Literal["zh", "en"] = "zh"
+
+
+PreparedConversationRun = Annotated[PreparedAgentRun | PreparedHostedAgentRun, Field(discriminator="mode")]
+
+
 class PreparedConversationIngress(RunSpecModel):
     """Authorized input and response metadata for a Runtime conversation entrypoint."""
 
-    snapshot: PreparedAgentRun
+    snapshot: PreparedConversationRun
     created: bool
     opening_events: list[dict[str, JsonValue]]
     workbench_version: PositiveInt | None = None

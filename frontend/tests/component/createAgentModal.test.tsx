@@ -8,6 +8,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { hostedCapability, createHostedDraft } from "@/services/hostedAgentService";
 import CreateAgentModal from "@/components/agent/CreateAgentModal";
 import {
   checkAgentNameConflictBatch,
@@ -50,8 +51,10 @@ vi.mock("next/navigation", async (importOriginal) => ({
 }));
 
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
-  useAuthorizationContext: () => ({ user: { email: "test@example.com" } }),
+  useAuthorizationContext: () => ({ user: { id: "member", tenantId: "tenant", email: "test@example.com" } }),
 }));
+
+vi.mock("@/services/hostedAgentService", () => ({hostedCapability:vi.fn(), createHostedDraft:vi.fn()}));
 
 vi.mock("@/services/agentConfigService", () => ({
   checkAgentNameConflictBatch: vi.fn(),
@@ -100,6 +103,7 @@ function mount(open = true) {
 describe("CreateAgentModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(hostedCapability).mockResolvedValue({hosted_agents_enabled:false});
     vi.mocked(fetchAgentList).mockResolvedValue({
       success: true,
       message: "success",
@@ -117,8 +121,24 @@ describe("CreateAgentModal", () => {
     } as never);
   });
 
+  it("creates a hosted draft only when the authenticated capability is enabled", async () => {
+    vi.mocked(hostedCapability).mockResolvedValue({hosted_agents_enabled:true});
+    vi.mocked(createHostedDraft).mockResolvedValue({agent_id:91,draft_revision:1});
+    const operator=userEvent.setup();
+    const {onCreated}=mount();
+    await operator.click(await screen.findByRole("radio",{name:"hostedAgent.title"}));
+    await operator.type(screen.getByPlaceholderText("我的智能体02"),"DSH");
+    await operator.type(screen.getByRole("textbox",{name:"hostedAgent.description"}),"Project helper");
+    expect(screen.queryByText(apiAgent.display_name!)).not.toBeInTheDocument();
+    await operator.click(screen.getByRole("button",{name:"创建"}));
+    await waitFor(()=>expect(onCreated).toHaveBeenCalledWith({agentId:91,displayName:"DSH"}));
+    expect(createHostedDraft).toHaveBeenCalledWith("DSH","Project helper");
+    expect(updateAgentInfo).not.toHaveBeenCalled();
+  });
+
   it("renders API-only templates with the existing high-fidelity dimensions", async () => {
     mount();
+    expect(screen.queryByRole("radio", {name:"hostedAgent.title"})).not.toBeInTheDocument();
     expect(await screen.findByText(apiAgent.display_name!)).toHaveClass(
       "font-medium"
     );

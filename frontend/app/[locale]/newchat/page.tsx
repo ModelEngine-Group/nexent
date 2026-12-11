@@ -56,7 +56,10 @@ import {
   useBindConversationModelThread,
 } from "@/features/model-controls/ConversationModelControlsProvider";
 import { ConversationLoadingBoundary } from "./components/ConversationLoadingBoundary";
-import { message } from "antd";
+import { Button, message, Typography } from "antd";
+import { archiveHostedSession, getHostedSession } from "@/services/hostedAgentService";
+import { hostedAgentError } from "@/lib/hostedAgentError";
+import { useConfirmModal } from "@/hooks/useConfirmModal";
 import type { Agent } from "@/types/agentConfig";
 import log from "@/lib/logger";
 import { ConversationTitleGuard } from "@/lib/conversationTitle";
@@ -73,7 +76,7 @@ import {
 } from "./deletedAgentHistory";
 import { isDictationConfigured } from "@/lib/dictationConfig";
 import { conversationService } from "@/services/conversationService";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createConversationDetailLoader } from "@/lib/conversationDetails";
 import type { ConversationDetailLoader } from "@/types/conversation";
 import { getWorkbenchPinStorageKey } from "./assistant-ui/thread-pins";
@@ -539,6 +542,25 @@ const HomeContent: FC<{
   const restoredSidebarAgent = restoredAgentId === lookupAgentId ? historyAgent.data : null;
   const isLoadingAgents = isLoadingStartupAgent || historyAgent.isLoading;
   const sidebarSelectedAgent = selectedAgent ?? restoredSidebarAgent;
+  const isHosted = selectedAgent?.execution_mode === "hosted";
+  const {confirm: confirmArchive}=useConfirmModal();
+  const isTurnRunning = useAuiState(s=>s.thread.isRunning);
+  const hostedAgentId=Number(selectedAgent?.id);
+  const hostedConversationId=Number(activeConversationId);
+  const hasHostedSession=isHosted && Number.isInteger(hostedConversationId) && hostedConversationId>0;
+  const sessionKey=["hosted-session",identity,hostedAgentId,hostedConversationId];
+  const hostedSession=useQuery({
+    queryKey:sessionKey,
+    queryFn:({signal})=>getHostedSession(hostedAgentId,hostedConversationId,signal),
+    enabled:hasHostedSession && !isTurnRunning,
+    retry:false,
+  });
+  const archive=useMutation({
+    mutationFn:({agent,conversation}:{agent:number;conversation:number})=>archiveHostedSession(agent,conversation),
+    onSuccess:(result,variables)=>queryClient.setQueryData(["hosted-session",identity,variables.agent,variables.conversation],result),
+    onError:error=>{message.error(hostedAgentError(error,t));},
+  });
+  const isArchived=hasHostedSession && hostedSession.data?.status==="archived";
   const [restoreFallbackReady, setRestoreFallbackReady] = useState(false);
   useEffect(() => {
     if (
@@ -919,13 +941,14 @@ const HomeContent: FC<{
     const applied = applyComposerRunConfig(runtime, activeThreadId, {
       firstSubmission: firstSubmissionHandle,
       ...(selectedAgent?.id ? { agentId: selectedAgent.id } : {}),
+      ...(isHosted ? { hostedAgent: true } : {}),
       ...(selectedAgent?.current_version_no
         ? {
             agentVersionNo: selectedAgent.current_version_no,
           }
         : {}),
       ...(activeConversationId ? { threadId: activeConversationId } : {}),
-      ...(knowledgeScope ? { knowledgeScope } : {}),
+      ...(!isHosted && knowledgeScope ? { knowledgeScope } : {}),
       ...(runtimeMetadataDirty ? { runtimeMetadata } : {}),
       ...(runtimeMetadataDirty && Number(activeConversationId) > 0
         ? { runtimeMetadataVersion }
@@ -938,7 +961,7 @@ const HomeContent: FC<{
         automationEntry &&
         (!hasServerConversation ||
           automationConversations.current.has(String(numericRemoteId))),
-      enablePlan: chatMode === "planning",
+      enablePlan: !isHosted && chatMode === "planning",
       ...(activeThreadId
         ? {
             onServerConversationId: (
@@ -962,6 +985,7 @@ const HomeContent: FC<{
   }, [
     runtime,
     selectedAgent,
+    isHosted,
     activeAgentId,
     threadReady,
     selectionVersion,
@@ -1153,11 +1177,19 @@ const HomeContent: FC<{
         <ConversationLoadingBoundary loading={!ready}>
           {firstSubmission.waiting && <FirstConversationRecovery {...firstSubmission} />}
           <Chat
-            readOnly={!ready || firstSubmission.waiting || firstSubmission.checking || isDeletedAgentSelection(selectedAgent)}
+            interactionContent={hasHostedSession && hostedSession.data?.status==="active" ? (
+              <div className="flex justify-end">
+                <Button type="text" size="small" disabled={isTurnRunning || archive.isPending} onClick={()=>confirmArchive({
+                  title:t("hostedAgent.archiveSession"),content:t("hostedAgent.archiveSessionConfirm"),
+                  onOk:()=>archive.mutate({agent:hostedAgentId,conversation:hostedConversationId}),
+                })}>{t("hostedAgent.archiveSession")}</Button>
+              </div>
+            ) : isArchived ? <Typography.Text type="secondary">{t("hostedAgent.archivedSession")}</Typography.Text> : undefined}
+            readOnly={!ready || isArchived || firstSubmission.waiting || firstSubmission.checking || isDeletedAgentSelection(selectedAgent)}
             readOnlyReason={
               isDeletedAgentSelection(selectedAgent)
                 ? t("chatInterface.deletedAgentReadOnly")
-                : undefined
+                : isArchived ? t("hostedAgent.archivedSession") : undefined
             }
             newChatDesign
             generatedTitle={
@@ -1174,15 +1206,16 @@ const HomeContent: FC<{
             onAgentSelected={(agent) => handleStartAgentConversation(Number(agent.id))}
             onBack={handleThreadBack}
             chatMode={chatMode}
-            onChatModeChange={handleChatModeChange}
-            inputTools={{ attachments: true, dictationConfigured: isDictationConfigured }}
+            onChatModeChange={isHosted ? undefined : handleChatModeChange}
+            showModelSelector={!isHosted}
+            inputTools={isHosted ? undefined : { attachments: true, dictationConfigured: isDictationConfigured }}
             knowledgeScope={knowledgeScope}
             knowledgePreview={knowledgePreview}
             onKnowledgeScopeChange={
-              knowledgeScopeReady ? handleKnowledgeScopeChange : undefined
+              !isHosted && knowledgeScopeReady ? handleKnowledgeScopeChange : undefined
             }
             runtimeMetadata={runtimeMetadata}
-            onRuntimeMetadataChange={handleRuntimeMetadataChange}
+            onRuntimeMetadataChange={isHosted ? undefined : handleRuntimeMetadataChange}
           />
         </ConversationLoadingBoundary>
       </div>

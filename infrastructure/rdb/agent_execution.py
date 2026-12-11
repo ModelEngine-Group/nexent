@@ -292,7 +292,8 @@ def renew_execution_leases() -> None:
 
 
 def _recover_row(session, row):
-    status = "stopped" if row.cancellation_requested else "failed"
+    hosted = (row.resource_versions or {}).get("mode") == "hosted"
+    status = "stopped" if row.cancellation_requested and not hosted else "failed"
     if row.assistant_message_id is not None:
         message = session.scalar(select(ConversationMessage).where(
             ConversationMessage.message_id == row.assistant_message_id,

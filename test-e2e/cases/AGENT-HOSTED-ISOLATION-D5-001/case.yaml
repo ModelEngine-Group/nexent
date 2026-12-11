@@ -1,0 +1,56 @@
+schema_version: '1.0'
+stage: D5
+module: HOSTED-AGENTS
+case:
+  case_id: AGENT-HOSTED-ISOLATION-D5-001
+  feature_id: AGENT-HOSTED-IMAGES
+  requirement_ids: [AGENT-HOSTED-IMAGES-20261211]
+  business_rule_ids: [AGENT-HOSTED-IMAGES-RULE-001, AGENT-HOSTED-IMAGES-RULE-003, AGENT-HOSTED-IMAGES-RULE-004]
+  title: "Recovery and user isolation survive deployment failures"
+  type: RELIABILITY
+  priority: P0
+  status: active
+  automation: automated
+  objective: "Check isolation, stale operations and cleanup on real Docker, including Engine 18.09 / API 1.39."
+  preconditions:
+  - "Dedicated disposable Docker node, two user scopes and persistent platform-owned volumes."
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: "Run both users with the same relative filename, then cancel only the first task and restart its container."
+    expected: "Each user reads only its own file. The other task is unaffected and the restarted instance can recover its saved state."
+  - order: 2
+    action: "Interrupt a candidate publication and replay a late ready result after the draft changes, then stop and delete eligible resources."
+    expected: "Only the old ready release accepts new conversations. No live volume is deleted and all unreferenced test resources are reclaimed."
+  - order: 3
+    action: "Run import, readiness, invocation and cleanup on the minimum supported Docker engine."
+    expected: "All required operations complete using API 1.39 on Engine 18.09."
+  expected_results:
+  - "Each user reads only its own file. The other task is unaffected and the restarted instance can recover its saved state."
+  - "Only the old ready release accepts new conversations. No live volume is deleted and all unreferenced test resources are reclaimed."
+  - "All required operations complete using API 1.39 on Engine 18.09."
+  forbidden_side_effects:
+  - No access to another principal's data, unintended execution, stale release activation or removal of retained resources.
+  risk_type: RELIABILITY
+  risk: Cross-principal access, loss of sessions, unintended duplicate execution or incompatible deployment.
+  condition: [Concurrent users, runtime or container restart, stale candidate and oldest supported engine]
+  metrics: [Unauthorized reads, duplicate invocations, affected peer tasks, leaked owned resources and minimum engine version]
+  thresholds: [Zero unauthorized reads or duplicate executions, zero orphan owned containers after cleanup]
+  recovery_expectations: [Correct version remains usable and retained workspace contents match before restart.]
+  acceptance:
+  - id: AC-01
+    description: "Each user reads only its own file. The other task is unaffected and the restarted instance can recover its saved state."
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: "Only the old ready release accepts new conversations. No live volume is deleted and all unreferenced test resources are reclaimed."
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: "All required operations complete using API 1.39 on Engine 18.09."
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]
