@@ -12,6 +12,9 @@
 - D3 [NL2A-CONFIG-D3-001](../../cases/NL2A-CONFIG-D3-001/case.yaml) · active
 - D3 [NL2A-COVERAGE-D3-001](../../cases/NL2A-COVERAGE-D3-001/case.yaml) · active
 - D3 [NL2A-INPUT-D3-001](../../cases/NL2A-INPUT-D3-001/case.yaml) · active
+- D3 [NL2A-MCP-CREATE-D3-001](../../cases/NL2A-MCP-CREATE-D3-001/case.yaml) · active
+- D3 [NL2A-SKILL-CREATE-D3-001](../../cases/NL2A-SKILL-CREATE-D3-001/case.yaml) · active
+- D3 [NL2A-SKILL-IMPORT-D3-001](../../cases/NL2A-SKILL-IMPORT-D3-001/case.yaml) · active
 - D4 [NL2A-PROMPT-D4-001](../../cases/NL2A-PROMPT-D4-001/case.yaml) · active
 - D4 [NL2A-WORKFLOW-D4-001](../../cases/NL2A-WORKFLOW-D4-001/case.yaml) · active
 - D4 [RESOURCE-CONFIG-JOURNEY-D4-001](../../cases/RESOURCE-CONFIG-JOURNEY-D4-001/case.yaml) · active

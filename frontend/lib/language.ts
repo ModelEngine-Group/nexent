@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { usePathname } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { withBasePath, withoutBasePath } from "@/lib/basePath";
@@ -19,7 +21,7 @@ export const useLanguageSwitch = () => {
     const newPath = withBasePath('/' + segments.join('/'));
     
     // Force a full page reload to ensure proper language switching and component refresh
-    window.location.href = newPath;
+    window.location.href = newPath + window.location.search + window.location.hash;
   };
 
   // Get the opposite language for switching (used in main page)

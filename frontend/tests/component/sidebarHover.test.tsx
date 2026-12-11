@@ -159,7 +159,7 @@ test("uses homepage title and logo instead of system branding", () => {
   expect(home).not.toHaveTextContent("System brand");
   expect(home.querySelector("img")).toHaveAttribute(
     "src",
-    "/home-logo.png?v=abc"
+    "/api/web_branding/assets/home-logo.png?v=abc"
   );
   expect(home.querySelector("img")).toHaveClass("w-10", "h-10");
 });
@@ -177,7 +177,7 @@ test("reads legacy homepage values but explicit empty settings clear them", () =
   expect(home).toHaveTextContent("Legacy home");
   expect(home.querySelector("img")).toHaveAttribute(
     "src",
-    "/browser-tab-logo.png?v=abc"
+    "/api/web_branding/assets/browser-tab-logo.png?v=abc"
   );
   act(() =>
     useGlobalConfigStore
@@ -187,7 +187,7 @@ test("reads legacy homepage values but explicit empty settings clear them", () =
   expect(home).toHaveTextContent("");
   expect(home.querySelector("img")).toHaveAttribute(
     "src",
-    "/modelengine-logo.png"
+    "/api/web_branding/assets/modelengine-logo.png"
   );
 });
 
@@ -200,7 +200,7 @@ test("falls back to the system image when a homepage logo fails to load", () => 
     .getByRole("link", { name: "sidebar.homePage" })
     .querySelector("img")!;
   fireEvent.error(logo);
-  expect(logo).toHaveAttribute("src", "/modelengine-logo.png");
+  expect(logo).toHaveAttribute("src", "/api/web_branding/assets/modelengine-logo.png");
 });
 function setup(onPinnedChange?: (pinned: boolean) => void) {
   const result = render(<SideNavigation onPinnedChange={onPinnedChange} />);

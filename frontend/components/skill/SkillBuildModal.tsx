@@ -1218,7 +1218,7 @@ export default function SkillBuildModal({
         ) : (
           <div className="min-h-0 flex-1">{renderUploadTab()}</div>
         )}
-        <style jsx global>{`
+        <style>{`
           .skill-build-info-form:not(.skill-repository-editor-form)
             .ant-form-item-label {
             padding-bottom: 3px !important;

@@ -299,6 +299,29 @@ def test_persisted_trial_rejects_child_cycles_before_loading_tools(mocker):
     tools.assert_not_called()
 
 
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_persisted_agent_keeps_execution_protocol_out_of_shared_prompt(mocker, language):
+    mocker.patch.object(persisted, "read_tenant_context_policy", return_value=None)
+    mocker.patch.object(persisted, "get_config_snapshot", return_value={
+        "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS": 30,
+    })
+    mocker.patch.object(persisted, "read_child_agent_relations", return_value=[])
+    mocker.patch.object(persisted, "read_external_agent_bindings", return_value={})
+    mocker.patch.object(persisted, "_resolve_input_budget", return_value=(4096, None, None))
+    mocker.patch.object(persisted, "get_bound_model", return_value={})
+    business_prompt = "Use the caller's units. The documented token is <code>value</code>."
+    info = {"name": "persisted_prompt", "description": "Fixture", "prompt": business_prompt}
+
+    config = persisted._PersistedAgentPreparation(ACTOR, language).compile_agent(
+        7, 2, root_info=info, root_tools=[], root_skills=[],
+    )
+
+    context = {item.id: item.content for item in config.context_items}
+    assert business_prompt in context["system:duty"]["text"]
+    assert {"system:execution_flow", "system:code_norms", "system:final_answer_guidance"}.isdisjoint(context)
+    assert set(config.prompt_templates) == {"managed_agent"}
+
+
 def test_trial_knowledge_prompt_uses_only_authorized_indexes(mocker):
     read = mocker.patch.object(persisted, "read_knowledge_search_records", return_value=[
         {"tenant_id": ACTOR.tenant_id, "index_name": "visible", "knowledge_describe": "tenant facts"},

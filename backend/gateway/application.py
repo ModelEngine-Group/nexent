@@ -10,15 +10,18 @@ from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 
-from gateway.security.credentials import IdentityUnavailable, authorization_for, resolve_identity
-from gateway.security.delegation import DELEGATION_PATH, delegate_mcp
 from gateway.configuration import load_settings
 from gateway.exposure.middleware import ExposureMiddleware
 from gateway.exposure.registry import default_registry
+from gateway.identity.policy import is_agent_card_request
 from gateway.identity.protocol import IDENTITY_HEADER, IdentityError, sign_identity
+from gateway.proxy.browser_auth import AUTH_PATHS, forward_browser_auth, browser_error
 from gateway.proxy.http import forward_http
 from gateway.proxy.websocket import forward_websocket
-from gateway.routing import exposure_target, filtered_headers
+from gateway.routing import agent_card_public_base, exposure_target, filtered_headers
+from gateway.security.browser_session import BrowserSession
+from gateway.security.credentials import IdentityUnavailable, authorization_for, resolve_identity
+from gateway.security.delegation import DELEGATION_PATH, delegate_mcp
 
 
 class _NoCookies(DefaultCookiePolicy):
@@ -95,8 +98,22 @@ def create_gateway_app(*, settings=None, transport=None, upstreams=None, authent
 
     async def request_headers(connection, target):
         headers = filtered_headers(connection.headers.items(), request=True)
+        browser = connection.scope.get("gateway.browser")
+        if browser:
+            session = BrowserSession.from_request(connection, settings)
+            connection.scope["gateway.browser_session"] = session
+            # Session and refresh cookies are scoped to the Web entry, including on voice upgrades.
+            headers = [(k, v) for k, v in headers if k.lower() not in {"cookie", "authorization"}]
+            language = session.cookies.get("NEXT_LOCALE")
+            if language in {"en", "zh"}:
+                headers.append(("cookie", "NEXT_LOCALE=" + language))
+            if credential := authorization_for(connection):
+                headers.append(("authorization", credential))
         if authenticate:
             method = connection.scope.get("method", "GET")
+            public_base = None
+            if is_agent_card_request(method, connection.scope["path"]):
+                public_base = agent_card_public_base(connection)
             principal = await resolve_identity(connection, settings=settings,
                                                identity_lookup=connection.app.state.identity_lookup)
             match = connection.scope["gateway.exposure"]
@@ -109,10 +126,10 @@ def create_gateway_app(*, settings=None, transport=None, upstreams=None, authent
             # alias had to be translated here — real service names need no
             # special case.
             audience = target
-            token = sign_identity(principal, audience,
-                                  method, connection.url.path, connection.scope["query_string"], key=settings.signing_key())
+            token = sign_identity(principal, audience, method, connection.url.path, connection.scope["query_string"],
+                                  key=settings.signing_key(), public_base_url=public_base)
             headers.append((IDENTITY_HEADER, token))
-            if connection.scope["type"] == "http" and not connection.headers.get("authorization") and authorization_for(connection):
+            if not browser and connection.scope["type"] == "http" and not connection.headers.get("authorization") and authorization_for(connection):
                 headers.append(("authorization", authorization_for(connection)))
         return headers
 
@@ -134,9 +151,17 @@ def create_gateway_app(*, settings=None, transport=None, upstreams=None, authent
         try:
             headers = await request_headers(request, target)
         except IdentityError:
+            if request.scope["gateway.exposure"].path == "/api/config/project-config":
+                return JSONResponse({"message": "Super admin access required"}, status_code=403)
+            if request.scope.get("gateway.browser") and request.scope["gateway.exposure"].path in AUTH_PATHS:
+                return browser_error(request, 401, "Invalid or missing credentials")
             return JSONResponse({"message": "Invalid or missing credentials"}, status_code=401)
         except IdentityUnavailable:
+            if request.scope.get("gateway.browser") and request.scope["gateway.exposure"].path in AUTH_PATHS:
+                return browser_error(request, 503, "Identity service unavailable")
             return JSONResponse({"message": "Identity service unavailable"}, status_code=503)
+        if request.scope.get("gateway.browser") and request.scope["gateway.exposure"].path in AUTH_PATHS:
+            return await forward_browser_auth(request, url, headers, request.app.state.client)
         return await forward_http(request, url, headers, request.app.state.client)
 
     @app.websocket("/{path:path}")

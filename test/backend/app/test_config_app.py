@@ -147,6 +147,7 @@ class TestConfigAppRouterConfiguration:
             "management.api.skill.skill_repository": {"skill_repository_router": APIRouter()},
             "management.api.repository.reviews": {"router": APIRouter()},
             "management.api.configuration.config_sync": {"router": APIRouter()},
+            "management.api.configuration.web_branding": {"router": APIRouter()},
             "management.api.knowledge_base.datamate": {"router": APIRouter()},
             "management.api.knowledge_base.vectordatabase": {"router": APIRouter()},
             "management.api.knowledge_base.dify": {"router": APIRouter()},

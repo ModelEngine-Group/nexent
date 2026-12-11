@@ -1,0 +1,26 @@
+schema_version: '1.0'
+change:
+  change_id: A2A-PUBLISHED-CARD-AUTH-20261209
+  change_type: requirement
+  requirement_id: A2A-PUBLISHED-CARD-AUTH-20261209
+  title: 在 Nexent 发布的 Agent Card 中声明调用凭据
+  description: 默认卡片可匿名发现，通过 HTTP Bearer 方案描述实际调用所需的 Nexent API Key。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [V5-PW-A2A-PUBLISH-01]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [PW-A2A-PUBLISH-01]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 生成卡片的服务测试覆盖默认声明及已有卡片自定义字段。
+    behaviors:
+    - 默认认证要求引用卡片声明的 Nexent API Key Bearer 方案。
+    test_selectors:
+    - test/backend/services/test_a2a_server_service_agent_card.py
+  notes: 发布 D4 在专用环境创建智能体，独立客户端匿名获取卡片，读取声明并携带测试 API Key 调用。用例清理本次创建的智能体和 API Key。

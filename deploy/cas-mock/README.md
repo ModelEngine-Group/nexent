@@ -29,7 +29,7 @@ CAS_ENABLED=true
 CAS_SERVER_URL=http://localhost:3001/cas
 CAS_INTERNAL_SERVER_URL=http://host.docker.internal:3001/cas
 CAS_VALIDATE_PATH=/p3/serviceValidate
-CAS_CALLBACK_BASE_URL=http://localhost:30000
+CAS_CALLBACK_BASE_URL=http://localhost:3000
 CAS_LOGIN_MODE=button
 CAS_USER_ATTRIBUTE=uid
 CAS_EMAIL_ATTRIBUTE=email
@@ -42,7 +42,7 @@ CAS_LOGOUT_URL=/logout
 CAS_SSL_VERIFY=true
 ```
 
-`CAS_CALLBACK_BASE_URL` 要改成浏览器实际访问 Nexent 的地址。本地前端使用 `http://localhost:30001` 时就填写该地址；如果使用 Docker Compose 的 `3000:3000` 映射或部署脚本的 NodePort，则填写实际的访问地址。
+`CAS_CALLBACK_BASE_URL` 填写浏览器实际访问 Nexent 的地址。HTTP 部署使用 `http://主机:3000`，HTTPS 部署使用 `https://证书中的域名:3000`。
 
 ## 验证
 

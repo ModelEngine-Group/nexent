@@ -2,6 +2,7 @@
 
 import path from "node:path";
 import { defineConfig } from "vitest/config";
+import { spaTestAliases } from "./spa/aliases.mjs";
 
 export default defineConfig({
   oxc: {
@@ -9,6 +10,7 @@ export default defineConfig({
   },
   resolve: {
     alias: [
+      ...spaTestAliases,
       {
         find: "@/app/i18n",
         replacement: path.resolve(__dirname, "tests/component/i18nStub.ts"),

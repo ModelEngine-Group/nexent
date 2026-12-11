@@ -49,6 +49,8 @@ UNSTRUCTURED_DEFAULT_MODEL_INITIALIZE_PARAMS_JSON_PATH = os.getenv('UNSTRUCTURED
 MAX_KNOWLEDGE_FILE_SIZE_MB = parse_positive_int(os.getenv('MAX_KNOWLEDGE_FILE_SIZE_MB'), 'MAX_KNOWLEDGE_FILE_SIZE_MB', 100)
 MAX_KNOWLEDGE_FILE_SIZE_BYTES = MAX_KNOWLEDGE_FILE_SIZE_MB * 1024 * 1024
 UPLOAD_FOLDER = os.getenv('UPLOAD_FOLDER', 'uploads')
+PROJECT_CONFIG_DIR = Path(os.getenv('PROJECT_CONFIG_DIR') or Path(UPLOAD_FOLDER) / 'project-config')
+FILE_UPLOAD_SIZE_LIMIT = os.getenv('FILE_UPLOAD_SIZE_LIMIT', '10')
 AGENT_WORKSPACE_ROOT = os.getenv('AGENT_WORKSPACE_ROOT', '/mnt/nexent/workdir')
 NEXENT_SANDBOX_PROVIDER = os.getenv('NEXENT_SANDBOX_PROVIDER', 'docker').strip().lower()
 NEXENT_SANDBOX_ENABLED = os.getenv('NEXENT_SANDBOX_ENABLED', 'true').strip().lower() == 'true'
@@ -488,8 +490,11 @@ MODEL_ENGINE_ENABLED = os.getenv('MODEL_ENGINE_ENABLED')
 IS_DEPLOYED_BY_KUBERNETES = os.getenv('IS_DEPLOYED_BY_KUBERNETES', 'false').lower() == 'true'
 KUBERNETES_NAMESPACE = os.getenv('KUBERNETES_NAMESPACE', 'nexent')
 
-# Northbound API public base URL (used for A2A agent cards and external file proxy links)
-NORTHBOUND_EXTERNAL_URL = os.getenv('NORTHBOUND_EXTERNAL_URL', 'http://localhost:5013/api').rstrip('/')
+# Agent Cards use the request entry point unless an external URL is configured.
+_northbound_external_url = os.getenv('NORTHBOUND_EXTERNAL_URL')
+CONFIGURED_NORTHBOUND_EXTERNAL_URL = (_northbound_external_url or '').strip().rstrip('/')
+# File links retain their existing local default and support an explicitly empty base.
+NORTHBOUND_EXTERNAL_URL = 'http://localhost:5013/api' if _northbound_external_url is None else _northbound_external_url.rstrip('/')
 APP_VERSION = _resolve_app_version(version_file=os.getenv("APP_VERSION_FILE"))
 
 # =============================================================================

@@ -68,6 +68,7 @@ type LinkTarget = {
 type InstalledResource = {
   resource_type: "skill" | "mcp_server";
   resource_id: number;
+  user_confirmed?: boolean;
 };
 type McpInstallationStatus = "installed" | "disabled";
 
@@ -144,7 +145,10 @@ export function RequirementCoverageCard({
     string,
     McpInstallationStatus
   > | null>();
-  const [linked, setLinked] = useState<string[]>([]);
+  const [linked, setLinked] = useState<Record<string, boolean>>({});
+  const linkedResources = Object.values(linked);
+  const hasLinkedResources = linkedResources.length > 0;
+  const needsVerification = linkedResources.includes(false);
   const [manual, setManual] = useState<{
     target: LinkTarget;
     type: "skill" | "mcp_server";
@@ -340,9 +344,13 @@ export function RequirementCoverageCard({
         data
       );
       if (!response.ok) throw new Error("Installed resource was not linked");
-      setLinked((current) => [...current, targetKey(data)]);
+      setLinked((current) => ({
+        ...current,
+        [targetKey(data)]: data.user_confirmed === true,
+      }));
       setPendingLink(null);
       setInstallation(null);
+      if (data.user_confirmed) submit(!needsVerification);
     } catch {
       setInstallationError(true);
     } finally {
@@ -365,6 +373,7 @@ export function RequirementCoverageCard({
         ...target,
         resource_type: "mcp_server",
         resource_id: record.mcpId,
+        user_confirmed: Boolean(target.requirement_id),
       });
     } catch {
       setInstallationError(true);
@@ -387,19 +396,19 @@ export function RequirementCoverageCard({
     return (await response.json()) as InstallationAttemptResult;
   };
 
-  const submit = () => {
+  const submit = (refreshCoverage = false) => {
     if (locked || editing || !cardKey || !payload.state_version) return;
     setFailed(false);
     const result = {
       card_id: cardKey,
       state_version: payload.state_version,
-      requirements: rows,
+      ...(refreshCoverage ? {} : { requirements: rows }),
     };
     const action: Nl2AgentCardAction = {
       type: "nl2agent_card_action",
       subtype: payload.subtype,
       agent_id: payload.agent_id,
-      action: "confirm_requirements",
+      action: refreshCoverage ? "refresh_user_confirmed_coverage" : "confirm_requirements",
       result,
     };
     aui.thread().append({
@@ -418,7 +427,7 @@ export function RequirementCoverageCard({
       content: [
         {
           type: "text",
-          text: t("nl2agent.unified.update"),
+          text: refreshCoverage ? "" : t("nl2agent.unified.update"),
         },
       ],
       metadata: { custom: { nl2agentCardAction: action } },
@@ -629,9 +638,8 @@ export function RequirementCoverageCard({
                             ...target,
                             candidate_ref: resource.candidate_ref,
                           };
-                          const alreadyLinked = linked.includes(
-                            targetKey(installTarget)
-                          );
+                          const alreadyLinked =
+                            linked[targetKey(installTarget)] !== undefined;
                           const requirementId = target.requirement_id;
                           const repositoryMcp =
                             resource.candidate_ref.startsWith(
@@ -918,6 +926,7 @@ export function RequirementCoverageCard({
               ...manual.target,
               resource_type: "skill",
               resource_id,
+              user_confirmed: Boolean(manual.target.requirement_id),
             })
           }
         />
@@ -932,6 +941,7 @@ export function RequirementCoverageCard({
                 ...manual.target,
                 resource_type: "mcp_server",
                 resource_id: mcpId,
+                user_confirmed: Boolean(manual.target.requirement_id),
               });
             } else {
               void resolveCreatedMcp(manual.target, name);
@@ -992,7 +1002,7 @@ export function RequirementCoverageCard({
           )}
         </p>
       ) : null}
-      {!editingRequirements && !linked.length ? (
+      {!editingRequirements && !hasLinkedResources ? (
         binding.footer
       ) : (
         <footer className="flex justify-end border-t bg-muted/25 px-4 py-2.5">
@@ -1011,10 +1021,10 @@ export function RequirementCoverageCard({
             type="button"
             size="sm"
             className="h-7 gap-1.5 px-2.5 py-0 text-xs [&_svg]:size-3.5"
-            onClick={submit}
+            onClick={() => submit(hasLinkedResources && !needsVerification && !changed)}
             disabled={
               locked ||
-              (!changed && !linked.length) ||
+              (!changed && !hasLinkedResources) ||
               Boolean(editing) ||
               rows.length > 8 ||
               Boolean(
@@ -1035,7 +1045,7 @@ export function RequirementCoverageCard({
                     : "nl2agent.unified.noResources"
                 )
               : t(
-                  linked.length && !changed
+                  needsVerification && !changed
                     ? "nl2agent.unified.verify"
                     : "nl2agent.unified.update"
                 )}

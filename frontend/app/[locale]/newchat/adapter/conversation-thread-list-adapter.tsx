@@ -2,7 +2,10 @@
 
 "use client";
 
-import { formatNl2AgentActionSummary } from "../ui/nl2agent-action-summary";
+import {
+  formatNl2AgentActionSummary,
+  isCoverageRefreshAction,
+} from "../ui/nl2agent-action-summary";
 import { outputStatus } from "@/lib/nexentOutputStatus";
 import type { NexentOutputStatus } from "@/types/nexentOutput";
 
@@ -540,7 +543,9 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
               {
                 prompt_generation: action.action === "cancel" ? "Prompt replacement cancelled" : "Prompt application confirmed",
               };
-            text = summaries[action.subtype] || formatNl2AgentActionSummary(action.subtype);
+            text = isCoverageRefreshAction(action)
+              ? ""
+              : summaries[action.subtype] || formatNl2AgentActionSummary(action.subtype);
           }
         } catch {
           // Ordinary user text is not a structured card action.
@@ -1400,7 +1405,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       // An NL2Agent turn may consist only of an interactive card boundary.
       // Keep the message so its restored metadata can render the card.
       if (
-        (historicalNl2a || historicalWorkflowStates.length > 0 ||
+        (historicalCardAction || historicalNl2a || historicalWorkflowStates.length > 0 ||
           (msg.role === "assistant" && msg.status === "streaming")) &&
         content.length === 0
       ) {

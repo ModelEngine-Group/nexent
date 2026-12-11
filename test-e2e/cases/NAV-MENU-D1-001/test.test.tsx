@@ -25,7 +25,10 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ locale: state.locale }),
 }));
 vi.mock("next/link", () => ({ default: ({ children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a {...props}>{children}</a> }));
-vi.mock("@/components/providers/AuthorizationProvider", () => ({ useAuthorizationContext: () => ({ accessibleRoutes: state.routes }) }));
+vi.mock("@/components/providers/AuthorizationProvider", () => ({ useAuthorizationContext: () => ({
+  accessibleRoutes: state.routes,
+  canAccessRoute: (route: string) => state.routes.includes(route),
+}) }));
 vi.mock("@/components/providers/AuthenticationProvider", () => ({ useAuthenticationContext: () => ({ isAuthenticated: state.authenticated, openAuthPromptModal: state.prompt }) }));
 vi.mock("@/components/providers/deploymentProvider", () => ({ useDeployment: () => ({ isSpeedMode: state.speed, enableAgentWorkbench: state.workbench }) }));
 vi.mock("@/components/auth/avatarDropdown", () => ({ AvatarDropdown: () => <button>account</button> }));
