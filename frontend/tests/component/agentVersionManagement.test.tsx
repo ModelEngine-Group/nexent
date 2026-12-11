@@ -61,26 +61,39 @@ vi.mock("@/stores/agentStore", () => ({
   useAgentStore: (selector: (state: { currentAgentId: number }) => number) =>
     selector({ currentAgentId: 42 }),
 }));
-vi.mock("@/hooks/model/useModelList", () => ({
-  useModelList: () => ({
-    availableLlmModels: [
-      {
-        id: 11,
-        name: "default-model",
-        displayName: "Default Model",
-        type: "llm",
-        connect_status: "available",
-      },
-      {
-        id: 22,
-        name: "shared-model",
-        displayName: "Shared Model",
-        type: "llm",
-        connect_status: "available",
-      },
-    ],
-  }),
-}));
+vi.mock("@/hooks/model/useModelList", () => {
+  const models = [
+    {
+      id: 11,
+      name: "default-model",
+      displayName: "Default Model",
+      type: "llm",
+      connect_status: "available",
+    },
+    {
+      id: 22,
+      name: "shared-model",
+      displayName: "Shared Model",
+      type: "llm",
+      connect_status: "available",
+    },
+    {
+      id: 33,
+      name: "unprobed-model",
+      displayName: "Unprobed Model",
+      type: "llm",
+      connect_status: "not_detected",
+    },
+  ];
+  return {
+    useModelList: () => ({
+      llmModels: models,
+      availableLlmModels: models.filter(
+        ({ connect_status }) => connect_status === "available"
+      ),
+    }),
+  };
+});
 vi.mock("@/hooks/agent/useAgentVersionList", () => ({
   useAgentVersionList: () => ({
     agentVersionList: versions,
@@ -131,7 +144,11 @@ it("opens comparison from the drawer and sends a shared question to both version
     name: "Fixture Agent",
     description: "",
     model_name: "Fixture Model",
-    model_ids: [11],
+    model_ids: version.version_no === 1 ? [33, 11] : [22, 44],
+    model_names:
+      version.version_no === 1
+        ? ["Unprobed Model", "Default Model"]
+        : ["Shared Model", "Snapshot Model"],
     max_steps: 5,
     tenant_id: "fixture",
     enabled: true,
@@ -149,7 +166,17 @@ it("opens comparison from the drawer and sends a shared question to both version
     runConfig,
     messages,
   }) {
-    await (messages.length > 1 ? followup : answers).promise;
+    if (
+      messages
+        .at(-1)
+        ?.content.some(
+          (part) => part.type === "text" && part.text === "Follow-up question"
+        )
+    ) {
+      await followup.promise;
+    } else {
+      await answers.promise;
+    }
     yield {
       content: [
         {
@@ -214,10 +241,14 @@ it("opens comparison from the drawer and sends a shared question to both version
   }
   await waitFor(() => expect(input).toBeEnabled());
   const user = userEvent.setup();
-  const modelPicker = within(comparison.parentElement!).getByRole("combobox");
-  expect(modelPicker).toHaveTextContent("Default Model");
-  await user.click(modelPicker);
-  await user.click(await screen.findByText("Shared Model"));
+  const leftModelPicker = within(modal).getByRole("combobox", {
+    name: "agent.version.compareModelA",
+  });
+  const rightModelPicker = within(modal).getByRole("combobox", {
+    name: "agent.version.compareModelB",
+  });
+  expect(leftModelPicker).toHaveTextContent("Unprobed Model");
+  expect(rightModelPicker).toHaveTextContent("Shared Model");
   fireEvent.change(input, { target: { value: "Compare this question" } });
   fireEvent.click(
     within(modal).getByRole("button", { name: "chat.composer.send" })
@@ -237,7 +268,7 @@ it("opens comparison from the drawer and sends a shared question to both version
     expect.arrayContaining([
       {
         version: 1,
-        modelId: "22",
+        modelId: "33",
         content: [{ type: "text", text: "Compare this question" }],
       },
       {
@@ -258,10 +289,56 @@ it("opens comparison from the drawer and sends a shared question to both version
       })
     ).not.toBeInTheDocument()
   );
-  fireEvent.change(input, { target: { value: "Follow-up question" } });
+  await user.click(leftModelPicker);
+  const leftOptions = await within(modal).findByRole("listbox");
+  expect(within(leftOptions).getAllByRole("option")).toHaveLength(2);
+  expect(
+    within(leftOptions).queryByText("Shared Model")
+  ).not.toBeInTheDocument();
+  expect(
+    within(leftOptions).queryByText("Snapshot Model")
+  ).not.toBeInTheDocument();
+  await user.click(within(leftOptions).getByText("Default Model"));
+  expect(rightModelPicker).toHaveTextContent("Shared Model");
+  await user.click(rightModelPicker);
+  const rightOptions = await within(modal).findByRole("listbox");
+  expect(within(rightOptions).getAllByRole("option")).toHaveLength(2);
+  expect(
+    within(rightOptions).queryByText("Default Model")
+  ).not.toBeInTheDocument();
+  expect(
+    within(rightOptions).queryByText("Unprobed Model")
+  ).not.toBeInTheDocument();
+  await user.click(within(rightOptions).getByText("Snapshot Model"));
+  fireEvent.change(input, { target: { value: "Compare with overrides" } });
   fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
   await waitFor(() =>
     expect(remoteChatModelAdapter.run).toHaveBeenCalledTimes(4)
+  );
+  expect(
+    vi
+      .mocked(remoteChatModelAdapter.run)
+      .mock.calls.slice(2)
+      .map(([{ runConfig }]) => runConfig.custom)
+  ).toEqual([
+    expect.objectContaining({ agentVersionNo: 1, modelId: "11" }),
+    expect.objectContaining({ agentVersionNo: 2, modelId: "44" }),
+  ]);
+  await waitFor(() =>
+    expect(
+      within(modal).queryByRole("button", {
+        name: "chat.composer.stopGenerating",
+      })
+    ).not.toBeInTheDocument()
+  );
+  await user.click(leftModelPicker);
+  const reopenedLeftOptions = await within(modal).findByRole("listbox");
+  await user.click(within(reopenedLeftOptions).getByText("Unprobed Model"));
+  expect(rightModelPicker).toHaveTextContent("Snapshot Model");
+  fireEvent.change(input, { target: { value: "Follow-up question" } });
+  fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+  await waitFor(() =>
+    expect(remoteChatModelAdapter.run).toHaveBeenCalledTimes(6)
   );
   const stop = within(modal).getByRole("button", {
     name: "chat.composer.stopGenerating",
@@ -269,7 +346,15 @@ it("opens comparison from the drawer and sends a shared question to both version
   fireEvent.click(stop);
   const followupRequests = vi
     .mocked(remoteChatModelAdapter.run)
-    .mock.calls.slice(2);
+    .mock.calls.slice(4);
+  expect(followupRequests[0][0].runConfig.custom).toMatchObject({
+    agentVersionNo: 1,
+    modelId: "33",
+  });
+  expect(followupRequests[1][0].runConfig.custom).toMatchObject({
+    agentVersionNo: 2,
+    modelId: "44",
+  });
   expect(
     followupRequests.every(([options]) => options.abortSignal.aborted)
   ).toBe(true);

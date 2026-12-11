@@ -4017,6 +4017,8 @@
   "agent.version.compareBasicTitle": "基本信息对比",
   "agent.version.compareQaTitle": "问答对比",
   "agent.version.compareVersionA": "左侧版本",
+  "agent.version.compareModelA": "左侧模型",
+  "agent.version.compareModelB": "右侧模型",
   "agent.version.compareVersionB": "右侧版本",
   "agent.version.publish": "发布",
   "agent.version.status.disabled": "已禁用",

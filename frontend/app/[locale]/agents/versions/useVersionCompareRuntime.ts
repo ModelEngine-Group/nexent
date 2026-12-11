@@ -22,6 +22,10 @@ export function createVersionCompareAdapter(
       }
       const run = remoteChatModelAdapter.run({
         ...options,
+        context: {
+          ...options.context,
+          config: { ...options.context.config, modelName: undefined },
+        },
         runConfig: {
           ...options.runConfig,
           custom: {
@@ -173,7 +177,11 @@ export function useVersionCompareRuntime({
   ]);
 
   const runCompare = useCallback(
-    (question: string, modelId?: string, enablePlan = false) => {
+    (
+      question: string,
+      modelIds: { left?: string; right?: string },
+      enablePlan = false
+    ) => {
       const text = question.trim();
       if (
         !open ||
@@ -191,18 +199,21 @@ export function useVersionCompareRuntime({
         rightRuntime.thread.getState().isRunning
       )
         return false;
-      const runConfig = {
-        custom: {
-          modelId,
-          enablePlan,
-          modelPreferenceScope: leftRuntime.threads.getState().mainThreadId,
-        },
-      };
-      for (const runtime of [leftRuntime, rightRuntime]) {
+      const sides = [
+        { runtime: leftRuntime, modelId: modelIds.left },
+        { runtime: rightRuntime, modelId: modelIds.right },
+      ];
+      for (const { runtime, modelId } of sides) {
         runtime.thread.append({
           role: "user",
           content: [{ type: "text", text }],
-          runConfig,
+          runConfig: {
+            custom: {
+              ...(modelId !== undefined ? { modelId } : {}),
+              enablePlan,
+              modelPreferenceScope: runtime.threads.getState().mainThreadId,
+            },
+          },
         });
       }
       return true;

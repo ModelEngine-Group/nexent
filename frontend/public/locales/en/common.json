@@ -4229,6 +4229,8 @@
   "agent.version.compareBasicTitle": "Configuration Comparison",
   "agent.version.compareQaTitle": "Response Comparison",
   "agent.version.compareVersionA": "Left Version",
+  "agent.version.compareModelA": "Left model",
+  "agent.version.compareModelB": "Right model",
   "agent.version.compareVersionB": "Right Version",
   "agent.version.publish": "Publish",
   "agent.version.status.disabled": "Disabled",

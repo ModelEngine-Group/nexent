@@ -36,6 +36,10 @@ import type {
 import type { Agent } from "@/types/agentConfig";
 import { Thread } from "@/app/newchat/assistant-ui/thread";
 import { Composer, type ChatMode } from "@/app/newchat/assistant-ui/composer";
+import {
+  ModelSelector,
+  type ModelOption,
+} from "@/app/newchat/ui/model-selector";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { deriveModelOptions } from "@/features/model-controls/modelOptions";
 import { useModelList } from "@/hooks/model/useModelList";
@@ -90,9 +94,12 @@ export default function AgentVersionCompareModal({
 }: AgentVersionCompareModalProps) {
   const { t } = useTranslation("common");
   const [activeTab, setActiveTab] = useState("configuration");
-  const [preferredModelId, setPreferredModelId] = useState<string>();
+  const [preferredLeftModelId, setPreferredLeftModelId] = useState<string>();
+  const [preferredRightModelId, setPreferredRightModelId] = useState<string>();
+  const [modelPickerContainer, setModelPickerContainer] =
+    useState<HTMLDivElement | null>(null);
   const [chatMode, setChatMode] = useState<ChatMode>("execution");
-  const { availableLlmModels } = useModelList({ enabled: open });
+  const { llmModels } = useModelList({ enabled: open });
   const versionA = compareData?.data?.version_a;
   const versionB = compareData?.data?.version_b;
   const leftVersionNo =
@@ -381,14 +388,44 @@ export default function AgentVersionCompareModal({
     provide_run_summary: version?.provide_run_summary ?? false,
     tools: [],
   });
+  const leftAgent = toConversationAgent(leftVersionNo, versionA);
   const rightAgent = toConversationAgent(rightVersionNo, versionB);
-  const models = deriveModelOptions(rightAgent, availableLlmModels, "tenant");
-  const selectedModelId =
-    models.find(({ id }) => id === preferredModelId)?.id ??
-    models.find(({ id }) =>
-      rightAgent.model_ids?.some((modelId) => String(modelId) === id)
-    )?.id ??
-    models[0]?.id;
+  const catalogModels = deriveModelOptions(leftAgent, llmModels, "tenant");
+  const getModelChoices = (agent: Agent, preferredModelId?: string) => {
+    const ids = (agent.model_ids ?? []).map(String);
+    const names = agent.model_names;
+    const versionModels = ids.map((id, index): ModelOption => {
+      const catalogModel = catalogModels.find((model) => model.id === id);
+      return (
+        catalogModel ?? {
+          id,
+          name: (names?.length === ids.length && names[index]) || `#${id}`,
+        }
+      );
+    });
+    return {
+      versionModels,
+      modelId:
+        versionModels.find(({ id }) => id === preferredModelId)?.id ??
+        versionModels[0]?.id,
+    };
+  };
+  const leftModelChoices = getModelChoices(leftAgent, preferredLeftModelId);
+  const rightModelChoices = getModelChoices(rightAgent, preferredRightModelId);
+  const modelSelectors = [
+    {
+      label: t("agent.version.compareModelA"),
+      ...leftModelChoices,
+      setModelId: setPreferredLeftModelId,
+      runtime: leftRuntime,
+    },
+    {
+      label: t("agent.version.compareModelB"),
+      ...rightModelChoices,
+      setModelId: setPreferredRightModelId,
+      runtime: rightRuntime,
+    },
+  ];
 
   const conversation = (runtime: AssistantRuntime, agent: Agent) => (
     <div className="min-h-0 flex-1 overflow-hidden px-4">
@@ -420,42 +457,92 @@ export default function AgentVersionCompareModal({
     <div className="agent-comparison-surface h-full rounded-lg p-3">
       <TooltipProvider>
         <AgentComparisonLayout
-          left={conversation(
-            leftRuntime,
-            toConversationAgent(leftVersionNo, versionA)
-          )}
+          left={conversation(leftRuntime, leftAgent)}
           right={conversation(rightRuntime, rightAgent)}
           footer={
-            <AssistantRuntimeProvider runtime={leftRuntime}>
-              <Composer
-                models={models}
-                selectedModelId={selectedModelId}
-                onModelChange={setPreferredModelId}
-                chatMode={chatMode}
-                onChatModeChange={setChatMode}
-                hidePlan
-                disabled={!canAsk}
-                submission={{
-                  isRunning: isCompareStreaming,
-                  send: (question) =>
-                    runCompare(
-                      question,
-                      selectedModelId,
-                      chatMode === "planning"
-                    ),
-                  cancel: stopCompare,
-                }}
+            <>
+              <div
+                className="grid grid-cols-2"
+                data-testid="compare-model-selectors"
               >
-                <Button
-                  type="text"
-                  size="small"
-                  onClick={resetCompareState}
-                  disabled={!canAsk || isCompareStreaming}
+                {modelSelectors.map(
+                  ({ label, modelId, versionModels, setModelId, runtime }) => {
+                    const scopeKey = runtime.threads.getState().mainThreadId;
+                    return (
+                      <div
+                        key={label}
+                        className="flex min-w-0 items-center px-4 py-2"
+                      >
+                        <ModelSelector.Root
+                          models={versionModels}
+                          value={modelId}
+                          onValueChange={setModelId}
+                        >
+                          <ModelSelector.Trigger
+                            variant="ghost"
+                            size="sm"
+                            aria-label={label}
+                            disabled={
+                              !canAsk ||
+                              isCompareStreaming ||
+                              versionModels.length === 0
+                            }
+                            className="min-w-0 max-w-full text-muted-foreground"
+                          >
+                            <ModelSelector.Value
+                              showEffort
+                              draftScope={scopeKey}
+                              placeholder={t("chat.modelSelector.noModels")}
+                            />
+                          </ModelSelector.Trigger>
+                          <ModelSelector.Content
+                            align="start"
+                            portalContainer={modelPickerContainer}
+                          >
+                            <ModelSelector.AdvancedSettings
+                              scopeKey={scopeKey}
+                            />
+                            <ModelSelector.List />
+                          </ModelSelector.Content>
+                        </ModelSelector.Root>
+                      </div>
+                    );
+                  }
+                )}
+              </div>
+              <AssistantRuntimeProvider runtime={leftRuntime}>
+                <Composer
+                  models={[]}
+                  showModelSelector={false}
+                  chatMode={chatMode}
+                  onChatModeChange={setChatMode}
+                  hidePlan
+                  disabled={!canAsk}
+                  submission={{
+                    isRunning: isCompareStreaming,
+                    send: (question) =>
+                      runCompare(
+                        question,
+                        {
+                          left: leftModelChoices.modelId,
+                          right: rightModelChoices.modelId,
+                        },
+                        chatMode === "planning"
+                      ),
+                    cancel: stopCompare,
+                  }}
                 >
-                  {t("agent.debug.clear")}
-                </Button>
-              </Composer>
-            </AssistantRuntimeProvider>
+                  <Button
+                    type="text"
+                    size="small"
+                    onClick={resetCompareState}
+                    disabled={!canAsk || isCompareStreaming}
+                  >
+                    {t("agent.debug.clear")}
+                  </Button>
+                </Composer>
+              </AssistantRuntimeProvider>
+            </>
           }
         />
       </TooltipProvider>
@@ -479,6 +566,8 @@ export default function AgentVersionCompareModal({
       afterOpenChange={(visible) => {
         if (!visible) {
           setActiveTab("configuration");
+          setPreferredLeftModelId(undefined);
+          setPreferredRightModelId(undefined);
         }
       }}
       footer={footer}
@@ -497,7 +586,10 @@ export default function AgentVersionCompareModal({
             options={versionOptions.filter(
               ({ value }) => value !== rightVersionNo
             )}
-            onChange={onChangeVersionA}
+            onChange={(versionNo) => {
+              setPreferredLeftModelId(undefined);
+              onChangeVersionA(versionNo);
+            }}
             disabled={loading || isCompareStreaming || rollbackLoading}
           />
           <Select
@@ -506,11 +598,15 @@ export default function AgentVersionCompareModal({
             options={versionOptions.filter(
               ({ value }) => value !== leftVersionNo
             )}
-            onChange={onChangeVersionB}
+            onChange={(versionNo) => {
+              setPreferredRightModelId(undefined);
+              onChangeVersionB(versionNo);
+            }}
             disabled={loading || isCompareStreaming || rollbackLoading}
           />
         </div>
       )}
+      <div ref={setModelPickerContainer} />
       <Tabs
         activeKey={activeTab}
         onChange={setActiveTab}
