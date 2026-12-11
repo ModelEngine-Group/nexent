@@ -436,10 +436,6 @@ class ContextManager:
             stable_fp, self._stable_item_fingerprints(final_items, purpose_stable, canonical_tools)
         )
         self._previous_stable_fingerprint = stable_fp
-        if metrics is not None:
-            self._metrics_history_items = tuple(item for item in final_items if item.type in {
-                ContextItemType.HISTORY_SUMMARY, ContextItemType.CONVERSATION_TURN,
-            })
         selected_ids = tuple(item.id for item in final_items)
         message_roles = tuple(message_role(message) for message in messages)
         system_messages = [message for message in messages if message_role(message) in {"system", "developer"}]

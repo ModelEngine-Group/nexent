@@ -82,7 +82,8 @@ def prepared_bytes(history):
     return prepared.model_dump_json().encode()
 
 
-def test_completed_projection_saves_current_boundary_and_replay_is_idempotent(history_db, mocker):
+@pytest.mark.parametrize("estimates", [{}, {"history_tokens_before": 100000, "history_tokens_after": 0}])
+def test_completed_projection_saves_current_boundary_and_replay_is_idempotent(history_db, mocker, estimates):
     real_save = projection_store.save_history_summary_in_session
 
     def save(*args, **kwargs):
@@ -91,15 +92,22 @@ def test_completed_projection_saves_current_boundary_and_replay_is_idempotent(hi
         return real_save(*args, **kwargs)
 
     save_spy = mocker.patch.object(projection_store, "save_history_summary_in_session", side_effect=save)
-    assert project() == {}
+    collected = []
+    _collect_checkpoint(collected, {
+        "status": "accepted", "persist_status": "not_configured", **proposal(**estimates),
+    })
+    assert project(collected[0]) == {}
     rows = checkpoints(history_db)
     assert len(rows) == 2 and rows[-1].message_id == 63
-    assert json.loads(rows[-1].unit_content)["covered_through_message_id"] == 63
-    assert project() == {}
+    payload = json.loads(rows[-1].unit_content)
+    assert payload["covered_through_message_id"] == 63
+    assert payload["display_in_next_turn"] is True
+    assert {key: value for key, value in payload.items() if key.startswith("history_tokens_")} == estimates
+    assert project(collected[0]) == {}
     assert save_spy.call_count == 1
     assert len(checkpoints(history_db)) == 2
     with pytest.raises(ValueError):
-        project(message_content="late conflicting result")
+        project(collected[0], message_content="late conflicting result")
     assert len(checkpoints(history_db)) == 2
 
 

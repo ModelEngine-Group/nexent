@@ -9,7 +9,7 @@ from nexent.core.model_service.contracts import ModelMessage
 from nexent.core.model_service.service import ModelServiceError
 
 from .bounded_summary import SUMMARY_TIMEOUT_SECONDS
-from .maintenance import AgentHistoryBoundary, summarize_history
+from .maintenance import AgentHistoryBoundary, history_token_estimates, summarize_history
 from .models import ContextItemType, CurrentActionContextItem
 
 
@@ -155,7 +155,10 @@ class AgentRequestRecovery:
             return False
         self.manager._agent_triggered = True
         self.manager._agent_summary_current = ()
-        self._emit("accepted", summary={"markdown": self.candidate}, **checkpoint)
+        before = self.manager.estimate_reusable_context(self.manager._selected_recovery_items)
+        after = self.manager.estimate_reusable_context([self.manager._agent_history])
+        self._emit("accepted", summary={"markdown": self.candidate}, **checkpoint,
+                   **history_token_estimates(before, after))
         self.showing_progress = False
         self.candidate = None
         return True
