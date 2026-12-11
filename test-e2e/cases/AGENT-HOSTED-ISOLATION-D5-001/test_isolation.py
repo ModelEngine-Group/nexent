@@ -36,7 +36,11 @@ from infrastructure.rdb.account_record import RolePermission
 from infrastructure.rdb.agent_execution import AgentExecution
 from infrastructure.rdb.agent_record import AgentInfo, AgentVersion
 from infrastructure.rdb.conversation_record import ConversationRecord
-from infrastructure.rdb.hosted_health import HostedDeploymentHealth, deployment_health, observed
+from infrastructure.rdb.hosted_health import (
+    HostedDeploymentHealth,
+    deployment_health,
+    observed,
+)
 
 pytestmark = [pytest.mark.case_id("AGENT-HOSTED-ISOLATION-D5-001"), pytest.mark.stage("D5")]
 
@@ -142,6 +146,9 @@ def node(monkeypatch, pg, *, minimum=False):
                     client.images.remove("nexent-hosted/by-config:" + image_id.removeprefix("sha256:"))
                 except docker.errors.ImageNotFound:
                     pass
+                marker = worker.cache_owner_marker(client, spec)
+                if marker is not None:
+                    marker.remove()
 
 
 @asynccontextmanager
@@ -292,3 +299,110 @@ async def test_hosted_minimum_engine_import_and_invoke(monkeypatch, pg):
         worker.release_instances(env.spec.deployment_id, env.actor, discard_volumes=True)
         labels = {"label": worker._PREFIX + "deployment=" + env.spec.deployment_id}
         assert not env.client.containers.list(all=True, filters=labels) and not env.client.volumes.list(filters=labels)
+
+
+def test_hosted_cache_retirement_preserves_external_tags_and_retained_consumers(monkeypatch, pg):
+    """Drive archive retirement through its durable command before checking the actual Docker tag."""
+    import io
+    from datetime import timedelta
+
+    from management.services.agent.hosted import retention
+
+    with node(monkeypatch, pg) as env:
+        key = uuid4().hex
+        external_repo = "nexent-d5-external/" + key
+        external_tag = external_repo + ":keep"
+        own_tag = None
+        held = None
+        # This image and both names are created by this test. No existing image is renamed or removed.
+        env.client.api.import_image_from_data(bytes(10240), repository=external_repo, tag="keep",
+                                             changes=['LABEL io.nexent.hosted.contract=v1', 'CMD ["/noop"]'])
+        try:
+            external = env.client.images.get(external_tag)
+            with tempfile.TemporaryFile() as export:
+                for chunk in external.save():
+                    export.write(chunk)
+                export.seek(0)
+                with tarfile.open(fileobj=export) as archive:
+                    manifest = json.load(archive.extractfile("manifest.json"))
+                    digest = "sha256:" + hashlib.file_digest(archive.extractfile(manifest[0]["Config"]), "sha256").hexdigest()
+            spec = env.spec.model_copy(update={"image_id": digest})
+            own_tag = worker.cache_tag(spec)
+            repo, tag = own_tag.rsplit(":", 1)
+            assert external.tag(repo, tag=tag)
+            # An operator-preloaded tag is never reclassified as a managed import.
+            worker.reclaim_image_tag(spec, env.actor)
+            assert env.client.images.get(own_tag).id == external.id
+            env.client.images.remove(own_tag, noprune=True)
+            with tempfile.TemporaryFile() as exported:
+                for chunk in external.save():
+                    exported.write(chunk)
+                exported.seek(0)
+                image_bytes = exported.read()
+            spec = spec.model_copy(update={"archive_sha256": hashlib.sha256(image_bytes).hexdigest()})
+            monkeypatch.setattr(hosted_images, "hosted_image_store",
+                                lambda: SimpleNamespace(get_file_stream=lambda key: (True, io.BytesIO(image_bytes))))
+            cached_id = worker._load(env.client, spec)
+            assert worker.cache_owner_marker(env.client, spec) is not None
+            store = {}
+            now = catalog.utc_now()
+            expired = now - timedelta(days=8)
+            retained_artifact = uuid4().hex
+            with database.get_db_session() as db:
+                for artifact, updated in ((spec.artifact_id, expired), (retained_artifact, now)):
+                    stored_key = catalog.object_key(env.actor.tenant_id, artifact)
+                    store[stored_key] = "private archive"
+                    db.add(hosted_agent_access.HostedImage(artifact_id=artifact, tenant_id=env.actor.tenant_id,
+                        agent_id=spec.agent_id, size_bytes=10240, filename="owned.tar", status="ready",
+                        image_id=digest, archive_sha256=spec.archive_sha256, expires_at=expired,
+                        update_time=updated, created_by=env.actor.user_id, updated_by=env.actor.user_id))
+
+            def delete_object(name):
+                assert name in store
+                del store[name]
+                return True, name
+
+            monkeypatch.setattr(retention, "hosted_image_store", lambda: SimpleNamespace(delete_file=delete_object))
+            retention.collect_unused_image()
+            assert list(store) == [catalog.object_key(env.actor.tenant_id, retained_artifact)]
+            with database.get_db_session() as db:
+                op = db.scalar(select(hosted_agent_access.HostedOperation).where(
+                    hosted_agent_access.HostedOperation.action == "reclaim_image",
+                    hosted_agent_access.HostedOperation.tenant_id == env.actor.tenant_id))
+                assert op and op.status == "pending"
+                command = HostedDeploymentSpec.model_validate(op.operation_config["deployment"])
+            def reclaim():
+                receipts.worker_change(env.actor.tenant_id, worker.reclaim_image_tag, command, env.actor, cache_digest=digest)
+
+            with pytest.raises(worker.ImageInUse):
+                reclaim()
+            assert env.client.images.get(own_tag).id == cached_id
+            with database.get_db_session() as db:
+                db.get(hosted_agent_access.HostedImage, retained_artifact).update_time = expired
+            retention.collect_unused_image()
+            assert not store
+            held = env.client.containers.create(own_tag, command=["/noop"], name="nx-hosted-d5-held-" + key)
+            with pytest.raises(worker.ImageInUse):
+                reclaim()
+            assert env.client.images.get(own_tag).id == cached_id
+            held.remove()
+            held = None
+            reclaim()
+            with pytest.raises(docker.errors.ImageNotFound):
+                env.client.images.get(own_tag)
+            assert env.client.images.get(external_tag).id == external.id
+            assert worker.cache_owner_marker(env.client, spec) is None
+            reclaim()
+        finally:
+            if held is not None:
+                held.remove(force=True)
+            for name in (own_tag, external_tag):
+                if name is not None:
+                    try:
+                        env.client.images.remove(name, noprune=True)
+                    except docker.errors.ImageNotFound:
+                        pass
+            if own_tag is not None:
+                marker = worker.cache_owner_marker(env.client, spec)
+                if marker is not None:
+                    marker.remove()

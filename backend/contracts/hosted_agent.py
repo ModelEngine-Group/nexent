@@ -56,7 +56,7 @@ class HostedDeploymentCommand(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     operation_id: HostedId
-    action: Literal["prepare", "start", "stop", "test", "status", "test_events", "test_stop", "purge"]
+    action: Literal["prepare", "start", "stop", "test", "status", "test_events", "test_stop", "purge", "reclaim_image"]
     deployment: HostedDeploymentSpec
     prompt: str | None = Field(default=None, min_length=1, max_length=65536)
     after_seq: int = Field(default=0, ge=0)

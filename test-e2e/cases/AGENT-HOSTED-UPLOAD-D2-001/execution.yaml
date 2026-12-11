@@ -8,6 +8,7 @@ acceptance_bindings:
   AC-01: [test_private_bounded_upload]
   AC-02: [test_idempotent_publication_and_private_test]
   AC-03: [test_archive_retains_history_and_rejects_active_or_foreign]
+  AC-04: [test_cache_reclamation_waits_for_last_sealed_archive]
 timeout_seconds: 120
 preparation:
   families: []

@@ -32,13 +32,15 @@ from backend.http.client import create_httpx_client
 from infrastructure.agentos_client import AgentOSClient
 from infrastructure.rdb.agent_record import AgentInfo, AgentVersion
 from infrastructure.rdb.client import get_db_session
-from infrastructure.rdb.hosted_agent_access import HostedOperation
+from infrastructure.rdb.hosted_agent_access import HostedImage, HostedOperation
 
 logger = logging.getLogger(__name__)
 PENDING = ("pending", "running", "cleaning")
+RETENTION_ACTIONS = ("purge", "reclaim_image")
 PUBLIC_DRAFT_FIELDS = ("name", "display_name", "description", "author", "group_ids", "ingroup_permission",
                        "enabled", "is_main_agent", "enable_memory", "greeting_message", "example_questions", "icon_url")
-REMOTE_ACTION = {"publish": "prepare", "rollback": "start", "test": "test", "start": "start", "stop": "stop", "purge": "purge"}
+REMOTE_ACTION = {"publish": "prepare", "rollback": "start", "test": "test", "start": "start", "stop": "stop",
+                 "purge": "purge", "reclaim_image": "reclaim_image"}
 
 
 def snapshot_row(session, draft, version):
@@ -72,7 +74,7 @@ def submit(agent_id, user_id, tenant_id, request, key):
             active = scoped.where(HostedOperation.status.in_(PENDING), HostedOperation.action == "test",
                                   HostedOperation.created_by == user_id)
         else:
-            active = scoped.where(HostedOperation.status.in_(PENDING), HostedOperation.action.not_in(("test", "purge")))
+            active = scoped.where(HostedOperation.status.in_(PENDING), HostedOperation.action.not_in(("test", *RETENTION_ACTIONS)))
         if session.scalar(active.limit(1)):
             raise HostedError(409, "hosted_operation_in_progress")
         op_id = uuid4().hex
@@ -110,8 +112,15 @@ def _claim():
         ).order_by(HostedOperation.retry_at).limit(1).with_for_update(skip_locked=True))
         if op is None:
             return None
+        if op.action == "reclaim_image" and not op.operation_config.get("received"):
+            retained = session.scalar(select(HostedImage.artifact_id).where(
+                HostedImage.tenant_id == op.tenant_id, HostedImage.delete_flag == "N", HostedImage.status == "ready",
+                HostedImage.image_id == op.operation_config["deployment"]["image_id"]).limit(1))
+            if retained is not None:
+                op.retry_at = now + timedelta(minutes=5)
+                return None
         if op.status == "pending":
-            if op.action != "purge":
+            if op.action not in RETENTION_ACTIONS:
                 try:
                     draft_row(session, op.agent_id, op.created_by, op.tenant_id)
                 except HostedError as exc:
@@ -128,7 +137,7 @@ def _claim():
         if op.status == "cleaning":
             action = "stop"
             remote_id = uuid5(NAMESPACE_URL, f"hosted-compensate:{remote_id}:{generation}").hex
-        elif op.action == "purge" and generation:
+        elif op.action in RETENTION_ACTIONS and generation:
             remote_id = uuid5(NAMESPACE_URL, f"hosted-reclaim:{remote_id}:{generation}").hex
         payload = HostedDeploymentCommand(
             operation_id=remote_id, deployment=op.operation_config["deployment"], action=action,
@@ -176,7 +185,7 @@ def _settle(op_id, attempt, remote):
         if op.attempt_id != attempt or op.status not in PENDING:
             return
         op.retry_at = utc_now() + timedelta(seconds=2)
-        if state == "failed" and (op.status == "cleaning" or op.action == "purge"):
+        if state == "failed" and (op.status == "cleaning" or op.action in RETENTION_ACTIONS):
             # The previous command has a terminal receipt. A fresh cleanup generation may safely retry.
             generation = op.operation_config.get("cleanup_generation", 0) + 1
             op.operation_config = {**op.operation_config, "received": False, "cleanup_generation": generation}
@@ -195,7 +204,7 @@ def _settle(op_id, attempt, remote):
         if state not in {"succeeded", "stopped"}:
             op.status, op.error = "failed", "hosted_runtime_failure"
             return
-        if op.action in {"test", "purge"}:
+        if op.action == "test" or op.action in RETENTION_ACTIONS:
             op.status = "succeeded"
             return
         try:

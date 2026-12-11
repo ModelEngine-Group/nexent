@@ -23,8 +23,11 @@ from docker.errors import NotFound
 from docker.types import LogConfig, Ulimit
 from pydantic import BaseModel, ConfigDict, Field
 from runtime.hosted.protocol import Instance
+from sqlalchemy import select
 
 from infrastructure.hosted_image_layers import copy_verified_layer
+from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.hosted_agent_access import HostedImage
 from infrastructure.rdb.hosted_runtime import (
     active_instance_tasks,
     deployment_accepts_work,
@@ -38,6 +41,10 @@ _LIMITS = {"small": (512, 1), "medium": (1024, 2)}
 
 class WorkerUnavailable(RuntimeError):
     """The configured dedicated node cannot run this request."""
+
+
+class ImageInUse(RuntimeError):
+    """A retained archive or container still references this worker cache tag."""
 
 
 class WorkerConfig(BaseModel):
@@ -101,6 +108,21 @@ def _client(config):
 
 def cache_tag(spec):
     return "nexent-hosted/by-config:" + spec.image_id.removeprefix("sha256:")
+
+
+def cache_owner_marker(client, spec, *, record=False):
+    """Keep provenance on the daemon, including across independently deployed Runtime replicas."""
+    name = "nxh-cache-owner-" + spec.image_id.removeprefix("sha256:")
+    expected = {_PREFIX + "kind": "cache-ownership", _PREFIX + "config-digest": spec.image_id}
+    try:
+        marker = client.volumes.get(name)
+    except NotFound:
+        if not record:
+            return None
+        marker = client.volumes.create(name=name, labels=expected)
+    if not all((marker.attrs.get("Labels") or {}).get(k) == v for k, v in expected.items()):
+        raise WorkerUnavailable("Worker image cache ownership could not be verified")
+    return marker
 
 
 def _sanitize_archive(source, output, spec):
@@ -188,6 +210,8 @@ def _load(client, spec):
     try:
         image = client.images.get(cache_tag(spec))
     except NotFound:
+        # Reserve ownership only after establishing that the normalized tag does not already exist.
+        cache_owner_marker(client, spec, record=True)
         with tempfile.TemporaryFile() as raw, tempfile.TemporaryFile() as clean:
             ok, stream = hosted_image_store().get_file_stream(spec.object_key)
             if not ok:
@@ -306,7 +330,8 @@ def ensure_instance(spec: HostedDeploymentSpec, actor, *, purpose="user", run_id
                 volumes[volume_name] = {"bind": path, "mode": "rw"}
             try:
                 container = client.containers.create(
-                    runtime_image_id, name=name, user="65532:65532", labels={**labels, _PREFIX + "grant_expires": str(expires)},
+                    runtime_image_id, name=name, user="65532:65532", labels={**labels, _PREFIX + "grant_expires": str(expires),
+                                                   _PREFIX + "config-digest": spec.image_id},
                     network=config.network, volumes=volumes, read_only=True,
                     environment={**model_env, "DSH_HOME": "/dsh-home", "NEXENT_HOSTED_INSTANCE_TOKEN": token},
                     cap_drop=["ALL"], security_opt=["no-new-privileges:true"], tmpfs={"/tmp": "rw,nosuid,nodev,size=64m"},
@@ -363,3 +388,43 @@ def find_running_instance(deployment_id, actor):
         if address.version != 4 or not address.is_private or address.is_loopback or address.is_link_local:
             raise WorkerUnavailable("Invalid hosted instance address")
         return Instance(f"http://{address}:8080", _token(key))
+
+def reclaim_image_tag(spec, actor):
+    """Retire only the validated platform tag; caller holds the worker and content-digest locks."""
+    config = config_for(actor.tenant_id)
+    tag = cache_tag(spec)
+    with _client(config) as client:
+        marker = cache_owner_marker(client, spec)
+        if marker is None:
+            # An operator may have preloaded the same digest under the reserved tag.
+            return
+        try:
+            image = client.images.get(tag)
+        except NotFound:
+            marker.remove()
+            return
+        if tag not in image.tags or not _verified_config(image, spec):
+            raise WorkerUnavailable("Refusing to release a worker cache with an unverified identity")
+        # Names and TLS endpoints may alias the same daemon. Resolve its actual identity for
+        # any other tenant whose retained archive can still use this exact config digest.
+        with get_db_session() as db:
+            tenants = db.scalars(select(HostedImage.tenant_id).where(
+                HostedImage.image_id == spec.image_id, HostedImage.delete_flag == "N",
+            ).distinct()).all()
+        daemon_id = None
+        for tenant in tenants:
+            if tenant == actor.tenant_id:
+                raise ImageInUse("A retained archive still uses this cache")
+            other = config_for(tenant)
+            if other.docker_host == config.docker_host:
+                raise ImageInUse("A tenant on this node still uses this cache")
+            daemon_id = daemon_id or client.info()["ID"]
+            with _client(other) as peer:
+                if not daemon_id or daemon_id == peer.info()["ID"]:
+                    raise ImageInUse("A tenant on this node still uses this cache")
+        if (client.containers.list(all=True, filters={"ancestor": tag})
+                or client.containers.list(all=True, filters={"label": _PREFIX + "config-digest=" + spec.image_id})):
+            raise ImageInUse("A container still pins this cache")
+        # Keep the daemon's reference checks and preserve independently tagged images and parents.
+        client.images.remove(tag, force=False, noprune=True)
+        marker.remove()

@@ -188,3 +188,28 @@ def test_deletion_queues_only_stopped_unreferenced_deployment(monkeypatch, state
         assert (receipt.action, receipt.tenant_id, receipt.version_no) == ("purge", "tenant", 2)
         assert receipt.retry_at > catalog.utc_now()
         assert receipt.operation_config["deployment"]["deployment_id"] == deployment_id
+
+
+@pytest.mark.parametrize("sealed,deleted", [(True, True), (True, False), (False, True)])
+def test_archive_cleanup_only_enqueues_verified_removed_content(monkeypatch, sealed, deleted):
+    from management.services.agent.hosted import retention
+
+    image = SimpleNamespace(status="ready" if sealed else "reserved", artifact_id="a"*32, image_id="sha256:" + "b"*64,
+                            tenant_id="tenant", agent_id=5, archive_sha256="c"*64, delete_flag="N", updated_by="owner")
+    session = Mock()
+    session.scalar.return_value = image
+    monkeypatch.setattr(retention, "get_db_session", lambda: nullcontext(session))
+    deletion = Mock(return_value=(deleted, ""))
+    monkeypatch.setattr(retention, "hosted_image_store", lambda: SimpleNamespace(delete_file=deletion))
+    lock = Mock()
+    monkeypatch.setattr(retention, "lock_hosted_image_digest", lock)
+    retention.collect_unused_image()
+    assert image.delete_flag == ("Y" if deleted else "N")
+    assert lock.called is sealed
+    if not (sealed and deleted):
+        session.add.assert_not_called()
+        return
+    operation = session.add.call_args.args[0]
+    assert (operation.action, operation.status, operation.created_by) == ("reclaim_image", "pending", "hosted-retention")
+    assert operation.operation_config["deployment"]["image_id"] == image.image_id
+    assert deletion.call_args.args == (operation.operation_config["deployment"]["object_key"],)

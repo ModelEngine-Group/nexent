@@ -19,8 +19,10 @@ from runtime.hosted.protocol import (
     follow_task,
 )
 from runtime.hosted.worker import (
+    ImageInUse,
     ensure_instance,
     find_running_instance,
+    reclaim_image_tag,
     release_instances,
 )
 from sqlalchemy.exc import SQLAlchemyError
@@ -43,7 +45,8 @@ async def io(name, function, *args, **kwargs):
 
 @asynccontextmanager
 async def ready_instance(spec, actor, purpose="user", run_id=None):
-    instance = await io("instance", store.worker_change, actor.tenant_id, ensure_instance, spec, actor, purpose=purpose, run_id=run_id)
+    instance = await io("instance", store.worker_change, actor.tenant_id, ensure_instance, spec, actor, purpose=purpose,
+                        run_id=run_id, cache_digest=spec.image_id)
     async with HostedClient(instance) as client:
         # The probe only checks this scoped endpoint, including on container reuse.
         deadline = time.monotonic() + 60
@@ -121,6 +124,11 @@ async def _execute(command, actor, owner):
             "seq": event.seq, "type": event.kind, "content": event.text or event.name or "",
         })
 
+    if command.action == "reclaim_image":
+        await io("purge-image-cache", store.worker_change, actor.tenant_id, reclaim_image_tag, spec, actor,
+                 cache_digest=spec.image_id)
+        return "succeeded"
+
     if command.action == "purge":
         if await io("retained-sessions", store.live_deployment_reference, actor.tenant_id, spec.deployment_id):
             raise ValueError("The deployment still has retained conversations")
@@ -185,6 +193,8 @@ async def _run_operation(raw, user_id, tenant_id, owner, terminal_status=None):
         if heartbeat in done:
             heartbeat.result()
         status = job.result()
+    except ImageInUse:
+        error = "HOSTED_IMAGE_IN_USE"
     except _DEPLOYMENT_FAILURES as exc:
         error = "HOSTED_OPERATION_FAILED"
         logger.warning("Hosted operation failed operation=%s reason=%s", command.operation_id, type(exc).__name__)

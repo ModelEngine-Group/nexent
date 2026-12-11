@@ -25,6 +25,7 @@ from infrastructure.rdb.hosted_agent_access import (
     HostedImage,
     HostedOperation,
     hosted_accessible,
+    lock_hosted_image_digest,
 )
 from infrastructure.rdb.model_record import ModelRecord
 
@@ -242,6 +243,7 @@ def finish_upload(agent_id, user_id, tenant_id, upload_id, writer_id, path, dige
         ok, _ = hosted_image_store().upload_file(str(path), object_key(tenant_id, upload_id))
         if not ok:
             raise HostedError(503, "hosted_storage_unavailable")
+        lock_hosted_image_digest(session, metadata["image_id"])
         for key, value in metadata.items():
             setattr(image, key, value)
         image.archive_sha256, image.status, image.writer_id = digest, "ready", None
@@ -285,6 +287,7 @@ def list_deployments(agent_id, user_id, tenant_id):
                 items.append({**fields, "status": binding["status"]})
         operations = session.scalars(select(HostedOperation).where(
             HostedOperation.tenant_id == tenant_id, HostedOperation.agent_id == agent_id,
+            HostedOperation.action.not_in(("purge", "reclaim_image")),
             HostedOperation.created_by == user_id, HostedOperation.delete_flag == "N"
         ).order_by(HostedOperation.create_time.desc()).limit(30))
         return {"items": items, "operations": [operation_view(row) for row in operations]}

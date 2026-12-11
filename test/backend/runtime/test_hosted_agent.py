@@ -321,3 +321,38 @@ def test_model_broker_grant_is_scoped_and_outlasts_one_bounded_turn(monkeypatch)
                         {"base_url": "http://proxy/v1"}, {"expires_at": 101000}, {"expires_at": 200000}):
         with pytest.raises(worker.WorkerUnavailable):
             worker._validate_grant({**grant, **replacement})
+
+
+@pytest.mark.parametrize("consumer,owned,deleted", [(True, True, False), (False, False, False), (False, True, True)])
+def test_cache_gc_uses_only_the_reserved_tag_and_preserves_stopped_consumers(monkeypatch, consumer, owned, deleted):
+    from contextlib import contextmanager
+
+    spec = deployment()
+    client = Mock()
+    cache = worker.cache_tag(spec)
+    client.images.get.return_value.tags = [cache, "external/keep:existing"]
+    client.containers.list.return_value = ["stopped"] if consumer else []
+    db = Mock()
+    db.scalars.return_value.all.return_value = []
+
+    @contextmanager
+    def configured(_config):
+        yield client
+
+    @contextmanager
+    def connection():
+        yield db
+
+    monkeypatch.setattr(worker, "get_db_session", connection)
+    monkeypatch.setattr(worker, "_client", configured)
+    monkeypatch.setattr(worker, "cache_owner_marker", lambda *_args: Mock())
+    monkeypatch.setattr(worker, "config_for", lambda _tenant: object())
+    monkeypatch.setattr(worker, "_verified_config", lambda *_args: owned)
+    if deleted:
+        worker.reclaim_image_tag(spec, ACTOR)
+        client.images.remove.assert_called_once_with(cache, force=False, noprune=True)
+    else:
+        with pytest.raises((worker.ImageInUse, worker.WorkerUnavailable)):
+            worker.reclaim_image_tag(spec, ACTOR)
+        client.images.remove.assert_not_called()
+    client.images.prune.assert_not_called()

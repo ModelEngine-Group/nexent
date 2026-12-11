@@ -8,6 +8,7 @@ import secrets
 import subprocess
 import tarfile
 import time
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -74,8 +75,7 @@ def engine():
         docker("rm", "-fv", name)
 
 
-def docker_archive():
-    layer = b"hosted-layer"
+def docker_archive(layer=b"hosted-layer"):
     config = {"os": "linux", "architecture": "amd64", "config": {"Labels": {"io.nexent.hosted.contract": "v1"}},
               "rootfs": {"type": "layers", "diff_ids": ["sha256:" + hashlib.sha256(layer).hexdigest()]}}
     buf = io.BytesIO()
@@ -291,3 +291,50 @@ def test_archive_retains_history_and_rejects_active_or_foreign(fixture, monkeypa
         with engine.begin() as db:
             assert db.scalar(select(ConversationMessage.message_content).where(ConversationMessage.conversation_id == convo,
                                                                               ConversationMessage.delete_flag == "N")) == "retained answer"
+
+
+def test_cache_reclamation_waits_for_last_sealed_archive(fixture, monkeypatch, engine):
+    from management.services.agent.hosted import retention
+    from sqlalchemy import select, update
+
+    http, base, _, objects = fixture
+    data = docker_archive(b"test-cache-reclamation")
+    artifacts = []
+    for _ in range(2):
+        upload = reserve(http, base, len(data))
+        artifacts.append(http.put(upload + "/content", content=data, headers=OWNER).json()["artifact_id"])
+    assert http.put(base + "/hosted_config", headers=OWNER,
+                    json={"draft_revision": 1, "artifact_id": artifacts[1]}).status_code == 200
+    assert http.post(base + "/hosted_operations", headers={**OWNER, "Idempotency-Key": "internal-only"},
+                     json={"action": "reclaim_image", "draft_revision": 2}).status_code == 422
+
+    def remove(key):
+        objects.pop(key)
+        return True, key
+
+    monkeypatch.setattr(retention, "hosted_image_store", lambda: SimpleNamespace(delete_file=remove))
+    expired = catalog.utc_now() - timedelta(seconds=environment.HOSTED_AGENT_RETENTION_SECONDS + 10)
+    with engine.begin() as db:
+        db.execute(update(HostedImage).where(HostedImage.artifact_id.in_(artifacts)).values(update_time=expired))
+    retention.collect_unused_image()
+    retention.collect_unused_image()
+    assert len(objects) == 1 and operations._claim() is None
+    with engine.begin() as db:
+        assert db.scalar(select(HostedImage.delete_flag).where(HostedImage.artifact_id == artifacts[0])) == "Y"
+        assert db.scalar(select(HostedImage.delete_flag).where(HostedImage.artifact_id == artifacts[1])) == "N"
+    assert http.put(base + "/hosted_config", headers=OWNER, json={"draft_revision": 2}).status_code == 200
+    with engine.begin() as db:
+        db.execute(update(HostedImage).where(HostedImage.artifact_id == artifacts[1]).values(update_time=expired))
+    retention.collect_unused_image()
+    assert not objects
+    op_id, attempt, actor, tenant, cmd = operations._claim()
+    assert (cmd.action, cmd.deployment.artifact_id, actor, tenant) == ("reclaim_image", artifacts[1], "hosted-retention", "owner")
+    operations._settle(op_id, attempt, {"status": "failed"})
+    with engine.begin() as db:
+        db.execute(update(HostedOperation).where(HostedOperation.operation_id == op_id).values(retry_at=expired))
+    retried, attempt, _, _, retry_cmd = operations._claim()
+    assert retried == op_id and retry_cmd.operation_id != cmd.operation_id and retry_cmd.deployment == cmd.deployment
+    operations._settle(op_id, attempt, {"status": "succeeded"})
+    with engine.begin() as db:
+        assert db.scalar(select(HostedOperation.status).where(HostedOperation.operation_id == op_id)) == "succeeded"
+    assert http.get(base + "/hosted_operations/" + op_id, headers=OWNER).status_code == 404

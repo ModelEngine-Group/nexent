@@ -216,10 +216,14 @@ def active_instance_tasks(tenant_id, user_id, deployment_id, run_id):
         ).limit(1)) is not None
 
 
-def worker_change(tenant_id, fn, *args, **kwargs):
+def worker_change(tenant_id, fn, *args, cache_digest=None, **kwargs):
     """Serialize node quota checks and volume/container ownership across Runtime replicas."""
     with get_db_session() as db:
         db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"), {"scope": "hosted-worker:" + tenant_id})
+        if cache_digest is not None:
+            from infrastructure.rdb.hosted_agent_access import lock_hosted_image_digest
+
+            lock_hosted_image_digest(db, cache_digest)
         return fn(*args, **kwargs)
 
 

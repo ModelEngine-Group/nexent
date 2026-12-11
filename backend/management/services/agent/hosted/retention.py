@@ -6,6 +6,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from contracts.constants import environment
 from contracts.errors.exceptions import AgentRelationConflict, ForbiddenError
+from contracts.hosted_agent import HostedDeploymentSpec
 from management.services.agent.hosted.catalog import capable, object_key, utc_now
 from sqlalchemy import or_, select
 
@@ -16,6 +17,7 @@ from infrastructure.rdb.hosted_agent_access import (
     HostedImage,
     HostedOperation,
     hosted_accessible,
+    lock_hosted_image_digest,
 )
 from infrastructure.rdb.hosted_runtime import (
     active_deployment_tasks,
@@ -28,7 +30,7 @@ def guard_deletion(session, draft, snapshots, user_id):
         raise ForbiddenError("Hosted agent is unavailable")
     active = session.scalar(select(HostedOperation.operation_id).where(
         HostedOperation.tenant_id == draft.tenant_id, HostedOperation.agent_id == draft.agent_id,
-        HostedOperation.status.in_(("pending", "running", "cleaning")), HostedOperation.action != "purge",
+        HostedOperation.status.in_(("pending", "running", "cleaning")), HostedOperation.action.not_in(("purge", "reclaim_image")),
         HostedOperation.delete_flag == "N").limit(1))
     if active:
         raise AgentRelationConflict("hosted_operation_in_progress")
@@ -55,6 +57,20 @@ def guard_deletion(session, draft, snapshots, user_id):
             ))
 
 
+def enqueue_image_reclamation(session, image, key, now):
+    operation_id = uuid5(NAMESPACE_URL, "hosted-image-reclaim:" + image.artifact_id).hex
+    deployment = HostedDeploymentSpec(deployment_id=operation_id, agent_id=image.agent_id,
+                                      artifact_id=image.artifact_id, object_key=key,
+                                      image_id=image.image_id, archive_sha256=image.archive_sha256)
+    session.add(HostedOperation(
+        operation_id=operation_id, tenant_id=image.tenant_id, agent_id=image.agent_id,
+        idempotency_key=operation_id, request_digest=image.archive_sha256,
+        action="reclaim_image", status="pending", expected_revision=0, expected_version=0,
+        operation_config={"request": {}, "deployment": deployment.model_dump(mode="json")},
+        retry_at=now, created_by="hosted-retention", updated_by="hosted-retention", delete_flag="N",
+    ))
+
+
 def collect_unused_image():
     """Collect one due artifact, serialized against binding it to an active draft."""
     with get_db_session() as session:
@@ -76,7 +92,12 @@ def collect_unused_image():
         if image is None:
             return
         key = object_key(image.tenant_id, image.artifact_id)
+        sealed = image.status == "ready" and image.image_id and image.archive_sha256
+        if sealed:
+            lock_hosted_image_digest(session, image.image_id)
         ok, _ = hosted_image_store().delete_file(key)
         if not ok:
             return
         image.delete_flag, image.updated_by = "Y", "hosted-retention"
+        if sealed:
+            enqueue_image_reclamation(session, image, key, now)

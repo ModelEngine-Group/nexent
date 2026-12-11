@@ -15,6 +15,7 @@ acceptance_bindings:
   AC-01: [test_hosted_user_isolation_cancel_and_restart]
   AC-02: [test_hosted_stale_candidate_does_not_replace_healthy_release]
   AC-03: [test_hosted_minimum_engine_import_and_invoke]
+  AC-04: [test_hosted_cache_retirement_preserves_external_tags_and_retained_consumers]
 notes: >-
   Creates an isolated test database, uniquely named Docker bridges, containers and volumes.
   Requires the controlled release archives in the shared hosted D4 asset directory, and a

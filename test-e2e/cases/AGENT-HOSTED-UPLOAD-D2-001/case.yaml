@@ -26,10 +26,14 @@ case:
   - order: 3
     action: "Read and archive a pinned conversation using an unrelated identity, then the owner with and without an active task."
     expected: "Only its owner can archive an idle conversation. Archiving retains readable history, releases the release pin, and blocks further execution."
+  - order: 4
+    action: "Seal duplicate content, expire one archive, then remove the last binding and retry cache collection."
+    expected: "A retained copy delays the internal cache command. Expiry of the final copy permits retryable reclamation without granting public access."
   expected_results:
   - "Only a valid authorized upload becomes available to bind. Failed uploads do not allocate deployable resources."
   - "The test result is visible to its owner. Identical requests return one operation. Stale and failed candidates leave the old release in service."
   - "Only its owner can archive an idle conversation. Archiving retains readable history, releases the release pin, and blocks further execution."
+  - "A retained copy delays the internal cache command. Expiry of the final copy permits retryable reclamation without granting public access."
   forbidden_side_effects:
   - No access to another principal's data, unintended execution, stale release activation or removal of retained resources.
   contract:
@@ -53,4 +57,9 @@ case:
     description: "Only the owner of an idle hosted conversation can release its pin while retaining readable history."
     steps: [3]
     expected_results: [3]
+    forbidden_side_effects: [1]
+  - id: AC-04
+    description: "Only the internal collector can request cache reclamation after the last retained archive is released."
+    steps: [4]
+    expected_results: [4]
     forbidden_side_effects: [1]

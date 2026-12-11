@@ -7,7 +7,7 @@ from contracts.constants import environment
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
 from contracts.errors.exceptions import AgentNotFoundError, ForbiddenError
 from contracts.roles import has_any_role
-from sqlalchemy import TIMESTAMP, BigInteger, Column, Integer, String, select
+from sqlalchemy import TIMESTAMP, BigInteger, Column, Integer, String, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from infrastructure.rdb.account_access import (
@@ -17,6 +17,12 @@ from infrastructure.rdb.account_access import (
 from infrastructure.rdb.agent_record import AgentInfo, AgentVersion
 from infrastructure.rdb.base import SCHEMA, TableBase
 from infrastructure.rdb.client import get_db_session
+
+
+def lock_hosted_image_digest(session, image_id):
+    """Serialize archive sealing, cache imports and last-reference removal across tenants."""
+    session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+                    {"scope": "hosted-image-cache:" + image_id})
 
 
 class HostedImage(TableBase):

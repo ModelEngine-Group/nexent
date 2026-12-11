@@ -26,10 +26,14 @@ case:
   - order: 3
     action: "Run import, readiness, invocation and cleanup on the minimum supported Docker engine."
     expected: "All required operations complete using API 1.39 on Engine 18.09."
+  - order: 4
+    action: Retire duplicate archives, then release the last stopped consumer of a test image with an independent tag.
+    expected: Retained archives and containers protect the cache. Only the reserved platform tag is reclaimed after the last reference is gone.
   expected_results:
   - "Each user reads only its own file. The other task is unaffected and the restarted instance can recover its saved state."
   - "Only the old ready release accepts new conversations. No live volume is deleted and all unreferenced test resources are reclaimed."
   - "All required operations complete using API 1.39 on Engine 18.09."
+  - Retained archives and containers protect the cache. Only the reserved platform tag is reclaimed after the last reference is gone.
   forbidden_side_effects:
   - No access to another principal's data, unintended execution, stale release activation or removal of retained resources.
   risk_type: RELIABILITY
@@ -53,4 +57,9 @@ case:
     description: "All required operations complete using API 1.39 on Engine 18.09."
     steps: [3]
     expected_results: [3]
+    forbidden_side_effects: [1]
+  - id: AC-04
+    description: An expired artifact releases only its private worker cache tag after all archive and container references have ended.
+    steps: [4]
+    expected_results: [4]
     forbidden_side_effects: [1]
