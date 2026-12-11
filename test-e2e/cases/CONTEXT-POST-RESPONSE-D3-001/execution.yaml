@@ -3,12 +3,15 @@ case_id: CONTEXT-POST-RESPONSE-D3-001
 implementations:
 - framework: pytest
   file: test.py
-  selector: test_usage_calibrates_post_response_maintenance
+  selector: test_
   profiles: [mock]
 acceptance_bindings:
   AC-POST-RESPONSE: [test_usage_calibrates_post_response_maintenance]
   AC-WHOLE-TURN: [test_usage_calibrates_post_response_maintenance]
   AC-CODE-END-STOP: [test_usage_calibrates_post_response_maintenance]
+  AC-RECOVERY-SPLIT: [test_provider_overflow_splits_the_summary_and_resends_once]
+  AC-DEFERRED-TURN: [test_usage_calibrates_post_response_maintenance]
+  AC-NATIVE-SUMMARY-TOOLS: [test_jiuwen_native_summary_sends_only_paired_history_to_provider]
 preparation:
   families: []
   anchors: false

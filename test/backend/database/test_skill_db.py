@@ -155,6 +155,7 @@ class MockSkillInfo:
         self.config_schemas = kwargs.get('config_schemas', {})
         self.config_values = kwargs.get('config_values', {})
         self.source = kwargs.get('source', 'custom')
+        self.source_repository_id = kwargs.get('source_repository_id')
         self.group_ids = kwargs.get('group_ids', '')
         self.ingroup_permission = kwargs.get('ingroup_permission')
         self.created_by = kwargs.get('created_by', 'creator1')
@@ -1458,6 +1459,7 @@ class TestCreateSkill:
         result = create_skill(skill_data, 'tenant1')
 
         session.add.assert_called()
+        mock_ctx.__exit__.assert_called_once_with(None, None, None)
         session.commit.assert_not_called()
 
     def test_create_skill_truncates_description_to_database_limit(self, monkeypatch, mock_session):
@@ -1562,6 +1564,7 @@ class TestCreateSkill:
         assert len(relations) == 3
         assert all(relation.created_by == 'installer' for relation in relations)
         assert all(relation.updated_by == 'installer' for relation in relations)
+        mock_ctx.__exit__.assert_called_once_with(None, None, None)
         session.commit.assert_not_called()
 
 
@@ -1931,6 +1934,7 @@ class TestDeleteSkill:
         assert result is True
         assert skill_to_delete.delete_flag == 'Y'
         assert skill_to_delete.updated_by == 'deleter1'
+        mock_ctx.__exit__.assert_called_once_with(None, None, None)
         mock_filter.with_for_update.assert_called_once()
         retire.assert_called_once_with(
             5, 'tenant1', user_id='deleter1', db_session=session, include_pending_review=True

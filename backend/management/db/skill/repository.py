@@ -389,6 +389,7 @@ def _to_dict(skill: SkillInfo, *, include_content: bool = True) -> Dict[str, Any
         "config_schemas": skill.config_schemas,
         "config_values": skill.config_values,
         "source": skill.source,
+        "source_repository_id": skill.source_repository_id,
         **({"config_source": "tool", "official_package_name": skill.official_package.get("name")}
            if isinstance(getattr(skill, "official_package", None), dict) else {}),
         "group_ids": convert_string_to_list(skill.group_ids),
@@ -608,6 +609,7 @@ def create_skill(skill_data: Dict[str, Any], tenant_id: str, *, official_package
             config_values=_params_value_for_db(skill_data.get("config_values")),
             source=skill_data.get("source", "custom"),
             official_package=official_package,
+            source_repository_id=skill_data.get("source_repository_id"),
             group_ids=(
                 convert_list_to_string(skill_data.get("group_ids"))
                 if isinstance(skill_data.get("group_ids"), list)
@@ -639,7 +641,8 @@ def create_skill(skill_data: Dict[str, Any], tenant_id: str, *, official_package
                 )
                 session.add(rel)
 
-        session.flush()
+            if db_session is not None:
+                session.flush()
 
         result = _to_dict(skill)
         result["tool_ids"] = tool_ids

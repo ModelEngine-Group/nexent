@@ -235,7 +235,10 @@ class JiuwenEventAdapter:
     def error(self, category, *, reason=None):
         return protocol_error(category, request_id=self.turn_id, lang=getattr(self.observer, "lang", "en"), reason=reason)
 
-    def finish(self, status="completed", error=None):
+    def answer_preview(self, text, step_id):
+        self.output(ProcessType.FINAL_ANSWER, text, step_id=step_id, answer_phase="delta", answer_preview=True)
+
+    def finish(self, status="completed", error=None, *, previewed=False):
         if self.result is not None:
             return self.result
         error = error or self.last_error
@@ -255,7 +258,7 @@ class JiuwenEventAdapter:
         if error is not None:
             error = public_error(error, getattr(self.observer, "lang", "en"))
         final_ids = []
-        if status == "completed" and not self.waiting_for_input:
+        if status == "completed" and not self.waiting_for_input and not previewed:
             matching = next((b for b in reversed(self.blocks) if b["text"].strip() == self.final_answer), None)
             if matching is None:
                 matching = {"id": uuid.uuid4().hex, "text": self.final_answer}
@@ -269,7 +272,7 @@ class JiuwenEventAdapter:
             final_content=(self.final_answer or "") if status == "completed" else "", final_block_ids=final_ids,
             error=error if status != "completed" else None)
         self._end_artifact_attempt("commit" if status == "completed" else "rollback")
-        if status == "completed" and not self.waiting_for_input:
+        if status == "completed" and not self.waiting_for_input and not previewed:
             self.observer.add_message(self.agent_name, ProcessType.FINAL_ANSWER, self.final_answer)
         self.output(ProcessType.RUN_TERMINAL, result.model_dump_json(), **result.model_dump(exclude={"turn_id"}))
         self.result = result

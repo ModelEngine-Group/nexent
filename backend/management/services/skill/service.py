@@ -178,6 +178,7 @@ from management.services.skill.params import (
     _tooltip_for_commented_seq_index,
     _tuple_slot2,
 )
+from management.db.repository_transactions import repository_unit_of_work
 from management.services.skill.permission import (
     _apply_default_skill_permission_fields,
     _can_edit_skill,
@@ -573,6 +574,7 @@ class SkillService(SkillArchiveOperations):
         skip_duplicate_check: bool = False,
         ingroup_permission: Optional[str] = None,
         rewrite_name: bool = False,
+        source_repository_id: Optional[int] = None,
         official_package_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Share parsing and persistence while keeping operation-specific policies."""
@@ -742,29 +744,58 @@ class SkillService(SkillArchiveOperations):
             if ingroup_permission is not None:
                 data["ingroup_permission"] = ingroup_permission
             _apply_default_skill_permission_fields(data, user_id)
-            result = skill_db.create_skill(data, tenant_id)
-
-        self.skill_manager.save_skill(data, tenant_id=tenant_id)
-        if is_zip:
-            overrides = None
-            if rewrite_name and str(parsed.get("name") or "") != name:
-                overrides = {
-                    manifest_path: _replace_skill_frontmatter_name(text, name).encode(
-                        "utf-8"
-                    )
-                }
-            if rewrite_name:
-                self._upload_zip_files(
-                    content,
-                    name,
-                    original_root,
-                    tenant_id=tenant_id,
-                    file_overrides=overrides,
-                )
+            if source_repository_id is not None:
+                data["source_repository_id"] = source_repository_id
+                result = None
             else:
-                self._upload_zip_files(
-                    content, name, original_root, tenant_id=tenant_id
-                )
+                result = skill_db.create_skill(data, tenant_id)
+
+        try:
+            self.skill_manager.save_skill(data, tenant_id=tenant_id)
+            if is_zip:
+                overrides = None
+                if rewrite_name and str(parsed.get("name") or "") != name:
+                    overrides = {
+                        manifest_path: _replace_skill_frontmatter_name(text, name).encode(
+                            "utf-8"
+                        )
+                    }
+                if rewrite_name:
+                    self._upload_zip_files(
+                        content,
+                        name,
+                        original_root,
+                        tenant_id=tenant_id,
+                        file_overrides=overrides,
+                    )
+                else:
+                    self._upload_zip_files(
+                        content, name, original_root, tenant_id=tenant_id
+                    )
+        except Exception:
+            if source_repository_id is not None:
+                self._delete_local_skill_files(name, tenant_id=tenant_id)
+            raise
+        if source_repository_id is not None:
+            from sqlalchemy import select
+            from management.db.skill.models import SkillRepository
+            from management.db.skill.catalog import increment_skill_repository_downloads
+
+            try:
+                with repository_unit_of_work() as session:
+                    listing = session.scalar(select(SkillRepository).where(
+                        SkillRepository.skill_repository_id == source_repository_id,
+                        SkillRepository.publisher_tenant_id == tenant_id,
+                        SkillRepository.status == "shared", SkillRepository.delete_flag != "Y",
+                    ).with_for_update())
+                    if listing is None:
+                        raise SkillException("Repository listing is no longer available")
+                    result = skill_db.create_skill(data, tenant_id)
+                    if increment_skill_repository_downloads(repository_id=source_repository_id, user_id=user_id) != 1:
+                        raise SkillException("Could not record repository installation")
+            except Exception:
+                self._delete_local_skill_files(name, tenant_id=tenant_id)
+                raise
         return self._enrich_configs_from_yaml(result)
 
     def _save_official_archive(
@@ -1394,6 +1425,7 @@ class SkillService(SkillArchiveOperations):
         tenant_id: Optional[str] = None,
         skip_duplicate_check: bool = False,
         ingroup_permission: Optional[str] = None,
+        source_repository_id: Optional[int] = None,
         *,
         official_package_name: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -1405,11 +1437,38 @@ class SkillService(SkillArchiveOperations):
             tenant_id=tenant_id,
             user_id=user_id,
             source=source,
+            source_repository_id=source_repository_id,
             skip_duplicate_check=skip_duplicate_check,
             ingroup_permission=ingroup_permission,
             rewrite_name=True,
             official_package_name=official_package_name,
         )
+
+    def export_visible_skill(self, skill_id: int, user_id: str, tenant_id: str) -> bytes:
+        """Export the saved file package for a skill visible to the caller."""
+        import base64
+
+        skill = skill_db.get_skill_by_id(skill_id, tenant_id)
+        if not skill:
+            raise FileNotFoundError("Skill not found")
+        if not can_view_skill(
+            skill=skill,
+            user_id=user_id,
+            user_role=_get_user_role(user_id),
+            user_group_ids=set(query_group_ids_by_user(user_id) or []),
+        ):
+            raise ForbiddenError("You are not authorized to view this skill")
+
+        name = skill["name"]
+        archives = self.export_skills_by_names([name], tenant_id=tenant_id)
+        if not archives:
+            raise FileNotFoundError("Skill archive not found")
+        archive = base64.b64decode(archives[0]["skill_zip_base64"], validate=True)
+        with zipfile.ZipFile(io.BytesIO(archive)) as files:
+            guide_path = f"{name}/skill.md".casefold()
+            if not any(path.casefold() == guide_path for path in files.namelist()):
+                raise FileNotFoundError("Skill archive has no SKILL.md")
+        return archive
 
     def export_skills_by_names(
         self, skill_names: List[str], tenant_id: Optional[str] = None
@@ -1468,6 +1527,8 @@ class SkillService(SkillArchiveOperations):
                 for root, dirs, files in os.walk(skill_dir):
                     for file in files:
                         file_path = os.path.join(root, file)
+                        if os.path.islink(file_path):
+                            continue
                         rel_path = os.path.relpath(file_path, skill_dir)
                         arcname = os.path.join(skill_name, rel_path)
                         zf.write(file_path, arcname)

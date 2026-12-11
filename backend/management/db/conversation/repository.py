@@ -504,6 +504,10 @@ def branch_conversation(
             "chat_mode": conversation.chat_mode,
             "runtime_metadata": deepcopy(strip_reserved_runtime_metadata_fields(conversation.runtime_metadata)),
             "runtime_metadata_version": 1,
+            "selected_model_id": getattr(conversation, "selected_model_id", None),
+            "model_parameter_preferences": deepcopy(
+                getattr(conversation, "model_parameter_preferences", None) or {}
+            ),
         }
         # SQLAlchemy serializes Python None bound to a JSONB column as the JSON
         # value null (not SQL NULL), and agent-chat history filters on
@@ -2421,7 +2425,7 @@ def save_history_summary(
     compaction_attempts: Optional[int] = None,
     compaction_trigger_threshold_tokens: Optional[int] = None,
     compaction_target_tokens: Optional[int] = None,
-    *, db_session=None,
+    *, db_session=None, display_in_next_turn: bool = False,
 ) -> int:
     """Persist a validated checkpoint on its last covered assistant message."""
     if not user_id or not tenant_id or not isinstance(summary, dict):
@@ -2443,6 +2447,7 @@ def save_history_summary(
             session, conversation_id, user_id, tenant_id, summary, covered_through_message_id,
             previous_summary_unit_id, trigger, history_tokens_before, history_tokens_after,
             compaction_attempts, compaction_trigger_threshold_tokens, compaction_target_tokens,
+            display_in_next_turn=display_in_next_turn,
         )
 
 

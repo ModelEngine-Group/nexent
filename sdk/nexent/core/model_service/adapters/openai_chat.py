@@ -15,7 +15,9 @@ from nexent.core.model_service.profiles.instruction_mapping import validate_inst
 from nexent.core.model_service.profiles.parameter_bindings import validate_parameter_bindings
 from nexent.core.model_service.profiles.parameter_rules import compile_parameter_rules, validate_saved_parameter_values
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError, validate_sampling_parameters
-from nexent.core.model_service.profiles.request_parameters import _set, _tokens, apply_extra_api_parameters
+from nexent.core.model_service.profiles.request_parameters import (
+    THINKING_API_PATHS, THINKING_DEGREE_PATHS, THINKING_SWITCH_PATHS, _set, _tokens, apply_extra_api_parameters,
+)
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 from nexent.core.models.message_utils import merge_system_messages
 from nexent.core.models.sampling import without_unset_sampling
@@ -52,6 +54,32 @@ def _finite_float(value):
     if not math.isfinite(number):
         raise ValueError("Invalid JSON number")
     return number
+
+
+_THINKING_KEYS = {"enable_thinking", "reasoning_effort", "reasoning_budget_tokens"}
+
+
+def _legacy_thinking_switches(body):
+    switches = {}
+    for path in THINKING_SWITCH_PATHS:
+        value = body
+        for part in _tokens(path):
+            if not isinstance(value, dict) or part not in value:
+                break
+            value = value[part]
+        else:
+            switches[path] = value
+    return switches
+
+
+def _remove_wire_path(body, tokens):
+    key, *rest = tokens
+    if not rest:
+        body.pop(key, None)
+    elif isinstance(child := body.get(key), dict):
+        _remove_wire_path(child, rest)
+        if not child:
+            body.pop(key)
 
 
 def parse_json(text: str):
@@ -231,8 +259,27 @@ class OpenAIChatAdapter:
             rules = compile_parameter_rules(profile.parameter_rules)
             validate_saved_parameter_values(rules, profile.parameter_values)
             bindings = validate_parameter_bindings(rules, parameter_transform_references())
+            values = profile.parameter_values
+            toggle = values.get("enable_thinking")
+            has_toggle = "enable_thinking" in bindings and type(toggle) is bool
+            can_disable = profile.capabilities.reasoning.can_disable is not False
+            effort_off = (
+                not has_toggle and "reasoning_effort" in bindings and values.get("reasoning_effort") == "none"
+            )
+            thinking_off = can_disable and ((has_toggle and toggle is False) or effort_off)
+            off_key = "reasoning_effort" if effort_off else "enable_thinking"
+            allow_legacy_switch = can_disable and not has_toggle and not thinking_off
+            omitted = {"max_tokens", "max_completion_tokens", "max_output_tokens"}
+            if request.purpose == "history_summary":
+                omitted.update({"tools", "tool_choice", "parallel_tool_calls", "functions", "function_call"})
+            if request.purpose == "text_continuation":
+                omitted.update({"tools", "tool_choice", "parallel_tool_calls", "response_format", "stop"})
             for key, binding in bindings.items():
-                if key in {"max_tokens", "max_completion_tokens", "max_output_tokens"}:
+                if key in omitted or binding["path"].split("/")[1] in omitted:
+                    continue
+                if key in _THINKING_KEYS and (values.get(key) is None or (thinking_off and key != off_key)):
+                    continue
+                if key == "enable_thinking" and toggle is False and not can_disable:
                     continue
                 if key in {"temperature", "top_p"} and (
                     getattr(profile.capabilities.sampling, key).status == "unsupported"
@@ -243,12 +290,26 @@ class OpenAIChatAdapter:
                     _set(body, _tokens(binding["path"]), transform_parameter(binding, profile.parameter_values[key]),
                          binding["path"])
             body = apply_extra_api_parameters(
-                body, [entry for entry in profile.extra_api_parameters
-                       if entry["path"].split("/")[1] not in
-                       {"max_tokens", "max_completion_tokens", "max_output_tokens"}], parameter_paths=[binding["path"] for binding in bindings.values()]
+                body, [entry for entry in profile.extra_api_parameters if entry["path"].split("/")[1] not in omitted],
+                # An unset binding has no wire value to supersede a legacy switch at that path.
+                parameter_paths=[
+                    binding["path"] for key, binding in bindings.items()
+                    if not (allow_legacy_switch and key == "enable_thinking" and binding["path"] in THINKING_SWITCH_PATHS)
+                ],
+                ignored_thinking_paths=() if allow_legacy_switch else THINKING_API_PATHS,
             )
-            for retired_limit in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
-                body.pop(retired_limit, None)
+            if allow_legacy_switch:
+                # Manual legacy switches matter only when no canonical switch controls this request.
+                switches = _legacy_thinking_switches(body)
+                paths = THINKING_SWITCH_PATHS if len(switches) > 1 else ()
+                if any(value is False or (isinstance(value, str) and value.lower() in {"false", "disabled"})
+                       for value in switches.values()):
+                    paths = (*paths, *THINKING_DEGREE_PATHS, *(binding["path"] for key, binding in bindings.items()
+                                                              if key in _THINKING_KEYS and key != "enable_thinking"))
+                for path in paths:
+                    _remove_wire_path(body, _tokens(path))
+            for parameter in omitted:
+                body.pop(parameter, None)
             try:
                 validate_sampling_parameters(body)
             except ParameterValidationError as error:
@@ -323,6 +384,9 @@ class OpenAIChatAdapter:
                 usage=usage,
                 provider_metadata={
                     **usage_diagnostic,
+                    **({"length_reason": "context_length_exceeded"}
+                       if finish == "length" and isinstance(choice.get("finish_details"), dict)
+                       and choice["finish_details"].get("code") == "context_length_exceeded" else {}),
                     "response_id": body.get("id"),
                     "model": body.get("model"),
                     "request_id": request.request_id,

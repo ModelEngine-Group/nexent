@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import React, {
   useState,
   forwardRef,
@@ -12,6 +14,7 @@ import type { UploadFile, UploadProps, RcFile } from "antd/es/upload/interface";
 import { App, Upload } from "antd";
 
 import { NAME_CHECK_STATUS } from "@/const/agentConfig";
+import { KNOWLEDGE_BASE_UPLOAD_EXTENSIONS } from "@/const/knowledgeBase";
 import log from "@/lib/logger";
 import {
   checkKnowledgeBaseName,
@@ -40,10 +43,17 @@ interface UploadAreaProps {
   newKnowledgeBaseName?: string;
   modelMismatch?: boolean;
   onNameStatusChange?: (status: string) => void;
+  renderTrigger?: (state: {
+    disabled: boolean;
+    loading: boolean;
+  }) => React.ReactNode;
+  triggerSuffix?: React.ReactNode;
 }
 
 export interface UploadAreaRef {
   fileList: UploadFile[];
+  canUpload: boolean;
+  uploadDroppedFiles: (files: File[]) => Promise<void>;
 }
 
 const UploadArea = forwardRef<UploadAreaRef, UploadAreaProps>(
@@ -62,6 +72,8 @@ const UploadArea = forwardRef<UploadAreaRef, UploadAreaProps>(
       selectedFiles = [],
       modelMismatch = false,
       onNameStatusChange,
+      renderTrigger,
+      triggerSuffix,
     },
     ref
   ) => {
@@ -150,13 +162,31 @@ const UploadArea = forwardRef<UploadAreaRef, UploadAreaProps>(
       };
     }, [indexName, isCreatingMode, resetAllStates, t, message]);
 
-    // Expose file list to parent component
+    const loading = isLoading || isUploading;
+    const canUpload =
+      !disabled && !loading && isKnowledgeBaseReady && !modelMismatch;
+    const validateFile = useCallback(
+      (file: File) =>
+        validateKnowledgeBaseFileSize(file, t, message) &&
+        validateFileType(file, t, message),
+      [t, message]
+    );
+
     useImperativeHandle(
       ref,
       () => ({
         fileList,
+        canUpload,
+        uploadDroppedFiles: async (files) => {
+          if (!canUpload || !onUpload) return;
+
+          const validFiles = files.filter(validateFile);
+          if (validFiles.length > 0) {
+            await onUpload(validFiles);
+          }
+        },
       }),
-      [fileList]
+      [fileList, canUpload, onUpload, validateFile]
     );
 
     // Check if knowledge base name already exists
@@ -272,8 +302,7 @@ const UploadArea = forwardRef<UploadAreaRef, UploadAreaProps>(
       fileList,
       onChange: handleChange,
       customRequest: handleCustomRequest,
-      accept:
-        ".pdf,.doc,.docx,.pptx,.xlsx,.md,.txt,.csv,.json,.epub,.xml,.html",
+      accept: KNOWLEDGE_BASE_UPLOAD_EXTENSIONS.join(","),
       showUploadList: true,
       disabled: disabled,
       progress: {
@@ -285,16 +314,19 @@ const UploadArea = forwardRef<UploadAreaRef, UploadAreaProps>(
         format: (percent?: number) =>
           percent ? `${parseFloat(percent.toFixed(2))}%` : "0%",
       },
-      beforeUpload: (file) => {
-        if (
-          !validateKnowledgeBaseFileSize(file, t, message) ||
-          !validateFileType(file, t, message)
-        ) {
-          return Upload.LIST_IGNORE;
-        }
-        return true;
-      },
+      beforeUpload: (file) => validateFile(file) || Upload.LIST_IGNORE,
     };
+
+    if (renderTrigger) {
+      return (
+        <span className="inline-flex items-center">
+          <Upload {...uploadProps} disabled={!canUpload} showUploadList={false}>
+            {renderTrigger({ disabled: !canUpload, loading })}
+          </Upload>
+          {triggerSuffix}
+        </span>
+      );
+    }
 
     return (
       <UploadAreaUI

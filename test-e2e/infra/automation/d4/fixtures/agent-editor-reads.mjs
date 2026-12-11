@@ -86,7 +86,7 @@ export async function fulfillEditorReadFixture(route, endpoint, role = "SPEED") 
           permissions: [],
           accessiblePages: [
             "/agents",
-            "/mcp-space",
+            "/resource-space",
             "/knowledges",
             "/newchat",
           ],

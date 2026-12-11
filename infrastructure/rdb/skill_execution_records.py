@@ -17,6 +17,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 from infrastructure.rdb.base import SCHEMA, TableBase
+from infrastructure.rdb.repository_review_fields import RepositoryReviewFields
 
 
 class SkillInfo(TableBase):
@@ -47,6 +48,10 @@ class SkillInfo(TableBase):
 
     skill_id = Column(Integer, Sequence("ag_skill_info_t_skill_id_seq", schema=SCHEMA),
                       primary_key=True, nullable=False, autoincrement=True, doc="Skill ID")
+    source_repository_id = Column(
+        BigInteger, nullable=True,
+        comment="Source Skill repository listing ID for an installed copy; NULL when not associated",
+    )
     skill_name = Column(String(100), nullable=False,
                         doc="Skill name, unique among active skills within its tenant scope")
     tenant_id = Column(String(100), nullable=True,
@@ -182,7 +187,7 @@ def read_tool_skill_pairs(agent_id: int, version_no: int, tenant_id: str, *, db_
     return list(pairs.values())
 
 
-class SkillRepository(TableBase):
+class SkillRepository(RepositoryReviewFields, TableBase):
     """
     Skill repository (marketplace) table. Frozen snapshot of a shared skill for installation.
     """

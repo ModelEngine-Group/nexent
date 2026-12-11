@@ -21,7 +21,7 @@ import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { refreshDraftResourceBindings, useAgentStore } from "@/stores/agentStore";
 import { fetchSkillInstanceConfig, saveSkillInstance } from "@/services/agentConfigService";
 import type { Skill, SkillParam } from "@/types/agentConfig";
-import SkillDetailModal from "../../../components/capability/SkillDetailModal";
+import SkillDetailModal from "@/components/skill/SkillDetailModal";
 import SkillConfigModal from "@/components/skill-config/SkillConfigModal";
 
 type SkillSourceKey = "official" | "custom";

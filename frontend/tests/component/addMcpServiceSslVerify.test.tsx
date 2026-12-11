@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import zh from "@/public/locales/zh/common.json";
-import AddMcpServiceLocalSection from "@/app/mcp-space/components/add/local/AddMcpServiceLocalSection";
+import AddMcpServiceLocalSection from "@/app/resource-space/mcp/components/add/local/AddMcpServiceLocalSection";
 import { addMcpToolService } from "@/services/mcpToolsService";
 
 const services = vi.hoisted(() => ({
@@ -27,6 +27,9 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
 }));
 vi.mock("@/components/permission/Can", () => ({
   Can: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/hooks/permission/usePermission", () => ({
+  usePermission: () => ({ can: () => false }),
 }));
 vi.mock("@/components/mcp/McpContainerLogsModal", () => ({
   default: () => null,
@@ -61,7 +64,7 @@ function setup() {
   render(
     <QueryClientProvider client={client}>
       <App>
-        <AddMcpServiceLocalSection active onAdded={onAdded} />
+        <AddMcpServiceLocalSection active onAdded={onAdded} onClose={vi.fn()} />
       </App>
     </QueryClientProvider>
   );
@@ -70,7 +73,7 @@ function setup() {
 
 function fillRemoteLinkForm() {
   fireEvent.change(
-    screen.getByPlaceholderText(t("mcpConfig.addServer.namePlaceholder")),
+    screen.getByPlaceholderText(t("mcpTools.addModal.namePlaceholder")),
     { target: { value: "ssl-svc" } }
   );
   fireEvent.change(

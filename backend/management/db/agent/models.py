@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 
 from infrastructure.rdb.agent_record import AgentInfo as AgentInfo, AgentRelation as AgentRelation, AgentVersion as AgentVersion
+from infrastructure.rdb.repository_review_fields import RepositoryReviewFields
 from management.db.base import (
     SCHEMA,
     TableBase,
@@ -22,7 +23,7 @@ from management.db.base import (
 )
 
 
-class AgentRepository(TableBase):
+class AgentRepository(RepositoryReviewFields, TableBase):
     """
     Agent repository (marketplace) table. Frozen snapshot of a published agent tree for sharing.
     """
