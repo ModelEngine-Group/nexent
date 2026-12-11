@@ -73,6 +73,20 @@ class TestClusterSummarization:
         assert summary is not None
         assert isinstance(summary, str)
         assert 'Cluster Summary' in summary or 'Based on' in summary
+
+    def test_summarize_cluster_does_not_return_model_errors_as_content(self):
+        class MockUpstreamError(Exception):
+            pass
+
+        with patch(
+            "management.services.knowledge_base.summary.invoke_chat_prompt_in_worker",
+            side_effect=RuntimeError("model unavailable"),
+        ), patch(
+            "management.services.knowledge_base.summary.RuntimeUpstreamError",
+            MockUpstreamError,
+        ):
+            with pytest.raises(RuntimeError, match="model unavailable"):
+                summarize_cluster(["Summary"], model_id=1, tenant_id="tenant", user_id="user")
     
     def test_merge_cluster_summaries(self):
         """Test merging cluster summaries"""

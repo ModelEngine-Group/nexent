@@ -36,6 +36,7 @@ from management.api.conversation.workbench_pins import router as workbench_pins_
 from management.api.conversation.conversation_share import router as conversation_share_router
 from management.api.agent.agent_repository import agent_repository_router
 from management.api.skill.skill_repository import skill_repository_router
+from management.api.repository.reviews import router as repository_reviews_router
 from management.api.configuration.config_sync import router as config_sync_router
 from management.api.configuration.web_branding import router as web_branding_router
 from management.api.knowledge_base.datamate import router as datamate_router
@@ -231,6 +232,7 @@ async def management_capacity_for_operator():
     return operator_thread_capacity(config_thread_manager)
 
 
+app.include_router(repository_reviews_router)
 app.include_router(model_manager_router)
 app.include_router(config_sync_router)
 app.include_router(web_branding_router)
