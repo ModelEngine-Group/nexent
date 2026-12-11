@@ -294,6 +294,7 @@
 .trajectory-timeline {
   min-width: 0;
   overflow: auto;
+  overflow-anchor: none;
   border-right: 1px solid #f0f0f0;
   scrollbar-gutter: stable;
   padding-right: 12px;

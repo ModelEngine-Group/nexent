@@ -2,9 +2,15 @@
 
 import { App } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TrajectoryDrawer } from "@/app/observability/components/TrajectoryDrawer";
 import { trajectoryService } from "@/services/trajectoryService";
 import { record, traceNode } from "./trajectoryFixtures";
@@ -287,7 +293,7 @@ it("drops loaded nodes on a revoked next segment and refreshes the list", async 
   expect(reset).toHaveBeenCalledOnce();
 });
 
-it("evicts old segment previews and can reload an earlier round from the same snapshot", async () => {
+function mockRoundDirectory(roundCount: number) {
   api.conversation.mockImplementation(async (_row, params) => {
     const index = params.cursor ? Number(params.cursor) : 1;
     return {
@@ -306,13 +312,39 @@ it("evicts old segment previews and can reload an earlier round from the same sn
           matches_filters: true,
         },
       ],
-      next_cursor: index < 5 ? String(index + 1) : null,
+      next_cursor: index < roundCount ? String(index + 1) : null,
       coverage: { complete: true },
       availability: "available",
       active_execution_count: 0,
     };
   });
-  render(<TrajectoryDrawer row={record} onClose={vi.fn()} />, { wrapper });
+}
+
+function observeVisibleTimelineEnd() {
+  // All four retained short rounds fit. A newly observed sentinel is visible
+  // even after a backward page load, just as it would be in a tall browser.
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private notify: (entries: { isIntersecting: boolean }[]) => void
+      ) {}
+      observe() {
+        this.notify([{ isIntersecting: true }]);
+      }
+      disconnect() {}
+    }
+  );
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("evicts old segment previews and can reload an earlier round from the same snapshot", async () => {
+  mockRoundDirectory(5);
+  render(
+    <TrajectoryDrawer row={{ ...record, round_count: 5 }} onClose={vi.fn()} />,
+    { wrapper }
+  );
   await screen.findByRole("treeitem", { name: /run-1/ });
   for (let index = 2; index <= 5; index++) {
     await userEvent.click(
@@ -323,6 +355,7 @@ it("evicts old segment previews and can reload an earlier round from the same sn
   expect(
     screen.queryByRole("treeitem", { name: /run-1/ })
   ).not.toBeInTheDocument();
+  observeVisibleTimelineEnd();
   await userEvent.click(
     screen.getByRole("button", { name: "trajectory.previousRounds" })
   );
@@ -333,6 +366,121 @@ it("evicts old segment previews and can reload an earlier round from the same sn
   expect(
     screen.queryByRole("treeitem", { name: /run-5/ })
   ).not.toBeInTheDocument();
+});
+
+it("fills one window of short rounds and pages only in the user's direction", async () => {
+  mockRoundDirectory(8);
+  const readSnapshot = api.snapshot.getMockImplementation()!;
+  const reads: string[] = [];
+  let release!: () => void;
+  api.snapshot.mockImplementation(async (...args) => {
+    reads.push(args[0].trajectory_id!);
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return readSnapshot(...args);
+  });
+
+  observeVisibleTimelineEnd();
+  render(
+    <TrajectoryDrawer row={{ ...record, round_count: 8 }} onClose={vi.fn()} />,
+    { wrapper }
+  );
+  const show = async (round: number) => {
+    await waitFor(() => expect(reads.at(-1)).toBe(`run-${round}`));
+    await act(async () => release());
+    return screen.findByRole("treeitem", {
+      name: new RegExp(`run-${round}`),
+    });
+  };
+  const first = await show(1);
+  const timeline = first.closest<HTMLElement>(".trajectory-timeline")!;
+  Object.defineProperties(timeline, {
+    clientHeight: { configurable: true, value: 1000 },
+    scrollHeight: { configurable: true, value: 1000 },
+  });
+  await show(2);
+  await show(3);
+  await show(4);
+  const initial = ["run-1", "run-2", "run-3", "run-4"];
+  expect(reads).toEqual(initial);
+
+  fireEvent.wheel(timeline, { deltaY: 100 });
+  fireEvent.wheel(timeline, { deltaY: 100 });
+  await show(5);
+  expect(reads).toEqual([...initial, "run-5"]);
+  expect(screen.queryByRole("treeitem", { name: /run-1/ })).toBeNull();
+  fireEvent.wheel(timeline, { deltaY: -100 });
+  await show(1);
+  expect(reads).toEqual([...initial, "run-5", "run-1"]);
+  expect(screen.queryByRole("treeitem", { name: /run-5/ })).toBeNull();
+});
+
+it("keeps surviving virtual rows in place when scrolling the segment window forward and back", async () => {
+  mockRoundDirectory(6);
+  const readSnapshot = api.snapshot.getMockImplementation()!;
+  const childrenPerRound = 16;
+  api.snapshot.mockImplementation(async (...args) => {
+    const snapshot = await readSnapshot(...args);
+    const root = snapshot.nodes[0];
+    const children = Array.from({ length: childrenPerRound }, (_, i) =>
+      traceNode({
+        id: `child-${i}`,
+        name: `${root.name}-call-${i}`,
+        kind: "tool",
+        parent_id: root.id,
+        direct_child_count: 0,
+      })
+    );
+    return { ...snapshot, nodes: [root, ...children] };
+  });
+  render(
+    <TrajectoryDrawer row={{ ...record, round_count: 6 }} onClose={vi.fn()} />,
+    { wrapper }
+  );
+  const timeline = (
+    await screen.findByRole("treeitem", { name: /^run-1(?:\s|$)/ })
+  ).closest<HTMLElement>(".trajectory-timeline")!;
+  const footer = document.querySelector(".trajectory-segment-navigation small");
+  for (let round = 2; round <= 4; round++) {
+    await userEvent.click(
+      screen.getByRole("button", { name: "trajectory.loadMore" })
+    );
+    await waitFor(() =>
+      expect(footer).toHaveTextContent(`· ${round * (1 + childrenPerRound)} `)
+    );
+  }
+
+  // Each round has a heading, an axis, the root and its children.
+  const roundHeight = (3 + childrenPerRound) * 44;
+  const panelHeight = 500;
+  const contentHeight = 180 + 4 * roundHeight;
+  Object.defineProperties(timeline, {
+    clientHeight: { configurable: true, value: panelHeight },
+    scrollHeight: { configurable: true, value: contentHeight },
+  });
+  const bottom = contentHeight - panelHeight;
+  fireEvent.scroll(timeline, { target: { scrollTop: roundHeight } });
+  fireEvent.wheel(timeline, { deltaY: 120 });
+  expect(api.snapshot).toHaveBeenCalledTimes(4);
+
+  fireEvent.scroll(timeline, { target: { scrollTop: bottom } });
+  await waitFor(() => expect(timeline.scrollTop).toBe(bottom - roundHeight));
+  expect(screen.getByRole("treeitem", { name: /run-4-call-15/ })).toBeVisible();
+  expect(api.snapshot.mock.calls.at(-1)![0].trajectory_id).toBe("run-5");
+  fireEvent.scroll(timeline, { target: { scrollTop: 0 } });
+  await waitFor(() => expect(timeline.scrollTop).toBe(roundHeight));
+  expect(
+    screen.getByRole("treeitem", { name: /^run-2(?:\s|$)/ })
+  ).toBeVisible();
+  expect(api.snapshot.mock.calls.map(([row]) => row.trajectory_id)).toEqual([
+    "run-1",
+    "run-2",
+    "run-3",
+    "run-4",
+    "run-5",
+    "run-1",
+  ]);
 });
 
 it("ignores a directory response delivered after the viewer closes", async () => {

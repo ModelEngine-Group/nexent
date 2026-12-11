@@ -1,0 +1,50 @@
+schema_version: '1.0'
+stage: D4
+module: CHAT-MESSAGE
+case:
+  case_id: CHAT-TRAJECTORY-ROUND-SCROLL-D4-001
+  feature_id: CHAT-TRAJECTORY
+  requirement_ids: [CHAT-TRAJECTORY-CONVERSATION-20261111]
+  business_rule_ids: [TRJ-RULE-003]
+  title: 滚动查看长会话的后续和较早轮次
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: 验证时间线填满四段缓存时，用户仍能控制浏览方向和当前轮次。
+  preconditions:
+  - 在实际前端中使用隔离的 OPS 浏览器会话。受控接口提供 20 个按序分页的短轮次，交替含一个智能体节点或没有节点，首四段能在同一屏显示。
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: 打开会话详情，等待首屏加载稳定。
+    expected: 第一轮仍在首屏，自动补齐至第四轮后停止读取。
+  - order: 2
+    action: 在时间线内以滚轮逐轮向下浏览至最后一轮，再向上滚动回看较早轮次。
+    expected: 每次触边沿滚动方向移动一段，四段窗口包含连续的轮号，并可从最后一轮返回。
+  - order: 3
+    action: 使用较早轮次按钮再返回一段，随后用加载更多按钮前进一段。
+    expected: 返回后的窗口保持稳定，按钮在同一会话快照中向指定方向移动。
+  expected_results:
+  - 静置时只读取前四轮，单节点轮次和空轮次均可见。
+  - 滚轮按顺序到达第 20 轮并可回看，既无跳轮也无重号，最多保留四段。
+  - 两个导航按钮均有效，回看时不被自动向后加载覆盖。
+  forbidden_side_effects:
+  - 查看、滚动和回看只读取数据，不修改会话或触发智能体运行。
+  actor: 可观测中心管理员
+  journey: [打开会话详情, 浏览后续轮次, 返回较早轮次]
+  final_business_result:
+  - 管理员可以按顺序检查长会话的全部轮次，也可以返回已看过的轮次。
+  failure_evidence: [时间线轮号、实际请求顺序、失败时的浏览器截图]
+  acceptance:
+  - id: AC-01
+    description: 首屏自动填充不会移出第一轮。
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: 滚轮和按钮可双向浏览四段缓存窗口中的连续轮次。
+    steps: [2, 3]
+    expected_results: [2, 3]
+    forbidden_side_effects: [1]

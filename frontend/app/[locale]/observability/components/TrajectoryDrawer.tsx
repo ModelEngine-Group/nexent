@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Spin, Button, Drawer } from "antd";
 import { Clock3, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { MAX_TRAJECTORY_SEGMENTS } from "@/const/trajectory";
 import {
   BodyCache,
   invalidatesTrajectory,
@@ -104,9 +105,16 @@ export function TrajectoryDrawer({
       void query.fetchPreviousPage();
     else void query.refetch();
   };
-  const canLoad = query.hasNextPage && !query.isFetching && !query.isError;
-  const { fetchNextPage } = query;
-  const loadNext = useCallback(() => void fetchNextPage(), [fetchNextPage]);
+  const canPage = !query.isFetching && !query.isError;
+  const { fetchNextPage, fetchPreviousPage } = query;
+  const loadNext = useCallback(
+    () => void fetchNextPage({ cancelRefetch: false }),
+    [fetchNextPage]
+  );
+  const loadPrevious = useCallback(
+    () => void fetchPreviousPage({ cancelRefetch: false }),
+    [fetchPreviousPage]
+  );
   const complete = !query.hasNextPage && !query.hasPreviousPage;
   const empty = !nodes.length && complete;
   const availability = pages?.[0]?.directory?.availability ?? row.availability;
@@ -187,7 +195,8 @@ export function TrajectoryDrawer({
               {query.hasPreviousPage && (
                 <Button
                   loading={query.isFetchingPreviousPage}
-                  onClick={() => void query.fetchPreviousPage()}
+                  disabled={query.isFetching}
+                  onClick={loadPrevious}
                 >
                   {t("trajectory.previousRounds")}
                 </Button>
@@ -201,7 +210,16 @@ export function TrajectoryDrawer({
                   complete={complete}
                   cache={cache}
                   onSelect={(node) => setSelectedId(node.id)}
-                  onEndReached={canLoad ? loadNext : undefined}
+                  fillViewport={
+                    !query.hasPreviousPage &&
+                    pages.length < MAX_TRAJECTORY_SEGMENTS
+                  }
+                  onEndReached={
+                    canPage && query.hasNextPage ? loadNext : undefined
+                  }
+                  onStartReached={
+                    canPage && query.hasPreviousPage ? loadPrevious : undefined
+                  }
                 />
                 {selected && (
                   <TrajectoryNodeDetail
@@ -230,9 +248,9 @@ export function TrajectoryDrawer({
                 )}
                 {query.hasNextPage && (
                   <Button
-                    disabled={!query.hasNextPage}
+                    disabled={query.isFetching}
                     loading={query.isFetchingNextPage}
-                    onClick={() => void query.fetchNextPage()}
+                    onClick={loadNext}
                   >
                     {t("trajectory.loadMore")}
                   </Button>

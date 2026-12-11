@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: CHAT-TRAJECTORY-ROUND-SCROLL-D4-001
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: CHAT-TRAJECTORY-ROUND-SCROLL-D4-001
+timeout_seconds: 120
+acceptance_bindings:
+  AC-01: [CHAT-TRAJECTORY-ROUND-SCROLL-D4-001]
+  AC-02: [CHAT-TRAJECTORY-ROUND-SCROLL-D4-001]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  The observability case owns its browser context, session cookie and HTTP routes for twenty short rounds.
+  It uses no shared data, removes the routes and clears the cookie before the browser context is released.

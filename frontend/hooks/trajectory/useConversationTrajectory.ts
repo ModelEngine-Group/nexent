@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { MAX_TRAJECTORY_SEGMENTS } from "@/const/trajectory";
 import { trajectoryService } from "@/services/trajectoryService";
 import { recordKey } from "@/lib/trajectory";
 import type { TrajectoryExecution, TrajectoryRecord } from "@/types/trajectory";
@@ -81,7 +82,7 @@ export function useConversationTrajectory(
     getNextPageParam: (last) =>
       last.next ? { ...last.next, previous: last.address } : undefined,
     getPreviousPageParam: (first) => first.address.previous,
-    maxPages: 4,
+    maxPages: MAX_TRAJECTORY_SEGMENTS,
     // Cursor history is a linked chain; avoid recursive structural comparison.
     structuralSharing: false,
     retry: false,
