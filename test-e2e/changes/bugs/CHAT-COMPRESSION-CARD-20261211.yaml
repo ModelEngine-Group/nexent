@@ -26,15 +26,18 @@ change:
     decision: strengthen
     behaviors:
     - Verify both cores attach the same estimates to the completed summary event and the turn snapshot.
+    - Verify both cores retain the completed summary and turn snapshot but omit the card estimates when the token count is unchanged or increases.
     - Verify projection saves the estimates on the correct checkpoint across retries and accepts legacy proposals.
     - Verify later compression attempts preserve accepted cards and their own estimates.
     reason: The existing SDK, persistence, and frontend stream tests cover the corresponding behavior at each boundary.
     test_selectors:
     - test/sdk/core/agents/test_completed_turn_checkpoint.py::test_ever_triggered_round_finishes_after_usage_drops
+    - test/sdk/core/agents/test_completed_turn_checkpoint.py::test_completed_summary_omits_estimates_without_token_reduction
     - test/sdk/core/agents/test_completed_turn_checkpoint.py::test_first_round_and_untriggered_estimates
     - test/backend/database/test_completed_turn_checkpoint_persistence.py::test_completed_projection_saves_current_boundary_and_replay_is_idempotent
     - frontend/tests/workbench/ExecutionStreamState.test.ts
   notes: >-
     Updates chat-conversation-token-metrics AC-005. The existing D3 metrics case retains its
     runtime contract. D4 uses isolated browser routes with no external test assets and closes
-    its owned page after execution.
+    its owned page after execution. The non-reducing estimate branch is covered by SDK unit
+    tests because it concerns field emission on a valid summary event.

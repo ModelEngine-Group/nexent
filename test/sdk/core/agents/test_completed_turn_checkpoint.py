@@ -88,6 +88,33 @@ async def test_ever_triggered_round_finishes_after_usage_drops(saved_profile, co
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("core", ["jiuwen", "smolagents"])
+@pytest.mark.parametrize("after_tokens", [100, 120], ids=["unchanged", "increased"])
+async def test_completed_summary_omits_estimates_without_token_reduction(saved_profile, core, after_tokens, mocker):
+    sender, runtime, model, state = setup_core(core, saved_profile, (70, 30), history=False)
+    sender.first_tool_call = core == "jiuwen"
+    await accept(core, runtime, model, state)
+
+    before_tokens = 100
+    mocker.patch.object(
+        runtime.context_manager,
+        "estimate_reusable_context",
+        side_effect=lambda _items, *, messages=(), **_: before_tokens if messages else after_tokens,
+    )
+    metrics = TurnMetrics("no-reduction")
+    with turn_usage_scope(metrics, "root"):
+        event = finish(core, runtime, model, state)
+
+    assert event["status"] == "accepted"
+    assert event["summary"] == {"markdown": "LOCAL_COMPACT_VIEW"}
+    assert "history_tokens_before" not in event
+    assert "history_tokens_after" not in event
+    context = metrics.finish()["context"]
+    assert context["checkpoint_before_tokens"] == before_tokens
+    assert context["checkpoint_used_tokens"] == after_tokens
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("core", ["jiuwen", "smolagents"])
 @pytest.mark.parametrize("failure", ["cancelled", "empty", "error", "new_epoch"])
 async def test_invalid_finalization_preserves_prior_checkpoint(saved_profile, core, failure, mocker):
     sender, runtime, model, state = setup_core(core, saved_profile, (70, 30))
