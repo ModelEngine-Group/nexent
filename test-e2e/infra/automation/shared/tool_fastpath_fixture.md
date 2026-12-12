@@ -19,7 +19,7 @@ path in Runtime and on the Docker host. The runner verifies that it can reproduc
 the running Runtime's Compose configuration, then explicitly adds the test-only
 `compose.tfp.override.yaml` for that service. The existing named workspace volume
 stays attached. Restoring Local removes the temporary mount and verifies the
-original active workspace, then runs a Local knowledge smoke test.
+original active workspace and monitoring configuration.
 Use a test-only environment where the runner owns the deployment window.
 
 Set `NEXENT_TFP_LANGFUSE_URL` in the test home's `config/daily.env` to the
@@ -36,10 +36,8 @@ its own Skill from the repository's maintained fixture. It registers the Skill,
 Agent, model and other owned resources for cleanup. A generated credential file
 or pre-uploaded Skill is unnecessary in this profile. If fixture configuration
 is missing, only these two Cases are dependency-blocked. After the profile is
-applied, the runner restores the saved Local configuration and requires
-`PW-KB-LOCAL-01` to pass with successful cleanup before completing recovery.
-The separate receipt lives in `restore-local/business-smoke.json` and is not
-counted as another planned Case.
+applied, the runner restores the saved Local configuration and verifies
+service readiness and deployment mode. No knowledge Case is required for TFP.
 
 To run this group alone on an opted-in test machine, use:
 

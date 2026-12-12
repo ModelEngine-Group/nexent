@@ -106,10 +106,14 @@ def terminal_context(directory, summary, *, metadata_directory=None):
             reason = "存在未通过用例或资产完整性问题，详见结果明细"
         else:
             reason = "未记录具体原因，请核查启动、执行及恢复日志"
-    if state.get("local_restored_and_verified") is True:
+    if restoration.get("status") == "NOT_REQUIRED":
+        recovery = "未切换部署模式，无需执行完整 Local 恢复"
+    elif state.get("local_restored_and_verified") is True:
         recovery = "Local 配置恢复及部署模式、服务检查通过"
     elif restoration.get("status") == "RESTORED":
         recovery = "Local 配置已还原；环境恢复检查未通过或尚未完成，环境可用性未验证"
+    elif restoration.get("status") == "UNVERIFIED":
+        recovery = "配置已还原，部署未完成，保留恢复标记"
     elif retry.get("status") == "PREPARED_FOR_REDEPLOY":
         recovery = "Local 配置已还原；待重新部署及恢复验证，前批恢复标记仍待处理"
     elif provenance.get("deployment_campaign") or (metadata / "deployment-plan.json").exists():
@@ -121,6 +125,9 @@ def terminal_context(directory, summary, *, metadata_directory=None):
              f"- 开始时间：{beijing_time(state.get('started_at'))}",
              f"- 结束时间：{beijing_time(summary.get('finished_at') or state.get('finished_at'))}",
              f"- 执行完整性：{execution}", f"- 未完成或未通过原因：{reason}", f"- 环境恢复状态：{recovery}"]
+    recovery_error = summary.get("recovery_error") or state.get("recovery_error")
+    if recovery_error and recovery_error != reason:
+        lines += [f"- Local 恢复错误：{recovery_error}"]
     if "planned" in summary:
         lines += [f"- 结果记录：{summary.get('recorded', '未记录')} / {summary['planned']}",
                   "- 用例结果：" + ", ".join(f"{key}={value}" for key, value in sorted(summary.get("counts", {}).items()))]
