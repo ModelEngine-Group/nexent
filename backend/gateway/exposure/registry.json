@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-733-rows",
+  "revision": "generated-743-rows",
   "routes": [
     {
       "method": "GET",
@@ -5132,6 +5132,17 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/permission/catalog",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/permission/catalog.py",
+      "route_id": "route-8e3ad6e8b9ad39a2",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "DELETE",
       "path": "/api/platform/quota/capacity",
       "transport": "http",
@@ -5479,6 +5490,105 @@
       "target": "management",
       "source": "backend/management/api/repository/reviews.py",
       "route_id": "route-b3c548073860e187",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/roles",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-17c6fe50e046c31d",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/roles/list",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-b632e891fad3c190",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/roles/options",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-0432943b47f8087f",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/roles/{role_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-944621881979ea99",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/roles/{role_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-32218e6819c55114",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/roles/{role_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-aec332d8a0773a8f",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/roles/{role_id}/users",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-ebd4f82d993d1d58",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/roles/{role_id}/users",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-373445037fa981c7",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/roles/{role_id}/users/{user_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-5a91f5bbeed807e4",
       "credential_kinds": [
         "session"
       ]

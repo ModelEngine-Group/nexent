@@ -28,11 +28,11 @@ from contracts.errors.exceptions import (
     ValidationError,
 )
 from contracts.roles import (
-    has_any_role,
     invitation_roles,
     primary_role,
     roles_from_record,
 )
+from permissions.roles import is_asset_owner, is_tenant_admin
 from management.services.permission.identity.session import (
     get_current_user_id,
     require_active_account,
@@ -68,10 +68,12 @@ from management.db.identity.user_tenant import (
     insert_user_tenant,
 )
 from management.db.models import RolePermission, UserAccount
+from management.db.identity.custom_role import role_names_for
 from management.services.permission.asset_owner import (
     filter_accessible_routes_for_asset_owner_feature,
     require_asset_owner_enabled,
 )
+from permissions.rbac import permissions_for_roles
 from management.services.permission.identity.groups import add_user_to_groups
 from management.services.permission.identity.invitations import (
     check_invitation_available,
@@ -135,7 +137,7 @@ async def signup_user_with_invitation(email: EmailStr, password: str,
         raise IncorrectInviteCodeException("Invitation is unavailable")
     if not is_invitation_enabled() and invitation.get("code_type") != ADMIN_INVITE_CODE_TYPE:
         raise ValidationError(INVITATION_REGISTRATION_DISABLED_DETAIL)
-    if "ASSET_OWNER" in invitation_roles(invitation):
+    if is_asset_owner(invitation_roles(invitation)):
         require_asset_owner_enabled()
         raise ValidationError(ASSET_OWNER_SIGNUP_USE_OAUTH_DETAIL)
     account, member = register_invited_account(email, hash_password(password), invite_code)
@@ -180,10 +182,14 @@ async def signin_user(email: EmailStr, password: str):
     membership = get_user_tenant_by_user_id(account["user_id"])
     if not membership:
         raise UnauthorizedError("No active tenant relationship")
-    if has_any_role(roles_from_record(membership), {ASSET_OWNER_ROLE}):
+    if is_asset_owner(roles_from_record(membership)):
         require_asset_owner_enabled()
+    signin_roles = list(roles_from_record(membership))
+    signin_tenant = resolve_tenant_id_from_user_tenant_record(membership)
     return {"message": "Login successful", "data": {
-        "user": {"id": account["user_id"], "email": account["email"], "role": membership["user_role"], "roles": list(roles_from_record(membership))},
+        "user": {"id": account["user_id"], "email": account["email"], "role": membership["user_role"],
+                 "roles": signin_roles, "role_names": role_names_for(signin_roles),
+                 "permissions": sorted(permissions_for_roles(signin_roles, signin_tenant))},
         "session": build_token_response(account["user_id"], account["token_version"]),
     }}
 
@@ -215,18 +221,21 @@ async def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
         tenant_id = resolve_tenant_id_from_user_tenant_record(user_tenant)
         user_role = user_tenant["user_role"]
         user_email = user_tenant["user_email"]
+        roles = list(roles_from_record(user_tenant))
 
         # Get group IDs
         group_ids = query_group_ids_by_user(user_id)
 
-        # Get user permissions directly from database
+        # Get user permissions directly from database; super admins hold the
+        # whole catalog without recorded rows.
         with get_db_session() as session:
             permission_records = session.query(RolePermission).filter(
-                RolePermission.user_role.in_(roles_from_record(user_tenant))
+                RolePermission.user_role.in_(roles)
             ).all()
             permissions = [as_dict(record) for record in permission_records]
 
         permissions_data = format_role_permissions(permissions)
+        granted_permissions = sorted(permissions_for_roles(roles, tenant_id))
 
         return {
             "user": {
@@ -235,8 +244,9 @@ async def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
                 "tenant_id": tenant_id,
                 "user_email": user_email,
                 "user_role": user_role,
-                "roles": list(roles_from_record(user_tenant)),
-                "permissions": permissions_data["permissions"],
+                "roles": roles,
+                "role_names": role_names_for(roles),
+                "permissions": granted_permissions,
                 "accessiblePages": permissions_data["accessiblePages"],
             }
         }
@@ -245,6 +255,9 @@ async def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
         logging.error(
             f"Failed to get user info for user {user_id}: {str(e)}")
         return None
+
+
+_FIXED_MENU_ROUTES = ("/workbench", "/newchat", "/agent-tasks")
 
 
 def format_role_permissions(permissions: List[Dict[str, Any]]) -> Dict[str, List[str]]:
@@ -280,6 +293,8 @@ def format_role_permissions(permissions: List[Dict[str, Any]]) -> Dict[str, List
     accessible_pages = filter_accessible_routes_for_asset_owner_feature(
         accessible_pages
     )
+    # Workbench, agent chat and auto tasks are fixed entries for every role.
+    accessible_pages = list(dict.fromkeys(list(accessible_pages) + list(_FIXED_MENU_ROUTES)))
 
     return {
         "permissions": list(dict.fromkeys(formatted_permissions)),
@@ -328,7 +343,7 @@ def list_tokens_by_user(user_id: str, actor_role: str) -> List[Dict[str, Any]]:
         ``can_copy`` is True. Copying therefore yields the complete key while
         other roles keep seeing a masked, non-copyable value.
     """
-    can_copy = has_any_role(actor_role, {'ADMIN','SU'})
+    can_copy = is_tenant_admin(actor_role)
     # The persistence layer masks access keys by default, so the stored value is
     # requested here and role-based exposure below stays the single decision
     # point. Requesting the mask instead made can_copy True while the value was

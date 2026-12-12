@@ -10,10 +10,10 @@ layer contract:
 - Return structured responses consistent with existing patterns for backward compatibility.
 
 Authorization: Mutating endpoints require RBAC permissions (model:create /
-model:update / model:delete) via ``permissions.depends.require``; read endpoints
-require ``model:read``. Cross-tenant ``/manage/*`` endpoints additionally
-require the SU role, or the ADMIN role when the targeted tenant is the
-caller's own. Identity is resolved from the bearer token into a
+model:edit / model:delete) via ``permissions.depends.require``; read endpoints
+require ``model:view``. Cross-tenant ``/manage/*`` endpoints additionally
+require a role that can manage models; super admins may target any tenant,
+other roles only their own. Identity is resolved from the bearer token into a
 ``CurrentUser`` and propagated as ``user_id`` / ``tenant_id`` to services.
 """
 
@@ -29,11 +29,11 @@ from fastapi.responses import JSONResponse
 from contracts.constants.constants import (
     _AUDIT_SAFE_MODEL_KEYS,
     _CATALOG_UNAVAILABLE_MESSAGE,
-    _MANAGE_ALLOWED_ROLES,
     MODEL_CREATE_PERMISSION,
     MODEL_DELETE_PERMISSION,
     MODEL_READ_PERMISSION,
     MODEL_UPDATE_PERMISSION,
+    MODEL_USE_PERMISSION,
 )
 from contracts.constants.environment import CAPACITY_SUGGESTION_ENABLED
 from contracts.errors.exceptions import (
@@ -68,7 +68,8 @@ from contracts.model import (
     ProviderModelRequest,
 )
 from contracts.model import CapacitySuggestionRequestFields as CapacitySuggestionFields
-from contracts.roles import has_any_role
+from permissions.rbac import has_permission
+from permissions.roles import is_ops
 from management.services.permission.identity.session import authenticate, get_current_user_id
 from management.utils.managed_read import managed_read
 from management.utils.model_credentials import sanitize_model_credentials as _sanitize_model_credentials
@@ -179,10 +180,14 @@ def _require_manage_scope(current_user: CurrentUser, target_tenant_id: str) -> N
     other role, or an ADMIN naming a foreign tenant, is rejected.
     """
     role = current_user.effective_roles
-    if not has_any_role(role, _MANAGE_ALLOWED_ROLES):
+    can_manage_models = any(
+        has_permission(role, point)
+        for point in ("model:view", "model:create", "model:edit", "model:delete")
+    )
+    if not can_manage_models:
         raise HTTPException(
             status_code=HTTPStatus.FORBIDDEN,
-            detail="This operation requires SU or tenant ADMIN role",
+            detail="This operation requires a role that can access models",
         )
     resolve_tenant_scope(
         current_user, target_tenant_id, denied_detail="Tenant admins may only manage models of their own tenant",
@@ -690,7 +695,9 @@ async def delete_model(
 
 @router.get("/list")
 async def get_model_list(
-    current_user: CurrentUser = Depends(require(MODEL_READ_PERMISSION)),
+    current_user: CurrentUser = Depends(
+        require(MODEL_READ_PERMISSION, alternative=MODEL_USE_PERMISSION)
+    ),
 ):
     """Get detailed information for all models for the current tenant.
 
@@ -719,7 +726,9 @@ async def get_model_list(
 
 @router.get("/llm_list")
 async def get_llm_model_list(
-    current_user: CurrentUser = Depends(require(MODEL_READ_PERMISSION)),
+    current_user: CurrentUser = Depends(
+        require(MODEL_READ_PERMISSION, alternative=MODEL_USE_PERMISSION)
+    ),
 ):
     """Get list of LLM models for the current tenant."""
     try:
@@ -832,7 +841,7 @@ async def manage_check_model_health(
     Returns:
         Connectivity check result with updated status.
     """
-    read_only = not has_any_role(current_user.effective_roles, _MANAGE_ALLOWED_ROLES)
+    read_only = not has_permission(current_user.effective_roles, "model:edit")
     if read_only:
         require_inventory_scope(current_user, request.tenant_id)
     else:
@@ -1121,8 +1130,8 @@ async def manage_list_models(
     Returns:
         Paginated model list for the specified tenant.
     """
-    if has_any_role(current_user.effective_roles, {"OPS"}) and not has_any_role(
-        current_user.effective_roles, _MANAGE_ALLOWED_ROLES
+    if is_ops(current_user.effective_roles) and not has_permission(
+        current_user.effective_roles, "model:edit"
     ):
         require_inventory_scope(current_user, request.tenant_id)
     else:

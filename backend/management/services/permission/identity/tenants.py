@@ -36,7 +36,7 @@ from contracts.errors.exceptions import (
     UserRegistrationException,
     ValidationError,
 )
-from contracts.roles import has_any_role
+from permissions.roles import is_super_admin, is_tenant_admin
 from management.db.agent.repository import (
     delete_agent_by_id,
     delete_agent_relationship,
@@ -135,7 +135,7 @@ def get_tenant_info_for_user(
     """Get tenant information after enforcing tenant-scoped access."""
     role = requester_role
 
-    if not has_any_role(role, {'SU'}) and tenant_id != requester_tenant_id:
+    if not is_super_admin(role) and tenant_id != requester_tenant_id:
         raise ForbiddenError("Not authorized to access this tenant")
     return get_tenant_info(tenant_id)
 
@@ -231,7 +231,7 @@ def get_tenants_paginated_for_user(
 ) -> Dict[str, Any]:
     """List tenants for platform administrators only."""
     role = requester_role
-    if not has_any_role(role, {'SU'}):
+    if not is_super_admin(role):
         raise ForbiddenError("Only super administrators can list tenants")
     return get_tenants_paginated(page=page, page_size=page_size)
 
@@ -400,7 +400,7 @@ def update_tenant_info_for_user(
 
     Super administrators may update any tenant; tenant administrators may
     only update their own tenant. All other roles are rejected, including
-    malformed role values (has_any_role fails closed).
+    malformed role values (role helpers fail closed).
 
     Args:
         tenant_id (str): Target tenant ID
@@ -417,12 +417,12 @@ def update_tenant_info_for_user(
         NotFoundException: When the tenant identity row does not exist
         ValidationError: When tenant name is invalid or update fails
     """
-    is_super_admin = has_any_role(requester_role, SU_ROLES)
+    super_admin = is_super_admin(requester_role)
     is_own_tenant_admin = (
-        has_any_role(requester_role, TENANT_ADMIN_ROLES)
+        is_tenant_admin(requester_role)
         and tenant_id == requester_tenant_id
     )
-    if not (is_super_admin or is_own_tenant_admin):
+    if not (super_admin or is_own_tenant_admin):
         raise ForbiddenError("Not authorized to update this tenant")
 
     return update_tenant_info(tenant_id=tenant_id, tenant_name=tenant_name, updated_by=updated_by)

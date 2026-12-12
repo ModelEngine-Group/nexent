@@ -3,6 +3,7 @@
 
 from dataclasses import dataclass
 
+from permissions.roles import is_operations_or_super_admin
 from .primitives import QueryError
 
 
@@ -18,7 +19,7 @@ class Actor:
 
 
 def authorize(catalog, actor, tenant_id=None):
-    if actor.role not in {"OPS", "SU"}:
+    if not is_operations_or_super_admin(actor.role):
         raise QueryError("administrator_required", 403)
     if not catalog.actor_active(actor):
         raise QueryError("administrator_required", 403)
@@ -27,4 +28,3 @@ def authorize(catalog, actor, tenant_id=None):
         if tenant_id not in tenants:
             raise QueryError("trajectory_not_found", 404)
         return [tenant_id]
-    return tenants

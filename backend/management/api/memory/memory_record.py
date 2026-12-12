@@ -38,7 +38,8 @@ from contracts.memory import (
     SearchMemoryRequest,
     UpdateMemoryRequest,
 )
-from contracts.roles import has_any_role, roles_from_record
+from permissions.rbac import has_permission
+from contracts.roles import roles_from_record
 from management.services.permission.identity.session import get_current_user_id
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.services.memory.context import get_memory_context_service
@@ -57,10 +58,10 @@ router = APIRouter(prefix="/memory")
 def _require_tenant_admin(user_id: str) -> None:
     """Reject tenant-memory writes from non-ADMIN users."""
     user_tenant = get_user_tenant_by_user_id(user_id) or {}
-    if not has_any_role(roles_from_record(user_tenant), {"ADMIN"}):
+    if not has_permission(roles_from_record(user_tenant), "mem.tenant:create"):
         raise HTTPException(
             status_code=HTTPStatus.FORBIDDEN,
-            detail="Tenant memory creation requires the ADMIN role",
+            detail="Tenant memory creation requires the mem.tenant:create permission",
         )
 
 

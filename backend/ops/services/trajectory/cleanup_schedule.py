@@ -3,6 +3,7 @@
 
 import logging
 
+from permissions.roles import is_super_admin
 from contracts.constants import environment as config
 from contracts.constants.constants import MAX_TRAJECTORY_CLEANUP_DAYS
 from contracts.trajectory import CleanupPolicy
@@ -34,7 +35,7 @@ def _policy(tenant_id, policy):
 
 
 def _scope(actor, tenant_id, all_tenants):
-    if all_tenants and actor.role != "SU":
+    if all_tenants and not is_super_admin(actor.role):
         raise QueryError("administrator_required", 403)
     if all_tenants and tenant_id is not None:
         raise QueryError("invalid_parameters")

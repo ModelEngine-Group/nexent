@@ -14,7 +14,8 @@ from nexent.core.concurrency import run_blocking
 
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from ext_components.aidp.apps.aidp_mgmt_common import _auth, _credentials
+from ext_components.aidp.apps.aidp_ontology_validation import _ontology_auth
+from ext_components.aidp.apps.aidp_mgmt_common import _credentials
 from ext_components.aidp.apps.aidp_ontology_common import (
     _domain_names,
     _enrich_bindings_sync,
@@ -47,7 +48,7 @@ async def list_domain_bindings(
     request: Request,
     domain_id: Annotated[str, _domain_id_path()],
 ) -> JSONResponse:
-    _, tenant_id = await _auth(request)
+    _, tenant_id = await _ontology_auth(request, "view")
     rows = await _load_bindings(domain_id=domain_id)
     names = await _domain_names(tenant_id)
     enriched = await run_blocking(
@@ -79,7 +80,7 @@ async def create_domain_binding(
     domain_id: Annotated[str, _domain_id_path()],
     body: OntologyBindingRequest,
 ) -> JSONResponse:
-    user_id, tenant_id = await _auth(request)
+    user_id, tenant_id = await _ontology_auth(request, "view")
     target_kb_id = body.target_kb_id
     perms.require_permission(target_kb_id, user_id, tenant_id, required="EDIT")
 
@@ -160,7 +161,7 @@ async def delete_domain_binding(
     AIDP has no BindingId to address a row; the pair (domain_id, kds_id) is the
     confirmed identifier and the unbind route is KB-side.
     """
-    user_id, tenant_id = await _auth(request)
+    user_id, tenant_id = await _ontology_auth(request, "view")
     perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
     server_url, api_key = _credentials()
     result = await run_blocking(

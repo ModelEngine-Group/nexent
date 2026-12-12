@@ -12,7 +12,8 @@ from fastapi import APIRouter, Path, Query, Request
 from fastapi.responses import JSONResponse
 from nexent.core.concurrency import run_blocking
 
-from ext_components.aidp.apps.aidp_mgmt_common import _auth, _credentials
+from ext_components.aidp.apps.aidp_ontology_validation import _ontology_auth
+from ext_components.aidp.apps.aidp_mgmt_common import _credentials
 from ext_components.aidp.apps.aidp_ontology_common import (
     _find_metadata_field,
     _load_metadata_fields,
@@ -28,7 +29,6 @@ from ext_components.aidp.apps.aidp_ontology_models import (
 from ext_components.aidp.apps.aidp_ontology_validation import (
     _bad_request,
     _domain_id_path,
-    _require_ontology_manager,
 )
 from ext_components.aidp.services import aidp_permission_service as perms
 from ext_components.aidp.services.aidp_ontology_common import METADATA_FIELD_LIMIT
@@ -61,7 +61,7 @@ async def list_metadata_fields(
     AIDP has no keyword parameter on this endpoint, so fetch the bounded field
     set once and apply the filter/page here; the field limit keeps this small.
     """
-    await _auth(request)
+    await _ontology_auth(request, "view")
     server_url, api_key = _credentials()
     envelope = await run_blocking(
         "aidp-ontology-metadata-fields",
@@ -100,8 +100,7 @@ async def create_metadata_field(
     domain_id: Annotated[str, _domain_id_path()],
     body: OntologyMetadataFieldRequest,
 ) -> JSONResponse:
-    user_id, tenant_id = await _auth(request)
-    _require_ontology_manager(user_id, tenant_id)
+    await _ontology_auth(request, "edit")
     fields = await _load_metadata_fields(domain_id)
     if len(fields) >= METADATA_FIELD_LIMIT:
         raise _bad_request(
@@ -143,8 +142,7 @@ async def rename_metadata_field(
     field_ref: Annotated[str, Path(..., min_length=1, max_length=63)],
     body: OntologyMetadataFieldRenameRequest,
 ) -> JSONResponse:
-    user_id, tenant_id = await _auth(request)
-    _require_ontology_manager(user_id, tenant_id)
+    await _ontology_auth(request, "edit")
     fields = await _load_metadata_fields(domain_id)
     current = _find_metadata_field(fields, field_ref)
     if current is None:
@@ -188,8 +186,7 @@ async def delete_metadata_field(
     domain_id: Annotated[str, _domain_id_path()],
     field_ref: Annotated[str, Path(..., min_length=1, max_length=63)],
 ) -> JSONResponse:
-    user_id, tenant_id = await _auth(request)
-    _require_ontology_manager(user_id, tenant_id)
+    await _ontology_auth(request, "edit")
     fields = await _load_metadata_fields(domain_id)
     current = _find_metadata_field(fields, field_ref)
     if current is None:
@@ -229,8 +226,7 @@ async def export_chunk_metadata(
     body: ChunkMetadataExportRequest,
 ) -> JSONResponse:
     """Export one chunk's user metadata; empty ``metadata_json`` means none."""
-    user_id, tenant_id = await _auth(request)
-    _require_ontology_manager(user_id, tenant_id)
+    user_id, tenant_id = await _ontology_auth(request, "edit")
     perms.require_permission(
         str(body.kds_id), user_id, tenant_id, required="READ"
     )
@@ -256,8 +252,7 @@ async def import_chunk_metadata(
     body: ChunkMetadataImportRequest,
 ) -> JSONResponse:
     """Write user metadata onto chunks; AIDP reports per-chunk results."""
-    user_id, tenant_id = await _auth(request)
-    _require_ontology_manager(user_id, tenant_id)
+    user_id, tenant_id = await _ontology_auth(request, "edit")
     perms.require_permission(
         str(body.kds_id), user_id, tenant_id, required="EDIT"
     )
@@ -286,8 +281,7 @@ async def batch_unbind_metadata_fields_sync(
     body: OntologyMetadataBatchUnbindSyncRequest,
 ) -> JSONResponse:
     """Run the synchronous metadata unbind; AIDP answers aggregate counts."""
-    user_id, tenant_id = await _auth(request)
-    _require_ontology_manager(user_id, tenant_id)
+    await _ontology_auth(request, "edit")
     server_url, api_key = _credentials()
     result = await run_blocking(
         "aidp-ontology-metadata-unbind-sync",
@@ -308,8 +302,7 @@ async def sync_ontology_tags(
     body: OntologyTagSyncRequest,
 ) -> JSONResponse:
     """Queue the domain-scoped auto-tagging task for the given knowledge bases."""
-    user_id, tenant_id = await _auth(request)
-    _require_ontology_manager(user_id, tenant_id)
+    user_id, tenant_id = await _ontology_auth(request, "edit")
     for kb_id in body.kb_ids:
         perms.require_permission(
             str(kb_id), user_id, tenant_id, required="EDIT"

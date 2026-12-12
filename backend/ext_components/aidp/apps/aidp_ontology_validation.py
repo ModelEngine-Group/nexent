@@ -7,13 +7,13 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import Path
+from fastapi import Path, Request
 from pydantic import AfterValidator, StringConstraints
 
-from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
+from ext_components.aidp.apps.aidp_mgmt_common import _auth
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from contracts.roles import has_any_role
+from permissions.rbac import has_permission
 from management.db.identity.user_tenant import get_user_role_by_tenant
 
 
@@ -128,15 +128,13 @@ def _forbidden(message: str) -> AppException:
     return AppException(ErrorCode.COMMON_FORBIDDEN, message)
 
 
-def _require_ontology_manager(user_id: str, tenant_id: str) -> None:
-    """Only existing management roles may change ontology definitions.
-
-    Knowledge-base binding is gated separately by the target KB permission so
-    a KB owner can bind without acquiring platform-wide ontology rights.
-    """
-    role = get_user_role_by_tenant(user_id, tenant_id)
-    if not has_any_role(role, CAN_EDIT_ALL_USER_ROLES):
-        raise _forbidden("the current user cannot manage ontologies")
+async def _ontology_auth(request: Request, action: str) -> tuple[str, str]:
+    """Authorize a domain operation before calling AIDP. Bindings also check KB access."""
+    user_id, tenant_id = await _auth(request)
+    roles = get_user_role_by_tenant(user_id, tenant_id)
+    if not has_permission(roles, f"aidp_ontology:{action}", tenant_id=tenant_id):
+        raise _forbidden("The requested ontology operation is not permitted")
+    return user_id, tenant_id
 
 
 def _domain_id_path() -> Any:

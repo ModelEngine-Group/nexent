@@ -40,7 +40,8 @@ from management.services.configuration.user.memory import (
     set_dreaming_switch,
     set_external_provider_top_k,
 )
-from contracts.roles import has_any_role, roles_from_record
+from permissions.rbac import has_permission
+from contracts.roles import roles_from_record
 from management.db.configuration.tenant import upsert_single_tenant_setting
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.services.memory.access import TENANT_MEMORY_SWITCH_KEY, tenant_memory_enabled
@@ -71,7 +72,9 @@ def load_configs(authorization: Optional[str] = Header(None)):
 
 
 def _can_edit_tenant_memory(user_id: str) -> bool:
-    return has_any_role(roles_from_record(get_user_tenant_by_user_id(user_id) or {}), {"ADMIN"})
+    return has_permission(
+        roles_from_record(get_user_tenant_by_user_id(user_id) or {}), "mem.tenant:edit"
+    )
 
 
 @router.get("/config/tenant-switch")
@@ -86,8 +89,11 @@ def update_tenant_memory_switch(
     authorization: Optional[str] = Header(None),
 ):
     user_id, tenant_id, roles = get_current_user_context(authorization)
-    if not has_any_role(roles, {"ADMIN"}):
-        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Tenant memory settings require the ADMIN role")
+    if not has_permission(roles, "mem.tenant:edit"):
+        raise HTTPException(
+            status_code=HTTPStatus.FORBIDDEN,
+            detail="Tenant memory settings require the mem.tenant:edit permission",
+        )
     upsert_single_tenant_setting(
         tenant_id, TENANT_MEMORY_SWITCH_KEY, "Y" if request.enabled else "N", user_id,
     )

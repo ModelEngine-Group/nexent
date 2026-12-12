@@ -2,6 +2,7 @@
 
 from sqlalchemy import (
     TIMESTAMP,
+    Boolean,
     Column,
     Index,
     Integer,
@@ -84,6 +85,22 @@ class TenantInvitationRecord(TableBase):
     invitation_id = Column(Integer, nullable=False,
                            doc="Invitation ID, foreign key")
     user_id = Column(String(100), nullable=False, doc="User ID")
+
+
+class Role(TableBase):
+    """Role definition: six built-in roles plus tenant custom roles."""
+
+    __tablename__ = "role_t"
+    __table_args__ = (
+        Index("ix_role_t_tenant_active", "tenant_id", "delete_flag"),
+        {"schema": SCHEMA},
+    )
+
+    role_id = Column(String(30), primary_key=True, doc="Role id: built-in code or R<number>")
+    tenant_id = Column(String(100), doc="Owning tenant; empty for built-in roles")
+    role_name = Column(String(50), nullable=False, doc="Role name")
+    description = Column(String(200), doc="Role description")
+    is_builtin = Column(Boolean, nullable=False, default=False, doc="Whether this is a built-in role")
 
 
 class UserTokenInfo(TableBase):

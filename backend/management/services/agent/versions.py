@@ -4,15 +4,15 @@ import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from contracts.agent import AgentUnavailableReason
+from permissions.rbac import has_permission
 from contracts.constants.constants import (
-    CAN_EDIT_ALL_USER_ROLES,
     SOURCE_TYPE_NORMAL,
     STATUS_ARCHIVED,
     STATUS_DISABLED,
     STATUS_RELEASED,
 )
 from contracts.errors.exceptions import ValidationError
-from contracts.roles import has_any_role, roles_from_record
+from contracts.roles import roles_from_record
 from infrastructure.rdb.client import get_db_session
 from management.db.a2a import repository as a2a_repository
 from management.db.agent.repository import (
@@ -967,7 +967,7 @@ def _collect_published_agents(
     # Get user role for permission check
     user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
     user_role = roles_from_record(user_tenant_record)
-    can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
+    can_edit_all = has_permission(user_role, "agent:full_scope")
 
     # Get user's group IDs for filtering
     user_group_ids: set[int] = set()

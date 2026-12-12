@@ -19,8 +19,8 @@ from contracts.agent import (
     AgentUnavailableReason,
 )
 from contracts.authentication import AuthenticatedIdentity
+from permissions.rbac import has_permission
 from contracts.constants.constants import (
-    CAN_EDIT_ALL_USER_ROLES,
     LANGUAGE,
     MODEL_CONFIG_MAPPING,
 )
@@ -34,7 +34,7 @@ from contracts.errors.exceptions import (
     ResourceBindingError,
     TenantResourceLimitError,
 )
-from contracts.roles import has_any_role, roles_from_record
+from contracts.roles import roles_from_record
 from contracts.skill import SkillInstanceInfoRequest
 from contracts.tool import ToolInstanceInfoRequest
 from management.db.a2a import repository as a2a_agent_db
@@ -377,7 +377,7 @@ async def get_agent_info_impl(
         try:
             user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
             user_role = roles_from_record(user_tenant_record)
-            can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
+            can_edit_all = has_permission(user_role, "agent:full_scope")
 
             # Permission logic (same as agent list, including ASSET_OWNER read-only override)
             agent_info["permission"] = resolve_agent_list_permission(
@@ -698,7 +698,7 @@ async def update_agent_info_impl(
             user_role=user_role,
             agent=agent_record,
             user_id=user_id,
-            can_edit_all=has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES),
+            can_edit_all=has_permission(user_role, "agent:full_scope"),
         )
         if permission != "EDIT":
             raise ForbiddenError("You do not have permission to edit this agent")
@@ -751,6 +751,13 @@ async def update_agent_info_impl(
         if "model_ids" in request_fields and request.model_ids is not None
         else (existing_agent or {}).get("model_ids")
     )
+    if model_ids and (
+        request.agent_id is None or "model_ids" in request_fields
+    ):
+        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
+        user_role = roles_from_record(user_tenant_record)
+        if not has_permission(user_role, "model:use"):
+            raise ForbiddenError("You do not have permission to use models")
     requested_overrides = (
         request.model_params_override
         if "model_params_override" in request_fields

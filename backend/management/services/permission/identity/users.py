@@ -8,7 +8,10 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from contracts.errors.exceptions import ForbiddenError, NotFoundException
-from contracts.roles import has_any_role, primary_role, roles_from_record
+from contracts.roles import CUSTOM_ROLE_PATTERN, primary_role, roles_from_record
+from management.db.identity.custom_role import role_names_for
+from permissions.rbac import has_permission
+from permissions.roles import is_super_admin, is_tenant_admin
 from management.db.conversation.repository import soft_delete_all_conversations_by_user
 from management.db.identity.account import delete_account
 from management.db.identity.group import (
@@ -86,6 +89,11 @@ def get_users(tenant_id: str, page: Optional[int] = 1, page_size: Optional[int] 
         for r in result["users"]
     ]
 
+    custom_ids = {code for user in users for code in user["roles"] if CUSTOM_ROLE_PATTERN.fullmatch(code)}
+    if custom_ids:
+        names = role_names_for(sorted(custom_ids))
+        for user in users:
+            user["role_names"] = {code: names[code] for code in user["roles"] if code in names}
     enrich_cas_usernames(users, {"cas_username": "id"})
 
     # Calculate pagination info only if pagination is used
@@ -120,9 +128,9 @@ def get_users_for_requester(
     """List users after enforcing role and tenant boundaries."""
     role = requester_role
 
-    if has_any_role(role, {'SU'}):
+    if is_super_admin(role):
         pass
-    elif has_any_role(role, {'ADMIN', 'OPS'}) and tenant_id == requester_tenant_id:
+    elif has_permission(role, "user:view") and tenant_id == requester_tenant_id:
         pass
     else:
         raise ForbiddenError("Not authorized to list users for this tenant")
@@ -172,9 +180,9 @@ async def update_user_for_requester(
     target_tenant_id = target_user.get("tenant_id")
 
 
-    if has_any_role(role, {'SU'}):
+    if is_super_admin(role):
         pass
-    elif has_any_role(role, {'ADMIN'}) and target_tenant_id == requester_tenant_id and not has_any_role(target_role, {'SU'}):
+    elif is_tenant_admin(role) and target_tenant_id == requester_tenant_id and not is_super_admin(target_role):
         pass
     else:
         raise ForbiddenError("Not authorized to update this user")

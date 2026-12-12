@@ -16,11 +16,11 @@ from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.errors.exceptions import RoleAssignmentConflict, TenantResourceLimitError
 from contracts.roles import (
     SPECIAL_ROLES,
-    has_any_role,
     normalize_roles,
     primary_role,
     roles_from_record,
 )
+from permissions.roles import is_asset_owner, is_tenant_admin
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.account import set_account_profile
 from management.db.identity.membership import (
@@ -266,7 +266,7 @@ def upsert_user_tenant(
             if is_new_tenant:
                 _validate_user_tenant_limit(session, tenant_id, assigned)
                 detach_owner(session, user_id, result.tenant_id, tenant_id)
-            elif has_any_role(promoted_roles, {'ADMIN','SU'}):
+            elif is_tenant_admin(promoted_roles):
                 _validate_user_tenant_limit(session, tenant_id, assigned, include_user_count=False)
             result.tenant_id = tenant_id
             result.updated_by = user_id
@@ -418,7 +418,7 @@ def soft_delete_user_tenant_by_user_id(user_id: str, deleted_by: str) -> bool:
         actor = members.get(deleted_by)
         if not actor:
             raise ValueError("Acting user is unavailable")
-        if deleted_by != user_id or has_any_role(roles_from_record(member), {"ADMIN", "SU", "ASSET_OWNER"}):
+        if deleted_by != user_id or (is_tenant_admin(roles_from_record(member)) or is_asset_owner(roles_from_record(member))):
             check_managed_target(actor, member)
         check_admin_removal(session, member, roles_from_record(member), (), deleted_by)
         result = (

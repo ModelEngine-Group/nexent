@@ -34,7 +34,8 @@ from contracts.errors.exceptions import (
     WorkbenchConfigVersionConflict,
     WorkbenchError as WorkbenchError,
 )
-from contracts.roles import has_any_role, roles_from_record
+from contracts.roles import roles_from_record
+from permissions.roles import is_asset_owner
 from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.conversation_admission_state import resolve_conversation_retry_user as _resolve_conversation_retry_user
 from infrastructure.rdb.conversation_history import read_historical_context_in_session
@@ -112,7 +113,7 @@ def _get_effective_tenant_id(user_tenant: Dict[str, Any]) -> str:
     tenant_id = user_tenant.get("tenant_id")
     if tenant_id:
         return tenant_id
-    if has_any_role(roles_from_record(user_tenant), {ASSET_OWNER_ROLE}):
+    if is_asset_owner(roles_from_record(user_tenant)):
         return ASSET_OWNER_TENANT_ID
     return DEFAULT_TENANT_ID
 

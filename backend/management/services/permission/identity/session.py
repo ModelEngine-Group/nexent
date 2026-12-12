@@ -45,11 +45,11 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
 )
 from contracts.roles import (
-    has_any_role,
     normalize_roles,
     primary_role,
     roles_from_record,
 )
+from permissions.roles import is_asset_owner
 from gateway.identity.internal_tokens import (
     INTERNAL_RUNTIME_JWT_AUDIENCE,
     INTERNAL_RUNTIME_JWT_ISSUER,
@@ -100,7 +100,7 @@ def resolve_tenant_id_from_user_tenant_record(user_tenant: Dict[str, Any]) -> st
         return tenant_id
 
     user_role = roles_from_record(user_tenant)
-    if has_any_role(user_role, {ASSET_OWNER_ROLE}):
+    if is_asset_owner(user_role):
         return ASSET_OWNER_TENANT_ID
 
     # Runtime guard for historical empty-string/null tenant_id rows.

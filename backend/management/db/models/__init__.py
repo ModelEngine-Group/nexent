@@ -53,6 +53,7 @@ from management.db.identity.models import (
     TenantGroupInfo,
     TenantGroupUser,
     RolePermission,
+    Role as Role,
     UserTokenInfo,
     UserTokenUsageLog,
     UserOAuthAccount,

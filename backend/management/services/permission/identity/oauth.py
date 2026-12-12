@@ -39,11 +39,11 @@ from contracts.errors.exceptions import (
     TenantResourceLimitError,
 )
 from contracts.roles import (
-    has_any_role,
     invitation_roles,
     primary_role,
     roles_from_record,
 )
+from permissions.roles import is_asset_owner
 from management.services.permission.identity.session import calculate_expires_at, generate_session_jwt
 from management.utils.account_passwords import hash_password
 from infrastructure.rdb.client import get_db_session
@@ -428,7 +428,7 @@ async def complete_pending_oauth_account(
         tenant_id = ASSET_OWNER_TENANT_ID
     assigned_roles = invitation_roles(invitation_info)
     user_role = primary_role(assigned_roles)
-    is_asset_owner_registration = has_any_role(user_role, {ASSET_OWNER_ROLE})
+    is_asset_owner_registration = is_asset_owner(user_role)
 
     account, member = register_invited_account(final_email, hash_password(password), normalized_invite_code)
     user_id = account["user_id"]

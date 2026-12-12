@@ -17,7 +17,7 @@ from typing import Any, Protocol, TypeVar
 
 from contracts.constants.constants import PERMISSION_EDIT, PERMISSION_READ
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL
-from contracts.roles import has_any_role
+from permissions.rbac import has_permission
 from contracts.tag import (
     AuthenticatedCaller,
     CanonicalResourceIdentity,
@@ -306,7 +306,7 @@ def _group_ids(value: Any) -> frozenset[str]:
 def _tenant_scoped_capabilities(record: Mapping[str, Any], caller: AuthenticatedCaller) -> ResourceCapabilities:
     """Use existing tenant-scoped records without elevating tag-library management."""
 
-    if caller.can_edit_all:
+    if has_permission(caller.role, "skill:full_scope", tenant_id=caller.authenticated_tenant_id):
         return ResourceCapabilities(can_read=True, can_edit=True)
 
     owner = record.get("created_by") or record.get("user_id")
@@ -445,7 +445,7 @@ class ToolTagResourceAdapter(_BaseAdapter):
         # The legacy local ToolInfo policy is admin-or-creator after the tenant
         # ownership check. An injected resolver remains the authoritative seam.
         created_by = tool.get("created_by")
-        can_edit = has_any_role(caller.role, {"ADMIN"}) or (
+        can_edit = has_permission(caller.role, "mcp:full_scope", tenant_id=caller.authenticated_tenant_id) or (
             bool(created_by) and str(created_by) == str(caller.user_id)
         )
         if self._dependencies.resolve_tool_edit_permission is not None:

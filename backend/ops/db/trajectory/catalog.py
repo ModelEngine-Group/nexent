@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from sqlalchemy import String, cast, func, or_, text
 
 # isort: split
+from permissions.roles import is_super_admin
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.trajectory import QueryError
 from infrastructure.rdb.client import get_db_session
@@ -27,7 +28,7 @@ def _session():
 
 class TrajectoryCatalog:
     def tenants(self, actor):
-        if actor.role != "SU":
+        if not is_super_admin(actor.role):
             return [actor.tenant_id]
         with _session() as session:
             rows = (
@@ -58,7 +59,7 @@ class TrajectoryCatalog:
                     UserAccount.user_roles.contains([actor.role]),
                 )
             )
-            if actor.role != "SU":
+            if not is_super_admin(actor.role):
                 query = query.filter(UserTenant.tenant_id == actor.tenant_id)
             return query.first() is not None
 

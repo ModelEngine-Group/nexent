@@ -6,8 +6,10 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Path, Query
 from fastapi.responses import StreamingResponse
 from nexent.vector_database.base import VectorDatabaseCore
 
+from contracts.constants.constants import MODEL_USE_PERMISSION
 from contracts.knowledge import ChangeSummaryRequest
 from contracts.errors.exceptions import TokenExpiredError
+from permissions.depends import require
 from management.db.knowledge_base.repository import get_knowledge_record
 from permissions.models import CurrentUser
 from permissions.resource_access import resource_read_tenant
@@ -20,7 +22,7 @@ router = APIRouter(prefix="/summary")
 logger = logging.getLogger("knowledge_summary_app")
 
 
-@router.post("/{index_name}/auto_summary")
+@router.post("/{index_name}/auto_summary", dependencies=[Depends(require(MODEL_USE_PERMISSION))])
 async def auto_summary(
     http_request: Request,
     index_name: str = Path(..., description="Name of the index to get documents from"),

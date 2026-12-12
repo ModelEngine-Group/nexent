@@ -6,9 +6,9 @@ from copy import deepcopy
 from math import isfinite
 from typing import Any, Dict
 
-from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT, PERMISSION_PRIVATE, PERMISSION_READ
+from contracts.constants.constants import PERMISSION_EDIT, PERMISSION_PRIVATE, PERMISSION_READ
 from contracts.errors.exceptions import WorkbenchError
-from contracts.roles import has_any_role
+from permissions.rbac import has_permission
 
 
 def _to_group_id_set(group_ids: Any) -> set[int]:
@@ -35,7 +35,7 @@ def can_view_skill(
     """Return whether a skill is available to the current user."""
     if skill.get("source") == "official":
         return True
-    if has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES):
+    if has_permission(user_role, "skill:full_scope"):
         return True
     if str(skill.get("created_by")) == str(user_id):
         return True
@@ -52,7 +52,7 @@ def resolve_skill_permission(
     user_group_ids: set[int],
 ) -> str:
     """Resolve whether the current user can edit or only use a visible skill."""
-    if has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES):
+    if has_permission(user_role, "skill:full_scope"):
         return PERMISSION_EDIT
     if str(skill.get("created_by")) == str(user_id):
         return PERMISSION_EDIT

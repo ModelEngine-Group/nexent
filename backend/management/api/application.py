@@ -58,6 +58,7 @@ from management.api.tool.tool_config import router as tool_config_router
 from management.api.identity.user_management import router as user_management_router
 from management.api.identity.tenant import router as tenant_router
 from management.api.identity.group import router as group_router
+from management.api.identity.role import router as role_router
 from management.api.identity.user import router as user_router
 from management.api.identity.api_key import router as api_key_router
 from management.api.identity.invitation import router as invitation_router
@@ -99,6 +100,7 @@ from nexent.core.concurrency import (
     run_blocking,
 )
 from management.api.permission.ops_access import router as ops_access_router
+from management.api.permission.catalog import router as permission_catalog_router
 
 logger = logging.getLogger("base_app")
 
@@ -281,6 +283,7 @@ app.include_router(mcp_management_router)
 app.include_router(remote_mcp_router)
 app.include_router(tenant_router)
 app.include_router(group_router)
+app.include_router(role_router)
 app.include_router(user_router)
 app.include_router(api_key_router)
 app.include_router(invitation_router)
@@ -327,3 +330,4 @@ for _gate_router in nb_capability_routers():
     app.include_router(_gate_router)
 
 app.include_router(ops_access_router)
+app.include_router(permission_catalog_router)

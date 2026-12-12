@@ -15,7 +15,8 @@ from contracts.constants.constants import (
     VALID_REPOSITORY_STATUSES,
 )
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.roles import has_any_role
+from permissions.rbac import has_permission
+from permissions.roles import is_super_admin
 from management.db.agent.catalog import (
     get_agent_repository_by_agent_id,
     get_agent_repository_by_id,
@@ -74,7 +75,7 @@ def _validate_repository_status_transition(
     """
     transition = (current_status, new_status)
 
-    if has_any_role(user_role, {'SU'}):
+    if is_super_admin(user_role):
         if current_status == new_status:
             return None
         if transition not in _SU_STATUS_TRANSITIONS:
@@ -83,15 +84,26 @@ def _validate_repository_status_transition(
             )
         return None
 
-    if has_any_role(user_role, {'ADMIN','DEV'}):
+    # Reviewers only need the audit point; they can approve or reject pending
+    # submissions in their tenant but cannot take down other publishers' work.
+    if has_permission(user_role, "agent_market:audit"):
         if record.get("publisher_tenant_id") != tenant_id:
             raise UnauthorizedError("Not authorized to update this repository listing")
-        if has_any_role(user_role, {'DEV'}) and not has_any_role(user_role, {'ADMIN'}) and record.get("publisher_user_id") != user_id:
+        if transition in _ADMIN_REVIEW_STATUS_TRANSITIONS or (
+            current_status == new_status and new_status in (STATUS_SHARED, STATUS_REJECTED)
+        ):
+            return None
+        if not (
+            has_permission(user_role, "agent_market:edit")
+            or has_permission(user_role, "agent_market:create")
+        ):
+            raise UnauthorizedError("Not authorized to update this repository status")
+
+    if has_permission(user_role, "agent_market:edit") or has_permission(user_role, "agent_market:create"):
+        if record.get("publisher_tenant_id") != tenant_id:
             raise UnauthorizedError("Not authorized to update this repository listing")
-        if current_status == new_status:
-            return None
-        if has_any_role(user_role, {'ADMIN'}) and transition in _ADMIN_REVIEW_STATUS_TRANSITIONS:
-            return None
+        if not has_permission(user_role, "agent_market:full_scope") and record.get("publisher_user_id") != user_id:
+            raise UnauthorizedError("Not authorized to update this repository listing")
         if transition not in _PUBLISHER_STATUS_TRANSITIONS:
             raise ValueError(
                 f"Invalid status transition from '{current_status}' to '{new_status}'"
