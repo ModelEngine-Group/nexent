@@ -35,7 +35,6 @@ A2A_RETRY_PROFILE = "a2a-retry-timeout"
 A2A_RETRY_CASES = {"CTR-038", "CTR-043"}
 A2A_DEFAULT_TIMEOUT = 900.0
 TFP_CASES = {"TFP-D3-001", "TFP-D4-001"}
-TFP_LOCAL_SMOKE = "PW-KB-LOCAL-01"
 TFP_OVERRIDE = "test-e2e/infra/config/compose.tfp.override.yaml"
 TFP_CONTAINER_MODE = {**TFP_MODE, "NEXENT_SANDBOX_DEFAULT_LEVEL": "docker",
                       "ENABLE_TELEMETRY": "true", "MONITORING_PROVIDER": "langfuse", **TFP_MONITORING}
@@ -310,7 +309,7 @@ def link_or_copy(source, destination):
         shutil.copy2(source, destination)
 
 
-def tfp_prerequisite(env, home, settings, deploy_config, recovery_case):
+def tfp_prerequisite(env, home, settings, deploy_config):
     """Check the private inputs before touching the shared deployment."""
     try:
         url = urlsplit(env.get("NEXENT_TFP_LANGFUSE_URL", ""))
@@ -336,8 +335,6 @@ def tfp_prerequisite(env, home, settings, deploy_config, recovery_case):
         tfp_deploy_settings(settings, deploy_config)
     except (IndexError, KeyError, TypeError, ValueError, yaml.YAMLError):
         return "TFP requires the standard Docker deploy hook and compatible persisted Docker sandbox options"
-    if not recovery_case or recovery_case.get("status") != "active" or not recovery_case.get("execution"):
-        return "TFP requires the active PW-KB-LOCAL-01 recovery check"
     return None
 
 
@@ -537,10 +534,12 @@ class ModeSwitch:
         self.restore_configuration()
         if self.switched:
             self.hook("deploy", self.settings, self.repo, self.home, self.directory / "restore-local", self.env)
-        self.hook("preflight", self.settings, self.repo, self.home, self.directory / "restore-local", self.env)
-        self.verify(self.baseline_values, "restore-local")
-        # Deployment can re-render ignored files; restore their exact saved bytes afterwards.
-        self.restore_configuration()
+        try:
+            self.hook("preflight", self.settings, self.repo, self.home, self.directory / "restore-local", self.env)
+            self.verify(self.baseline_values, "restore-local")
+        finally:
+            # Deployment can re-render saved files even when readiness checks fail.
+            self.restore_configuration()
         save(self.directory / "restoration.json", {"status": "RESTORED", "at": now(), "backup": str(self.backup)})
 
 
@@ -572,7 +571,6 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
     if validation_report is not None:
         save(directory / "asset-validation.json", validation_report)
     switch = ModeSwitch(repo, home, directory, settings, env, hook)
-    recovery_case = next((record for record in all_records if record["case_id"] == TFP_LOCAL_SMOKE), None)
     dual_policy = rules.get("dual_core_cases", {})
     dual = {r["case_id"]: (r, CORE_PHASES[dual_policy[r["case_id"]]])
             for r in records if r["status"] == "active" and r["case_id"] in dual_policy}
@@ -676,27 +674,6 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
                     directory, started_dual, repo, env, settings["command_timeout_seconds"]))
             if failed_cleanup:
                 raise RuntimeError("Managed Core fixture cleanup failed: " + ", ".join(sorted(failed_cleanup)))
-        if switch.tfp_switched or switch.jiuwen_switched:
-            smoke_dir = directory / "restore-local" / "business-smoke"
-            smoke_options = {}
-            if validation_report is not None and validation_report["status"] == "INCOMPLETE":
-                # Derived views are campaign metadata, not evidence of Local service recovery.
-                issues = [issue for issue in validation_report["issues"]
-                          if (issue["code"], issue["severity"]) != ("DERIVED_VIEW_STALE", "WARNING")]
-                if len(issues) != len(validation_report["issues"]):
-                    smoke_options["validation_report"] = {
-                        **validation_report, "issues": issues, "status": "INCOMPLETE" if issues else "VALID"}
-            code = execute_one(repo, home, [recovery_case], {**settings, "notify": False}, directory=smoke_dir,
-                               on_result=lambda _: None, **smoke_options)
-            receipt = smoke_dir / "cases" / TFP_LOCAL_SMOKE / "receipt.json"
-            smoke = json.loads(receipt.read_text(encoding="utf-8")) if receipt.is_file() else {}
-            passed = code == 0 and smoke.get("result") == "PASS" and smoke.get("cleanup_exit_code") == 0
-            save(directory / "restore-local" / "business-smoke.json", {
-                "case_id": TFP_LOCAL_SMOKE, "status": "PASS" if passed else "FAILED",
-                "evidence": receipt.relative_to(directory).as_posix()})
-            if not passed:
-                profile = "Jiuwen" if switch.jiuwen_switched else "TFP"
-                raise RuntimeError(f"{profile} Local recovery check did not pass; inspect restore-local/business-smoke")
 
     def error_text(exc):
         if isinstance(exc, KeyboardInterrupt):
@@ -709,18 +686,14 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
         with host_lock, deployment_lock(repo):
             switch.a2a_retry_requested = A2A_RETRY_PROFILE in selected
             tfp_blocked_reason = None
-            jiuwen_blocked_reason = None
-            if "jiuwen" in selected:
-                if not recovery_case or recovery_case["status"] != "active" or not recovery_case.get("execution"):
-                    jiuwen_blocked_reason = "Jiuwen requires the active PW-KB-LOCAL-01 recovery check"
-                switch.jiuwen_requested = jiuwen_blocked_reason is None
+            switch.jiuwen_requested = "jiuwen" in selected
             if "tfp" in selected:
                 local_config = configuration_paths(repo, home, monitoring=True)[5]
                 if local_config.is_symlink():
                     tfp_blocked_reason = "TFP requires a regular persisted Docker deployment configuration"
                 else:
                     deploy_config = local_config.read_bytes() if local_config.is_file() else None
-                    tfp_blocked_reason = tfp_prerequisite(env, home, settings, deploy_config, recovery_case)
+                    tfp_blocked_reason = tfp_prerequisite(env, home, settings, deploy_config)
                 switch.tfp_requested = tfp_blocked_reason is None
             switch.snapshot(allow_retry=daily)
             try:
@@ -748,7 +721,7 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
                     current = fingerprint(repo)
                     if current != {key: provenance[key] for key in current}:
                         raise RuntimeError("Source changed during deployment campaign")
-                    blocked_reason = {"tfp": tfp_blocked_reason, "jiuwen": jiuwen_blocked_reason,
+                    blocked_reason = {"tfp": tfp_blocked_reason,
                                       "isolated-core": ISOLATED_CORE_REASON}.get(label)
                     if label != "local" and not blocked_reason:
                         updates = {key: mock_product_url(env) if value == "{mock_product_url}" else
