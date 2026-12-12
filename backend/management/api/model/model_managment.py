@@ -69,7 +69,7 @@ from contracts.model import (
 )
 from contracts.model import CapacitySuggestionRequestFields as CapacitySuggestionFields
 from permissions.rbac import has_permission
-from permissions.roles import is_ops
+from permissions.roles import is_ops, is_tenant_admin
 from management.services.permission.identity.session import authenticate, get_current_user_id
 from management.utils.managed_read import managed_read
 from management.utils.model_credentials import sanitize_model_credentials as _sanitize_model_credentials
@@ -1632,6 +1632,8 @@ async def confirm_model_outlet_migration_endpoint(
 ):
     """Allow tenant administrators to confirm the displayed outlet revision."""
 
+    if not is_tenant_admin(current_user.effective_roles):
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Only administrators can confirm model migrations")
     _require_manage_scope(current_user, current_user.tenant_id)
     try:
         result = await run_blocking("model-migration-review", confirm_outlet_migration,

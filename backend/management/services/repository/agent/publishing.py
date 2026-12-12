@@ -104,6 +104,8 @@ def _validate_repository_status_transition(
             raise UnauthorizedError("Not authorized to update this repository listing")
         if not has_permission(user_role, "agent_market:full_scope") and record.get("publisher_user_id") != user_id:
             raise UnauthorizedError("Not authorized to update this repository listing")
+        if current_status == new_status:
+            return None
         if transition not in _PUBLISHER_STATUS_TRANSITIONS:
             raise ValueError(
                 f"Invalid status transition from '{current_status}' to '{new_status}'"

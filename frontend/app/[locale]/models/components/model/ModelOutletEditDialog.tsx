@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Modal, Spin } from "antd";
 import { useTranslation } from "react-i18next";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { isTenantAdmin } from "@/lib/roles";
 import { getModelOutlet } from "@/services/modelProfileService";
 import { ModelOutletAddForm } from "./ModelOutletAddForm";
 
@@ -38,7 +39,7 @@ export function ModelOutletEditDialog({
     (!("reviewed_revision" in migration) ||
       typeof migration.reviewed_revision !== "number" ||
       migration.reviewed_revision <= 0);
-  const admin = hasPermission("model:edit");
+  const admin = isTenantAdmin(user) && hasPermission("model:edit");
   return (
     <Modal
       open

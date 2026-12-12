@@ -563,6 +563,8 @@ def _validate_publisher_status_transition(
         owner_user_id = snapshot.get("created_by") or record.get("publisher_user_id")
         if str(owner_user_id) != str(user_id):
             raise ForbiddenError("Not authorized to update this repository listing")
+    if current_status == new_status:
+        return None
     if has_permission(user_role, "skill_market:audit") and transition in _ADMIN_REVIEW_STATUS_TRANSITIONS:
         return None
     if transition not in _PUBLISHER_STATUS_TRANSITIONS:
