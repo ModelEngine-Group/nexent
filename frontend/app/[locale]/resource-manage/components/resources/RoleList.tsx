@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   App,
@@ -59,6 +60,7 @@ import { useDeployment } from "@/components/providers/deploymentProvider";
 interface RoleListProps {
   tenantId: string;
   readOnly?: boolean;
+  onRolesChanged?: () => void;
 }
 
 const MAX_CUSTOM_ROLES = 50;
@@ -179,7 +181,9 @@ function localizeError(message: string, t: (key: string) => string): string {
 export default function RoleList({
   tenantId,
   readOnly = false,
+  onRolesChanged,
 }: RoleListProps) {
+  const queryClient = useQueryClient();
   const { t, i18n } = useTranslation();
   const { message, modal } = App.useApp();
   const { enableAidpKnowledge } = useDeployment();
@@ -410,6 +414,20 @@ export default function RoleList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantId]);
 
+  const refreshRoleConsumers = () => {
+    // Keep cached filters and pages in sync, including tabs already visited.
+    for (const key of ["users", "invitations"]) {
+      void queryClient.invalidateQueries({
+        queryKey: [key, tenantId],
+        refetchType: "none",
+      });
+    }
+    void queryClient.invalidateQueries({
+      queryKey: ["tenant-api-keys", tenantId],
+    });
+    onRolesChanged?.();
+  };
+
   const menuEnabled = (pageDef: PermissionPage) =>
     pageDef.fixed || draftMenus.has(pageDef.route);
 
@@ -561,6 +579,7 @@ export default function RoleList({
           menus: [...menus],
           user_ids: selectedUserIds,
         });
+        refreshRoleConsumers();
         message.success(t("tenantResources.roles.created"));
         closeDrawer();
         await Promise.all([fetchRoles(1), fetchCustomCount()]);
@@ -572,6 +591,7 @@ export default function RoleList({
           permissions: [...draftPermissions],
           menus: [...menus],
         });
+        refreshRoleConsumers();
         message.success(t("tenantResources.roles.saved"));
         closeDrawer();
         await fetchRoles();
@@ -636,6 +656,7 @@ export default function RoleList({
       onOk: async () => {
         try {
           await deleteRole(role.role_id, tenantId);
+          refreshRoleConsumers();
           message.success(t("tenantResources.roles.deleted"));
           await Promise.all([fetchRoles(), fetchCustomCount()]);
         } catch (error) {
@@ -738,6 +759,7 @@ export default function RoleList({
         tenantId,
         bindSelectedIds
       );
+      refreshRoleConsumers();
       if (result.failed.length > 0) {
         message.warning(
           t("tenantResources.roles.bindPartial", {
@@ -767,6 +789,7 @@ export default function RoleList({
     setUnbindingUserId(row.user_id);
     try {
       await unbindRoleUser(memberRole.role_id, tenantId, row.user_id);
+      refreshRoleConsumers();
       message.success(t("tenantResources.roles.unbindSuccess"));
       await Promise.all([
         fetchRoles(),

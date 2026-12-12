@@ -104,7 +104,7 @@ export default function InvitationList({
     return () => {
       cancelled = true;
     };
-  }, [tenantId]);
+  }, [tenantId, refreshKey]);
 
   const roleNames = useMemo(
     () => new Map(roleOptionList.map((role) => [role.role_id, role.role_name])),

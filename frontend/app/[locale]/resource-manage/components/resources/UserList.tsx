@@ -136,7 +136,7 @@ export default function UserList({
     return () => {
       cancelled = true;
     };
-  }, [tenantId, canManageUsers]);
+  }, [tenantId, canManageUsers, refreshKey]);
 
   const roleNames = useMemo(() => {
     const names = new Map(roleOptionList.map((role) => [role.role_id, role.role_name]));

@@ -1313,7 +1313,14 @@ export default function UserManageComp() {
             key: "roles",
             label: t("tenantResources.tabs.roles") || "Roles",
             children: tenantId ? (
-              <RoleList tenantId={tenantId} readOnly={readOnly} />
+              <RoleList
+                tenantId={tenantId}
+                readOnly={readOnly}
+                onRolesChanged={() => {
+                  setUserListRefreshKey((prev) => prev + 1);
+                  setInvitationListRefreshKey((prev) => prev + 1);
+                }}
+              />
             ) : null,
           },
         ]
