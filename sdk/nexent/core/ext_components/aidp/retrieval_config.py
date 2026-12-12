@@ -18,6 +18,7 @@ DEFAULTS = {
     "graph_score_threshold": 0.0, "graph_reranking_enable": True,
 }
 CONFIG_KEYS = frozenset(DEFAULTS)
+CAP_KEYS = ("hybrid_top_k", "graph_top_k")
 INTEGER_RANGES = {"top_k": (1, 100), "vector_candidates": (1, 500),
                   "full_text_candidates": (1, 500), "hybrid_top_k": (1, 100), "graph_top_k": (1, 100)}
 FIELD_CHANNELS = {
@@ -64,6 +65,20 @@ def active_channels(method):
     return set(method.split("|"))
 
 
+def has_zero_cap(params):
+    return any(type(params.get(key)) is int and params[key] == 0 for key in CAP_KEYS)
+
+
+def normalize_caps(params):
+    """Replace legacy integer zeros without adding missing fields or mutating stored parameters."""
+    result = dict(params)
+    for key in CAP_KEYS:
+        value = result.get(key)
+        if type(value) is int and value == 0:
+            result[key] = DEFAULTS[key]
+    return result
+
+
 def merge_config(*layers):
     """Apply later fixed values; missing or null leaves the earlier value in place."""
     merged = {}
@@ -71,7 +86,7 @@ def merge_config(*layers):
         for key, value in layer.items():
             if key in CONFIG_KEYS and value is not None:
                 merged[key] = value
-    return merged
+    return normalize_caps(merged)
 
 
 def resolve_config(config):
@@ -80,12 +95,6 @@ def resolve_config(config):
     result["search_method"] = normalize_method(result["search_method"])
     if not result["reranking_enable"]:
         result["graph_reranking_enable"] = False
-    # Legacy zero caps mean "not set"; treat them as the default so old
-    # instances flow through the omit-default-caps path without migration.
-    if result["hybrid_top_k"] == 0:
-        result["hybrid_top_k"] = DEFAULTS["hybrid_top_k"]
-    if result["graph_top_k"] == 0:
-        result["graph_top_k"] = DEFAULTS["graph_top_k"]
     return result
 
 
@@ -130,6 +139,7 @@ def validate_config(config, inherited=None):
         elif key in INTEGER_RANGES:
             if not _field_active(key, channels):
                 continue
+            value = merged[key]
             low, high = INTEGER_RANGES[key]
             if type(value) is not int or not low <= value <= high:
                 raise ValueError(f"{key}: expected integer {low}-{high}")

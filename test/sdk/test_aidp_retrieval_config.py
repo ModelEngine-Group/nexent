@@ -68,7 +68,10 @@ def test_fixed_candidates_ignore_null_layers_and_do_not_mutate_input():
 @pytest.mark.parametrize("config,field", [
     ({"top_k":0},"top_k"), ({"top_k":True},"top_k"), ({"top_k":1.5},"top_k"),
     ({"vector_candidates":0},"vector_candidates"), ({"vector_candidates":501},"vector_candidates"),
-    ({"hybrid_top_k":0},"hybrid_top_k"), ({"graph_top_k":0},"graph_top_k"),
+    *[({key: value}, key) for key in ("hybrid_top_k", "graph_top_k") for value in ("0", 0.0, False, -1)],
+    ({"search_method": "vector_search", "hybrid_top_k": 0, "top_k": 4}, "hybrid_top_k"),
+    ({"hybrid_top_k": 0, "graph_top_k": 6}, "hybrid_top_k"),
+    ({"hybrid_top_k": 0, "vector_candidates": 4}, "vector_candidates"),
     ({"hybrid_top_k":101},"hybrid_top_k"), ({"graph_top_k":101},"graph_top_k"),
     ({"full_text_candidates":"7"},"full_text_candidates"), ({"score_threshold":math.nan},"score_threshold"),
     ({"graph_score_threshold":math.inf},"graph_score_threshold"), ({"score_threshold":True},"score_threshold"),
@@ -84,6 +87,30 @@ def test_fixed_candidates_ignore_null_layers_and_do_not_mutate_input():
 def test_strict_validation(config, field):
     with pytest.raises(ValueError, match=field):
         validate_config(config)
+
+
+@pytest.mark.parametrize("method", sorted(SEARCH_METHODS))
+def test_zero_caps_use_defaults(method):
+    legacy = {"search_method": method, "hybrid_top_k": 0, "graph_top_k": 0}
+    effective = validate_config(legacy)
+    assert effective["hybrid_top_k"] == effective["graph_top_k"] == 5
+    assert effective == resolve_config(legacy) == validate_config({}, inherited=legacy)
+    payload = build_payload(effective, "query", ["kb"])
+    assert payload == build_payload(validate_config({"search_method": method}), "query", ["kb"])
+    assert "hybrid_top_k" not in payload.get("hybrid_search_config", {})
+    assert "graph_top_k" not in payload.get("graph_search_config", {})
+    assert ("hybrid_search_config" in payload) == (method != "graph_search")
+    assert ("graph_search_config" in payload) == ("graph_search" in method)
+
+
+@pytest.mark.parametrize("key", ["hybrid_top_k", "graph_top_k"])
+def test_sparse_caps_preserve_missing_fields(key):
+    submitted = {key: 0}
+    assert prepare_config(submitted, {key: 3}) == {key: 5}
+    assert prepare_config({}, submitted) == {}
+    assert prepare_config({"top_k": 10}, submitted) == {"top_k": 10}
+    assert prepare_config({key: 3}, submitted) == {key: 3}
+    assert submitted == {key: 0}
 
 
 @pytest.mark.parametrize("k", [10, 100])

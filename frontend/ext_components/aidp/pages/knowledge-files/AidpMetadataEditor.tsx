@@ -4,7 +4,15 @@
 
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, DatePicker, Input, Modal, Select, Tooltip } from "antd";
+import {
+  Button,
+  DatePicker,
+  Input,
+  InputNumber,
+  Modal,
+  Select,
+  Tooltip,
+} from "antd";
 import { DeleteOutlined, InfoCircleOutlined } from "@ant-design/icons";
 
 import type { AidpOntologyMetadataField } from "@/ext_components/aidp/shared/types/ontology";
@@ -18,7 +26,32 @@ export const AIDP_METADATA_ROW_LIMIT = 20;
 
 export interface AidpMetadataRow {
   fieldName: string;
-  value: string;
+  value: string | number;
+  invalidNumber?: boolean;
+}
+
+/** Parse both existing chunk values and JSON imports against the field definition. */
+export function parseMetadataValue(
+  field: AidpOntologyMetadataField,
+  raw: unknown
+) {
+  if (raw == null || String(raw).trim() === "") return "";
+  if (field.field_type === "date") return formatAidpMetadataDate(raw);
+  if (field.field_type !== "number") return String(raw);
+  const number = Number(raw);
+  return Number.isFinite(number) &&
+    (!Number.isInteger(number) || Number.isSafeInteger(number))
+    ? number
+    : undefined;
+}
+
+export function metadataFromRows(rows: AidpMetadataRow[]) {
+  const values: Record<string, string | number> = {};
+  for (const row of rows) {
+    const value = typeof row.value === "string" ? row.value.trim() : row.value;
+    if (row.fieldName && value !== "") values[row.fieldName] = value;
+  }
+  return values;
 }
 
 interface AidpMetadataEditorProps {
@@ -71,14 +104,20 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
 
   const handleRowFieldChange = (index: number, fieldName: string) => {
     onChange(
-      rows.map((row, idx) =>
-        idx === index ? { ...row, fieldName, value: "" } : row
-      )
+      rows.map((row, idx) => (idx === index ? { fieldName, value: "" } : row))
     );
   };
 
-  const handleRowValueChange = (index: number, value: string) => {
-    onChange(rows.map((row, idx) => (idx === index ? { ...row, value } : row)));
+  const handleRowValueChange = (
+    index: number,
+    value: string | number,
+    invalidNumber = false
+  ) => {
+    onChange(
+      rows.map((row, idx) =>
+        idx === index ? { ...row, value, invalidNumber } : row
+      )
+    );
   };
 
   const handleApplyJson = () => {
@@ -96,20 +135,20 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
     const entries = Object.entries(parsed as Record<string, unknown>);
     const matched: AidpMetadataRow[] = [];
     for (const [key, raw] of entries) {
-      if (!fields.some((field) => field.field_name === key)) continue;
-      if (raw === null || raw === undefined) {
-        matched.push({ fieldName: key, value: "" });
-        continue;
-      }
-      if (typeof raw !== "string" && typeof raw !== "number") continue;
       const field = fields.find((item) => item.field_name === key);
-      matched.push({
-        fieldName: key,
-        value:
-          field?.field_type === "date"
-            ? formatAidpMetadataDate(raw)
-            : String(raw),
-      });
+      if (
+        !field ||
+        (raw !== null && typeof raw !== "string" && typeof raw !== "number")
+      )
+        continue;
+      const value = parseMetadataValue(field, raw);
+      if (value === undefined) {
+        setJsonError(
+          t("aidpKnowledge.chunkMetadataInvalidNumber", { field: key })
+        );
+        return;
+      }
+      matched.push({ fieldName: key, value });
     }
     // Every key must be an ontology field with a scalar value; silently
     // dropping part of the user's JSON would hide the mistake.
@@ -151,16 +190,32 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
         />
       );
     }
+    if (field?.field_type === "number") {
+      return (
+        <InputNumber
+          className={styles.metadataFieldControl}
+          stringMode
+          status={row.invalidNumber ? "error" : undefined}
+          value={row.value === "" ? null : String(row.value)}
+          onChange={(raw) => {
+            const value = parseMetadataValue(field, raw);
+            handleRowValueChange(
+              index,
+              value ?? raw ?? "",
+              value === undefined
+            );
+          }}
+          placeholder={t("aidpKnowledge.chunkMetadataNumberPlaceholder")}
+          disabled={submitting}
+        />
+      );
+    }
     return (
       <Input
         className={styles.metadataFieldControl}
         value={row.value}
         onChange={(event) => handleRowValueChange(index, event.target.value)}
-        placeholder={
-          field?.field_type === "number"
-            ? t("aidpKnowledge.chunkMetadataNumberPlaceholder")
-            : t("aidpKnowledge.chunkMetadataTextPlaceholder")
-        }
+        placeholder={t("aidpKnowledge.chunkMetadataTextPlaceholder")}
         disabled={submitting}
       />
     );
@@ -181,10 +236,11 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
           className={styles.jsonButton}
           disabled={submitting}
           onClick={() => {
-            const current: Record<string, string> = {};
+            const current: Record<string, string | number> = {};
             for (const row of rows) {
               if (!row.fieldName) continue;
-              current[row.fieldName] = row.value.trim();
+              current[row.fieldName] =
+                typeof row.value === "string" ? row.value.trim() : row.value;
             }
             setJsonDraft(JSON.stringify(current, null, 2));
             setJsonError(null);
@@ -260,6 +316,15 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
           limit: AIDP_METADATA_ROW_LIMIT,
         })}
       </Button>
+      {rows
+        .filter((row) => row.invalidNumber)
+        .map((row) => (
+          <p key={row.fieldName} className={styles.errorText}>
+            {t("aidpKnowledge.chunkMetadataInvalidNumber", {
+              field: row.fieldName,
+            })}
+          </p>
+        ))}
       {showEmptyError && (
         <p className={styles.errorText}>
           {t("aidpKnowledge.chunkMetadataAtLeastOne")}

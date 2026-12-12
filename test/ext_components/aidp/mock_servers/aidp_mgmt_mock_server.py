@@ -3709,7 +3709,7 @@ def batch_chunk_metadata(
                 if value is None:
                     target.pop(key, None)
                 else:
-                    target[key] = str(value)
+                    target[key] = value
         if tag is not None:
             chunk["tag"] = list(tag)
         success += 1

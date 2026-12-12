@@ -173,7 +173,7 @@ def import_chunk_metadata_impl(
     domain_id: str,
     *,
     kds_id: int,
-    metadata_json: dict[str, str],
+    metadata_json: dict[str, str | int | float | None],
     chunk_id_list: list[int],
     tenant_id: str | None = None,
 ) -> dict[str, Any]:

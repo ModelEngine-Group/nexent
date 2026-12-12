@@ -12,7 +12,7 @@
     "business_rules": [
       {
         "rule_id": "AIDP-RETRIEVAL-RULE-01",
-        "description": "Validate submitted policies at input boundaries; use explicit channel combinations; keep candidate values fixed in the backend; build retrieval requests without repeated validation; retain scope and provenance. Both wrappers share transport/JSON/response errors; require a list-valued result; retain retry status/count/delay logs without request secrets. Conversation knowledge scopes contain resource selection only; legacy retrieval_config is ignored and never applied to tools. Keep existing northbound tool_params validation and isolation."
+        "description": "Validate submitted policies at input boundaries; use explicit channel combinations; keep candidate values fixed in the backend; build retrieval requests without repeated validation; retain scope and provenance. Treat integer zero for hybrid_top_k and graph_top_k as the default 5 on save and when reading legacy settings. Do not add missing caps to stored settings or send default caps to FusionSearch. top_k still requires a positive integer. Both wrappers share transport/JSON/response errors; require a list-valued result; retain retry status/count/delay logs without request secrets. Conversation knowledge scopes contain resource selection only; legacy retrieval_config is ignored and never applied to tools. Keep existing northbound tool_params validation and isolation."
       }
     ],
     "required_test_stages": [

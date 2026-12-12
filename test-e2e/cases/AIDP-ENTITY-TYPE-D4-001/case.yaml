@@ -1,0 +1,41 @@
+schema_version: '1.0'
+stage: D4
+module: V5-BASELINE
+case:
+  case_id: AIDP-ENTITY-TYPE-D4-001
+  feature_id: V5-PW-KB-AIDP-01
+  business_rule_ids: [V5-PW-KB-AIDP-01-RULE-04]
+  title: 实体扩展属性只显示一个文本选项并兼容历史类型
+  type: E2E
+  priority: P2
+  status: manual
+  automation: manual
+  objective: 验证创建和回填时 str、string 都对应同一个文本选项。
+  actor: 有权编辑测试本体的管理员
+  preconditions:
+  - 在中文界面打开本次专用的本体，准备分别返回 str 和 string 属性的两个测试实体。
+  test_data:
+    text_aliases: [str, string]
+    other_types: [float, datetime, 'list[str]']
+  steps:
+  - order: 1
+    action: 新建实体并新增扩展属性，展开类型下拉，检查选项后取消。
+    expected: 只有一个文本选项。数字、日期和多文本类型仍可选择。
+  - order: 2
+    action: 分别打开两个已有实体的编辑抽屉，核对属性类型和值，修改文本属性值后保存，再打开详情和编辑抽屉。
+    expected: 两种历史类型均回显为文本且值正确，保存后显示新值，类型下拉中仍只有一项文本。
+  expected_results:
+  - 新建、编辑时文本选项均只有一项，其他类型完整。
+  - 已有两种别名均可读取和编辑。
+  forbidden_side_effects:
+  - 不得清空原有值或更改无关属性。
+  journey: [查看新建选项, 编辑历史属性, 重开核对]
+  final_business_result: [用户可以明确选择文本类型并继续使用已有实体。]
+  failure_evidence: [类型下拉、保存前后属性值和详情截图。]
+  cleanup: [删除本次创建的实体和测试本体。]
+  acceptance:
+  - id: AC-05
+    description: 文本选项唯一，别名回填和保存正常。
+    steps: [1, 2]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]

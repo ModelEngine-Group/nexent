@@ -836,7 +836,7 @@ class AidpKnowledgeService {
     id: string,
     payload: {
       od_id: number;
-      metadata_json?: Record<string, string | null>;
+      metadata_json?: Record<string, string | number | null>;
       tag?: string[];
       chunk_id_list?: number[];
       file_uuid_list?: string[];
@@ -885,7 +885,7 @@ class AidpKnowledgeService {
     domainId: string,
     payload: {
       kds_id: string;
-      metadata_json: Record<string, string>;
+      metadata_json: Record<string, string | number>;
       chunk_id_list: number[];
     },
     signal?: AbortSignal

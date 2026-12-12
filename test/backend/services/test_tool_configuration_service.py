@@ -5515,13 +5515,13 @@ class TestUpdateToolInfoImplAidpPermission:
 
 
 @patch_import_context("management.services.tool.configuration._resolve_aidp_snapshot")
-@patch_import_context("management.services.tool.configuration._is_aidp_search_tool", return_value=True)
+@patch_import_context("management.services.tool.configuration.query_tools_by_ids", return_value=[{"name": "aidp_search"}])
 @patch_import_context("management.services.tool.configuration.query_tool_instances_by_id")
 def test_search_aidp_tool_config_only_returns_visible_selected_ids(
-    mock_existing, _mock_is_aidp, mock_snapshot
+    mock_existing, mock_tools, mock_snapshot
 ):
     mock_existing.return_value = {
-        "params": {"kds_list": ["visible", "hidden"], "top_k": 5},
+        "params": {"kds_list": ["visible", "hidden"], "top_k": 5, "hybrid_top_k": 0},
         "enabled": True,
     }
     mock_snapshot.return_value = types.SimpleNamespace(
@@ -5531,7 +5531,25 @@ def test_search_aidp_tool_config_only_returns_visible_selected_ids(
     from management.services.tool.configuration import search_tool_info_impl
     result = search_tool_info_impl(3, 9, "tenant1", "user1")
 
-    assert result["params"] == {"kds_list": ["visible"], "top_k": 5}
+    assert result["params"] == {"kds_list": ["visible"], "top_k": 5, "hybrid_top_k": 5}
+    mock_tools.assert_called_once_with([9])
+
+
+@pytest.mark.parametrize("name,expected", [("aidp_search", 5), ("ind_aidp_search", 5), ("other", 0)])
+def test_legacy_caps_on_tool_read(mocker, name, expected):
+    from management.services.tool import configuration, discovery
+
+    stored = {"params": {"graph_top_k": 0}, "enabled": True}
+    mocker.patch.object(discovery, "query_tools_by_ids", return_value=[{"name": name}])
+    mocker.patch.object(discovery, "query_tool_instances_by_id", return_value=stored)
+    mocker.patch.object(configuration, "search_last_tool_instance_by_tool_id", return_value=stored)
+    assert discovery.search_tool_info_impl(3, 9, "tenant")["params"] == {"graph_top_k": expected}
+    assert configuration.load_last_tool_config_impl(9, "tenant", "user") == {"graph_top_k": expected}
+    assert stored["params"] == {"graph_top_k": 0}
+    stored["params"] = {"top_k": 10}
+    discovery.query_tools_by_ids.reset_mock()
+    assert configuration.load_last_tool_config_impl(9, "tenant", "user") == {"top_k": 10}
+    discovery.query_tools_by_ids.assert_not_called()
 
 
 class TestValidateLocalToolAidpSearch:
@@ -6086,6 +6104,8 @@ async def test_call_mcp_tool_enforces_runtime_timeout(monkeypatch):
     ({"reranking_enable": False, "graph_reranking_enable": True}, True),
     ({"top_k": True}, True),
     ({"top_k": 10, "vector_candidates": 10}, False),
+    ({"hybrid_top_k": 0}, False),
+    ({"graph_top_k": 0}, False),
 ])
 def test_aidp_policy_checked_once_before_persistence(mocker, params, rejected):
     from types import SimpleNamespace
@@ -6104,7 +6124,7 @@ def test_aidp_policy_checked_once_before_persistence(mocker, params, rejected):
         persist.assert_not_called()
     else:
         _tool_cfg_service.update_tool_info_impl(request, "tenant", "user")
-        assert request.params == {"top_k": 10, "vector_candidates": 10}
+        assert request.params == {key: 5 if value == 0 else value for key, value in params.items()}
         persist.assert_called_once()
     provider.assert_not_called()
     duplicate_check.assert_not_called()

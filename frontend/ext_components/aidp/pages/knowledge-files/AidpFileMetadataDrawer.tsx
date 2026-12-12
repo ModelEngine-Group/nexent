@@ -8,7 +8,10 @@ import { Alert, Button, Drawer } from "antd";
 import { CloseOutlined } from "@ant-design/icons";
 
 import type { AidpOntologyMetadataField } from "@/ext_components/aidp/shared/types/ontology";
-import AidpMetadataEditor, { type AidpMetadataRow } from "./AidpMetadataEditor";
+import AidpMetadataEditor, {
+  metadataFromRows,
+  type AidpMetadataRow,
+} from "./AidpMetadataEditor";
 import styles from "./AidpSemanticChunks.module.css";
 
 interface AidpFileMetadataDrawerProps {
@@ -20,7 +23,7 @@ interface AidpFileMetadataDrawerProps {
   submitting: boolean;
   onClose: () => void;
   /** Values apply to every chunk of the file (AIDP file_uuid_list variant). */
-  onSave: (metadataJson: Record<string, string>) => Promise<void>;
+  onSave: (metadataJson: Record<string, string | number>) => Promise<void>;
 }
 
 export interface AidpMetadataTargetFile {
@@ -34,7 +37,7 @@ export interface AidpMetadataFormProps {
   metadataFields: AidpOntologyMetadataField[];
   submitting: boolean;
   onClose: () => void;
-  onSave: (metadataJson: Record<string, string>) => Promise<void>;
+  onSave: (metadataJson: Record<string, string | number>) => Promise<void>;
   /** Batch-file mode only; omit for chunk batches. */
   files?: AidpMetadataTargetFile[];
 }
@@ -52,12 +55,11 @@ export const AidpMetadataForm: React.FC<AidpMetadataFormProps> = ({
   const [rows, setRows] = useState<AidpMetadataRow[]>([]);
   const [touched, setTouched] = useState(false);
 
-  const metadataJson: Record<string, string> = {};
-  for (const row of rows) {
-    const value = row.value.trim();
-    if (row.fieldName && value) metadataJson[row.fieldName] = value;
-  }
-  const canSubmit = !submitting && Object.keys(metadataJson).length > 0;
+  const metadataJson = metadataFromRows(rows);
+  const canSubmit =
+    !submitting &&
+    !rows.some((row) => row.invalidNumber) &&
+    Object.keys(metadataJson).length > 0;
 
   const handleRowsChange = (next: AidpMetadataRow[]) => {
     setRows(next);
@@ -102,9 +104,7 @@ export const AidpMetadataForm: React.FC<AidpMetadataFormProps> = ({
                 >
                   <span className={styles.batchFileName}>{file.name}</span>
                   {file.type && (
-                    <span className={styles.batchFileType}>
-                      /{file.type}
-                    </span>
+                    <span className={styles.batchFileType}>/{file.type}</span>
                   )}
                 </div>
               ))}
