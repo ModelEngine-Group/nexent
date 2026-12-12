@@ -440,7 +440,10 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
       },
       canManage ? 32 : 0
     );
-  const resizableColumns = columns.map((column, index) => {
+  const permittedColumns = canManage
+    ? columns
+    : columns.filter((column) => column.key !== "actions");
+  const resizableColumns = permittedColumns.map((column, index) => {
     const key = columnKeys[index];
     const nextKey = columnKeys[index + 1];
     return {
@@ -549,25 +552,29 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
             icon={<ReloadOutlined spin={query.isFetching} />}
             onClick={refresh}
           />
-          <Button
-            disabled={!canManage || selectedKeys.length === 0}
-            onClick={handleBatchDelete}
-          >
-            {t("aidpKnowledge.ontologyDelete")}
-          </Button>
-          <Tooltip
-            title={
-              atLimit ? t("aidpKnowledge.ontologyRulesLimitReached", { limit: RULE_LIMIT }) : undefined
-            }
-          >
-            <Button
-              type="primary"
-              disabled={!canManage || atLimit}
-              onClick={openCreate}
-            >
-              {t("aidpKnowledge.ontologyRulesCreateAction")}
-            </Button>
-          </Tooltip>
+          {canManage && (
+            <>
+              <Button
+                disabled={selectedKeys.length === 0}
+                onClick={handleBatchDelete}
+              >
+                {t("aidpKnowledge.ontologyDelete")}
+              </Button>
+              <Tooltip
+                title={
+                  atLimit ? t("aidpKnowledge.ontologyRulesLimitReached", { limit: RULE_LIMIT }) : undefined
+                }
+              >
+                <Button
+                  type="primary"
+                  disabled={atLimit}
+                  onClick={openCreate}
+                >
+                  {t("aidpKnowledge.ontologyRulesCreateAction")}
+                </Button>
+              </Tooltip>
+            </>
+          )}
           <Dropdown
             trigger={["click"]}
             menu={{

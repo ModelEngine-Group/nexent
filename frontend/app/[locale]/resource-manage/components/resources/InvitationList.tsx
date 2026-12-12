@@ -112,7 +112,8 @@ export default function InvitationList({
   );
   const roleLabel = (role: string) => {
     const key = roleLabelKey(role);
-    return key ? t(key) : (roleNames.get(role) ?? role);
+    if (key) return t(key);
+    return roleNames.get(role) ?? (/^R\d+$/.test(role) ? t("tenantResources.roles.retired") : role);
   };
 
   // Fetch invitations

@@ -479,7 +479,10 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
       },
       canManage ? 32 : 0
     );
-  const resizableColumns = columns.map((column, index) => {
+  const permittedColumns = canManage
+    ? columns
+    : columns.filter((column) => column.key !== "actions");
+  const resizableColumns = permittedColumns.map((column, index) => {
     const key = columnKeys[index];
     const nextKey = columnKeys[index + 1];
     return {
@@ -600,22 +603,25 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
               {t("aidpKnowledge.ontologyRetagTitle")}
             </Button>
           )}
-          <Button
-            disabled={!canManage || selectedKeys.length === 0}
-            onClick={handleBatchDelete}
-          >
-            {t("aidpKnowledge.ontologyDelete")}
-          </Button>
-          <Button
-            type="primary"
-            disabled={!canManage}
-            onClick={() => {
-              setEditing(null);
-              setDrawerOpen(true);
-            }}
-          >
-            {t("aidpKnowledge.ontologyEntityCreateAction")}
-          </Button>
+          {canManage && (
+            <>
+              <Button
+                disabled={selectedKeys.length === 0}
+                onClick={handleBatchDelete}
+              >
+                {t("aidpKnowledge.ontologyDelete")}
+              </Button>
+              <Button
+                type="primary"
+                onClick={() => {
+                  setEditing(null);
+                  setDrawerOpen(true);
+                }}
+              >
+                {t("aidpKnowledge.ontologyEntityCreateAction")}
+              </Button>
+            </>
+          )}
           <Dropdown
             trigger={["click"]}
             menu={{

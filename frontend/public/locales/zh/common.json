@@ -8747,6 +8747,8 @@
   "tenantResources.roles.userTenantMismatch": "所选用户不属于当前租户",
   "tenantResources.roles.created": "角色已创建",
   "tenantResources.roles.saved": "角色已保存",
+  "tenantResources.roles.lastRole": "用户至少需要保留一个角色，请先为该用户分配其他角色。",
+  "tenantResources.roles.retired": "已删除的角色",
   "tenantResources.roles.deleted": "角色已删除",
   "tenantResources.roles.deleteTitle": "删除角色",
   "tenantResources.roles.deleteConfirm": "删除后不能恢复，确定删除「{{name}}」吗？",

@@ -229,11 +229,46 @@ def test_partial_update_preserves_hidden_menu(transaction, mocker):
     mocker.patch.object(custom_roles, "get_role_record", return_value={
         "role_id": "R10001", "role_name": "editor", "is_builtin": False,
     })
-    mocker.patch.object(custom_roles, "get_role_permission_rows", return_value=[])
+    mocker.patch.object(custom_roles, "get_role_permission_rows", return_value=[
+        {"permission_category": "VISIBILITY", "permission_subtype": "/agents"},
+    ])
     mocker.patch.object(custom_roles, "custom_role_name_exists_in_session", return_value=False)
     save = mocker.patch.object(custom_roles, "_save_permissions")
     custom_roles.update_role("ADMIN", "R10001", "t", "actor", "t", role_name=None, description=None,
                              permissions=["kb:view"], menus=None)
-    save.assert_called_once_with(transaction, "R10001", "t", ["kb:view"], [])
+    save.assert_called_once_with(transaction, "R10001", "t", ["kb:view"], ["/agents"])
     assert transaction.get.return_value.update_time is not None
+    custom_roles.refresh_permissions.assert_called_once()
+
+
+@pytest.mark.parametrize("record,error", [
+    (None, NotFoundException),
+    ({"is_builtin": True}, ForbiddenError),
+    ({"is_builtin": False, "role_name": "Editor"}, ValidationError),
+])
+def test_rejected_update_never_publishes(transaction, mocker, record, error):
+    mocker.patch.object(custom_roles, "get_role_record", return_value=record)
+    mocker.patch.object(custom_roles, "custom_role_name_exists_in_session", return_value=True)
+    with pytest.raises(error):
+        custom_roles.update_role("ADMIN", "R10001", "t", "actor", "t", role_name="Taken",
+                                 description=None, permissions=[], menus=[])
+    transaction.add.assert_not_called()
+    custom_roles.refresh_permissions.assert_not_called()
+
+
+def test_menu_only_update_preserves_permission_and_allows_clear(transaction, mocker):
+    mocker.patch.object(custom_roles, "get_role_record", return_value={
+        "role_id": "R10001", "role_name": "Editor", "is_builtin": False,
+    })
+    mocker.patch.object(custom_roles, "get_role_permission_rows", return_value=[
+        {"permission_category": "RESOURCE", "permission_type": "kb", "permission_subtype": "view"},
+        {"permission_category": "VISIBILITY", "permission_subtype": "/agents"},
+    ])
+    mocker.patch.object(custom_roles, "custom_role_name_exists_in_session", return_value=False)
+    save = mocker.patch.object(custom_roles, "_save_permissions")
+    custom_roles.update_role("ADMIN", "R10001", "t", "actor", "t", role_name=" New ",
+                             description="about", permissions=None, menus=[])
+    save.assert_called_once_with(transaction, "R10001", "t", ["kb:view"], [])
+    assert transaction.get.return_value.role_name == "New"
+    assert transaction.get.return_value.description == "about"
     custom_roles.refresh_permissions.assert_called_once()

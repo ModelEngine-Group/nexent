@@ -159,6 +159,7 @@ function roleNameFor(
 
 function localizeError(message: string, t: (key: string) => string): string {
   const known: Record<string, string> = {
+    "A user must keep at least one role": "tenantResources.roles.lastRole",
     "Role name is required": "tenantResources.roles.nameRequired",
     "Role name is too long": "tenantResources.roles.nameTooLong",
     "Role name contains invalid characters":
@@ -476,7 +477,8 @@ export default function RoleList({
     setDrawerOpen(true);
     setCreateStep(0);
     resetDraft();
-    setDetail(copyFrom || null);
+    // A copy is a new role. Built-in status and members stay on the source.
+    setDetail(null);
     if (copyFrom) {
       const baseName = copyFrom.is_builtin
         ? displayRoleName(copyFrom, t)
@@ -776,7 +778,8 @@ export default function RoleList({
       ]);
     } catch (error) {
       message.error(
-        (error as Error)?.message || t("tenantResources.roles.loadFailed")
+        localizeError((error as Error)?.message || "", t) ||
+          t("tenantResources.roles.loadFailed")
       );
     } finally {
       setUnbindingUserId(null);

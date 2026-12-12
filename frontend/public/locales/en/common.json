@@ -8758,6 +8758,8 @@
   "tenantResources.roles.userTenantMismatch": "Selected users do not belong to this tenant",
   "tenantResources.roles.created": "Role created",
   "tenantResources.roles.saved": "Role saved",
+  "tenantResources.roles.lastRole": "Assign another role before removing the user’s last role.",
+  "tenantResources.roles.retired": "Deleted role",
   "tenantResources.roles.deleted": "Role deleted",
   "tenantResources.roles.deleteTitle": "Delete role",
   "tenantResources.roles.deleteConfirm": "This cannot be undone. Delete \"{{name}}\"?",

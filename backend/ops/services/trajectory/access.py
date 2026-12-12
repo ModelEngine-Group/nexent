@@ -4,6 +4,7 @@
 from dataclasses import dataclass
 
 from permissions.roles import is_operations_or_super_admin
+
 from .primitives import QueryError
 
 
@@ -28,3 +29,4 @@ def authorize(catalog, actor, tenant_id=None):
         if tenant_id not in tenants:
             raise QueryError("trajectory_not_found", 404)
         return [tenant_id]
+    return tenants
