@@ -20,7 +20,7 @@ from test.backend.management.test_resource_review_submissions import application
 def session(mocker):
     value = MagicMock()
     mocker.patch.object(reviews, "repository_unit_of_work", return_value=nullcontext(value))
-    mocker.patch.object(reviews, "check_role_permission", return_value=True)
+    mocker.patch.object(reviews, "has_permission", return_value=True)
     mocker.patch.object(reviews, "lock_repository_source")
     mocker.patch.object(reviews, "_names", return_value={})
     mocker.patch.object(reviews, "create_repository_pending_review_notification")

@@ -3,7 +3,7 @@
 """RBAC coverage tests for model management endpoints.
 
 Verifies that mutating /model/* endpoints reject the DEV role (which only
-holds model:read), read endpoints stay accessible to DEV, and the
+holds model:view), read endpoints stay accessible to DEV, and the
 /manage/* endpoints accept SU for any tenant plus ADMIN for its own tenant
 only.
 """
@@ -56,7 +56,7 @@ def _make_client(mocker, role: str, granted_permissions: set) -> TestClient:
 
     mocker.patch(
         'permissions.depends.has_permission',
-        side_effect=lambda _role, permission: permission in granted_permissions,
+        side_effect=lambda _role, permission, tenant_id=None: permission in granted_permissions,
     )
 
     app = FastAPI()
@@ -66,9 +66,9 @@ def _make_client(mocker, role: str, granted_permissions: set) -> TestClient:
     return TestClient(app)
 
 
-# DEV holds only model:read in role_permission_t seeds.
-_DEV_PERMISSIONS = {"model:read"}
-_ADMIN_PERMISSIONS = {"model:create", "model:read", "model:update", "model:delete"}
+# DEV holds only model:view in role_permission_t seeds.
+_DEV_PERMISSIONS = {"model:view"}
+_ADMIN_PERMISSIONS = {"model:create", "model:view", "model:edit", "model:delete"}
 
 
 @pytest.fixture
@@ -264,9 +264,8 @@ async def test_admin_can_mutate_own_tenant_models(admin_client, mocker):
 
 
 @pytest.mark.asyncio
-async def test_dev_cannot_access_own_tenant_manage_endpoints(dev_client, mocker):
-    """DEV holds model:read and passes require(), so the scope check is the only
-    thing keeping it off the manage surface -- even for its own tenant."""
+async def test_dev_can_list_own_tenant_models_but_not_manage_them(dev_client, mocker):
+    """model:view opens the tenant model list; write endpoints stay ADMIN-only."""
     mock_list = mocker.patch(
         'management.api.model.model_managment.list_models_for_admin',
         return_value={"models": [], "total": 0},
@@ -276,8 +275,8 @@ async def test_dev_cannot_access_own_tenant_manage_endpoints(dev_client, mocker)
         json={"tenant_id": "rbac_tenant", "page": 1, "page_size": 10},
         headers=auth_header,
     )
-    assert response.status_code == HTTPStatus.FORBIDDEN
-    mock_list.assert_not_awaited()
+    assert response.status_code == HTTPStatus.OK
+    mock_list.assert_awaited_once()
 
 
 @pytest.mark.asyncio

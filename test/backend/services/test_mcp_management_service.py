@@ -491,7 +491,7 @@ class TestValidateMarketStatusTransition(unittest.TestCase):
     def test_unknown_role_raises(self):
         with self.assertRaises(UnauthorizedError):
             _validate_market_status_transition(
-                user_role="USER", current_status="not_shared", new_status="pending_review",
+                user_role="GUEST", current_status="not_shared", new_status="pending_review",
                 record=self.make_record(), user_id="uid", tenant_id="tid",
             )
 

@@ -19,7 +19,20 @@ def install_auth(monkeypatch, *, allowed=True, tenant_id="tenant-from-auth"):
         "get_current_user_context",
         lambda authorization: ("user-from-auth", tenant_id, "ADMIN"),
     )
-    monkeypatch.setattr(tag_app, "check_role_permission", lambda *args: allowed)
+    monkeypatch.setattr(tag_app, "has_permission", lambda *args, **kwargs: allowed)
+
+
+@pytest.mark.parametrize("action", ["view", "create", "edit", "delete"])
+def test_builtin_tag_grants_use_the_catalog(monkeypatch, action):
+    monkeypatch.setattr(tag_app, "get_current_user_context", lambda auth: ("u", "t", "ADMIN"))
+    assert tag_app._require_manage_context(AUTHORIZATION, action) == ("u", "t", "ADMIN")
+    monkeypatch.setattr(tag_app, "get_current_user_context", lambda auth: ("u", "t", "USER"))
+    if action == "view":
+        assert tag_app._require_manage_context(AUTHORIZATION, action) == ("u", "t", "USER")
+    else:
+        with pytest.raises(HTTPException) as denied:
+            tag_app._require_manage_context(AUTHORIZATION, action)
+        assert denied.value.status_code == 403
 
 
 def definition_payload():

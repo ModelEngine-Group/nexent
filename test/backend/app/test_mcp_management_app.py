@@ -905,13 +905,13 @@ class TestChangeCommunityStatus:
     @patch('management.api.mcp.mcp_management.get_current_user_info')
     @patch('management.api.mcp.mcp_management.change_mcp_market_status')
     def test_change_status_unauthorized(self, mock_change, mock_auth):
-        """Test status change returns 401 on UnauthorizedError."""
+        """Test status change returns 403 on authorization denial."""
         mock_auth.return_value = ("uid", "tid", "en")
         mock_change.side_effect = UnauthorizedError("unauthorized")
         resp = client.patch("/mcp-tools/community/1/status", json={
             "status": "shared",
         }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.UNAUTHORIZED
+        assert resp.status_code == HTTPStatus.FORBIDDEN
 
     @patch('management.api.mcp.mcp_management.get_current_user_info')
     @patch('management.api.mcp.mcp_management.change_mcp_market_status')

@@ -165,7 +165,9 @@ def test_operations_import_does_not_initialize_business_monitoring():
          "assert 'backend.http.server.app_factory' not in sys.modules"],
         cwd=BACKEND, capture_output=True, text=True, timeout=30,
         env={**os.environ, "PYTHONPATH": os.pathsep.join([
-            str(BACKEND.parent), os.environ.get("PYTHONPATH", ""),
+            str(BACKEND.parent / "sdk"),
+            str(BACKEND.parent),
+            os.environ.get("PYTHONPATH", ""),
         ])},
     )
     assert result.returncode == 0, result.stderr

@@ -142,8 +142,10 @@ async def test_http_projections_use_the_same_exclusion(publication, monkeypatch)
     app.include_router(monitoring.ops_router)
     app.state.monitoring = publication[0]
     app.dependency_overrides[authenticate] = lambda: CurrentUser("operator", "a", "OPS")
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {"OPS": {"ops.dashboard:read"}})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    permitted = frozenset({"ops.dashboard:read"})
+    monkeypatch.setattr(
+        rbac, "_points_for", lambda roles_arg, tenant_id=None: permitted
+    )
     params = {"start_date": PREVIOUS.isoformat(), "end_date": DAY.isoformat(), "group_ids": 12}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://ops") as client:
         summary = await client.get("/ops/v1/monitoring/agents/summary", params=params)

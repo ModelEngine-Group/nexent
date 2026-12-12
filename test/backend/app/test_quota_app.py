@@ -597,10 +597,30 @@ class TestQuotaRoleHelpers:
             assert quota_app._get_user_role("Bearer token") == ("ADMIN",)
 
     def test_role_requirements_accept_and_reject_expected_roles(self):
-        with patch("management.api.knowledge_base.quota._get_user_role", return_value="ADMIN"):
+        with patch(
+            "management.api.knowledge_base.quota._get_user_role", return_value="ADMIN"
+        ), patch(
+            "management.api.knowledge_base.quota.has_permission", return_value=True
+        ):
             assert quota_app._require_admin_or_su("token") == "ADMIN"
             with pytest.raises(HTTPException) as raised:
                 quota_app._require_platform_quota_manager("token")
+            assert raised.value.status_code == 403
+
+        with patch(
+            "management.api.knowledge_base.quota._get_user_role", return_value="R10001"
+        ), patch(
+            "management.api.knowledge_base.quota.has_permission", return_value=True
+        ):
+            assert quota_app._require_admin_or_su("token") == "R10001"
+
+        with patch(
+            "management.api.knowledge_base.quota._get_user_role", return_value="DEV"
+        ), patch(
+            "management.api.knowledge_base.quota.has_permission", return_value=False
+        ):
+            with pytest.raises(HTTPException) as raised:
+                quota_app._require_admin_or_su("token")
             assert raised.value.status_code == 403
 
         with patch("management.api.knowledge_base.quota._get_user_role", return_value="SU"):

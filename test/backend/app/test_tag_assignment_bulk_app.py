@@ -17,7 +17,7 @@ async def test_bulk_assignment_route_uses_authenticated_context_without_library_
     )
     monkeypatch.setattr(
         tag_management_app,
-        "check_role_permission",
+        "_require_manage_context",
         lambda *args: pytest.fail("bulk assignment must not require library MANAGE"),
     )
 

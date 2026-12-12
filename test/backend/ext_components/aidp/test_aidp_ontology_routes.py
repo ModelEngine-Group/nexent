@@ -42,7 +42,7 @@ _TRANSPORT_PAYLOAD = {
 
 
 @pytest.fixture(autouse=True)
-def _load_ontology_modules():
+def _load_ontology_modules(monkeypatch):
     global ontology_common, ontology_models, ontology_validation
     from ext_components.aidp.apps import aidp_ontology_models as models_module
     from ext_components.aidp.apps import aidp_ontology_validation as validation_module
@@ -51,6 +51,7 @@ def _load_ontology_modules():
     ontology_common = common_module
     ontology_models = models_module
     ontology_validation = validation_module
+    monkeypatch.setattr(validation_module, "get_user_role_by_tenant", lambda *_: ("DEV",))
 
 
 @pytest.fixture(autouse=True)
