@@ -59,7 +59,7 @@ def test_published_list_projects_sources_and_keeps_agents_with_invalid_dependenc
     invalid_draft = {**draft, "agent_id": 8, "name": "unavailable_mcp_agent"}
     invalid_snapshot = {**snapshot, "agent_id": 8, "name": "unavailable_mcp_agent", "version_no": 4}
     mocker.patch.object(versions, "get_user_tenant_by_user_id", return_value={})
-    mocker.patch.object(versions, "has_any_role", return_value=True)
+    mocker.patch.object(versions, "has_permission", return_value=True)
     mocker.patch.object(versions, "query_all_agent_info_by_tenant_id", return_value=[invalid_draft, draft])
     mocker.patch.object(
         versions, "query_version_lists", return_value={7: [{"version_no": 3}], 8: [{"version_no": 4}]},

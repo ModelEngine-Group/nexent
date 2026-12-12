@@ -76,7 +76,7 @@ def test_preview_uses_existing_business_route_and_returns_contract(preview, agen
     if prefix == "/indices":
         permission.assert_called_once_with("missing-kb", "u1", "t1")
     else:
-        permission.assert_called_once_with("missing-kb", "u1", "t1", required="EDIT")
+        permission.assert_called_once_with("missing-kb", "u1", "t1", required="EDIT", action="delete")
     worker.assert_awaited_once()
     assert worker.call_args.args[1] is collect
 

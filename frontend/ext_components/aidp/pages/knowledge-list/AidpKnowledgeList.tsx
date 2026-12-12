@@ -143,11 +143,11 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
   const isRowUnavailable = (kb: AidpKnowledgeBaseItem) =>
     kb.resource_status === "UNAVAILABLE" || kb.resource_status === "ORPHANED";
   const canModify = (kb: AidpKnowledgeBaseItem) =>
-    kb.permission === "EDIT" && !isRowUnavailable(kb);
+    kb.permission === "EDIT" && can("aidp_kb:edit") && !isRowUnavailable(kb);
   // Deletion stays available for unavailable rows: it is the only way to
   // clean up KBs whose AIDP side is already gone or unreachable.
   const canDeleteRow = (kb: AidpKnowledgeBaseItem) =>
-    kb.permission === "EDIT" && can("kb:delete");
+    kb.permission === "EDIT" && can("aidp_kb:delete");
 
   const getGroupNames = (ids: number[] | undefined) =>
     Array.isArray(ids)
@@ -162,7 +162,7 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
       isPrivate,
       isShared,
       groupNames:
-        isShared && can("group:read") && !groupsError
+        isShared && can("group:view") && !groupsError
           ? getGroupNames(kb.group_ids)
           : [],
       scope: isPrivate
@@ -617,13 +617,15 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
               </Tooltip>
             </div>
             <div className="ml-auto flex items-center justify-end gap-2">
-              <Button
-                type="primary"
-                className={styles.createButton}
-                onClick={onCreateNew}
-              >
-                {t("aidpKnowledge.createKb")}
-              </Button>
+              {can("aidp_kb:create") && can("model:use") && (
+                <Button
+                  type="primary"
+                  className={styles.createButton}
+                  onClick={onCreateNew}
+                >
+                  {t("aidpKnowledge.createKb")}
+                </Button>
+              )}
               <Segmented
                 className={styles.viewSwitch}
                 value={viewMode}

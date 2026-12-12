@@ -8,7 +8,8 @@ from fastapi import APIRouter, Header, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from contracts.memory import ActivateVersionRequest, CreateVersionRequest
-from contracts.roles import has_any_role, roles_from_record
+from permissions.rbac import has_permission
+from contracts.roles import roles_from_record
 from management.services.permission.identity.session import get_current_user_id
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.services.memory.long_term import (
@@ -25,8 +26,11 @@ Scope = Literal["tenant", "user"]
 def _authorize_mutation(scope: Scope, user_id: str) -> None:
     if scope == "tenant":
         row = get_user_tenant_by_user_id(user_id) or {}
-        if not has_any_role(roles_from_record(row), {"ADMIN"}):
-            raise HTTPException(HTTPStatus.FORBIDDEN, "Tenant memory mutation requires the ADMIN role")
+        if not has_permission(roles_from_record(row), "mem.tenant:edit"):
+            raise HTTPException(
+                HTTPStatus.FORBIDDEN,
+                "Tenant memory mutation requires the mem.tenant:edit permission",
+            )
 
 
 @router.get("/{scope}")

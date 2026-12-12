@@ -357,7 +357,7 @@ export default function SkillDraftPanel({
             </Row>
 
             {!readOnly && !repositoryEditor ? (
-              <Can permission="group:read">
+              <Can permission="group:view">
                 <Row gutter={16}>
                   <Col span={12}>
                     <Form.Item

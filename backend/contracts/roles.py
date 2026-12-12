@@ -1,7 +1,10 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Built-in role contracts shared by identity and authorization boundaries."""
 
+import re
 from collections.abc import Iterable, Mapping
+
+CUSTOM_ROLE_PATTERN = re.compile(r"^R\d+$")
 
 ORDINARY_ROLES = frozenset({"ADMIN", "DEV", "USER", "OPS"})
 SPECIAL_ROLES = frozenset({"SU", "ASSET_OWNER"})
@@ -14,8 +17,15 @@ INVITATION_ROLES = {
 }
 
 
-def normalize_roles(value, *, ordinary_only: bool = False, allow_empty: bool = False) -> tuple[str, ...]:
-    """Validate complete role sets; never silently discard retired or unknown roles."""
+def normalize_roles(
+    value, *, ordinary_only: bool = False, allow_empty: bool = False, allow_custom: bool = True
+) -> tuple[str, ...]:
+    """Validate complete role sets; never silently discard retired or unknown roles.
+
+    Custom role ids use the ``R<number>`` form and are kept after the built-in
+    roles in input order. Their existence and tenant are validated by callers
+    that own role assignment.
+    """
     if isinstance(value, str):
         values = (value,)
     elif value is None:
@@ -26,15 +36,23 @@ def normalize_roles(value, *, ordinary_only: bool = False, allow_empty: bool = F
         raise ValueError("Roles must be a list of built-in role codes")
     if any(not isinstance(role, str) or not role.strip() for role in values):
         raise ValueError("Roles must not contain empty values")
-    roles = {role.strip().upper() for role in values}
+    ordered: list[str] = []
+    for role in values:
+        code = role.strip().upper()
+        if code not in ordered:
+            ordered.append(code)
+    custom = [code for code in ordered if CUSTOM_ROLE_PATTERN.match(code)]
+    builtin = {code for code in ordered if not CUSTOM_ROLE_PATTERN.match(code)}
+    if custom and not allow_custom:
+        raise ValueError("Custom roles are not allowed here")
     allowed = ORDINARY_ROLES if ordinary_only else ORDINARY_ROLES | SPECIAL_ROLES
-    if roles - allowed:
+    if builtin - allowed:
         raise ValueError("Unknown or retired role")
-    if not roles and not allow_empty:
+    if not ordered and not allow_empty:
         raise ValueError("At least one role is required")
-    if roles & SPECIAL_ROLES and len(roles) != 1:
+    if builtin & SPECIAL_ROLES and len(builtin | set(custom)) != 1:
         raise ValueError("Special identities cannot be combined with ordinary roles")
-    return tuple(role for role in ROLE_ORDER if role in roles)
+    return tuple([role for role in ROLE_ORDER if role in builtin] + custom)
 
 
 def roles_from_record(record: Mapping | None) -> tuple[str, ...]:

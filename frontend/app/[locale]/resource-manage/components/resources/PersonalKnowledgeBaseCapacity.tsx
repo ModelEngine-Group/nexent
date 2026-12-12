@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
-import { hasRole } from "@/lib/roles";
+import { isSuperAdmin as isSuperAdminRole } from "@/lib/roles";
 
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 
@@ -470,9 +470,9 @@ export default function PersonalKnowledgeBaseCapacity({
   const { user, hasPermission } = useAuthorizationContext();
   const displayName = useUserDisplayName();
   const userRole = user?.role ?? "";
-  const isSuperAdmin = hasRole(userRole, "SU") || false;
-  const canRead = hasPermission("kb.capacity:read");
-  const canManage = hasPermission("kb.capacity:manage");
+  const isSuperAdmin = isSuperAdminRole(user);
+  const canRead = hasPermission("kb:full_scope");
+  const canManage = hasPermission("kb:full_scope");
 
   const { data: tenantData, isLoading: tenantsLoading } = useTenantList({
     page: 1,

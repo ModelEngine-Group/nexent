@@ -13,6 +13,9 @@ from management.services.permission.identity.authentication import (
 
 from management.services.permission.identity.session import get_session_by_authorization
 
+# Workbench, agent chat and scheduled tasks are visible to every role.
+FIXED_MENU_ROUTES = ["/workbench", "/newchat", "/agent-tasks"]
+
 class TestGetProviderUsername(unittest.TestCase):
     """Test provider username lookup for linked OAuth accounts."""
 
@@ -154,7 +157,7 @@ class TestFormatRolePermissions(unittest.TestCase):
         result = format_role_permissions(permissions)
 
         assert result["permissions"] == ["agent:create", "agent:read"]
-        assert result["accessiblePages"] == []
+        assert result["accessiblePages"] == FIXED_MENU_ROUTES
 
     def test_format_role_permissions_lowercases_mixed_case_types(self):
         """Test formatting normalizes uppercase permission types to lower-case"""
@@ -174,7 +177,7 @@ class TestFormatRolePermissions(unittest.TestCase):
         result = format_role_permissions(permissions)
 
         assert result["permissions"] == ["kb.capacity:read", "kb:create"]
-        assert result["accessiblePages"] == []
+        assert result["accessiblePages"] == FIXED_MENU_ROUTES
 
     def test_format_role_permissions_LEFT_NAV_MENU_only(self):
         """Test formatting with only LEFT_NAV_MENU permissions"""
@@ -192,7 +195,7 @@ class TestFormatRolePermissions(unittest.TestCase):
         result = format_role_permissions(permissions)
 
         assert result["permissions"] == []
-        assert result["accessiblePages"] == ["chat", "agents"]
+        assert result["accessiblePages"] == ["chat", "agents", *FIXED_MENU_ROUTES]
 
     def test_format_role_permissions_mixed(self):
         """Test formatting with mixed permission types"""
@@ -216,7 +219,7 @@ class TestFormatRolePermissions(unittest.TestCase):
         result = format_role_permissions(permissions)
 
         assert result["permissions"] == ["agent:create"]
-        assert result["accessiblePages"] == ["chat"]
+        assert result["accessiblePages"] == ["chat", *FIXED_MENU_ROUTES]
 
     def test_format_role_permissions_empty(self):
         """Test formatting with empty permissions list"""
@@ -225,7 +228,7 @@ class TestFormatRolePermissions(unittest.TestCase):
         result = format_role_permissions(permissions)
 
         assert result["permissions"] == []
-        assert result["accessiblePages"] == []
+        assert result["accessiblePages"] == FIXED_MENU_ROUTES
 
     def test_format_role_permissions_missing_fields(self):
         """Test formatting with missing fields"""
@@ -244,7 +247,7 @@ class TestFormatRolePermissions(unittest.TestCase):
         result = format_role_permissions(permissions)
 
         assert result["permissions"] == []
-        assert result["accessiblePages"] == []
+        assert result["accessiblePages"] == FIXED_MENU_ROUTES
 
 
 class TestCreateToken(unittest.IsolatedAsyncioTestCase):
@@ -403,13 +406,17 @@ class TestDeleteToken(unittest.IsolatedAsyncioTestCase):
 
 
 class TestGetUserInfo(unittest.IsolatedAsyncioTestCase):
+    @patch('management.services.permission.identity.authentication.permissions_for_roles')
+    @patch('management.services.permission.identity.authentication.role_names_for')
     @patch('management.services.permission.identity.authentication.as_dict')
     @patch('management.services.permission.identity.authentication.format_role_permissions')
     @patch('management.services.permission.identity.authentication.get_db_session')
     @patch('management.services.permission.identity.authentication.get_user_tenant_by_user_id')
     @patch('management.services.permission.identity.authentication.query_group_ids_by_user')
-    async def test_get_user_info_success(self, mock_query_group_ids, mock_get_user_tenant, mock_get_db_session, mock_format_permissions, mock_as_dict):
+    async def test_get_user_info_success(self, mock_query_group_ids, mock_get_user_tenant, mock_get_db_session, mock_format_permissions, mock_as_dict, mock_role_names, mock_permissions_for_roles):
         """Test getting user information successfully"""
+        mock_role_names.return_value = {}
+        mock_permissions_for_roles.return_value = ["agent:create"]
         # Setup mocks
         mock_get_user_tenant.return_value = {
             "tenant_id": "test_tenant",
@@ -506,6 +513,8 @@ class TestAssetOwnerUserManagementtest_format_role_permissions_excludes_asset_ow
 
 
 class TestAssetOwnerUserManagementtest_get_user_info_resolves_asset_owner_virtual_tenant(unittest.IsolatedAsyncioTestCase):
+    @patch("management.services.permission.identity.authentication.permissions_for_roles")
+    @patch("management.services.permission.identity.authentication.role_names_for")
     @patch("management.services.permission.identity.authentication.query_group_ids_by_user")
     @patch("management.services.permission.identity.authentication.get_user_tenant_by_user_id")
     @patch("management.services.permission.identity.authentication.get_db_session")
@@ -514,8 +523,13 @@ class TestAssetOwnerUserManagementtest_get_user_info_resolves_asset_owner_virtua
         mock_get_db_session,
         mock_get_user_tenant,
         mock_query_groups,
+        mock_role_names,
+        mock_permissions_for_roles,
     ):
         from management.services.permission.identity.authentication import get_user_info
+
+        mock_role_names.return_value = {}
+        mock_permissions_for_roles.return_value = set()
 
         mock_get_user_tenant.return_value = {
             "user_id": "ao-user",

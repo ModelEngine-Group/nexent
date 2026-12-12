@@ -143,7 +143,7 @@ export default function AddMcpServiceLocalSection({
       }))
   );
   const { isReady, can } = usePermission();
-  const canSelectGroups = isReady && can("group:read");
+  const canSelectGroups = isReady && can("group:view");
   const { user } = useAuthorizationContext();
   const tenantId = user?.tenantId || null;
   const { data: groupData, isLoading: loadingGroups } = useGroupList(tenantId);
@@ -494,7 +494,7 @@ export default function AddMcpServiceLocalSection({
             </div>
             {canSelectGroups && (
               <div hidden={!showGroupStep}>
-                <Can permission="kb.groups:read">
+                <Can permission="kb:view">
                   <Form.Item
                     htmlFor="add-mcp-group-permission"
                     label={t("mcpTools.addModal.groupPermission")}

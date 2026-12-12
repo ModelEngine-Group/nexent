@@ -105,6 +105,20 @@ def test_legacy_write_cannot_truncate_multirole(state):
     write.assert_not_called()
 
 
+def test_api_only_custom_role_is_validated_after_normalization(state, mocker):
+    _, write = state
+    mocker.patch.object(repository, "api_only_account", return_value=True)
+    check = mocker.patch.object(repository, "custom_roles_available", return_value=True)
+    assert service.replace_roles("actor", "target", [" r10001 "])["roles"] == ["R10001"]
+    assert check.call_args.args[1:] == ("a", ("R10001",))
+    with pytest.raises(ForbiddenError):
+        service.replace_roles("actor", "target", ["DEV", "R10001"])
+    check.return_value = False
+    with pytest.raises(ValueError, match="does not exist"):
+        service.replace_roles("actor", "target", ["R10002"])
+    write.assert_called_once()
+
+
 def test_api_only_roles_stay_restricted(state, mocker):
     _, write = state
     mocker.patch.object(repository, "api_only_account", return_value=True)
@@ -115,6 +129,7 @@ def test_api_only_roles_stay_restricted(state, mocker):
 
 def test_api_only_assignable_roles_match_the_write_policy(state, mocker):
     mocker.patch.object(service, "api_only_account", return_value=True)
+    mocker.patch.object(service, "role_options", return_value=[])
     result = service.assignable_roles("actor", "target")
     assert set(result["grantable_roles"]) == {"DEV", "USER"}
     assert set(result["revocable_roles"]) == {"DEV", "USER"}

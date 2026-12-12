@@ -104,3 +104,4 @@ class RolePermission(SimpleTableBase):
     permission_category = Column(String(30), doc="Permission category")
     permission_type = Column(String(30), doc="Permission type")
     permission_subtype = Column(String(30), doc="Permission subtype")
+    tenant_id = Column(String(100), nullable=False, default="", doc="Tenant of a custom role, empty for built-ins")

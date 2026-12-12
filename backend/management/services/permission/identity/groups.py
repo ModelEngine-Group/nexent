@@ -10,10 +10,12 @@ from typing import Any, Dict, List, Optional, Union
 from contracts.constants.constants import DEFAULT_GROUP_ID
 from contracts.errors.exceptions import (
     NotFoundException,
+    ForbiddenError,
     UnauthorizedError,
     ValidationError,
 )
-from contracts.roles import has_any_role, roles_from_record
+from contracts.roles import roles_from_record
+from permissions.roles import is_tenant_admin
 from management.db.configuration.tenant import (
     get_single_config_info,
     insert_config,
@@ -227,7 +229,7 @@ def create_group(tenant_id: str, group_name: str, group_description: Optional[st
 
     Raises:
         NotFoundException: When user not found
-        UnauthorizedError: When user doesn't have permission
+        ForbiddenError: When user lacks permission to create groups
         ValidationError: When group name already exists in the tenant
     """
     # Check user permission
@@ -237,8 +239,8 @@ def create_group(tenant_id: str, group_name: str, group_description: Optional[st
             raise NotFoundException(f"User {user_id} not found")
 
         user_role = roles_from_record(user_info)
-        if not has_any_role(user_role, {'SU','ADMIN'}):
-            raise UnauthorizedError(f"User role {user_role} not authorized to create groups")
+        if not is_tenant_admin(user_role):
+            raise ForbiddenError(f"User role {user_role} not authorized to create groups")
 
     # Check if group name already exists in the tenant
     if check_group_name_exists(tenant_id, group_name):
@@ -284,7 +286,7 @@ def update_group(group_id: int, updates: Dict[str, Any], user_id: str) -> bool:
         raise NotFoundException(f"User {user_id} not found")
 
     user_role = roles_from_record(user_info)
-    if not has_any_role(user_role, {'SU','ADMIN'}):
+    if not is_tenant_admin(user_role):
         raise UnauthorizedError(f"User role {user_role} not authorized to update groups")
 
     # Check if group exists
@@ -333,7 +335,7 @@ def delete_group(group_id: int, user_id: str) -> bool:
         raise NotFoundException(f"User {user_id} not found")
 
     user_role = roles_from_record(user_info)
-    if not has_any_role(user_role, {'SU','ADMIN'}):
+    if not is_tenant_admin(user_role):
         raise UnauthorizedError(f"User role {user_role} not authorized to delete groups")
 
     # Check if group exists
@@ -426,7 +428,7 @@ def remove_user_from_single_group(group_id: int, user_id: str, current_user_id: 
         raise UnauthorizedError(f"User {current_user_id} not found")
 
     user_role = roles_from_record(user_info)
-    if not has_any_role(user_role, {'SU','ADMIN'}):
+    if not is_tenant_admin(user_role):
         raise UnauthorizedError(f"User role {user_role} not authorized to manage group memberships")
 
     # Check if group exists

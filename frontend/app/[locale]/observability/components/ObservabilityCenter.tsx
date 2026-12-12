@@ -28,7 +28,7 @@ import utc from "dayjs/plugin/utc";
 import timezone from "dayjs/plugin/timezone";
 import { useTranslation } from "react-i18next";
 import type { User } from "@/types/auth";
-import { effectiveRoles, hasRole } from "@/lib/roles";
+import { effectiveRoles, isSuperAdmin as isSuperAdminRole } from "@/lib/roles";
 import type {
   DirectoryField,
   DirectoryOption,
@@ -57,7 +57,7 @@ dayjs.extend(timezone);
 
 export function ObservabilityCenter({ user }: { user: User }) {
   const { t, i18n } = useTranslation();
-  const isSuperAdmin = hasRole(user, "SU");
+  const isSuperAdmin = isSuperAdminRole(user);
   const initial = (): TrajectoryFilters =>
     isSuperAdmin ? {} : { tenant_id: user.tenantId };
   const [filters, setFilters] = useState<TrajectoryFilters>(initial);

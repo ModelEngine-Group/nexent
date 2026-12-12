@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -49,6 +51,7 @@ type StatusKey =
   "normal" | "unauthorized" | "forbidden" | "timeout" | "error" | "disabled";
 
 interface ProviderConfigCardProps {
+  canManage?: boolean;
   memoryEnabled: boolean;
   topK: number;
   savingTopK: boolean;
@@ -72,6 +75,7 @@ function resolveProviderStatus(provider: ProviderConfig): {
 }
 
 export function ProviderConfigCard({
+  canManage = true,
   memoryEnabled,
   topK,
   savingTopK,
@@ -241,36 +245,38 @@ export function ProviderConfigCard({
               </div>
             </Flex>
             <Flex gap={8} wrap="wrap">
-              <Popover
-                placement="bottomRight"
-                trigger="click"
-                title={t("memory.external.advanced.title")}
-                content={
-                  <div className="external-memory-advanced-popover">
-                    <Text type="secondary">
-                      {t("memory.external.topK.description")}
-                    </Text>
-                    <div className="external-memory-advanced-field">
-                      <Text strong>{t("memory.external.topK.label")}</Text>
-                      <InputNumber
-                        min={1}
-                        max={100}
-                        value={topK}
-                        disabled={savingTopK}
-                        aria-label={t("memory.external.topK.label")}
-                        onChange={(value) =>
-                          value !== null && onTopKChange(value)
-                        }
-                        onBlur={() => void onTopKSave()}
-                      />
+              {canManage && (
+                <Popover
+                  placement="bottomRight"
+                  trigger="click"
+                  title={t("memory.external.advanced.title")}
+                  content={
+                    <div className="external-memory-advanced-popover">
+                      <Text type="secondary">
+                        {t("memory.external.topK.description")}
+                      </Text>
+                      <div className="external-memory-advanced-field">
+                        <Text strong>{t("memory.external.topK.label")}</Text>
+                        <InputNumber
+                          min={1}
+                          max={100}
+                          value={topK}
+                          disabled={savingTopK}
+                          aria-label={t("memory.external.topK.label")}
+                          onChange={(value) =>
+                            value !== null && onTopKChange(value)
+                          }
+                          onBlur={() => void onTopKSave()}
+                        />
+                      </div>
                     </div>
-                  </div>
-                }
-              >
-                <Button icon={<Settings2 size={17} />}>
-                  {t("memory.external.advanced.title")}
-                </Button>
-              </Popover>
+                  }
+                >
+                  <Button icon={<Settings2 size={17} />}>
+                    {t("memory.external.advanced.title")}
+                  </Button>
+                </Popover>
+              )}
               <Can permission="mem.provider:create">
                 <Button
                   type="primary"

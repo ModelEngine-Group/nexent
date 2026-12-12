@@ -706,7 +706,7 @@ export default function KnowledgeSelectorDrawer({
   };
 
   const canReadGroups =
-    isAidpSearch && !!user && isAuthzReady && hasPermission("group:read");
+    isAidpSearch && !!user && isAuthzReady && hasPermission("group:view");
 
   return (
     <>

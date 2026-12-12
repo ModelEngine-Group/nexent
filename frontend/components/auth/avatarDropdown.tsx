@@ -20,8 +20,8 @@ import Link from "next/link";
 import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useDeployment } from "@/components/providers/deploymentProvider";
-import { USER_ROLES } from "@/const/auth";
 import { APP_VERSION, languageOptions } from "@/const/constants";
+import { roleLabelKey } from "@/lib/roles";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useAccountMonitoring } from "@/hooks/useAccountMonitoring";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
@@ -82,20 +82,11 @@ export function AvatarDropdown({
   const { confirm } = useConfirmModal();
 
   const getRoleDisplayName = (role: string) => {
-    switch (role) {
-      case USER_ROLES.OPS:
-        return t("user.role.ops");
-      case USER_ROLES.SU:
-        return t("auth.su");
-      case USER_ROLES.ADMIN:
-        return t("auth.admin");
-      case USER_ROLES.DEV:
-        return t("auth.dev");
-      case USER_ROLES.ASSET_OWNER:
-        return t("auth.assetOwner");
-      default:
-        return t("auth.user");
-    }
+    const builtinKey = roleLabelKey(role);
+    if (builtinKey) return t(builtinKey);
+    // Custom roles carry the administrator-defined name from the backend; fall
+    // back to the role id when it is unavailable.
+    return user?.roleNames?.[role] ?? role;
   };
 
   if (isLoading) {
@@ -112,6 +103,14 @@ export function AvatarDropdown({
     user?.username,
     user?.username?.trim() || user?.email?.trim() || "-"
   );
+  // Built-in roles first, custom roles after; the sort is stable so the
+  // backend order is kept inside each group.
+  const orderedRoles = [...(user?.roles ?? (user ? [user.role] : []))]
+    .filter(Boolean)
+    .sort(
+      (a, b) =>
+        Number(Boolean(roleLabelKey(b))) - Number(Boolean(roleLabelKey(a)))
+    );
   const profileLocale = currentLanguage.split("-")[0] === "en" ? "en" : "zh";
   const accountItems: ItemType[] = user
     ? [
@@ -129,11 +128,20 @@ export function AvatarDropdown({
                 <div className="truncate" title={identity}>
                   {identity}
                 </div>
-                <Tag className="!m-0 !h-[15px] w-fit !border-0 !bg-[color-mix(in_oklab,lab(46.9268%_13.7028_-69.7937)_10%,transparent)] !px-1.5 !py-0.5 !text-[11px] !leading-[11px] !text-[lab(46.9268%_13.7028_-69.7937)]">
-                  {(user.roles ?? [user.role])
-                    .map(getRoleDisplayName)
-                    .join(" / ")}
-                </Tag>
+                <div className="flex flex-wrap gap-1">
+                  {orderedRoles.map((role) => (
+                    <Tag
+                      key={role}
+                      className={
+                        roleLabelKey(role)
+                          ? "!m-0 !h-[15px] w-fit !border-0 !bg-[color-mix(in_oklab,lab(46.9268%_13.7028_-69.7937)_10%,transparent)] !px-1.5 !py-0.5 !text-[11px] !leading-[11px] !text-[lab(46.9268%_13.7028_-69.7937)]"
+                          : "!m-0 !h-[15px] w-fit !border-0 !bg-blue-50 !px-1.5 !py-0.5 !text-[11px] !leading-[11px] !text-blue-600"
+                      }
+                    >
+                      {getRoleDisplayName(role)}
+                    </Tag>
+                  ))}
+                </div>
               </div>
             </div>
           ),

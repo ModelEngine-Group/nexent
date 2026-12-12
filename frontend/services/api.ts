@@ -1013,6 +1013,18 @@ export const API_ENDPOINTS = {
     check: (invitationCode: string) =>
       `${API_BASE_URL}/invitations/${invitationCode}/check`,
   },
+  role: {
+    list: `${API_BASE_URL}/roles/list`,
+    create: `${API_BASE_URL}/roles`,
+    options: `${API_BASE_URL}/roles/options`,
+    detail: (roleId: string) =>
+      `${API_BASE_URL}/roles/${encodeURIComponent(roleId)}`,
+    update: (roleId: string) =>
+      `${API_BASE_URL}/roles/${encodeURIComponent(roleId)}`,
+    users: (roleId: string) =>
+      `${API_BASE_URL}/roles/${encodeURIComponent(roleId)}/users`,
+  },
+  permissionCatalog: `${API_BASE_URL}/permission/catalog`,
   monitoring: {
     status: `${API_BASE_URL}/monitoring/status`,
   },

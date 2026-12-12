@@ -31,6 +31,7 @@ from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
 from gateway.identity.middleware import GatewayIdentityMiddleware
 from management.api.agent import evaluation_trial_ingress
 from management.services.evaluation import runs
+from nexent.authz import table as authz_table
 from nexent.core.concurrency import LanePolicy, ThreadManager, run_blocking
 from runtime.agentos import evaluation_trial_preparation as preparation
 from runtime.agentos import evaluation_trial_scoring as scoring
@@ -46,6 +47,16 @@ from infrastructure.workbench_plan import create_workbench_plan
 
 PATH = "/api/agent-evaluations/trial-run"
 ACTOR = ServicePrincipal("actor", "tenant")
+
+
+def test_trial_reloads_tenant_role_after_permission_changes(mocker):
+    grant = {"user_role": "R1", "tenant_id": "t1", "permission_category": "RESOURCE",
+             "permission_type": "MODEL", "permission_subtype": "USE"}
+    loader = mocker.Mock(side_effect=[[grant], [grant], []])
+    authz_table.configure(loader)
+    assert evaluation_trial._can_use_model(("R1",), "t1")
+    assert not evaluation_trial._can_use_model(("R1",), "t2")
+    assert not evaluation_trial._can_use_model(("R1",), "t1")
 
 
 def test_runtime_trial_prepares_and_scores_without_management(monkeypatch, mocker):
@@ -71,6 +82,7 @@ def test_runtime_trial_prepares_and_scores_without_management(monkeypatch, mocke
     monkeypatch.setattr(evaluation_trial, "execute_prepared_evaluation", run)
     monkeypatch.setattr(evaluation_trial, "prepare_trial_snapshot", prepare)
     monkeypatch.setattr(scoring, "run_blocking", offload)
+    monkeypatch.setattr(evaluation_trial, "run_blocking", offload)
     evaluator = {
         "name": "judge", "evaluator_type": "code",
         "code": (
@@ -81,7 +93,7 @@ def test_runtime_trial_prepares_and_scores_without_management(monkeypatch, mocke
     lookup = mocker.patch.object(runs, "get_evaluator", return_value={"status": "PUBLISHED", **evaluator})
     local_lookup = mocker.patch.object(scoring, "read_published_trial_evaluators", return_value={5: evaluator})
 
-    identity = {"kind": "session", "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id}
+    identity = {"kind": "session", "roles": ["DEV"], "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id}
     body = {"agent_id": 7, "agent_version_no": 2, "query": "question", "judge_model_id": 9, "evaluator_ids": [4, 5, 5]}
     with TestClient(runtime) as client:
         assert client.post(PATH, json=body).status_code == 401
@@ -162,7 +174,7 @@ async def test_no_published_evaluators_rejects_before_snapshot_or_model_executio
 ])
 async def test_public_trial_preserves_local_preparation_errors_without_executing(mocker, failure, expected):
     mocker.patch.object(evaluation_trial, "trusted_identity",
-                        return_value={"kind": "session", "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id})
+                        return_value={"kind": "session", "roles": ["DEV"], "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id})
     prepare = mocker.patch.object(evaluation_trial, "prepare_trial_snapshot", side_effect=failure)
     mocker.patch.object(evaluation_trial, "resolve_trial_evaluator_ids", return_value=[5])
     execute = mocker.patch.object(evaluation_trial, "execute_prepared_evaluation")

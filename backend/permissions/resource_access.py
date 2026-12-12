@@ -3,6 +3,7 @@
 
 from fastapi import HTTPException, Request
 
+from permissions.roles import is_tenant_admin
 from contracts.errors.exceptions import TokenExpiredError, UnauthorizedError
 from management.services.permission.identity.session import get_current_user_context
 from permissions.models import CurrentUser
@@ -36,7 +37,7 @@ def resource_read_tenant(
         user = CurrentUser(user_id, tenant_id, roles[0], roles=roles)
 
     roles = user.effective_roles
-    if {"ADMIN", "SU"}.intersection(roles) or not has_permission(roles, INVENTORY_READ):
+    if is_tenant_admin(roles) or not has_permission(roles, INVENTORY_READ):
         return None
     targets = [target for target in request.query_params.getlist("tenant_id") if target] if request else []
     if shared and len(roles) > 1 and not targets:

@@ -38,6 +38,18 @@ async def test_authoritative_role_array_survives_gateway_identity():
 
 
 @pytest.mark.asyncio
+async def test_custom_role_ids_pass_the_gateway_format_check():
+    record = snapshot(role="R10001")
+    record["account"]["user_roles"] = ["USER", "R10001"]
+    provider = DatabaseIdentityProvider(SimpleNamespace(snapshot=AsyncMock(return_value=record)))
+
+    result = await provider({"kind": "session", "token_version": 3})
+
+    assert result["roles"] == ["USER", "R10001"]
+    assert result["role"] == "USER"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("roles", [[], ["SPEED"], ["SU", "OPS"], "ADMIN", [None]])
 async def test_invalid_authoritative_roles_cannot_fall_back_to_scalar(roles):
     record = snapshot(role="SU")

@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { usePermission } from "@/hooks/permission/usePermission";
 import { useQuery } from "@tanstack/react-query";
 
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
@@ -76,6 +77,7 @@ export const useOntologyMetadataSchema = (
   odId: number | string | null | undefined
 ) => {
   const scope = useAidpQueryScope();
+  const { can } = usePermission();
   return useQuery<AidpOntologyMetadataField[]>({
     queryKey: [...scope.key, "ontology-metadata-schema", odId],
     queryFn: async ({ signal }) => {
@@ -88,7 +90,7 @@ export const useOntologyMetadataSchema = (
       );
       return response.value;
     },
-    enabled: scope.enabled && odId !== null && odId !== undefined,
+    enabled: scope.enabled && can("aidp_ontology:view") && odId !== null && odId !== undefined,
     staleTime: 60_000,
     refetchOnWindowFocus: false,
     retry: false,
@@ -100,6 +102,7 @@ export const useOntologyEntityOptions = (
   odId: number | string | null | undefined
 ) => {
   const scope = useAidpQueryScope();
+  const { can } = usePermission();
   return useQuery<string[]>({
     queryKey: [...scope.key, "ontology-entity-options", odId],
     queryFn: async ({ signal }) => {
@@ -119,7 +122,7 @@ export const useOntologyEntityOptions = (
         )
       );
     },
-    enabled: scope.enabled && odId !== null && odId !== undefined,
+    enabled: scope.enabled && can("aidp_ontology:view") && odId !== null && odId !== undefined,
     staleTime: 60_000,
     refetchOnWindowFocus: false,
     retry: false,

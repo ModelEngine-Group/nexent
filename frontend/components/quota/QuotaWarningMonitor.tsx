@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
-import { hasRole } from "@/lib/roles";
+import { isSuOrAssetOwner } from "@/lib/roles";
 
 import { useCallback, useEffect, useRef } from "react";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
@@ -22,14 +22,15 @@ interface QuotaWarningMonitorProps {
 export function QuotaWarningMonitor({
   enabled = true,
 }: QuotaWarningMonitorProps) {
-  const { user } = useAuthorizationContext();
+  const { user, permissions } = useAuthorizationContext();
   const userRole = user?.roles ?? user?.role;
   const tenantId = user?.tenantId;
+  const canManageKbQuota = permissions.includes("kb:full_scope");
   const {
     closeAllActiveNotifications,
     processPlatformQuotaStatus,
     processUsageQuotaStatus,
-  } = useQuotaWarning(userRole, tenantId, user?.id);
+  } = useQuotaWarning(userRole, tenantId, user?.id, canManageKbQuota);
   const inFlightRef = useRef(false);
   const lastCheckedAtRef = useRef(0);
   const debounceTimerRef = useRef<number | null>(null);
@@ -40,7 +41,7 @@ export function QuotaWarningMonitor({
 
       inFlightRef.current = true;
       try {
-        if (hasRole(userRole, "SU") || hasRole(userRole, "ASSET_OWNER")) {
+        if (isSuOrAssetOwner(userRole)) {
           const overview = await quotaService.getPlatformOverview();
           processPlatformQuotaStatus(overview);
         } else if (tenantId) {

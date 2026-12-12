@@ -30,7 +30,6 @@ from infrastructure.workbench_plan import (
 from infrastructure.workbench_skill_execution import resolve_skill_config, select_workbench_skill_ids
 from contracts.constants.constants import (
     ASSET_OWNER_TENANT_ID,
-    CAN_EDIT_ALL_USER_ROLES,
     PERMISSION_PRIVATE,
 )
 from contracts.errors.exceptions import (
@@ -40,7 +39,7 @@ from contracts.errors.exceptions import (
     WorkbenchError,
 )
 from contracts.knowledge import ConversationKnowledgeScopeRequest
-from contracts.roles import has_any_role
+from permissions.rbac import has_permission
 from management.services.agent.runtime_config import clone_runtime_config
 from management.db.agent.repository import search_agent_info_by_agent_id
 from management.db.identity.group import query_group_ids_by_user
@@ -345,7 +344,7 @@ def resolve_workbench_config(
 def authorize_workbench_agent(snapshot: Mapping[str, Any], user_id: str) -> None:
     """Apply the Agent list's creator/group visibility rules before resolving resources."""
     role = _get_user_role(user_id)
-    if has_any_role(role, CAN_EDIT_ALL_USER_ROLES) or str(snapshot.get("created_by")) == str(user_id):
+    if has_permission(role, "agent:full_scope") or str(snapshot.get("created_by")) == str(user_id):
         return
     groups = set(query_group_ids_by_user(user_id) or [])
     if snapshot.get("ingroup_permission") == PERMISSION_PRIVATE or not groups.intersection(_to_group_id_set(snapshot.get("group_ids"))):

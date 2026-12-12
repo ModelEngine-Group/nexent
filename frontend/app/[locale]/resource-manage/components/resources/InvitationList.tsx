@@ -3,9 +3,10 @@
 
 import { getRoleColor } from "@/lib/auth";
 import log from "@/lib/logger";
-import { hasRole, roleLabelKey } from "@/lib/roles";
+import { roleLabelKey } from "@/lib/roles";
 import { isSessionExpired } from "@/const/errorCode";
 import { ApiError } from "@/services/api";
+import { getRoleOptions, type RoleSummary } from "@/services/roleService";
 
 import React, { useMemo, useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
@@ -70,10 +71,12 @@ export default function InvitationList({
 }) {
   const { confirm } = useConfirmModal();
   const { t } = useTranslation("common");
-  const { user } = useAuthorizationContext();
-  const userRole = user?.roles ?? user?.role;
-  const isAdminRole = hasRole(userRole, "ADMIN");
-  const isSuperAdmin = hasRole(userRole, "SU");
+  const { hasPermission } = useAuthorizationContext();
+  const canCreateInvitation =
+    !readOnly && hasPermission("tenant.invite:create");
+  const canEditInvitation = !readOnly && hasPermission("tenant.invite:edit");
+  const canDeleteInvitation =
+    !readOnly && hasPermission("tenant.invite:delete");
   const isAssetOwnerInviteContext = tenantId === ASSET_OWNER_TENANT_ID;
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -81,8 +84,40 @@ export default function InvitationList({
     null
   );
   const [modalVisible, setModalVisible] = useState(false);
+  const [roleOptionList, setRoleOptionList] = useState<RoleSummary[]>([]);
 
   const [form] = Form.useForm();
+
+  useEffect(() => {
+    if (!tenantId) {
+      setRoleOptionList([]);
+      return;
+    }
+    let cancelled = false;
+    getRoleOptions(tenantId)
+      .then((options) => {
+        if (!cancelled) setRoleOptionList(options);
+      })
+      .catch(() => {
+        if (!cancelled) setRoleOptionList([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId, refreshKey]);
+
+  const roleNames = useMemo(
+    () => new Map(roleOptionList.map((role) => [role.role_id, role.role_name])),
+    [roleOptionList]
+  );
+  const roleLabel = (role: string) => {
+    const key = roleLabelKey(role);
+    if (key) return t(key);
+    return (
+      roleNames.get(role) ??
+      (/^R\d+$/.test(role) ? t("tenantResources.roles.retired") : role)
+    );
+  };
 
   // Fetch invitations
   const { data, isLoading, refetch } = useInvitationList({
@@ -259,22 +294,25 @@ export default function InvitationList({
         dataIndex: "invitation_code",
         key: "invitation_code",
         width: 80,
-        render: (code: string) => readOnly ? "—" : (
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono font-medium">{code}</span>
-            <Tooltip title={t("common.copy")}>
-              <Button
-                type="text"
-                icon={<Copy className="h-4 w-4" />}
-                onClick={async () => {
-                  await copyToClipboard(code);
-                  message.success(t("common.copied"));
-                }}
-                aria-label={t("common.copy")}
-              />
-            </Tooltip>
-          </div>
-        ),
+        render: (code: string) =>
+          !canEditInvitation ? (
+            "—"
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono font-medium">{code}</span>
+              <Tooltip title={t("common.copy")}>
+                <Button
+                  type="text"
+                  icon={<Copy className="h-4 w-4" />}
+                  onClick={async () => {
+                    await copyToClipboard(code);
+                    message.success(t("common.copied"));
+                  }}
+                  aria-label={t("common.copy")}
+                />
+              </Tooltip>
+            </div>
+          ),
       },
       {
         title: t("tenantResources.invitation.codeType"),
@@ -293,8 +331,11 @@ export default function InvitationList({
                 }[type] ?? type,
               ]
             ).map((role) => (
-              <Tag key={role} color={getRoleColor(role)}>
-                {t(roleLabelKey(role))}
+              <Tag
+                key={role}
+                color={roleLabelKey(role) ? getRoleColor(role) : "blue"}
+              >
+                {record.role_names?.[role] ?? roleLabel(role)}
               </Tag>
             ))}
           </>
@@ -414,44 +455,49 @@ export default function InvitationList({
         fixed: "right",
         render: (_, record: Invitation) => (
           <div className="flex items-center space-x-2">
-            <Tooltip title={t("tenantResources.invitation.editInvitation")}>
-              <Button
-                type="text"
-                icon={<Edit className="h-4 w-4" />}
-                aria-label={t("common.edit")}
-                onClick={() => openEdit(record)}
-                size="small"
-              />
-            </Tooltip>
-            <Tooltip title={t("tenantResources.invitation.deleteInvitation")}>
-              <Button
-                type="text"
-                danger
-                icon={<Trash2 className="h-4 w-4" />}
-                size="small"
-                onClick={() =>
-                  confirm({
-                    title: t(
-                      "tenantResources.invitation.confirmDeleteInvitation",
-                      { code: record.invitation_code }
-                    ),
-                    content: t("common.cannotBeUndone"),
-                    okText: t("common.confirm"),
-                    cancelText: t("common.cancel"),
-                    onOk: () => handleDelete(record.invitation_code),
-                  })
-                }
-              />
-            </Tooltip>
+            {canEditInvitation && (
+              <Tooltip title={t("tenantResources.invitation.editInvitation")}>
+                <Button
+                  type="text"
+                  icon={<Edit className="h-4 w-4" />}
+                  aria-label={t("common.edit")}
+                  onClick={() => openEdit(record)}
+                  size="small"
+                />
+              </Tooltip>
+            )}
+            {canDeleteInvitation && (
+              <Tooltip title={t("tenantResources.invitation.deleteInvitation")}>
+                <Button
+                  type="text"
+                  danger
+                  icon={<Trash2 className="h-4 w-4" />}
+                  size="small"
+                  onClick={() =>
+                    confirm({
+                      title: t(
+                        "tenantResources.invitation.confirmDeleteInvitation",
+                        { code: record.invitation_code }
+                      ),
+                      content: t("common.cannotBeUndone"),
+                      okText: t("common.confirm"),
+                      cancelText: t("common.cancel"),
+                      onOk: () => handleDelete(record.invitation_code),
+                    })
+                  }
+                />
+              </Tooltip>
+            )}
           </div>
         ),
       },
     ],
-    [groupNameMap, readOnly, t]
+    [groupNameMap, canEditInvitation, canDeleteInvitation, roleOptionList, t]
   );
-  const visibleColumns = readOnly
-    ? columns.filter((column) => column.key !== "actions")
-    : columns;
+  const visibleColumns =
+    !canEditInvitation && !canDeleteInvitation
+      ? columns.filter((column) => column.key !== "actions")
+      : columns;
 
   // Group invitations by tenant for collapse view
   const groupedInvitations = useMemo(() => {
@@ -473,7 +519,7 @@ export default function InvitationList({
       <div className="mb-4 flex justify-between items-center flex-shrink-0">
         <div />
         <div>
-          {!readOnly && (
+          {canCreateInvitation && (
             <Button
               type="primary"
               onClick={openCreate}
@@ -517,7 +563,9 @@ export default function InvitationList({
                     ? t("tenantResources.invitation.assetOwnerTab")
                     : t("tenantResources.invitation.tenantHeading", {
                         tenant:
-                          tenantId === "unknown" ? t("common.unknown") : tenantId,
+                          tenantId === "unknown"
+                            ? t("common.unknown")
+                            : tenantId,
                       })
                 }
                 key={tenantId}
@@ -568,9 +616,10 @@ export default function InvitationList({
             >
               <Select
                 mode="multiple"
-                options={["ADMIN", "DEV", "USER", "OPS"].map((value) => ({
-                  value,
-                  label: t(roleLabelKey(value)),
+                showSearch={{ optionFilterProp: "label" }}
+                options={roleOptionList.map((item) => ({
+                  value: item.role_id,
+                  label: roleLabel(item.role_id),
                 }))}
               />
             </Form.Item>

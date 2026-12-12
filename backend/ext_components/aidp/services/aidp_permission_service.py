@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Sequence
 
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
+from permissions.rbac import has_permission
 from infrastructure.rdb import account_access
 from contracts.roles import has_any_role
 from ext_components.aidp.consts.aidp_exceptions import (
@@ -120,7 +121,7 @@ def _validate_group_ids_strict(
     return [int(g) for g in group_ids]
 
 
-def _get_user_role(user_id: str, tenant_id: str) -> str:
+def _get_user_role(user_id: str, tenant_id: str) -> tuple[str, ...]:
     return account_access.get_user_role_by_tenant(user_id, tenant_id)
 
 
@@ -175,7 +176,7 @@ def _resolve_permission(
             matched_group_ids=tuple(),
         )
 
-    if has_any_role(role, CAN_EDIT_ALL_USER_ROLES):
+    if has_permission(role, "aidp_kb:full_scope", tenant_id=tenant_id):
         return AidpPermissionDecision(
             kb_id=kb_id,
             tenant_id=tenant_id,
@@ -185,7 +186,7 @@ def _resolve_permission(
             matched_group_ids=tuple(),
         )
 
-    if not has_any_role(role, {'USER', 'DEV'}) or not record_groups:
+    if not record_groups or not has_permission(role, "aidp_kb:view", tenant_id=tenant_id):
         return AidpPermissionDecision(
             kb_id=kb_id,
             tenant_id=tenant_id,
@@ -470,6 +471,8 @@ def require_permission(
     user_id: str,
     tenant_id: str,
     required: str,
+    *,
+    action: str | None = None,
 ) -> AidpPermissionDecision:
     """Assert that ``user_id`` has at least ``required`` access on ``kb_id``.
 
@@ -485,8 +488,12 @@ def require_permission(
     if record is None:
         raise AidpKbNotFoundError(kb_id=kb_id, tenant_id=tenant_id)
 
-    decision = _resolve_permission(record, user_id, tenant_id)
-    if not _decision_meets(decision, required):
+    role = _get_user_role(user_id, tenant_id)
+    decision = _resolve_permission(record, user_id, tenant_id, user_role=role)
+    point = action or ("edit" if required == REQUIRE_EDIT else "view")
+    if not _decision_meets(decision, required) or not has_permission(
+        role, f"aidp_kb:{point}", tenant_id=tenant_id,
+    ):
         logger.info(
             "Aidp permission denied: user=%s tenant=%s kb=%s required=%s have=%s",
             user_id, tenant_id, kb_id, required, decision.permission,

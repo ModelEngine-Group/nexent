@@ -10,6 +10,7 @@ from management.db.repository_transactions import repository_transaction
 
 from sqlalchemy.orm import Session
 
+from permissions.rbac import has_permission
 from contracts.constants.constants import (
     EVENT_TYPE_REPOSITORY_REVIEW_PENDING,
     LANGUAGE,
@@ -31,7 +32,8 @@ from contracts.errors.exceptions import (
     SkillDuplicateError,
     SkillException,
 )
-from contracts.roles import has_any_role, roles_from_record
+from contracts.roles import roles_from_record
+from permissions.roles import is_super_admin
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.user_tenant import get_user_email_map, get_user_tenant_by_user_id
 from management.db.skill.catalog import (
@@ -291,12 +293,8 @@ def _get_user_role(user_id: str) -> str:
 def ensure_skill_repository_access(user_id: str) -> None:
     """Honor role-union access and explicit unified repository grants."""
     user_role = _get_user_role(user_id)
-    if has_any_role(user_role, {"DEV", "ADMIN", "SU", "ASSET_OWNER"}):
-        return
-    from management.db.identity.role_permission import check_role_permission
-
-    if not check_role_permission(user_role, permission_type="LEFT_NAV_MENU", permission_subtype="/resource-space"):
-        raise ForbiddenError("User is not authorized to access Skill Repository")
+    if not has_permission(user_role, "skill_market:view"):
+        raise ForbiddenError("User role USER is not authorized to access Skill Repository")
 
 
 def _can_publish_skill(
@@ -306,12 +304,9 @@ def _can_publish_skill(
     user_role: str,
 ) -> bool:
     """Return whether the user may submit the skill to the repository."""
-    if has_any_role(user_role, {'ADMIN'}):
-        return True
-    return (
-        has_any_role(user_role, {'DEV'})
-        and str(skill.get("created_by")) == str(user_id)
-    )
+    if has_permission(user_role, "skill_market:create"):
+        return has_permission(user_role, "skill_market:full_scope") or str(skill.get("created_by")) == str(user_id)
+    return False
 
 
 def _resolve_submitter_email(user_id: str) -> Optional[str]:
@@ -563,14 +558,14 @@ def _validate_publisher_status_transition(
 ) -> Optional[Dict[str, str]]:
     if record.get("publisher_tenant_id") != tenant_id:
         raise ForbiddenError("Not authorized to update this repository listing")
-    if has_any_role(user_role, {'DEV'}) and not has_any_role(user_role, {'ADMIN'}):
+    if not has_permission(user_role, "skill_market:full_scope"):
         snapshot = _as_dict(record.get("skill_info_json"))
         owner_user_id = snapshot.get("created_by") or record.get("publisher_user_id")
         if str(owner_user_id) != str(user_id):
             raise ForbiddenError("Not authorized to update this repository listing")
     if current_status == new_status:
         return None
-    if has_any_role(user_role, {'ADMIN'}) and transition in _ADMIN_REVIEW_STATUS_TRANSITIONS:
+    if has_permission(user_role, "skill_market:audit") and transition in _ADMIN_REVIEW_STATUS_TRANSITIONS:
         return None
     if transition not in _PUBLISHER_STATUS_TRANSITIONS:
         raise ValueError(
@@ -596,13 +591,26 @@ def _validate_repository_status_transition(
     """Validate role, ownership, and allowed status transition."""
     transition = (current_status, new_status)
 
-    if has_any_role(user_role, {'SU'}):
+    if is_super_admin(user_role):
         if current_status == new_status:
             return None
         _validate_su_status_transition(transition, current_status, new_status)
         return None
 
-    if has_any_role(user_role, {'ADMIN','DEV'}):
+    # Reviewers only need the audit point; they can approve or reject pending
+    # submissions in their tenant but cannot take down other publishers' work.
+    if has_permission(user_role, "skill_market:audit"):
+        if record.get("publisher_tenant_id") != tenant_id:
+            raise ForbiddenError("Not authorized to update this repository listing")
+        if transition in _ADMIN_REVIEW_STATUS_TRANSITIONS:
+            return None
+        if not (
+            has_permission(user_role, "skill_market:edit")
+            or has_permission(user_role, "skill_market:create")
+        ):
+            raise ForbiddenError("Not authorized to update this repository status")
+
+    if has_permission(user_role, "skill_market:edit") or has_permission(user_role, "skill_market:create"):
         return _validate_publisher_status_transition(
             user_role=user_role,
             transition=transition,
@@ -1114,7 +1122,7 @@ def list_skill_repository_listings_impl(
         search=search,
         tag=tag,
         sort_by_update_time=sort_by_update_time,
-        **({"review_user_id": user_id} if not has_any_role(user_role, {"ADMIN"}) and status != STATUS_SHARED else {}),
+        **({"review_user_id": user_id} if not has_permission(user_role, "skill_market:audit") and status != STATUS_SHARED else {}),
         **({"sort_by_published_time": True} if sort_by_published_time else {}),
         **({"creator_filter": (user_id, ownership == "created")} if ownership else {}),
     )
@@ -1135,9 +1143,12 @@ def list_skill_repository_listings_impl(
                 can_take_down=(
                     record.get("status") == STATUS_SHARED
                     and (
-                        has_any_role(user_role, {'ADMIN','SU'})
+                        has_permission(user_role, "skill_market:full_scope")
                         or (
-                            has_any_role(user_role, {'DEV'})
+                            (
+                                has_permission(user_role, "skill_market:create")
+                                or has_permission(user_role, "skill_market:edit")
+                            )
                             and str(record.get("publisher_user_id")) == str(user_id)
                         )
                     )

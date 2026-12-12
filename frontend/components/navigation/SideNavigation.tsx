@@ -35,7 +35,7 @@ import {
   Zap,
 } from "lucide-react";
 
-import { hasRole, isOperationsOnly } from "@/lib/roles";
+import { isOperationsOnly, isOperationsOrSuperAdmin } from "@/lib/roles";
 import { AvatarDropdown } from "@/components/auth/avatarDropdown";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
@@ -206,10 +206,9 @@ function isRouteAccessible(
     return false;
   }
 
-  // The ontology entry is an AIDP-mode child of the knowledge configuration
-  // permission. It must not appear in the local knowledge-base deployment.
+  // Ontology has its own menu and is only available in AIDP mode.
   if (route.path === "/knowledges/ontology") {
-    return enableAidpKnowledge && canAccessRoute("/knowledges");
+    return enableAidpKnowledge && canAccessRoute(route.path);
   }
 
   return canAccessRoute(route.path);
@@ -355,7 +354,7 @@ export function SideNavigation({
     return ROUTE_CONFIG.filter(
       (route) =>
         !route.isSection &&
-        (route.path !== "/observability" || hasRole(user, "OPS", "SU")) &&
+        (route.path !== "/observability" || isOperationsOrSuperAdmin(user)) &&
         !(route.path === "/" && hideHomePage) &&
         isRouteAccessible(
           route,

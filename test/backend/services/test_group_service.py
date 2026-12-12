@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import types
 import importlib.machinery
-from contracts.errors.exceptions import NotFoundException, UnauthorizedError, ValidationError
+from contracts.errors.exceptions import ForbiddenError, NotFoundException, UnauthorizedError, ValidationError
 import sys
 import pytest
 from unittest.mock import patch, MagicMock
@@ -298,7 +298,7 @@ def test_create_group_unauthorized(mock_get_user, mock_user_info):
     mock_user_info["user_role"] = "USER"
     mock_get_user.return_value = mock_user_info
 
-    with pytest.raises(UnauthorizedError, match="not authorized to create groups"):
+    with pytest.raises(ForbiddenError, match="not authorized to create groups"):
         create_group(
             tenant_id="test_tenant",
             group_name="Test Group",

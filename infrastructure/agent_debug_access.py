@@ -4,13 +4,13 @@
 from contracts.constants.constants import (
     ASSET_OWNER_ROLE,
     ASSET_OWNER_TENANT_ID,
-    CAN_EDIT_ALL_USER_ROLES,
     PERMISSION_EDIT,
     PERMISSION_PRIVATE,
     PERMISSION_READ,
 )
 from contracts.errors.exceptions import AgentNotFoundError, ForbiddenError
-from contracts.roles import has_any_role
+from permissions.rbac import has_permission
+from permissions.roles import is_asset_owner
 
 from infrastructure.rdb.account_access import (
     get_user_role_by_tenant,
@@ -22,7 +22,7 @@ from infrastructure.workbench_skill_execution import _to_group_id_set
 
 def resolve_agent_list_permission(user_role, agent: dict, user_id: str, can_edit_all: bool) -> str:
     """Keep platform-owned drafts read-only for users without the Asset Owner role."""
-    if agent.get("tenant_id") == ASSET_OWNER_TENANT_ID and not has_any_role(user_role, {ASSET_OWNER_ROLE}):
+    if agent.get("tenant_id") == ASSET_OWNER_TENANT_ID and not is_asset_owner(user_role):
         return PERMISSION_READ
     if can_edit_all or str(agent.get("created_by")) == str(user_id):
         return PERMISSION_EDIT
@@ -35,7 +35,7 @@ def authorize_debug_version(agent_id: int, version_no: int, user_id: str, tenant
     if agent.get("tenant_id") != tenant_id:
         raise AgentNotFoundError("agent not found")
     role = get_user_role_by_tenant(user_id=user_id, tenant_id=tenant_id)
-    can_edit_all = has_any_role(role, CAN_EDIT_ALL_USER_ROLES)
+    can_edit_all = has_permission(role, "agent:full_scope", tenant_id=tenant_id)
     if not can_edit_all and str(agent.get("created_by")) != user_id:
         groups = query_group_ids_by_user_in_tenant(user_id, tenant_id)
         if agent.get("ingroup_permission") == PERMISSION_PRIVATE or not _to_group_id_set(agent.get("group_ids")).intersection(groups):

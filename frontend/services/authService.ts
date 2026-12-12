@@ -163,6 +163,8 @@ export const authService = {
         id: data.data.user.id,
         email: data.data.user.email,
         role: data.data.user.role,
+        roles: data.data.user.roles ?? [data.data.user.role],
+        roleNames: data.data.user.role_names ?? {},
         avatarUrl: avatar_url,
       };
 
@@ -259,6 +261,8 @@ export const authService = {
           id: loginData.data.user.id,
           email: loginData.data.user.email,
           role: loginData.data.user.role,
+          roles: loginData.data.user.roles ?? [loginData.data.user.role],
+          roleNames: loginData.data.user.role_names ?? {},
           avatarUrl: avatar_url,
         };
         saveUserToStorage(user);
@@ -274,6 +278,8 @@ export const authService = {
           id: userData?.id || "",
           email: userData?.email || email,
           role: userData?.role || "USER",
+          roles: userData?.roles ?? [userData?.role || "USER"],
+          roleNames: userData?.role_names ?? {},
           avatarUrl: avatar_url,
         };
         saveUserToStorage(user);
@@ -376,6 +382,7 @@ export const authService = {
           username: data.data.user.username,
           role: data.data.user.user_role,
           roles: data.data.user.roles ?? [data.data.user.user_role],
+          roleNames: data.data.user.role_names ?? {},
           authProvider: data.data.user.auth_provider,
           avatarUrl: data.data.user.avatarUrl,
           permissions: data.data.user.permissions.map((permission: string) =>

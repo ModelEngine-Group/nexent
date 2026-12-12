@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
-import { hasRole } from "@/lib/roles";
+import { usePermission } from "@/hooks/permission/usePermission";
 
 import { isCommunityMcpInstalled } from "@/lib/mcpRepositoryInstallation";
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
@@ -148,14 +148,12 @@ export function useMcpSpaceController(
   const presentation = useRepositoryPresentation();
   const { message, modal } = App.useApp();
   const { user } = useAuthorizationContext();
+  const { can } = usePermission();
   const router = useRouter();
   const params = useParams<{ locale: string }>();
   const locale = params.locale || "en";
   const searchParams = useSearchParams();
-  const isAdmin = useMemo(
-    () => hasRole(user, "ADMIN") || hasRole(user, "SU"),
-    [user?.role, user?.roles]
-  );
+  const isAdmin = can("mcp_market:full_scope");
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [selectedLocal, setSelectedLocal] = useState<McpServiceItem | null>(

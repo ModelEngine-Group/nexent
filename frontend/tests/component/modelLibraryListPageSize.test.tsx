@@ -22,7 +22,7 @@ const permission = vi.hoisted(() => ({ edit: true }));
 vi.mock("@/hooks/permission/usePermission", () => ({
   usePermission: () => ({
     isReady: true,
-    can: (key: string) => key !== "model:update" || permission.edit,
+    can: (key: string) => key !== "model:edit" || permission.edit,
     canAny: () => true,
   }),
 }));

@@ -172,6 +172,8 @@ class TestConfigAppRouterConfiguration:
             "management.api.identity.user_management": {"router": APIRouter()},
             "management.api.identity.tenant": {"router": APIRouter()},
             "management.api.identity.group": {"router": APIRouter()},
+            "management.api.identity.role": {"router": APIRouter()},
+            "management.api.permission.catalog": {"router": APIRouter()},
             "management.api.identity.user": {"router": APIRouter()},
             "management.api.northbound": {"router": APIRouter(), "a2a_router": APIRouter()},
             "management.api.identity.api_key": {"router": api_key_router},
@@ -369,6 +371,8 @@ class TestConfigAppRouterConfiguration:
             for retired in (retired_router,)
         )
         assert api_key_router in config_app.app.included_routers
+        for module in ("management.api.identity.role", "management.api.permission.catalog"):
+            assert router_modules[module]["router"] in config_app.app.included_routers
         assert router_modules["management.api.file.storage"]["router"] in config_app.app.included_routers
         for router in router_modules["management.api.northbound"].values():
             assert router in config_app.app.included_routers

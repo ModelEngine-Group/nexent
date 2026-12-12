@@ -96,8 +96,10 @@ def agent_app(monkeypatch):
     app = FastAPI()
     app.include_router(monitoring.ops_router)
     app.dependency_overrides[authenticate] = lambda: CurrentUser("operator", "tenant", "OPS")
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {"OPS": {"ops.dashboard:read"}})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    permitted = frozenset({"ops.dashboard:read"})
+    monkeypatch.setattr(
+        rbac, "_points_for", lambda roles_arg, tenant_id=None: permitted
+    )
     return app
 
 

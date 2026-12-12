@@ -90,7 +90,8 @@ function buildCronExpr(
 
 export function DreamingConfigCards({
   memoryAllowed = true,
-}: { memoryAllowed?: boolean } = {}) {
+  canManage = true,
+}: { memoryAllowed?: boolean; canManage?: boolean } = {}) {
   const { message } = App.useApp();
   const { t } = useTranslation("common");
 
@@ -535,19 +536,21 @@ export function DreamingConfigCards({
             <Text type="secondary" style={{ flex: "1 1 480px" }}>
               {t("dreaming.alwaysOn.description")}
             </Text>
-            <Flex gap={8} wrap="wrap">
-              <Button onClick={() => setAdvancedOpen(true)}>
-                {t("dreaming.advanced.open")}
-              </Button>
-              <Button
-                type="primary"
-                loading={running}
-                disabled={!memoryAllowed}
-                onClick={handleRunNow}
-              >
-                {t("dreaming.run.executeNow")}
-              </Button>
-            </Flex>
+            {canManage && (
+              <Flex gap={8} wrap="wrap">
+                <Button onClick={() => setAdvancedOpen(true)}>
+                  {t("dreaming.advanced.open")}
+                </Button>
+                <Button
+                  type="primary"
+                  loading={running}
+                  disabled={!memoryAllowed}
+                  onClick={handleRunNow}
+                >
+                  {t("dreaming.run.executeNow")}
+                </Button>
+              </Flex>
+            )}
           </Flex>
 
           <Flex
@@ -560,6 +563,7 @@ export function DreamingConfigCards({
             <Switch
               size="small"
               checked={enabled}
+              disabled={!canManage}
               onChange={(checked) => setEnabled(checked)}
             />
           </Flex>
@@ -617,9 +621,11 @@ export function DreamingConfigCards({
                     </Flex>
                   )}
                 </div>
-                <Button loading={saving} onClick={handleSaveSchedule}>
-                  {t("dreaming.schedule.save")}
-                </Button>
+                {canManage && (
+                  <Button loading={saving} onClick={handleSaveSchedule}>
+                    {t("dreaming.schedule.save")}
+                  </Button>
+                )}
               </div>
 
               <Text type="secondary" className="text-xs">

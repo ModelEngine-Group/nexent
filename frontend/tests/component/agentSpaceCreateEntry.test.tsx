@@ -9,7 +9,9 @@ import { AgentSpace } from "@/app/resource-space/agent-space";
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock("@/lib/roles", () => ({ hasRole: () => true }));
+vi.mock("@/hooks/permission/usePermission", () => ({
+  usePermission: () => ({ can: () => true }),
+}));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => ({
     user: { tenantId: "tenant", role: "ADMIN" },

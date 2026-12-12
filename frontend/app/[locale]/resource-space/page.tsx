@@ -118,7 +118,7 @@ export default function ResourceRepositoryPage() {
     [params, updateQuery]
   );
 
-  const { user, isAuthzReady, canAccessRoute } = useAuthorizationContext();
+  const { user, isAuthzReady, canAccessRoute, hasPermission } = useAuthorizationContext();
   const queryClient = useQueryClient();
   const identity = `${user?.id}:${user?.tenantId}:${user?.roles?.join(",") ?? user?.role}`;
   const [preparedIdentity, setPreparedIdentity] = useState<string | null>(null);
@@ -143,10 +143,28 @@ export default function ResourceRepositoryPage() {
   const parsed = parseResourceRepositoryTarget(params);
   if (!parsed.valid)
     return <Result status="404" title={t("resourceCenter.invalidTarget")} />;
-  const target = parsed.target;
-  const view =
-    target.tab === "agent" ? "repository" : (target.view ?? "repository");
-  const showViewTabs = target.tab === "mcp" || target.tab === "skill";
+  const canBrowse = (tab: string) => hasPermission(`${tab}_market:view`);
+  const canOpenMine = (tab: string) =>
+    (tab === "mcp" || tab === "skill") && hasPermission(`${tab}:view`);
+  const canReview = ["agent", "mcp", "skill"].some((kind) =>
+    ["view", "create", "edit", "audit", "full_scope"].some((action) =>
+      hasPermission(`${kind}_market:${action}`)
+    )
+  );
+  const availableTabs = RESOURCE_REPOSITORY_TABS.filter((tab) =>
+    tab === "review" ? canReview : canBrowse(tab) || canOpenMine(tab)
+  );
+  const tab = params.get("tab") ? parsed.target.tab : availableTabs[0];
+  const defaultView = (key: string) =>
+    canOpenMine(key) && !canBrowse(key) ? "mine" : "repository";
+  const view = parsed.target.view ?? defaultView(tab);
+  if (
+    !availableTabs.includes(tab) ||
+    (tab !== "review" && !(view === "mine" ? canOpenMine(tab) : canBrowse(tab)))
+  )
+    return <Result status="403" title={t("resourceCenter.accessDenied")} />;
+  const target = { ...parsed.target, tab };
+  const showViewTabs = canOpenMine(tab) && canBrowse(tab);
   const filterKey = target.tab === "mcp" ? "deployment" : "ownership";
   const filterValues =
     target.tab === "mcp"
@@ -192,10 +210,10 @@ export default function ResourceRepositoryPage() {
           onChange={(tab) =>
             navigate({
               tab: tab as ResourceRepositoryTarget["tab"],
-              view: "repository",
+              view: defaultView(tab),
             })
           }
-          items={RESOURCE_REPOSITORY_TABS.map((tab) => ({
+          items={availableTabs.map((tab) => ({
             key: tab,
             label: (
               <span className="flex items-center gap-1.5">

@@ -148,7 +148,7 @@ export default function KnowledgeBaseCreateSettings({
         )}
       </section>
 
-      <Can permission="kb.groups:update">
+      <Can permission="group:view">
         <section className="space-y-4 border-t border-[var(--color-border-separator)] px-6 py-5">
           <div>
             <h3 id="kb-create-access" className="text-body-3 font-semibold">

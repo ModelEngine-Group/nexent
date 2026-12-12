@@ -589,8 +589,8 @@ def test_tenant_scoped_capabilities_variants():
     from management.services.tag.resources import _tenant_scoped_capabilities
 
     admin = caller(role="ADMIN")
-    # can_edit_all path
-    admin_caps = _tenant_scoped_capabilities({"created_by": "someone"}, admin)
+    # Full skill scope grants access even without a group intersection.
+    admin_caps = _tenant_scoped_capabilities({"created_by": "someone", "group_ids": [123]}, admin)
     assert (admin_caps.can_read, admin_caps.can_edit) == (True, True)
 
     regular = caller()

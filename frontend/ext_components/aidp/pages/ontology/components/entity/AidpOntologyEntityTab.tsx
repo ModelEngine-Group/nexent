@@ -2,6 +2,7 @@
 
 "use client";
 
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmModal";
@@ -28,12 +29,10 @@ import {
   TagsOutlined,
 } from "@ant-design/icons";
 
-import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { aidpRelationName } from "@/ext_components/aidp/shared/utils/aidpRelationDisplay";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
-import { AIDP_ONTOLOGY_MANAGER_ROLES } from "@/ext_components/aidp/shared/utils/aidpOntologyRoles";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
 import AidpResizableTitle, {
   type AidpResizableTitleProps,
@@ -66,8 +65,9 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
   const confirm = useConfirmModal();
   const scope = useAidpQueryScope();
   const queryClient = useQueryClient();
-  const { user, isAuthzReady } = useAuthorizationContext();
-  const canManage = !!user && AIDP_ONTOLOGY_MANAGER_ROLES.has(user.role) && isAuthzReady;
+  const { hasPermission, isAuthzReady } = useAuthorizationContext();
+  const can = (point: string) => isAuthzReady && hasPermission(point);
+  const canManage = can("aidp_ontology:edit");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
@@ -81,7 +81,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
   });
   const [keyword, setKeyword] = useState("");
   const [appliedKeyword, setAppliedKeyword] = useState("");
-  const [drawerOpen, setDrawerOpen] = useState(autoOpenCreate);
+  const [drawerOpen, setDrawerOpen] = useState(canManage && autoOpenCreate);
   const [retagOpen, setRetagOpen] = useState(false);
   const [editing, setEditing] = useState<AidpOntologyEntity | null>(null);
   const [detailEntity, setDetailEntity] = useState<AidpOntologyEntity | null>(
@@ -479,7 +479,10 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
       },
       canManage ? 32 : 0
     );
-  const resizableColumns = columns.map((column, index) => {
+  const permittedColumns = canManage
+    ? columns
+    : columns.filter((column) => column.key !== "actions");
+  const resizableColumns = permittedColumns.map((column, index) => {
     const key = columnKeys[index];
     const nextKey = columnKeys[index + 1];
     return {
@@ -600,22 +603,25 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
               {t("aidpKnowledge.ontologyRetagTitle")}
             </Button>
           )}
-          <Button
-            disabled={!canManage || selectedKeys.length === 0}
-            onClick={handleBatchDelete}
-          >
-            {t("aidpKnowledge.ontologyDelete")}
-          </Button>
-          <Button
-            type="primary"
-            disabled={!canManage}
-            onClick={() => {
-              setEditing(null);
-              setDrawerOpen(true);
-            }}
-          >
-            {t("aidpKnowledge.ontologyEntityCreateAction")}
-          </Button>
+          {canManage && (
+            <>
+              <Button
+                disabled={selectedKeys.length === 0}
+                onClick={handleBatchDelete}
+              >
+                {t("aidpKnowledge.ontologyDelete")}
+              </Button>
+              <Button
+                type="primary"
+                onClick={() => {
+                  setEditing(null);
+                  setDrawerOpen(true);
+                }}
+              >
+                {t("aidpKnowledge.ontologyEntityCreateAction")}
+              </Button>
+            </>
+          )}
           <Dropdown
             trigger={["click"]}
             menu={{

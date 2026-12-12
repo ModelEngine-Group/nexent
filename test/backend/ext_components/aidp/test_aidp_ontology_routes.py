@@ -42,7 +42,7 @@ _TRANSPORT_PAYLOAD = {
 
 
 @pytest.fixture(autouse=True)
-def _load_ontology_modules():
+def _load_ontology_modules(monkeypatch):
     global ontology_common, ontology_models, ontology_validation
     from ext_components.aidp.apps import aidp_ontology_models as models_module
     from ext_components.aidp.apps import aidp_ontology_validation as validation_module
@@ -51,6 +51,7 @@ def _load_ontology_modules():
     ontology_common = common_module
     ontology_models = models_module
     ontology_validation = validation_module
+    monkeypatch.setattr(validation_module, "get_user_role_by_tenant", lambda *_: ("DEV",))
 
 
 @pytest.fixture(autouse=True)
@@ -655,6 +656,36 @@ def test_utf8_byte_validator():
     with pytest.raises(ValueError):
         validate("中文")
 
+
+
+@pytest.mark.parametrize("method,suffix,body,action", [
+    ("GET", "/1", None, "view"),
+    ("POST", "", {"name": "Demo"}, "create"),
+    ("PATCH", "/1", {"description": "new"}, "edit"),
+    ("DELETE", "/1", None, "delete"),
+])
+def test_custom_role_ontology_operations_are_independent(monkeypatch, method, suffix, body, action):
+    from nexent.authz import table
+    from test.ext_components.aidp.test_aidp_mgmt_app import TENANT_ID
+
+    _patch_domain_helpers(monkeypatch)
+    monkeypatch.setattr(ontology_validation, "get_user_role_by_tenant", lambda *_: ("R123",))
+    grant = {"user_role": "R123", "permission_category": "RESOURCE", "permission_type": "aidp_ontology",
+             "permission_subtype": action, "tenant_id": "another-tenant"}
+    table.configure(lambda: [grant])
+    client = _client()
+
+    def send():
+        return client.request(method, "/aidp-mgmt/ontology/domains" + suffix, headers=_bearer(), json=body)
+
+    table.refresh()
+    assert send().status_code == 403
+    grant["tenant_id"] = TENANT_ID
+    table.refresh()
+    assert send().status_code == 200
+    grant["permission_subtype"] = "edit" if action == "view" else "view"
+    table.refresh()
+    assert send().status_code == 403
 
 
 def test_ontology_write_requires_manager(monkeypatch):

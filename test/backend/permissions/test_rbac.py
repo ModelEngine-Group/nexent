@@ -1,17 +1,17 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Unit tests for the role-based permission cache."""
+"""Unit tests for the role-based permission adapters."""
+
+import pytest
 
 import permissions.rbac as rbac
-import pytest
+from nexent.authz import table
 
 
 @pytest.fixture(autouse=True)
-def reset_cache():
-    rbac._ROLE_PERMISSIONS.clear()
-    rbac._INITIALIZED = False
+def reset_table():
+    table.reset()
     yield
-    rbac._ROLE_PERMISSIONS.clear()
-    rbac._INITIALIZED = False
+    table.reset()
 
 
 def _records():
@@ -20,92 +20,90 @@ def _records():
             "user_role": "USER",
             "permission_category": "RESOURCE",
             "permission_type": "KB",
-            "permission_subtype": "CREATE",
+            "permission_subtype": "VIEW",
+            "tenant_id": "",
         },
         {
             "user_role": "ADMIN",
             "permission_category": "RESOURCE",
-            "permission_type": "KB.CAPACITY",
-            "permission_subtype": "READ",
-        },
-        {
-            "user_role": "SU",
-            "permission_category": "RESOURCE",
-            "permission_type": "KB.CAPACITY",
-            "permission_subtype": "MANAGE",
+            "permission_type": "KB",
+            "permission_subtype": "EDIT",
+            "tenant_id": "",
         },
     ]
 
 
-def test_init_loads_lowercase_permissions(mocker):
-    mocker.patch("permissions.rbac.get_all_role_permissions", return_value=_records())
-    rbac.init_rbac()
-    assert rbac.has_permission("USER", "kb:create")
-    assert rbac.has_permission("admin", "kb.capacity:read")
-    assert rbac.has_permission("SU", "kb.capacity:manage")
+def _load(records):
+    table.configure(lambda: records)
+    table.refresh()
 
 
-def test_has_permission_is_case_insensitive(mocker):
-    mocker.patch("permissions.rbac.get_all_role_permissions", return_value=_records())
-    rbac.init_rbac()
-    assert rbac.has_permission("user", "KB:CREATE")
-    assert rbac.has_permission("User", "kb:Create")
+def test_permissions_are_normalized_to_lowercase():
+    _load(_records())
+    assert rbac.has_permission("USER", "kb:view")
+    assert rbac.has_permission("admin", "KB:EDIT")
+    assert rbac.has_permission("User", "Kb:View")
 
 
-def test_missing_permission_returns_false(mocker):
-    mocker.patch("permissions.rbac.get_all_role_permissions", return_value=_records())
-    rbac.init_rbac()
-    assert not rbac.has_permission("USER", "kb:delete")
-    assert not rbac.has_permission("DEV", "kb:create")
-    assert not rbac.has_permission(None, "kb:create")
+def test_missing_permission_returns_false():
+    _load(_records())
+    assert not rbac.has_permission("USER", "kb:edit")
+    assert not rbac.has_permission("DEV", "kb:view")
+    assert not rbac.has_permission(None, "kb:view")
     assert not rbac.has_permission("USER", "")
 
 
-def test_non_resource_permissions_are_not_cached(mocker):
+def test_non_resource_permissions_are_not_cached():
     records = _records() + [
         {
             "user_role": "USER",
             "permission_category": "VISIBILITY",
             "permission_type": "LEFT_NAV_MENU",
             "permission_subtype": "/knowledges",
+            "tenant_id": "",
         }
     ]
-    mocker.patch("permissions.rbac.get_all_role_permissions", return_value=records)
-    rbac.init_rbac()
+    _load(records)
     assert "left_nav_menu:/knowledges" not in rbac.get_role_permissions("USER")
 
 
-def test_lazy_load_on_first_check(mocker):
-    mock_load = mocker.patch("permissions.rbac.init_rbac")
-    assert not rbac.has_permission("USER", "kb:create")
-    mock_load.assert_called_once()
+def test_lazy_load_on_first_check_reads_once():
+    calls = []
+
+    def loader():
+        calls.append(1)
+        return _records()
+
+    table.configure(loader)
+    assert rbac.has_permission("USER", "kb:view")
+    assert rbac.has_permission("USER", "kb:view")
+    assert len(calls) == 1
 
 
-def test_init_failure_resets_initialized(mocker):
-    mocker.patch(
-        "permissions.rbac.get_all_role_permissions",
-        side_effect=RuntimeError("db down"),
-    )
-    rbac.init_rbac()
-    assert not rbac._INITIALIZED
+def test_failed_refresh_keeps_previous_permissions():
+    _load(_records())
+    assert rbac.has_permission("USER", "kb:view")
+
+    def broken():
+        raise RuntimeError("db down")
+
+    table.configure(broken)
+    with pytest.raises(RuntimeError):
+        table.refresh()
+    assert rbac.has_permission("USER", "kb:view")
 
 
-def test_user_model_read_repair_requires_cache_reload_and_never_grants_writes(mocker):
-    records = _records()
-    mocker.patch("permissions.rbac.get_all_role_permissions", side_effect=lambda: list(records))
-    rbac.init_rbac()
-    assert not rbac.has_permission("USER", "model:read")
-
-    records.append({
-        "user_role": "USER",
-        "permission_category": "RESOURCE",
-        "permission_type": "MODEL",
-        "permission_subtype": "READ",
-    })
-    assert not rbac.has_permission("USER", "model:read")
-    rbac.init_rbac()
-    assert rbac.has_permission("USER", "model:read")
-    assert rbac.has_permission("USER", "kb:create")
-    for operation in ("create", "update", "delete"):
-        assert not rbac.has_permission("USER", f"model:{operation}")
-    assert not rbac.has_permission("USER", "left_nav_menu:/models")
+def test_three_state_check_uses_resource_full_scope():
+    records = _records() + [
+        {
+            "user_role": "ADMIN",
+            "permission_category": "RESOURCE",
+            "permission_type": "KB",
+            "permission_subtype": "FULL_SCOPE",
+            "tenant_id": "",
+        }
+    ]
+    _load(records)
+    assert rbac.check_permission("ADMIN", "kb:edit").value == "full_scope"
+    assert rbac.check_permission("USER", "kb:view").value == "has_permission"
+    assert rbac.check_permission("USER", "kb:edit").value == "none"

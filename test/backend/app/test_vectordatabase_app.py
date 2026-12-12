@@ -132,7 +132,18 @@ for route in router.routes:
         setattr(route, 'response_model', None)
 
 app.include_router(router)
+from permissions.depends import authenticate
+from permissions.models import CurrentUser
+app.dependency_overrides[authenticate] = lambda: CurrentUser("u1", "t1", "DEV")
 client = TestClient(app)
+
+
+@pytest.mark.parametrize(("method", "path"), [("POST", "/indices/kb"), ("PUT", "/indices/kb/embedding-model")])
+def test_model_selection_requires_use(monkeypatch, method, path):
+    monkeypatch.setitem(app.dependency_overrides, authenticate, lambda: CurrentUser("u1", "t1", "OPS"))
+    response = client.request(method, path, json={"embedding_model_id": 1, "model_id": 1})
+    assert response.status_code == 403
+    assert "model:use" in response.json()["detail"]
 
 
 @pytest.fixture

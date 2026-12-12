@@ -7,7 +7,8 @@ from uuid import uuid4
 from sqlalchemy import select, text, update
 
 from contracts.errors.exceptions import AccountConflictError, ForbiddenError
-from contracts.roles import SPECIAL_ROLES, has_any_role, normalize_roles, roles_from_record
+from contracts.roles import normalize_roles, roles_from_record
+from permissions.roles import is_su_or_asset_owner
 from management.utils.account_passwords import password_scheme
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.membership import (
@@ -97,7 +98,7 @@ def delete_account(user_id: str, db_session=None):
         # cascade soft-deletes every membership before reaching this point, so
         # membership-derived roles are already empty here.
         account = get_account(user_id, session)
-        if account and has_any_role(roles_from_record(account), SPECIAL_ROLES):
+        if account and is_su_or_asset_owner(roles_from_record(account)):
             raise ForbiddenError("Special identities are not deletable through tenant or user cleanup")
         tenant_ids = session.scalars(
             select(UserTenant.tenant_id).where(UserTenant.user_id == user_id, UserTenant.delete_flag == "N")

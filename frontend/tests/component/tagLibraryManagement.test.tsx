@@ -12,6 +12,8 @@ import type { TagDefinition, TagLibrary } from "@/types/tagManagement";
 
 const auth = vi.hoisted(() => ({
   user: { tenantId: "tenant-a", role: "ADMIN" },
+  hasPermission: () =>
+    ["ADMIN", "SU", "ASSET_OWNER"].includes(auth.user.role),
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => auth,
@@ -194,11 +196,11 @@ it("keeps a readonly list usable and blocks management actions", async () => {
     screen.queryByRole("button", { name: "tagManagement.action.addDefinition" })
   ).not.toBeInTheDocument();
   expect(
-    screen.getByRole("button", { name: "tagManagement.action.edit" })
-  ).toBeDisabled();
+    screen.queryByRole("button", { name: "tagManagement.action.edit" })
+  ).not.toBeInTheDocument();
   expect(
-    screen.getByRole("button", { name: "tagManagement.action.delete" })
-  ).toBeDisabled();
+    screen.queryByRole("button", { name: "tagManagement.action.delete" })
+  ).not.toBeInTheDocument();
   expect(tagManagementApi.createDefinition).not.toHaveBeenCalled();
 });
 

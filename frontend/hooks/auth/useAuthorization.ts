@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
-import { isOperationsOnly, hasRole } from "@/lib/roles";
+import { isOperationsOnly, isSuperAdmin, isTenantAdmin } from "@/lib/roles";
 
 import {
   useState,
@@ -206,7 +206,10 @@ export function useAuthorization(): AuthorizationContextType {
   // Support prefix matching so nested routes such as /evaluation/{id} are
   // covered by /evaluation.
   const isWithinAccessiblePrefix = accessibleRoutes.some(
-    (route) => route !== "/" && cleanPath.startsWith(route + "/")
+    (route) =>
+      route !== "/" &&
+      !(route === "/knowledges" && cleanPath.startsWith("/knowledges/ontology")) &&
+      cleanPath.startsWith(route + "/")
   );
 
   const hasRouteAccess =
@@ -217,7 +220,7 @@ export function useAuthorization(): AuthorizationContextType {
     accessibleRoutes.includes(cleanPath) ||
     isWithinAccessiblePrefix;
   const hasAccess =
-    hasRouteAccess && (!isSystemConfigRoute || hasRole(user, "SU"));
+    hasRouteAccess && (!isSystemConfigRoute || isSuperAdmin(user));
 
   // Route guard
   useLayoutEffect(() => {
@@ -289,7 +292,7 @@ export function useAuthorization(): AuthorizationContextType {
       ) {
         return (
           accessibleRoutes.includes(OPS_PAGES.configuration.path) &&
-          hasRole(user, "SU")
+          isSuperAdmin(user)
         );
       }
       return accessibleRoutes.includes(route);
@@ -307,7 +310,7 @@ export function useAuthorization(): AuthorizationContextType {
   );
 
   const getAccessibleGroupIds = useCallback((): number[] => {
-    const canSelectAllGroups = hasRole(user, "SU") || hasRole(user, "ADMIN");
+    const canSelectAllGroups = isTenantAdmin(user);
     return canSelectAllGroups
       ? allGroupIds
       : allGroupIds.filter((id) => groupIds.includes(id));

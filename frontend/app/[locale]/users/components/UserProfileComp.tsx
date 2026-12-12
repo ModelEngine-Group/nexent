@@ -1,8 +1,8 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
+import { isTenantAdmin, roleLabelKey } from "@/lib/roles";
 import { withBasePath } from "@/lib/basePath";
-import { hasRole } from "@/lib/roles";
 
 import React, { useState, useEffect } from "react";
 import {
@@ -34,7 +34,6 @@ import {
   KeyRound,
   Copy,
 } from "lucide-react";
-import { USER_ROLES } from "@/const/modelConfig";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
 import { useGroupList } from "@/hooks/group/useGroupList";
@@ -127,23 +126,12 @@ export default function UserProfileComp() {
   const [passwordForm] = Form.useForm();
 
   // Check if user is admin or super admin (cannot delete account)
-  const isAdminOrSuperAdmin = hasRole(user, "ADMIN") || hasRole(user, "SU");
+  const isAdminOrSuperAdmin = isTenantAdmin(user);
   const isCasUser = user?.authProvider === "cas";
   const getRoleDisplayName = (role: string) => {
-    switch (role) {
-      case USER_ROLES.OPS:
-        return t("user.role.ops");
-      case USER_ROLES.SU:
-        return t("auth.su");
-      case USER_ROLES.ADMIN:
-        return t("auth.admin");
-      case USER_ROLES.DEV:
-        return t("auth.dev");
-      case USER_ROLES.USER:
-        return t("auth.user");
-      default:
-        return t("auth.user");
-    }
+    const builtinKey = roleLabelKey(role);
+    if (builtinKey) return t(builtinKey);
+    return user?.roleNames?.[role] ?? role;
   };
 
   // Handle logout
@@ -325,10 +313,23 @@ export default function UserProfileComp() {
                   <span className="text-gray-500 dark:text-gray-400 text-sm">
                     {t("profile.role") || "Role"}
                   </span>
-                  <span className="text-gray-900 dark:text-gray-100 text-sm font-medium">
-                    {(user?.roles ?? [user?.role || "USER"])
-                      .map(getRoleDisplayName)
-                      .join(" / ")}
+                  <span className="flex max-w-[60%] flex-wrap justify-end gap-1 text-sm font-medium">
+                    {[...(user?.roles ?? [user?.role || "USER"])]
+                      .filter(Boolean)
+                      .sort(
+                        (a, b) =>
+                          Number(Boolean(roleLabelKey(b))) -
+                          Number(Boolean(roleLabelKey(a)))
+                      )
+                      .map((role) => (
+                        <Tag
+                          key={role}
+                          color={roleLabelKey(role) ? undefined : "blue"}
+                          bordered={Boolean(roleLabelKey(role))}
+                        >
+                          {getRoleDisplayName(role)}
+                        </Tag>
+                      ))}
                   </span>
                 </div>
                 <div className="px-6 py-3 flex items-center justify-between">

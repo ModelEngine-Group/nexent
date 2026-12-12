@@ -24,7 +24,7 @@ async def test_assignment_route_uses_authenticated_context_not_library_manage_pe
     )
     monkeypatch.setattr(
         tag_management_app,
-        "check_role_permission",
+        "_require_manage_context",
         lambda *args: pytest.fail("assignment route must not require library MANAGE"),
     )
 
@@ -66,6 +66,7 @@ def test_assignment_caller_preserves_admin_edit_capability(monkeypatch):
         "get_current_user_context",
         lambda authorization: ("admin-a", "tenant-a", "ADMIN"),
     )
+    monkeypatch.setattr(tag_management_app, "has_permission", lambda roles, point, tenant_id: point == "agent:full_scope" and tenant_id == "tenant-a")
 
     caller = tag_management_app._assignment_caller("Bearer token")
 

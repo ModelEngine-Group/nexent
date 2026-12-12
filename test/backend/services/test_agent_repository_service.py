@@ -2168,17 +2168,17 @@ def test_validate_create_listing_permission_user_rejected():
             )
 
 
-def test_validate_create_listing_permission_su_rejected():
+def test_validate_create_listing_permission_su_allowed():
+    # AUTHZ-SDK-RULE-002: super admins hold every permission point.
     with patch_import_object_context(
         ars,
         "get_user_tenant_by_user_id",
         return_value={"user_role": "SU", "user_email": "su@example.com"},
     ):
-        with pytest.raises(UnauthorizedError, match="not authorized"):
-            ars._validate_create_listing_permission(
-                user_id="su_user",
-                agent_info={"author": "su@example.com"},
-            )
+        ars._validate_create_listing_permission(
+            user_id="su_user",
+            agent_info={"author": "su@example.com"},
+        )
 
 
 @pytest.mark.asyncio

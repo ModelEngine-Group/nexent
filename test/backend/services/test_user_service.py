@@ -61,7 +61,8 @@ from management.services.permission.identity.users import (
 class TestUserAuthorization:
     """Test role and tenant enforcement for user management."""
 
-    def test_admin_can_list_own_tenant(self, mocker):
+    @pytest.mark.parametrize("role", ["ADMIN", "DEV", "USER"])
+    def test_viewers_can_list_own_tenant(self, mocker, role):
         mock_get_users = mocker.patch(
             "management.services.permission.identity.users.get_users",
             return_value={"users": [], "total": 0},
@@ -70,7 +71,7 @@ class TestUserAuthorization:
         result = get_users_for_requester(
             "tenant-1",
             requester_tenant_id="tenant-1",
-            requester_role="ADMIN",
+            requester_role=role,
         )
 
         assert result == {"users": [], "total": 0}
@@ -78,7 +79,7 @@ class TestUserAuthorization:
 
     @pytest.mark.parametrize(
         "role,target_tenant",
-        [("ADMIN", "tenant-2"), ("DEV", "tenant-1"), ("USER", "tenant-1")],
+        [("ADMIN", "tenant-2"), ("DEV", "tenant-2"), ("USER", "tenant-2"), ("R10001", "tenant-1")],
     )
     def test_disallowed_user_listing_is_rejected(self, role, target_tenant):
         with pytest.raises(ForbiddenError, match="list users"):

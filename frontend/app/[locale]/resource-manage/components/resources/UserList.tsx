@@ -3,8 +3,9 @@
 
 import { getRoleColor } from "@/lib/auth";
 import log from "@/lib/logger";
-import { roleLabelKey } from "@/lib/roles";
+import { isSuOrAssetOwner, isTenantAdmin, roleLabelKey } from "@/lib/roles";
 import { ApiError } from "@/services/api";
+import { getRoleOptions, type RoleSummary } from "@/services/roleService";
 import {
   getAssignableRoles,
   type AssignableRoles,
@@ -77,6 +78,8 @@ export default function UserList({
   const { t } = useTranslation("common");
   const displayName = useUserDisplayName();
   const { user, refetch: refreshAuthorization } = useAuthorizationContext();
+  // User create/edit/delete is reserved to tenant admins and super admins.
+  const canManageUsers = !readOnly && isTenantAdmin(user);
 
   // Pagination state
   const [page, setPage] = useState(1);
@@ -84,6 +87,7 @@ export default function UserList({
   const [keyword, setKeyword] = useState("");
   const [roleFilters, setRoleFilters] = useState<string[]>([]);
   const [groupFilters, setGroupFilters] = useState<number[]>([]);
+  const [roleOptionList, setRoleOptionList] = useState<RoleSummary[]>([]);
 
   const { data, isLoading, refetch } = useUserList(tenantId, page, pageSize, {
     search: keyword,
@@ -113,6 +117,39 @@ export default function UserList({
       refetch();
     }
   }, [refreshKey, tenantId, refetch]);
+
+  // Role choices come from the role options endpoint so custom roles show
+  // their administrator-defined names and can be filtered like built-ins.
+  useEffect(() => {
+    if (!tenantId || !canManageUsers) {
+      setRoleOptionList([]);
+      return;
+    }
+    let cancelled = false;
+    getRoleOptions(tenantId)
+      .then((options) => {
+        if (!cancelled) setRoleOptionList(options);
+      })
+      .catch(() => {
+        if (!cancelled) setRoleOptionList([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId, canManageUsers, refreshKey]);
+
+  const roleNames = useMemo(() => {
+    const names = new Map(roleOptionList.map((role) => [role.role_id, role.role_name]));
+    for (const member of data?.users ?? []) {
+      Object.entries(member.role_names ?? {}).forEach(([code, name]) => names.set(code, name));
+    }
+    return names;
+  }, [data?.users, roleOptionList]);
+
+  const roleLabel = (role: string) => {
+    const key = roleLabelKey(role);
+    return key ? t(key) : (roleNames.get(role) ?? role);
+  };
 
   const users = data?.users || [];
   const total = data?.total || 0;
@@ -279,15 +316,28 @@ export default function UserList({
         title: t("tenantResources.users.role"),
         dataIndex: "role",
         key: "role",
-        render: (role: string, record: User) => (
-          <div className="flex flex-wrap gap-1">
-            {(record.roles ?? [role]).map((value) => (
-              <Tag key={value} color={getRoleColor(value)}>
-                {t(roleLabelKey(value))}
-              </Tag>
-            ))}
-          </div>
-        ),
+        render: (role: string, record: User) => {
+          const roles = record.roles ?? [role];
+          const visible = roles.slice(0, 2);
+          const hidden = roles.slice(2);
+          return (
+            <div className="flex flex-wrap items-center gap-1">
+              {visible.map((value) => (
+                <Tag
+                  key={value}
+                  color={roleLabelKey(value) ? getRoleColor(value) : "blue"}
+                >
+                  {roleLabel(value)}
+                </Tag>
+              ))}
+              {hidden.length > 0 && (
+                <Tooltip title={hidden.map(roleLabel).join("、")}>
+                  <Tag bordered>+{hidden.length}</Tag>
+                </Tooltip>
+              )}
+            </div>
+          );
+        },
         width: "20%",
       },
       {
@@ -320,9 +370,7 @@ export default function UserList({
                 type="text"
                 aria-label={t("tenantResources.users.editUser")}
                 icon={<Edit className="h-4 w-4" />}
-                disabled={(record.roles ?? [record.role]).some((role) =>
-                  ["SU", "ASSET_OWNER"].includes(role)
-                )}
+                disabled={isSuOrAssetOwner(record.roles ?? [record.role])}
                 onClick={() => openEdit(record)}
                 size="small"
               />
@@ -334,9 +382,7 @@ export default function UserList({
                 aria-label={t("tenantResources.users.deleteUser")}
                 disabled={
                   record.id === user?.id ||
-                  (record.roles ?? [record.role]).some((role) =>
-                    ["SU", "ASSET_OWNER"].includes(role)
-                  )
+                  isSuOrAssetOwner(record.roles ?? [record.role])
                 }
                 icon={<Trash2 className="h-4 w-4" />}
                 size="small"
@@ -358,11 +404,11 @@ export default function UserList({
         width: "30%",
       },
     ],
-    [displayName, t, user?.id]
+    [displayName, roleNames, t, user?.id]
   );
-  const visibleColumns = readOnly
-    ? columns.filter((column) => column.key !== "actions")
-    : columns;
+  const visibleColumns = canManageUsers
+    ? columns
+    : columns.filter((column) => column.key !== "actions");
 
   const handlePageChange = (newPage: number, newPageSize: number) => {
     setPage(newPage);
@@ -397,14 +443,10 @@ export default function UserList({
             setPage(1);
             setRoleFilters(values);
           }}
-          options={[
-            { label: t("user.role.superAdmin"), value: "SU" },
-            { label: t("user.role.admin"), value: "ADMIN" },
-            { label: t("user.role.dev"), value: "DEV" },
-            { label: t("user.role.user"), value: "USER" },
-            { label: t("user.role.ops"), value: "OPS" },
-            { label: t("user.role.assetOwner"), value: "ASSET_OWNER" },
-          ]}
+          options={(canManageUsers
+            ? roleOptionList.map((item) => item.role_id)
+            : Array.from(new Set(["ADMIN", "DEV", "USER", "OPS", ...roleNames.keys(), ...roleFilters]))
+          ).map((value) => ({ label: roleLabel(value), value }))}
           placeholder={t("tenantResources.users.filterRole")}
           className="w-40"
         />
@@ -481,7 +523,7 @@ export default function UserList({
               mode="multiple"
               options={(roleOptions?.grantable_roles ?? []).map((value) => ({
                 value,
-                label: t(roleLabelKey(value)),
+                label: roleLabel(value),
                 disabled: roleOptions?.locked_roles.includes(value),
               }))}
             />

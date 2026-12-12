@@ -3,6 +3,7 @@
 
 from uuid import uuid4
 
+from contracts.constants.constants import MODEL_USE_PERMISSION
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AppException,
@@ -10,8 +11,11 @@ from contracts.errors.exceptions import (
     RuntimeServiceUnavailableError,
 )
 from contracts.evaluation import AgentEvaluationTrialRunRequest
+from contracts.roles import CUSTOM_ROLE_PATTERN, roles_from_record
 from fastapi import APIRouter, HTTPException, Request
 from gateway.identity.context import trusted_identity
+from nexent.core.concurrency import run_blocking
+from permissions.rbac import has_permission, refresh
 from runtime.agentos.evaluation_trial_preparation import prepare_trial_snapshot
 from runtime.agentos.evaluation_trial_scoring import (
     resolve_trial_evaluator_ids,
@@ -24,6 +28,13 @@ from backend.http.server.agentos_lifecycle import run_until_disconnect
 from infrastructure.agentos_identity import ServicePrincipal
 
 router = APIRouter(prefix="/agent-evaluations")
+
+
+def _can_use_model(roles: tuple[str, ...], tenant_id: str) -> bool:
+    # Management publishes role edits in a separate process.
+    if any(CUSTOM_ROLE_PATTERN.fullmatch(role) for role in roles):
+        refresh()
+    return has_permission(roles, MODEL_USE_PERMISSION, tenant_id=tenant_id)
 
 
 async def _execute_trial(trial: AgentEvaluationTrialRunRequest, actor: ServicePrincipal):
@@ -40,6 +51,11 @@ async def trial_run(trial: AgentEvaluationTrialRunRequest, request: Request):
     identity = trusted_identity()
     if identity is None or identity["kind"] != "session":
         raise HTTPException(status_code=401, detail="Unauthorized")
+    if not await run_blocking(
+        "evaluation-trial-permission", _can_use_model, roles_from_record(identity), identity["tenant_id"],
+        lane="evaluation", owner="runtime",
+    ):
+        raise HTTPException(status_code=403, detail="Missing required permission: model:use")
     actor = ServicePrincipal(identity["user_id"], identity["tenant_id"])
     try:
         return await run_until_disconnect(request, _execute_trial(trial, actor))

@@ -9,6 +9,7 @@ from contracts.errors.exceptions import IncorrectInviteCodeException
 from contracts.roles import invitation_roles, primary_role
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.account import create_account
+from management.db.identity.custom_role import custom_roles_available
 from management.db.identity.group import add_user_to_group
 from management.db.identity.invitation import query_invitation_by_code
 from management.db.identity.roles import lock_tenants
@@ -57,6 +58,8 @@ def register_invited_account(email, encoded_password, code):
         if invite.status != "IN_USE" or invitation_usage(session, invite.invitation_id) >= invite.capacity:
             raise IncorrectInviteCodeException("Invitation capacity is exhausted")
         roles = invitation_roles(as_dict(invite))
+        if not custom_roles_available(session, invite.tenant_id, roles):
+            raise IncorrectInviteCodeException("Invitation role is no longer available")
         account = create_account(email, encoded_password, db_session=session)
         user_id = account["user_id"]
         member = insert_user_tenant(

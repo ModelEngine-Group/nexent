@@ -9,7 +9,6 @@ import { AlertTriangle } from "lucide-react";
 import { useCapacityCoverage } from "@/hooks/model/useCapacityCoverage";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useDeployment } from "@/components/providers/deploymentProvider";
-import { canManageModels } from "@/lib/auth";
 
 interface Props {
   onViewAll?: () => void;
@@ -17,12 +16,9 @@ interface Props {
 
 export default function ModelCapacityCoverageWidget({ onViewAll }: Props) {
   const { t } = useTranslation("common");
-  const { user } = useAuthorizationContext();
+  const { user, hasPermission } = useAuthorizationContext();
   const { isSpeedMode } = useDeployment();
-  const visibleToOperator = canManageModels(
-    user?.roles ?? user?.role,
-    isSpeedMode
-  );
+  const visibleToOperator = hasPermission("model:edit");
 
   const { coverage, isLoading } = useCapacityCoverage({
     enabled: visibleToOperator,

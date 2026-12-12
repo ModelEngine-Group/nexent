@@ -57,6 +57,7 @@ const AidpOntologyBindingDrawer: React.FC<AidpOntologyBindingDrawerProps> = ({
   const candidates = useMemo(
     () =>
       (kbQuery.data?.value ?? []).filter((kb) => {
+        if (kb.permission !== "EDIT") return false;
         const type = kb.bind_lib_type;
         const boundId = kb.bind_lib_id;
         const hasBinding =

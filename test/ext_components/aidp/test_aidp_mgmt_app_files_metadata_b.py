@@ -172,14 +172,14 @@ class TestChunkMetadataBatchEndpoints:
 class TestOntologyChunkMetadataEndpoints:
     """Ontology-domain chunk metadata export/import/unbind/tag-sync proxies."""
 
-    def _manager(self, user_role="SUPER_ADMIN"):
+    def _manager(self, user_role="ADMIN"):
         return (
             patch(
                 "ext_components.aidp.apps.aidp_ontology_validation.get_user_role_by_tenant",
                 return_value={user_role},
             ),
             patch(
-                "ext_components.aidp.apps.aidp_ontology_validation.has_any_role",
+                "ext_components.aidp.apps.aidp_ontology_validation.has_permission",
                 return_value=True,
             ),
         )
@@ -293,7 +293,7 @@ class TestOntologyChunkMetadataEndpoints:
     def test_ontology_chunk_metadata_rejects_non_manager(self):
         role_patch, _ = self._manager(user_role="USER")
         with role_patch, patch(
-            "ext_components.aidp.apps.aidp_ontology_validation.has_any_role",
+            "ext_components.aidp.apps.aidp_ontology_validation.has_permission",
             return_value=False,
         ):
             response = _client().post(

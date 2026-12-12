@@ -189,6 +189,14 @@ def test_roles_cannot_be_promoted_by_filters(service, role):
     service.catalog.candidates.assert_not_called()
 
 
+@pytest.mark.parametrize("role,expected", [("OPS", ["t"]), ("SU", ["t", "other"])])
+def test_omitted_tenant_preserves_authorized_scope(service, role, expected):
+    service.catalog.tenants.return_value = expected
+    actor = Actor("admin", "t", role)
+    assert authorize(service.catalog, actor) == expected
+    assert authorize(service.catalog, actor, "t") == ["t"]
+
+
 def test_foreign_scope_and_revoked_actor_are_rejected(service):
     with pytest.raises(QueryError) as exc:
         authorize(service.catalog, Actor("admin", "t", "OPS"), "other")

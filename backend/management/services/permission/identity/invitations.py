@@ -28,13 +28,19 @@ from contracts.errors.exceptions import (
     ValidationError,
 )
 from contracts.roles import (
+    CUSTOM_ROLE_PATTERN,
     has_any_role,
     invitation_roles,
     normalize_roles,
     roles_from_record,
 )
+
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.group import query_group_ids_by_user, query_groups
+from permissions.rbac import has_permission
+from permissions.roles import is_super_admin, is_tenant_admin
+from management.services.permission.identity.custom_roles import is_assignable_custom_role
+from management.db.identity.custom_role import role_names_for
 from management.db.identity.invitation import (
     add_invitation,
     count_invitation_usage,
@@ -85,12 +91,12 @@ def create_invitation_code(
     if not actor:
         raise UnauthorizedError("User not found")
     actor_roles = roles_from_record(actor)
-    if not has_any_role(actor_roles, {"SU", "ADMIN"}):
+    if not has_permission(actor_roles, "tenant.invite:create"):
         raise ForbiddenError("Not authorized to create invitations")
     special = code_type == ASSET_OWNER_INVITE_CODE_TYPE
     if special:
         require_asset_owner_enabled()
-        if not has_any_role(actor_roles, {"SU"}):
+        if not is_super_admin(actor_roles):
             raise UnauthorizedError("Asset owner invitations require platform administration")
         assigned = ("ASSET_OWNER",)
         if roles is not None and normalize_roles(roles) != assigned:
@@ -98,8 +104,13 @@ def create_invitation_code(
         tenant_id, group_ids = ASSET_OWNER_TENANT_ID, []
     else:
         assigned = invitation_roles({"roles": roles, "code_type": code_type})
+        # Custom roles of the tenant are assignable through invitations; the
+        # special identities stay limited to the asset-owner invitation path.
         normalize_roles(assigned, ordinary_only=True)
-        if not has_any_role(actor_roles, {"SU"}) and tenant_id != actor["tenant_id"]:
+        for role_code in assigned:
+            if role_code.startswith("R") and not is_assignable_custom_role(role_code, tenant_id):
+                raise ValueError("Invitation role does not exist in the tenant")
+        if not is_super_admin(actor_roles) and tenant_id != actor["tenant_id"]:
             raise ForbiddenError("Cannot invite users into another tenant")
         if roles is not None and code_type and code_type != "TENANT_INVITE":
             if invitation_roles({"code_type": code_type}) != assigned:
@@ -180,12 +191,12 @@ def update_invitation_code(invitation_id: int, updates: Dict[str, Any], user_id:
     if not invitation_info:
         raise NotFoundException(f"Invitation {invitation_id} not found")
 
-    if not has_any_role(user_role, {"SU"}) and invitation_info["tenant_id"] != user_info["tenant_id"]:
+    if not is_super_admin(user_role) and invitation_info["tenant_id"] != user_info["tenant_id"]:
         raise ForbiddenError("Cannot manage another tenant's invitations")
     code_type = invitation_info.get("code_type")
-    if code_type == ASSET_OWNER_INVITE_CODE_TYPE and not has_any_role(user_role, {"SU"}):
+    if code_type == ASSET_OWNER_INVITE_CODE_TYPE and not is_super_admin(user_role):
         raise UnauthorizedError(f"User role {user_role} not authorized to update invitation codes")
-    elif not has_any_role(user_role, {"SU", "ADMIN"}):
+    elif not has_permission(user_role, "tenant.invite:edit"):
         raise UnauthorizedError(f"User role {user_role} not authorized to update invitation codes")
 
     if "roles" in updates or "code_type" in updates:
@@ -236,12 +247,12 @@ def delete_invitation_code(invitation_id: int, user_id: str) -> bool:
     if not invitation_info:
         raise NotFoundException(f"Invitation {invitation_id} not found")
 
-    if not has_any_role(user_role, {"SU"}) and invitation_info["tenant_id"] != user_info["tenant_id"]:
+    if not is_super_admin(user_role) and invitation_info["tenant_id"] != user_info["tenant_id"]:
         raise ForbiddenError("Cannot manage another tenant's invitations")
     code_type = invitation_info.get("code_type")
-    if code_type == ASSET_OWNER_INVITE_CODE_TYPE and not has_any_role(user_role, {"SU"}):
+    if code_type == ASSET_OWNER_INVITE_CODE_TYPE and not is_super_admin(user_role):
         raise UnauthorizedError(f"User role {user_role} not authorized to delete invitation codes")
-    elif not has_any_role(user_role, {"SU", "ADMIN"}):
+    elif not has_permission(user_role, "tenant.invite:delete"):
         raise UnauthorizedError(f"User role {user_role} not authorized to delete invitation codes")
 
     with _managed_invitation(invitation_id, user_id) as (session, row):
@@ -537,7 +548,9 @@ def get_invitations_list(
 
     user_role = roles_from_record(user_info)
 
-    read_only = has_any_role(user_role, {"OPS"}) and not has_any_role(user_role, {"SU", "ADMIN"})
+    read_only = has_permission(user_role, "tenant.invite:view") and not has_permission(
+        user_role, "tenant.invite:edit"
+    )
 
     # Permission logic:
     # - If tenant_id is provided: ADMIN or SU can view that tenant's invitations
@@ -545,16 +558,16 @@ def get_invitations_list(
     if tenant_id is not None:
         # ASSET_OWNER_TENANT_ID virtual tenant_id is used for asset-owner invites (SU only)
         if tenant_id == ASSET_OWNER_TENANT_ID:
-            if not has_any_role(user_role, {"SU"}):
+            if not is_super_admin(user_role):
                 raise UnauthorizedError(f"User role {user_role} not authorized to view asset owner invitations")
-        elif not has_any_role(user_role, {"SU", "ADMIN", "OPS"}):
+        elif not has_permission(user_role, "tenant.invite:view"):
             raise UnauthorizedError(f"User role {user_role} not authorized to view invitation lists")
     else:
         # If no tenant_id specified, only SU can view all invitations
-        if not has_any_role(user_role, {"SU"}):
+        if not is_super_admin(user_role):
             raise UnauthorizedError(f"User role {user_role} not authorized to view all tenant invitations")
 
-    if not has_any_role(user_role, {"SU"}) and tenant_id != user_info["tenant_id"]:
+    if not is_super_admin(user_role) and tenant_id != user_info["tenant_id"]:
         raise ForbiddenError("Cannot list another tenant's invitations")
 
     # Query invitations with pagination
@@ -569,6 +582,15 @@ def get_invitations_list(
     # Normalize each invitation item in the list
     if result and "items" in result:
         result["items"] = [_normalize_invitation_data(item) for item in result["items"]]
+        role_ids = {
+            role for item in result["items"] for role in (item.get("roles") or [])
+        }
+        custom_role_ids = sorted(
+            role for role in role_ids if CUSTOM_ROLE_PATTERN.fullmatch(role)
+        )
+        names = role_names_for(custom_role_ids) if custom_role_ids else {}
+        for item in result["items"]:
+            item["role_names"] = names
         if read_only:
             for item in result["items"]:
                 item["invitation_code"] = ""
@@ -580,9 +602,9 @@ def _check_invitation_manager(actor, tenant_id, special=False):
     if not actor:
         raise ForbiddenError("Acting user is unavailable")
     roles = roles_from_record(actor)
-    if has_any_role(roles, {"SU"}):
+    if is_super_admin(roles):
         return
-    if special or not has_any_role(roles, {"ADMIN"}) or actor["tenant_id"] != tenant_id:
+    if special or not is_tenant_admin(roles) or actor["tenant_id"] != tenant_id:
         raise ForbiddenError("Not authorized to manage these invitations")
 
 

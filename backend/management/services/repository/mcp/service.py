@@ -4,8 +4,8 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, FrozenSet, List, Tuple
 
+from permissions.rbac import has_permission
 from contracts.constants.constants import (
-    CAN_EDIT_ALL_USER_ROLES,
     EVENT_TYPE_REPOSITORY_REVIEW_PENDING,
     RESOURCE_TYPE_MCP_REPOSITORY,
     STATUS_NOT_SHARED,
@@ -21,7 +21,8 @@ from contracts.errors.exceptions import (
     McpValidationError,
     UnauthorizedError,
 )
-from contracts.roles import has_any_role, roles_from_record
+from contracts.roles import roles_from_record
+from permissions.roles import is_super_admin
 from management.db.repository_transactions import repository_transaction
 from management.db.identity.group import query_group_ids_by_user
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
@@ -63,9 +64,6 @@ def get_mcp_record_by_id_and_tenant(*args, **kwargs):
 
     return remote_mcp_db.get_mcp_record_by_id_and_tenant(*args, **kwargs)
 
-ADMIN_ROLES = {"ADMIN", "SUPER_ADMIN", "SU"}
-SUPER_ADMIN_ROLES = {"SUPER_ADMIN", "SU"}
-
 # ---------------------------------------------------------------------------
 # State machine transitions (following Agent Repository pattern)
 # ---------------------------------------------------------------------------
@@ -103,9 +101,9 @@ def _get_mcp_review_admin_scope(user_id: str, tenant_id: str) -> str | None:
     """Return tenant scope for review queries. None means no scope (SU sees all)."""
     user_tenant = get_user_tenant_by_user_id(user_id)
     user_role = roles_from_record(user_tenant or {})
-    if not has_any_role(user_role, ADMIN_ROLES):
+    if not has_permission(user_role, "mcp_market:audit"):
         raise UnauthorizedError("Only administrators can review MCP submissions")
-    if has_any_role(user_role, SUPER_ADMIN_ROLES):
+    if is_super_admin(user_role):
         return None
     return tenant_id
 
@@ -205,22 +203,31 @@ def _validate_market_status_transition(
     """
     transition = (current_status, new_status)
 
-    if has_any_role(user_role, {'SU'}):
+    if is_super_admin(user_role):
         if transition not in _SU_TRANSITIONS:
             raise ValueError(
                 f"Invalid status transition from '{current_status}' to '{new_status}'"
             )
         return None
 
-    if has_any_role(user_role, {'ADMIN','DEV'}):
+    # Reviewers only need the audit point; they can approve or reject pending
+    # submissions in their tenant but cannot take down other publishers' work.
+    if has_permission(user_role, "mcp_market:audit"):
         if record.get("tenant_id") != tenant_id:
             raise UnauthorizedError("Not authorized to update this marketplace listing")
-        if has_any_role(user_role, {'DEV'}) and not has_any_role(user_role, {'ADMIN'}) and record.get("user_id") != user_id:
+        if transition in _ADMIN_REVIEW_TRANSITIONS:
+            return None
+        if not (
+            has_permission(user_role, "mcp_market:edit")
+            or has_permission(user_role, "mcp_market:create")
+        ):
             raise UnauthorizedError("Not authorized to update this marketplace listing")
 
-        # ADMIN can also act as reviewer
-        if has_any_role(user_role, {'ADMIN'}) and transition in _ADMIN_REVIEW_TRANSITIONS:
-            return None
+    if has_permission(user_role, "mcp_market:edit") or has_permission(user_role, "mcp_market:create"):
+        if record.get("tenant_id") != tenant_id:
+            raise UnauthorizedError("Not authorized to update this marketplace listing")
+        if not has_permission(user_role, "mcp_market:full_scope") and record.get("user_id") != user_id:
+            raise UnauthorizedError("Not authorized to update this marketplace listing")
 
         if transition not in _PUBLISHER_TRANSITIONS:
             raise ValueError(
@@ -257,7 +264,7 @@ async def list_community_mcp_services(
     """List shared (approved) community MCP services scoped to a tenant with permission filtering."""
     user_role = _get_user_role(user_id)
     user_group_ids = None
-    if not has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES):
+    if not has_permission(user_role, "mcp:full_scope"):
         try:
             user_group_ids = list(query_group_ids_by_user(user_id) or [])
         except Exception as e:
@@ -272,7 +279,7 @@ async def list_community_mcp_services(
         transport_type=transport_type,
         cursor=cursor,
         limit=limit,
-        user_id=user_id if not has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES) else None,
+        user_id=user_id if not has_permission(user_role, "mcp:full_scope") else None,
         user_group_ids=user_group_ids,
     )
     if sort_by_published_time:
@@ -464,8 +471,8 @@ async def update_community_mcp_service(
         raise McpNotFoundError("Market MCP record not found")
 
     user_role = _get_user_role(user_id)
-    if (not has_any_role(user_role, {"ADMIN", "DEV"}) or current.get("tenant_id") != tenant_id
-            or (not has_any_role(user_role, {"ADMIN"}) and current.get("user_id") != user_id)):
+    if (not (has_permission(user_role, "mcp_market:create") or has_permission(user_role, "mcp_market:edit")) or current.get("tenant_id") != tenant_id
+            or (not has_permission(user_role, "mcp_market:full_scope") and current.get("user_id") != user_id)):
         raise UnauthorizedError("Not authorized to update this marketplace listing")
 
     existing_config_json = (
@@ -690,7 +697,7 @@ async def approve_community_mcp_service(
 ) -> None:
     """Approve: pending_review -> shared."""
     user_role = _get_user_role(user_id)
-    if not has_any_role(user_role, ADMIN_ROLES):
+    if not has_permission(user_role, "mcp_market:audit"):
         raise UnauthorizedError("Only administrators can approve MCP submissions")
     await change_mcp_market_status(
         tenant_id=tenant_id,
@@ -710,7 +717,7 @@ async def reject_community_mcp_service(
 ) -> None:
     """Reject: pending_review -> rejected."""
     user_role = _get_user_role(user_id)
-    if not has_any_role(user_role, ADMIN_ROLES):
+    if not has_permission(user_role, "mcp_market:audit"):
         raise UnauthorizedError("Only administrators can reject MCP submissions")
     await change_mcp_market_status(
         tenant_id=tenant_id,

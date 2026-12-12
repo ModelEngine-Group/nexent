@@ -159,8 +159,10 @@ def view_app(monkeypatch):
     app.include_router(monitoring.ops_router)
     app.state.monitoring = object()
     app.dependency_overrides[authenticate] = lambda: CurrentUser("operator", "a", "OPS")
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {"OPS": {"ops.dashboard:read"}, "SU": {"ops.dashboard:read"}})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    permitted = frozenset({"ops.dashboard:read"})
+    monkeypatch.setattr(
+        rbac, "_points_for", lambda roles_arg, tenant_id=None: permitted
+    )
     items = [{"tenant_id": "a", "agent_id": number, "name": f"internal-{number}", "display_name": "Visible",
               "metrics": {"execution_count": number // 2, "avg_duration_ms": number * 10}}
              for number in range(1, 9)]

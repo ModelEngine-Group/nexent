@@ -161,6 +161,9 @@ def client():
     app = FastAPI()
     app.add_middleware(ExceptionHandlerMiddleware)
     app.include_router(agent_evaluation_app.router)
+    from permissions.depends import authenticate
+    from permissions.models import CurrentUser
+    app.dependency_overrides[authenticate] = lambda: CurrentUser("u1", "t1", "DEV")
     from fastapi.testclient import TestClient
 
     return TestClient(app)
@@ -208,6 +211,17 @@ def _mock_impls(**overrides):
 
 
 class TestCreateEvaluation:
+    def test_create_requires_model_use(self, client):
+        from permissions.depends import authenticate
+        from permissions.models import CurrentUser
+
+        app = _mock_impls()
+        client.app.dependency_overrides[authenticate] = lambda: CurrentUser("u1", "t1", "OPS")
+        response = client.post("/agent-evaluations", json={"agent_id": 1, "judge_model_id": 2, "query_count": 5})
+        assert response.status_code == 403
+        assert "model:use" in response.json()["detail"]
+        app.create_agent_evaluation_run_impl.assert_not_called()
+
     def test_creates_run_with_set(self, client):
         app = _mock_impls()
         response = client.post(

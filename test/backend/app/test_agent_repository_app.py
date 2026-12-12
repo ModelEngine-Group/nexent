@@ -653,7 +653,7 @@ def test_update_agent_repository_status_api_success(mocker, mock_auth_header):
 
 
 def test_update_agent_repository_status_api_unauthorized(mocker, mock_auth_header):
-    """Test update_agent_repository_status_api maps UnauthorizedError to 401."""
+    """Test update_agent_repository_status_api maps authorization denial to 403."""
     mock_get_user_id = mocker.patch(
         "management.api.agent.agent_repository.get_current_user_id"
     )
@@ -670,7 +670,7 @@ def test_update_agent_repository_status_api_unauthorized(mocker, mock_auth_heade
         json={"status": "pending_review"},
     )
 
-    assert response.status_code == 401
+    assert response.status_code == 403
     assert response.json()["detail"] == "Not authorized"
 
 

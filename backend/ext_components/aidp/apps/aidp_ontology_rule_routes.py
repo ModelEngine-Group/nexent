@@ -12,7 +12,8 @@ from fastapi import APIRouter, Path, Query, Request
 from fastapi.responses import JSONResponse
 from nexent.core.concurrency import run_blocking
 
-from ext_components.aidp.apps.aidp_mgmt_common import _auth, _credentials
+from ext_components.aidp.apps.aidp_ontology_validation import _ontology_auth
+from ext_components.aidp.apps.aidp_mgmt_common import _credentials
 from ext_components.aidp.apps.aidp_ontology_common import (
     _rule_summary,
 )
@@ -21,7 +22,6 @@ from ext_components.aidp.apps.aidp_ontology_models import (
 )
 from ext_components.aidp.apps.aidp_ontology_validation import (
     _domain_id_path,
-    _require_ontology_manager,
 )
 from ext_components.aidp.services.aidp_ontology_rule_service import (
     count_ontology_rules_impl,
@@ -46,7 +46,7 @@ async def list_ontology_rules(
     size: Annotated[int, Query(ge=1, le=100)] = 20,
     enabled_only: Annotated[bool, Query()] = False,
 ) -> JSONResponse:
-    await _auth(request)
+    await _ontology_auth(request, "view")
     server_url, api_key = _credentials()
     result = await run_blocking(
         "aidp-ontology-rule-list",
@@ -69,7 +69,7 @@ async def count_ontology_rules(
     request: Request,
     domain_id: Annotated[str, _domain_id_path()],
 ) -> JSONResponse:
-    await _auth(request)
+    await _ontology_auth(request, "view")
     server_url, api_key = _credentials()
     count = await run_blocking(
         "aidp-ontology-rule-count",
@@ -89,8 +89,7 @@ async def create_ontology_rule(
     domain_id: Annotated[str, _domain_id_path()],
     body: OntologyRulePayload,
 ) -> JSONResponse:
-    user_id, tenant_id = await _auth(request)
-    _require_ontology_manager(user_id, tenant_id)
+    await _ontology_auth(request, "edit")
     server_url, api_key = _credentials()
     result = await run_blocking(
         "aidp-ontology-rule-create",
@@ -111,7 +110,7 @@ async def get_ontology_rule(
     domain_id: Annotated[str, _domain_id_path()],
     rule_id: Annotated[str, Path(..., min_length=1, max_length=64)],
 ) -> JSONResponse:
-    await _auth(request)
+    await _ontology_auth(request, "view")
     server_url, api_key = _credentials()
     result = await run_blocking(
         "aidp-ontology-rule-get",
@@ -133,8 +132,7 @@ async def update_ontology_rule(
     rule_id: Annotated[str, Path(..., min_length=1, max_length=64)],
     body: OntologyRulePayload,
 ) -> JSONResponse:
-    user_id, tenant_id = await _auth(request)
-    _require_ontology_manager(user_id, tenant_id)
+    await _ontology_auth(request, "edit")
     server_url, api_key = _credentials()
     result = await run_blocking(
         "aidp-ontology-rule-update",
@@ -156,8 +154,7 @@ async def delete_ontology_rule(
     domain_id: Annotated[str, _domain_id_path()],
     rule_id: Annotated[str, Path(..., min_length=1, max_length=64)],
 ) -> JSONResponse:
-    user_id, tenant_id = await _auth(request)
-    _require_ontology_manager(user_id, tenant_id)
+    await _ontology_auth(request, "edit")
     server_url, api_key = _credentials()
     await run_blocking(
         "aidp-ontology-rule-delete",

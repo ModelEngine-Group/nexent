@@ -1,0 +1,274 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Unit tests for custom role validation and persistence helpers."""
+
+import logging
+from contextlib import nullcontext
+from types import SimpleNamespace
+
+import pytest
+
+from contracts.errors.exceptions import ForbiddenError, NotFoundException, ValidationError
+from management.db.identity.models import Role
+from management.services.permission.identity import custom_roles
+
+
+def test_split_permission_accepts_catalog_points_and_ignores_unknown(caplog):
+    assert custom_roles._split_permission("kb:edit") == ("kb", "edit")
+    assert custom_roles._split_permission("tenant.invite:create") == ("tenant.invite", "create")
+    with caplog.at_level(logging.WARNING):
+        assert custom_roles._split_permission("kb:read") is None
+    assert "Ignoring unknown permission point" in caplog.text
+
+
+class FakeQuery:
+    def filter(self, *args, **kwargs):
+        return self
+
+    def delete(self):
+        return 0
+
+
+class FakeSession:
+    def __init__(self):
+        self.added = []
+
+    def query(self, model):
+        return FakeQuery()
+
+    def add(self, row):
+        self.added.append(row)
+
+
+def test_save_permissions_skips_unknown_points_and_writes_menus(caplog):
+    session = FakeSession()
+    custom_roles._save_permissions(
+        session,
+        "R10001",
+        "tenant-a",
+        ["kb:view", "kb:read", " KB:VIEW "],
+        ["/knowledges", "/knowledges", "/memory", "/unknown-page"],
+    )
+    resources = [row for row in session.added if row.permission_category == "RESOURCE"]
+    menus = [row for row in session.added if row.permission_category == "VISIBILITY"]
+    assert len(resources) == 1
+    assert {(row.permission_type, row.permission_subtype) for row in resources} == {("kb", "view")}
+    assert {row.permission_subtype for row in menus} == {"/knowledges", "/memory"}
+    assert "Ignoring unknown menu route /unknown-page" in caplog.text
+    assert all(row.tenant_id == "tenant-a" for row in session.added)
+
+
+def test_role_detail_returns_rows_for_ordinary_builtin(monkeypatch):
+    monkeypatch.setattr(
+        custom_roles,
+        "get_role_permission_rows",
+        lambda role_id: [
+            {"permission_category": "RESOURCE", "permission_type": "kb", "permission_subtype": "view"},
+            {"permission_category": "VISIBILITY", "permission_subtype": "/knowledges"},
+        ],
+    )
+    detail = custom_roles._role_detail({"role_id": "DEV", "is_builtin": True})
+    assert detail["permissions"] == ["kb:view"]
+    assert detail["menus"] == ["/knowledges"]
+    assert detail["simplified"] is False
+
+
+@pytest.mark.parametrize("role_id", ["ADMIN", "OPS"])
+def test_role_detail_is_simplified_for_admin_and_ops(role_id, monkeypatch):
+    called = []
+    monkeypatch.setattr(
+        custom_roles,
+        "get_role_permission_rows",
+        lambda role: called.append(role) or [],
+    )
+    detail = custom_roles._role_detail({"role_id": role_id, "is_builtin": True})
+    assert detail["simplified"] is True
+    assert detail["permissions"] == [] and detail["menus"] == []
+    assert called == []
+
+
+def test_role_manager_rules():
+    custom_roles._require_role_manager(["ADMIN"], "tenant-a", "tenant-a")
+    custom_roles._require_role_manager(["SU"], "tenant-b", "tenant-a")
+    with pytest.raises(ForbiddenError):
+        custom_roles._require_role_manager(["DEV"], "tenant-a", "tenant-a")
+    with pytest.raises(ForbiddenError):
+        custom_roles._require_role_manager(["R10001"], "tenant-a", "tenant-a")
+    with pytest.raises(ForbiddenError):
+        custom_roles._require_role_manager(["ADMIN"], "tenant-b", "tenant-a")
+
+
+def test_role_record_payload_exposes_audit_fields_and_user_count():
+    from management.db.identity.custom_role import _role_to_dict
+
+    role = Role(
+        role_id="R10001",
+        tenant_id="tenant-a",
+        role_name="内容审核员",
+        description="审核内容",
+        is_builtin=False,
+        delete_flag="N",
+    )
+    payload = _role_to_dict(role, user_count=3)
+    assert payload["role_id"] == "R10001"
+    assert payload["user_count"] == 3
+    assert "delete_flag" not in payload
+    assert "create_time" in payload and "update_time" in payload
+
+@pytest.fixture
+def transaction(mocker):
+    db = mocker.Mock()
+    db.get.return_value = SimpleNamespace(role_id="R10001", tenant_id="t", description="", is_builtin=False, delete_flag="N")
+    mocker.patch.object(custom_roles, "get_db_session", return_value=nullcontext(db))
+    mocker.patch.object(custom_roles, "refresh_permissions")
+    mocker.patch.object(custom_roles, "api_only_account", return_value=False)
+    mocker.patch.object(custom_roles, "write_roles")
+    mocker.patch.object(custom_roles, "locked_members", return_value={
+        "a": {"user_id": "a", "tenant_id": "t", "roles": ["USER"]},
+        "b": {"user_id": "b", "tenant_id": "t", "roles": ["DEV", "R10001"]},
+        "c": {"user_id": "c", "tenant_id": "other", "roles": ["DEV"]},
+        "d": {"user_id": "d", "tenant_id": "t", "roles": ["R10001"]},
+        "su": {"user_id": "su", "tenant_id": "t", "roles": ["SU"]},
+    })
+    return db
+
+
+def test_bind_preserves_other_roles_deduplicates_and_reports_skips(transaction):
+    result = custom_roles.bind_role_users("ADMIN", "R10001", "t", "actor", "t", ["a", "a", "b", "c", "su"])
+    assert result["bound"] == ["a"]
+    assert result["skipped"] == ["b"]
+    assert [item["user_id"] for item in result["failed"]] == ["c", "su"]
+    custom_roles.write_roles.assert_called_once()
+    assert custom_roles.write_roles.call_args.args[2] == ("USER", "R10001")
+
+
+@pytest.mark.parametrize("case,error", [("builtin", ForbiddenError), ("deleted", NotFoundException),
+                                        ("foreign", NotFoundException), ("missing", NotFoundException)])
+def test_only_active_local_custom_roles_are_mutable(transaction, case, error):
+    record = transaction.get.return_value
+    if case == "missing":
+        transaction.get.return_value = None
+    elif case == "deleted":
+        record.delete_flag = "Y"
+    elif case == "builtin":
+        record.is_builtin = True
+    else:
+        record.tenant_id = "elsewhere"
+    for operation, arg in [(custom_roles.bind_role_users, ["a"]), (custom_roles.unbind_role_user, "b")]:
+        with pytest.raises(error):
+            operation("ADMIN", "R10001", "t", "actor", "t", arg)
+    custom_roles.write_roles.assert_not_called()
+
+
+def test_unbind_keeps_another_role_and_ignores_missing_assignment(transaction):
+    for member, expected in [("b", ["DEV"]), ("a", ["USER"])]:
+        result = custom_roles.unbind_role_user("ADMIN", "R10001", "t", "actor", "t", member)
+        assert result == {"user_id": member, "roles": expected}
+    custom_roles.write_roles.assert_called_once()
+    assert custom_roles.write_roles.call_args.args[2] == ["DEV"]
+    with pytest.raises(ValidationError, match="at least one"):
+        custom_roles.unbind_role_user("ADMIN", "R10001", "t", "actor", "t", "d")
+    with pytest.raises(NotFoundException):
+        custom_roles.unbind_role_user("ADMIN", "R10001", "t", "actor", "t", "c")
+
+
+def test_virtual_member_cannot_receive_an_additional_role(transaction):
+    custom_roles.api_only_account.return_value = True
+    result = custom_roles.bind_role_users("ADMIN", "R10001", "t", "actor", "t", ["a"])
+    assert result["failed"][0]["user_id"] == "a"
+    custom_roles.write_roles.assert_not_called()
+
+
+def test_delete_checks_usage_in_the_write_transaction(transaction, mocker):
+    used = mocker.patch.object(custom_roles, "role_is_in_use", return_value=True)
+    with pytest.raises(ValidationError, match="in use"):
+        custom_roles.delete_role("ADMIN", "R10001", "t", "actor", "t")
+    used.assert_called_once_with(transaction, "R10001", "t")
+    assert transaction.get.return_value.delete_flag == "N"
+    custom_roles.refresh_permissions.assert_not_called()
+    used.return_value = False
+    custom_roles.delete_role("ADMIN", "R10001", "t", "actor", "t")
+    assert transaction.get.return_value.delete_flag == "Y"
+    transaction.query.return_value.filter.return_value.delete.assert_called_once()
+    custom_roles.refresh_permissions.assert_called_once()
+
+
+@pytest.mark.parametrize("name", ["  ", "x" * 51, "a<b", "a>b", "a\nb"])
+def test_invalid_name_prevents_creation(transaction, name):
+    with pytest.raises(ValidationError):
+        custom_roles.create_role("ADMIN", "t", "actor", "t", role_name=name, description=None,
+                                 permissions=[], menus=[], user_ids=[])
+    transaction.add.assert_not_called()
+
+
+def test_create_with_members_and_cap(transaction, mocker):
+    duplicate = mocker.patch.object(custom_roles, "custom_role_name_exists_in_session", return_value=True)
+    count = mocker.patch.object(custom_roles, "count_custom_roles_in_session", return_value=50)
+    mocker.patch.object(custom_roles, "next_custom_role_id", return_value="R10001")
+    mocker.patch.object(custom_roles, "_load_role", return_value={"role_id": "R10001"})
+
+    def create():
+        return custom_roles.create_role(
+            "ADMIN", "t", "actor", "t", role_name=" " + "x" * 50, description=None,
+            permissions=["model:use"], menus=[], user_ids=["a", "a"],
+        )
+
+    with pytest.raises(ValidationError, match="already exists"):
+        create()
+    duplicate.return_value = False
+    with pytest.raises(ValidationError, match="limit"):
+        create()
+    transaction.add.assert_not_called()
+    count.return_value = 49
+    assert create()["role_id"] == "R10001"
+    assert transaction.add.call_args_list[0].args[0].role_name == "x" * 50
+    custom_roles.write_roles.assert_called_once()
+    custom_roles.refresh_permissions.assert_called_once()
+
+
+def test_partial_update_preserves_hidden_menu(transaction, mocker):
+    mocker.patch.object(custom_roles, "get_role_record", return_value={
+        "role_id": "R10001", "role_name": "editor", "is_builtin": False,
+    })
+    mocker.patch.object(custom_roles, "get_role_permission_rows", return_value=[
+        {"permission_category": "VISIBILITY", "permission_subtype": "/agents"},
+    ])
+    mocker.patch.object(custom_roles, "custom_role_name_exists_in_session", return_value=False)
+    save = mocker.patch.object(custom_roles, "_save_permissions")
+    custom_roles.update_role("ADMIN", "R10001", "t", "actor", "t", role_name=None, description=None,
+                             permissions=["kb:view"], menus=None)
+    save.assert_called_once_with(transaction, "R10001", "t", ["kb:view"], ["/agents"])
+    assert transaction.get.return_value.update_time is not None
+    custom_roles.refresh_permissions.assert_called_once()
+
+
+@pytest.mark.parametrize("record,error", [
+    (None, NotFoundException),
+    ({"is_builtin": True}, ForbiddenError),
+    ({"is_builtin": False, "role_name": "Editor"}, ValidationError),
+])
+def test_rejected_update_never_publishes(transaction, mocker, record, error):
+    mocker.patch.object(custom_roles, "get_role_record", return_value=record)
+    mocker.patch.object(custom_roles, "custom_role_name_exists_in_session", return_value=True)
+    with pytest.raises(error):
+        custom_roles.update_role("ADMIN", "R10001", "t", "actor", "t", role_name="Taken",
+                                 description=None, permissions=[], menus=[])
+    transaction.add.assert_not_called()
+    custom_roles.refresh_permissions.assert_not_called()
+
+
+def test_menu_only_update_preserves_permission_and_allows_clear(transaction, mocker):
+    mocker.patch.object(custom_roles, "get_role_record", return_value={
+        "role_id": "R10001", "role_name": "Editor", "is_builtin": False,
+    })
+    mocker.patch.object(custom_roles, "get_role_permission_rows", return_value=[
+        {"permission_category": "RESOURCE", "permission_type": "kb", "permission_subtype": "view"},
+        {"permission_category": "VISIBILITY", "permission_subtype": "/agents"},
+    ])
+    mocker.patch.object(custom_roles, "custom_role_name_exists_in_session", return_value=False)
+    save = mocker.patch.object(custom_roles, "_save_permissions")
+    custom_roles.update_role("ADMIN", "R10001", "t", "actor", "t", role_name=" New ",
+                             description="about", permissions=None, menus=[])
+    save.assert_called_once_with(transaction, "R10001", "t", ["kb:view"], [])
+    assert transaction.get.return_value.role_name == "New"
+    assert transaction.get.return_value.description == "about"
+    custom_roles.refresh_permissions.assert_called_once()

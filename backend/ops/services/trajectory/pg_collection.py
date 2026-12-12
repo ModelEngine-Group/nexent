@@ -4,6 +4,7 @@
 import json
 from datetime import UTC, datetime
 
+from permissions.roles import is_super_admin
 from .access import authorize
 from .primitives import QueryError, fingerprint
 from .versions import apply_builtin_versions
@@ -59,7 +60,7 @@ def records(
         apply_builtin_versions(service.catalog, page_tenants, items)
         service.execution_catalog.validate(page_tenants, items)
     summary = service.execution_catalog.statistics(
-        tenants, global_scope=actor.role == "SU" and not filters.get("tenant_id")
+        tenants, global_scope=is_super_admin(actor.role) and not filters.get("tenant_id")
     )
     if authorize(service.catalog, actor, filters.get("tenant_id")) != tenants:
         raise QueryError("snapshot_reset", 409)
