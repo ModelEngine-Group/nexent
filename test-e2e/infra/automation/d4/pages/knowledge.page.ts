@@ -132,7 +132,8 @@ export class KnowledgePage {
   }
 
   async retrieve(query: string, expectedMarker: string): Promise<{ status: number; body: unknown }> {
-    await this.page.getByRole("button", { name: "分片详情", exact: true }).click();
+    // The tab searches the entire knowledge base. Row actions limit results to one document.
+    await this.page.getByRole("tab", { name: /^分片详情(?:\s*\d+)?$/ }).click();
     const input = this.page.getByPlaceholder("召回检索...");
     await expect(input).toBeVisible();
     const responsePromise = this.page.waitForResponse(
