@@ -1,5 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import { hasRole } from "@/lib/roles";
+import { isOrdinaryUser } from "@/lib/roles";
 
 import React, {
   useCallback,
@@ -310,7 +310,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
   const { user } = useAuthorizationContext();
   const { isReady: permissionsReady, can } = usePermission();
   const tenantId = user?.tenantId || null;
-  const showPersonalCapacity = hasRole(user, "USER");
+  const showPersonalCapacity = isOrdinaryUser(user);
   const quotaMap = useMemo(() => {
     const map = new Map<string, KBQuotaStatus>();
     quotaUsage?.breakdown?.forEach((quota) => {
@@ -717,13 +717,13 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
               {t("knowledgeBase.button.dataMateConfig")}
             </Button>
           )}
-          <Button
+          {permissionsReady && can("kb:create") && can("model:use") && (<Button
             type="primary"
             icon={<Plus className="size-4" aria-hidden />}
             onClick={onCreateNew}
           >
             {t("knowledgeBase.card.create")}
-          </Button>
+          </Button>)}
         </div>
       </div>
       {tagFilterChips.length > 0 && (
@@ -991,7 +991,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                         ) : (
                           <KnowledgeValueTags values={kb.tags ?? []} />
                         )}
-                        <Can permission="group:read">
+                        <Can permission="group:view">
                           {kb.ingroup_permission !== "PRIVATE" &&
                             groupNames.slice(0, 2).map((groupName) => (
                               <span

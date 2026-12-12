@@ -2,6 +2,7 @@
 
 "use client";
 
+import { usePermission } from "@/hooks/permission/usePermission";
 import React, { useMemo, useState } from "react";
 import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmModal";
 import { useTranslation } from "react-i18next";
@@ -27,10 +28,8 @@ import {
   SettingOutlined,
 } from "@ant-design/icons";
 
-import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
-import { AIDP_ONTOLOGY_MANAGER_ROLES } from "@/ext_components/aidp/shared/utils/aidpOntologyRoles";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
 import { ruleOperatorLabel } from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
@@ -71,8 +70,8 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
   const confirm = useConfirmModal();
   const scope = useAidpQueryScope();
   const queryClient = useQueryClient();
-  const { user, isAuthzReady } = useAuthorizationContext();
-  const canManage = !!user && AIDP_ONTOLOGY_MANAGER_ROLES.has(user.role) && isAuthzReady;
+  const { can } = usePermission();
+  const canManage = can("aidp_ontology:edit");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState("");

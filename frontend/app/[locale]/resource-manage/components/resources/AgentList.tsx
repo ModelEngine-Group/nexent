@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
-import { hasRole } from "@/lib/roles";
+import { isSuperAdmin } from "@/lib/roles";
 
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -77,7 +77,7 @@ export default function AgentList({
   const { t } = useTranslation("common");
   const { message } = App.useApp();
   const { user } = useAuthorizationContext();
-  const canManageOfficialAgents = hasRole(user, "SU");
+  const canManageOfficialAgents = isSuperAdmin(user);
   const [form] = Form.useForm();
   const queryClient = useQueryClient();
 

@@ -96,8 +96,8 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
     );
     return (detail.group_ids || []).map((id) => names.get(id) || UNKNOWN);
   }, [detail.group_ids, groupOptions]);
-  const canEdit = detail.permission === "EDIT";
-  const canDeleteKb = canEdit && can("kb:delete");
+  const canEdit = detail.permission === "EDIT" && can("aidp_kb:edit");
+  const canDeleteKb = detail.permission === "EDIT" && can("aidp_kb:delete");
   const isAvailable =
     detail.resource_status !== "UNAVAILABLE" &&
     detail.resource_status !== "ORPHANED";
@@ -252,10 +252,10 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
             key: "information",
             label: t("aidpKnowledge.detailTabInformation"),
           },
-          {
+          ...(can("aidp_ontology:view") ? [{
             key: "ontology",
             label: t("aidpKnowledge.detailTabOntology"),
-          },
+          }] : []),
           {
             key: "sensitive-words",
             label: t("aidpKnowledge.detailTabSensitiveWords"),
@@ -297,7 +297,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
         />
       )}
 
-      {activeTab === "ontology" && (
+      {activeTab === "ontology" && can("aidp_ontology:view") && (
         <AidpKnowledgeOntologyTab
           bindingId={detail.bind_lib_id}
           bindingType={detail.bind_lib_type}

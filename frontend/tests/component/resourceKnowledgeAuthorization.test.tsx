@@ -85,8 +85,8 @@ const response = {
     role: "ADMIN",
     tenantId: "tenant",
     groupIds: [],
-    permissions: ["kb.capacity:read", "kb.capacity:manage"],
-    accessibleRoutes: ["/resource-manage"],
+    permissions: ["kb:full_scope"],
+    accessiblePages: ["/resource-manage"],
   },
 };
 

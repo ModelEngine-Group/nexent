@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import React, { useState, useRef, useEffect, useMemo } from "react";
@@ -187,7 +189,7 @@ export function KnowledgeBaseEditModal({
           <Input placeholder={t("tenantResources.knowledgeBase.enterName")} />
         </Form.Item>
 
-        <Can permission="kb.groups:read">
+        <Can permission="kb:view">
           <Form.Item
             name="ingroup_permission"
             label={t("tenantResources.knowledgeBase.permission")}
@@ -221,7 +223,7 @@ export function KnowledgeBaseEditModal({
           </Form.Item>
         </Can>
 
-        <Can permission="group:read">
+        <Can permission="group:view">
           <Form.Item
             name="group_ids"
             label={t("tenantResources.knowledgeBase.groupNames")}

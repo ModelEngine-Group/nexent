@@ -20,7 +20,10 @@ const api = vi.hoisted(() => ({
 vi.mock("../../services/modelProfileService", () => api);
 const auth = vi.hoisted(() => ({ role: "ADMIN" }));
 vi.mock("../../components/providers/AuthorizationProvider", () => ({
-  useAuthorizationContext: () => ({ user: { role: auth.role } }),
+  useAuthorizationContext: () => ({
+    user: { role: auth.role },
+    hasPermission: () => ["ADMIN", "SU"].includes(auth.role),
+  }),
 }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),

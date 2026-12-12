@@ -23,6 +23,9 @@ vi.mock("@/hooks/model/useCapacityCoverage", () => ({
 vi.mock("@/hooks/useConfirmModal", () => ({
   useConfirmModal: () => ({ confirm: vi.fn() }),
 }));
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({ hasPermission: () => true }),
+}));
 vi.mock("@/services/modelService", () => ({
   modelService: {
     getManageTenantModels: vi.fn(),

@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 "use client";
-import { hasRole } from "@/lib/roles";
 
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Modal, Spin } from "antd";
@@ -22,7 +21,7 @@ export function ModelOutletEditDialog({
   onSuccess,
 }: EditProps) {
   const { t } = useTranslation();
-  const { user } = useAuthorizationContext();
+  const { user, hasPermission } = useAuthorizationContext();
   const outlet = useQuery({
     queryKey: ["model-outlet-edit", modelId],
     queryFn: ({ signal }) => getModelOutlet(modelId, signal),
@@ -39,7 +38,7 @@ export function ModelOutletEditDialog({
     (!("reviewed_revision" in migration) ||
       typeof migration.reviewed_revision !== "number" ||
       migration.reviewed_revision <= 0);
-  const admin = hasRole(user, "SU", "ADMIN");
+  const admin = hasPermission("model:edit");
   return (
     <Modal
       open

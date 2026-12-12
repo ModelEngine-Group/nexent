@@ -2,6 +2,7 @@
 
 "use client";
 
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import React, { useEffect, useMemo, useState } from "react";
 import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmModal";
 import { useTranslation } from "react-i18next";
@@ -19,10 +20,8 @@ import {
 } from "antd";
 import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 
-import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
-import { AIDP_ONTOLOGY_MANAGER_ROLES } from "@/ext_components/aidp/shared/utils/aidpOntologyRoles";
 import {
   AIDP_METADATA_DEFAULT_PAGE_SIZE,
   AIDP_METADATA_PAGE_SIZE_OPTIONS,
@@ -70,12 +69,12 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
   const confirm = useConfirmModal();
   const scope = useAidpQueryScope();
   const queryClient = useQueryClient();
-  const { user, isAuthzReady } = useAuthorizationContext();
-  const canManage =
-    !!user && AIDP_ONTOLOGY_MANAGER_ROLES.has(user.role) && isAuthzReady;
+  const { hasPermission, isAuthzReady } = useAuthorizationContext();
+  const can = (point: string) => isAuthzReady && hasPermission(point);
+  const canManage = can("aidp_ontology:edit");
   const [editForm] = Form.useForm<MetadataFieldFormValues>();
   const [createForm] = Form.useForm<MetadataFieldFormValues>();
-  const [createOpen, setCreateOpen] = useState(autoOpenCreate);
+  const [createOpen, setCreateOpen] = useState(canManage && autoOpenCreate);
   const [editing, setEditing] = useState<AidpOntologyMetadataField | null>(
     null
   );

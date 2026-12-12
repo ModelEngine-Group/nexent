@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
-import { hasRole } from "@/lib/roles";
+import { usePermission } from "@/hooks/permission/usePermission";
 import { REPOSITORY_OWNERSHIP_FILTERS } from "@/const/resourceRepository";
 
 import RepositorySearchBar from "./components/RepositorySearchBar";
@@ -57,8 +57,9 @@ export function AgentSpace({ active }: { active: boolean }) {
   const displayName = useUserDisplayName();
   const { message } = App.useApp();
   const { user } = useAuthorizationContext();
-  const showAdminMenu = hasRole(user, "ADMIN");
-  const isDeveloper = hasRole(user, "DEV");
+  const { can } = usePermission();
+  const showAdminMenu = can("agent_market:full_scope");
+  const isDeveloper = can("agent_market:create") || can("agent_market:edit");
   const canTakeDownListing = (listing: AgentRepositoryListingItem) =>
     !listing.is_official &&
     (showAdminMenu ||

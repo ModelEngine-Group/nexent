@@ -31,6 +31,7 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => ({
     isAuthzReady: true,
     canAccessRoute: () => true,
+    hasPermission: () => true,
   }),
 }));
 vi.mock("@/app/resource-space/skill-space", () => ({

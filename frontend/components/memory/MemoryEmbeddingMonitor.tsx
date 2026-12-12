@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useDeployment } from "@/components/providers/deploymentProvider";
-import { canManageModels, getEffectiveRoutePath } from "@/lib/auth";
+import { getEffectiveRoutePath } from "@/lib/auth";
 import log from "@/lib/logger";
 import {
   loadMemoryConfig,
@@ -23,14 +23,14 @@ export function MemoryEmbeddingMonitor() {
   const pathname = usePathname();
   const router = useRouter();
   const { locale } = useParams<{ locale: string }>();
-  const { isAuthorized, user } = useAuthorizationContext();
+  const { isAuthorized, user, hasPermission } = useAuthorizationContext();
   const { isSpeedMode } = useDeployment();
   const { message } = App.useApp();
   const { t } = useTranslation("common");
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [revision, setRevision] = useState(0);
-  const canConfigure = canManageModels(user?.roles ?? user?.role, isSpeedMode);
+  const canConfigure = hasPermission("model:edit");
 
   useEffect(() => {
     const unsubscribe = subscribeMemorySwitch((enabled) => {

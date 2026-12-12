@@ -34,7 +34,10 @@ vi.mock("@/hooks/group/useGroupList", () => ({
   useGroupList: () => ({ data: groups }),
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
-  useAuthorizationContext: () => ({ user: { roles: ["ADMIN"] } }),
+  useAuthorizationContext: () => ({
+    user: { roles: ["ADMIN"] },
+    hasPermission: () => true,
+  }),
 }));
 vi.mock("@/hooks/useConfirmModal", () => ({
   useConfirmModal: () => ({ confirm: vi.fn() }),

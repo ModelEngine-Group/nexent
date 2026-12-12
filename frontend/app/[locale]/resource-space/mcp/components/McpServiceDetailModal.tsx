@@ -88,7 +88,7 @@ export default function McpServiceDetailModal({
   const detail = useMcpServiceDetail({ selectedService, onClose });
   const { user } = useAuthorizationContext();
   const { isReady, can } = usePermission();
-  const canSelectGroups = isReady && can("group:read");
+  const canSelectGroups = isReady && can("group:view");
   const [step, setStep] = useState(0);
   const showGroupStep = canSelectGroups && step === 1;
   const tenantId = user?.tenantId || null;
@@ -511,7 +511,7 @@ export default function McpServiceDetailModal({
               </div>
               {canSelectGroups && (
                 <div hidden={!showGroupStep}>
-                  <Can permission="kb.groups:read">
+                  <Can permission="kb:view">
                     <Form.Item
                       name="ingroup_permission"
                       label={t("mcpTools.addModal.groupPermission")}

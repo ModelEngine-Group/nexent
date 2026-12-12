@@ -140,7 +140,7 @@ export default function KnowledgeBaseDetailTitle({
     <div className="group/kb-title flex w-fit max-w-full flex-wrap items-center gap-1">
       <h2 className={`break-words ${titleClassName}`}>{name}</h2>
       {knowledgeBase && onChange && (
-        <Can permission="kb:update">
+        <Can permission="kb:edit">
           <Button
             type="text"
             size="small"

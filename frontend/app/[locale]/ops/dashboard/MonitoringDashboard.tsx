@@ -17,7 +17,7 @@ import { RefreshCw } from "lucide-react";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { hasRole } from "@/lib/roles";
+import { isOperationsOrSuperAdmin, isSuperAdmin } from "@/lib/roles";
 import type {
   McpMonitoringQueryKey,
   McpMonitoringRow,
@@ -789,14 +789,14 @@ function MonitoringScope({
 export function MonitoringDashboard() {
   const { t } = useTranslation("common");
   const { user, hasPermission, isLoading } = useAuthorizationContext();
-  const canChooseTenant = hasRole(user, "SU");
+  const canChooseTenant = isSuperAdmin(user);
   if (isLoading)
     return (
       <Spin className={styles.authLoading} aria-label={t("common.loading")} />
     );
   if (
     !user ||
-    !(canChooseTenant || (hasRole(user, "OPS") && user.tenantId)) ||
+    !(canChooseTenant || (isOperationsOrSuperAdmin(user) && user.tenantId)) ||
     !hasPermission("ops.dashboard:read")
   ) {
     return (

@@ -1,6 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
-import { hasRole } from "@/lib/roles";
 
 import {
   useState,
@@ -56,7 +55,6 @@ import {
 import { useModelList } from "@/hooks/model/useModelList";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { USER_ROLES } from "@/const/auth";
 import { getI18nErrorMessage } from "@/const/errorMessageI18n";
 import {
   buildEvaluationTaskQuery,
@@ -64,16 +62,8 @@ import {
   shouldShowCreatedEvaluationTask,
 } from "@/lib/evaluationTaskFilters";
 import AnnotationLabels from "./components/AnnotationLabels";
+import { usePermission } from "@/hooks/permission/usePermission";
 const { Text, Title } = Typography;
-
-// Roles allowed to delete ANY evaluation run. Mirrors the backend's
-// CAN_EDIT_ALL_USER_ROLES (backend/consts/const.py); all other roles can
-// only delete runs they created themselves.
-const EVALUATION_DELETE_ALL_ROLES = new Set<string>([
-  USER_ROLES.SU,
-  USER_ROLES.ADMIN,
-  USER_ROLES.ASSET_OWNER,
-]);
 
 /**
  * A required `expected` input means the evaluator grades against a reference
@@ -180,9 +170,10 @@ function RunsTab() {
   // roles (error 160208), so hide the delete button for those users
   // instead of letting them hit the rejection.
   const { user } = useAuthorizationContext();
+  const { can } = usePermission();
   const canDeleteRun = (r: any) =>
     (user?.id != null && r?.created_by === user.id) ||
-    hasRole(user, ...EVALUATION_DELETE_ALL_ROLES);
+    can("evaluation:full_scope");
 
   // ── Drawer (create-evaluation form) state ─────────────────────────────
   // Short variable names intentionally match the drawer inputs one-to-one:
@@ -508,6 +499,7 @@ function RunsTab() {
           />
           <Button icon={<RotateCw className="size-4" />} onClick={fetchRuns} />
         </Space>
+        {can("evaluation:create") && can("model:use") && (
         <Button
           type="primary"
           icon={<Plus className="size-4" />}
@@ -528,6 +520,7 @@ function RunsTab() {
         >
           {t("agentEvaluation.createEval")}
         </Button>
+        )}
       </Flex>
       <Table
         columns={cols}

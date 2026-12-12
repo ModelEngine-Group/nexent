@@ -3,6 +3,7 @@
 "use client";
 
 import React from "react";
+import { usePermission } from "@/hooks/permission/usePermission";
 import { useTranslation } from "react-i18next";
 import { Button, Switch, Tag, Tooltip } from "antd";
 import { EditOutlined } from "@ant-design/icons";
@@ -84,7 +85,8 @@ const AidpKnowledgeDetailInformation = ({
   onDisableGraph,
 }: AidpKnowledgeDetailInformationProps) => {
   const { t } = useTranslation();
-  const canEdit = detail.permission === "EDIT";
+  const { can } = usePermission();
+  const canEdit = detail.permission === "EDIT" && can("aidp_kb:edit");
   const privateScope = detail.ingroup_permission === "PRIVATE";
   const multimodalEnabled =
     detail.is_multimodal === true || detail.caption_enable === 1;

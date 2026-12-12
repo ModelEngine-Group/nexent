@@ -16,7 +16,7 @@
  * Aggregation: when multiple tenants/KBs trigger the same level,
  * shows "<count> tenants/knowledge bases" instead of individual names.
  */
-import { hasRole } from "@/lib/roles";
+import { isSuOrAssetOwner } from "@/lib/roles";
 import { useCallback, useRef } from "react";
 import { notification } from "antd";
 import { useParams, useRouter } from "next/navigation";
@@ -92,7 +92,8 @@ type UserRole = string | readonly string[];
 export function useQuotaWarning(
   userRole?: UserRole,
   tenantId?: string | null,
-  userId?: string
+  userId?: string,
+  canManageKbQuota = false
 ) {
   const { t } = useTranslation("common");
   const router = useRouter();
@@ -102,8 +103,7 @@ export function useQuotaWarning(
   const notificationKeysByItemRef = useRef<Map<string, Set<string>>>(new Map());
   const activeLevelByItemRef = useRef<Map<string, WarningLevel>>(new Map());
   const programmaticCloseRef = useRef<Set<string>>(new Set());
-  const isPlatformAdmin =
-    hasRole(userRole, "SU") || hasRole(userRole, "ASSET_OWNER");
+  const isPlatformAdmin = isSuOrAssetOwner(userRole);
   const dismissOwner = userId || "anonymous";
 
   const unregisterNotificationKey = useCallback((notificationKey: string) => {
@@ -303,7 +303,7 @@ export function useQuotaWarning(
                 {t("quota.warning.manageTenant")}
               </button>
             )}
-            {scope === "kb" && hasRole(userRole, "ADMIN") && (
+            {scope === "kb" && canManageKbQuota && (
               <button
                 type="button"
                 onClick={navigateToQuotaManagement}
@@ -332,7 +332,7 @@ export function useQuotaWarning(
                 count: activeItems.length,
               })}
             </p>
-            {(scope === "tenant" || hasRole(userRole, "ADMIN")) && (
+            {(scope === "tenant" || canManageKbQuota) && (
               <button
                 type="button"
                 onClick={navigateToQuotaManagement}
@@ -439,7 +439,7 @@ export function useQuotaWarning(
 
       // ── Tenant-level warnings ──────────────────────────────────────
       // Developer/USER should NOT see tenant warnings
-      if (tenant_level && (isPlatformAdmin || hasRole(userRole, "ADMIN"))) {
+      if (tenant_level && (isPlatformAdmin || canManageKbQuota)) {
         if (tenant_level.warning_level === "warning") {
           notifyAggregated("tenant", "warning", [
             {
@@ -497,7 +497,7 @@ export function useQuotaWarning(
 
       // ── Tenant-level ───────────────────────────────────────────────
       // Only SU and ADMIN see tenant warnings
-      if (isPlatformAdmin || hasRole(userRole, "ADMIN")) {
+      if (isPlatformAdmin || canManageKbQuota) {
         const level = usageData.tenant_warning_level as
           WarningLevel | undefined;
         if (level && (level as string) !== "normal") {

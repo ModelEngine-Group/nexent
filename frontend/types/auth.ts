@@ -9,7 +9,8 @@ export interface User {
   email: string;
   username?: string | null;
   role: UserRole;
-  roles?: UserRole[];
+  roles?: string[];
+  roleNames?: Record<string, string>;
   avatarUrl?: string;
   tenantId?: string;
   authProvider?: "local" | "cas";

@@ -2,6 +2,7 @@
 
 "use client";
 
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -58,6 +59,9 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
   domainId,
   createAction,
 }) => {
+  const { hasPermission, isAuthzReady } = useAuthorizationContext();
+  const can = (point: string) => isAuthzReady && hasPermission(point);
+  const canEdit = can("aidp_ontology:edit");
   const { t } = useTranslation();
   const params = useParams();
   const router = useRouter();
@@ -82,14 +86,14 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
   const query = useQuery({
     queryKey,
     queryFn: () => aidpOntologyService.getDomain(domainId),
-    enabled: scope.enabled && !!domainId,
+    enabled: scope.enabled && can("aidp_ontology:view") && !!domainId,
     staleTime: 30_000,
     retry: false,
   });
   const ruleCountQuery = useQuery({
     queryKey: [...scope.key, "ontology-rule-count", domainId],
     queryFn: () => aidpOntologyService.countRules(domainId),
-    enabled: scope.enabled && !!domainId,
+    enabled: scope.enabled && can("aidp_ontology:view") && !!domainId,
     staleTime: 30_000,
     retry: false,
   });
@@ -184,14 +188,14 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
                 <div className={styles.heroText}>
                   <div className={styles.titleRow}>
                     <h1 className={typography.pageTitle}>{domain.name}</h1>
-                    <Button
+                    {canEdit && (<Button
                       type="text"
                       size="small"
                       className={styles.titleEdit}
                       aria-label={t("aidpKnowledge.ontologyEdit")}
                       icon={<EditOutlined />}
                       onClick={() => setEditOpen(true)}
-                    />
+                    />)}
                   </div>
                   <div className={styles.descriptionRow}>
                     <p className={styles.description}>
@@ -200,10 +204,10 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
                   </div>
                 </div>
                 <div className={styles.heroActions}>
-                  <Button onClick={() => setDeleteOpen(true)}>
+                  {can("aidp_ontology:delete") && (<Button onClick={() => setDeleteOpen(true)}>
                     {t("aidpKnowledge.ontologyDelete")}
-                  </Button>
-                  <Dropdown
+                  </Button>)}
+                  {canEdit && (<Dropdown
                     trigger={["click"]}
                     menu={{
                       items: [
@@ -224,7 +228,7 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
                       aria-label={t("aidpKnowledge.ontologyMoreActions")}
                       icon={<EllipsisOutlined />}
                     />
-                  </Dropdown>
+                  </Dropdown>)}
                 </div>
               </div>
               <div className={styles.overviewStats}>
@@ -318,13 +322,13 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
               {activeTab === "entities" && (
                 <AidpOntologyEntityTab
                   domainId={domainId}
-                  autoOpenCreate={pendingCreate === "entity"}
+                  autoOpenCreate={canEdit && pendingCreate === "entity"}
                 />
               )}
               {activeTab === "metadata" && (
                 <AidpOntologyMetadataTab
                   domainId={domainId}
-                  autoOpenCreate={pendingCreate === "metadata"}
+                  autoOpenCreate={canEdit && pendingCreate === "metadata"}
                 />
               )}
               {activeTab === "rules" && (

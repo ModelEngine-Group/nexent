@@ -2,7 +2,7 @@
 "use client";
 
 import { ResourceDenylistPanel } from "@/components/resource-picker/ResourceDenylistPanel";
-import { effectiveRoles, hasRole, roleLabelKey } from "@/lib/roles";
+import { effectiveRoles, isOperationsOnly, isSuperAdmin as isSuperAdminRole, isTenantAdmin, roleLabelKey } from "@/lib/roles";
 
 import { UserIdentity } from "@/components/auth/UserIdentity";
 import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
@@ -71,10 +71,10 @@ import AgentList from "./resources/AgentList";
 import TenantMemorySettingsTab from "./resources/TenantMemorySettingsTab";
 import McpList from "./resources/McpList";
 import SkillList from "./resources/SkillList";
+import RoleList from "./resources/RoleList";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 
-import { Can } from "@/components/permission/Can";
 import {
   getPasswordChecks,
   getStrengthLevel,
@@ -1092,7 +1092,10 @@ export function TenantList({
                       </td>
                       <td className="px-3 py-1.5 text-gray-900 dark:text-gray-100 text-sm">
                         {effectiveRoles(user)
-                          .map((role) => t(roleLabelKey(role)))
+                          .map((role) => {
+                            const key = roleLabelKey(role);
+                            return key ? t(key) : role;
+                          })
                           .join(" / ") || "-"}
                       </td>
                     </tr>
@@ -1124,14 +1127,16 @@ export function TenantList({
 export default function UserManageComp() {
   const { t } = useTranslation("common");
   const { message } = App.useApp();
-  const { user } = useAuthorizationContext();
+  const { user, permissions } = useAuthorizationContext();
   const { isSpeedMode, enableAidpKnowledge, enableInvitation } = useDeployment();
   const params = useParams();
   const locale = (params as { locale?: string })?.locale || "en";
 
-  // Check if user is super admin (speed mode or admin role)
-  const isSuperAdmin = isSpeedMode || hasRole(user, "SU");
-  const readOnly = hasRole(user, "OPS") && !hasRole(user, "ADMIN", "SU");
+  // Platform administration owns the tenant list; every other role stays in
+  // its own tenant. Speed mode keeps the legacy single-tenant behaviour.
+  const isSuperAdmin = isSpeedMode || isSuperAdminRole(user);
+  const readOnly = isOperationsOnly(user);
+  const can = (permission: string) => permissions.includes(permission);
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -1275,6 +1280,158 @@ export default function UserManageComp() {
     }
   };
 
+  // Tabs follow the permission points; roles and configuration stay reserved
+  // to administrators, and a user without any visible tab sees an empty state.
+  const tabItems = [
+    ...(can("user:view")
+      ? [
+          {
+            key: "users",
+            label: t("tenantResources.tabs.users") || "Users",
+            children: (
+              <UserList
+                tenantId={tenantId}
+                readOnly={readOnly}
+                refreshKey={userListRefreshKey}
+              />
+            ),
+          },
+        ]
+      : []),
+    ...(can("group:view")
+      ? [
+          {
+            key: "groups",
+            label: t("tenantResources.tabs.groups") || "Groups",
+            children: <GroupList tenantId={tenantId} readOnly={readOnly} />,
+          },
+        ]
+      : []),
+    ...(isTenantAdmin(user) || isSpeedMode
+      ? [
+          {
+            key: "roles",
+            label: t("tenantResources.tabs.roles") || "Roles",
+            children: tenantId ? (
+              <RoleList tenantId={tenantId} readOnly={readOnly} />
+            ) : null,
+          },
+        ]
+      : []),
+    ...(can("model:view")
+      ? [
+          {
+            key: "models",
+            label: t("tenantResources.tabs.models") || "Models",
+            children: <ModelList tenantId={tenantId} readOnly={readOnly} />,
+          },
+        ]
+      : []),
+    // When AIDP knowledge is enabled, the knowledge tab is managed via the
+    // unified `/knowledges` entry and must not appear here.
+    ...(!enableAidpKnowledge && can("kb:view")
+      ? [
+          {
+            key: "knowledge",
+            label: t("tenantResources.tabs.knowledge") || "Knowledge Base",
+            children: <KnowledgeList tenantId={tenantId} readOnly={readOnly} />,
+          },
+        ]
+      : []),
+    ...(can("agent:view")
+      ? [
+          {
+            key: "agents",
+            label: t("tenantResources.tabs.agents") || "Agents",
+            children: <AgentList tenantId={tenantId} readOnly={readOnly} />,
+          },
+        ]
+      : []),
+    ...(tenantId === user?.tenantId && isTenantAdmin(user)
+      ? [
+          {
+            key: "resource-configuration",
+            label: t("resourceDenylist.configurationTab"),
+            children: (
+              <ResourceDenylistPanel
+                key={tenantId}
+                scope="tenant"
+                tenantId={tenantId}
+              />
+            ),
+          },
+        ]
+      : []),
+    ...(tenantId === user?.tenantId && can("mem.tenant:view")
+      ? [
+          {
+            key: "memory",
+            label: t("tenantResources.tabs.memory"),
+            children: (
+              <TenantMemorySettingsTab userId={user.id} tenantId={tenantId} />
+            ),
+          },
+        ]
+      : []),
+    ...(can("mcp:view") || can("mcp_market:view")
+      ? [
+          {
+            key: "mcp",
+            label: t("tenantResources.tabs.mcp") || "MCP",
+            children: <McpList tenantId={tenantId} readOnly={readOnly} />,
+          },
+        ]
+      : []),
+    ...(can("skill:view") || can("skill_market:view")
+      ? [
+          {
+            key: "skills",
+            label: "Skills",
+            children: <SkillList tenantId={tenantId} readOnly={readOnly} />,
+          },
+        ]
+      : []),
+    ...(can("tag_library:view")
+      ? [
+          {
+            key: "tags",
+            label: t("tenantResources.tabs.tags"),
+            children: tenantId ? <TagList tenantId={tenantId} /> : null,
+          },
+        ]
+      : []),
+    ...(enableInvitation && can("tenant.invite:view")
+      ? [
+          {
+            key: "invitations",
+            label: t("tenantResources.invitation.tab") || "Invitations",
+            children: (
+              <InvitationList
+                tenantId={tenantId}
+                readOnly={readOnly}
+                refreshKey={invitationListRefreshKey}
+              />
+            ),
+          },
+        ]
+      : []),
+    ...(can("api_key:view")
+      ? [
+          {
+            key: "apiKeys",
+            label: t("tenantResources.tabs.apiKeys") || "API Key",
+            children: (
+              <ApiKeyList
+                key={tenantId}
+                tenantId={tenantId}
+                readOnly={readOnly || tenantId !== user?.tenantId}
+              />
+            ),
+          },
+        ]
+      : []),
+  ];
+
   return (
     <div className="flex flex-col gap-6 w-full h-full px-4 py-8 sm:px-6 sm:py-10 xl:px-16">
       {/* Page header: grouped header without dividing line */}
@@ -1298,7 +1455,6 @@ export default function UserManageComp() {
       <div className="flex-1 min-h-0 h-full">
         <div className="flex h-full gap-6">
           {isSuperAdmin && (
-            <Can permission="tenant.list:read">
               <Col
                 className="flex h-full shrink-0 flex-col"
                 style={{ width: 300 }}
@@ -1336,7 +1492,6 @@ export default function UserManageComp() {
                   </div>
                 </div>
               </Col>
-            </Can>
           )}
           <Col className="min-w-0 min-h-0 flex-1 flex flex-col">
             <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md shadow-sm h-full flex flex-col gap-4 overflow-hidden p-4 px-8">
@@ -1375,160 +1530,16 @@ export default function UserManageComp() {
 
               <div className="flex-1 min-h-0">
                 <div className="flex h-full w-full">
-                  {tenantId ? (
+                  {tenantId && tabItems.length > 0 ? (
                     <Tabs
                       defaultActiveKey="users"
                       className="h-full flex flex-col tenant-resource-tabs w-full overflow-hidden"
-                      items={[
-                        {
-                          key: "users",
-                          label: t("tenantResources.tabs.users") || "Users",
-                          children: (
-                            <UserList
-                              tenantId={tenantId}
-                              readOnly={readOnly}
-                              refreshKey={userListRefreshKey}
-                            />
-                          ),
-                        },
-                        {
-                          key: "groups",
-                          label: t("tenantResources.tabs.groups") || "Groups",
-                          children: (
-                            <GroupList
-                              tenantId={tenantId}
-                              readOnly={readOnly}
-                            />
-                          ),
-                        },
-                        {
-                          key: "models",
-                          label: t("tenantResources.tabs.models") || "Models",
-                          children: (
-                            <ModelList
-                              tenantId={tenantId}
-                              readOnly={readOnly}
-                            />
-                          ),
-                        },
-                        // When AIDP knowledge is enabled, the knowledge tab is managed
-                        // via the unified `/knowledges` entry and must not appear here.
-                        ...(!enableAidpKnowledge
-                          ? [
-                              {
-                                key: "knowledge",
-                                label:
-                                  t("tenantResources.tabs.knowledge") ||
-                                  "Knowledge Base",
-                                children: (
-                                  <KnowledgeList
-                                    tenantId={tenantId}
-                                    readOnly={readOnly}
-                                  />
-                                ),
-                              },
-                            ]
-                          : []),
-                        {
-                          key: "agents",
-                          label: t("tenantResources.tabs.agents") || "Agents",
-                          children: (
-                            <AgentList
-                              tenantId={tenantId}
-                              readOnly={readOnly}
-                            />
-                          ),
-                        },
-                        ...(tenantId === user?.tenantId &&
-                        hasRole(user, "ADMIN", "SU")
-                          ? [
-                              {
-                                key: "resource-configuration",
-                                label: t("resourceDenylist.configurationTab"),
-                                children: (
-                                  <ResourceDenylistPanel
-                                    key={tenantId}
-                                    scope="tenant"
-                                    tenantId={tenantId}
-                                  />
-                                ),
-                              },
-                            ]
-                          : []),
-                        ...(tenantId === user?.tenantId
-                          ? [
-                              {
-                                key: "memory",
-                                label: t("tenantResources.tabs.memory"),
-                                children: (
-                                  <TenantMemorySettingsTab
-                                    userId={user.id}
-                                    tenantId={tenantId}
-                                  />
-                                ),
-                              },
-                            ]
-                          : []),
-                        {
-                          key: "mcp",
-                          label: t("tenantResources.tabs.mcp") || "MCP",
-                          children: (
-                            <McpList tenantId={tenantId} readOnly={readOnly} />
-                          ),
-                        },
-                        {
-                          key: "skills",
-                          label: "Skills",
-                          children: (
-                            <SkillList
-                              tenantId={tenantId}
-                              readOnly={readOnly}
-                            />
-                          ),
-                        },
-                        {
-                          key: "tags",
-                          label: t("tenantResources.tabs.tags"),
-                          children: <TagList tenantId={tenantId} />,
-                        },
-                        ...(enableInvitation
-                          ? [
-                              {
-                                key: "invitations",
-                                label:
-                                  t("tenantResources.invitation.tab") ||
-                                  "Invitations",
-                                children: (
-                                  <InvitationList
-                                    tenantId={tenantId}
-                                    readOnly={readOnly}
-                                    refreshKey={invitationListRefreshKey}
-                                  />
-                                ),
-                              },
-                            ]
-                          : []),
-                        ...(hasRole(user, "ADMIN", "SU") || readOnly
-                          ? [
-                              {
-                                key: "apiKeys",
-                                label:
-                                  t("tenantResources.tabs.apiKeys") ||
-                                  "API Key",
-                                children: (
-                                  <ApiKeyList
-                                    key={tenantId}
-                                    tenantId={tenantId}
-                                    readOnly={
-                                      readOnly || tenantId !== user?.tenantId
-                                    }
-                                  />
-                                ),
-                              },
-                            ]
-                          : []),
-                      ]}
+                      items={tabItems}
                     />
+                  ) : tenantId ? (
+                    <div className="flex h-full w-full items-center justify-center text-gray-500">
+                      {t("tenantResources.tabs.noPermission")}
+                    </div>
                   ) : (
                     <div className="flex h-full w-full flex-col items-center justify-center py-12 text-center">
                       <div className="w-16 h-16 bg-gray-100 dark:bg-gray-700 rounded-full flex items-center justify-center mb-4">

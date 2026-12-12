@@ -37,6 +37,8 @@ import {
 } from "@/services/groupService";
 import { type User } from "@/services/userService";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
+import { isTenantAdmin } from "@/lib/roles";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 
 export default function GroupList({
   tenantId,
@@ -49,6 +51,9 @@ export default function GroupList({
   const { t } = useTranslation("common");
   const displayName = useUserDisplayName();
   const queryClient = useQueryClient();
+  const { user } = useAuthorizationContext();
+  // User-group create/edit/delete is reserved to tenant admins and super admins.
+  const canManageGroups = !readOnly && isTenantAdmin(user);
 
   // Pagination state
   const [page, setPage] = useState(1);
@@ -320,9 +325,9 @@ export default function GroupList({
     ],
     [t]
   );
-  const visibleColumns = readOnly
-    ? columns.filter((column) => column.key !== "actions")
-    : columns;
+  const visibleColumns = canManageGroups
+    ? columns
+    : columns.filter((column) => column.key !== "actions");
 
   const handlePageChange = (newPage: number, newPageSize: number) => {
     setPage(newPage);
@@ -346,7 +351,7 @@ export default function GroupList({
           className="w-48"
         />
         <div className="ml-4">
-          {!readOnly && (
+          {canManageGroups && (
             <Button type="primary" onClick={openCreate}>
               + {t("tenantResources.groups.createGroup")}
             </Button>
