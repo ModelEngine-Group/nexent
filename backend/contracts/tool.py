@@ -46,6 +46,18 @@ class ToolInstanceSearchRequest(BaseModel):
     agent_id: int
 
 
+class KnowledgeOptionsRequest(BaseModel):
+    """Match the editor to a saved connection without accepting credentials."""
+
+    agent_id: int = Field(gt=0)
+    tool_id: int = Field(gt=0)
+    provider: Literal["dify_search", "idata_search"]
+    kind: Literal["spaces", "datasets"]
+    server_url: str = Field(min_length=1)
+    provider_user: str | None = None
+    knowledge_space_id: str | None = None
+
+
 class ToolSourceEnum(Enum):
     LOCAL = "local"
     MCP = "mcp"

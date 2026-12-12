@@ -1506,3 +1506,173 @@ def test_es_search_cancellation_cleanup(monkeypatch, owned_resource_es):
         entered = None
         asyncio.run(run())
         assert runtime.draft() == before
+
+
+def test_official_skill_replaces_local_tool_until_access_is_revoked(monkeypatch, tmp_path):
+    from pathlib import Path
+    from shutil import copyfile
+
+    from contracts.constants import environment
+    from contracts.nl2agent_resources import ResourceCardAction
+    from contracts.resource_denylist import TenantDenylistUpdate
+    from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
+    from infrastructure.skill_execution import read_skill_directory, skill_bundle_digest
+    from management.api.skill import skill as skill_api
+    from management.services.configuration import resource_denylist
+    from management.services.skill import service as skill_service, shared_tool, transfer
+    from nexent.skills import SkillManager
+    from runtime.agentos import nl2agent_resource_tools
+
+    root = tmp_path / "skills"
+    bundles = tmp_path / "bundles"
+    bundles.mkdir()
+    package_name = "search-web-tavily"
+    assets = Path(__file__).resolve().parents[3] / "deploy/docker/assets/official-skills-zip"
+    bundle = bundles / f"{package_name}.zip"
+    copyfile(assets / bundle.name, bundle)
+    monkeypatch.setattr(SkillManager, "_instance", None)
+    SkillManager(base_skills_dir=str(root))
+    monkeypatch.setattr(environment, "CONTAINER_SKILLS_PATH", str(root))
+    monkeypatch.setattr(environment, "OFFICIAL_SKILLS_ZIP_PATH", str(bundles))
+    monkeypatch.setattr(transfer, "OFFICIAL_SKILLS_ZIP_PATH", str(bundles))
+    monkeypatch.setattr(shared_flow.semantic, "resolve_model", AsyncMock(return_value=None))
+    requirement = [{"query": "Use tavily_search", "search_queries": {"zh": "tavily_search", "en": "tavily_search"}}]
+
+    with owned_runtime(monkeypatch) as (runtime, redis):
+        tenant, owner = runtime.storage["tenant"], runtime.storage["owner"]
+        sessions = runtime.storage["sessions"]
+        monkeypatch.setattr(resource_denylist.configuration_database, "session", sessions)
+        monkeypatch.setattr(skill_service, "get_db_session", sessions)
+        monkeypatch.setattr(shared_tool, "get_db_session", sessions)
+        monkeypatch.setattr(skill_api, "record_security_event", lambda *args, **kwargs: None)
+        runtime.client.app.include_router(skill_api.router, prefix="/api")
+        auth = {"Authorization": "Bearer fixture-creator"}
+        before = runtime.draft()
+        with sessions() as session:
+            tool = ToolInfo(
+                author=tenant, name="tavily_search", description="Use tavily_search for web search",
+                source="local", is_available=True, inputs='{"query":"string"}', params=[
+                    {"name": "tavily_api_key", "type": "string", "optional": False},
+                    {"name": "max_results", "type": "integer", "default": 3, "optional": True},
+                    {"name": "image_filter", "type": "boolean", "default": True, "optional": True},
+                ],
+            )
+            legacy = SkillInfo(
+                tenant_id=tenant, skill_name=package_name, source="official",
+                skill_description="Unverified historical record", skill_content="Keep this content.",
+                created_by=owner, ingroup_permission="PRIVATE",
+            )
+            session.add_all([tool, legacy])
+            session.flush()
+            tool_id = tool.tool_id
+            legacy_id = legacy.skill_id
+
+        def verify(expected_installed, expected_installable):
+            state = json.loads(redis.get(_state_key(runtime)))
+            row = state["requirements"]["r1"]
+            assert [item["candidate_ref"] for item in row["installed"]] == expected_installed
+            assert [item["candidate_ref"] for item in row["installable"]] == expected_installable
+            check = assessed_check(state, "r1", expected_installed + expected_installable)
+            return (f"<code>print(nl2a_verify_requirements(verification_batch_id={state['batch']['id']!r}, "
+                    f"checks={[check]!r}))</code>")
+
+        def discover(expected_installed, expected_installable, purpose="recommend"):
+            cid, events = post(runtime, "Find Tavily search.", [
+                f"<code>print(nl2a_discover_requirements(requirements={requirement!r}, purpose={purpose!r}))</code>",
+                lambda: verify(expected_installed, expected_installable),
+            ])
+            return cid, get_card(events)
+
+        install_ref = f"nexent_official_skill:{package_name}"
+        tool_ref = f"tool:{tool_id}"
+        rollout = f"{tenant}/{package_name}"
+        monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", "unrelated-tenant/*")
+        monkeypatch.setattr(environment, "OFFICIAL_SKILL_RECOMMENDATION_SCOPE", rollout)
+        discover([tool_ref], [], purpose="generate")
+        monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", rollout)
+        monkeypatch.setattr(environment, "OFFICIAL_SKILL_RECOMMENDATION_SCOPE", "")
+        discover([tool_ref], [install_ref], purpose="generate")
+        monkeypatch.setattr(environment, "OFFICIAL_SKILL_RECOMMENDATION_SCOPE", rollout)
+        install_cid, install_card = discover([], [install_ref], purpose="generate")
+        assert install_card["requirements"][0]["coverage_status"] == "installable"
+        assert install_card["requirements"][0]["installable_resources"][0]["source"] == "NEXENT_OFFICIAL_SKILL"
+        link = {
+            "agent_id": runtime.agent_id, "conversation_id": install_cid, "card_id": install_card["card_id"],
+            "state_version": install_card["state_version"], "requirement_id": "r1", "candidate_ref": install_ref,
+        }
+        attempt_url = "/api/agent/nl2agent/resource_installation_attempts"
+        claimed = runtime.client.post(attempt_url, json={**link, "operation": "claim"}, headers=auth)
+        assert claimed.status_code == 200, claimed.text
+        assert claimed.json()["status"] == "claimed" and claimed.json()["target_name"] == package_name
+
+        alias = f"{package_name}_1"
+        installed = runtime.client.post("/api/skills/install", json={"skill_names": [package_name]}, headers=auth)
+        assert installed.status_code == 200, installed.text
+        assert installed.json()["installed"] == [alias]
+        installed_bundle = root / tenant / alias
+        assert (installed_bundle / "SKILL.md").is_file()
+        with sessions() as session:
+            legacy = session.get(SkillInfo, legacy_id)
+            assert legacy.skill_content == "Keep this content." and legacy.official_package is None
+            skill = session.scalars(select(SkillInfo).where(SkillInfo.skill_name == alias)).one()
+            skill_id = skill.skill_id
+            assert skill.official_package == {
+                "name": package_name, "sha256": skill_bundle_digest(read_skill_directory(installed_bundle)),
+            }
+            relation = session.scalars(select(SkillToolRelation).where(SkillToolRelation.skill_id == skill_id)).one()
+            assert relation.tool_id == tool_id
+
+        skill_ref, tool_ref = f"skill:{skill_id}", f"tool:{tool_id}"
+        status = runtime.client.get("/api/skills/official", headers=auth)
+        assert status.status_code == 200, status.text
+        [listing] = status.json()["skills"]
+        assert (listing["name"], listing["status"], listing["skill_id"]) == (package_name, "installed", skill_id)
+        recovered = runtime.client.post(attempt_url, json={**link, "operation": "check"}, headers=auth)
+        assert recovered.status_code == 200, recovered.text
+        assert recovered.json() == {"status": "installed", "resource_type": "skill", "resource_id": skill_id}
+        link_url = "/api/agent/nl2agent/resource_links"
+        legacy_link = runtime.client.post(link_url, json={**link, "resource_type": "skill", "resource_id": legacy_id}, headers=auth)
+        assert legacy_link.status_code == 409 and legacy_link.json()["detail"]["code"] == "invalid_resource_link"
+        linked = runtime.client.post(link_url, json={**link, "resource_type": "skill", "resource_id": skill_id}, headers=auth)
+        assert linked.status_code == 200, linked.text
+        pending = json.loads(redis.get(_state_key(runtime, install_cid)))["requirements"]["r1"]
+        assert pending["accepted"] == [install_ref]
+        assert pending["linked_refs"] == [skill_ref]
+
+        edits = [{name: install_card["requirements"][0][name] for name in ("requirement_id", "query", "required")}]
+        confirmation = action(install_card, "confirm_requirements", requirements=edits)
+        _, events = post(runtime, confirmation, [
+            "<code>print(nl2a_discover_requirements())</code>", lambda: verify([skill_ref], []),
+        ], install_cid)
+        binding_card = get_card(events)
+        assert binding_card["previous_card_id"] == install_card["card_id"]
+        assert binding_card["state_version"] > install_card["state_version"]
+        assert binding_card["requirements"][0]["coverage_status"] == "covered"
+        [candidate] = binding_card["resources"]
+        assert candidate["candidate"]["candidate_ref"] == skill_ref
+        assert candidate["has_config"] is True
+        replay = runtime.post(PATH, query=confirmation, conversation_id=install_cid)
+        assert replay.status_code == 409 and replay.json()["detail"]["code"] == "resource_card_stale"
+        advance = action(binding_card, "continue", selected_resource_refs=[skill_ref])
+        unbound = runtime.post(PATH, query=advance, conversation_id=install_cid)
+        assert unbound.status_code == 409 and unbound.json()["detail"]["code"] == "binding_not_ready"
+
+        cid, installed_card = discover([skill_ref], [])
+        assert [item["candidate"]["candidate_ref"] for item in installed_card["resources"]] == [skill_ref]
+        policy = resource_denylist.read_denylist(tenant)
+        resource_denylist.update_denylist(TenantDenylistUpdate(
+            revision=policy["revision"], resource_refs=[skill_ref],
+        ), owner, tenant)
+
+        scope = ResourceScope(tenant, owner, runtime.agent_id, str(cid), "revoked-check")
+        request = ResourceCardAction(card_id=installed_card["card_id"], state_version=installed_card["state_version"])
+        with pytest.raises(shared_flow.ResourceStateError, match="resource_evidence_changed"):
+            asyncio.run(nl2agent_resource_tools.apply_resource_card(
+                scope, "requirement_resources", "use_recommendation", request,
+            ))
+        _, fallback = discover([tool_ref], [])
+        assert [item["candidate"]["candidate_ref"] for item in fallback["resources"]] == [tool_ref]
+        assert runtime.draft() == before
+        with sessions() as session:
+            assert session.scalars(select(SkillInstance)).all() == []
+            assert session.scalars(select(ToolInstance)).all() == []

@@ -21,6 +21,7 @@ import { useToolList } from "@/hooks/agent/useToolList";
 import {
   fetchSkillById,
   fetchSkillInstances,
+  fetchSkillInstanceConfig,
   searchAgentInfo,
   searchToolConfig,
   updateToolConfig,
@@ -367,6 +368,21 @@ export const InstalledResourceBindingCard: FC<{
         ]);
         if (!detail.success || !instances.success)
           throw new Error("Skill configuration unavailable");
+        if (detail.data?.config_source === "tool") {
+          const shared = await fetchSkillInstanceConfig(id, payload.agent_id);
+          const operations = new Set(item.resource.candidate.email_operations ?? []);
+          dispatch({ type: "save_config", ref,
+            params: (shared.config_schemas ?? []).map((param) => {
+              const suggested = item.bindingStatus !== "bound" && (
+                (param.name === "email_receive_enabled" && operations.has("get_email")) ||
+                (param.name === "email_send_enabled" && operations.has("send_email"))
+              );
+              return { ...param, bindingToolId: shared.tool_id, value: suggested || param.value, changed: suggested && param.value !== true };
+            }),
+          });
+          setConfiguringRef(ref);
+          return;
+        }
         const config: SkillParam[] = detail.data?.config_schemas ?? [];
         const saved = instances.data.find(
           (instance: { skill_id: string }) => Number(instance.skill_id) === id
@@ -428,7 +444,9 @@ export const InstalledResourceBindingCard: FC<{
           : mergeToolParamValues(
               baseParams as ToolParam[],
               result.data?.params
-            ),
+            ).map((param) => result.data?.configured_fields?.includes(param.name)
+              ? { ...param, required: false, configured: true }
+              : param),
       });
       setConfiguringRef(ref);
     } catch {
@@ -771,6 +789,9 @@ export const InstalledResourceBindingCard: FC<{
           description: dialogResource.candidate.description,
           source: dialogResource.candidate.source,
           config_schemas: (configuringItem?.draftParams ?? []) as SkillParam[],
+          ...(configuringItem?.draftParams.some((param) => "changed" in param)
+            ? { config_source: "tool" as const }
+            : {}),
         }
       : null;
 

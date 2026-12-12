@@ -16,8 +16,12 @@ from contracts.errors.messages import ErrorMessage
 from contracts.errors.exceptions import AgentDraftEditError, MCPConnectionError, NotFoundException, ResourceBindingError, ToolExecutionException, ValidationError
 from contracts.tool import ToolInfo, ToolInstanceInfoRequest, ToolSourceEnum, ToolValidateRequest
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
-from contracts.constants.constants import TOOL_PARAM_CONSTRAINT_KEYS, TOOL_PARAM_CONSTRAINT_RULES
 from infrastructure.local_tool_catalog import project_catalog_tool
+from infrastructure.shared_tool_configuration import (
+    _apply_param_constraints as _apply_param_constraints,
+    _coerce_param_value as _coerce_param_value,
+    _format_constraint_message as _format_constraint_message,
+)
 from infrastructure.object_storage.client import minio_client
 from management.db.knowledge_base.repository import get_knowledge_name_map_by_index_names
 from management.db.tool.outer_api import delete_openapi_service as db_delete_openapi_service
@@ -43,7 +47,6 @@ from management.services.tool.catalog import (
 )
 from management.services.tool.common import (
     _ALWAYS_HIDDEN_KNOWLEDGE_TOOLS,
-    TOOL_PARAM_CONSTRAINT_ERROR_MESSAGES,
     logger,
 )
 from management.services.tool.langchain import discover_langchain_modules
@@ -73,95 +76,6 @@ def _get_tool_record(tool_id: int) -> Optional[Dict[str, Any]]:
         )
         return None
     return tools[0] if tools else None
-
-
-def _coerce_param_value(
-    tool_name: str,
-    param_name: str,
-    value_type: str,
-    raw_value: Any,
-    constraint_key: str,
-):
-    """
-    Coerce the initial value and validate its data type.
-
-    When the constraint key contains "length", the string length is returned.
-    Otherwise the value is converted to the type expected by the parameter.
-
-    Args:
-        tool_name: Tool name
-        param_name: Parameter name
-        value_type: Expected parameter type
-        raw_value: Raw value to coerce
-        constraint_key: Constraint key being validated
-
-    Returns:
-        The coerced value (string length, string, or numeric value)
-
-    Raises:
-        ValidationError: If the value cannot be coerced to the expected type
-    """
-    if "length" in constraint_key:
-        return len(str(raw_value))
-    elif value_type == "string":
-        return str(raw_value)
-
-    try:
-        numeric_value = float(raw_value)
-    except (TypeError, ValueError):
-        raise ValidationError(
-            TOOL_PARAM_CONSTRAINT_ERROR_MESSAGES["valid_type"].format(
-                tool_name=tool_name, param_name=param_name, value_type=value_type
-            )
-        )
-    if value_type == "integer" and not numeric_value.is_integer():
-        raise ValidationError(
-            TOOL_PARAM_CONSTRAINT_ERROR_MESSAGES["integer"].format(
-                tool_name=tool_name, param_name=param_name
-            )
-        )
-    return numeric_value
-
-
-def _format_constraint_message(
-    key: str, tool_name: str, param_name: str, value: Any
-) -> str:
-    """Format a tool parameter constraint message from its centralized template."""
-    return TOOL_PARAM_CONSTRAINT_ERROR_MESSAGES[key].format(
-        tool_name=tool_name, param_name=param_name, value=value
-    )
-
-
-def _apply_param_constraints(
-    tool_name: str,
-    param_name: str,
-    value_type: str,
-    raw_value: Any,
-    constraints: Dict[str, Any],
-):
-    """
-    Apply a parameter's DB-stored constraints to a single configured value.
-
-    Args:
-        tool_name: Tool name
-        param_name: Parameter name
-        value_type: Expected parameter type
-        raw_value: Raw value to validate
-        constraints: Constraint definitions to apply
-    """
-    if any(key in constraints for key in TOOL_PARAM_CONSTRAINT_KEYS):
-        for key, check_fn in TOOL_PARAM_CONSTRAINT_RULES:
-            if key not in constraints:
-                continue
-            value = _coerce_param_value(
-                tool_name, param_name, value_type, raw_value, key
-            )
-            if check_fn(value, constraints[key]):
-                raise ValidationError(
-                    _format_constraint_message(
-                        key, tool_name, param_name, constraints[key]
-                    )
-                )
 
 
 def _validate_tool_param_ranges(tool_id: int, params: Dict[str, Any]):
@@ -240,6 +154,13 @@ def update_tool_info_impl(
         or tool.get("name") in SYSTEM_MANAGED_TOOL_NAMES
     ):
         raise ResourceBindingError("resource_not_visible")
+
+    if tool.get("source") == "local":
+        from management.services.skill.shared_tool import save_scoped_tool
+
+        shared = save_scoped_tool(tool_info, tenant_id, user_id)
+        if shared is not None:
+            return shared
 
     if _is_aidp_search_tool(tool_info.tool_id, tool.get("name")):
         existing = query_tool_instances_by_id(
@@ -409,8 +330,12 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
         tools_info = query_all_tools(tenant_id)
 
     from management.services.configuration.resource_denylist import load_tool_denylist
+    from management.services.skill.shared_tool import shared_catalog_tool_ids
 
     denylist = load_tool_denylist(tenant_id) if tools_info else None
+    shared_ids = shared_catalog_tool_ids(
+        tenant_id, [tool["tool_id"] for tool in tools_info if tool.get("source") == "local"],
+    )
     updated_by_email_map = get_user_email_map(
         [tool.get("updated_by", "") for tool in tools_info]
     )
@@ -450,6 +375,8 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
             "updated_by": tool.get("updated_by", ""),
             "updated_by_name": updated_by_email_map.get(tool.get("updated_by"), ""),
         }
+        if tool["tool_id"] in shared_ids:
+            formatted_tool["config_source"] = "tool"
         formatted_tools.append(formatted_tool)
     from management.services.permission.identity.display import enrich_cas_usernames
 
@@ -465,7 +392,11 @@ def load_last_tool_config_impl(tool_id: int, tenant_id: str, user_id: str):
     tool_instance = search_last_tool_instance_by_tool_id(tool_id, tenant_id, user_id)
     if tool_instance is None:
         raise ValueError(f"Tool configuration not found for tool ID: {tool_id}")
-    return tool_instance.get("params", {})
+    from management.services.skill.shared_tool import project_tool_config
+
+    params = tool_instance.get("params", {})
+    projected = project_tool_config(tool_id, tenant_id, params)
+    return projected[0] if projected is not None else params
 
 
 from management.services.mcp.openapi import (

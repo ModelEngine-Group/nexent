@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: SKILL-TOOL-CONFIG-D2-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_
+acceptance_bindings:
+  AC-01: [test_trusted_skill_and_tool_share_a_transactional_binding]
+  AC-02: [test_trusted_skill_and_tool_share_a_transactional_binding]
+  AC-03: [test_trusted_skill_and_tool_share_a_transactional_binding]
+  AC-04: [test_bulk_skill_selection_auto_binds_and_merges_shared_fields]
+  AC-MANUAL-SELECTION: [test_manual_tool_selection_and_skill_share_fields_in_either_order]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: No shared factory. Requires an isolated empty PostgreSQL database from NEXENT_OFFICIAL_SKILL_TEST_DSN. The fixture creates and drops its own schema, closes its sessions and HTTP client, and leaves temporary ZIP cleanup to pytest.

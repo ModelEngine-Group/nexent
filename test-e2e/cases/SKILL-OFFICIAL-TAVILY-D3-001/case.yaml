@@ -1,0 +1,64 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: SKILL-OFFICIAL-TAVILY-D3-001
+  feature_id: F-072
+  requirement_ids: [OFFICIAL-SKILL-TOOL-BINDING-20261208]
+  business_rule_ids: [F-072-RULE-03, F-072-RULE-04, F-072-RULE-05]
+  title: Bound official Tavily Skill calls its Local Tool through both Agent Cores
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Locate the registration gap in a legacy Skill with no relation, then prove a shared binding reaches the actual Tavily client over signed AgentOS.
+  preconditions:
+    - Disposable PostgreSQL, the repository-pinned Jiuwen runtime and case-owned loopback model and Tavily listeners.
+    - A tenant owns one available Tavily Tool registration and an editable Agent.
+  test_data:
+    profile: mock
+    cores: [smolagents, jiuwen]
+  steps:
+    - order: 1
+      action: Run an Agent with only a legacy Skill binding and no dependency relation.
+      expected: Tavily is absent from the runnable Tool set and no provider request occurs.
+    - order: 2
+      action: Bind the same Local Tool explicitly as a control, then disable both legacy bindings.
+      expected: The same debug route sends one request using the explicit instance limit.
+    - order: 3
+      action: Install the actual bundled archive and enable only its Skill using the shared draft configuration service.
+      expected: The active Skill uses shared configuration and one enabled instance stores the paired Tool parameters.
+    - order: 4
+      action: Execute the same Tool call over the ordinary debug route and signed AgentOS, and compare the stored binding before and after execution.
+      expected: Each Core registers one Tavily Tool; the loopback provider receives one search with the expected query and configured limit.
+    - order: 5
+      action: Publish the trusted binding, change its draft limit, then close shared writes and preference. Reject another draft edit and call Tavily in an ordinary conversation and through a temporary same-Skill Workbench mount.
+      expected: The disabled write scope preserves previous settings. The provider receives the published limit and the temporary limit once each. Both configured versions keep their original settings.
+  expected_results:
+    - Missing relationship is observable before provider execution.
+    - The installed and bound package reaches the actual Tavily client in both Cores.
+    - The run is read-only for the configured resource instances and provider credentials stay out of public messages.
+    - The ordinary and Workbench runs return results from their distinct effective configurations on both Cores.
+  forbidden_side_effects:
+    - No requests leave the owned loopback listeners, no unrelated rows are modified, and the case removes its schema, temporary files and listeners.
+  integration_boundary:
+    - Real Management debug and publication APIs, ordinary and Workbench sessions, signed Runtime requests, persisted Skill and Tool configuration, both Core execution paths and Tavily client.
+    - The external model and search provider are deterministic case-owned loopback HTTP services.
+  observations: [Runnable Tool set, Exact shared binding, Sanitized Tavily wire, Public stream and persistent state]
+  cleanup: [Drop the owned PostgreSQL schema, close the HTTP listeners and managed workers, and reuse pytest temporary storage cleanup.]
+  acceptance:
+    - id: AC-LEGACY-REGISTRATION
+      description: A legacy Skill without a Tool relation exposes no Tavily callable to the Core.
+      steps: [1]
+      expected_results: [1]
+      forbidden_side_effects: [1]
+    - id: AC-BOUND-EXECUTION
+      description: A trusted Skill binding restores the one Tool over signed preparation and reaches the controlled provider in both Cores.
+      steps: [2, 3, 4]
+      expected_results: [2, 3]
+      forbidden_side_effects: [1]
+    - id: AC-PUBLISHED-AND-TEMPORARY
+      description: A released Tavily binding and a temporary mount both drive the actual provider without writing draft or published configuration.
+      steps: [5]
+      expected_results: [3, 4]
+      forbidden_side_effects: [1]

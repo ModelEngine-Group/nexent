@@ -1,0 +1,70 @@
+schema_version: '1.0'
+stage: D5
+module: V5-BASELINE
+case:
+  case_id: SKILL-DRAFT-MIGRATION-D5-001
+  feature_id: F-072
+  requirement_ids: [OFFICIAL-SKILL-TOOL-BINDING-20261208]
+  business_rule_ids: [F-072-RULE-06, F-072-RULE-07]
+  title: Migrate tenant Skill drafts and restore compatibility using the latest Tool values
+  type: DEPLOYMENT
+  priority: P0
+  status: active
+  automation: automated
+  objective: Exercise the operator migration and rollback on old draft records after the additive schema upgrade.
+  preconditions:
+    - Owned PostgreSQL instance containing trusted and unverified Skill names, enabled and disabled Tool instances, published versions and a second tenant.
+  test_data:
+    profile: isolated-postgresql
+  steps:
+    - order: 1
+      action: Preview the migration for one tenant, reject apply outside the shared-write scope, then opt in and apply.
+      expected: Preview and out-of-scope apply make zero changes. Enabled apply resolves legacy and explicit configuration in the required order, reports unresolved and duplicate bindings, and changes neither published versions nor the other tenant. The publication guard rejects drafts with no explicit Tool.
+    - order: 2
+      action: Repeat the migration and edit the successfully migrated Tool using the regular shared configuration service.
+      expected: A second apply writes zero rows and the subsequent edit becomes the current authoritative value.
+    - order: 3
+      action: Close the shared-write scope, reject a new shared snapshot, then preview and apply legacy compatibility rollback.
+      expected: Rollback remains available with shared writes closed. Skill compatibility values reflect the latest non-sensitive Tool values, and Tool settings, credentials and later user changes are preserved.
+    - order: 4
+      action: Inject a failure while persisting the Skill half of a migration.
+      expected: The draft keeps exactly its old Skill and Tool state.
+    - order: 5
+      action: Preview legacy Skill identities, then repair an operator-approved numbered alias against a trusted bundled ZIP.
+      expected: Only an exact bundle and matching database guide qualify. Explicit approval is required for a write. The verified alias keeps its original identity and gets one tenant Local Tool relation.
+    - order: 6
+      action: Attempt repair for a custom copy, changed file, ambiguous relation and a wrong dependency used in a published version. Run two competing adoptions in a separate tenant fixture.
+      expected: Historical and untrusted rows stay unchanged. Only one concurrent claimant can own the package, and the regular installation write also respects that identity.
+  expected_results:
+    - One enabled Tool instance per successful draft, with explicit values, valid defaults and legacy fallbacks applied in order. Unresolved trusted drafts remain blocked from publication.
+    - A second migration or rollback does not write data, and rollback uses the current Tool without copying credentials into the Skill.
+    - A database failure rolls back the complete draft operation without aborting unrelated drafts.
+    - Provenance repair produces at most one trusted identity for the tenant package and preserves the existing published runtime dependencies.
+  forbidden_side_effects:
+    - No credential values in operator output, no writes to published versions, unverified identities or another tenant, and no residual owned database.
+  risk_type: DEPLOYMENT
+  risk: Losing historical configuration or overwriting edits while promoting draft bindings or rolling back.
+  condition:
+    - Actual additive schema and tenant migration command run against an isolated PostgreSQL fixture.
+  metrics:
+    - Exact before and after rows, repeat writes, failure transaction state and sanitized CLI output.
+  thresholds:
+    - Zero non-target writes, zero credential disclosures and zero repeat writes.
+  recovery_expectations:
+    - Compatibility rollback preserves the authoritative Tool and published snapshots; a failed draft transaction is retryable.
+  acceptance:
+    - id: AC-DRAFT-MIGRATION
+      description: Tenant-scoped migration is idempotent, realizes configuration precedence and reports unsafe rows without writes.
+      steps: [1, 2]
+      expected_results: [1]
+      forbidden_side_effects: [1]
+    - id: AC-DRAFT-ROLLBACK
+      description: Rollback derives safe legacy values from the latest Tool and failures leave the old draft intact.
+      steps: [3, 4]
+      expected_results: [2, 3]
+      forbidden_side_effects: [1]
+    - id: AC-HISTORICAL-PROVENANCE
+      description: Explicitly approved exact historical bundles acquire trusted provenance in their own tenant while uncertain and published dependencies stay intact.
+      steps: [5, 6]
+      expected_results: [4]
+      forbidden_side_effects: [1]

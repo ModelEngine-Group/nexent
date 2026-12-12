@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-733-rows",
+  "revision": "generated-734-rows",
   "routes": [
     {
       "method": "GET",
@@ -6264,6 +6264,17 @@
       "target": "management",
       "source": "backend/management/api/knowledge_base/quota.py",
       "route_id": "route-3318e82b6d19cee7",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/tool/knowledge-options",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/tool/tool_config.py",
+      "route_id": "route-16c82239c0e62ac5",
       "credential_kinds": [
         "session"
       ]

@@ -11,3 +11,4 @@
 - D4 [AGENT-EDITOR-D4-007](../../cases/AGENT-EDITOR-D4-007/case.yaml) · active
 - D4 [AGENT-KNOWLEDGE-RETRIEVAL-D4-001](../../cases/AGENT-KNOWLEDGE-RETRIEVAL-D4-001/case.yaml) · active
 - D4 [AGENT-PANEL-RESIZE-D4-001](../../cases/AGENT-PANEL-RESIZE-D4-001/case.yaml) · active
+- D4 [SKILL-TOOL-CONFIG-D4-001](../../cases/SKILL-TOOL-CONFIG-D4-001/case.yaml) · active

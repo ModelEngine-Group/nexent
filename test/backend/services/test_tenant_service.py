@@ -472,6 +472,26 @@ class TestCreateTenant:
         service_mocks['create_tenant_with_default_group'].assert_called_once()
         release.assert_not_called()
 
+    def test_create_tenant_registers_tools_before_installing_official_skill(self, service_mocks, mocker):
+        from management.services.permission.identity import tenants
+
+        service_mocks["create_tenant_with_default_group"].return_value = 15
+        mocker.patch.object(tenants, "check_tenant_name_exists", return_value=False)
+        register = mocker.patch.object(tenants, "_register_static_tools")
+        package = "search-web-tavily"
+
+        def install(*, skill_names, tenant_id, user_id, locale):
+            register.assert_called_once_with(tenant_id, "creator")
+            assert skill_names == [package]
+            assert user_id == "creator"
+            return skill_names
+
+        install_skills = mocker.patch.object(tenants, "install_skills_from_zip_for_tenant", side_effect=install)
+        result = create_tenant("New test tenant", created_by="creator", skill_names=[package])
+
+        install_skills.assert_called_once()
+        assert result["installed_skill_names"] == [package]
+
     def test_create_tenant_name_already_exists(self, service_mocks):
         """Test creating tenant with a name that already exists"""
         # Setup

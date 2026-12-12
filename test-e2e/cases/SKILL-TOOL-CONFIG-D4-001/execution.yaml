@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: SKILL-TOOL-CONFIG-D4-001
+timeout_seconds: 180
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: SKILL-TOOL-CONFIG-D4-001
+acceptance_bindings:
+  AC-ALTERNATE-EDITORS: [SKILL-TOOL-CONFIG-D4-001]
+  AC-READ-ONLY: [SKILL-TOOL-CONFIG-D4-001]
+  AC-SKILL-SELECTION: [SKILL-TOOL-CONFIG-D4-001]
+  AC-MANUAL-TOOL: [SKILL-TOOL-CONFIG-D4-001]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The isolated browser context owns all Agent, Skill and Tool HTTP fixtures and closes in cleanup.

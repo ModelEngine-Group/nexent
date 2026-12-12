@@ -2503,6 +2503,7 @@
   "agentConfig.skill.saveFailed": "保存技能配置失败",
   "agentConfig.skill.noAgentSelected": "请先选择一个智能体",
   "agentConfig.skill.noParams": "无配置参数",
+  "agentConfig.skill.selectEmailOperation": "请至少选择一项邮件能力。",
   "embedding.emptyWarningModal.title": "未选择向量模型",
   "embedding.emptyWarningModal.content": "您未选择向量模型，后续知识库配置、记忆功能、知识检索工具以及其他部分智能体工具将无法使用。",
   "embedding.emptyWarningModal.tip": "建议您在模型配置中选择合适的向量模型，以获得完整体验。",

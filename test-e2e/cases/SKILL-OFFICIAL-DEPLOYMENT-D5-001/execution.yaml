@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: SKILL-OFFICIAL-DEPLOYMENT-D5-001
+timeout_seconds: 480
+implementations:
+- framework: pytest
+  file: test_upgrade.py
+  selector: test_
+acceptance_bindings:
+  AC-IMAGE-UPGRADE: [test_release_image_upgrade_and_rollback]
+  AC-IMAGE-ROLLBACK: [test_release_image_upgrade_and_rollback]
+  AC-AUTHENTICATED-PUBLICATION: [test_release_image_upgrade_and_rollback]
+  AC-TENANT-PACKAGES: [test_release_image_upgrade_and_rollback]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Requires NEXENT_OFFICIAL_BASELINE_MANAGEMENT_IMAGE, NEXENT_OFFICIAL_BASELINE_RUNTIME_IMAGE, NEXENT_OFFICIAL_CANDIDATE_MANAGEMENT_IMAGE, NEXENT_OFFICIAL_CANDIDATE_RUNTIME_IMAGE and NEXENT_OFFICIAL_CANDIDATE_GATEWAY_IMAGE. The test resolves immutable Docker IDs and reads release mounts from Git. Native local accounts are seeded solely in the disposable PostgreSQL. All requests stay on the internal network, and fixture cleanup removes owned containers, anonymous volumes and the network.

@@ -1498,3 +1498,27 @@ class TestToolAuditEntries:
         assert len(messages) == 1
         assert "event=tool_openapi_delete" in messages[0]
         assert '"service_name":"pets-api"' in messages[0]
+
+
+@pytest.mark.parametrize("error, expected", [(None, 200), ("readonly", 403), ("invalid", 400), ("upstream", 502)])
+def test_saved_knowledge_options_route(mocker, error, expected):
+    from contracts.errors.exceptions import AgentDraftEditError, ValidationError
+    from management.services.tool import knowledge_options
+
+    mocker.patch.object(tool_config_app, "get_current_user_id", return_value=("editor", "tenant"))
+    result = [{"id": "kb", "name": "Example"}]
+    discover = mocker.patch.object(knowledge_options, "list_knowledge_options", return_value=result)
+    if error == "upstream":
+        from contracts.errors.codes import ErrorCode
+        discover.side_effect = tool_config_app.AppException(ErrorCode.DIFY_SERVICE_ERROR, "sensitive-detail")
+    elif error:
+        discover.side_effect = AgentDraftEditError("agent_read_only") if error == "readonly" else ValidationError("bad")
+    response = client.post("/tool/knowledge-options", json={
+        "agent_id": 7, "tool_id": 9, "provider": "dify_search", "kind": "datasets",
+        "server_url": "https://provider.invalid",
+    })
+    assert response.status_code == expected
+    assert "sensitive-detail" not in response.text
+    assert discover.call_args.args[1:] == ("tenant", "editor")
+    if not error:
+        assert response.json() == result

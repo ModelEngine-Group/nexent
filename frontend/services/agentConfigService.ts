@@ -13,7 +13,7 @@ import { fetchWithAuth, getAuthHeaders } from "@/lib/auth";
 import { convertParamType } from "@/lib/utils";
 import log from "@/lib/logger";
 import { extractFilenameFromContentDisposition } from "@/lib/downloadFilename";
-import type { Agent, AgentDiscoveryPage, AgentDiscoveryRequest, PublishedAgent } from "@/types/agentConfig";
+import type { Agent, AgentDiscoveryPage, AgentDiscoveryRequest, PublishedAgent, Skill } from "@/types/agentConfig";
 import yaml from "js-yaml";
 import type { SkillFileNode } from "@/types/skill";
 import type { TagResourcePredicate } from "@/types/tagManagement";
@@ -137,6 +137,7 @@ export const fetchTools = async () => {
     const formattedTools = data.map((tool: any) => ({
       id: String(tool.tool_id),
       name: tool.name,
+      config_source: tool.config_source as "tool" | undefined,
       origin_name: tool.origin_name,
       description: tool.description,
       description_zh: tool.description_zh,
@@ -622,6 +623,8 @@ export const searchToolConfig = async (toolId: number, agentId: number) => {
       data: {
         params: data.params,
         enabled: data.enabled,
+        config_source: data.config_source as "tool" | undefined,
+        configured_fields: data.configured_fields as string[] | undefined,
       },
       message: "",
     };
@@ -715,6 +718,7 @@ export interface UpdateAgentInfoPayload {
   business_logic_model_name?: string;
   business_logic_model_id?: number;
   enabled_tool_ids?: number[];
+  shared_tool_params?: Record<number, Record<string, unknown>>;
   enabled_skill_ids?: number[];
   skill_instances?: Array<{
     skill_id: number;
@@ -1221,6 +1225,8 @@ export const searchAgentInfo = async (
               description: tool.description,
               description_zh: tool.description_zh,
               source: tool.source,
+              config_source: tool.config_source,
+              is_skill_dependency_only: tool.is_skill_dependency_only === true,
               is_available: tool.is_available,
               usage: tool.usage,
               category: tool.category,
@@ -1249,7 +1255,8 @@ export const searchAgentInfo = async (
                 ? params.map((param: any) => ({
                     name: param.name,
                     type: convertParamType(param.type),
-                    required: !param.optional,
+                    required: !param.optional && !tool.configured_fields?.includes(param.name),
+                    configured: tool.configured_fields?.includes(param.name),
                     value: param.default,
                     description: param.description,
                     description_zh: param.description_zh,
@@ -1516,6 +1523,7 @@ export const fetchSkills = async (
       content: skill.content || "",
       config_schemas: skill.config_schemas ?? null,
       config_values: skill.config_values ?? null,
+      config_source: skill.config_source === "tool" ? "tool" as const : undefined,
       tool_ids: Array.isArray(skill.tool_ids) ? skill.tool_ids.map(Number) : [],
       group_ids: Array.isArray(skill.group_ids)
         ? skill.group_ids.map(Number)
@@ -1596,6 +1604,21 @@ export const fetchSkillInstances = async (
  * @param versionNo version number (default 0 for draft)
  * @returns save result
  */
+export async function fetchSkillInstanceConfig(
+  skillId: number,
+  agentId: number
+): Promise<Pick<Skill, "tool_id" | "config_schemas" | "config_source" | "config_values">> {
+  const query = new URLSearchParams({
+    skill_id: String(skillId),
+    agent_id: String(agentId),
+  });
+  const response = await fetchWithErrorHandling(
+    `${API_ENDPOINTS.skills.instance}?${query}`,
+    { headers: getAuthHeaders() }
+  );
+  return response.json();
+}
+
 export const saveSkillInstance = async (
   skillId: number,
   agentId: number,

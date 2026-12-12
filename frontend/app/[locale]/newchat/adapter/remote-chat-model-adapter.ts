@@ -347,6 +347,7 @@ export interface Nl2aResourceCandidate {
   description: string;
   requirement_ids: string[];
   score: number;
+  email_operations?: ("get_email" | "send_email")[];
 }
 
 export type Nl2aInstallationFormKind =

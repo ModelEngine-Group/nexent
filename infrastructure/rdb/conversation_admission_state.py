@@ -26,6 +26,7 @@ from infrastructure.rdb.conversation_message_write import (
 )
 from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
+from infrastructure.workbench_credentials import public_workbench_config
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 
 
@@ -383,7 +384,7 @@ def require_metadata_version(conversation: ConversationRecord, expected: int) ->
 def require_workbench_version(conversation: ConversationRecord, expected: int, config: dict) -> None:
     current = conversation.workbench_config_version or 0
     if current != expected:
-        raise WorkbenchConfigVersionConflict(current, deepcopy(conversation.workbench_config))
+        raise WorkbenchConfigVersionConflict(current, public_workbench_config(conversation.workbench_config))
     assert_workbench_topology(conversation, config)
 
 

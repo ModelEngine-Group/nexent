@@ -44,6 +44,10 @@ feature:
     description: Test retrieval from the knowledge section using the current bound sources
       and settings. Only explicit execution queries the tool and no configuration is saved.
       A valid JSON scope replaces the visible test selection when returning to the form.
+  - rule_id: AGENT-EDITOR-RULE-010
+    description: The Skill and Tool configuration dialogs read the same saved draft fields.
+      Saving one sends only its edited fields. A failed save keeps the dialog available for retry, and credentials already configured stay masked.
+      When the Skill alone binds the Tool, the editor displays only the Skill. Adding either resource after the other preloads the shared parameters.
   required_test_stages:
   - D4
   source:
@@ -57,4 +61,5 @@ feature:
     - AGENT-EDITOR-REQ-007
     - AGENT-PANEL-RESIZE-20261111
     - AGENT-KNOWLEDGE-RETRIEVAL-TEST-20261126
+    - OFFICIAL-SKILL-TOOL-BINDING-20261208
     spec_path: ../nexent-doc/docs/Developing/agt-pr4058-test-delivery/design.md

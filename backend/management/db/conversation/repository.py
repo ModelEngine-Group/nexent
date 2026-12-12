@@ -74,6 +74,10 @@ from infrastructure.rdb.creator_history import (
     delete_owned_conversations, lock_creator_history, retain_owned_creator_histories,
 )
 from infrastructure.rdb.orm import as_dict
+from infrastructure.workbench_credentials import (
+    conversation_mount_scope, has_workbench_credentials, open_workbench_config, prepare_workbench_config_input,
+    protect_workbench_config, public_workbench_config,
+)
 
 
 def load_execution_result_content(
@@ -172,7 +176,12 @@ def create_conversation(
             data["runtime_metadata"] = deepcopy(strip_reserved_runtime_metadata_fields(runtime_metadata))
             data["runtime_metadata_version"] = 1
         if workbench_config is not None:
-            data["workbench_config"] = deepcopy(workbench_config)
+            if "conversation_id" not in data and has_workbench_credentials(workbench_config):
+                sequence = ConversationRecord.__table__.c.conversation_id.default
+                data["conversation_id"] = session.scalar(select(sequence.next_value()))
+            data["workbench_config"] = protect_workbench_config(
+                workbench_config, conversation_mount_scope(user_id, data.get("conversation_id")),
+            )
             data["workbench_config_version"] = 1
         if selected_model_id is not None:
             data["selected_model_id"] = selected_model_id
@@ -215,9 +224,7 @@ def create_conversation(
             "knowledge_scope": record.knowledge_scope,
             "runtime_metadata": strip_reserved_runtime_metadata_fields(record.runtime_metadata),
             "runtime_metadata_version": record.runtime_metadata_version or 0,
-            "workbench_config": (
-                record.workbench_config if isinstance(getattr(record, "workbench_config", None), dict) else None
-            ),
+            "workbench_config": public_workbench_config(getattr(record, "workbench_config", None)),
             "workbench_config_version": (
                 record.workbench_config_version
                 if isinstance(getattr(record, "workbench_config_version", None), int)
@@ -513,8 +520,14 @@ def branch_conversation(
                 conversation.knowledge_scope
             )
         if conversation.workbench_config is not None:
-            conversation_data["workbench_config"] = deepcopy(
-                conversation.workbench_config
+            config = open_workbench_config(
+                conversation.workbench_config, conversation_mount_scope(user_id, conversation_id),
+            )
+            if has_workbench_credentials(config):
+                sequence = ConversationRecord.__table__.c.conversation_id.default
+                conversation_data["conversation_id"] = session.scalar(select(sequence.next_value()))
+            conversation_data["workbench_config"] = protect_workbench_config(
+                config, conversation_mount_scope(user_id, conversation_data.get("conversation_id")),
             )
             conversation_data["workbench_config_version"] = 1
         if user_id:
@@ -682,11 +695,7 @@ def branch_conversation(
             "knowledge_scope": new_conversation.knowledge_scope,
             "runtime_metadata": strip_reserved_runtime_metadata_fields(new_conversation.runtime_metadata),
             "runtime_metadata_version": new_conversation.runtime_metadata_version or 0,
-            "workbench_config": (
-                new_conversation.workbench_config
-                if isinstance(getattr(new_conversation, "workbench_config", None), dict)
-                else None
-            ),
+            "workbench_config": public_workbench_config(getattr(new_conversation, "workbench_config", None)),
             "workbench_config_version": (
                 new_conversation.workbench_config_version
                 if isinstance(getattr(new_conversation, "workbench_config_version", None), int)
@@ -972,29 +981,32 @@ def replace_conversation_workbench_config(
         if expected_version != current_version:
             raise WorkbenchConfigVersionConflict(
                 current_version,
-                deepcopy(record.workbench_config),
+                public_workbench_config(record.workbench_config),
             )
 
         _assert_workbench_topology(record, config)
-        normalized = deepcopy(config)
-        if only_if_changed and normalized == record.workbench_config:
+        scope = conversation_mount_scope(user_id, int(conversation_id))
+        normalized = prepare_workbench_config_input(config, record.workbench_config, scope)
+        protected = protect_workbench_config(normalized, scope, previous=record.workbench_config)
+        if only_if_changed and protected == record.workbench_config:
             return {
-                "workbench_config": deepcopy(record.workbench_config),
+                "workbench_config": public_workbench_config(record.workbench_config),
                 "workbench_config_version": current_version,
                 "agent_id": record.agent_id,
                 "knowledge_scope": deepcopy(record.knowledge_scope),
             }
         projected_scope = deepcopy(normalized.get("knowledge_scope"))
 
-        record.workbench_config = normalized
-        record.workbench_config_version = current_version + 1
+        config_changed = normalized != open_workbench_config(record.workbench_config, scope)
+        record.workbench_config = protected
+        record.workbench_config_version = current_version + int(not only_if_changed or config_changed)
         record.knowledge_scope = projected_scope
         record.updated_by = user_id
         record.update_time = func.current_timestamp()
         session.flush()
 
         return {
-            "workbench_config": deepcopy(record.workbench_config),
+            "workbench_config": public_workbench_config(record.workbench_config),
             "workbench_config_version": int(record.workbench_config_version),
             "agent_id": record.agent_id,
             "knowledge_scope": deepcopy(record.knowledge_scope),
@@ -1030,15 +1042,16 @@ def replace_conversation_workbench_and_metadata(
         if expected_config_version != current_config_version:
             raise WorkbenchConfigVersionConflict(
                 current_config_version,
-                deepcopy(record.workbench_config),
+                public_workbench_config(record.workbench_config),
             )
         if expected_metadata_version is not None and expected_metadata_version != current_metadata_version:
             raise RuntimeMetadataVersionConflict(current_metadata_version)
 
         _assert_workbench_topology(record, config)
-        normalized = deepcopy(config)
-        config_changed = normalized != record.workbench_config
-        record.workbench_config = normalized
+        scope = conversation_mount_scope(user_id, int(conversation_id))
+        normalized = prepare_workbench_config_input(config, record.workbench_config, scope)
+        config_changed = normalized != open_workbench_config(record.workbench_config, scope)
+        record.workbench_config = protect_workbench_config(normalized, scope, previous=record.workbench_config)
         record.workbench_config_version = current_config_version + int(config_changed)
         record.knowledge_scope = deepcopy(normalized.get("knowledge_scope"))
         record.runtime_metadata = deepcopy(strip_reserved_runtime_metadata_fields(metadata))
@@ -1047,7 +1060,7 @@ def replace_conversation_workbench_and_metadata(
         record.update_time = func.current_timestamp()
         session.flush()
         return {
-            "workbench_config": deepcopy(record.workbench_config),
+            "workbench_config": public_workbench_config(record.workbench_config),
             "workbench_config_version": int(record.workbench_config_version),
             "agent_id": record.agent_id,
             "knowledge_scope": deepcopy(record.knowledge_scope),
@@ -1794,7 +1807,7 @@ def get_conversation_history(conversation_id: int, user_id: Optional[str] = None
             "knowledge_scope": conversation.get("knowledge_scope"),
             "runtime_metadata": strip_reserved_runtime_metadata_fields(conversation.get("runtime_metadata")),
             "runtime_metadata_version": int(conversation.get("runtime_metadata_version") or 0),
-            "workbench_config": conversation.get("workbench_config"),
+            "workbench_config": public_workbench_config(conversation.get("workbench_config")),
             "workbench_config_version": int(conversation.get("workbench_config_version") or 0),
             "create_time": int(conversation["create_time"]),
             "message_records": message_list,

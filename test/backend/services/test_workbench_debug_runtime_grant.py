@@ -11,6 +11,7 @@ from redis.exceptions import ConnectionError
 
 from contracts.agent import WorkbenchSessionConfig
 from contracts.agentos import ToolBinding, WorkbenchDebugSkillLookup, WorkbenchSkillMounts
+from contracts.constants import environment
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.redis import workbench_debug_grant
 from management.services.agent import runtime_client
@@ -83,3 +84,24 @@ def test_signed_release_only_deletes_the_matching_debug_grant(mocker, ownership)
         store.delete.assert_called_once_with(key)
     else:
         store.delete.assert_not_called()
+
+
+def test_debug_grant_seals_credentials_until_membership_is_confirmed(mocker, monkeypatch):
+    from contextlib import nullcontext
+
+    store = mocker.Mock()
+    mocker.patch.object(workbench_debug_grant, "get_redis_client", return_value=store)
+    mocker.patch.object(workbench_debug_grant, "get_db_session", return_value=nullcontext(object()))
+    membership = mocker.patch.object(workbench_debug_grant, "tenant_membership_matches", return_value=True)
+    monkeypatch.setattr(environment, "JWT_SECRET", "test-debug-sealing-key")
+    scope = WorkbenchDebugSkillLookup(run_id=RUN_ID, agent_id=7, agent_version=2)
+    actor = ServicePrincipal("actor", "tenant")
+    mounts = WorkbenchSkillMounts(mounts=[{"skill_id": 45, "config_values": {"password": "synthetic-debug-secret"}}])
+
+    workbench_debug_grant.open_workbench_debug_grant(scope, actor, mounts)
+    _, payload = store.set.call_args.args
+    assert "synthetic-debug-secret" not in payload
+    store.get.return_value = payload
+    assert workbench_debug_grant.read_workbench_debug_grant(scope, actor) == mounts
+    membership.return_value = False
+    assert workbench_debug_grant.read_workbench_debug_grant(scope, actor) is None

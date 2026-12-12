@@ -41,6 +41,10 @@ def build_fixed_skill_tools(
         if skill.get("name") and skill.get("skill_id") is not None
     }
 
+    shared_config_names = sorted({
+        skill["name"] for skill in enabled_skills
+        if skill.get("name") and (skill.get("uses_shared_tool_config") or skill.get("shared_tool"))
+    })
     tools: list[ToolConfig] = []
     if skill_config_values:
         tools.extend(
@@ -80,6 +84,7 @@ def build_fixed_skill_tools(
                         "isolated_skills_root": bool(skill_snapshot_root),
                         "authorized_skill_names": sorted(skill_config_values),
                         "skill_name_to_id": skill_name_to_id,
+                        **({"shared_config_skill_names": shared_config_names} if shared_config_names else {}),
                     },
                     source="builtin",
                     usage="builtin",

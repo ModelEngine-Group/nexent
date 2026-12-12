@@ -18,6 +18,7 @@ from infrastructure.rdb.mcp_execution_records import McpMarketRecord, McpRecord
 from infrastructure.rdb.nl2agent_drafts import _owned_editable_draft
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillRepository
 from infrastructure.resource_denylist import load_tool_denylist
+from infrastructure.official_skill_packages import OFFICIAL_TOOL_PACKAGES
 
 
 def mcp_market_visibility(user_id: str, group_ids: list[int]):
@@ -32,15 +33,21 @@ def mcp_market_visibility(user_id: str, group_ids: list[int]):
 def _official_skills(session, tenant_id, archive_names):
     if not archive_names:
         return []
-    rows = session.execute(select(SkillInfo.skill_name, SkillInfo.tenant_id, SkillInfo.skill_description).where(
-        SkillInfo.skill_name.in_(archive_names), SkillInfo.delete_flag != "Y",
+    package_name = SkillInfo.official_package["name"].astext
+    rows = session.execute(select(
+        SkillInfo.skill_name, SkillInfo.tenant_id, SkillInfo.skill_description, package_name,
+    ).where(
+        or_(SkillInfo.skill_name.in_(archive_names), package_name.in_(archive_names)), SkillInfo.delete_flag != "Y",
         or_(SkillInfo.tenant_id == tenant_id, SkillInfo.tenant_id.is_(None)),
     ))
     installed = set()
     descriptions = {}
-    for name, owner, description in rows:
+    for name, owner, description, official_name in rows:
         if owner == tenant_id:
-            installed.add(name)
+            if official_name in OFFICIAL_TOOL_PACKAGES:
+                installed.add(official_name)
+            elif name not in OFFICIAL_TOOL_PACKAGES:
+                installed.add(name)
         else:
             descriptions[name] = description
     return [

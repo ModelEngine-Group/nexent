@@ -24,12 +24,16 @@ logger = logging.getLogger("ragflow_app")
 @router.get("/datasets")
 async def fetch_ragflow_datasets_api(
     ragflow_api_base: Annotated[str, Query(description="RAGFlow API base URL")],
-    api_key: Annotated[str, Query(description="RAGFlow API key")],
+    api_key: Annotated[Optional[str], Query(description="Legacy RAGFlow API key")] = None,
     authorization: Annotated[Optional[str], Header()] = None,
+    provider_api_key: Annotated[Optional[str], Header(alias="X-Provider-API-Key")] = None,
 ):
     """
     Fetch datasets (knowledge bases) from RAGFlow API.
     """
+    api_key = provider_api_key or api_key
+    if api_key is None:
+        raise HTTPException(status_code=422, detail="RAGFlow API key is required")
     ragflow_api_base = ragflow_api_base.rstrip("/")
 
     try:

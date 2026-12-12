@@ -5,7 +5,8 @@
 import logging
 from typing import Any, Dict, List, Optional
 
-from infrastructure.agent_preparation_tools import merge_runtime_tool_records
+from infrastructure.agent_preparation_tools import merge_runtime_tool_records, merge_workbench_tool_records
+from infrastructure.resource_denylist import load_tool_denylist
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import query_tools_by_ids, search_tools_for_sub_agent
 
@@ -69,16 +70,7 @@ def _resolve_runtime_tool_records(
         pairs = ((instance, skill_db.get_skill_by_id(
             instance.get("skill_id"), instance.get("tenant_id") or tenant_id,
         )) for instance in instances)
-        return merge_runtime_tool_records(explicit_tools, pairs, query_tools_by_ids)
+        policy = load_tool_denylist(tenant_id) if any(instance.get("uses_shared_tool_config") for instance in instances) else None
+        return merge_runtime_tool_records(explicit_tools, pairs, query_tools_by_ids, shared_policy=policy)
 
-    def snapshot_definitions(_tool_ids):
-        return [
-            definition
-            for skill in runtime_skill_snapshot
-            for definition in skill.get("tool_definitions") or []
-        ]
-
-    pairs = ((skill, skill) for skill in runtime_skill_snapshot)
-    return merge_runtime_tool_records(
-        explicit_tools, pairs, snapshot_definitions, use_snapshot_definitions=True,
-    )
+    return merge_workbench_tool_records(explicit_tools, runtime_skill_snapshot)

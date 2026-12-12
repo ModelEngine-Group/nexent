@@ -773,6 +773,7 @@ async def test_get_agent_info_impl_success(
     mock_check_availability,
     mock_query_external_sub_agents,
     mock_skill_service,
+    mocker,
 ):
     """
     Test successful retrieval of an agent's information by ID.
@@ -791,8 +792,20 @@ async def test_get_agent_info_impl_success(
     }
     mock_search_agent_info.return_value = mock_agent_info
 
-    mock_tools = [{"tool_id": 1, "name": "Tool 1", "unavailable_reasons": []}]
+    local_params = [
+        {"name": "tavily_api_key", "default": "fixture-secret"},
+        {"name": "max_results", "default": 0},
+    ]
+    mock_tools = [
+        {"tool_id": 1, "name": "Tool 1", "unavailable_reasons": []},
+        {"tool_id": 7, "name": "tavily_search", "source": "local", "params": local_params},
+        {"tool_id": 8, "name": "other_local_tool", "source": "local", "params": []},
+    ]
     mock_search_tools.return_value = mock_tools
+    project_tool = mocker.patch(
+        "management.services.skill.shared_tool.project_tool_config",
+        side_effect=[({"max_results": 0}, ["tavily_api_key"]), None],
+    )
 
     mock_sub_agent_ids = [456, 789]
     mock_query_sub_agents_id.return_value = mock_sub_agent_ids
@@ -817,7 +830,13 @@ async def test_get_agent_info_impl_success(
         result = await get_agent_info_impl(agent_id=123, tenant_id="test_tenant")
 
     # Assert
-    expected_tools = [{"tool_id": 1, "name": "Tool 1", "unavailable_reasons": []}]
+    expected_tools = [
+        {"tool_id": 1, "name": "Tool 1", "unavailable_reasons": []},
+        {"tool_id": 7, "name": "tavily_search", "source": "local", "config_source": "tool",
+         "params": [{"name": "tavily_api_key", "default": None}, {"name": "max_results", "default": 0}],
+         "configured_fields": ["tavily_api_key"], "unavailable_reasons": []},
+        {"tool_id": 8, "name": "other_local_tool", "source": "local", "params": [], "unavailable_reasons": []},
+    ]
     expected_result = {
         "agent_id": 123,
         "model_id": None,
@@ -835,6 +854,10 @@ async def test_get_agent_info_impl_success(
         "unavailable_reasons": [],
     }
     assert result == expected_result
+    assert project_tool.call_args_list == [
+        call(7, "test_tenant", {"tavily_api_key": "fixture-secret", "max_results": 0}),
+        call(8, "test_tenant", {}),
+    ]
     mock_search_agent_info.assert_called_once_with(123, "test_tenant", 0)
     mock_search_tools.assert_called_once_with(agent_id=123, tenant_id="test_tenant")
     mock_query_sub_agents_id.assert_called_once_with(
@@ -4248,9 +4271,10 @@ async def test_list_all_agent_info_impl_group_query_error_for_user_role(
     new_callable=AsyncMock,
 )
 @patch("management.services.agent.transfer.search_agent_info_by_agent_id")
+@patch("management.services.skill.shared_tool.redact_exported_tools")
 @pytest.mark.asyncio
 async def test_export_agent_by_agent_id_success(
-    mock_search_agent_info, mock_create_tool_config, mock_query_sub_agents_id
+    mock_redact_exported_tools, mock_search_agent_info, mock_create_tool_config, mock_query_sub_agents_id
 ):
     """
     Test successful export of agent information by agent ID.
@@ -4354,6 +4378,7 @@ async def test_export_agent_by_agent_id_success(
         )
 
     # Assert
+    mock_redact_exported_tools.assert_called_once_with("test_tenant", mock_tools)
     assert result.agent_id == 123
     assert result.tenant_id == "test_tenant"
     assert result.name == "Test Agent"
@@ -9084,6 +9109,12 @@ def _bridge_legacy_model_lookup_patch():
     ):
         yield
 
+
+@pytest.fixture(autouse=True)
+def _stub_shared_skill_persistence():
+    """Keep legacy Agent unit tests isolated from the shared binding transaction."""
+    with patch("management.services.skill.shared_tool.apply_bulk_shared_bindings", return_value=(set(), set())):
+        yield
 
 # Tests for update_agent_info_impl skill handling exception
 @patch('management.services.agent.service.skill_db.create_or_update_skill_by_skill_info')

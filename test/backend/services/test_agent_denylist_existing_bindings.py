@@ -8,10 +8,12 @@ from contracts.authentication import AuthenticatedIdentity
 from contracts.errors.exceptions import ResourceBindingError
 from management.services.agent import service
 from management.services.configuration import resource_denylist as denylist
+from management.services.skill import shared_tool
 
 
 @pytest.fixture
 def save_context(mocker):
+    mocker.patch.object(shared_tool, "apply_bulk_shared_bindings", return_value=(set(), set()))
     mocker.patch.object(service, "is_system_agent", return_value=False)
     mocker.patch.object(service, "_validate_agent_relationships", return_value=None)
     mocker.patch.object(service, "_normalize_agent_output_reserve")

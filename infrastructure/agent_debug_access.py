@@ -30,6 +30,14 @@ def resolve_agent_list_permission(user_role, agent: dict, user_id: str, can_edit
     return permission if permission is not None else PERMISSION_READ
 
 
+def has_agent_group_access(agent: dict, user_id: str, tenant_id: str) -> bool:
+    """Check whether the Agent is shared with one of the user's active groups."""
+    if agent.get("ingroup_permission") == PERMISSION_PRIVATE:
+        return False
+    groups = query_group_ids_by_user_in_tenant(user_id, tenant_id)
+    return bool(_to_group_id_set(agent.get("group_ids")).intersection(groups))
+
+
 def authorize_debug_version(agent_id: int, version_no: int, user_id: str, tenant_id: str) -> dict:
     agent = search_agent_info_by_agent_id(agent_id, tenant_id, version_no)
     if agent.get("tenant_id") != tenant_id:
@@ -37,8 +45,7 @@ def authorize_debug_version(agent_id: int, version_no: int, user_id: str, tenant
     role = get_user_role_by_tenant(user_id=user_id, tenant_id=tenant_id)
     can_edit_all = has_any_role(role, CAN_EDIT_ALL_USER_ROLES)
     if not can_edit_all and str(agent.get("created_by")) != user_id:
-        groups = query_group_ids_by_user_in_tenant(user_id, tenant_id)
-        if agent.get("ingroup_permission") == PERMISSION_PRIVATE or not _to_group_id_set(agent.get("group_ids")).intersection(groups):
+        if not has_agent_group_access(agent, user_id, tenant_id):
             raise ForbiddenError("Agent is not accessible to the current identity")
     if version_no == 0 and resolve_agent_list_permission(role, agent, user_id, can_edit_all) != PERMISSION_EDIT:
         raise ForbiddenError("You do not have permission to debug this draft")

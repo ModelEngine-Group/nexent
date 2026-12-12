@@ -7,6 +7,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 from infrastructure.redis.client import get_redis_client
+from infrastructure.workbench_credentials import open_workbench_config, protect_workbench_config
 
 _GRANT_TTL_SECONDS = 3600
 
@@ -33,10 +34,23 @@ def _key(run_id: str) -> str:
     return f"agentos:workbench-debug:grant:{run_id}"
 
 
+def _credential_scope(lookup, actor):
+    return ("workbench-debug", actor.user_id, actor.tenant_id, lookup.run_id, lookup.agent_id, lookup.agent_version)
+
+
 def open_workbench_debug_grant(
     scope: WorkbenchDebugSkillLookup, actor: ServicePrincipal, mounts: WorkbenchSkillMounts,
 ) -> None:
-    grant = _WorkbenchDebugGrant(scope=scope, user_id=actor.user_id, tenant_id=actor.tenant_id, mounts=mounts)
+    try:
+        protected = protect_workbench_config(
+            {"skill_mounts": mounts.model_dump(mode="json")["mounts"]}, _credential_scope(scope, actor),
+        )
+    except ValueError as exc:
+        raise WorkbenchDebugGrantUnavailable("Workbench debug credentials could not be stored") from exc
+    grant = _WorkbenchDebugGrant(
+        scope=scope, user_id=actor.user_id, tenant_id=actor.tenant_id,
+        mounts=WorkbenchSkillMounts(mounts=protected["skill_mounts"]),
+    )
     if not _store().set(_key(scope.run_id), grant.model_dump_json(), ex=_GRANT_TTL_SECONDS, nx=True):
         raise WorkbenchDebugGrantUnavailable("Workbench debug scope already exists")
 
@@ -67,4 +81,7 @@ def read_workbench_debug_grant(
     with get_db_session() as session:
         if not tenant_membership_matches(session, actor.user_id, actor.tenant_id):
             return None
-    return grant.mounts
+    restored = open_workbench_config(
+        {"skill_mounts": grant.mounts.model_dump(mode="json")["mounts"]}, _credential_scope(lookup, actor),
+    )
+    return WorkbenchSkillMounts(mounts=restored["skill_mounts"])

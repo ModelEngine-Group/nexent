@@ -1,0 +1,76 @@
+schema_version: '1.0'
+change:
+  change_id: OFFICIAL-SKILL-TOOL-BINDING-20261208
+  change_type: requirement
+  requirement_id: OFFICIAL-SKILL-TOOL-BINDING-20261208
+  title: Validate official Skill dependencies and share paired Tool configuration
+  description: Validates bundled dependencies, persists trusted install provenance, and binds a shared Tool configuration to the Agent draft.
+  affected_features:
+    existing: [F-072]
+    added: []
+    modified: [F-072, F-045, WB-CONTROLS, AGENT-EDITOR-WORKFLOWS]
+    retired: []
+  affected_cases:
+    existing: [WB-SKILL-SUMMARY-D2-001, AOS-TRANSPORT-D3-001, AGENT-CORE-GLOBAL-D3-001]
+    added: [SKILL-OFFICIAL-INSTALL-D2-001, SKILL-TOOL-CONFIG-D2-001, SKILL-OFFICIAL-TAVILY-D3-001, SKILL-OFFICIAL-WEB-SEARCH-D3-001, SKILL-OFFICIAL-KNOWLEDGE-D3-001, SKILL-OFFICIAL-MEDIA-D3-001, SKILL-OFFICIAL-NATIVE-KB-D3-001, SKILL-OFFICIAL-TERMINAL-D3-001, SKILL-DRAFT-MIGRATION-D5-001, SKILL-OFFICIAL-DEPLOYMENT-D5-001, WB-SKILL-CREDENTIALS-D3-001, SKILL-TOOL-CONFIG-D4-001]
+    modified: [NL2A-COVERAGE-D3-001, WB-SKILL-PRECEDENCE-D1-001, WB-CONTROLS-D3-001]
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - An explicitly mounted verified package with a tenant alias takes precedence over the same official default, including legacy platform defaults without package metadata.
+    - Workbench resolves only enabled email operations, keeps their overrides separate, and verifies each selected local dependency. Single-tool packages retain their existing mount contract.
+    - Disabling a mail operation discards only its pending fields, preserving other changes and persisted credentials.
+    - Draft editors can list Dify datasets and iData spaces and datasets with a matching saved connection. Refuse mismatched providers, tenants, endpoints or identities without sending the key.
+    - Scoped official ZIPs require their exact named dependency. The official email ZIP declares get_email and send_email.
+    - Only active available Local Tool records in the destination tenant qualify, with unambiguous resolution.
+    - An invalid first installation or refresh has no definition, relation or file write.
+    - Tenant creation provisions default tag libraries before registering static Tools and installing requested official ZIPs, including for a tenant with no users yet.
+    - All scoped package guides and examples use registered callable inputs, and constructor YAML matches Tool metadata without embedded credentials.
+    - Shared patches preserve supplied false and zero, clear overrides on null, and redact credentials.
+    - Dify and iData accept dataset arrays from Skill forms and preserve the existing JSON string representation for the paired Tool.
+    - Official Skill recommendation deduplicates only a currently eligible authorized Local Tool and checks shared config readiness.
+    - Unscoped official and custom upload paths preserve their existing policy.
+    - Official Workbench mounts merge temporary fields by Tool ID and reject missing, ambiguous or conflicting dependencies.
+    - Prepared shared-Skill revalidation selects the exact tenant, Agent and version before exposing or creating tools.
+    - Draft migration retains valid explicit values and catalog defaults, falls back to valid legacy values, and reports unresolved fields without values.
+    - Publication validates trusted official Skill bindings even before their draft is marked as migrated.
+    - Read-only Agent viewers cannot publish through the Management route.
+    - The Agent's group must include a non-owner without an administrator role before the group edit setting grants mutation and publication.
+    - Historical official provenance requires a reviewed record, a full archive match and the uniquely declared tenant Tool; custom and modified copies stay unverified.
+    - Workbench mount credentials are sealed to their execution scope and masked in public configuration projections.
+    - First-turn Workbench queue recovery restores credentials only for the reserved conversation scope.
+    - Shared writes and recommendation preference are independently enabled for an exact tenant and trusted package; a closed recommendation scope leaves eligible Local Tools visible.
+    - The shared Tool editor computes its patch against the values loaded into its own dialog and waits for the save response.
+    - The Skill selection drawer sends edited shared fields, preserves legacy Skill configuration and reads back the linked Tool before updating the editor.
+    - Selecting a Tool from a Skill-derived binding uses the persisted fields, saves only changed values and exposes only the independent selection in the Agent editor.
+    - Official email recommendation suppresses only the paired Tools for verified, available operations and requires explicit binding for each requested operation.
+    - IMAP and SMTP use separate shared configuration fields. Runtime registers only the email operations explicitly enabled for the Agent version.
+    test_selectors:
+    - test/backend/services/test_official_skill_installation.py
+    - test/backend/app/test_agentos_workbench_tools.py
+    - test/backend/app/test_agentos_prepared_skills.py::test_shared_tool_revalidation_uses_prepared_agent_version_and_tenant
+    - test/backend/database/test_workbench_skill_records.py
+    - test/sdk/core/tools/test_workbench_skill_readers.py
+    - test/backend/services/test_shared_skill_tool_config.py
+    - test/backend/services/test_official_skill_draft_migration.py
+    - test/backend/services/test_official_skill_provenance.py
+    - test/backend/services/test_workbench_mount_credentials.py
+    - test/backend/runtime/test_first_conversation.py::test_first_worker_restores_credentials_only_for_the_queued_conversation
+    - test/backend/services/test_workbench_debug_runtime_grant.py::test_debug_grant_seals_credentials_until_membership_is_confirmed
+    - frontend/tests/workbench/SkillPicker.test.tsx
+    - frontend/tests/workbench/SavedKnowledgeOptions.test.tsx
+    - test/backend/app/test_tool_config_app.py::test_saved_knowledge_options_route
+    - test/backend/services/test_workbench_skill_precedence.py
+    - frontend/tests/workbench/SharedToolConfigPatch.test.ts
+    - frontend/tests/workbench/SharedSkillSelection.test.ts
+    - frontend/tests/workbench/SkillMountListApi.test.ts
+    - test/backend/app/test_agent_app.py::test_read_only_editor_cannot_publish
+    - test/backend/services/test_agent_draft_permission_service.py
+    - test/backend/app/test_agent_app.py::test_publish_version_api_reports_missing_shared_tool
+    - test/backend/services/test_official_skill_recommendation.py
+    - test/backend/services/test_official_email_skill.py
+    - test/backend/services/test_tenant_service.py::TestCreateTenant::test_create_tenant_registers_tools_before_installing_official_skill
+    - test/backend/database/test_tenant_config_db.py::test_create_tenant_provisions_default_tag_libraries
+    reason: Unit tests cover the validation branches and the persistence handoff. The D2 contract covers the client response and whether the route can overwrite existing state.
+  notes: The Skill ownership domain applies. The test owns its HTTP app, temporary archive, and controlled repository records. The shared configuration D2 owns a schema on a separate PostgreSQL database. The Creator D3 case observes candidate changes and stale cards through the Runtime; Workbench D1 covers the shared runtime tool and Prepared binding across a controlled catalog. Existing summary, AgentOS transport and Core cases remain regressions. The official package provider matrix and deployment are separate proofs.

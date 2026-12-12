@@ -8,8 +8,10 @@ import os
 from typing import Any, Dict, List, Optional, Tuple
 
 import aiofiles
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.constants.environment import OFFICIAL_SKILLS_ZIP_PATH
 from contracts.errors.exceptions import AppException
+from infrastructure.official_skill_packages import OFFICIAL_TOOL_PACKAGES, read_official_declaration
 from management.db.skill import repository as skill_db
 from management.services.skill.files import (
     _local_skill_schema_yaml_path,
@@ -200,6 +202,8 @@ def install_skills_from_zip_for_tenant(
     tenant_id: str,
     user_id: Optional[str] = None,
     locale: Optional[str] = None,
+    *,
+    restore_platform_files: bool = False,
 ) -> List[str]:
     """Install official skills into a new tenant by reading ZIP files from OFFICIAL_SKILLS_ZIP_PATH.
 
@@ -281,13 +285,29 @@ def install_skills_from_zip_for_tenant(
             )
             continue
         official_name, zip_path = zip_resource
+        validation = (
+            {"official_package_name": official_name}
+            if official_name in OFFICIAL_TOOL_PACKAGES
+            else {}
+        )
 
         try:
+            trusted_name = skill_db.find_official_install(tenant_id, official_name) if validation else None
             existing = skill_db.get_skill_by_name(official_name, tenant_id)
             with open(zip_path, "rb") as f:
                 zip_content = f.read()
 
-            if existing and existing.get("source") == "official":
+            if trusted_name:
+                service.update_skill_from_file(
+                    skill_name=trusted_name, file_content=zip_content, file_type="zip",
+                    tenant_id=tenant_id, user_id=None, **validation,
+                )
+                installed.append(trusted_name)
+                continue
+
+            restore_legacy = restore_platform_files and tenant_id == ASSET_OWNER_TENANT_ID
+            if (not validation or restore_legacy) and existing and existing.get("source") == "official":
+                # System bootstrap may restore files for existing published bindings without upgrading their provenance.
                 service.update_skill_from_file(
                     skill_name=official_name,
                     file_content=zip_content,
@@ -316,7 +336,7 @@ def install_skills_from_zip_for_tenant(
                     )
                     if (
                         not candidate_existing
-                        or candidate_existing.get("source") == "official"
+                        or (not validation and candidate_existing.get("source") == "official")
                     ):
                         alias_name = candidate
                         alias_existing = candidate_existing
@@ -336,6 +356,7 @@ def install_skills_from_zip_for_tenant(
                         tenant_id=tenant_id,
                         user_id=None,
                         rewrite_name=True,
+                        **validation,
                     )
                 else:
                     service.create_skill_from_zip_bytes(
@@ -344,6 +365,7 @@ def install_skills_from_zip_for_tenant(
                         source="official",
                         user_id=user_id,
                         tenant_id=tenant_id,
+                        **validation,
                     )
                 installed.append(alias_name)
                 continue
@@ -357,6 +379,7 @@ def install_skills_from_zip_for_tenant(
                 source="official",
                 tenant_id=tenant_id,
                 user_id=user_id,
+                **validation,
             )
             installed_name = result.get("name", official_name)
             installed.append(installed_name)
@@ -366,16 +389,17 @@ def install_skills_from_zip_for_tenant(
             )
         except AppException:
             raise
-        except Exception as e:
-            logger.error(
-                f"Failed to install skill '{skill_name}' from ZIP for tenant {tenant_id}: {e}"
-            )
+        except Exception as exc:
+            logger.error("Failed to install Skill %s for tenant %s (%s)", skill_name, tenant_id, type(exc).__name__)
+            if validation:
+                raise
 
     return installed
 
 
 def get_official_skills_with_status(
     tenant_id: Optional[str] = None,
+    *, include_dependency: bool = False,
 ) -> List[Dict[str, Any]]:
     """Return all official skills with their installation status for a tenant.
 
@@ -416,13 +440,17 @@ def get_official_skills_with_status(
         has_resources = True
 
         if tenant_id:
-            existing = skill_db_module.get_skill_by_name(skill_name, tenant_id)
+            installed_name = (
+                skill_db_module.find_official_install(tenant_id, skill_name)
+                if skill_name in OFFICIAL_TOOL_PACKAGES else skill_name
+            )
+            existing = skill_db_module.get_skill_by_name(installed_name, tenant_id) if installed_name else None
             if existing:
                 skill_id = existing.get("skill_id")
                 is_installed = True
                 skill_manager = get_skill_manager()
                 skill_dir = os.path.join(
-                    skill_manager.resolve_tenant_dir(tenant_id=tenant_id), skill_name
+                    skill_manager.resolve_tenant_dir(tenant_id=tenant_id), installed_name
                 )
                 has_resources = os.path.isdir(skill_dir)
 
@@ -452,6 +480,13 @@ def get_official_skills_with_status(
             if db_global:
                 description = db_global.get("description", "")
 
+        dependency = {}
+        if include_dependency and skill_name in OFFICIAL_TOOL_PACKAGES and status == "installable":
+            declaration = read_official_declaration(zip_dir, skill_name)
+            if declaration is None:
+                continue
+            description = declaration["description"] or description
+            dependency = {key: value for key, value in declaration.items() if key != "description"}
         result.append(
             {
                 "skill_id": skill_id if skill_id is not None else 0,
@@ -459,6 +494,7 @@ def get_official_skills_with_status(
                 "description": description,
                 "source": "official",
                 "status": status,
+                **dependency,
             }
         )
 

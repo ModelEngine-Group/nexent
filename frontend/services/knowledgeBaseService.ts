@@ -51,6 +51,38 @@ const resolveIsMultimodal = (indexInfo: any, stats: any): boolean =>
   normalizeIsMultimodal(indexInfo.is_multimodal ?? stats.is_multimodal);
 
 // Knowledge base service class
+export type SavedKnowledgeBinding = { agentId: number; toolId: number };
+
+export async function savedKnowledgeOptions(
+  binding: SavedKnowledgeBinding,
+  provider: "dify_search" | "idata_search",
+  kind: "spaces" | "datasets",
+  serverUrl: string,
+  userId?: string,
+  knowledgeSpaceId?: string
+): Promise<{ id: string; name: string }[]> {
+  const response = await fetchWithErrorHandling(API_ENDPOINTS.tool.knowledgeOptions, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({
+      agent_id: binding.agentId,
+      tool_id: binding.toolId,
+      provider,
+      kind,
+      server_url: serverUrl,
+      provider_user: userId,
+      knowledge_space_id: knowledgeSpaceId,
+    }),
+  });
+  const result = await response.json();
+  if (!Array.isArray(result)) throw new Error("Knowledge provider unavailable");
+  return result;
+}
+
+function asDatasetOptions(items: { id: string; name: string }[]) {
+  return { indices_info: items.map(({ id, name }) => ({ name: id, display_name: name })) };
+}
+
 class KnowledgeBaseService {
   async previewBoundAgents(
     indexName: string,
@@ -106,11 +138,10 @@ class KnowledgeBaseService {
     // Call backend proxy endpoint to avoid CORS issues
     const url = new URL(API_ENDPOINTS.dify.datasets, window.location.origin);
     url.searchParams.set("dify_api_base", difyApiBase);
-    url.searchParams.set("api_key", apiKey);
 
     const response = await fetch(url.toString(), {
       method: "GET",
-      headers: getAuthHeaders(),
+      headers: { ...getAuthHeaders(), "X-Provider-API-Key": apiKey },
     });
 
     const result = await response.json();
@@ -137,10 +168,13 @@ class KnowledgeBaseService {
   // Get Dify knowledge bases as KnowledgeBase array
   async getDifyKnowledgeBases(
     difyApiBase: string,
-    apiKey: string
+    apiKey: string,
+    saved?: SavedKnowledgeBinding
   ): Promise<KnowledgeBase[]> {
     try {
-      const syncResult = await this.syncDifyKnowledgeBases(difyApiBase, apiKey);
+      const syncResult = saved && !apiKey
+        ? asDatasetOptions(await savedKnowledgeOptions(saved, "dify_search", "datasets", difyApiBase))
+        : await this.syncDifyKnowledgeBases(difyApiBase, apiKey);
 
       if (!syncResult.indices_info || syncResult.indices_info.length === 0) {
         return [];
@@ -196,11 +230,10 @@ class KnowledgeBaseService {
         globalThis.location.origin
       );
       url.searchParams.set("ragflow_api_base", ragflowApiBase);
-      url.searchParams.set("api_key", apiKey);
 
       const response = await fetch(url.toString(), {
         method: "GET",
-        headers: getAuthHeaders(),
+        headers: { ...getAuthHeaders(), "X-Provider-API-Key": apiKey },
       });
 
       const result = await response.json();
@@ -260,12 +293,11 @@ class KnowledgeBaseService {
         window.location.origin
       );
       url.searchParams.set("idata_api_base", idataApiBase);
-      url.searchParams.set("api_key", apiKey);
       url.searchParams.set("user_id", userId);
 
       const response = await fetch(url.toString(), {
         method: "GET",
-        headers: getAuthHeaders(),
+        headers: { ...getAuthHeaders(), "X-Provider-API-Key": apiKey },
       });
 
       const result = await response.json();
@@ -304,13 +336,12 @@ class KnowledgeBaseService {
     try {
       const url = new URL(API_ENDPOINTS.idata.datasets, window.location.origin);
       url.searchParams.set("idata_api_base", idataApiBase);
-      url.searchParams.set("api_key", apiKey);
       url.searchParams.set("user_id", userId);
       url.searchParams.set("knowledge_space_id", knowledgeSpaceId);
 
       const response = await fetch(url.toString(), {
         method: "GET",
-        headers: getAuthHeaders(),
+        headers: { ...getAuthHeaders(), "X-Provider-API-Key": apiKey },
       });
 
       const result = await response.json();
@@ -343,15 +374,15 @@ class KnowledgeBaseService {
     idataApiBase: string,
     apiKey: string,
     userId: string,
-    knowledgeSpaceId: string
+    knowledgeSpaceId: string,
+    saved?: SavedKnowledgeBinding
   ): Promise<KnowledgeBase[]> {
     try {
-      const syncResult = await this.syncIdataKnowledgeBases(
-        idataApiBase,
-        apiKey,
-        userId,
-        knowledgeSpaceId
-      );
+      const syncResult = saved && !apiKey
+        ? asDatasetOptions(await savedKnowledgeOptions(
+            saved, "idata_search", "datasets", idataApiBase, userId, knowledgeSpaceId
+          ))
+        : await this.syncIdataKnowledgeBases(idataApiBase, apiKey, userId, knowledgeSpaceId);
 
       if (!syncResult.indices_info || syncResult.indices_info.length === 0) {
         return [];

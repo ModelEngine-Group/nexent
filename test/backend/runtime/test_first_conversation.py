@@ -13,9 +13,11 @@ from starlette.responses import StreamingResponse
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from contracts.agentos import AgentResume, CompatibilityConversationRun
+from contracts.constants import environment
 from contracts.constants.constants import DEFAULT_EN_TITLE
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionRequestConflict, AdmissionScopeError
+from infrastructure.workbench_credentials import conversation_mount_scope, protect_workbench_config
 from runtime.agentos import first_conversation
 
 ACTOR = ServicePrincipal("owner", "tenant")
@@ -302,6 +304,41 @@ async def test_preparation_admits_or_records_safe_first_turn_failure(store, monk
         fail.assert_not_called()
     else:
         fail.assert_called_once_with(job, code)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("conversation_id", [7, 8])
+async def test_first_worker_restores_credentials_only_for_the_queued_conversation(store, monkeypatch, conversation_id):
+    _, prepare, _ = store
+    monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-first-turn-key")
+    admit = AsyncMock()
+    fail = Mock()
+    monkeypatch.setattr(first_conversation, "admit_staged_conversation", admit)
+    monkeypatch.setattr(first_conversation, "fail_queued_turn", fail)
+    config = WorkbenchSessionConfig.model_validate({
+        "mode": "generic_chat",
+        "skill_mounts": [{"skill_id": 3, "config_values": {"password": "synthetic-only", "limit": 2}}],
+    })
+    stored = protect_workbench_config(config.model_dump(mode="json"), conversation_mount_scope(ACTOR.user_id, 7))
+    payload = CompatibilityConversationRun(
+        request={"query": "question", "entrypoint": "workbench", "workbench": stored}, idempotency_key=KEY,
+    )
+    job = SimpleNamespace(payload=payload, actor=ACTOR, reference=SimpleNamespace(
+        run_id=RUN_ID, conversation_id=conversation_id,
+    ))
+
+    await first_conversation._prepare_job(job)
+
+    assert "synthetic-only" not in payload.model_dump_json()
+    if conversation_id == 7:
+        request = AgentRequest(query="question", entrypoint="workbench", workbench=config)
+        prepare.assert_awaited_once_with(payload, request, ACTOR, first_job=job)
+        admit.assert_awaited_once_with(prepare.return_value, ACTOR)
+        fail.assert_not_called()
+    else:
+        prepare.assert_not_awaited()
+        admit.assert_not_awaited()
+        fail.assert_called_once_with(job, None)
 
 
 @pytest.mark.asyncio

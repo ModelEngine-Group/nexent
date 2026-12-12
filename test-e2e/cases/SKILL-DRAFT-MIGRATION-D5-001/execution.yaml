@@ -1,0 +1,19 @@
+schema_version: '1.0'
+case_id: SKILL-DRAFT-MIGRATION-D5-001
+timeout_seconds: 240
+implementations:
+- framework: pytest
+  file: test_migration.py
+  selector: test_
+acceptance_bindings:
+  AC-DRAFT-MIGRATION: [test_migration_and_compatibility_rollback]
+  AC-DRAFT-ROLLBACK: [test_migration_and_compatibility_rollback, test_failed_draft_rolls_back_and_allows_retry]
+  AC-HISTORICAL-PROVENANCE:
+  - test_historical_provenance_requires_reviewed_exact_bundle
+  - test_competing_adoptions_leave_one_official_installation
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The case owns a fresh PostgreSQL container bound to an ephemeral loopback port, uses synthetic data and credentials, and removes the container in fixture cleanup.

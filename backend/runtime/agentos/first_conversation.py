@@ -21,6 +21,7 @@ from infrastructure.rdb.first_conversation_submission import (
     enqueue_first_turn, fail_queued_turn, read_submission, take_queued_turns,
 )
 from infrastructure.rdb.workbench_skill_records import read_published_workbench_main
+from infrastructure.workbench_credentials import conversation_mount_scope, open_workbench_config
 from nexent.core.concurrency import run_blocking
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from runtime.agentos.conversation_ingress import admit_staged_conversation, project_conversation, sign_outputs
@@ -143,7 +144,11 @@ async def open_first_conversation(payload, request, actor):
 
 async def _prepare_job(job):
     try:
-        request = AgentRequest.model_validate(job.payload.request)
+        queued_request = job.payload.request
+        if queued_request.get("workbench") is not None:
+            scope = conversation_mount_scope(job.actor.user_id, job.reference.conversation_id)
+            queued_request = {**queued_request, "workbench": open_workbench_config(queued_request["workbench"], scope)}
+        request = AgentRequest.model_validate(queued_request)
         prepared = await _stage_claimed(job.payload, request, job.actor, first_job=job)
         await admit_staged_conversation(prepared, job.actor)
     except Exception as exc:

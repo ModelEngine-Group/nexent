@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { useCallback } from "react";
 import { App } from "antd";
 import { useTranslation } from "react-i18next";
@@ -19,7 +21,7 @@ export function useMergedToolParams(currentAgentId?: number) {
       const selectedTool = selectedTools.find(
         (item) => parseInt(item.id) === parseInt(tool.id)
       );
-      if (selectedTool) {
+      if (selectedTool && (!currentAgentId || selectedTool.config_source !== "tool")) {
         return mergeToolParamValues(
           params,
           Object.fromEntries(
@@ -46,7 +48,11 @@ export function useMergedToolParams(currentAgentId?: number) {
         );
         return null;
       }
-      return mergeToolParamValues(params, instance.data.params);
+      const merged = mergeToolParamValues(params, instance.data.params);
+      const configured = instance.data.configured_fields ?? [];
+      return merged.map((parameter) =>
+        configured.includes(parameter.name) ? { ...parameter, required: false, configured: true } : parameter
+      );
     },
     [currentAgentId, message, t]
   );

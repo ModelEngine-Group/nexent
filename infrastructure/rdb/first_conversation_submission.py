@@ -25,6 +25,7 @@ from infrastructure.rdb.conversation_message_write import insert_conversation_me
 from infrastructure.rdb.conversation_staging import _create_staged_conversation
 from infrastructure.rdb.conversation_record import ConversationRecord
 from infrastructure.rdb.conversation_state import tenant_membership_matches
+from infrastructure.workbench_credentials import conversation_mount_scope, protect_workbench_config
 
 FIRST_QUEUED = "first_queued"
 FIRST_PREPARING = "first_preparing"
@@ -118,9 +119,14 @@ def enqueue_first_turn(payload, request, actor, agent_id, title):
         if request.annotations is not None:
             first_message["annotations"] = [value.model_dump(mode="json") for value in request.annotations]
         message_id = insert_conversation_message(session, first_message, user)
+        stored_payload = payload.model_dump(mode="json")
+        if initial_config is not None:
+            stored_payload["request"]["workbench"] = protect_workbench_config(
+                initial_config, conversation_mount_scope(user, conversation_id),
+            )
         row.conversation_id = conversation_id
         row.prepared_user_turn = {
-            "first_payload": payload.model_dump(mode="json"),
+            "first_payload": stored_payload,
             "first_user_message_id": message_id,
         }
         return _receipt(row), first_message["content"]

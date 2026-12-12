@@ -30,8 +30,8 @@ from infrastructure.rdb.workbench_skill_records import (
     read_workbench_tool_definitions,
     resolve_workbench_skill_rows,
 )
-from infrastructure.skill_execution import capture_skill_files
-from infrastructure.workbench_skill_execution import _to_group_id_set
+from infrastructure.skill_execution import capture_skill_files, model_readable_skill_files
+from infrastructure.workbench_skill_execution import _to_group_id_set, mount_overrides
 
 
 @dataclass(frozen=True)
@@ -69,6 +69,7 @@ class ResolvedSkillMount:
     config_values: Mapping[str, Any]
     tool_definitions: tuple[Mapping[str, Any], ...] = ()
     files: tuple[tuple[str, bytes], ...] = ()
+    shared_tool: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -178,7 +179,8 @@ def bind_workbench_skill_tools(resolved, tenant_id, read_tools) -> tuple[Resolve
         for skill in resolved:
             if tool_id not in skill.tool_ids:
                 continue
-            for name, value in skill.config_values.items():
+            config = mount_overrides(skill.shared_tool, tool_id) if skill.shared_tool else skill.config_values
+            for name, value in config.items():
                 if name not in parameter_names:
                     continue
                 if name in values and values[name] != value:
@@ -222,12 +224,15 @@ def resolve_runtime_workbench_plan(
     skills = []
     for row in rows.values():
         try:
-            files = capture_skill_files(row["owner_tenant_id"], row["name"])
+            files = model_readable_skill_files(
+                capture_skill_files(row["owner_tenant_id"], row["name"]), shared=bool(row.get("shared_tool")),
+            )
         except (ValueError, OSError) as exc:
             raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE") from exc
         skills.append(ResolvedSkillMount(
             skill_id=row["skill_id"], name=row["name"], description=row["description"],
             tool_ids=tuple(row["tool_ids"]), config_values=row["config"], files=tuple(sorted(files.items())),
+            shared_tool=row.get("shared_tool"),
         ))
     skills = bind_workbench_skill_tools(skills, tenant, lambda ids: read_workbench_tool_definitions(ids, tenant))
     return canonical, create_workbench_plan(canonical, root, agent_id, version, children, skills)
@@ -249,6 +254,20 @@ def runtime_skill_snapshot(tree) -> list[dict[str, Any]]:
             "config_values": deepcopy(dict(skill.config_values)),
             "tool_definitions": [deepcopy(dict(tool)) for tool in skill.tool_definitions],
             "files": [(path, bytes(content)) for path, content in skill.files],
+            **({"shared_tool": deepcopy(dict(skill.shared_tool))} if skill.shared_tool else {}),
         }
         for skill in tree.root_skills
     ]
+
+
+def read_shared_workbench_records(plan: ResolvedAgentPlan, tenant_id: str) -> list[dict] | None:
+    """Provide resolved root Tool defaults to the knowledge authorization layer when shared mounts participate."""
+    if not any(skill.shared_tool for skill in plan.root_skills):
+        return None
+    from infrastructure.agent_preparation_tools import merge_workbench_tool_records
+    from infrastructure.rdb.agent_tool_records import read_agent_tools
+
+    root = plan.root.identity
+    return merge_workbench_tool_records(
+        read_agent_tools(root.agent_id, tenant_id, version_no=root.version_no), runtime_skill_snapshot(plan),
+    )

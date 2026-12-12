@@ -1,0 +1,15 @@
+schema_version: '1.0'
+case_id: WB-SKILL-CREDENTIALS-D3-001
+timeout_seconds: 150
+implementations:
+- framework: pytest
+  file: test_credentials.py
+  selector: test_sealed_mount_credentials
+acceptance_bindings:
+  AC-SEALED-MOUNT-EXECUTION: [test_sealed_mount_credentials]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The PostgreSQL fixture provisions a case-owned schema with temporary tenant and conversation rows and owns any loopback listeners.

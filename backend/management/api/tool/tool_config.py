@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 from contracts.errors.exceptions import AppException, MCPConnectionError, NotFoundException, ValidationError, TokenExpiredError
+from contracts.tool import KnowledgeOptionsRequest
 from contracts.tool import ToolInstanceInfoRequest, ToolInstanceSearchRequest, ToolValidateRequest
 import logging
 from http import HTTPStatus
@@ -54,6 +55,24 @@ async def list_tools_api(
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Failed to get tool info, error in: {str(e)}"
         )
+
+
+@router.post("/knowledge-options")
+async def knowledge_options(request: KnowledgeOptionsRequest, authorization: Optional[str] = Header(None)):
+    from management.services.tool.knowledge_options import list_knowledge_options
+
+    user_id, tenant_id = get_current_user_id(authorization)
+    try:
+        return await run_blocking(
+            "draft-knowledge-options", list_knowledge_options, request, tenant_id, user_id,
+            lane="control-io", owner="management.api.tool.tool_config",
+        )
+    except (AgentDraftEditError, ResourceBindingError) as exc:
+        raise HTTPException(status_code=403, detail="Draft connection unavailable") from exc
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail="Invalid knowledge selection") from exc
+    except AppException as exc:
+        raise HTTPException(status_code=502, detail="Knowledge provider unavailable") from exc
 
 
 @router.post("/search")
@@ -129,7 +148,7 @@ async def update_tool_info_api(
         logging.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
     except Exception as e:
-        logging.exception("Failed to update tool")
+        logging.error("Failed to update tool (%s)", type(e).__name__)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Failed to update tool",

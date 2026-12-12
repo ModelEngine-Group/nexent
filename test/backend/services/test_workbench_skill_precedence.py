@@ -12,6 +12,7 @@ from contracts.agentos import EvaluationSkillTool
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import WorkbenchError
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.resource_denylist import ToolDenylist
 from management.services.agent import workbench
 from runtime.agentos import prepared_skills
 
@@ -128,6 +129,28 @@ def test_different_skills_can_share_the_same_tool_identity(catalog):
     catalog[3].assert_called_once_with([10])
 
 
+@pytest.mark.parametrize("blocked", [None, "source", "skill", "tool"])
+def test_shared_workbench_mount_requires_an_allowed_local_tool_and_hides_legacy_config(catalog, mocker, blocked):
+    skills, capture, definitions, _ = catalog
+    skills[1]["config_source"] = "tool"
+    definitions[10]["source"] = "mcp" if blocked == "source" else "local"
+    refs = {f"{blocked}:{1 if blocked == 'skill' else 10}"} if blocked in {"skill", "tool"} else set()
+    policy = ToolDenylist(frozenset(), frozenset(refs))
+    mocker.patch.object(workbench, "load_tool_denylist", return_value=policy)
+    capture.side_effect = None
+    capture.return_value = (("SKILL.md", b"guide"), ("config/config.yaml", b"api_key: obsolete"))
+    default = {"skill_id": 1, "config_values": {"region": "legacy"}, "uses_shared_tool_config": True}
+
+    if blocked:
+        with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE"):
+            resolve(defaults=(default,))
+    else:
+        result, = resolve(defaults=(default,))
+        assert result.config_values == {}
+        assert result.shared_tool == {"tool_id": 10, "overrides": {}, "requires_binding": True}
+        assert dict(result.files) == {"SKILL.md": b"guide", "config/config.yaml": b"{}\n"}
+
+
 def test_snapshot_duplicate_names_fail_before_any_file_write(tmp_path, mocker):
     rows = {
         skill_id: {"name": "same", "description": str(skill_id), "config": {}}
@@ -152,3 +175,44 @@ def test_snapshot_duplicate_names_fail_before_any_file_write(tmp_path, mocker):
     capture.assert_not_called()
     assert list(tmp_path.iterdir()) == []
     assert rows == before
+
+
+@pytest.mark.parametrize("receive,send,allowed", [
+    (True, False, (20,)), (False, True, (21,)), (True, True, (20, 21)),
+])
+def test_management_email_mount_checks_selected_tool_policy(catalog, monkeypatch, receive, send, allowed):
+    from infrastructure.resource_denylist import ToolDenylist
+
+    rows, _, definitions, _ = catalog
+    rows[2].update(name="email-utils", source="official", official_package_name="email-utils",
+                   config_source="tool", tool_ids=[20, 21])
+    for tool_id, name in [(20, "get_email"), (21, "send_email")]:
+        definitions[tool_id] = dict(tool_id=tool_id, source="local", name=name, author="tenant", is_available=True)
+    mounts = ({"skill_id": 2, "config_values": {"email_receive_enabled": receive, "email_send_enabled": send}},)
+    monkeypatch.setattr(workbench, "load_tool_denylist", lambda _: ToolDenylist(frozenset(), frozenset()))
+    mounted, = resolve(mounts, defaults=())
+    assert mounted.tool_ids == allowed and mounted.config_values == {}
+    assert set(mounted.shared_tool["operations"]) == {str(i) for i in allowed}
+    monkeypatch.setattr(workbench, "load_tool_denylist",
+                        lambda _: ToolDenylist(frozenset(), frozenset({f"tool:{allowed[-1]}"})))
+    with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE"):
+        resolve(mounts, defaults=())
+
+
+def test_verified_renamed_install_replaces_legacy_official_default(catalog, monkeypatch):
+    from infrastructure.resource_denylist import ToolDenylist
+
+    rows, capture, definitions, _ = catalog
+    rows[1]["source"] = "official"
+    rows[2].update(name="analyze-image_1", source="official", config_source="tool",
+                   official_package_name="analyze-image")
+    definitions[20]["source"] = "local"
+    monkeypatch.setattr(workbench, "load_tool_denylist", lambda _: ToolDenylist(frozenset(), frozenset()))
+    chosen, = resolve(({"skill_id": 2},))
+    assert (chosen.name, chosen.tool_ids) == ("analyze-image_1", (20,))
+    capture.assert_called_once_with("analyze-image_1", "tenant")
+    default, = resolve()
+    assert (default.name, default.tool_ids) == ("analyze-image", (10,))
+    rows[2].pop("official_package_name")
+    with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_TOOL_CONFLICT"):
+        resolve(({"skill_id": 2},))

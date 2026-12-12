@@ -121,7 +121,15 @@ async def provider(scenario, protocol, *, scheduled_proposal=None):
                 content = "<final_answer>done</final_answer>" if scenario.endswith("smolagents") else "done"
                 calls = []
             elif scenario == "artifact":
-                content, calls = '<final_answer>\n<skill>\nExample <code>print(1)</code>\n</skill>\n<file path="scripts/example.py">\nprint(1)\n</file>\n<summary>\ndone\n</summary>\n</final_answer>', []
+                content = (
+                    '<final_answer>\n<skill_metadata>\n'
+                    '{"name":"bridge-fixture","description":"Controlled Skill","tags":["fixture"]}'
+                    '\n</skill_metadata>\n'
+                    '<skill>\nExample <code>print(1)</code>\n</skill>\n'
+                    '<file path="scripts/example.py">\nprint(1)\n</file>\n'
+                    '<summary>\ndone\n</summary>\n</final_answer>'
+                )
+                calls = []
             elif scenario == "cancel":
                 content, calls = "PARTIAL_BEFORE_CANCEL", []
             elif scenario == "plain":

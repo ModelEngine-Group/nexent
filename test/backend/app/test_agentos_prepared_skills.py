@@ -488,3 +488,32 @@ def test_workbench_snapshot_allows_only_knowledge_tools_omitted_by_authorized_sc
     resource = agent_snapshot._export_resource(agent, {}, "tenant-a", "en", None, {}, **options)
     assert [ref.skill_id for ref in resource.workbench_skill_refs] == [53]
     assert all(tool.tool_id != "catalog_search" for tool in resource.tools)
+
+
+def test_shared_tool_revalidation_uses_prepared_agent_version_and_tenant(skill_snapshot, mocker, tmp_path):
+    from contracts.errors.exceptions import ValidationError
+    from runtime.agentos import prepared_skills
+
+    agent, binding, _, row, runtime_read = skill_snapshot
+    row.update(config={}, uses_shared_tool_config=True)
+    for tool in agent.tools:
+        if tool.name == "read_skill_config":
+            tool.params["config_overrides"] = {"summarize": {}}
+        if tool.name == "read_skill_md":
+            tool.params["shared_config_skill_names"] = ["summarize"]
+    snapshot = evaluation_snapshot.export_snapshot(
+        agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
+    )
+    runtime_read.return_value = [row]
+    revalidate = mocker.patch.object(
+        prepared_skills, "read_runtime_tool_records", side_effect=ValidationError("Shared Tool was revoked"),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        prepared_skills.materialize_skill_tools(
+            snapshot.resource, ServicePrincipal("user-a", "tenant-a"), str(tmp_path / "runs" / "user-a" / "evaluation"),
+        )
+
+    revalidate.assert_called_once_with(7, "tenant-a", version_no=2)
+    assert error.value.status_code == 409
+    assert error.value.detail == {"code": "AGENTOS_SKILL_TOOL_REVISION_MISMATCH"}

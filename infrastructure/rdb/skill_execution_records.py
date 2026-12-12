@@ -65,6 +65,7 @@ class SkillInfo(TableBase):
         JSON, doc="Runtime parameter values from config/config.yaml")
     source = Column(String(30), nullable=False, default="official",
                     doc="Skill source: official, custom, etc.")
+    official_package = Column(JSONB, doc="Trusted bundled install identity and installed content digest")
     group_ids = Column(String, doc="Skill group IDs list")
     ingroup_permission = Column(String(30), doc="In-group permission: EDIT, READ_ONLY, PRIVATE")
 
@@ -98,6 +99,10 @@ class SkillInstance(TableBase):
         JSON, doc="Per-agent runtime parameter values (mirrors ag_tool_instance_t.params)")
     config_schemas = Column(
         JSON, doc="Per-agent parameter schema overrides from config/schema.yaml")
+    uses_shared_tool_config = Column(Boolean, nullable=False, default=False, server_default=text("false"),
+                                     doc="Use the explicit paired Tool configuration for this Agent version")
+    selected_tool_ids = Column(JSONB(none_as_null=True), nullable=True,
+                               doc="User-selected Tool IDs for this versioned Skill binding")
 
 
 class SkillToolRelation(TableBase):
@@ -134,7 +139,8 @@ def read_bound_skills(agent_id: int, version_no: int, tenant_id: str) -> list[di
     statement = (
         select(
             SkillInstance.skill_instance_id, SkillInstance.skill_id, SkillInfo.skill_name, SkillInfo.skill_description,
-            SkillInfo.config_values, SkillInstance.config_values,
+            SkillInfo.config_values, SkillInstance.config_values, SkillInstance.uses_shared_tool_config,
+            SkillInstance.selected_tool_ids,
         )
         .join(SkillInfo, SkillInfo.skill_id == SkillInstance.skill_id)
         .where(*bound_skill_predicates(agent_id, version_no, tenant_id))
@@ -142,12 +148,14 @@ def read_bound_skills(agent_id: int, version_no: int, tenant_id: str) -> list[di
     with get_db_session() as session:
         return [
             {"instance_id": instance_id, "skill_id": skill_id, "name": name, "description": description,
-             "config": {**(defaults or {}), **(overrides or {})}}
-            for instance_id, skill_id, name, description, defaults, overrides in session.execute(statement)
+             "config": {} if shared else {**(defaults or {}), **(overrides or {})},
+             **({"uses_shared_tool_config": True} if shared else {}),
+             **({"selected_tool_ids": selected} if selected is not None else {})}
+            for instance_id, skill_id, name, description, defaults, overrides, shared, selected in session.execute(statement)
         ]
 
 
-def read_tool_skill_pairs(agent_id: int, version_no: int, tenant_id: str) -> list[tuple[dict, dict]]:
+def read_tool_skill_pairs(agent_id: int, version_no: int, tenant_id: str, *, db_session=None) -> list[tuple[dict, dict]]:
     """Load skill tool dependencies from enabled tenant or platform-bound skill instances."""
     from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 
@@ -155,23 +163,24 @@ def read_tool_skill_pairs(agent_id: int, version_no: int, tenant_id: str) -> lis
 
     statement = select(
         SkillInstance.config_values, SkillInfo.skill_id, SkillInfo.skill_name, SkillInfo.config_values,
-        SkillToolRelation.tool_id,
+        SkillToolRelation.tool_id, SkillInfo.tenant_id,
     ).join(
         SkillInfo, (SkillInfo.skill_id == SkillInstance.skill_id) &
         (SkillInfo.tenant_id == SkillInstance.tenant_id) & (SkillInfo.delete_flag != "Y"),
-    ).outerjoin(SkillToolRelation, SkillToolRelation.skill_id == SkillInfo.skill_id).where(
+    ).outerjoin(SkillToolRelation, (SkillToolRelation.skill_id == SkillInfo.skill_id)
+                & (SkillToolRelation.delete_flag != "Y")).where(
         SkillInstance.agent_id == agent_id,
         SkillInstance.version_no == version_no,
         SkillInstance.tenant_id.in_((tenant_id, ASSET_OWNER_TENANT_ID)),
         SkillInstance.enabled.is_(True),
         SkillInstance.delete_flag != "Y",
-    ).add_columns(SkillInstance.skill_instance_id)
+    ).add_columns(SkillInstance.skill_instance_id, SkillInstance.uses_shared_tool_config, SkillInstance.selected_tool_ids)
     pairs = {}
-    with get_db_session() as session:
-        for overrides, skill_id, name, config, tool_id, instance_id in session.execute(statement):
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
+        for overrides, skill_id, name, config, tool_id, owner, instance_id, shared, selected in session.execute(statement):
             _, skill = pairs.setdefault(instance_id, (
-                {"config_values": overrides},
-                {"skill_id": skill_id, "name": name, "config_values": config, "tool_ids": []},
+                {"config_values": overrides, "uses_shared_tool_config": shared, "selected_tool_ids": selected},
+                {"skill_id": skill_id, "name": name, "config_values": config, "tool_ids": [], "tenant_id": owner},
             ))
             if tool_id is not None:
                 skill["tool_ids"].append(tool_id)

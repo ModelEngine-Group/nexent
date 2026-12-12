@@ -1310,6 +1310,11 @@ async def test_recommend_resources_dispatches_homogeneous_sources(mocker):
     )
     installed_result = MagicMock()
     uninstalled_result = MagicMock()
+    catalog = [{"candidate_ref": installed.candidate_ref, "source": installed.source, "name": installed.name}]
+    catalog_loader = mocker.patch(
+        "management.services.agent.nl2agent._load_installed_resource_catalog",
+        new=AsyncMock(return_value=catalog),
+    )
     installed_resolver = mocker.patch(
         "management.services.agent.nl2agent.recommend_installed_resources_impl",
         new=AsyncMock(return_value=installed_result),
@@ -1333,7 +1338,11 @@ async def test_recommend_resources_dispatches_homogeneous_sources(mocker):
         tenant_id="tenant-a",
         user_id="user-a",
     ) is uninstalled_result
-    installed_resolver.assert_awaited_once()
+    catalog_loader.assert_awaited_once_with(tenant_id="tenant-a", user_id="user-a")
+    installed_resolver.assert_awaited_once_with(
+        catalog=catalog, agent_id=42, candidates=[installed], recommended_refs=[installed.candidate_ref],
+        tenant_id="tenant-a", user_id="user-a",
+    )
     uninstalled_resolver.assert_awaited_once()
 
     for candidates in ([], [installed, uninstalled]):

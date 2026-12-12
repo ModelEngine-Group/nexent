@@ -144,7 +144,9 @@ def test_initialization_prepares_shared_local_catalog_and_official_files(mocker,
     scan.assert_called_once_with()
     save.assert_called_once_with(ASSET_OWNER_TENANT_ID, "system", local_tools)
     load.assert_called_once_with()
-    install.assert_called_once_with(skill_names=["pdf"], tenant_id=ASSET_OWNER_TENANT_ID, user_id="system")
+    install.assert_called_once_with(
+        skill_names=["pdf"], tenant_id=ASSET_OWNER_TENANT_ID, user_id="system", restore_platform_files=True,
+    )
     assert events == ["load_config", "install"]
 
 

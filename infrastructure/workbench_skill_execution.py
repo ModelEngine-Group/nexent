@@ -7,8 +7,12 @@ from math import isfinite
 from typing import Any, Dict
 
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT, PERMISSION_PRIVATE, PERMISSION_READ
-from contracts.errors.exceptions import WorkbenchError
+from contracts.errors.exceptions import ValidationError, WorkbenchError
 from contracts.roles import has_any_role
+from infrastructure.official_email_skill import EMAIL_OPERATIONS, email_binding_changes, validate_email_tool_parameters
+from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES, OFFICIAL_TOOL_PACKAGES
+from infrastructure.shared_tool_configuration import merge_shared_values
+from infrastructure.skill_execution import merge_skill_tool_parameters
 
 
 def _to_group_id_set(group_ids: Any) -> set[int]:
@@ -65,7 +69,9 @@ def resolve_skill_permission(
     )
 
 
-def select_workbench_skill_ids(names: Mapping[int, str], explicit_ids: Collection[int]) -> list[int]:
+def select_workbench_skill_ids(
+    names: Mapping[int, str], explicit_ids: Collection[int], official_packages: Mapping[int, str | None] | None = None,
+) -> list[int]:
     """Choose a complete skill per name before resolving configs, tools or files."""
     selected: dict[str, int] = {}
     for skill_id, name in names.items():
@@ -78,7 +84,16 @@ def select_workbench_skill_ids(names: Mapping[int, str], explicit_ids: Collectio
             if previous_is_explicit:
                 continue
         selected[name] = skill_id
-    return list(selected.values())
+    # A renamed tenant installation may replace a legacy platform default that
+    # predates package metadata. Never infer a tenant package from its display name.
+    packages = official_packages or {}
+    explicit_packages = {
+        packages[i] for i in explicit_ids if packages.get(i) in OFFICIAL_TOOL_PACKAGES
+    }
+    return [
+        i for i in selected.values()
+        if i in explicit_ids or i not in packages or (packages[i] or names[i]) not in explicit_packages
+    ]
 
 
 def resolve_skill_config(schemas, defaults, published, runtime):
@@ -116,3 +131,67 @@ def resolve_skill_config(schemas, defaults, published, runtime):
             if schema.get("maximum") is not None and value > schema["maximum"]:
                 raise WorkbenchError("RUNTIME_SKILL_CONFIG_INVALID")
     return values
+
+
+def trusted_official_skill(source, package):
+    return (source == "official" and isinstance(package, dict)
+            and package.get("name") in OFFICIAL_SINGLE_TOOL_PACKAGES)
+
+
+def workbench_shared_tool(trusted, tool_ids, mounted, requires_binding):
+    """Separate a trusted official mount's constructor inputs from model-readable Skill state."""
+    if not (mounted is not None or requires_binding):
+        return None
+    if not trusted and not requires_binding:
+        return None
+    if not trusted or len(tool_ids) != 1:
+        raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
+    return {"tool_id": tool_ids[0], "overrides": deepcopy(mounted or {}), "requires_binding": requires_binding}
+
+
+def workbench_email_mount(definitions, mounted, selected_ids, requires_binding):
+    """Resolve the effective mail operations without copying credentials into Skill config."""
+    tools = [tool for tool in definitions if tool.get("name") in EMAIL_OPERATIONS]
+    if len({tool["name"] for tool in tools}) != len(tools):
+        raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
+    if requires_binding and (not selected_ids or not set(selected_ids).issubset({t["tool_id"] for t in tools})):
+        raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
+    try:
+        patches = email_binding_changes(tools, selected_ids or (), mounted or {})
+    except ValidationError as exc:
+        raise WorkbenchError("RUNTIME_SKILL_CONFIG_INVALID") from exc
+    return {
+        "operations": {str(tool_id): patch for tool_id, patch in patches.items()},
+        "requires_binding": requires_binding,
+    }
+
+
+def mount_overrides(shared, tool_id):
+    if "operations" in shared:
+        return shared["operations"][str(tool_id)]
+    return shared["overrides"]
+
+
+def workbench_tool_params(definition, instance_params, shared_skills):
+    """Apply compatible temporary fields to one authorized Tool instance or its catalog defaults."""
+    tool_id = definition["tool_id"]
+    if definition.get("source") != "local" or definition.get("is_available") is not True:
+        raise ValidationError("Official Workbench Skill requires an available Local Tool")
+    if instance_params is None and any(skill["shared_tool"]["requires_binding"] for skill in shared_skills):
+        raise ValidationError("Official Skill requires an enabled shared Tool binding")
+    changes = merge_skill_tool_parameters(tool_id, [
+        (skill["name"], mount_overrides(skill["shared_tool"], tool_id)) for skill in shared_skills
+    ])
+    values = merge_shared_values(definition, instance_params, changes)
+    if any("operations" in skill["shared_tool"] for skill in shared_skills):
+        validate_email_tool_parameters(definition, values)
+    return values, changes
+
+
+def validate_workbench_overrides(record: dict, supplied: dict | None) -> None:
+    """Reject contradictory values provided by two temporary configuration sources."""
+    if supplied and any(
+        name in supplied and (supplied[name] != value or type(supplied[name]) is not type(value))
+        for name, value in (record.get("workbench_temporary_fields") or {}).items()
+    ):
+        raise ValidationError(f"Conflicting Workbench overrides for tool '{record.get('name')}'")
