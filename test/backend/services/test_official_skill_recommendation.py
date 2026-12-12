@@ -5,9 +5,16 @@
 import pytest
 
 from contracts.constants import environment
+from contracts.nl2agent_resource_tools import ResourceCandidate, ResourceRequirement
 from infrastructure.nl2agent_binding_facts import verified_binding_facts
 from infrastructure.nl2agent_catalog import build_creator_catalog, recommendation_catalogs
+from infrastructure.nl2agent_installable_catalog import project_installable_catalog
 from infrastructure.official_skill_rollout import shared_write_enabled
+from infrastructure.resource_denylist import ToolDenylist
+from management.services.agent import nl2agent
+from management.services.configuration import resource_denylist
+from management.services.skill import service as skill_service
+from management.services.tool import configuration
 
 
 TOOL = {
@@ -110,3 +117,58 @@ def test_recommendation_rollout_keeps_local_tools_and_uses_the_trusted_package_n
 def test_shared_write_rollout_requires_an_explicit_tenant_and_canonical_package(monkeypatch, scope, tenant, package, allowed):
     monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", scope)
     assert shared_write_enabled(tenant, package) is allowed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("manifest_exists", [False, True])
+async def test_nl2agent_uses_verified_alias_to_replace_only_a_duplicate_tool(mocker, tmp_path, manifest_exists):
+    mocker.patch.object(configuration, "list_all_tools", return_value=[TOOL, {**TOOL, "tool_id": 8, "name": "exa_search"}])
+    service = mocker.patch.object(skill_service, "SkillService").return_value
+    service._local_skills_dir.return_value = str(tmp_path)
+    service.list_visible_skills.return_value = [{
+        "name": OFFICIAL["name"], "tool_ids": [7], "config_source": "tool", "skill_id": 15,
+    }]
+    policy = ToolDenylist(frozenset(), frozenset())
+    mocker.patch.object(resource_denylist, "load_tool_denylist", return_value=policy)
+    package_names = mocker.patch.object(nl2agent, "get_official_package_names", return_value={15: "search-web-tavily"})
+    if manifest_exists:
+        installed = tmp_path / OFFICIAL["name"]
+        installed.mkdir()
+        (installed / "SKILL.md").write_text("guide", encoding="utf-8")
+    offered = await nl2agent._load_installed_resource_catalog(tenant_id=TENANT, user_id="editor")
+    preferred, _ = recommendation_catalogs(offered, [], tenant_id=TENANT)
+    assert refs(preferred) == {"skill:15" if manifest_exists else "tool:7", "tool:8"}
+    package_names.assert_called_once_with(TENANT, [15])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unique", [True, False])
+async def test_nl2agent_filters_official_archive_during_search_and_recommendation(mocker, unique):
+    archive, = project_installable_catalog([{
+        **ARCHIVE, "status": "installable", "description": "Search the public web with Tavily",
+    }], [], [])
+    tools = [TOOL] if unique else [TOOL, {**TOOL, "tool_id": 8}]
+    mocker.patch.object(nl2agent, "_load_internal_uninstalled_resource_catalog", return_value=[archive])
+    load_installed = mocker.patch.object(nl2agent, "_load_installed_resource_catalog", return_value=project(tools, []))
+    result = await nl2agent.search_uninstalled_resources_impl(
+        requirements=[ResourceRequirement(requirement_id="search", query="Search the public web with Tavily")],
+        exclude_refs=[], tenant_id=TENANT, user_id="editor",
+    )
+    assert {row.candidate_ref for row in result.candidates} == ({ARCHIVE["candidate_ref"]} if unique else set())
+    supplied = ResourceCandidate(
+        candidate_ref=ARCHIVE["candidate_ref"], resource_type="skill", source="NEXENT_OFFICIAL_SKILL",
+        name=ARCHIVE["name"], score=0.9, requirement_ids=["search"],
+    )
+    if unique:
+        offered = await nl2agent.recommend_uninstalled_resources_impl(
+            candidates=[supplied], recommended_refs=[supplied.candidate_ref], tenant_id=TENANT, user_id="editor",
+        )
+        resource, = offered.resources
+        assert resource.candidate.candidate_ref == supplied.candidate_ref
+        assert resource.default_option_id == "official"
+    else:
+        with pytest.raises(nl2agent.Nl2AgentResourceError, match="resource_not_visible"):
+            await nl2agent.recommend_uninstalled_resources_impl(
+                candidates=[supplied], recommended_refs=[supplied.candidate_ref], tenant_id=TENANT, user_id="editor",
+            )
+    assert load_installed.call_count == 2

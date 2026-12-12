@@ -3,7 +3,7 @@
 """Regression coverage for trusted single-tool official ZIP installation."""
 
 import ast
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import json
 import re
 from io import BytesIO
@@ -142,6 +142,135 @@ def test_official_zip_refresh_rejects_ambiguous_dependency(official_install, ski
     manager.save_skill.assert_not_called()
     extract.assert_not_called()
     delete.assert_not_called()
+
+
+@pytest.mark.parametrize("commit_fails", [False, True])
+def test_official_refresh_restores_existing_files_if_commit_fails(
+    official_install, skill_modules, mocker, tmp_path, commit_fails,
+):
+    service, transfer = skill_modules
+    write, find, create, update, *_ = official_install
+    alias = f"{PACKAGE}_1"
+    target = tmp_path / "installed" / alias
+    target.mkdir(parents=True)
+    previous = target / "SKILL.md"
+    previous.write_text("old guide", encoding="utf-8")
+    write("allowed-tools: [tavily_search]")
+    find.return_value = {"name": alias, "source": "official"}
+    service.skill_db.find_official_install.return_value = alias
+    mocker.patch.object(service.skill_db, "find_available_local_tool_ids", return_value=[7])
+
+    @contextmanager
+    def transaction():
+        yield object()
+        if commit_fails:
+            raise RuntimeError("commit failed")
+
+    service.get_db_session.side_effect = transaction
+    if commit_fails:
+        with pytest.raises(RuntimeError, match="commit failed"):
+            transfer.install_skills_from_zip_for_tenant([PACKAGE], TENANT)
+        assert previous.read_text(encoding="utf-8") == "old guide"
+    else:
+        assert transfer.install_skills_from_zip_for_tenant([PACKAGE], TENANT) == [alias]
+        assert f'name: "{alias}"' in previous.read_text(encoding="utf-8")
+    assert update.call_args.args[0] == alias
+    assert update.call_args.kwargs["official_package"]["name"] == PACKAGE
+    create.assert_not_called()
+
+
+def test_official_status_uses_trusted_alias_and_validates_installable_declaration(
+    official_install, skill_modules, mocker, tmp_path,
+):
+    service, transfer = skill_modules
+    write, find, *_ = official_install
+    write("allowed-tools: [tavily_search]")
+    (tmp_path / "search-web-exa.zip").write_bytes(b"invalid zip")
+    mocker.patch.object(service.skill_db, "get_skill_by_id", return_value=None)
+    row, = transfer.get_official_skills_with_status(tenant_id=TENANT, include_dependency=True)
+    assert row["name"] == PACKAGE
+    assert row["status"] == "installable"
+    assert row["description"] == "Test search"
+    assert row["declared_tool_name"] == "tavily_search"
+
+    alias = f"{PACKAGE}_1"
+    service.skill_db.find_official_install.side_effect = lambda _, name: alias if name == PACKAGE else None
+    find.side_effect = lambda name, tenant: {"skill_id": 71} if name == alias and tenant == TENANT else None
+    manager = mocker.patch.object(transfer, "get_skill_manager").return_value
+    manager.resolve_tenant_dir.return_value = str(tmp_path)
+    (tmp_path / alias).mkdir()
+    row, = transfer.get_official_skills_with_status(tenant_id=TENANT, include_dependency=True)
+    assert (row["name"], row["skill_id"], row["status"]) == (PACKAGE, 71, "installed")
+    assert "declared_tool_name" not in row
+
+
+@pytest.mark.parametrize("registered", [[], [8]])
+def test_email_archive_resolves_available_unique_operations(skill_modules, mocker, registered):
+    service, _ = skill_modules
+    mocker.patch.object(service.skill_db, "find_available_local_tool_ids", side_effect=[[7, 9], registered])
+    manifest = {"name": "email-utils", "allowed_tools": ["get_email", "send_email"]}
+    if not registered:
+        with pytest.raises(service.AppException) as caught:
+            service.resolve_official_skill_tool("email-utils", manifest, TENANT)
+        assert caught.value.details["reason"] == "missing_local_tool"
+    else:
+        assert service.resolve_official_skill_tool("email-utils", manifest, TENANT) == [8]
+    assert all(item.kwargs == {"available_only": False}
+               for item in service.skill_db.find_available_local_tool_ids.call_args_list)
+
+
+@pytest.mark.parametrize("dependency_available", [False, True])
+def test_skill_detail_projects_shared_schema_or_hides_stale_values(skill_modules, mocker, dependency_available):
+    service, _ = skill_modules
+    from management.services.skill import shared_tool
+
+    record = {"skill_id": 71, "name": PACKAGE, "tenant_id": TENANT, "config_source": "tool",
+              "config_values": {"obsolete": "fixture"}}
+    mocker.patch.object(service.skill_db, "get_skill_by_id", return_value=record)
+    projection = mocker.patch.object(shared_tool, "project_skill_config", return_value={
+        "config_values": {"max_results": 0}, "config_schemas": [{"name": "max_results"}],
+    })
+    if not dependency_available:
+        projection.side_effect = service.ResourceBindingError("official_skill_dependency_unavailable")
+    result = service.SkillService(tenant_id=TENANT).get_skill_by_id(71)
+    assert result["config_values"] == ({"max_results": 0} if dependency_available else {})
+    assert result["config_schemas"] == ([{"name": "max_results"}] if dependency_available else [])
+    assert record["config_values"] == {"obsolete": "fixture"}
+
+
+@pytest.mark.parametrize("kind,tenant,content", [
+    ("zip", TENANT, b"not a ZIP"),
+    ("markdown", TENANT, b"---\nname: search-web-tavily\ndescription: Allowed\n---\nGuide"),
+    ("zip_wrong_path", TENANT, b"wrong manifest path"),
+    ("zip_parse_error", TENANT, b"malformed manifest"),
+    ("zip", None, None),
+])
+def test_trusted_install_rejects_malformed_archive_without_writing(
+    official_install, skill_modules, kind, tenant, content,
+):
+    service, _ = skill_modules
+    _, _, create, update, _, extract, _ = official_install
+    if content is None:
+        buffer = BytesIO()
+        with ZipFile(buffer, "w") as archive:
+            archive.writestr(f"{PACKAGE}/SKILL.md", "---\nname: search-web-tavily\ndescription: Test\n---\nGuide")
+        content = buffer.getvalue()
+    if kind.startswith("zip_"):
+        buffer = BytesIO()
+        with ZipFile(buffer, "w") as archive:
+            path = f"{PACKAGE}/skill.md" if kind == "zip_wrong_path" else f"{PACKAGE}/SKILL.md"
+            archive.writestr(path, content)
+        content = buffer.getvalue()
+        if kind == "zip_parse_error":
+            service.SkillLoader.parse.side_effect = ValueError("invalid manifest")
+        kind = "zip"
+    with pytest.raises(service.AppException) as caught:
+        service.SkillService()._save_skill_upload(content, PACKAGE, kind, tenant_id=tenant, user_id=None,
+                                                  official_package_name=PACKAGE)
+    assert caught.value.details["reason"] == "invalid_official_skill_manifest"
+    create.assert_not_called()
+    update.assert_not_called()
+    extract.assert_not_called()
 
 
 @pytest.fixture(scope="module")

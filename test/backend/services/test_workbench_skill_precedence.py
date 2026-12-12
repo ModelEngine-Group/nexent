@@ -12,6 +12,7 @@ from contracts.agentos import EvaluationSkillTool
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import WorkbenchError
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.resource_denylist import ToolDenylist
 from management.services.agent import workbench
 from runtime.agentos import prepared_skills
 
@@ -126,6 +127,28 @@ def test_different_skills_can_share_the_same_tool_identity(catalog):
     result = resolve(({"skill_id": 2},))
     assert [s.skill_id for s in result] == [1, 2]
     catalog[3].assert_called_once_with([10])
+
+
+@pytest.mark.parametrize("blocked", [None, "source", "skill", "tool"])
+def test_shared_workbench_mount_requires_an_allowed_local_tool_and_hides_legacy_config(catalog, mocker, blocked):
+    skills, capture, definitions, _ = catalog
+    skills[1]["config_source"] = "tool"
+    definitions[10]["source"] = "mcp" if blocked == "source" else "local"
+    refs = {f"{blocked}:{1 if blocked == 'skill' else 10}"} if blocked in {"skill", "tool"} else set()
+    policy = ToolDenylist(frozenset(), frozenset(refs))
+    mocker.patch.object(workbench, "load_tool_denylist", return_value=policy)
+    capture.side_effect = None
+    capture.return_value = (("SKILL.md", b"guide"), ("config/config.yaml", b"api_key: obsolete"))
+    default = {"skill_id": 1, "config_values": {"region": "legacy"}, "uses_shared_tool_config": True}
+
+    if blocked:
+        with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE"):
+            resolve(defaults=(default,))
+    else:
+        result, = resolve(defaults=(default,))
+        assert result.config_values == {}
+        assert result.shared_tool == {"tool_id": 10, "overrides": {}, "requires_binding": True}
+        assert dict(result.files) == {"SKILL.md": b"guide", "config/config.yaml": b"{}\n"}
 
 
 def test_snapshot_duplicate_names_fail_before_any_file_write(tmp_path, mocker):
