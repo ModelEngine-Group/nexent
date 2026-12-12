@@ -8,7 +8,11 @@ import type {
 import { statusCode } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpKnowledgeDetailUtils";
 
 export type AidpTaskStatusKind =
-  "success" | "running" | "failed" | "queued" | "unknown";
+  | "success"
+  | "running"
+  | "failed"
+  | "queued"
+  | "unknown";
 
 export interface AidpTaskStatusMeta {
   code: number | null;

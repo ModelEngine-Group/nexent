@@ -44,10 +44,10 @@ Knowledge graph (TEMPORARY paths, mirrored from
   - POST   /kg_get_subgraph
   - POST   /kg_get_graph_statistics
   - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Graph/Triples/Query
-  - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Graph/Triples/Add
-  - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Graph/Triples/Delete
-  - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Graph/AliasMappings/Update
-  - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Graph/AliasMappings/Query
+  - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Triples/Add
+  - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Triples/Delete
+  - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Triples/AliasMappings
+  - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Triples/AliasMappings/Query
 
   Graph responses use the documented ``{success, error_code, error_msg, data}``
   envelope. A graph is created lazily for any knowledge base whose
@@ -4579,6 +4579,7 @@ def fusion_search(
 # =============================================================================
 
 _GRAPH_PREFIX = f"{_KB_PREFIX}/{{kds_id}}/Graph"
+_TRIPLES_PREFIX = f"{_KB_PREFIX}/{{kds_id}}/Triples"
 _GRAPH_EMPTY_BATCH_LIMIT = 3000
 _GRAPH_EXISTING_BATCH_LIMIT = 1500
 
@@ -5098,6 +5099,7 @@ class GraphTriplesAddBody(BaseModel):
 
 
 class GraphTriplesDeleteBody(BaseModel):
+    type: Literal["terminology"]
     items: List[Dict[str, Any]] = Field(..., min_length=1)
 
 
@@ -5109,6 +5111,8 @@ class GraphAliasUpdateBody(BaseModel):
 
 
 class GraphMappingsQueryBody(BaseModel):
+    limit_offset: int = Field(0, ge=0)
+    limit_count: int = Field(20, ge=0)
     entity: Optional[str] = None
     term: Optional[str] = None
     confirmed: Optional[bool] = None
@@ -5441,7 +5445,7 @@ def graph_query_triples(
     })
 
 
-@app.post(f"{_GRAPH_PREFIX}/Triples/Add")
+@app.post(f"{_TRIPLES_PREFIX}/Add")
 def graph_add_triples(
     kds_id: str,
     body: GraphTriplesAddBody,
@@ -5516,7 +5520,7 @@ def graph_add_triples(
     })
 
 
-@app.post(f"{_GRAPH_PREFIX}/Triples/Delete")
+@app.post(f"{_TRIPLES_PREFIX}/Delete")
 def graph_delete_triples(
     kds_id: str,
     body: GraphTriplesDeleteBody,
@@ -5575,7 +5579,7 @@ def graph_delete_triples(
     })
 
 
-@app.post(f"{_GRAPH_PREFIX}/AliasMappings/Update")
+@app.post(f"{_TRIPLES_PREFIX}/AliasMappings")
 def graph_update_alias_mapping(
     kds_id: str,
     body: GraphAliasUpdateBody,
@@ -5631,7 +5635,7 @@ def graph_update_alias_mapping(
     })
 
 
-@app.post(f"{_GRAPH_PREFIX}/AliasMappings/Query")
+@app.post(f"{_TRIPLES_PREFIX}/AliasMappings/Query")
 def graph_query_mappings(
     kds_id: str,
     body: GraphMappingsQueryBody,
@@ -5641,6 +5645,8 @@ def graph_query_mappings(
     graph = _ensure_graph(kds_id)
     if graph is None:
         return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+    if not ((body.entity or "").strip() or (body.term or "").strip()):
+        return _graph_fail(40010, "entity or term is required")
     mappings = []
     for edge in graph.get("edges", []):
         if edge.get("edge_kind") != "alias":
@@ -5674,7 +5680,10 @@ def graph_query_mappings(
             "confrim_source": "mock",
             "chunks": [],
         })
-    return _graph_ok({"mappings": mappings})
+    return _graph_ok({
+        "mappings": mappings[body.limit_offset:body.limit_offset + body.limit_count],
+        "total_count": len(mappings),
+    })
 
 
 # =============================================================================

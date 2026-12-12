@@ -485,6 +485,22 @@ class TestAidpGraphRoutes:
         )
         assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
 
+    def test_query_alias_route_requires_read(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_mgmt_app as module
+
+        query = MagicMock(return_value={"mappings": []})
+        permission = MagicMock()
+        monkeypatch.setattr(module, "query_graph_alias_mappings_impl", query)
+        monkeypatch.setattr(module.perms, "require_permission", permission)
+        url = "/aidp-mgmt/knowledge-bases/kb-1/graph/alias-mappings/query"
+        body = {"entity": "AI", "confirmed": False, "limit_offset": 1, "limit_count": 0}
+        response = _client().post(url, headers=_bearer(), json=body)
+        assert response.json() == {"mappings": []}
+        assert permission.call_args.kwargs["required"] == "READ"
+        query.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", "AI", None, False, 1, 0)
+        assert _client().post(url, headers=_bearer(), json={"term": "  "}).status_code == 422
+        assert query.call_count == 1
+
     def test_alias_route_requires_edit(self, monkeypatch):
         from ext_components.aidp.apps import aidp_mgmt_app as module
 

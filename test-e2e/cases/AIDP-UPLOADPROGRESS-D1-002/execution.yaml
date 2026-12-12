@@ -6,16 +6,16 @@ implementations:
   selector: AIDP-UPLOADPROGRESS-D1-002
 acceptance_bindings:
   AC-01:
-  - opens running detail from History without requesting the archive
-  - loads archive durations for terminal tasks and keeps the original failure reason
+  - AIDP-UPLOADPROGRESS-D1-002 > opens running detail from History without requesting the archive
+  - AIDP-UPLOADPROGRESS-D1-002 > loads archive durations for terminal tasks and keeps the original failure reason
   AC-02:
-  - opens running detail from History without requesting the archive
+  - AIDP-UPLOADPROGRESS-D1-002 > opens running detail from History without requesting the archive
   AC-03:
-  - loads archive durations for terminal tasks and keeps the original failure reason
+  - AIDP-UPLOADPROGRESS-D1-002 > loads archive durations for terminal tasks and keeps the original failure reason
   AC-04:
-  - degrades to History when the archive is unavailable and retries on demand
+  - AIDP-UPLOADPROGRESS-D1-002 > degrades to History when the archive is unavailable and retries on demand
   AC-05:
-  - ignores a late archive response for a previously opened same-name file
+  - AIDP-UPLOADPROGRESS-D1-002 > ignores a late archive response for a previously opened same-name file
 preparation:
   families: []
   anchors: false

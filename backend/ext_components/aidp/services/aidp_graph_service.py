@@ -24,6 +24,8 @@ from typing import Any, Dict, List
 from urllib.parse import urljoin
 
 import httpx
+from nexent.utils.http_client_manager import http_client_manager
+
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from ext_components.aidp.consts.aidp_graph_paths import (
@@ -36,7 +38,7 @@ from ext_components.aidp.services.aidp_service import (
     _resolve_tenant_id,
     _validate_params,
 )
-from nexent.utils.http_client_manager import http_client_manager
+
 
 logger = logging.getLogger("aidp_graph_service")
 
@@ -129,7 +131,7 @@ def _graph_request(
     kds_id: str,
     payload: Dict[str, Any] | None = None,
 ) -> Any:
-    """Send one graph request to the temporary path and unwrap its data.
+    """Send one graph request to its configured path and unwrap its data.
 
     The AIDP tenant is deployment configuration (``AIDP_TENANT_ID``), not the
     Nexent tenant that owns the permission row; the two identifiers are used at
@@ -144,7 +146,7 @@ def _graph_request(
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
-    logger.info("Calling temporary AIDP graph endpoint (%s) %s", operation, url)
+    logger.info("Calling AIDP graph endpoint (%s) %s", operation, url)
 
     try:
         client = http_client_manager.get_sync_client(
@@ -157,6 +159,9 @@ def _graph_request(
                 lambda: client.get(url, headers=headers),
                 context=f"graph-{operation}",
             )
+        elif operation in {"triples_add", "triples_delete", "alias_mapping_update"}:
+            # A timed-out mutation may have committed upstream already.
+            response = client.post(url, headers=headers, json=payload)
         else:
             response = _request_with_retry(
                 lambda: client.post(url, headers=headers, json=payload or {}),
@@ -504,7 +509,12 @@ def _normalize_alias_item(raw: Any) -> Dict[str, Any]:
             ErrorCode.COMMON_PARAMETER_INVALID,
             "Graph alias triple cannot map a term to itself",
         )
-    return {"source": {"term": standard}, "target": {"alias": alias}}
+    item = {"source": {"term": standard}, "target": {"alias": alias}}
+    if code := _optional_text(source_raw.get("term_code")):
+        item["source"]["term_code"] = code
+    if group_id := _optional_text(raw.get("group_id")):
+        item["group_id"] = group_id
+    return item
 
 
 def _normalize_delete_item(raw: Any) -> Dict[str, Any]:
@@ -772,6 +782,14 @@ def query_graph_edges_impl(
     return _normalize_graph_payload(data)
 
 
+def _mutation_count(raw: Dict[str, Any], key: str) -> Dict[str, int]:
+    """Only report an explicit count. The triples contract does not require one."""
+    value = raw.get(key)
+    if isinstance(value, (int, str)) and str(value).isdecimal():
+        return {key: int(value)}
+    return {}
+
+
 def add_graph_triples_impl(
     server_url: str,
     api_key: str,
@@ -796,7 +814,6 @@ def add_graph_triples_impl(
         "triples_add",
         kds_id,
         {
-            "kds_id": _graph_kds_id(kds_id),
             "type": triple_type,
             "items": normalized,
         },
@@ -805,7 +822,7 @@ def add_graph_triples_impl(
     return {
         "status": raw.get("status"),
         "message": raw.get("message"),
-        "added_count": _as_int(raw.get("added_count")),
+        **_mutation_count(raw, "added_count"),
     }
 
 
@@ -823,13 +840,13 @@ def delete_graph_triples_impl(
         api_key,
         "triples_delete",
         kds_id,
-        {"kds_id": _graph_kds_id(kds_id), "items": normalized},
+        {"type": "terminology", "items": normalized},
     )
     raw = data if isinstance(data, dict) else {}
     return {
         "status": raw.get("status"),
         "message": raw.get("message"),
-        "deleted_count": _as_int(raw.get("deleted_count")),
+        **_mutation_count(raw, "deleted_count"),
     }
 
 
@@ -861,7 +878,7 @@ def update_graph_alias_mapping_impl(
         api_key,
         "alias_mapping_update",
         kds_id,
-        {"kds_id": _graph_kds_id(kds_id), "action": action, "items": [item]},
+        {"action": action, **item},
     )
     raw = data if isinstance(data, dict) else {}
     return {
@@ -939,7 +956,7 @@ def _normalize_mapping_record(raw: Any) -> Dict[str, Any] | None:
         score = float(score) if score is not None and score != "" else None
     except (TypeError, ValueError):
         score = None
-    confirmed = raw.get("is_confirmed")
+    confirmed = raw.get("is_confirmed", raw.get("confirmed"))
     if isinstance(confirmed, str):
         confirmed = confirmed.strip().lower() in ("true", "1", "yes")
     elif not isinstance(confirmed, bool):
@@ -949,7 +966,7 @@ def _normalize_mapping_record(raw: Any) -> Dict[str, Any] | None:
     return {
         "entity": _optional_text(raw.get("entity")),
         "relation": _optional_text(raw.get("relation")),
-        "standard": _optional_text(raw.get("standard")),
+        "standard": _optional_text(raw.get("standard") or raw.get("term")),
         "score": score,
         "is_confirmed": confirmed,
         # New spelling wins; the old misspelling is preserved for compatibility.
@@ -957,6 +974,36 @@ def _normalize_mapping_record(raw: Any) -> Dict[str, Any] | None:
         "confrim_source": legacy_source,
         "status": _optional_text(raw.get("status")),
     }
+
+
+def query_graph_alias_mappings_impl(
+    server_url: str,
+    api_key: str,
+    kds_id: str,
+    entity: str | None = None,
+    term: str | None = None,
+    confirmed: bool | None = None,
+    limit_offset: int = 0,
+    limit_count: int = 20,
+) -> Dict[str, Any]:
+    """Query aliases by entity or standard term. Both paging fields allow zero."""
+    filters = {key: value.strip() for key, value in (("entity", entity), ("term", term)) if value and value.strip()}
+    if not filters or limit_offset < 0 or limit_count < 0:
+        raise AppException(
+            ErrorCode.COMMON_PARAMETER_INVALID,
+            "Alias query requires an entity or term and non-negative pagination",
+        )
+    payload: Dict[str, Any] = {**filters, "limit_offset": limit_offset, "limit_count": limit_count}
+    if confirmed is not None:
+        payload["confirmed"] = confirmed
+    data = _graph_request(server_url, api_key, "alias_mappings_query", kds_id, payload)
+    rows = data.get("mappings", data.get("items")) if isinstance(data, dict) else data
+    if not isinstance(rows, list):
+        raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "Invalid alias mappings response")
+    result = {"mappings": [row for item in rows if (row := _normalize_mapping_record(item)) is not None]}
+    if isinstance(data, dict) and data.get("total_count") is not None:
+        result["total_count"] = _as_int(data["total_count"])
+    return result
 
 
 def _extract_triple_groups(payload: Any) -> Dict[str, List[Any]]:

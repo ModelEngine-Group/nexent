@@ -87,6 +87,7 @@ from ext_components.aidp.services.aidp_graph_service import (
     get_graph_nodes_impl,
     get_graph_statistics_impl,
     get_graph_subgraph_impl,
+    query_graph_alias_mappings_impl,
     query_graph_edges_impl,
     query_graph_triples_impl,
     search_graph_nodes_impl,
@@ -495,7 +496,22 @@ class GraphAddTriplesRequest(BaseModel):
 class GraphDeleteTriplesRequest(BaseModel):
     """Terminology triples matched exactly by source term + relation + target term."""
 
+    type: Literal["terminology"] = "terminology"
     items: List[Dict[str, Any]] = Field(..., min_length=1)
+
+
+class GraphAliasQueryRequest(BaseModel):
+    entity: Optional[str] = None
+    term: Optional[str] = None
+    confirmed: Optional[bool] = None
+    limit_offset: int = Field(0, ge=0)
+    limit_count: int = Field(20, ge=0)
+
+    @model_validator(mode="after")
+    def require_filter(self):
+        if not ((self.entity or "").strip() or (self.term or "").strip()):
+            raise ValueError("An entity or a standard term is required")
+        return self
 
 
 class GraphAliasMappingRequest(BaseModel):
@@ -981,6 +997,25 @@ async def delete_graph_triples(
         "aidp-graph-triples-delete", delete_graph_triples_impl,
         server_url, api_key, kds_id,
         body.items,
+        lane="control-io", owner="config",
+    )
+    return JSONResponse(status_code=HTTPStatus.OK, content=result)
+
+
+@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/alias-mappings/query")
+async def query_graph_alias_mappings(
+    request: Request,
+    kds_id: Annotated[str, Path(description="Knowledge base ID")],
+    body: GraphAliasQueryRequest,
+) -> JSONResponse:
+    """Read matching alias mappings within one knowledge base."""
+    user_id, tenant_id = await _auth(request)
+    perms.require_permission(kds_id, user_id, tenant_id, required="READ")
+    server_url, api_key = _credentials()
+    result = await run_blocking(
+        "aidp-graph-alias-query", query_graph_alias_mappings_impl,
+        server_url, api_key, kds_id,
+        body.entity, body.term, body.confirmed, body.limit_offset, body.limit_count,
         lane="control-io", owner="config",
     )
     return JSONResponse(status_code=HTTPStatus.OK, content=result)

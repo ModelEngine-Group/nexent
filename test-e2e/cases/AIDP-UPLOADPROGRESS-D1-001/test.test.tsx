@@ -231,7 +231,7 @@ describe(CASE_ID, () => {
 
     await waitFor(() => expect(requestsFor(retryPath)).toHaveLength(1));
     expect(requestsFor(retryPath)[0].body).toEqual({
-      file_uuids: [failed.file_uuid],
+      retry_file_info: [{ file_uuid: failed.file_uuid, only_retry_graph: false }],
     });
     await waitFor(() =>
       expect(screen.getByTestId("task-batch-retry")).toBeDisabled()

@@ -6,15 +6,15 @@ implementations:
   selector: AIDP-UPLOADPROGRESS-D1-001
 acceptance_bindings:
   AC-01:
-  - estimates each file progress from equally weighted stages
+  - AIDP-UPLOADPROGRESS-D1-001 > estimates each file progress from equally weighted stages
   AC-02:
-  - keeps completed, failed and unavailable boundaries
+  - AIDP-UPLOADPROGRESS-D1-001 > keeps completed, failed and unavailable boundaries
   AC-03:
-  - polls while a row is uploading even without pipeline counters
+  - AIDP-UPLOADPROGRESS-D1-001 > polls while a row is uploading even without pipeline counters
   AC-04:
-  - keeps late knowledge-base responses isolated
+  - AIDP-UPLOADPROGRESS-D1-001 > keeps late knowledge-base responses isolated
   AC-05:
-  - batch retries only the selected failed rows
+  - AIDP-UPLOADPROGRESS-D1-001 > batch retries only the selected failed rows
 preparation:
   families: []
   anchors: false

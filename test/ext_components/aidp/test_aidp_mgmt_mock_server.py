@@ -538,7 +538,7 @@ _GRAPH_HEADERS = {"Authorization": "Bearer mock-aidp-key"}
 
 
 def _graph_url(kds_id: str, suffix: str) -> str:
-    return f"/KnowledgeBase/Tenants/aidp/KnowledgeBases/{kds_id}/Graph/{suffix}"
+    return f"/KnowledgeBase/Tenants/aidp/KnowledgeBases/{kds_id}/{suffix}"
 
 
 def _kg_url(path: str) -> str:
@@ -614,17 +614,46 @@ def test_graph_add_and_delete_terminology_triple(mock_aidp_server):
 
     deleted = client.post(
         _graph_url("aidp-kb-faq", "Triples/Delete"),
-        json={"items": [item]},
+        json={"type": "terminology", "items": [item]},
         headers=_GRAPH_HEADERS,
     ).json()
     assert deleted["data"]["deleted_count"] == 1
 
     deleted_again = client.post(
         _graph_url("aidp-kb-faq", "Triples/Delete"),
-        json={"items": [item]},
+        json={"type": "terminology", "items": [item]},
         headers=_GRAPH_HEADERS,
     ).json()
     assert deleted_again["data"]["deleted_count"] == 0
+
+
+def test_graph_alias_lifecycle_and_pagination(mock_aidp_server):
+    client = TestClient(mock_aidp_server.app)
+    base = _graph_url("aidp-kb-faq", "Triples")
+    alias = {"entity": "City Hall", "standard": "市政务服务中心"}
+
+    def post(action, payload):
+        return client.post(f"{base}/{action}", headers=_GRAPH_HEADERS, json=payload)
+
+    add = {"source": {"term": alias["standard"]}, "target": {"alias": alias["entity"]}}
+    assert post("Add", {"type": "alias", "items": [add]}).json()["success"]
+    query = "AliasMappings/Query"
+    assert not post(query, {"term": "  "}).json()["success"]
+    assert post(query, {"entity": "City Hall", "limit_offset": -1}).status_code == 422
+    assert post("Delete", {"items": [add]}).status_code == 422
+    assert post("Delete", {"type": "alias", "items": [add]}).status_code == 422
+    filters = {"entity": "City Hall", "confirmed": True}
+    data = post(query, dict(filters, limit_count=0)).json()["data"]
+    assert data == {"mappings": [], "total_count": 1}
+    assert post(query, dict(filters, limit_offset=1)).json()["data"]["mappings"] == []
+    assert post(query, dict(filters, confirmed=False)).json()["data"]["mappings"] == []
+    assert not post("AliasMappings", dict(alias, action="edit")).json()["success"]
+    assert post("AliasMappings", dict(alias, action="edit", new_standard="居民身份证")).json()["success"]
+    alias["standard"] = "居民身份证"
+    assert post(query, filters).json()["data"]["mappings"][0]["standard"] == alias["standard"]
+    assert post("AliasMappings", dict(alias, action="confirm")).json()["success"]
+    assert post("AliasMappings", dict(alias, action="reject")).json()["success"]
+    assert post(query, filters).json()["data"]["total_count"] == 0
 
 
 def test_graph_alias_requires_an_existing_standard_term(mock_aidp_server):
@@ -669,7 +698,7 @@ def test_graph_triple_query_returns_three_record_groups(mock_aidp_server):
     client = TestClient(mock_aidp_server.app)
 
     response = client.post(
-        _graph_url("aidp-kb-faq", "Triples/Query"),
+        _graph_url("aidp-kb-faq", "Graph/Triples/Query"),
         json={"page": 1, "page_size": 20},
         headers=_GRAPH_HEADERS,
     ).json()

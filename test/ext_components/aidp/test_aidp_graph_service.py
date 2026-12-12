@@ -99,9 +99,16 @@ class TestTemporaryGraphPaths:
             if operation in short_path_operations:
                 assert path.startswith("/kg_")
             else:
-                assert path.startswith(
+                suffixes = {
+                    "triples_query": "Graph/Triples/Query",
+                    "triples_add": "Triples/Add",
+                    "triples_delete": "Triples/Delete",
+                    "alias_mapping_update": "Triples/AliasMappings",
+                    "alias_mappings_query": "Triples/AliasMappings/Query",
+                }
+                assert path == (
                     "/KnowledgeBase/Tenants/aidp/KnowledgeBases/"
-                    "kb%2Fwith%20space/Graph/"
+                    f"kb%2Fwith%20space/{suffixes[operation]}"
                 )
 
     def test_unknown_operation_fails_at_the_call_site(self):
@@ -474,7 +481,6 @@ class TestGraphValidation:
         )
         assert result["added_count"] == 1
         assert captured["payload"] == {
-            "kds_id": "kb-1",
             "type": "terminology",
             "items": [
                 {
@@ -528,6 +534,43 @@ class TestGraphValidation:
                 "http://aidp", "key", "kb-1",
                 [{"source": {"term": "A"}, "relation": "r"}],
             )
+
+    def test_alias_add_preserves_optional_fields(self, graph_module, monkeypatch):
+        captured = self._capture(graph_module, monkeypatch, {})
+        item = {"source": {"term": "AI", "term_code": "1"}, "target": {"alias": "A"}, "group_id": "g"}
+        result = graph_module.add_graph_triples_impl("http://aidp", "key", "1", "alias", [item])
+        assert captured["payload"] == {"type": "alias", "items": [item]}
+        assert result.get("added_count") is None
+
+    def test_delete_only_matches_terms_and_relation(self, graph_module, monkeypatch):
+        captured = self._capture(graph_module, monkeypatch, {"deleted_count": 0})
+        match = {"source": {"term": "A"}, "relation": "r", "target": {"term": "B"}}
+        item = dict(match, group_id="g", source={"term": "A", "term_code": "c"})
+        result = graph_module.delete_graph_triples_impl("http://aidp", "key", "1", [item])
+        assert captured["payload"] == {"type": "terminology", "items": [match]}
+        assert result["deleted_count"] == 0
+
+    @pytest.mark.parametrize("action", ["confirm", "reject", "edit"])
+    def test_flat_alias_change(self, graph_module, monkeypatch, action):
+        captured = self._capture(graph_module, monkeypatch, {})
+        graph_module.update_graph_alias_mapping_impl("http://aidp", "key", "1", action, "A", "B", "C")
+        expected = {"action": action, "entity": "A", "standard": "B"}
+        if action == "edit":
+            expected["new_standard"] = "C"
+        assert captured["payload"] == expected
+
+    def test_query_alias_preserves_false_and_zero(self, graph_module, monkeypatch):
+        captured = self._capture(graph_module, monkeypatch, {"mappings": [], "total_count": 2})
+        result = graph_module.query_graph_alias_mappings_impl("http://aidp", "key", "1", " ", " B ", False, 1, 0)
+        assert captured["operation"] == "alias_mappings_query"
+        assert captured["payload"] == {"term": "B", "confirmed": False, "limit_offset": 1, "limit_count": 0}
+        assert result == {"mappings": [], "total_count": 2}
+
+    @pytest.mark.parametrize("entity,offset,count", [(" ", 0, 0), ("A", -1, 1), ("A", 0, -1)])
+    def test_query_alias_rejects_invalid_input(self, graph_module, entity, offset, count):
+        with pytest.raises(AppException) as exc:
+            graph_module.query_graph_alias_mappings_impl("http://aidp", "key", "1", entity, None, None, offset, count)
+        assert exc.value.error_code == ErrorCode.COMMON_PARAMETER_INVALID
 
     def test_alias_edit_requires_new_standard(self, graph_module):
         with pytest.raises(AppException):

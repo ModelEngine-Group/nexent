@@ -63,7 +63,12 @@ interface AidpKnowledgeFilesPageProps {
 }
 
 type DetailTab =
-  "files" | "tasks" | "information" | "graph" | "ontology" | "sensitive-words";
+  | "files"
+  | "tasks"
+  | "information"
+  | "graph"
+  | "ontology"
+  | "sensitive-words";
 
 const UNKNOWN = AIDP_UNKNOWN_VALUE;
 

@@ -16,7 +16,11 @@ export interface AidpKbDetail {
   ingroup_permission?: "EDIT" | "READ_ONLY" | "PRIVATE";
   group_ids?: number[];
   resource_status?:
-    "ACTIVE" | "CREATING" | "DELETE_PENDING" | "ORPHANED" | "UNAVAILABLE";
+    | "ACTIVE"
+    | "CREATING"
+    | "DELETE_PENDING"
+    | "ORPHANED"
+    | "UNAVAILABLE";
   chunk_mode?: number | null;
   chunk_token_num?: number | null;
   chunk_overlap_num?: number | null;

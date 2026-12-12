@@ -188,7 +188,9 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
   // Ignore a cached archive while the query is refreshing: after a retry the
   // previous attempt's archive must not be shown as the new attempt's result.
   const archive =
-    detailTerminal && !archiveQuery.isFetching ? archiveQuery.data : undefined;
+    detailTerminal && !archiveQuery.isFetching && !archiveQuery.isError
+      ? archiveQuery.data
+      : undefined;
   const detailStages = useMemo(
     () => buildTaskDetailStages(liveDetailTask?.stages, archive ?? null),
     [archive, liveDetailTask]
@@ -247,15 +249,18 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
   const totalStartLabel = formatEpoch(totalStartSeconds);
   const totalEndLabel = formatEpoch(totalEndSeconds);
 
-  const selectedFailedUuids = useMemo(() => {
-    const failed = new Set(
-      tasks
-        .filter((task) => taskStatusMeta(task.status).kind === "failed")
-        .map((task) => task.file_uuid)
-    );
-    return selectedTaskKeys
-      .map((key) => String(key))
-      .filter((key) => failed.has(key));
+  const selectedRetries = useMemo(() => {
+    const selected = new Set(selectedTaskKeys.map(String));
+    return tasks
+      .filter(
+        (task) =>
+          selected.has(task.file_uuid) &&
+          taskStatusMeta(task.status).kind === "failed"
+      )
+      .map((task) => ({
+        file_uuid: task.file_uuid,
+        only_retry_graph: taskStatusMeta(task.status).code === 5,
+      }));
   }, [selectedTaskKeys, tasks]);
 
   useEffect(() => {
@@ -326,7 +331,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     async (task: AidpDocumentItem) => {
       if (!task.file_uuid) return;
       setRetryingFileUuid(task.file_uuid);
-      const onlyRetryGraph = documentStatusMeta(task.status)?.code === 5;
+      const onlyRetryGraph = taskStatusMeta(task.status).code === 5;
       try {
         const result = await aidpKnowledgeService.retryUploadTasks(
           knowledgeBaseId,
@@ -361,12 +366,12 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
   );
 
   const handleBatchRetry = useCallback(async () => {
-    if (!canEdit || !selectedFailedUuids.length) return;
+    if (!canEdit || !selectedRetries.length) return;
     setBatchRetrying(true);
     try {
       const result = await aidpKnowledgeService.retryUploadTasks(
         knowledgeBaseId,
-        selectedFailedUuids
+        selectedRetries
       );
       if (result.summary.failed > 0) throw buildRetryFailure(result);
       message.success(t("aidpKnowledge.retryTaskSuccess"));
@@ -376,7 +381,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     } catch (error) {
       log.error("Failed to retry selected AIDP upload tasks:", {
         id: knowledgeBaseId,
-        fileUuids: selectedFailedUuids,
+        fileUuids: selectedRetries.map((task) => task.file_uuid),
         error,
       });
       message.error(
@@ -392,7 +397,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     knowledgeBaseId,
     message,
     refreshTasks,
-    selectedFailedUuids,
+    selectedRetries,
     t,
   ]);
 
@@ -632,7 +637,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
             {canEdit && (
               <Button
                 data-testid="task-batch-retry"
-                disabled={!selectedFailedUuids.length}
+                disabled={!selectedRetries.length}
                 loading={batchRetrying}
                 onClick={() => void handleBatchRetry()}
               >

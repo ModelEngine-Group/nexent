@@ -85,6 +85,11 @@ interface TripleFormValues {
 
 const ALIAS_RELATION = "alias_of";
 
+const terminologyKey = (record: AidpGraphTerminologyRecord) =>
+  JSON.stringify([record.source.term, record.relation, record.target.term]);
+const mappingKey = (record: AidpGraphMappingRecord) =>
+  JSON.stringify([record.entity, record.standard]);
+
 const edgeKindLabelKey = (kind: string): string => {
   if (kind === "terminology") return "aidpKnowledge.graphKindTerminology";
   if (kind === "alias") return "aidpKnowledge.graphKindAlias";
@@ -201,7 +206,9 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
             target: { term: targetTerm },
           },
         ]);
-        if ((result.deleted_count || 0) === 0) {
+        if (result.deleted_count == null) {
+          message.success(t("aidpKnowledge.graphWriteAccepted"));
+        } else if (result.deleted_count === 0) {
           message.warning(t("aidpKnowledge.graphDeleteNothing"));
         } else {
           message.success(
@@ -718,8 +725,10 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         type: addType,
         items: [item],
       });
-      const added = result.added_count || 0;
-      if (added === 0) {
+      const added = result.added_count;
+      if (added == null) {
+        message.success(t("aidpKnowledge.graphWriteAccepted"));
+      } else if (added === 0) {
         message.warning(t("aidpKnowledge.graphAddNothing"));
       } else {
         message.success(t("aidpKnowledge.graphAddSuccess", { count: added }));
@@ -796,7 +805,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     if (!importParsed || importParsed.errors.length > 0) return;
     if (importParsed.batches.length === 0) return;
     setImportSubmitting(true);
-    let added = 0;
+    let added: number | undefined = 0;
     let completedItems = 0;
     try {
       for (const batch of importParsed.batches) {
@@ -804,10 +813,17 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
           type: batch.type,
           items: batch.items,
         });
-        added += result.added_count || 0;
+        added =
+          result.added_count == null || added == null
+            ? undefined
+            : added + result.added_count;
         completedItems += batch.items.length;
       }
-      message.success(t("aidpKnowledge.graphImportSuccess", { count: added }));
+      message.success(
+        added == null
+          ? t("aidpKnowledge.graphWriteAccepted")
+          : t("aidpKnowledge.graphImportSuccess", { count: added })
+      );
       setImportOpen(false);
       setImportParsed(null);
       setImportFileName("");
@@ -865,9 +881,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     try {
       if (activeTab === "terminology") {
         const items = terminologyRows
-          .filter((_record, index) =>
-            selectedKeys.includes(`terminology-${index}`)
-          )
+          .filter((record) => selectedKeys.includes(terminologyKey(record)))
           .map((record) => ({
             source: { term: record.source?.term || "" },
             relation: record.relation || "",
@@ -880,8 +894,8 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
           await deleteMutation.mutateAsync(items);
         }
       } else if (activeTab === "mappings") {
-        const selected = mappingRows.filter((_record, index) =>
-          selectedKeys.includes(`mapping-${index}`)
+        const selected = mappingRows.filter((record) =>
+          selectedKeys.includes(mappingKey(record))
         );
         for (const record of selected) {
           if (record.entity && record.standard) {
@@ -926,6 +940,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
           value={keyword}
           onChange={(event) => {
             setKeyword(event.target.value);
+            setSelectedKeys([]);
             setPage(1);
           }}
           placeholder={t("aidpKnowledge.graphTripleSearchPlaceholder")}
@@ -1034,7 +1049,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
             children: (
               <>
                 <Table<AidpGraphTerminologyRecord>
-                  rowKey={(_record, index) => `terminology-${index ?? 0}`}
+                  rowKey={terminologyKey}
                   columns={terminologyColumns}
                   dataSource={filteredTerminologyRows}
                   loading={triplesQuery.isFetching}
@@ -1110,7 +1125,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
             children: (
               <>
                 <Table<AidpGraphMappingRecord>
-                  rowKey={(_record, index) => `mapping-${index ?? 0}`}
+                  rowKey={mappingKey}
                   columns={mappingColumns}
                   dataSource={filteredMappingRows}
                   loading={triplesQuery.isFetching}

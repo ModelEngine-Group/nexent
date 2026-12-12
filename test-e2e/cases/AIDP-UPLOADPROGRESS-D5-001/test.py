@@ -176,6 +176,9 @@ def test_denied_and_missing_knowledge_bases_never_reach_upstream(monkeypatch):
         aidp_permission_service, "_get_user_role", lambda user, tenant: "USER"
     )
 
+    monkeypatch.setattr(
+        aidp_permission_service, "_get_user_groups", lambda user, tenant: [8]
+    )
     history = client.get("/aidp-mgmt/knowledge-bases/kb-a/upload-tasks")
     archive = client.get(
         f"/aidp-mgmt/knowledge-bases/kb-a/upload-tasks/{FAQ_UUID}/archive"

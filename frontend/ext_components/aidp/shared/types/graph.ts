@@ -72,14 +72,30 @@ export interface AidpGraphTerminologyTriple {
 }
 
 export interface AidpGraphAliasTriple {
-  source: { term: string };
+  source: { term: string; term_code?: string };
   target: { alias: string };
+  group_id?: string;
+}
+
+export type AidpGraphAliasQuery = (
+  | { entity: string; term?: string }
+  | { entity?: string; term: string }
+) & {
+  confirmed?: boolean;
+  limit_offset?: number;
+  limit_count?: number;
+};
+
+export interface AidpGraphAliasQueryResult {
+  mappings: AidpGraphMappingRecord[];
+  total_count?: number;
 }
 
 export type AidpGraphTripleType = "terminology" | "alias";
 
 export type AidpGraphTripleItem =
-  AidpGraphTerminologyTriple | AidpGraphAliasTriple;
+  | AidpGraphTerminologyTriple
+  | AidpGraphAliasTriple;
 
 export interface AidpGraphTripleMutationResult {
   status?: string;

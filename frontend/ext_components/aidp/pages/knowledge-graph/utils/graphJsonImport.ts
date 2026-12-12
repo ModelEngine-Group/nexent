@@ -127,7 +127,15 @@ const parseAliasItem = (
     errors.push({ code: "selfLoop", index });
     return null;
   }
-  return { source: { term: standard }, target: { alias } };
+  const item: AidpGraphAliasTriple = {
+    source: { term: standard },
+    target: { alias },
+  };
+  const code = text(source.term_code);
+  const groupId = text(raw.group_id);
+  if (code) item.source.term_code = code;
+  if (groupId) item.group_id = groupId;
+  return item;
 };
 
 /**

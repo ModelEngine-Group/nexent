@@ -22,6 +22,8 @@ import type {
   AidpGraphStatistics,
   AidpGraphSubgraph,
   AidpGraphTemplate,
+  AidpGraphAliasQuery,
+  AidpGraphAliasQueryResult,
   AidpGraphTripleQueryResult,
   AidpGraphTripleItem,
   AidpGraphTripleMutationResult,
@@ -472,7 +474,17 @@ class AidpKnowledgeService {
   ): Promise<AidpGraphTripleMutationResult> {
     return this.postGraph<AidpGraphTripleMutationResult>(
       API_ENDPOINTS.aidpMgmt.kbGraphTriplesDelete(id),
-      { items }
+      { type: "terminology", items }
+    );
+  }
+
+  async queryGraphAliasMappings(
+    id: string,
+    payload: AidpGraphAliasQuery
+  ): Promise<AidpGraphAliasQueryResult> {
+    return this.postGraph<AidpGraphAliasQueryResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphAliasMappingQuery(id),
+      payload
     );
   }
 

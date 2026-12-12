@@ -195,11 +195,13 @@ def test_retry_requires_edit_permission(client, monkeypatch):
 
     response = client.post(
         "/aidp-mgmt/knowledge-bases/kb-a/upload-tasks/retry",
-        json={"file_uuids": [FILE_UUID]},
+        json={"retry_file_info": [{"file_uuid": FILE_UUID, "only_retry_graph": True}]},
     )
 
     assert response.status_code == 200, response.text
-    retry.assert_called_once_with(SERVER_URL, API_KEY, "kb-a", [FILE_UUID])
+    retry.assert_called_once_with(
+        SERVER_URL, API_KEY, "kb-a", [{"file_uuid": FILE_UUID, "only_retry_graph": True}]
+    )
     assert (
         aidp_permission_service.require_permission.call_args.kwargs["required"]
         == "EDIT"
