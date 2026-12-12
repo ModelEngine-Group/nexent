@@ -30,6 +30,7 @@ import type { SkillRepositoryListingItem } from "@/types/skillRepository";
 import { fetchSkillsList, type SkillListItem } from "@/services/skillService";
 import type { WorkbenchSkillMount } from "../types";
 import { RESOURCE_PAGE_SIZE, resourcePage } from "./ResourcePagination";
+import { pruneMailEdits } from "@/lib/mailConfig";
 import { validateSkillConfig } from "../skillConfig";
 
 function missingRequiredConfig(
@@ -683,11 +684,15 @@ export function SkillPicker({
               name?: string;
               type?: string;
               required?: boolean;
+              sensitive?: boolean;
+              depends_on?: string;
               enum?: unknown[];
               description_en?: string;
               description_zh?: string;
             };
             if (!schema.name) return null;
+            if (schema.name.startsWith("email_") && schema.depends_on && !(draftConfigs[editingId]?.[schema.depends_on] ??
+              editingSkill.config_values?.[schema.depends_on])) return null;
             const name = schema.name;
             const value =
               draftConfigs[editingId]?.[name] ??
@@ -700,7 +705,10 @@ export function SkillPicker({
             const updateValue = (nextValue: unknown) =>
               setDraftConfigs((current) => ({
                 ...current,
-                [editingId]: { ...current[editingId], [name]: nextValue },
+                [editingId]: pruneMailEdits(
+                  { ...current[editingId], [name]: nextValue },
+                  { [name]: nextValue }
+                ),
               }));
             const numeric =
               schema.type === "integer" || schema.type === "number";
@@ -750,7 +758,7 @@ export function SkillPicker({
                 ) : (
                   <ParamInput
                     aria-label={label}
-                    type={numeric ? "number" : "text"}
+                    type={schema.sensitive ? "password" : numeric ? "number" : "text"}
                     value={displayValue}
                     onChange={(event) => {
                       const raw = event.target.value;

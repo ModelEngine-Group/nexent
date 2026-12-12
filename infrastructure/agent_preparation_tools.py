@@ -34,7 +34,9 @@ def merge_runtime_tool_records(
         if not skill:
             continue
         if use_snapshot_definitions and (shared := skill.get("shared_tool")):
-            shared_mounts.setdefault(shared["tool_id"], []).append(skill)
+            ids = [int(key) for key in shared["operations"]] if "operations" in shared else [shared["tool_id"]]
+            for tool_id in ids:
+                shared_mounts.setdefault(tool_id, []).append(skill)
             continue
         if skill_instance and skill_instance.get("uses_shared_tool_config"):
             tool_ids = skill.get("tool_ids") or []

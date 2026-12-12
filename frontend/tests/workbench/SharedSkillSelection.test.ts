@@ -77,3 +77,17 @@ describe("Agent Skill selection save", () => {
     });
   });
 });
+
+
+describe("pending mail settings", () => {
+  it.each(["send", "receive"])("drops only disabled %s edits", async (operation) => {
+    const { pruneMailEdits } = await import("@/lib/mailConfig");
+    const disabled = "email_" + operation;
+    const other = operation === "send" ? "email_receive" : "email_send";
+    const edits = { [disabled + "__timeout"]: 17, [other + "__timeout"]: 9, [disabled + "_enabled"]: false };
+    expect(pruneMailEdits(edits, edits)).toEqual({
+      [other + "__timeout"]: 9, [disabled + "_enabled"]: false,
+    });
+    expect(pruneMailEdits({ [disabled + "__password"]: "pending" }, { [disabled + "_enabled"]: false })).toEqual({});
+  });
+});

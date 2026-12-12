@@ -21,6 +21,7 @@ import log from "@/lib/logger";
 import { ResourceCollection, ResourceItem } from "./ResourceItem";
 import { SkillConfigButton } from "./SkillConfigButton";
 import { fetchSkillInstanceConfig, fetchSkillInstances } from "@/services/agentConfigService";
+import { pruneMailEdits } from "@/lib/mailConfig";
 import type { SharedSkillConfigEdits, Skill, SkillGroup, SkillParam } from "@/types/agentConfig";
 import SkillConfigModal from "@/components/skill-config/SkillConfigModal";
 
@@ -449,7 +450,8 @@ export function SkillDrawer({
           if (JSON.stringify(param.value) === JSON.stringify(originalValue)) delete edits[param.name];
           else edits[param.name] = param.value;
         }
-        return { ...current, [skill.skill_id]: edits };
+        const values = Object.fromEntries(params.map(({ name, value }) => [name, value]));
+        return { ...current, [skill.skill_id]: pruneMailEdits(edits, values) };
       });
       setDraftSkills((current) => current.some((item) => item.skill_id === skill.skill_id)
         ? current

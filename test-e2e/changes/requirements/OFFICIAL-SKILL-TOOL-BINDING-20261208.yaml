@@ -13,11 +13,15 @@ change:
   affected_cases:
     existing: [WB-SKILL-SUMMARY-D2-001, AOS-TRANSPORT-D3-001, AGENT-CORE-GLOBAL-D3-001]
     added: [SKILL-OFFICIAL-INSTALL-D2-001, SKILL-TOOL-CONFIG-D2-001, SKILL-OFFICIAL-TAVILY-D3-001, SKILL-OFFICIAL-WEB-SEARCH-D3-001, SKILL-OFFICIAL-KNOWLEDGE-D3-001, SKILL-OFFICIAL-MEDIA-D3-001, SKILL-OFFICIAL-NATIVE-KB-D3-001, SKILL-OFFICIAL-TERMINAL-D3-001, SKILL-DRAFT-MIGRATION-D5-001, SKILL-OFFICIAL-DEPLOYMENT-D5-001, WB-SKILL-CREDENTIALS-D3-001, SKILL-TOOL-CONFIG-D4-001]
-    modified: [NL2A-COVERAGE-D3-001, WB-SKILL-PRECEDENCE-D1-001]
+    modified: [NL2A-COVERAGE-D3-001, WB-SKILL-PRECEDENCE-D1-001, WB-CONTROLS-D3-001]
     retired: []
   traditional_ut:
     decision: add
     behaviors:
+    - An explicitly mounted verified package with a tenant alias takes precedence over the same official default, including legacy platform defaults without package metadata.
+    - Workbench resolves only enabled email operations, keeps their overrides separate, and verifies each selected local dependency. Single-tool packages retain their existing mount contract.
+    - Disabling a mail operation discards only its pending fields, preserving other changes and persisted credentials.
+    - Draft editors can list Dify datasets and iData spaces and datasets with a matching saved connection. Refuse mismatched providers, tenants, endpoints or identities without sending the key.
     - Scoped official ZIPs require their exact named dependency. The official email ZIP declares get_email and send_email.
     - Only active available Local Tool records in the destination tenant qualify, with unambiguous resolution.
     - An invalid first installation or refresh has no definition, relation or file write.
@@ -54,6 +58,10 @@ change:
     - test/backend/services/test_workbench_mount_credentials.py
     - test/backend/runtime/test_first_conversation.py::test_first_worker_restores_credentials_only_for_the_queued_conversation
     - test/backend/services/test_workbench_debug_runtime_grant.py::test_debug_grant_seals_credentials_until_membership_is_confirmed
+    - frontend/tests/workbench/SkillPicker.test.tsx
+    - frontend/tests/workbench/SavedKnowledgeOptions.test.tsx
+    - test/backend/app/test_tool_config_app.py::test_saved_knowledge_options_route
+    - test/backend/services/test_workbench_skill_precedence.py
     - frontend/tests/workbench/SharedToolConfigPatch.test.ts
     - frontend/tests/workbench/SharedSkillSelection.test.ts
     - frontend/tests/workbench/SkillMountListApi.test.ts

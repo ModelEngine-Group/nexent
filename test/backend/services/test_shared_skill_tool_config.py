@@ -114,3 +114,72 @@ def test_runtime_does_not_derive_tool_for_a_shared_binding():
         merge_runtime_tool_records([{**explicit[0], "is_available": False}], paired, read_definition)
     with pytest.raises(ValidationError, match="Missing required Tool configuration"):
         merge_runtime_tool_records([{**explicit[0], "params": TOOL["params"]}], paired, read_definition)
+
+
+@pytest.mark.parametrize("provider,kind", [
+    ("dify_search", "datasets"), ("idata_search", "spaces"), ("idata_search", "datasets"),
+])
+def test_saved_knowledge_options_use_only_authorized_draft(monkeypatch, provider, kind):
+    from contracts.tool import KnowledgeOptionsRequest
+    from management.services.skill import shared_tool as shared
+    from management.services.tool import knowledge_options as options
+
+    request = KnowledgeOptionsRequest(agent_id=7, tool_id=9, provider=provider, kind=kind,
+                                      server_url="https://provider.invalid", provider_user="test",
+                                      knowledge_space_id="space")
+    authorize = Mock()
+    monkeypatch.setattr(options, "require_agent_draft_edit", authorize)
+    session = Mock()
+    monkeypatch.setattr(shared, "get_db_session", lambda: nullcontext(session))
+    monkeypatch.setattr(shared, "_local_tool", lambda *_: {"name": provider})
+    monkeypatch.setattr(shared, "require_tool_allowed", Mock())
+    binding = Mock(params={"server_url": request.server_url, "user_id": "test", "api_key": "dummy"})
+    lookup = Mock(return_value=binding)
+    monkeypatch.setattr(shared, "_tool_instance", lookup)
+    remote = Mock(return_value=[{"id": "1", "name": "Example", "extra": "hidden"}] if kind == "spaces"
+                  else {"indices_info": [{"name": "1", "display_name": "Example", "extra": "hidden"}]})
+    target = "fetch_idata_knowledge_spaces_impl" if kind == "spaces" else (
+        "fetch_idata_datasets_impl" if provider == "idata_search" else "fetch_dify_datasets_impl")
+    monkeypatch.setattr(options, target, remote)
+    assert options.list_knowledge_options(request, "tenant", "editor") == [{"id": "1", "name": "Example"}]
+    authorize.assert_called_once_with(agent_id=7, tenant_id="tenant", user_id="editor")
+    lookup.assert_called_once_with(session, "tenant", 7, 9)
+    remote.assert_called_once()
+    assert remote.call_args.args[:2] == (request.server_url, "dummy")
+    if provider == "idata_search":
+        assert remote.call_args.args[2:] == (("test", "space") if kind == "datasets" else ("test",))
+    for patch in [{"server_url": "https://other.invalid"},
+                  {"provider": "idata_search" if provider == "dify_search" else "dify_search"}] + (
+                      [{"provider_user": "other"}] if provider == "idata_search" else []):
+        with pytest.raises(shared.ResourceBindingError):
+            options.list_knowledge_options(request.model_copy(update=patch), "tenant", "editor")
+    lookup.return_value = None
+    with pytest.raises(shared.ResourceBindingError):
+        options.list_knowledge_options(request, "tenant", "editor")
+    authorize.side_effect = shared.AgentDraftEditError("agent_read_only")
+    with pytest.raises(shared.AgentDraftEditError):
+        options.list_knowledge_options(request, "tenant", "viewer")
+    remote.assert_called_once()
+
+
+@pytest.mark.parametrize("name, change", [
+    ("dify_search", {"server_url": "https://new.invalid"}),
+    ("idata_search", {"user_id": "other", "api_key": "********"}),
+])
+def test_changing_connection_identity_cannot_reuse_hidden_key(mocker, name, change):
+    from contracts.tool import ToolInstanceInfoRequest
+    from management.services.skill import shared_tool as shared
+
+    current = Mock(params={"server_url": "https://old.invalid", "user_id": "owner", "api_key": "dummy"})
+    mocker.patch.object(shared, "_tool_instance", return_value=current)
+    mocker.patch.object(shared, "_active_shared_packages", return_value=[])
+    mocker.patch.object(shared, "require_tool_allowed")
+    write = mocker.patch.object(shared, "create_or_update_tool_by_tool_info")
+    request = ToolInstanceInfoRequest(tool_id=9, agent_id=7, enabled=True, params=change)
+    tool = {"name": name, "params": [{"name": k, "type": "string"} for k in current.params]}
+    with pytest.raises(shared.ValidationError, match="API key"):
+        shared._save_tool(Mock(), tool, request, "tenant", "editor")
+    write.assert_not_called()
+    request.params["api_key"] = "replacement"
+    shared._save_tool(Mock(), tool, request, "tenant", "editor")
+    assert write.call_args.args[0].params["api_key"] == "replacement"

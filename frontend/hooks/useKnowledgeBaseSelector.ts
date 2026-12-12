@@ -6,7 +6,7 @@ import { useState, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
-import knowledgeBaseService from "@/services/knowledgeBaseService";
+import knowledgeBaseService, { savedKnowledgeOptions, type SavedKnowledgeBinding } from "@/services/knowledgeBaseService";
 import { KnowledgeBase } from "@/types/knowledgeBase";
 import log from "@/lib/logger";
 import { showErrorToUser } from "@/const/errorMessageI18n";
@@ -41,11 +41,12 @@ const getKnowledgeBaseConnectionScope = (
     userId?: string;
     knowledgeSpaceId?: string;
     tenantId?: string;
+    saved?: SavedKnowledgeBinding;
   }
 ): string => {
   const serverUrl = config?.serverUrl?.trim() || "";
   if (toolType === "dify_search" || toolType === "ragflow_search" || toolType === "idata_search") {
-    return JSON.stringify([serverUrl, config?.userId, config?.knowledgeSpaceId, fingerprintCredential(config?.apiKey)]);
+    return JSON.stringify([serverUrl, config?.saved?.agentId, config?.saved?.toolId, config?.userId, config?.knowledgeSpaceId, fingerprintCredential(config?.apiKey)]);
   }
   if (toolType !== "ind_aidp_search") {
     return serverUrl;
@@ -53,6 +54,24 @@ const getKnowledgeBaseConnectionScope = (
   const tenantId = config?.tenantId?.trim() || "aidp";
   return [serverUrl, tenantId, fingerprintCredential(config?.apiKey)].join("|");
 };
+
+export function useIdataSpaces(
+  enabled: boolean,
+  serverUrl: string,
+  userId: string,
+  apiKey: string,
+  saved?: SavedKnowledgeBinding
+) {
+  const scope = getKnowledgeBaseConnectionScope("idata_search", { serverUrl, userId, apiKey, saved });
+  return useQuery({
+    queryKey: ["knowledgeSpaces", "idata_search", scope],
+    enabled: enabled && !!serverUrl && !!userId && !!(apiKey || saved),
+    queryFn: () => saved && !apiKey
+      ? savedKnowledgeOptions(saved, "idata_search", "spaces", serverUrl, userId)
+      : knowledgeBaseService.getIdataKnowledgeSpaces(serverUrl, apiKey, userId),
+    retry: false,
+  });
+}
 
 /**
  * Hook for fetching knowledge bases based on tool type with React Query caching
@@ -75,6 +94,7 @@ export function useKnowledgeBasesForToolConfig(
     userId?: string;
     knowledgeSpaceId?: string;
     tenantId?: string;
+    saved?: SavedKnowledgeBinding;
   }
 ) {
   const { t } = useTranslation();
@@ -134,11 +154,12 @@ export function useKnowledgeBasesForToolConfig(
         }
       } else if (toolType === "dify_search") {
         // For Dify, fetch knowledge bases using provided config
-        if (difyConfig?.serverUrl && difyConfig?.apiKey) {
+        if (difyConfig?.serverUrl && (difyConfig.apiKey || difyConfig.saved)) {
           // Don't catch error here - let it propagate to React Query so caller can handle it
           kbs = await knowledgeBaseService.getDifyKnowledgeBases(
             difyConfig.serverUrl,
-            difyConfig.apiKey
+            difyConfig.apiKey || "",
+            difyConfig.saved
           );
           log.info("Dify knowledge bases fetched successfully:", kbs.length);
         } else {
@@ -165,16 +186,17 @@ export function useKnowledgeBasesForToolConfig(
         // For iData, fetch knowledge bases using provided config
         if (
           idataConfig?.serverUrl &&
-          idataConfig?.apiKey &&
+          (idataConfig.apiKey || idataConfig.saved) &&
           idataConfig?.userId &&
           idataConfig?.knowledgeSpaceId
         ) {
           try {
             kbs = await knowledgeBaseService.getIdataKnowledgeBases(
               idataConfig.serverUrl,
-              idataConfig.apiKey,
+              idataConfig.apiKey || "",
               idataConfig.userId,
-              idataConfig.knowledgeSpaceId
+              idataConfig.knowledgeSpaceId,
+              idataConfig.saved
             );
           } catch (error: any) {
             log.error("Failed to fetch iData knowledge bases:", error);

@@ -33,7 +33,10 @@ from infrastructure.skill_execution import model_readable_skill_files
 from infrastructure.workbench_credentials import (
     conversation_mount_scope, open_workbench_config, prepare_workbench_config_input, public_workbench_config,
 )
-from infrastructure.workbench_skill_execution import resolve_skill_config, select_workbench_skill_ids, workbench_shared_tool
+from infrastructure.official_skill_packages import OFFICIAL_EMAIL_PACKAGE
+from infrastructure.workbench_skill_execution import (
+    resolve_skill_config, select_workbench_skill_ids, workbench_email_mount, workbench_shared_tool,
+)
 from contracts.constants.constants import (
     ASSET_OWNER_TENANT_ID,
     CAN_EDIT_ALL_USER_ROLES,
@@ -160,12 +163,12 @@ def _resolve_skill_mounts(
     if not mounts and not published_instances:
         return ()
     runtime_mounts = {int(mount["skill_id"]): mount.get("config_values") or {} for mount in mounts}
-    published, shared_bindings = {}, set()
+    published, shared_bindings = {}, {}
     for instance in published_instances:
         skill_id = int(instance["skill_id"])
         published.setdefault(skill_id, instance.get("config_values") or {})
         if instance.get("uses_shared_tool_config"):
-            shared_bindings.add(skill_id)
+            shared_bindings[skill_id] = instance.get("selected_tool_ids")
 
     candidates: Dict[int, tuple[Dict[str, Any], str]] = {}
     role = _get_user_role(user_id) if user_id else None
@@ -184,13 +187,28 @@ def _resolve_skill_mounts(
 
     names = {skill_id: str(skill.get("name") or skill_id) for skill_id, (skill, _) in candidates.items()}
     resolved = []
-    for skill_id in select_workbench_skill_ids(names, runtime_mounts):
+    packages = {
+        i: skill.get("official_package_name") for i, (skill, _) in candidates.items()
+        if skill.get("source") == "official"
+    }
+    for skill_id in select_workbench_skill_ids(names, runtime_mounts, packages):
         skill, resource_owner = candidates[skill_id]
         tool_ids = tuple(int(value) for value in skill.get("tool_ids") or [])
-        shared = workbench_shared_tool(
-            skill.get("config_source") == "tool",
-            tool_ids, runtime_mounts.get(skill_id), skill_id in shared_bindings,
-        )
+        if skill.get("official_package_name") == OFFICIAL_EMAIL_PACKAGE:
+            if skill.get("source") != "official":
+                raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
+            definitions = [tool for tool in query_tools_by_ids(list(tool_ids))
+                           if tool.get("author") == resource_owner and tool.get("source") == "local"
+                           and tool.get("is_available") is True and tool.get("tool_id") in tool_ids]
+            shared = workbench_email_mount(
+                definitions, runtime_mounts.get(skill_id), shared_bindings.get(skill_id), skill_id in shared_bindings,
+            )
+            tool_ids = tuple(sorted(int(key) for key in shared["operations"]))
+        else:
+            shared = workbench_shared_tool(
+                skill.get("config_source") == "tool",
+                tool_ids, runtime_mounts.get(skill_id), skill_id in shared_bindings,
+            )
         config_values = {} if shared else resolve_skill_config(
             skill.get("config_schemas") or [],
             skill.get("config_values") or {},
@@ -215,11 +233,11 @@ def _resolve_skill_mounts(
         policy = load_tool_denylist(tenant_id)
         for skill in resolved:
             if skill.shared_tool:
-                definition, = skill.tool_definitions
-                if (definition.get("author") != candidates[skill.skill_id][1]
-                        or definition.get("source") != "local" or policy.blocks_skill(skill.name, skill.skill_id)
-                        or policy.blocks(definition.get("name"), definition["tool_id"])):
-                    raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
+                for definition in skill.tool_definitions:
+                    if (definition.get("author") != candidates[skill.skill_id][1]
+                            or definition.get("source") != "local" or policy.blocks_skill(skill.name, skill.skill_id)
+                            or policy.blocks(definition.get("name"), definition["tool_id"])):
+                        raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
     return resolved
 
 

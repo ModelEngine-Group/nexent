@@ -1256,6 +1256,7 @@ export const searchAgentInfo = async (
                     name: param.name,
                     type: convertParamType(param.type),
                     required: !param.optional && !tool.configured_fields?.includes(param.name),
+                    configured: tool.configured_fields?.includes(param.name),
                     value: param.default,
                     description: param.description,
                     description_zh: param.description_zh,
@@ -1606,7 +1607,7 @@ export const fetchSkillInstances = async (
 export async function fetchSkillInstanceConfig(
   skillId: number,
   agentId: number
-): Promise<Pick<Skill, "config_schemas" | "config_source" | "config_values">> {
+): Promise<Pick<Skill, "tool_id" | "config_schemas" | "config_source" | "config_values">> {
   const query = new URLSearchParams({
     skill_id: String(skillId),
     agent_id: String(agentId),

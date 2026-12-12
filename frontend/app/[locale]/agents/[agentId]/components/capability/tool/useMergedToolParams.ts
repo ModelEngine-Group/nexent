@@ -51,7 +51,7 @@ export function useMergedToolParams(currentAgentId?: number) {
       const merged = mergeToolParamValues(params, instance.data.params);
       const configured = instance.data.configured_fields ?? [];
       return merged.map((parameter) =>
-        configured.includes(parameter.name) ? { ...parameter, required: false } : parameter
+        configured.includes(parameter.name) ? { ...parameter, required: false, configured: true } : parameter
       );
     },
     [currentAgentId, message, t]

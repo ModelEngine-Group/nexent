@@ -377,7 +377,7 @@ export const InstalledResourceBindingCard: FC<{
                 (param.name === "email_receive_enabled" && operations.has("get_email")) ||
                 (param.name === "email_send_enabled" && operations.has("send_email"))
               );
-              return { ...param, value: suggested || param.value, changed: suggested && param.value !== true };
+              return { ...param, bindingToolId: shared.tool_id, value: suggested || param.value, changed: suggested && param.value !== true };
             }),
           });
           setConfiguringRef(ref);
@@ -444,7 +444,9 @@ export const InstalledResourceBindingCard: FC<{
           : mergeToolParamValues(
               baseParams as ToolParam[],
               result.data?.params
-            ),
+            ).map((param) => result.data?.configured_fields?.includes(param.name)
+              ? { ...param, required: false, configured: true }
+              : param),
       });
       setConfiguringRef(ref);
     } catch {

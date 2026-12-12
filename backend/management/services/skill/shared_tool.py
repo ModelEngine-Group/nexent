@@ -154,6 +154,12 @@ def _save_tool(session, tool, incoming, tenant_id, user_id, *, from_skill=False,
             for package in _active_shared_packages(session, tenant_id, agent_id, tool_id)
         ):
             raise ResourceBindingError("official_skill_rollout_disabled")
+        if tool["name"] in ("dify_search", "idata_search") and params.get("api_key"):
+            identity_fields = ("server_url", "user_id") if tool["name"] == "idata_search" else ("server_url",)
+            changed = any(key in incoming.params and incoming.params[key] != params.get(key)
+                          for key in identity_fields)
+            if changed and incoming.params.get("api_key") in (None, "", "********"):
+                raise ValidationError("Provide an API key when changing the provider connection")
         params = merge_shared_values(tool, params, incoming.params)
         if from_email_skill or (tool["name"] in EMAIL_OPERATIONS
                                 and OFFICIAL_EMAIL_PACKAGE in _active_shared_packages(session, tenant_id, agent_id, tool_id)):
@@ -271,6 +277,23 @@ def project_skill_config(skill, tenant_id, *, agent_id=None, version_no=0, insta
         ]
         return {"config_source": "tool", "config_schemas": schemas, "config_values": params,
                 "configured_fields": fields, "tool_id": tool["tool_id"]}
+
+
+def saved_knowledge_connection(request, tenant_id):
+    """Return a scoped draft connection for provider discovery, never for serialization."""
+    with get_db_session() as session:
+        if session.scalar(_scoped_tool_skills(session, tenant_id, request.tool_id).limit(1)) is None:
+            raise ResourceBindingError("resource_not_visible")
+        tool = _local_tool(session, tenant_id, request.tool_id)
+        require_tool_allowed(tenant_id, tool["name"], request.tool_id, session=session)
+        instance = _tool_instance(session, tenant_id, request.agent_id, request.tool_id)
+        params = dict(instance.params or {}) if instance is not None else {}
+        if (tool["name"] != request.provider or not params.get("api_key")
+                or params.get("server_url") != request.server_url
+                or (request.provider == "idata_search" and (
+                    not params.get("user_id") or params["user_id"] != request.provider_user))):
+            raise ResourceBindingError("resource_not_visible")
+        return params
 
 
 def project_tool_config(tool_id, tenant_id, params):

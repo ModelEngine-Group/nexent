@@ -4,7 +4,7 @@
 
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { Input, InputNumber, message, Tag, Skeleton } from "antd";
+import { Select, Input, InputNumber, message, Tag, Skeleton } from "antd";
 import { CloseOutlined } from "@ant-design/icons";
 
 import { Skill, SkillParam } from "@/types/agentConfig";
@@ -16,7 +16,7 @@ import {
   getKbParamNameForSkill,
   ToolKbType,
 } from "@/components/tool-config";
-import { useKnowledgeBasesForToolConfig } from "@/hooks/useKnowledgeBaseSelector";
+import { useIdataSpaces, useKnowledgeBasesForToolConfig } from "@/hooks/useKnowledgeBaseSelector";
 import {
   ParamDialog,
   ParamField,
@@ -119,6 +119,7 @@ export default function SkillConfigModal({
     apiKey?: string;
     userId?: string;
     knowledgeSpaceId?: string;
+    saved?: { agentId: number; toolId: number };
   }>();
   const [currentKbParamIndex, setCurrentKbParamIndex] = useState<number | null>(
     null
@@ -233,18 +234,26 @@ export default function SkillConfigModal({
     [isZh]
   );
 
-  // Open knowledge base selector for index_names parameter
-  const openKbSelector = (paramIndex: number) => {
-    const getText = (name: string) => {
-      const value = currentParams.find((param) => param.name === name)?.value;
-      return typeof value === "string" ? value.trim() || undefined : undefined;
-    };
+  const textParam = (name: string) => {
+    const value = currentParams.find((param) => param.name === name)?.value;
+    return typeof value === "string" ? value.trim() : "";
+  };
+  const keyField = currentParams.find((param) => param.name === "api_key");
+  const bindingToolId = skill.tool_id ?? keyField?.bindingToolId;
+  const serverUrl = textParam("server_url");
+  const apiKey = textParam("api_key");
+  const userId = textParam("user_id");
+  const saved = currentAgentId && bindingToolId && keyField?.configured && !apiKey
+    ? { agentId: currentAgentId, toolId: bindingToolId }
+    : undefined;
+  const { data: spaces = [], isFetching: loadingSpaces } = useIdataSpaces(
+    isOpen && skillToolType === "idata_search", serverUrl, userId, apiKey, saved
+  );
 
+  const openKbSelector = (paramIndex: number) => {
     setKbConnection({
-      serverUrl: getText("server_url"),
-      apiKey: getText("api_key"),
-      userId: getText("user_id"),
-      knowledgeSpaceId: getText("knowledge_space_id"),
+      serverUrl, apiKey, userId, saved,
+      knowledgeSpaceId: textParam("knowledge_space_id"),
     });
     setCurrentKbParamIndex(paramIndex);
     setKbSelectorVisible(true);
@@ -386,6 +395,26 @@ export default function SkillConfigModal({
     }
 
     const placeholder = getLocalizedDescription(param) || param.name;
+
+    if (skillToolType === "idata_search" && param.name === "knowledge_space_id") {
+      return (
+        <Select
+          showSearch
+          optionFilterProp="label"
+          className="w-full"
+          value={param.value || undefined}
+          placeholder={placeholder}
+          loading={loadingSpaces}
+          options={spaces.map((space) => ({ value: space.id, label: space.name }))}
+          onChange={(value) => {
+            updateParamValue(index, value);
+            setSelectedKbIds([]);
+            setSelectedKbDisplayNames([]);
+            setKbConnection(undefined);
+          }}
+        />
+      );
+    }
 
     if (param.sensitive) {
       return (

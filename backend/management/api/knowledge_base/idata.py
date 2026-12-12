@@ -31,14 +31,18 @@ logger = logging.getLogger("idata_app")
 @router.get("/knowledge-space")
 async def fetch_idata_knowledge_spaces_api(
     idata_api_base: str = Query(..., description="iData API base URL"),
-    api_key: str = Query(..., description="iData API key"),
+    api_key: str | None = Query(None, description="Legacy iData API key"),
     user_id: str = Query(..., description="iData user ID"),
+    provider_api_key: Annotated[str | None, Header(alias="X-Provider-API-Key")] = None,
 ):
     """
     Fetch knowledge spaces from iData API.
 
     Returns knowledge spaces in a format with id and name for frontend compatibility.
     """
+    api_key = provider_api_key or api_key
+    if api_key is None:
+        raise HTTPException(status_code=422, detail="iData API key is required")
     try:
         # Normalize URL by removing trailing slash
         idata_api_base = idata_api_base.rstrip("/")

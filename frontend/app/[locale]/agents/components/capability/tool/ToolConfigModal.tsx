@@ -48,6 +48,7 @@ import AidpKnowledgeSelectorModal from "@/ext_components/aidp/features/knowledge
 import { useConfig } from "@/hooks/useConfig";
 import {
   useKnowledgeBasesForToolConfig,
+  useIdataSpaces,
   knowledgeBaseKeys,
 } from "@/hooks/useKnowledgeBaseSelector";
 import {
@@ -326,13 +327,6 @@ export default function ToolConfigModal({
     knowledgeSpaceId: "",
   });
 
-  // iData knowledge spaces state
-  const [idataKnowledgeSpaces, setIdataKnowledgeSpaces] = useState<
-    Array<{ id: string; name: string }>
-  >([]);
-  const [idataKnowledgeSpacesLoading, setIdataKnowledgeSpacesLoading] =
-    useState(false);
-
   // DataMate URL from knowledge base configuration
   const [knowledgeBaseDataMateUrl, setKnowledgeBaseDataMateUrl] =
     useState<string>("");
@@ -589,46 +583,28 @@ export default function ToolConfigModal({
     };
   }, [toolKbType, currentParams]);
 
-  // Fetch iData knowledge spaces when config is available
-  useEffect(() => {
-    if (
-      toolKbType === "idata_search" &&
-      idataConfig.serverUrl &&
-      idataConfig.apiKey &&
-      idataConfig.userId
-    ) {
-      setIdataKnowledgeSpacesLoading(true);
-      knowledgeBaseService
-        .getIdataKnowledgeSpaces(
-          idataConfig.serverUrl,
-          idataConfig.apiKey,
-          idataConfig.userId
-        )
-        .then((spaces) => {
-          setIdataKnowledgeSpaces(spaces);
-          setIdataKnowledgeSpacesLoading(false);
-        })
-        .catch((error) => {
-          log.error("Failed to fetch iData knowledge spaces:", error);
-          setIdataKnowledgeSpaces([]);
-          setIdataKnowledgeSpacesLoading(false);
-        });
-    } else if (toolKbType === "idata_search") {
-      setIdataKnowledgeSpaces([]);
-    }
-  }, [
-    toolKbType,
-    idataConfig.serverUrl,
-    idataConfig.apiKey,
-    idataConfig.userId,
-  ]);
+  const bindingToolId = Number(tool?.id);
+  const savedBinding = useMemo(() => {
+    if (!currentAgentId || !bindingToolId || !initialParams.some(
+      (param) => param.name === "api_key" && param.configured
+    )) return undefined;
+    const initial = (name: string) => initialParams.find((p) => p.name === name)?.value;
+    const provider = toolKbType === "idata_search" ? idataConfig : difyConfig;
+    if (provider.apiKey || provider.serverUrl !== initial("server_url")) return undefined;
+    if (toolKbType === "idata_search" && idataConfig.userId !== initial("user_id")) return undefined;
+    return { agentId: currentAgentId, toolId: bindingToolId };
+  }, [currentAgentId, initialParams, bindingToolId, toolKbType, idataConfig, difyConfig]);
+
+  const { data: idataKnowledgeSpaces = [], isFetching: idataKnowledgeSpacesLoading } =
+    useIdataSpaces(isOpen && toolKbType === "idata_search", idataConfig.serverUrl,
+      idataConfig.userId, idataConfig.apiKey, savedBinding);
 
   // Resolve which config payload the shared "knowledge bases" hook needs for
   // the current tool. Returns ``undefined`` when required fields are missing
   // (the hook uses this to short-circuit refetching).
   const resolveKbConfig = () => {
     if (toolKbType === "dify_search") {
-      return difyConfig;
+      return { ...difyConfig, saved: savedBinding };
     }
     if (toolKbType === "datamate_search") {
       return { serverUrl: datamateServerUrl };
@@ -636,7 +612,7 @@ export default function ToolConfigModal({
     if (toolKbType === "idata_search") {
       if (
         !idataConfig.serverUrl ||
-        !idataConfig.apiKey ||
+        (!idataConfig.apiKey && !savedBinding) ||
         !idataConfig.userId ||
         !idataConfig.knowledgeSpaceId
       ) {
@@ -647,6 +623,7 @@ export default function ToolConfigModal({
         apiKey: idataConfig.apiKey,
         userId: idataConfig.userId,
         knowledgeSpaceId: idataConfig.knowledgeSpaceId,
+        saved: savedBinding,
       };
     }
     if (toolKbType === "aidp_search") {
@@ -785,7 +762,7 @@ export default function ToolConfigModal({
       toolKbType === "idata_search" &&
       idataConfig.knowledgeSpaceId &&
       idataConfig.serverUrl &&
-      idataConfig.apiKey &&
+      (idataConfig.apiKey || savedBinding) &&
       idataConfig.userId
     ) {
       // Only trigger if knowledge space ID actually changed
@@ -834,6 +811,7 @@ export default function ToolConfigModal({
     idataConfig.knowledgeSpaceId,
     idataConfig.serverUrl,
     idataConfig.apiKey,
+    savedBinding,
     idataConfig.userId,
     refetchKnowledgeBases,
     currentParams,
@@ -1335,7 +1313,7 @@ export default function ToolConfigModal({
   // during the initial refetch. Returns ``true`` when a refetch was issued.
   const refetchForCurrentTool = (): boolean => {
     if (toolKbType === "dify_search") {
-      if (difyConfig.serverUrl && difyConfig.apiKey) {
+      if (difyConfig.serverUrl && (difyConfig.apiKey || savedBinding)) {
         refetchKnowledgeBases();
         return true;
       }
@@ -1378,6 +1356,7 @@ export default function ToolConfigModal({
     refetchHaotianSets,
     toolKbType,
     difyConfig,
+    savedBinding,
     ragflowConfig,
     haotianConfig,
   ]);

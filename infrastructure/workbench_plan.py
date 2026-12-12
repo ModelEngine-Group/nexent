@@ -31,7 +31,7 @@ from infrastructure.rdb.workbench_skill_records import (
     resolve_workbench_skill_rows,
 )
 from infrastructure.skill_execution import capture_skill_files, model_readable_skill_files
-from infrastructure.workbench_skill_execution import _to_group_id_set
+from infrastructure.workbench_skill_execution import _to_group_id_set, mount_overrides
 
 
 @dataclass(frozen=True)
@@ -179,7 +179,7 @@ def bind_workbench_skill_tools(resolved, tenant_id, read_tools) -> tuple[Resolve
         for skill in resolved:
             if tool_id not in skill.tool_ids:
                 continue
-            config = skill.shared_tool["overrides"] if skill.shared_tool else skill.config_values
+            config = mount_overrides(skill.shared_tool, tool_id) if skill.shared_tool else skill.config_values
             for name, value in config.items():
                 if name not in parameter_names:
                     continue

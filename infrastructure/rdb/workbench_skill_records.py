@@ -30,6 +30,7 @@ from infrastructure.workbench_skill_execution import (
     resolve_skill_config,
     select_workbench_skill_ids,
     trusted_official_skill,
+    workbench_email_mount,
     workbench_shared_tool,
     workbench_tool_params,
 )
@@ -89,9 +90,10 @@ def resolve_workbench_skill_rows(
             "agent_id": agent_id, "version_no": agent_version, "owner": ASSET_OWNER_TENANT_ID,
         }) is None:
             return None
-        published, shared_bindings = {}, set()
-        for skill_id, values, shared in session.execute(select(
+        published, shared_bindings = {}, {}
+        for skill_id, values, shared, selected_ids in session.execute(select(
             SkillInstance.skill_id, SkillInstance.config_values, SkillInstance.uses_shared_tool_config,
+            SkillInstance.selected_tool_ids,
         ).where(
             SkillInstance.agent_id == agent_id, SkillInstance.version_no == agent_version,
             SkillInstance.tenant_id == ASSET_OWNER_TENANT_ID, SkillInstance.enabled.is_(True),
@@ -101,7 +103,7 @@ def resolve_workbench_skill_rows(
                 return None
             published[skill_id] = values or {}
             if shared:
-                shared_bindings.add(skill_id)
+                shared_bindings[skill_id] = selected_ids
         owners = {skill_id: actor.tenant_id for skill_id in mounts}
         owners.update(dict.fromkeys(published, ASSET_OWNER_TENANT_ID))
         if not owners:
@@ -128,7 +130,12 @@ def resolve_workbench_skill_rows(
                     return None
 
         names = {skill_id: catalog[skill_id].skill_name for skill_id in dict.fromkeys([*published, *mounts])}
-        selected = select_workbench_skill_ids(names, mounts)
+        packages = {
+            i: (skill.official_package.get("name") if isinstance(getattr(skill, "official_package", None), dict)
+                else None)
+            for i, skill in catalog.items() if skill.source == "official"
+        }
+        selected = select_workbench_skill_ids(names, mounts, packages)
         if expected_ids is not None and expected_ids != set(selected):
             return None
         dependencies = {skill_id: [] for skill_id in selected}
@@ -141,22 +148,34 @@ def resolve_workbench_skill_rows(
         for skill_id in selected:
             skill = catalog[skill_id]
             package = getattr(skill, "official_package", None)
-            if isinstance(package, dict) and package.get("name") == OFFICIAL_EMAIL_PACKAGE:
-                raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
             tool_ids = sorted(dependencies[skill_id])
-            shared = workbench_shared_tool(
-                trusted_official_skill(skill.source, getattr(skill, "official_package", None)),
-                tool_ids, mounts.get(skill_id), skill_id in shared_bindings,
-            )
+            if isinstance(package, dict) and package.get("name") == OFFICIAL_EMAIL_PACKAGE:
+                if skill.source != "official":
+                    raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
+                definitions = [
+                    {"name": tool.name, "tool_id": tool_id} for tool_id in tool_ids
+                    if (tool := session.get(ToolInfo, tool_id)) is not None and tool.author == owners[skill_id]
+                    and tool.delete_flag != "Y" and tool.source == "local" and tool.is_available is True
+                ]
+                shared = workbench_email_mount(
+                    definitions, mounts.get(skill_id), shared_bindings.get(skill_id), skill_id in shared_bindings,
+                )
+                tool_ids = sorted(int(key) for key in shared["operations"])
+            else:
+                shared = workbench_shared_tool(
+                    trusted_official_skill(skill.source, package), tool_ids, mounts.get(skill_id),
+                    skill_id in shared_bindings,
+                )
             if shared:
                 if policy is None:
                     policy = load_tool_denylist(actor.tenant_id, session=session)
-                definition = session.get(ToolInfo, shared["tool_id"])
-                if (definition is None or definition.author != owners[skill_id] or definition.delete_flag == "Y"
-                        or definition.source != "local" or definition.is_available is not True
-                        or policy.blocks_skill(names[skill_id], skill_id)
-                        or policy.blocks(definition.name, shared["tool_id"])):
-                    raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
+                for tool_id in tool_ids:
+                    definition = session.get(ToolInfo, tool_id)
+                    if (definition is None or definition.author != owners[skill_id] or definition.delete_flag == "Y"
+                            or definition.source != "local" or definition.is_available is not True
+                            or policy.blocks_skill(names[skill_id], skill_id)
+                            or policy.blocks(definition.name, tool_id)):
+                        raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
             rows[skill_id] = {
                 "skill_id": skill_id, "name": names[skill_id], "description": skill.skill_description or "",
                 "owner_tenant_id": owners[skill_id],
