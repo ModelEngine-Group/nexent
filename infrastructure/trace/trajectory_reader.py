@@ -14,6 +14,8 @@ from .trajectory_io import TrajectoryCorrupt
 
 SPECIAL = re.compile(rb'["\\\x00-\x1f]')
 PREVIEW_BYTES = 16 * 1024
+# Conservative space for a deferred Text object and its source coordinates.
+TEXT_REFERENCE_BYTES = 512
 
 
 class TrajectoryReadBudgetExceeded(RuntimeError):
@@ -29,6 +31,16 @@ class Text(str):
         obj.byte_count, obj.char_count = byte_count, char_count
         obj.digest = digest
         return obj
+
+    def without_preview(self):
+        return Text(
+            "",
+            start=self.start,
+            end=self.end,
+            byte_count=self.byte_count,
+            char_count=self.char_count,
+            digest=self.digest,
+        )
 
 
 class JSONReader:
@@ -225,8 +237,13 @@ def read_text(fd, start, end, *, offset=0, limit=1024 * 1024, check=None):
     ):
         raise ValueError("Invalid text range")
     reader = JSONReader(fd, end, start=start, check=check)
-    position, chars, parts, selected = 0, 0, [], 0
-    for text in reader.string_parts():
+    return select_text(reader.string_parts(), offset=offset, limit=limit)
+
+
+def select_text(strings, *, offset, limit):
+    """Apply a UTF-8 byte range to an incremental text source."""
+    position, parts, selected = 0, [], 0
+    for text in strings:
         encoded = text.encode("utf8")
         following = position + len(encoded)
         if following > offset and selected < limit:
@@ -241,7 +258,6 @@ def read_text(fd, start, end, *, offset=0, limit=1024 * 1024, check=None):
             if len(prefix.encode()) < len(tail.encode()):
                 break
         position = following
-        chars += len(text)
         if selected >= limit:
             break
     if position < offset and selected == 0:

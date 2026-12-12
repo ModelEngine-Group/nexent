@@ -72,6 +72,26 @@ def test_tools_keep_empty_arguments_errors_and_provider_association(invocation):
     assert result["provider_call_id"] == "provider" and result["is_error"]
 
 
+def test_skill_error_text_is_identical_in_live_and_restored_tool_results():
+    text = "Tool execution error: certificate verify failed\n\nstdout:\nstarting render\n"
+    events = [
+        event("tool", 1, local_call_id="call", tool_name="run_skill_script", provider_call_id="provider"),
+        event("tool_result", 2, local_call_id="call", provider_call_id="provider", result=text, is_error=True),
+        body(3),
+        terminal(4),
+    ]
+    adapter = NexentOutputAdapter()
+    live = [item for entry in events for item in adapter.push(entry) if item["type"] == "execution_logs"]
+    restored, status = normalize_nexent_history(saved(events), "completed")
+    restored_result = [item for item in restored if item["type"] == "execution_logs"]
+    assert status == "completed"
+    assert len(live) == len(restored_result) == 1
+    for result in [live[0], restored_result[0]]:
+        assert result["content"] == text
+        assert result["provider_call_id"] == "provider"
+        assert result["is_error"] is True
+
+
 @pytest.mark.parametrize("fault,expected", [("missing", "NEXENT_TERMINAL_MISSING"),
     ("duplicate", "NEXENT_OUTPUT_AFTER_TERMINAL"), ("order", "NEXENT_OUTPUT_ORDER_INVALID"),
     ("unpaired", "NEXENT_TOOL_RESULT_UNPAIRED"), ("invalid", "NEXENT_TERMINAL_INVALID")])
@@ -119,6 +139,24 @@ def test_child_completes_at_its_boundary_without_completing_parent():
     assert [e["type"] for e in out] == ["final_answer", "subagent_end"]
     assert json.loads(out[-1]["content"])["status"] == "completed"
     assert adapter.close()[0]["type"] == "error"
+
+
+def test_remote_answer_previews_are_forwarded_and_confirmed_in_the_same_invocation():
+    adapter = NexentOutputAdapter()
+    child = {"turn_id": "remote", "invocation_id": "child"}
+    for sequence, text in enumerate(("First ", "second"), start=1):
+        preview = event("final_answer", sequence, content=text, answer_phase="delta",
+                        answer_preview=True, step_id="remote-text", **child)
+        projected, = adapter.push(preview)
+        assert projected["content"] == text
+        assert projected["answer_phase"] == "delta" and projected["answer_preview"] is True
+        assert projected["invocation_id"] == "child"
+
+    assert adapter.push(terminal(3, final_content="First second", final_block_ids=[], **child)) == []
+    confirmed, ended = adapter.push({"type": "subagent_end", "content": '{"invocation_id":"child"}'})
+    assert confirmed["type"] == "final_answer" and confirmed["answer_phase"] == "complete"
+    assert confirmed["content"] == "First second" and confirmed["invocation_id"] == "child"
+    assert ended["type"] == "subagent_end" and adapter.close() == []
 
 
 def test_history_is_normalized_once_without_modifying_source_or_interpreting_literal_json():

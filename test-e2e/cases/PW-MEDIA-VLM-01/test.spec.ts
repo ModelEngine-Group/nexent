@@ -1,10 +1,11 @@
-import { existsSync, statSync } from "node:fs";
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
-import { appPath, configuredModel } from "../../infra/automation/d4/runner/runtime-config";
+import { configuredModel } from "../../infra/automation/d4/runner/runtime-config";
 import { loginCurrent } from "../../infra/automation/d4/runner/sessions";
-import { resolveReadyAsset } from "../../infra/automation/d4/runner/assets";
 import { ChatPage } from "../../infra/automation/d4/pages/chat.page";
 import { ModelPage } from "../../infra/automation/d4/pages/model.page";
 
@@ -45,17 +46,25 @@ journey("PW-MEDIA-VLM-01", async (context) => {
         await models.open();
         // Multimodal Agent chat uses an LLM registry record, as prepared by
         // _resolve_multimodal_chat_model; the vision oracle remains the image answer.
-        const modelRow = models.libraryRow(configuredVlmModel);
+        const modelRow = await models.searchLibraryRow(configuredVlmModel);
         await expect(modelRow).toBeVisible();
         return `confirmed the configured multimodal chat model has the exact UI name ${configuredVlmModel}; connectivity was preflighted`;
       },
       async () => { await chat.openAgent(agent); return `opened chat with VLM Agent ${agent}`; },
       async () => { await chat.uploadAttachment(image); return "clicked the Composer attachment entry and uploaded vlm_number_7429.png through its file chooser"; },
       async () => { await expect(page.getByText("vlm_number_7429.png", { exact: true })).toBeVisible({ timeout: 120000 }); return "image upload completed and its attachment card appeared"; },
-      async () => { await chat.startMessage("图片中的测试编号是什么？只回复编号。"); return "sent the fixed image question with the uploaded attachment and captured its server conversation ID"; },
-      async () => { const response = chat.assistantMessages().last(); await expect(response).toContainText("7429", { timeout: 300000 }); answer = await response.innerText(); imageThreadTitle = await chat.currentThreadTitle(); imageConversationId = chat.currentConversationId(); return `real multimodal streaming completed in conversation ${imageConversationId}`; },
+      async () => { await chat.startMessage("图片中的测试编号是什么？只回复编号。"); imageConversationId = chat.currentConversationId(); return "sent the fixed image question with the uploaded attachment and captured its server conversation ID"; },
+      async () => { const response = chat.assistantMessages().last(); await expect(response).toContainText("7429", { timeout: 300000 }); answer = await response.innerText(); imageThreadTitle = await chat.currentThreadTitle(); return `real multimodal streaming completed in conversation ${imageConversationId}`; },
       async () => { expect(answer).toContain("7429"); await expect(page.getByRole("button", { name: "预览 vlm_number_7429.png", exact: true })).toBeVisible(); imageBoundToOriginalMessage = true; return "VLM answer contains 7429 and the image remains bound to its original message"; },
-      async () => { await chat.newConversation(agent); const response = await chat.sendAndWait("图片中的测试编号是什么？如果当前没有图片，只回复NO_IMAGE。"); emptyConversationId = chat.currentConversationId(); await expect(response).toContainText("NO_IMAGE", { timeout: 300000 }); return `conversation ${emptyConversationId} did not inherit the prior image context`; },
+      async () => {
+        await chat.newConversation(agent);
+        const response = await chat.startMessage("图片中的测试编号是什么？如果当前没有图片，只回复NO_IMAGE。");
+        emptyConversationId = chat.currentConversationId();
+        expect(emptyConversationId).not.toBe(imageConversationId);
+        await chat.waitForCompletion();
+        await expect(response).toContainText("NO_IMAGE", { timeout: 300000 });
+        return `conversation ${emptyConversationId} did not inherit the prior image context`;
+      },
     ],
     assertions: [
       async () => { expect(imageBoundToOriginalMessage).toBe(true); expect(imageThreadTitle).not.toBe(""); expect(imageConversationId).toBeGreaterThan(0); return "image attachment binding was observed before switching away from the original server conversation"; },

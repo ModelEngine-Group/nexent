@@ -1,15 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Attachment formatting and read scope shared by Agent preparation and Runtime."""
 
-import logging
 from typing import Any, Dict, List, Optional
 
 from contracts.constants.environment import MINIO_DEFAULT_BUCKET
 from infrastructure.object_storage.read_access import require_s3_read_access
 from nexent.core.agents.contracts.run import AgentHistory
 from nexent.core.agents.prompt.user_context import render_user_context
-
-logger = logging.getLogger(__name__)
 
 
 def _build_internal_s3_url(file: dict) -> str:
@@ -73,7 +70,6 @@ def render_query_with_attachments(
     query,
     history=None,
     max_files: int = 50,
-    max_chars: int = 10000,
     language: str = "en",
 ):
     """
@@ -83,70 +79,38 @@ def render_query_with_attachments(
     that includes both S3 URL (for internal tools) and presigned_url (for external MCP tools).
     It processes files from both the current message and historical messages.
 
-    De-duplication is performed using the file URL as the unique key. A maximum
-    file count and total character limit are enforced to prevent prompt bloat.
+    De-duplication uses the file URL. The file count limit applies to the combined
+    list of current and historical files.
 
     Args:
         minio_files: List of file info dicts from current message upload
         query: Original user query
         history: Optional list of historical message dicts, each may contain minio_files
         max_files: Maximum number of files to include (default 50)
-        max_chars: Maximum total characters for file descriptions (default 10000)
+        language: Language for the attachment descriptions
 
     Returns:
         Modified query with file descriptions appended
     """
-    final_query = query
     all_files = _collect_run_minio_files(minio_files, history, max_files=max_files)
+    if not all_files:
+        return query
 
-    if all_files:
-        file_descriptions: list[str] = []
-        # Calculate fixed overhead that is added only once
-        prefix = render_user_context(language, "file_intro")
-        suffix = render_user_context(language, "file_query", {"query": query})
-        fixed_overhead = len(prefix) + len(suffix)
-
-        for i, file in enumerate(all_files):
-            s3_url = _build_internal_s3_url(file)
-            presigned_url = file.get("presigned_url", "")
-
-            # Build description with both URLs
-            desc = render_user_context(
-                language,
-                "file_with_presigned_url"
-                if presigned_url
-                else "file_without_presigned_url",
-                {
-                    "name": file["name"],
-                    "s3_url": s3_url,
-                    "presigned_url": presigned_url,
-                },
-            )
-
-            # Calculate total length if we include this description
-            # Each description after the first adds 2 chars for \n\n separator
-            separator_chars = 2 if i > 0 else 0
-            total_len = (
-                sum(len(d) for d in file_descriptions)
-                + len(desc)
-                + separator_chars
-                + fixed_overhead
-            )
-
-            # Check if adding this description would exceed the character limit
-            if total_len > max_chars:
-                logger.info(
-                    f"File descriptions truncated at {len(file_descriptions)} files "
-                    f"to stay within {max_chars} character limit"
-                )
-                break
-
-            file_descriptions.append(desc)
-
-        if file_descriptions:
-            final_query = prefix + "\n\n".join(file_descriptions) + suffix
-
-    return final_query
+    prefix = render_user_context(language, "file_intro")
+    suffix = render_user_context(language, "file_query", {"query": query})
+    file_descriptions = []
+    for file in all_files:
+        presigned_url = file.get("presigned_url", "")
+        file_descriptions.append(render_user_context(
+            language,
+            "file_with_presigned_url" if presigned_url else "file_without_presigned_url",
+            {
+                "name": file["name"],
+                "s3_url": _build_internal_s3_url(file),
+                "presigned_url": presigned_url,
+            },
+        ))
+    return prefix + "\n\n".join(file_descriptions) + suffix
 
 
 def _format_minio_files_for_content(

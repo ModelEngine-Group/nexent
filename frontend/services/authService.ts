@@ -3,7 +3,7 @@
  * Authentication service
  *
  * After HttpOnly cookie migration:
- * - Tokens are managed by server.js via HttpOnly cookies (Set-Cookie on login/refresh)
+ * - Tokens are managed by Gateway via HttpOnly cookies (Set-Cookie on login/refresh)
  * - Frontend only stores user display info in localStorage
  * - expires_at is readable from a non-HttpOnly cookie
  */
@@ -20,6 +20,7 @@ import {
   removeSessionFromStorage,
   getSessionScope,
   getSessionFromStorage,
+  saveSessionToStorage,
   saveUserToStorage,
   removeUserFromStorage,
   checkSessionValid,
@@ -90,20 +91,32 @@ export const authService = {
     }
   },
 
-  revoke: async (): Promise<{ error: null }> => {
+  revoke: async (): Promise<{
+    error: { message: string; code?: string | number } | null;
+  }> => {
     const scope = getSessionScope();
     try {
       await withLocalSessionLock(async () => {
         if (getSessionScope() !== scope) return;
-        const response = await fetch(API_ENDPOINTS.user.revoke, { method: "POST" });
-        if (!response.ok) throw new Error("Account revocation failed");
+        // fetchWithAuth routes a 401 through the unified session-expiry flow
+        // so a rejected deletion can never be reported as success.
+        await fetchWithAuth(API_ENDPOINTS.user.revoke, { method: "POST" });
       });
     } catch (error) {
       log.error("Account revoke failed:", error);
-    } finally {
-      if (getSessionScope() === scope) removeSessionFromStorage();
+      return {
+        error: {
+          message:
+            error instanceof Error
+              ? error.message
+              : "Account revocation failed",
+          code: (error as { code?: string | number })?.code,
+        },
+      };
     }
 
+    // Only a confirmed deletion clears the local session.
+    if (getSessionScope() === scope) removeSessionFromStorage();
     return { error: null };
   },
 
@@ -156,7 +169,7 @@ export const authService = {
       // Save user display info to localStorage
       saveUserToStorage(user);
 
-      // Tokens are already set as HttpOnly cookies by server.js.
+      // Tokens are already set as HttpOnly cookies by Gateway.
       // Build session from the expires_at returned in the (sanitized) response.
       const session: Session = {
         expires_at: data.data.session.expires_at,
@@ -297,7 +310,7 @@ export const authService = {
       }
       const casLogoutUrl = data?.data?.cas_logout_url;
 
-      // server.js clears HttpOnly cookies; clear local user info
+      // Gateway clears the session cookies. Remove local user info as well.
       removeSessionFromStorage();
       if (casLogoutUrl && typeof window !== "undefined") {
         window.location.href = casLogoutUrl;
@@ -390,9 +403,13 @@ export const authService = {
   updatePassword: async (
     oldPassword: string,
     newPassword: string
-  ): Promise<{ error: string | null; errorCode?: string }> => {
+  ): Promise<{
+    error: string | null;
+    errorCode?: string;
+    session?: Session;
+  }> => {
     try {
-      await fetchWithAuth(API_ENDPOINTS.user.updatePassword, {
+      const response = await fetchWithAuth(API_ENDPOINTS.user.updatePassword, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -402,7 +419,16 @@ export const authService = {
           new_password: newPassword,
         }),
       });
-      return { error: null };
+      const data = await response.json();
+      // The Web proxy replaces the cookies for the reissued session. Mirror
+      // signIn by storing the returned expiry metadata locally.
+      const session: Session | undefined = data?.data?.session?.expires_at
+        ? { expires_at: data.data.session.expires_at }
+        : undefined;
+      if (session) {
+        saveSessionToStorage(session);
+      }
+      return { error: null, session };
     } catch (error: any) {
       log.error("Update password failed:", error);
 

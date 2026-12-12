@@ -251,7 +251,8 @@ export function useAuthenticationState(): AuthenticationStateReturn {
     try {
       setIsLoading(true);
 
-      await authService.revoke();
+      const { error } = await authService.revoke();
+      if (error) throw new Error(error.message);
 
       clearLocalSession();
       message.success(t("auth.revokeSuccess"));
@@ -260,8 +261,9 @@ export function useAuthenticationState(): AuthenticationStateReturn {
       authEventUtils.emitLogout();
     } catch (error: any) {
       log.error("Revoke failed:", error?.message || error);
-      message.error(t("auth.revokeFailed"));
-      queryClient.clear();
+      // Propagate the failure so callers never report a rejected deletion
+      // as a successful one; the caller surfaces the failure message.
+      throw error;
     } finally {
       setIsLoading(false);
     }

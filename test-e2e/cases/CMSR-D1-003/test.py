@@ -102,6 +102,19 @@ def test_cmsr_d1_003_step_one_semantic_repair_streams_and_commits(caplog, first_
             tool_calls=None,
         )
 
+    if first_failure == "empty_exhausted":
+        with pytest.raises(agent_module.ModelInvocationTerminalError) as exhausted:
+            list(agent._step_stream(step()))
+        assert exhausted.value.error_code == agent_module.ModelErrorCode.EMPTY_RESPONSE_EXHAUSTED
+        assert calls == [1] and not first_repair_chunk.is_set()
+        agent.python_executor.assert_not_called()
+        events = _events(observer)
+        assert [event["phase"] for event in events if event["type"] == "model_attempt_control"] == [
+            "begin", "rollback",
+        ]
+        assert not any(event["type"] == "parse" for event in events)
+        return
+
     with pytest.raises(ModelOutputProtocolError) as failed:
         list(agent._step_stream(step()))
     agent._consecutive_protocol_errors = 1

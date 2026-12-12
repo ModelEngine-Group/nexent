@@ -21,11 +21,9 @@ from contracts.agentos import (
     AgentStop,
     BackgroundRun,
     CompatibilityConversationRun,
-    CreatorTrajectoryScope,
     EvaluationAgentResult,
     EvaluationAgentRun,
     PreparedAgentCreatorRun,
-    PreparedCreatorRun,
     PreparedSkillCreatorRun,
     TrackedBackgroundResult,
     WorkbenchDebugSkillLookup,
@@ -48,6 +46,11 @@ from contracts.errors.exceptions import (
 )
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
+from infrastructure.redis.workbench_debug_grant import (
+    WorkbenchDebugGrantUnavailable,
+    close_workbench_debug_grant,
+    open_workbench_debug_grant,
+)
 from management.clients.agentos import AgentOSClient
 from management.services.agent.agentos_events import (
     active_run_error_response,
@@ -55,13 +58,8 @@ from management.services.agent.agentos_events import (
     present_ephemeral_stream,
     present_public_resume,
 )
-from management.services.agent.workbench_debug_grant import (
-    WorkbenchDebugGrantUnavailable,
-    close_workbench_debug_grant,
-    open_workbench_debug_grant,
-)
 from nexent.core.concurrency import run_blocking
-from nexent.monitor import get_agent_monitoring_context
+from infrastructure.agent_output.creator_stream import bind_creator_trajectory as bind_creator_trajectory
 
 logger = logging.getLogger(__name__)
 
@@ -73,27 +71,73 @@ def _agentos_client() -> AgentOSClient:
     return AgentOSClient(RUNTIME_SERVICE_URL, create_httpx_client)
 
 
-async def _run_prepared_debug(client, prepared, user_id, tenant_id):
+async def apply_creator_prompt_in_runtime(scope, action, data, *, resume_confirmation=False):
+    """Use old in-process confirmation only for a Runtime without the new operation."""
+    import json
+
+    from contracts.creator_ingress import CreatorPromptAction
+    from contracts.errors.exceptions import (
+        AgentDraftEditError, RuntimeCoordinationUnavailableError,
+        RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
+    )
+    from infrastructure.redis.nl2agent_state import ResourceStateError
+
+    payload = CreatorPromptAction(
+        run_id=scope.run_id, agent_id=scope.agent_id, conversation_id=int(scope.conversation_id),
+        action=action, data=data, resume_confirmation=resume_confirmation,
+    )
+    try:
+        result = await _agentos_client().apply_creator_prompt(payload, scope.user_id, scope.tenant_id)
+    except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError) as exc:
+        raise RuntimeCoordinationUnavailableError("Creator prompt confirmation is unavailable") from exc
+    except RuntimeUpstreamError as exc:
+        try:
+            body = json.loads(exc.content)
+        except ValueError as decode_error:
+            raise RuntimeCoordinationUnavailableError("Creator prompt confirmation is unavailable") from decode_error
+        if exc.status_code == 404 and body == {"code": "AGENTOS_OPERATION_NOT_FOUND"}:
+            from services.nl2agent_prompt_service import apply_action
+
+            return await apply_action(scope, action, data, resume_confirmation=resume_confirmation)
+        detail = body.get("detail") if isinstance(body, dict) else None
+        code = detail.get("code") if isinstance(detail, dict) else None
+        if exc.status_code == 409 and isinstance(code, str):
+            raise ResourceStateError(code, retryable=detail.get("retryable") is True) from exc
+        if isinstance(code, str) and code in {"agent_not_found", "agent_read_only", "agent_deleted", "agent_not_draft"}:
+            raise AgentDraftEditError(code) from exc
+        raise RuntimeCoordinationUnavailableError("Creator prompt confirmation is unavailable") from exc
+    return result.model_dump(mode="json")
+
+
+async def grant_prepared_debug(prepared, user_id, tenant_id):
     payload = prepared.payload
     if prepared.workbench is None or not payload.resource.workbench_skill_refs:
-        return await client.run_ephemeral(payload, user_id, tenant_id)
+        return None
 
     scope = WorkbenchDebugSkillLookup(
         run_id=payload.run_id, agent_id=payload.resource.agent_id, agent_version=payload.resource.version_no,
     )
     mounts = WorkbenchSkillMounts(mounts=[mount.model_dump(mode="json") for mount in prepared.workbench.skill_mounts])
+    try:
+        await run_blocking(
+            "open-workbench-debug-grant", open_workbench_debug_grant,
+            scope, ServicePrincipal(user_id, tenant_id), mounts, lane="control-io", owner="management",
+        )
+    except (RedisError, WorkbenchDebugGrantUnavailable) as exc:
+        raise HTTPException(status_code=503, detail={"code": "AGENTOS_WORKBENCH_SCOPE_UNAVAILABLE"}) from exc
+    return scope
+
+
+async def _run_prepared_debug(client, prepared, user_id, tenant_id):
+    payload = prepared.payload
+    if prepared.workbench is None or not payload.resource.workbench_skill_refs:
+        return await client.run_ephemeral(payload, user_id, tenant_id)
+
     granted = False
     keep_image_grant = False
     try:
         with CancelScope(shield=True):
-            try:
-                await run_blocking(
-                    "open-workbench-debug-grant", open_workbench_debug_grant,
-                    scope, ServicePrincipal(user_id, tenant_id), mounts, lane="control-io", owner="management",
-                )
-            except (RedisError, WorkbenchDebugGrantUnavailable) as exc:
-                raise HTTPException(status_code=503, detail={"code": "AGENTOS_WORKBENCH_SCOPE_UNAVAILABLE"}) from exc
-            granted = True
+            granted = await grant_prepared_debug(prepared, user_id, tenant_id) is not None
         response = await client.run_ephemeral(payload, user_id, tenant_id)
         # The browser may read signed images after Runtime has closed the stream.
         keep_image_grant = response.status_code == 200 and any(
@@ -115,27 +159,8 @@ async def _run_prepared_debug(client, prepared, user_id, tenant_id):
 async def forward_creator_run(
     payload: PreparedSkillCreatorRun | PreparedAgentCreatorRun, user_id: str, tenant_id: str,
 ) -> StreamingResponse:
-    """Forward the history receipt bound around the persisted creator stream."""
-    if isinstance(payload, PreparedCreatorRun):
-        scope = None
-        metadata = get_agent_monitoring_context()
-        if (
-            metadata is not None
-            and payload.system_agent is not None
-            and metadata.conversation_id is not None
-            and metadata.is_debug is False
-            and metadata.user_id == user_id
-            and metadata.tenant_id == tenant_id
-            and metadata.agent_id == payload.system_agent.agent_id
-            and metadata.extra_metadata.get("creator_mode") == payload.mode
-        ):
-            source_id = metadata.extra_metadata.get("trajectory_source_message_id")
-            scope = CreatorTrajectoryScope(
-                conversation_id=metadata.conversation_id,
-                source_message_id=int(source_id) if source_id is not None else None,
-            )
-        payload = payload.model_copy(update={"trajectory": scope})
-    return await _agentos_client().run_ephemeral(payload, user_id, tenant_id)
+    prepared = bind_creator_trajectory(payload, user_id, tenant_id)
+    return await _agentos_client().run_ephemeral(prepared, user_id, tenant_id)
 
 
 async def forward_a2a_run(agent_request: AgentRequest, user_id: str, tenant_id: str) -> StreamingResponse:
@@ -176,7 +201,7 @@ async def forward_northbound_run(
 
 async def forward_conversation_run(
     payload: CompatibilityConversationRun, user_id: str, tenant_id: str, *,
-    northbound: bool = False, complete_answer: bool = False,
+    northbound: bool = False, complete_answer: bool = False, metrics_started_ns: int | None = None,
 ):
     request = AgentRequest.model_validate(payload.request)
     if payload.resume and (request.is_debug or (request.conversation_id or 0) <= 0):
@@ -217,8 +242,7 @@ async def forward_conversation_run(
                 request, user_id, tenant_id, language=payload.language, timezone=payload.timezone,
             )
         except RunModelControlsError as exc:
-            status = {"model_not_available": 404, "model_unavailable": 409, "model_type_invalid": 400}.get(exc.code, 422)
-            raise HTTPException(status_code=status, detail=exc.to_detail()) from exc
+            raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
         except WorkbenchError as exc:
             raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
         if prepared is not None:
@@ -238,6 +262,8 @@ async def forward_conversation_run(
     async def dispatch(claimed, owner, tenant):
         if candidate:
             presentation_options = {"complete_answer": True} if complete_answer else {}
+            if metrics_started_ns is not None:
+                presentation_options["metrics_started_ns"] = metrics_started_ns
             if saved_user is not None:
                 presentation_options["saved_user"] = saved_user
             response = await prepared_turn.start_turn(
@@ -270,12 +296,16 @@ async def forward_conversation_run(
 
 
 async def forward_conversation_resume(payload: AgentResume, user_id: str, tenant_id: str):
+    from management.services.agent.prepared_turn import terminal_metrics_for_resume
+
     client = _agentos_client()
     response = await client.resume(payload, user_id, tenant_id)
+    on_terminal = partial(terminal_metrics_for_resume, payload, user_id, tenant_id, client)
+    replay = None
     if payload.after_event_id is not None and NEXENT_AGENT_CORE == "jiuwen":
         start = payload.model_copy(update={"after_event_id": None})
-        return present_public_resume(response, payload, user_id, replay_from_start=partial(client.resume, start, user_id, tenant_id))
-    return present_public_resume(response, payload, user_id)
+        replay = partial(client.resume, start, user_id, tenant_id)
+    return present_public_resume(response, payload, user_id, replay_from_start=replay, on_terminal=on_terminal)
 
 
 async def forward_agent_stop(

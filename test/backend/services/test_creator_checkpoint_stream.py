@@ -104,6 +104,7 @@ async def test_explicit_error_keeps_the_answer_failed_even_if_more_text_arrives(
 
 @pytest.mark.asyncio
 async def test_cancellation_during_a_write_settles_it_before_the_terminal_flush(monkeypatch):
+    # Gate the storage callback so cancellation lands while the write is in flight.
     entered = asyncio.Event()
     release = asyncio.Event()
     saved = []
@@ -122,12 +123,14 @@ async def test_cancellation_during_a_write_settles_it_before_the_terminal_flush(
 
     consumer = asyncio.create_task(consume())
     await asyncio.wait_for(entered.wait(), timeout=2)
+    # The boundary must stay withheld until the already-started write settles.
     consumer.cancel()
     await asyncio.sleep(0)
     assert not consumer.done()
     release.set()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(consumer, timeout=2)
+    # The stopped checkpoint must not include the unit committed by the first write.
     assert [call[-1] for call in saved] == ["streaming", "stopped"]
     assert [unit["unit_index"] for unit in saved[0][3]] == [0]
     assert saved[1][3] == []

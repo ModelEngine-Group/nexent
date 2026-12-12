@@ -118,6 +118,54 @@ it("preserves unrelated error messages from the request interceptor", async () =
   });
 });
 
+it("explains missing context window capacity without exposing provider internals", async () => {
+  await i18next.changeLanguage("zh");
+  fetchMock.mockResolvedValue(
+    new Response(JSON.stringify({ detail: { code: "model_capacity_not_configured" } }), {
+      status: 422,
+    })
+  );
+  await expect(conversationService.runAgent({ query: "hello", history: [] }))
+    .rejects.toMatchObject({
+      code: "model_capacity_not_configured",
+      message: "该模型缺少上下文窗口配置，请切换模型或联系管理员。",
+    });
+});
+
+it.each([
+  [
+    "zh",
+    "智能体的分析工具绑定的模型已删除或不可用，请在智能体配置的「工具管理」中重新选择模型。",
+  ],
+  [
+    "en",
+    "The model assigned to an analysis tool is no longer available. Select another model in the agent's tool settings.",
+  ],
+])(
+  "shows the analysis model repair message in %s",
+  async (language, message) => {
+    await i18next.changeLanguage(language);
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({ message: { code: "analysis_model_not_available" } }),
+        { status: 404 }
+      )
+    );
+
+    const error = await conversationService
+      .runAgent({
+        query: "hello",
+        history: [],
+        agent_id: 7,
+        conversation_id: 9,
+      })
+      .catch((error: unknown) => error);
+
+    expect(error).toMatchObject({ code: "analysis_model_not_available" });
+    expect(ordinarySendError(error, language)).toBe(message);
+  }
+);
+
 it("retains the successful streaming response", async () => {
   fetchMock.mockResolvedValue(
     new Response("data: hello\n\n", {
@@ -136,3 +184,54 @@ it("retains the successful streaming response", async () => {
     await reader.cancel();
   }
 });
+
+it.each([
+  [
+    "zh",
+    "conversations",
+    undefined,
+    "已达到每位用户可保留的会话上限（1 个）。请删除一个已有会话，再新建会话。",
+  ],
+  [
+    "en",
+    "conversations",
+    undefined,
+    "You have reached your conversation limit (1). Delete an existing conversation before creating a new one.",
+  ],
+  [
+    "zh",
+    "conversation_turns",
+    42,
+    "当前会话已达到对话轮次上限（1 轮）。请新建会话后继续。",
+  ],
+  [
+    "en",
+    "conversation_turns",
+    42,
+    "This conversation has reached its turn limit (1). Start a new conversation to continue.",
+  ],
+])(
+  "shows the %s recovery instructions for %s",
+  async (language, resource, conversationId, message) => {
+    await i18next.changeLanguage(language);
+    const details = { resource, limit: 1, current_count: 1 };
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({ code: "120104", message: "Conversation limit", details }),
+        { headers: { "Content-Type": "application/json" }, status: 429 }
+      )
+    );
+
+    const error = await conversationService
+      .runAgent({
+        query: "hello",
+        history: [],
+        agent_id: 7,
+        conversation_id: conversationId,
+      })
+      .catch((failure: unknown) => failure);
+
+    expect(error).toMatchObject({ code: "120104", details, message });
+    expect(ordinarySendError(error, language)).toBe(message);
+  }
+);

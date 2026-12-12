@@ -38,6 +38,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 import type { Agent } from "@/types/agentConfig";
+import type { HistoryAgentSelectionMeta } from "../deletedAgentHistory";
 import toolbarStyles from "@/components/common/ConversationToolbar.module.css";
 
 type RenameSuccessHandler = (
@@ -55,7 +56,11 @@ interface ThreadListSidebarProps extends SidebarProps {
   serverConversationIds?: ReadonlyMap<string, string>;
   onPrepareNewConversation?: () => void;
   onNewConversation?: () => void | Promise<void>;
-  onHistoryAgentSelected?: (agentId: number) => void;
+  onStartAgentConversation?: (agentId: number) => void;
+  onHistoryAgentSelected?: (
+    agentId: number,
+    meta?: HistoryAgentSelectionMeta
+  ) => void;
   onRenameSuccess?: RenameSuccessHandler;
   onAgentSelected?: (agent: Agent) => void;
   newChatDesign?: boolean;
@@ -75,6 +80,7 @@ export function ThreadListSidebar({
   serverConversationIds,
   onPrepareNewConversation,
   onNewConversation,
+  onStartAgentConversation,
   onAgentSelected,
   onHistoryAgentSelected,
   onRenameSuccess,
@@ -492,6 +498,7 @@ export function ThreadListSidebar({
                     serverConversationIds={serverConversationIds}
                     onRenameSuccess={onRenameSuccess}
                     onNewConversation={onNewConversation}
+                    onStartAgentConversation={onStartAgentConversation}
                     searchQuery={
                       newChatDesign ? conversationSearch : legacySearchQuery
                     }

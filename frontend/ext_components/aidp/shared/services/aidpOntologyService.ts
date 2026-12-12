@@ -11,13 +11,13 @@ import type {
   AidpOntologyEntityCreatePayload,
   AidpOntologyEntityListResponse,
   AidpOntologyEntityUpdatePayload,
-  AidpOntologyAsyncAcknowledgment,
   AidpOntologyExportPayload,
   AidpOntologyExportResult,
   AidpOntologyImportResult,
   AidpOntologyJsonDocument,
   AidpOntologyMetadataField,
   AidpOntologyMetadataFieldListResponse,
+  AidpOntologyMetadataUnbindSyncResult,
   AidpOntologyRule,
   AidpOntologyRuleListResponse,
   AidpOntologyRulePayload,
@@ -260,13 +260,7 @@ class AidpOntologyService {
     domainId: string,
     fieldRef: string | number,
     newFieldName: string
-  ): Promise<
-    AidpOntologyMetadataField & {
-      accepted?: boolean;
-      task_id?: string | null;
-      status?: string | null;
-    }
-  > {
+  ): Promise<AidpOntologyMetadataField> {
     return jsonRequest<AidpOntologyMetadataField>(
       API_ENDPOINTS.aidpMgmt.ontology.metadataField(domainId, fieldRef),
       {
@@ -282,9 +276,6 @@ class AidpOntologyService {
   ): Promise<{
     success?: boolean;
     deleted?: boolean | null;
-    accepted?: boolean;
-    task_id?: string | null;
-    status?: string | null;
     failed_kbs?: string[];
     dropped_kbs?: string[];
     partial_failure?: boolean;
@@ -292,9 +283,6 @@ class AidpOntologyService {
     return jsonRequest<{
       success?: boolean;
       deleted?: boolean | null;
-      accepted?: boolean;
-      task_id?: string | null;
-      status?: string | null;
       failed_kbs?: string[];
       dropped_kbs?: string[];
       partial_failure?: boolean;
@@ -303,17 +291,19 @@ class AidpOntologyService {
     });
   }
 
-  batchUnbindMetadata(
+  async batchUnbindMetadata(
     domainId: string,
-    metadataIds: Array<string | number>
-  ): Promise<AidpOntologyAsyncAcknowledgment> {
-    return jsonRequest<AidpOntologyAsyncAcknowledgment>(
-      API_ENDPOINTS.aidpMgmt.ontology.metadataBatchUnbind(domainId),
-      {
-        method: "POST",
-        body: JSON.stringify({ metadata_ids: metadataIds.map(String) }),
+    metadataIds: number[]
+  ): Promise<AidpOntologyMetadataUnbindSyncResult> {
+    const result = await jsonRequest<
+      AidpOntologyMetadataUnbindSyncResult & {
+        data?: AidpOntologyMetadataUnbindSyncResult;
       }
-    );
+    >(API_ENDPOINTS.aidpMgmt.ontology.metadataBatchUnbindSync(domainId), {
+      method: "POST",
+      body: JSON.stringify({ metadata_id_list: metadataIds }),
+    });
+    return result.data ?? result;
   }
 
   listRules(

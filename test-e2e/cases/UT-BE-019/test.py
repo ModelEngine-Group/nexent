@@ -60,8 +60,14 @@ def test_automation_fifth_failure_auto_pauses_and_releases_lock(monkeypatch: pyt
         assert (task_id, tenant_id, user_id) == (1, "t1", "u1")
         captured.update(values)
 
+    def lease_is_unexpired(db_session, expires_at):
+        assert db_session is session
+        assert expires_at == task["lock_until"]
+        return expires_at > now
+
     monkeypatch.setattr(runner, "_utcnow", lambda: now)
     monkeypatch.setattr(runner.agent_automation_db, "task_run_transaction", task_run_transaction)
+    monkeypatch.setattr(runner.agent_automation_db, "lease_is_unexpired", lease_is_unexpired)
     monkeypatch.setattr(runner.agent_automation_db, "update_run", update_run)
     monkeypatch.setattr(runner.agent_automation_db, "update_task", update_task)
     instance = runner.AgentAutomationRunner()

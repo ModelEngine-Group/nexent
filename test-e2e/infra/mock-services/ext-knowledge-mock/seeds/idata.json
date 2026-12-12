@@ -5,11 +5,12 @@
   ],
   "kbs_by_space": {
     "space-alpha": [
-      {"id": "idata-kb-alpha-1", "name": "设备维护手册", "fileCount": 7},
-      {"id": "idata-kb-alpha-2", "name": "Safety Regulations", "fileCount": 3}
+      {"id": "idata-kb-alpha-1", "name": "设备维护手册", "fileCount": 7, "createTime": 1718000000000},
+      {"id": "idata-kb-alpha-2", "name": "Safety Regulations", "fileCount": 3, "createTime": 1718000200000}
     ],
     "space-beta": [
-      {"id": "idata-kb-beta-1", "name": "民航规章库", "fileCount": 12}
+      {"id": "idata-kb-beta-1", "name": "民航规章库", "fileCount": 12, "createTime": 1746447891951},
+      {"id": "idata-kb-beta-empty", "name": "test1", "fileCount": 0, "createTime": 1746534291951}
     ]
   },
   "chunks_by_kb": {

@@ -88,6 +88,15 @@ for _col in [
 ]:
     setattr(_MockMcpMarketRecord, _col, _MockColumn())
 
+# Preserve real SQL expression semantics for conditional review metadata writes.
+from sqlalchemy import column, DateTime, Integer, String, Text
+for _name, _type in {
+    "review_status": String, "submitted_user_id": String, "submitted_at": DateTime,
+    "submit_description": Text, "review_comment": Text, "submission_revision": Integer,
+    "published_at": DateTime,
+}.items():
+    setattr(_MockMcpMarketRecord, _name, column(_name, _type))
+
 db_models_mock = MagicMock()
 db_models_mock.McpMarketRecord = _MockMcpMarketRecord
 sys.modules['management.db.models'] = db_models_mock
@@ -188,6 +197,33 @@ class MockSession:
 
 class TestGetMcpMarketRecords:
     """Test get_mcp_market_records with cursor pagination."""
+
+    def test_filters_deployment_before_counting_and_paging(self, monkeypatch):
+        from sqlalchemy.dialects.postgresql import dialect
+
+        monkeypatch.setattr(_MockMcpMarketRecord, "config_json", column("config_json"))
+        monkeypatch.setattr(_MockMcpMarketRecord, "transport_type", column("transport_type"))
+        session = MagicMock()
+        query = session.query.return_value
+        query.filter.return_value = query
+        query.count.return_value = 0
+        query.order_by.return_value.offset.return_value.limit.return_value.all.return_value = []
+        monkeypatch.setattr(
+            _market_mcp_db_mod, "get_db_session",
+            lambda: MagicMock(__enter__=MagicMock(return_value=session)),
+        )
+
+        result = get_mcp_market_records(tenant_id="tenant-a", deployment_type="api", page=2)
+
+        predicate = query.filter.call_args.args[0].compile(dialect=dialect())
+        assert "jsonb_typeof" in str(predicate)
+        assert "CASE WHEN" in str(predicate)
+        assert "openapi" in predicate.params.values()
+        assert {} in predicate.params.values()
+        assert list(predicate.params.values())[-1] == "api"
+        call_names = [item[0] for item in query.mock_calls]
+        assert max(index for index, name in enumerate(call_names) if name == "filter") < call_names.index("count")
+        assert result["total"] == 0
 
     @patch('management.db.mcp.market.get_db_session')
     def test_no_records(self, mock_session):

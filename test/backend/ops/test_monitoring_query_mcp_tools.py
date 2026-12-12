@@ -357,11 +357,11 @@ def test_mcp_server_catalog_lists_registered_servers_with_coarse_types(monkeypat
 
     rows = [
         {"mcp_id": 3, "mcp_name": "docs", "tenant_id": "tenant-a", "container_id": None, "config_json": None,
-         "group_ids": None},
+         "group_ids": None, "registry_json": {"tools": [{"name": "search"}]}},
         {"mcp_id": 4, "mcp_name": "boxed", "tenant_id": "tenant-a", "container_id": "abc", "config_json": None,
-         "group_ids": "2"},
+         "group_ids": "2", "registry_json": {"_toolNames": ["math", "add"]}},
         {"mcp_id": 5, "mcp_name": "openapi", "tenant_id": "tenant-b", "container_id": None,
-         "config_json": {"openapi": "3.0.0"}, "group_ids": "2, 3"},
+         "config_json": {"openapi": "3.0.0"}, "group_ids": "2, 3", "registry_json": {"tools": []}},
     ]
     statements = []
     monkeypatch.setattr("ops.monitoring.query.get_db_session", lambda: _fake_db_session(rows, statements))
@@ -369,9 +369,12 @@ def test_mcp_server_catalog_lists_registered_servers_with_coarse_types(monkeypat
 
     catalog = mcp_server_catalog("tenant-a")
     assert {entry["name"]: entry for entry in catalog} == {
-        "docs": {"service_id": 3, "name": "docs", "type": "remote", "group_ids": None},
-        "boxed": {"service_id": 4, "name": "boxed", "type": "container", "group_ids": [2]},
-        "openapi": {"service_id": 5, "name": "openapi", "type": "remote", "group_ids": [2, 3]},
+        "docs": {"service_id": 3, "name": "docs", "type": "remote", "group_ids": None,
+                 "tool_names": ["search"]},
+        "boxed": {"service_id": 4, "name": "boxed", "type": "container", "group_ids": [2],
+                  "tool_names": ["add", "math"]},
+        "openapi": {"service_id": 5, "name": "openapi", "type": "remote", "group_ids": [2, 3],
+                    "tool_names": []},
     }
     assert statements[0].compile().params["tenant_id_1"] == "tenant-a"
 
@@ -385,21 +388,23 @@ def test_mcp_server_catalog_appends_the_local_endpoint_when_configured(monkeypat
     from ops.monitoring.query import mcp_server_catalog
 
     rows = [{"mcp_id": 3, "mcp_name": "docs", "tenant_id": "tenant-a", "container_id": None,
-             "config_json": None, "group_ids": None}]
+             "config_json": None, "group_ids": None, "registry_json": {"tools": [{"name": "search"}]}}]
     statements = []
     monkeypatch.setattr("ops.monitoring.query.get_db_session", lambda: _fake_db_session(rows, statements))
     monkeypatch.setattr("ops.monitoring.query.LOCAL_MCP_SERVER", "http://mcp.internal:8080")
 
     catalog = mcp_server_catalog("tenant-a")
     assert catalog == [
-        {"service_id": 3, "name": "docs", "type": "remote", "group_ids": None},
+        {"service_id": 3, "name": "docs", "type": "remote", "group_ids": None,
+         "tool_names": ["search"]},
         {"service_id": None, "name": "outer-apis", "type": "builtin", "group_ids": None,
          "instance_count": 1},
     ]
     rows.append({**rows[0], "mcp_id": 4, "tenant_id": "tenant-b", "mcp_name": "files"})
     assert mcp_server_catalog(None) == [
         catalog[0],
-        {"service_id": 4, "name": "files", "type": "remote", "group_ids": None},
+        {"service_id": 4, "name": "files", "type": "remote", "group_ids": None,
+         "tool_names": ["search"]},
         {**catalog[1], "instance_count": 2},
     ]
 
@@ -410,27 +415,67 @@ def test_mcp_server_catalog_filters_by_configured_access_groups(monkeypatch):
 
     rows = [
         {"mcp_id": 3, "mcp_name": "docs", "tenant_id": "tenant-a", "container_id": None,
-         "config_json": None, "group_ids": "5"},
+         "config_json": None, "group_ids": "5", "registry_json": {"tools": [{"name": "search"}]}},
         {"mcp_id": 4, "mcp_name": "public", "tenant_id": "tenant-a", "container_id": None,
-         "config_json": None, "group_ids": None},
+         "config_json": None, "group_ids": None, "registry_json": {"tools": [{"name": "fetch"}]}},
         {"mcp_id": 6, "mcp_name": "unassigned", "tenant_id": "tenant-a", "container_id": None,
-         "config_json": None, "group_ids": " "},
+         "config_json": None, "group_ids": " ", "registry_json": {"tools": [{"name": "echo"}]}},
     ]
     monkeypatch.setattr("ops.monitoring.query.get_db_session", lambda: _fake_db_session(rows, []))
     monkeypatch.setattr("ops.monitoring.query.LOCAL_MCP_SERVER", "http://mcp.internal:8080")
 
     assert mcp_server_catalog("tenant-a") == [
-        {"service_id": 3, "name": "docs", "type": "remote", "group_ids": [5]},
-        {"service_id": 4, "name": "public", "type": "remote", "group_ids": None},
-        {"service_id": 6, "name": "unassigned", "type": "remote", "group_ids": []},
+        {"service_id": 3, "name": "docs", "type": "remote", "group_ids": [5],
+         "tool_names": ["search"]},
+        {"service_id": 4, "name": "public", "type": "remote", "group_ids": None,
+         "tool_names": ["fetch"]},
+        {"service_id": 6, "name": "unassigned", "type": "remote", "group_ids": [],
+         "tool_names": ["echo"]},
         {"service_id": None, "name": "outer-apis", "type": "builtin", "group_ids": None,
          "instance_count": 1},
     ]
     # Public records, unassigned records and the local endpoint never match.
     assert mcp_server_catalog("tenant-a", [5]) == [
-        {"service_id": 3, "name": "docs", "type": "remote", "group_ids": [5]},
+        {"service_id": 3, "name": "docs", "type": "remote", "group_ids": [5],
+         "tool_names": ["search"]},
     ]
     assert mcp_server_catalog("tenant-a", [9]) == []
+
+
+def test_mcp_server_catalog_falls_back_to_the_tool_table_for_legacy_records(monkeypatch):
+    """Snapshot-less records resolve tool names from the tool-table cache, not live servers."""
+    from ops.monitoring.query import mcp_server_catalog
+
+    records = [
+        {"mcp_id": 3, "mcp_name": "docs", "tenant_id": "tenant-a", "container_id": None,
+         "config_json": None, "group_ids": None, "registry_json": {"tools": [{"name": "search"}]}},
+        {"mcp_id": 7, "mcp_name": "legacy", "tenant_id": "tenant-a", "container_id": None,
+         "config_json": None, "group_ids": None, "registry_json": None},
+    ]
+    statements = []
+
+    @contextmanager
+    def session():
+        def execute(statement):
+            statements.append(statement)
+            if "ag_tool_info_t" in str(statement):
+                return [(7, "echo"), (7, "add"), (7, "echo")]
+            return SimpleNamespace(mappings=lambda: records)
+
+        yield SimpleNamespace(execute=execute)
+
+    monkeypatch.setattr("ops.monitoring.query.get_db_session", session)
+    monkeypatch.setattr("ops.monitoring.query.LOCAL_MCP_SERVER", None)
+
+    assert mcp_server_catalog("tenant-a") == [
+        {"service_id": 3, "name": "docs", "type": "remote", "group_ids": None,
+         "tool_names": ["search"]},
+        {"service_id": 7, "name": "legacy", "type": "remote", "group_ids": None,
+         "tool_names": ["add", "echo"]},
+    ]
+    # The legacy fallback only queried the snapshot-less record's server ID.
+    fallback = statements[1]
+    assert fallback.compile().params["mcp_id_1"] == [7]
 
 
 def test_mcp_server_inventory_parses_access_groups_and_synthesizes_the_local_endpoint(monkeypatch):

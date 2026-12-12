@@ -24,7 +24,7 @@ SPLIT_MODULES = (
     ("management.services.monitor.audit", "management.utils.request_context"),
     ("management.services.notification.service", "management.services.repository.review_notifications"),
     tuple("management.services.evaluation." + name for name in (
-        "runs", "execution", "scoring", "case_generation", "analysis", "queries", "common")),
+        "runs", "execution", "scoring", "case_generation", "analysis", "queries", "common")) + ("infrastructure.evaluation_scoring",),
     tuple("management.services.repository.agent." + name for name in (
         "listing", "icons", "publishing", "installation", "common")),
     tuple("management.services.mcp." + name for name in (

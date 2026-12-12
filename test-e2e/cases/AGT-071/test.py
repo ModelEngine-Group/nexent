@@ -23,6 +23,10 @@ from shared.final_answers import final_answer_text
 CASE_ID = 'AGT-071'
 
 
+def memory_lookup_question(lookup):
+    return f'What is the unique answer for {lookup}? Return only that answer from memory.'
+
+
 def final_text(events):
     payloads = [event.get('data') for event in events if isinstance(event.get('data'), dict)]
     assert not any(item.get('type') == 'error' for item in payloads), 'Agent emitted a runtime error'
@@ -108,7 +112,7 @@ async def exercise_external_memory(identity, mock, api):
             provider_id = int(created.json()["provider_config_id"])
             prefix = f'/memory/providers/{provider_id}'
             # Query never contains the answer marker: echoing input cannot pass.
-            query = f'What is the unique answer for {lookup}? Return only that answer from memory.'
+            query = memory_lookup_question(lookup)
             empty = await api.post(prefix + '/test-search', json={'query': lookup, 'top_k': 10})
             assert_status(empty, 200)
             assert empty.json()['items'] == []
@@ -180,7 +184,8 @@ async def exercise_external_memory(identity, mock, api):
                 })
                 assert seeded_context, 'Local context API lost the active user memory during external failure'
                 fallback = await run_memory_agent(identity, agent_id,
-                        f'Return the unique local memory answer for {local_lookup}.', 'local-' + phase)
+                    f'Look up {local_lookup} in the supplied User Long-term Memory section. '
+                    'Return only the corresponding answer marker.', 'local-' + phase)
                 assert local_marker in fallback, 'Active local memory exists in context API, but real Agent did not return its answer'
                 write_case_evidence(CASE_ID + '-' + phase + '-receipt', {
                     'profile': 'mock', 'error_code': expected_code, 'local_fallback': True})
@@ -212,10 +217,10 @@ async def exercise_external_memory(identity, mock, api):
             })
             assert seed_found, 'Same external Provider did not recover its ingest/search path'
             assert not local_found, 'Fresh recovery lookup returned unrelated local dialogue'
-            # The query contains only the independent lookup, never its answer.
-            # This is still a real Agent/LLM call, not a fixture-supplied answer.
+            # Ask the same question as the initial lookup using a fresh key.
+            # The question never contains the answer marker.
             recovery_before = await mock.counts()
-            recovered = await run_memory_agent(identity, agent_id, recovery_lookup, 'recovery',
+            recovered = await run_memory_agent(identity, agent_id, memory_lookup_question(recovery_lookup), 'recovery',
                                                 expected_external=recovery_marker)
             recovery_after = await mock.counts()
             search_delta = recovery_after.get('search', 0) - recovery_before.get('search', 0)

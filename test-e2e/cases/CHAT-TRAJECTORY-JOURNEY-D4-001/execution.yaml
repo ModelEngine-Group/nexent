@@ -18,7 +18,7 @@ notes: >-
   tenant, Agent, model, file or backend resources. The partial script covers
   calendar filters and sorting, keyboard row activation, historical versions,
   model input and output modes, UTF-8 body loading and segment navigation,
-  stale requests, explicit refresh, unavailable records, locale and role
+  stale requests, independent list and detail reads, explicit refresh, locale and role
   checks, and tenant-scoped cleanup. Storage and schedule save failures
   register the intercepted HTTP 503 before checking recovery. Manual cleanup
   verifies cumulative results, interrupted continuation and empty completion.

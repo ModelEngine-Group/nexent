@@ -106,6 +106,34 @@ def test_export_preserves_every_native_run_and_full_unicode(source):
     assert result["row"]["conversation_id"] == owner.conversation_id
 
 
+@pytest.mark.parametrize("interrupted", [True, False])
+def test_empty_archive_round_trips_only_when_partially_captured(source, interrupted):
+    service, owner = source
+    store = service.archive.store
+    run_id = str(uuid4())
+    with store.start(owner, run_id, str(uuid4()), core_type="jiuwen") as writer:
+        if not interrupted:
+            writer.finish("completed")
+    if interrupted:
+        store.recover(owner, run_id)
+
+    raw = export_conversation(service, ACTOR, "1")
+    if not interrupted:
+        with pytest.raises(QueryError) as error:
+            import_archive(io.BytesIO(raw))
+        assert error.value.status == 422
+        return
+
+    pages = import_archive(io.BytesIO(raw))["pages"]
+    assert len(pages) == 4
+    assert pages[0]["snapshot"]["nodes"][0]["output"]["text"] == BODY
+    assert pages[-1]["run"]["trajectory_id"] == run_id
+    assert pages[-1]["run"]["availability"] == "partial"
+    assert pages[-1]["snapshot"]["nodes"] == []
+    assert pages[-1]["snapshot"]["root_node_id"] is None
+    assert not pages[-1]["snapshot"]["coverage"]["complete"]
+
+
 @pytest.mark.parametrize(
     "kind",
     ["traversal", "extra", "missing", "hash", "version", "ownership", "duplicate"],
@@ -173,19 +201,18 @@ def test_export_rechecks_authorization_before_returning(source):
     assert error.value.status == 404
 
 
-def test_export_retention_does_not_rewrite_source_metadata(source):
+def test_export_includes_past_due_files_and_does_not_rewrite_source_metadata(source):
     service, owner = source
     with service.archive.store._session(owner) as directory:
         meta = directory.read_json("meta.json")
         for run in meta["runs"]:
             run["finished_at"] = "2000-01-01T00:00:00Z"
-            run["expires_at"] = "2099-01-01T00:00:00Z"
+            run["expires_at"] = "2000-02-01T00:00:00Z"
         service.archive.store._save_manifest(directory, meta)
     path = service.archive.store.root / "t/u/7/1/meta.json"
     before = path.read_bytes()
-    with pytest.raises(QueryError) as error:
-        export_conversation(service, ACTOR, "1")
-    assert error.value.code == "nothing_to_export"
+    exported = export_conversation(service, ACTOR, "1")
+    assert len(import_archive(io.BytesIO(exported))["pages"]) == len(meta["runs"])
     assert path.read_bytes() == before
 
 
@@ -193,7 +220,7 @@ def test_export_retention_does_not_rewrite_source_metadata(source):
 def test_export_does_not_return_a_missing_or_changed_snapshot(source, mocker, change):
     service, _ = source
     row = service.catalog.resolve.return_value
-    manifest = service.archive.manifest(row, persist_retention=False)
+    manifest = service.archive.manifest(row)
     expected = ("snapshot_reset", 409)
     if change == "missing":
         mocker.patch.object(service.archive, "manifest", return_value=None)

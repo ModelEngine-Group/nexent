@@ -4,9 +4,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import build_opener, ProxyHandler
@@ -16,6 +19,33 @@ import yaml
 
 ENV_LINE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 SERVICES = ("config", "runtime", "northbound", "data_process")
+
+
+def check_default_docker_bridge(env: dict[str, str]) -> dict | None:
+    """Verify the local Linux bridge referenced by Docker before a build starts."""
+    if sys.platform != "linux":
+        return None
+
+    def docker(*args):
+        try:
+            result = subprocess.run(["docker", *args], env=env, text=True, capture_output=True,
+                                    check=True, timeout=15)
+            return json.loads(result.stdout)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise RuntimeError("Docker build preflight could not inspect the active daemon or default network") from None
+
+    context, = docker("context", "inspect")
+    endpoint = env.get("DOCKER_HOST") if not env.get("DOCKER_CONTEXT") else None
+    endpoint = endpoint or context["Endpoints"]["docker"]["Host"]
+    if endpoint not in {"unix:///var/run/docker.sock", "unix:///run/docker.sock"}:
+        return None
+    network, = docker("network", "inspect", "bridge")
+    bridge = (network.get("Options") or {}).get("com.docker.network.bridge.name") or "docker0"
+    if network.get("Driver") != "bridge" or not re.fullmatch(r"[\w.-]+", bridge):
+        raise RuntimeError("Docker build preflight found an invalid default bridge definition")
+    if not (Path("/sys/class/net") / bridge / "bridge").is_dir():
+        raise RuntimeError(f"Docker build preflight failed: the default bridge device {bridge} is missing")
+    return {"status": "PASS", "bridge": bridge, "network": "bridge"}
 
 
 def env_file(path: Path) -> tuple[dict[str, str], list[str]]:

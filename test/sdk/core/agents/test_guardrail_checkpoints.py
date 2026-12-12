@@ -12,9 +12,11 @@ from unittest.mock import MagicMock
 
 import pytest
 from nexent.core.agents.contracts.config import AgentVerificationConfig, GuardrailConfig, GuardrailRule
+from nexent.core.agents.cores.smolagents import core_agent
 from nexent.core.agents.cores.smolagents.core_agent import CoreAgent, NonterminalThoughtTurn, ToolInputBlockedError
 from nexent.consts.mcp_errors import MCPToolTimeoutError
 from nexent.core.agents.cores.smolagents.verification import VerificationController
+from nexent.monitor import phase_capture
 
 KEYWORD = "机密信息"
 PATTERN = KEYWORD
@@ -411,8 +413,8 @@ def test_fault_injected_model_outputs_silently_repair_then_execute_explicit_fina
     assert results[-1].output == "42"
 
 
-def test_step_stream_checkpoint2_mask():
-    """Checkpoint ②: tool output with keyword → mask → observation redacted."""
+def test_step_stream_checkpoint2_mask(monkeypatch):
+    """Screen tool output before publishing it to history, observers or spans."""
     rule = GuardrailRule(name="pii", pattern="机密信息", severity="mask")
     agent = _make_step_agent(
         rule,
@@ -421,19 +423,43 @@ def test_step_stream_checkpoint2_mask():
     )
     code_output = MagicMock()
     code_output.output = "result: 机密信息 here"
-    code_output.logs = ""
+    code_output.logs = "printed: 机密信息\n"
     code_output.is_final_answer = True
     agent.python_executor.return_value = code_output
     agent.verification_controller.config.step_verification_enabled = False
     agent.verification_controller.config.final_verification_enabled = False
+    monitoring = MagicMock()
+    phase = MagicMock()
+    monkeypatch.setattr(core_agent, "get_monitoring_manager", lambda: monitoring)
+    monkeypatch.setattr(phase_capture, "trace_phase", lambda *args, **kwargs: phase)
     action_step = MagicMock()
-    try:
-        next(agent._step_stream(action_step))
-    except StopIteration:
-        pass
+    results = list(agent._step_stream(action_step))
     obs = str(action_step.observations)
     assert "机密信息" not in obs
     assert "***" in obs
+    monitoring.set_tool_output.assert_called_once()
+    output = monitoring.set_tool_output.call_args.args[0]
+    assert "printed: ***" in str(output) and "result: *** here" in str(output)
+    assert "机密信息" not in str(output)
+    phase.__enter__.return_value.set_output.assert_not_called()
+    assert "机密信息" not in str(agent.observer.add_message.call_args_list)
+    assert "机密信息" not in str(results[-1].output)
+
+
+def test_interpreter_span_keeps_guarded_failure_diagnostics_safe(monkeypatch):
+    """The trace must not attach an unscreened exception from the interpreter."""
+    rule = GuardrailRule(name="pii", pattern="机密信息", severity="mask")
+    agent = _make_step_agent(rule, messages=[_msg("user", "hello")], model_output="<code>print(1)</code>")
+    agent.verification_controller.config.step_verification_enabled = False
+    agent.python_executor.side_effect = RuntimeError("execution failed: 机密信息")
+    monitoring = MagicMock()
+    monkeypatch.setattr(core_agent, "get_monitoring_manager", lambda: monitoring)
+
+    with pytest.raises(core_agent.AgentExecutionError, match=r"execution failed: \*\*\*"):
+        list(agent._step_stream(MagicMock()))
+
+    assert monitoring.trace_tool_call.call_args.kwargs["safe_diagnostics"] is True
+    monitoring.set_tool_output.assert_not_called()
 
 
 def test_valid_action_resets_consecutive_protocol_errors():

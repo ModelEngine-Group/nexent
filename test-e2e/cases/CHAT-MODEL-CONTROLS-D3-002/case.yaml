@@ -31,14 +31,18 @@ case:
       expected: Original stream error/cancellation mechanism releases the running lock; no fabricated successful completion or fallback run; already legitimate saved draft fields are retained.
     - order: 3
       action: Start delayed B generation, cancel it, select C and retry with existing retry/conversation identifiers; deliver a delayed old B event after C starts.
-      expected: B stops, C receives the new immutable controls/capacity and only C events update the active turn; no extra logical user turn or late B draft write overwrites C. Native retry preserves existing immutable branch rows at one message index and respects worker-drain admission; creator retry reuses its saved user ID. Old SSE is consumed after C starts and delayed provider responses are released after C where admission allows it.
+      expected: B stops, C receives the new immutable controls/capacity and only C events update the active turn; no extra user row or late B draft write overwrites C. Native retry returns the original user identity, persists both assistant siblings at the adjacent index, and respects worker-drain admission. Creator retry also reuses its saved user ID. Old SSE is consumed after C starts and delayed provider responses are released after C where admission allows it.
     - order: 4
       action: Return empty normal-stop responses with strict protocol repair both enabled and disabled; optionally return a visible answer on the second request.
       expected: Exactly two identical physical requests; success recovers once, persistent empty ends with error without protocol repair or another Agent step.
+    - order: 5
+      action: Complete the first turn in a fresh Agent chat and Workbench conversation through public Runtime and the Management compatibility route. Retry immediately using the conversation ID, user message ID and index returned by the first response.
+      expected: Each first response identifies the persisted user at index zero. Each retry acknowledges the same user and adds a completed sibling answer at index one.
   expected_results:
     - Explicit failure never becomes another model run and keeps recoverable valid state.
     - Provider failure and cancellation unlock the appropriate controls while retaining existing terminal/error protocols and committed valid draft state.
     - Retry uses the new selected model with correct history identifiers and ignores stale prior-turn events.
+    - Fresh native conversations can retry a completed first reply with the identity returned by that run, leaving one user and two assistant siblings.
   forbidden_side_effects:
     - No silent default fallback, duplicate generation, extra logical user-turn persistence or preflight-error writes; retain existing native branch rows.
     - No canceled or failed late event overwrites the new run or another session and no rollback of previously legitimate draft saves.
@@ -63,3 +67,8 @@ case:
       steps: [3]
       expected_results: [3]
       forbidden_side_effects: [2]
+    - id: AC-04
+      description: Both native entry points can retry the first completed answer using the original user identity returned by the public stream.
+      steps: [5]
+      expected_results: [4]
+      forbidden_side_effects: [1]

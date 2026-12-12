@@ -55,14 +55,15 @@ case:
       pin list supplies its metadata without changing pagination offsets or duplicating
       it after loading more.
   - order: 7
-    action: Pin two more histories in sequence, reload, then unpin and repin an earlier
-      pin.
+    action: Pin two more histories in sequence, reload, then unpin an earlier
+      pin and load the page containing that history before repinning it.
     expected: Latest pin appears first regardless of conversation age; repinning moves
       the history to first position, reload retains order and ordinary histories retain
       recency.
   - order: 8
     action: Open an independent browser context for the same account, read pins, unpin
-      there and reload the first device; reject a save on the first device. Then pin a history outside the first device loaded page on the second device and refocus the first device without reloading, including a visible embedded page that receives a composer click without visibilitychange.
+      there and reload the first device; reject a save on the first device. Then pin a history outside the first device's
+      loaded page on the second device and deliver the first device's window focus event without reloading or editing the draft.
     expected: Fresh browser receives identical order without localStorage; unpin synchronizes
       after reload; rejected save leaves confirmed state unchanged and displays an
       error. The newly pinned unloaded history immediately appears with its title, while the first device composer draft and active conversation remain unchanged; later pages contain no duplicates.

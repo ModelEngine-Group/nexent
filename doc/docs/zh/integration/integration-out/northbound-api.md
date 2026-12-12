@@ -15,7 +15,7 @@ Nexent 平台提供北向 RESTful API，允许外部业务系统通过 HTTP 协�
 | **自动化任务查询** | 列出当前用户的定时自动化任务，查询任务详情 |
 | **文件下载** | 下载对话附件或知识库文件，支持预签名 URL 与字节流两种模式 |
 
-> 其他能力（如 API Key 管理、Agent 发现、知识库管理、A2A 协议等）请参阅后续章节或 [API 总览](./overview)。
+> 其他能力（如 Agent 发现、模型列表、API Key 管理、健康检查、文件获取、知识库管理、A2A 协议等）见下文 [其他可用接口](#其他可用接口)。
 
 ## 🔑 认证方式
 
@@ -35,6 +35,10 @@ Nexent 平台提供北向 RESTful API，允许外部业务系统通过 HTTP 协�
 ```http
 Authorization: Bearer {access_key}
 ```
+
+> 平台预留了 `X-Access-Key` / `X-Timestamp` / `X-Signature` 签名认证（AK/SK），当前默认未启用，北向调用请使用 Bearer Token。
+>
+> 接口默认按租户限流 120 次/分钟（`NORTHBOUND_RATE_LIMIT_PER_MINUTE`），可在部署配置中调整或关闭（`NORTHBOUND_RATE_LIMIT_ENABLED`）；超限返回 `429 RATE_LIMIT_EXCEEDED`。
 
 ### 示例请求
 
@@ -118,12 +122,14 @@ POST /nb/v1/chat/run
 | `agent_name` | string | 是 | 目标 Agent 名称 |
 | `query` | string | 是 | 用户输入内容 |
 | `conversation_id` | integer | 否 | 已有对话 ID，不填则创建新对话 |
-| `attachments` | array | 否 | 附件列表（S3 URL 或附件元数据对象） |
+| `attachments` | array | 否 | 附件列表，支持上传接口返回的 `object_name`、`/nexent/...`、`s3://...` 路径，或包含 `object_name` 的附件对象 |
 | `model_id` | integer | 否 | 模型 ID（覆盖 Agent 默认模型） |
 | `final_answer_mode` | string | 否 | 默认 `complete`：最终只返回一次完整的主 Agent `final_answer`；传 `delta` 保留增量答案协议 |
 | `metadata` | object | 否 | 运行时元数据（对 Agent 可见） |
 | `meta_data` | object | 否 | 审计元数据（仅记录，不暴露给 Agent） |
 | `tool_params` | object | 否 | 工具参数覆盖 |
+| `stream_cursor` | boolean | 否 | 默认 `false`；传 `true` 时响应流附带 SSE 事件 ID，用于断线重连 |
+| `replay_cursor` | string | 否 | 从指定 SSE 事件 ID 续传响应流，不启动新的运行（≤ 64 字符） |
 
 ### 请求头
 
@@ -156,7 +162,7 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
   -d '{
     "agent_name": "data-analyst",
     "query": "请分析这份销售报告",
-    "attachments": ["s3://nexent/attachments/user123/20260609_report.pdf"],
+    "attachments": ["attachments/user123/20260609_report.pdf"],
     "metadata": {"project_id": "P001", "manager": "Alice"},
     "meta_data": {"source": "crm", "ticket_id": "INC-1001"}
   }'
@@ -278,7 +284,7 @@ data: {"type":"final_answer","content":"1. 通知发给谁？\n   - 内部团队
 将问题和可读答案组合成普通文本，调用现有接口，并使用该会话的真实 `conversation_id`：
 
 ```bash
-curl -N 'https://your-nexent-domain.com/api/nb/v1/chat/run' \
+curl -N 'https://your-nexent-domain.com/nb/v1/chat/run' \
   -H "Authorization: Bearer ${NEXENT_API_KEY}" \
   -H 'Content-Type: application/json' \
   -d '{"conversation_id":123,"agent_name":"general-assistant","query":"补充上一轮问题：通知发给内部团队，其他补充：仅研发部门。"}'
@@ -320,22 +326,32 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/attachments/upload" \
 
 ```json
 {
+  "message": "Processed 2 files",
+  "requestId": "req-uuid-here",
+  "summary": {"total": 2, "uploaded": 2, "failed": 0},
   "files": [
     {
-      "filename": "report.pdf",
-      "s3_url": "s3://nexent/attachments/user123/report.pdf",
-      "size": 1024000
+      "object_name": "attachments/user123/report.pdf",
+      "name": "report.pdf",
+      "type": "file",
+      "size": 1024000,
+      "url": "/nexent/attachments/user123/report.pdf",
+      "description": ""
     },
     {
-      "filename": "diagram.png",
-      "s3_url": "s3://nexent/attachments/user123/diagram.png",
-      "size": 524288
+      "object_name": "attachments/user123/diagram.png",
+      "name": "diagram.png",
+      "type": "image",
+      "size": 524288,
+      "url": "/nexent/attachments/user123/diagram.png",
+      "description": ""
     }
   ]
 }
 ```
 
-将返回的 `s3_url` 作为 `/nb/v1/chat/run` 接口中 `attachments` 字段的值。
+- `type`：图片文件为 `image`，其余为 `file`；部分响应可能携带 `presigned_url` 字段
+- 将返回的 `object_name`（或 `url`）作为 `/nb/v1/chat/run` 接口中 `attachments` 字段的值
 
 ## ⏹️ 停止对话
 
@@ -384,20 +400,23 @@ GET /nb/v1/conversations/{conversation_id}
 
 ```json
 {
-  "conversation_id": 123,
-  "title": "销售数据分析",
-  "messages": [
-    {
-      "role": "user",
-      "content": "请分析本月销售数据",
-      "timestamp": "2026-08-30T10:00:00Z"
-    },
-    {
-      "role": "assistant",
-      "content": "根据您的销售数据，本月销售额较上月增长 15%...",
-      "timestamp": "2026-08-30T10:00:05Z"
-    }
-  ]
+  "message": "success",
+  "data": {
+    "conversation_id": 123,
+    "history": [
+      {
+        "role": "user",
+        "content": "请分析本月销售数据",
+        "minio_files": []
+      },
+      {
+        "role": "assistant",
+        "content": "根据您的销售数据，本月销售额较上月增长 15%...",
+        "minio_files": []
+      }
+    ]
+  },
+  "requestId": "req-uuid-here"
 }
 ```
 
@@ -413,22 +432,32 @@ GET /nb/v1/conversations
 
 ```json
 {
-  "conversations": [
+  "message": "success",
+  "data": [
     {
       "conversation_id": 123,
-      "title": "销售数据分析",
-      "create_time": "2026-08-30T10:00:00Z",
-      "update_time": "2026-08-30T10:30:00Z"
+      "conversation_title": "销售数据分析",
+      "agent_id": 7,
+      "chat_mode": "execution",
+      "create_time": 1760000000000,
+      "update_time": 1760001800000,
+      "last_activity_time": 1760001800000
     },
     {
       "conversation_id": 124,
-      "title": "客户画像分析",
-      "create_time": "2026-08-30T14:00:00Z",
-      "update_time": "2026-08-30T14:20:00Z"
+      "conversation_title": "客户画像分析",
+      "agent_id": 7,
+      "chat_mode": "execution",
+      "create_time": 1760014400000,
+      "update_time": 1760015600000,
+      "last_activity_time": 1760015600000
     }
-  ]
+  ],
+  "requestId": "req-uuid-here"
 }
 ```
+
+> `create_time` / `update_time` / `last_activity_time` 均为 **epoch 毫秒**时间戳；列表按最近活动时间倒序排列。
 
 ## ✨ 生成对话标题
 
@@ -444,6 +473,7 @@ POST /nb/v1/generate_title
 |------|------|------|------|
 | `conversation_id` | integer | 是 | 对话 ID |
 | `question` | string | 是 | 初始问题（用于生成标题） |
+| `model_id` | integer | 否 | 模型 ID（覆盖默认模型） |
 
 ### 请求示例
 
@@ -461,7 +491,9 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/generate_title" \
 
 ```json
 {
-  "title": "本季度各区域销售表现分析"
+  "message": "success",
+  "data": "本季度各区域销售表现分析",
+  "requestId": "req-uuid-here"
 }
 ```
 
@@ -1028,6 +1060,29 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/monitoring/models/refresh" \
   -d '{"start_date": "2026-11-20", "end_date": "2026-11-27"}'
 ```
 
+## 🧭 其他可用接口
+
+除对话与聊天接口外，北向 API 还提供以下能力（路径均以 `/nb/v1` 为前缀）：
+
+| 接口 | 方法 | 说明 |
+|------|------|------|
+| `/nb/v1/health` | GET | 健康检查 |
+| `/nb/v1/agents` | GET | 列出可调用的 Agent |
+| `/nb/v1/agents/{agent_name}` | GET | 查询指定 Agent 详情 |
+| `/nb/v1/agents/{agent_name}/knowledge-bases` | GET | 查询 Agent 关联的知识库 |
+| `/nb/v1/models` | GET | 列出可用模型 |
+| `/nb/v1/api-keys/refresh` | POST | 刷新 API Key |
+| `/nb/v1/api-keys` | DELETE | 吊销 API Key |
+| `/nb/v1/api-users/batch` | POST | 批量创建北向调用账户 |
+| `/nb/v1/file/fetch?presigned_url=...` | GET | 通过预签名 URL 代理获取文件内容（对象存储仅容器网络可达时使用；由签名校验，无需 API Key） |
+| `/nb/v1/knowledge/*` | — | 知识库资产接口（索引、分块、混合检索、文件上传/下载），仅限资产属主租户 |
+
+A2A 服务还支持：
+
+- `GET /nb/a2a/{endpoint_id}/tasks/{task_id}`：按 ID 查询任务（支持 `historyLength` 参数返回历史）
+- JSON-RPC 方法：`SendStreamingMessage`（流式）、`GetTask`
+- Agent Card 支持 ETag / `If-None-Match` 协商缓存，命中返回 `304`
+
 ## ⚠️ 错误码说明
 
 业务错误统一使用三字段信封 `{code, message, status, requestId}`。`code` 为稳定字符串，客户端应优先按 `code` 分支，HTTP 状态码仅作兜底。
@@ -1073,7 +1128,7 @@ upload_response = requests.post(
     files={"files": open("sales-data.csv", "rb")}
 )
 upload_data = upload_response.json()
-s3_url = upload_data["files"][0]["s3_url"]
+object_name = upload_data["files"][0]["object_name"]
 
 # 2. 启动对话（流式响应）
 with requests.post(
@@ -1082,7 +1137,7 @@ with requests.post(
     json={
         "agent_name": "data-analyst",
         "query": "分析这份销售数据，找出关键趋势",
-        "attachments": [s3_url],
+        "attachments": [object_name],
         "metadata": {"project_id": "Q3-REPORT"},
         "meta_data": {"source": "etl-pipeline", "batch_id": "B001"}
     },
@@ -1153,15 +1208,11 @@ streamChat();
 
 ### Q: 附件是否必须先上传？
 
-是的，附件需要先通过 `/nb/v1/chat/attachments/upload` 上传，获取 `s3_url` 后再通过 `attachments` 字段传递给对话接口。
+是的，附件需要先通过 `/nb/v1/chat/attachments/upload` 上传，获取 `object_name` 后再通过 `attachments` 字段传递给对话接口。
 
 ### Q: 本地开发环境如何访问？
 
-| 部署方式 | 路径前缀 |
-|----------|----------|
-| Docker 部署 | 替换为 `http://localhost:5013/nb/v1` |
-| Kubernetes 部署 | 替换为 `http://localhost:30013/nb/v1` |
-| 生产环境 | 替换为实际服务器域名或公网 IP |
+在 Web 地址和部署前缀后加上 `/nb/v1`。例如，从 `http://localhost:3000/zh/` 进入时，使用 `http://localhost:3000/nb/v1`。从 `https://example.com/team/web/zh/` 进入时，使用 `https://example.com/team/web/nb/v1`。
 
 ### Q: 多个附件如何上传？
 
@@ -1173,6 +1224,6 @@ streamChat();
 
 ## 🔗 相关资源
 
-- [API 总览](./overview) — 北向 API 完整能力地图
-- [Agent 智能体导出与发布](./agents-export) — Agent 配置导出与发布
-- [A2A 协议端点](./overview) — Agent-to-Agent 通信标准
+- [其他可用接口](#其他可用接口) — Agent 发现、模型、API Key 管理等其余北向能力
+- [Agent 智能体发布](./agents-publish) — 发布 Agent 并获取调用凭证
+- [Agent 智能体导出](./agents-export) — Agent 配置导出与导入

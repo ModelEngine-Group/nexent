@@ -5,6 +5,7 @@ case:
   case_id: CHAT-TRAJECTORY-TRACE-LOOKUP-D2-001
   feature_id: CHAT-TRAJECTORY
   requirement_ids:
+  - CHAT-TRAJECTORY-TASK-CLEANUP-20261208
   - CHAT-LOCAL-TRAJECTORY-20261103
   business_rule_ids:
   - TRJ-RULE-002
@@ -31,18 +32,18 @@ case:
     action: 准备三轮含并行和嵌套子调用的独占会话，以及超过两页的聊天和轨迹；同会话切换根Agent，使用同一个trace_id请求会话详情和摘要。 目录使用首次根Agent，另准备_unknown、已删除Agent目录和查找预算耗尽。
     expected: trace_id与conversation_id恒等，以规范十进制字符串定位同一会话；轮次、根执行、物理attempt及父子调用身份正确。直接在会话详情路径使用该ID完成授权定位，聊天既有数字接口保持；缺采集目录的旧会话仍按原ID定位，显示未采集。 定位先PG授权并确定owner，在该owner的一级Agent目录核验同会话；预算耗尽503/lookup_unavailable且不返回未采集。仅完整查找无痕迹才判未采集，固定目录与当前最近Agent不同时仍返回完整会话。
   - order: 2
-    action: 从会话详情取得快照，使用include=messages及message_cursor分页读取聊天，通过snapshot读取全部轨迹段与执行/采集状态；经contents分块取大聊天正文和轨迹字段，期间新增记录、修改已读聊天目标、测试未读历史修改的检测边界、清理meta执行清单换版并越过一条轨迹内容的到期边界。
-    expected: 稳定成员范围内无重复或跳过；详情默认不附消息，include=messages及源摘要默认50最多200且列表至多2MiB，序列化超限返回503/conversation_page_budget_exceeded；节点DTO单段最多500条/8MiB，正文块至多1MiB；新增不混入旧成员快照，聊天正文不冻结；已读目标内容改删后引用返回snapshot_reset，未读取字段的变更不承诺全局检测，轨迹到期优先禁止读且聊天保留规则不变。
+    action: 从会话详情取得快照，使用include=messages及message_cursor分页读取聊天，通过snapshot读取全部轨迹段与执行/采集状态；经contents分块取大聊天正文和轨迹字段，期间新增记录、修改已读聊天目标、测试未读历史修改的检测边界、越过保留时限，在清理任务执行前后读取同一正文并检查清单换版。
+    expected: 稳定成员范围内无重复或跳过；详情默认不附消息，include=messages及源摘要默认50最多200且列表至多2MiB，序列化超限返回503/conversation_page_budget_exceeded；节点DTO单段最多500条/8MiB，正文块至多1MiB；新增不混入旧成员快照，聊天正文不冻结；已读目标内容改删后引用返回snapshot_reset，未读取字段的变更不承诺全局检测，越过保留时限仍可读，任务标记清理后拒绝正文读取且聊天保留规则不变。
   - order: 3
-    action: 分别查询从首轮完整采集、部分旧运行过期、中途启用、采集缺口和所有轨迹到期但聊天仍在的会话。
-    expected: 分别返回聊天/窗口/整个会话的完整性及明确原因；has_more与source完整性分开；旧轨迹到期不能伪称全历史完整，trace摘要仍200且聊天可读，到期正文410。
+    action: 分别查询从首轮完整采集、部分旧运行已清理、中途启用、采集缺口和所有轨迹已清理但聊天仍在的会话。
+    expected: 分别返回聊天/窗口/整个会话的完整性及明确原因；has_more与source完整性分开；旧运行已清理时保持缺口原因，trace摘要仍200且聊天可读，已清理正文410。
   - order: 4
     action: 用普通会话创建者、其他租户OPS、DEV及分享身份访问统一会话详情、snapshot与contents，篡改cursor、正文引用来源/字段/版本及非正整数/前导零/越界会话ID，核对响应trace_id与conversation_id一致；再由合法管理员删除独占会话并清理。
     expected: 已登录的普通角色返回403，公开分享请求的签名仅适用于分享路径，转用到轨迹接口返回401。范围外管理员的会话或快照查询与不存在统一404且不暴露会话名或范围；跨身份正文引用与非法参数一致返回422，同身份引用用于其他会话返回404；删除立即撤权，原聊天与其他租户canary不变，独占资源释放。
   expected_results:
   - trace_id与conversation_id恒等，以规范十进制字符串定位同一会话；轮次、根执行、物理attempt及父子调用身份正确。直接在会话详情路径使用该ID完成授权定位，聊天既有数字接口保持；缺采集目录的旧会话仍按原ID定位，显示未采集。 定位先PG授权并确定owner，在该owner的一级Agent目录核验同会话；预算耗尽503/lookup_unavailable且不返回未采集。仅完整查找无痕迹才判未采集，固定目录与当前最近Agent不同时仍返回完整会话。
-  - 稳定成员范围内无重复或跳过；详情默认不附消息，include=messages及源摘要默认50最多200且列表至多2MiB，序列化超限返回503/conversation_page_budget_exceeded；节点DTO单段最多500条/8MiB，正文块至多1MiB；新增不混入旧成员快照，聊天正文不冻结；已读目标内容改删后引用返回snapshot_reset，未读取字段的变更不承诺全局检测，轨迹到期优先禁止读且聊天保留规则不变。
-  - 分别返回聊天/窗口/整个会话的完整性及明确原因；has_more与source完整性分开；旧轨迹到期不能伪称全历史完整，trace摘要仍200且聊天可读，到期正文410。
+  - 稳定成员范围内无重复或跳过；详情默认不附消息，include=messages及源摘要默认50最多200且列表至多2MiB，序列化超限返回503/conversation_page_budget_exceeded；节点DTO单段最多500条/8MiB，正文块至多1MiB；新增不混入旧成员快照，聊天正文不冻结；已读目标内容改删后引用返回snapshot_reset，未读取字段的变更不承诺全局检测，越过保留时限仍可读，任务标记清理后拒绝正文读取且聊天保留规则不变。
+  - 分别返回聊天/窗口/整个会话的完整性及明确原因；has_more与source完整性分开；旧运行已清理时保持缺口原因，trace摘要仍200且聊天可读，已清理正文410。
   - 已登录的普通角色返回403，公开分享请求的签名仅适用于分享路径，转用到轨迹接口返回401。范围外管理员的会话或快照查询与不存在统一404且不暴露会话名或范围；跨身份正文引用与非法参数一致返回422，同身份引用用于其他会话返回404；删除立即撤权，原聊天与其他租户canary不变，独占资源释放。
   forbidden_side_effects:
   - 不得因查询或分页触发模型/工具或修改原聊天。
@@ -55,13 +56,13 @@ case:
     expected_results:
     - 1
   - id: AC-02
-    description: 稳定成员范围内无重复或跳过；详情默认不附消息，include=messages及源摘要默认50最多200且列表至多2MiB，序列化超限返回503/conversation_page_budget_exceeded；节点DTO单段最多500条/8MiB，正文块至多1MiB；新增不混入旧成员快照，聊天正文不冻结；已读目标内容改删后引用返回snapshot_reset，未读取字段的变更不承诺全局检测，轨迹到期优先禁止读且聊天保留规则不变。
+    description: 稳定成员范围内无重复或跳过；详情默认不附消息，include=messages及源摘要默认50最多200且列表至多2MiB，序列化超限返回503/conversation_page_budget_exceeded；节点DTO单段最多500条/8MiB，正文块至多1MiB；新增不混入旧成员快照，聊天正文不冻结；已读目标内容改删后引用返回snapshot_reset，未读取字段的变更不承诺全局检测，越过保留时限仍可读，任务标记清理后拒绝正文读取且聊天保留规则不变。
     steps:
     - 2
     expected_results:
     - 2
   - id: AC-03
-    description: 分别返回聊天/窗口/整个会话的完整性及明确原因；has_more与source完整性分开；旧轨迹到期不能伪称全历史完整，trace摘要仍200且聊天可读，到期正文410。
+    description: 分别返回聊天/窗口/整个会话的完整性及明确原因；has_more与source完整性分开；旧运行已清理时保持缺口原因，trace摘要仍200且聊天可读，已清理正文410。
     steps:
     - 3
     expected_results:
@@ -94,5 +95,5 @@ case:
     - 聊天/轨迹使用各自有界快照游标；contents仅接受聊天正文与record的input/output/raw/reasoning。
     response_expectations:
     - 身份层级、分页字节限制、coverage和禁用能力符合设计“采集与身份”和“查询与自研展示”。
-    - 过期后保留会话定位，不延长正文30天可读期。
+    - 清理前保留正文访问，任务回收后仍保留会话定位。
     - 目录定位完成前不判未采集；查找预算耗尽返回503/lookup_unavailable。storage_agent_id固定且不代替当前最近Agent筛选。

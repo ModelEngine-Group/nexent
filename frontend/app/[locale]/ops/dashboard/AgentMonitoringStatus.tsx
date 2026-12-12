@@ -1,6 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import { Tooltip } from "antd";
-import dayjs from "dayjs";
 import { useTranslation } from "react-i18next";
 import type { AgentTokenUsage } from "@/types/agentMonitoring";
 import type { MonitoringPublication } from "@/types/operations";
@@ -25,15 +24,6 @@ export function PublicationStatus({
       {publication.is_stale && (
         <span className={styles.stale}>{t("ops.monitoring.agent.stale")}</span>
       )}
-      <span>
-        {t("ops.monitoring.agent.publishedAt", {
-          date: publication.data_as_of
-            ? dayjs
-                .utc(publication.data_as_of)
-                .format("YYYY-MM-DD HH:mm:ss [UTC]")
-            : "—",
-        })}
-      </span>
     </p>
   );
 }

@@ -120,6 +120,9 @@ def create_aidp_folder_impl(
             "parent_folder_path": parent_folder,
             "folder_name": folder_name,
         },
+        # A lost response after AIDP created the folder must not replay the
+        # non-idempotent write and turn success into a duplicate-name error.
+        retry=False,
     )
 
 

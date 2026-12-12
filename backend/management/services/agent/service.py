@@ -27,6 +27,7 @@ from contracts.constants.constants import (
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AgentNotFoundError,
+    AgentRelationConflict,
     AgentRelationValidationError,
     AppException,
     ForbiddenError,
@@ -45,6 +46,7 @@ from management.db.agent.repository import (
     query_all_agent_info_by_tenant_id,
     query_sub_agent_relations,
     query_sub_agents_id_list,
+    resolve_sub_agent_version_no,
     search_agent_info_by_agent_id,
     update_agent,
     update_agent_icon,
@@ -70,6 +72,7 @@ from management.services.agent.naming import (
     generate_unique_agent_value,
     regenerate_agent_value,
 )
+from management.services.agent.authorization import authorize_debug_version
 from management.services.agent.read import (
     apply_deleted_model_reason,
     check_agent_availability,
@@ -413,8 +416,6 @@ async def get_agent_info_impl(
         all_agent_ids = set()
         lookup_agent_ids = set()
         lookup_version_nos = set()
-        # Track agents whose pinned version_no is null -> need to resolve latest published version
-        missing_version_agent_ids = set()
         for rel in relations:
             aid = rel.get("selected_agent_id")
             if aid:
@@ -423,15 +424,12 @@ async def get_agent_info_impl(
             if aid and vno is not None and vno != 0:
                 lookup_agent_ids.add(aid)
                 lookup_version_nos.add(vno)
-            elif aid:
-                # Historical data: pinned version_no is null or 0 (draft), resolve from child's current published version
-                missing_version_agent_ids.add(aid)
 
         # Batch query current published version_no for agents with missing pinned version
         resolved_version_no_map: dict = {}
-        if missing_version_agent_ids:
+        if all_agent_ids:
             resolved_version_no_map = batch_query_current_version_nos(
-                agent_ids=list(missing_version_agent_ids),
+                agent_ids=list(all_agent_ids),
                 tenant_id=tenant_id,
             )
             # Merge resolved version_nos into the version name lookup set
@@ -460,6 +458,7 @@ async def get_agent_info_impl(
         for rel in relations:
             selected_agent_id = rel.get("selected_agent_id")
             selected_version_no = rel.get("selected_agent_version_no")
+            bound_version_no = selected_version_no
             # Fallback to resolved latest published version_no when pinned version is null or 0 (draft)
             if (
                 selected_version_no is None or selected_version_no == 0
@@ -478,6 +477,13 @@ async def get_agent_info_impl(
                     else None,
                     "version_no": selected_version_no,
                     "version_name": version_name,
+                    "bound_version_no": bound_version_no,
+                    "bound_version_name": version_name_map.get((selected_agent_id, bound_version_no)),
+                    "bound_version_available": (selected_agent_id, bound_version_no) in version_name_map,
+                    "current_published_version_no": resolved_version_no_map.get(selected_agent_id),
+                    "current_published_version_name": version_name_map.get(
+                        (selected_agent_id, resolved_version_no_map.get(selected_agent_id))
+                    ),
                 }
             )
 
@@ -586,7 +592,10 @@ def _normalize_agent_output_reserve(request: AgentInfoRequest) -> None:
     request.requested_output_tokens = None
 
 
-def _validate_agent_relationships(request: AgentInfoRequest, tenant_id: str):
+def _validate_agent_relationships(
+    request: AgentInfoRequest, tenant_id: str, expected: dict[int, int | None] | None = None,
+    user_id: str | None = None,
+):
     """Validate and normalize relationship selections before any update writes."""
     if isinstance(request.related_agents, list):
         relations = [
@@ -620,13 +629,21 @@ def _validate_agent_relationships(request: AgentInfoRequest, tenant_id: str):
             "Related Agent IDs must not contain duplicates"
         )
 
-    for relation in relations:
-        search_agent_info_by_agent_id(
-            relation["agent_id"], tenant_id, version_no=relation["version_no"] or 0
-        )
+    changed = relations if expected is None else [
+        relation for relation in relations
+        if relation["agent_id"] not in expected or expected[relation["agent_id"]] != relation["version_no"]
+    ]
+    for relation in changed:
+        version_no = relation["version_no"] or 0
+        if user_id is not None:
+            if version_no <= 0:
+                raise AgentRelationValidationError("New collaborator bindings require a published version")
+            authorize_debug_version(relation["agent_id"], version_no, user_id, tenant_id)
+        else:
+            search_agent_info_by_agent_id(relation["agent_id"], tenant_id, version_no=version_no)
 
     search_list = deque(
-        (relation["agent_id"], relation["version_no"] or 0) for relation in relations
+        (relation["agent_id"], relation["version_no"] or 0) for relation in changed
     )
     visited = set()
     while search_list:
@@ -638,10 +655,18 @@ def _validate_agent_relationships(request: AgentInfoRequest, tenant_id: str):
         if (current_id, version_no) in visited:
             continue
         visited.add((current_id, version_no))
-        sub_ids = query_sub_agents_id_list(
-            main_agent_id=current_id, tenant_id=tenant_id, version_no=version_no
-        )
-        search_list.extend((sub_id, 0) for sub_id in sub_ids)
+        if expected is None:
+            sub_ids = query_sub_agents_id_list(
+                main_agent_id=current_id, tenant_id=tenant_id, version_no=version_no
+            )
+            search_list.extend((sub_id, 0) for sub_id in sub_ids)
+        else:
+            for child in query_sub_agent_relations(current_id, tenant_id, version_no):
+                sub_id = child["selected_agent_id"]
+                sub_version = resolve_sub_agent_version_no(
+                    sub_id, child.get("selected_agent_version_no"), tenant_id,
+                )
+                search_list.append((sub_id, sub_version))
     return relations
 
 
@@ -649,12 +674,54 @@ async def update_agent_info_impl(
     request: AgentInfoRequest, identity: AuthenticatedIdentity
 ):
     user_id, tenant_id = identity.user_id, identity.tenant_id
+    expected = getattr(request, "expected_related_agents", None)
+    if isinstance(expected, list) and (
+        request.agent_id is None
+        or request.related_agents is None
+        or request.model_fields_set - {"agent_id", "related_agents", "expected_related_agents"}
+    ):
+        raise AgentRelationValidationError("Conditional updates must only change local draft relationships")
 
     if (
         request.agent_id is not None
         and is_system_agent(request.agent_id, tenant_id) is True
     ):
         raise ForbiddenError("System Agent is managed by the platform")
+
+    # If agent_id is None, create a new agent; otherwise, update existing
+    agent_id: Optional[int] = request.agent_id
+    if agent_id is not None:
+        agent_record = search_agent_info_by_agent_id(agent_id, tenant_id)
+        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
+        user_role = roles_from_record(user_tenant_record)
+        permission = resolve_agent_list_permission(
+            user_role=user_role,
+            agent=agent_record,
+            user_id=user_id,
+            can_edit_all=has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES),
+        )
+        if permission != "EDIT":
+            raise ForbiddenError("You do not have permission to edit this agent")
+
+    if isinstance(expected, list):
+        previous = {relation.agent_id: relation.version_no for relation in expected}
+        if len(previous) != len(expected):
+            raise AgentRelationValidationError("Expected relationships must not contain duplicates")
+        try:
+            relations = _validate_agent_relationships(request, tenant_id, expected=previous, user_id=user_id)
+        except AgentNotFoundError as exc:
+            raise AgentRelationConflict("collaborator_version_changed") from exc
+        updated = update_related_agents(
+            parent_agent_id=agent_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            related_agents=relations,
+            expected_relations=previous,
+            require_current_targets=True,
+        )
+        if updated is not True:
+            raise AgentRelationConflict("collaborator_binding_changed")
+        return {"agent_id": agent_id}
 
     related_agents_dicts = _validate_agent_relationships(request, tenant_id)
 
@@ -695,21 +762,6 @@ async def update_agent_info_impl(
         existing_overrides=(existing_agent or {}).get("model_params_override"),
         tenant_id=tenant_id,
     )
-
-    # If agent_id is None, create a new agent; otherwise, update existing
-    agent_id: Optional[int] = request.agent_id
-    if agent_id is not None:
-        agent_record = search_agent_info_by_agent_id(agent_id, tenant_id)
-        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
-        user_role = roles_from_record(user_tenant_record)
-        permission = resolve_agent_list_permission(
-            user_role=user_role,
-            agent=agent_record,
-            user_id=user_id,
-            can_edit_all=has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES),
-        )
-        if permission != "EDIT":
-            raise ForbiddenError("You do not have permission to edit this agent")
 
     existing_instances = []
     enabled_set = set()

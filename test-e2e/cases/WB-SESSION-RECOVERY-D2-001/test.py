@@ -66,16 +66,19 @@ async def http(app, path, body=None, disconnect_after=None):
 @pytest.mark.parametrize("kind", ["agent", "skill"])
 async def test_creator_http_reconnect_ownership_and_retry(monkeypatch, kind):
     from contracts.agent import SystemAgentRef
+    from contracts.agentos import PreparedAgentCreatorRun, PreparedSkillCreatorRun
+    from management.api.agent import conversation_run
+    from management.api.agent import creator as agent_api
+    from management.api.skill import creation as skill_api
     from management.services.conversation import (
         creation_history,
         creator_checkpoints,
+        creator_events,
         creator_runtime,
     )
     from management.services.conversation import (
         creator_execution as executor,
     )
-    from runtime.api.agent import execution as agent_api
-    from runtime.api.skill import creation as skill_api
 
     rows = []
     gate = asyncio.Event()
@@ -116,47 +119,63 @@ async def test_creator_http_reconnect_ownership_and_retry(monkeypatch, kind):
             raise PermissionError("Target is not editable")
         return value
 
-    async def provider(**kwargs):
+    def mark_status(message_id, status, *_):
+        row = next(r for r in rows if r["message_id"] == message_id)
+        row["status"] = status
+
+    async def agent_snapshot(*_):
+        # Controlled generation boundary: the payload only needs the attributes
+        # the route copies; the provider mock below owns the actual output.
+        return PreparedAgentCreatorRun.model_construct(
+            mode="nl2agent", run_id="creator-snapshot", agent_id=target["id"],
+            bound_resources="controlled", conversation_id=None, system_agent=None,
+        )
+
+    def skill_snapshot(*_):
+        return PreparedSkillCreatorRun.model_construct(
+            mode="nl2skill", run_id="creator-snapshot",
+            conversation_id=None, system_agent=None,
+        )
+
+    async def provider(*_, **kwargs):
+        # The current creator routes consume the stream factory result directly
+        # as an async iterator, so the controlled provider is a generator itself.
         runs.append(kwargs)
-
-        async def output():
-            yield 'data: {"type":"model_attempt_control","content":"","phase":"begin","step_id":"creator-step","attempt_id":"creator-attempt"}\n\n'
-            yield 'data: {"type":"final_answer","content":"first","answer_phase":"delta","step_id":"creator-step","attempt_id":"creator-attempt"}\n\n'
-            await gate.wait()
-            if len(runs) == 1:
-                yield 'data: {"type":"error","content":"controlled failure"}\n\n'
-            elif len(runs) == 4:
-                yield 'data: {"type":"final_answer","content":"second","answer_phase":"delta","step_id":"creator-step","attempt_id":"creator-attempt"}\n\n'
-                yield 'data: {"type":"final_answer","content":"","answer_phase":"complete","step_id":"creator-step","attempt_id":"creator-attempt"}\n\n'
-            else:
-                yield (
-                    "data: "
-                    + json.dumps(
-                        {
-                            "type": "nl2a",
-                            "content": json.dumps(
-                                {
-                                    "subtype": "requirement_clarification",
-                                    "agent_id": 42,
-                                    "questions": [
-                                        {
-                                            "question_id": "next",
-                                            "question_type": "text",
-                                            "title": "Next requirement?",
-                                            "required": True,
-                                            "options": [],
-                                            "allow_other": False,
-                                            "other_input_expanded": False,
-                                        }
-                                    ],
-                                }
-                            ),
-                        }
-                    )
-                    + "\n\n"
+        yield 'data: {"type":"model_attempt_control","content":"","phase":"begin","step_id":"creator-step","attempt_id":"creator-attempt"}\n\n'
+        yield 'data: {"type":"final_answer","content":"first","answer_phase":"delta","step_id":"creator-step","attempt_id":"creator-attempt"}\n\n'
+        await gate.wait()
+        if len(runs) == 1:
+            yield 'data: {"type":"error","content":"controlled failure"}\n\n'
+        elif len(runs) == 4:
+            yield 'data: {"type":"final_answer","content":"second","answer_phase":"delta","step_id":"creator-step","attempt_id":"creator-attempt"}\n\n'
+            yield 'data: {"type":"final_answer","content":"","answer_phase":"complete","step_id":"creator-step","attempt_id":"creator-attempt"}\n\n'
+        else:
+            yield (
+                "data: "
+                + json.dumps(
+                    {
+                        "type": "nl2a",
+                        "content": json.dumps(
+                            {
+                                "subtype": "requirement_clarification",
+                                "agent_id": 42,
+                                "questions": [
+                                    {
+                                        "question_id": "next",
+                                        "question_type": "text",
+                                        "title": "Next requirement?",
+                                        "required": True,
+                                        "options": [],
+                                        "allow_other": False,
+                                        "other_input_expanded": False,
+                                    }
+                                ],
+                            }
+                        ),
+                    }
                 )
-
-        return output()
+                + "\n\n"
+            )
 
     monkeypatch.setattr(
         executor.system_agent_provider,
@@ -164,6 +183,9 @@ async def test_creator_http_reconnect_ownership_and_retry(monkeypatch, kind):
         lambda *_: SystemAgentRef("shared", f"nl2{kind}_main", 77, 0),
     )
     monkeypatch.setattr(executor, "authorize_target", authorize)
+    # Pin the default startup recovery mode so the local ownership path is deterministic.
+    monkeypatch.setattr(executor, "uses_durable_agent_admission", lambda: False)
+    monkeypatch.setattr(executor, "update_message_status", mark_status)
     for module in [executor, creation_history, creator_runtime]:
         monkeypatch.setattr(module, "get_conversation_history", history)
     monkeypatch.setattr(
@@ -183,6 +205,9 @@ async def test_creator_http_reconnect_ownership_and_retry(monkeypatch, kind):
         "management.services.conversation.model_preferences.read_model_preferences",
         lambda *_: {"model_parameter_preferences": {}, "selected_model_id": None},
     )
+    async def run_managed(_name, function, *args, **kwargs):
+        return await function(*args, **kwargs)
+
     state = SimpleNamespace(
         enabled=False,
         claim_creator_run_async=AsyncMock(return_value=True),
@@ -190,6 +215,8 @@ async def test_creator_http_reconnect_ownership_and_retry(monkeypatch, kind):
         is_cancelled_async=AsyncMock(return_value=False),
         get_run_state_async=AsyncMock(return_value={}),
         mark_stream_completed_async=AsyncMock(),
+        mark_run_finished=AsyncMock(),
+        _run_managed=run_managed,
     )
     monkeypatch.setattr(executor, "runtime_state_service", state)
     monkeypatch.setattr(creator_runtime, "runtime_state_service", state)
@@ -202,13 +229,16 @@ async def test_creator_http_reconnect_ownership_and_retry(monkeypatch, kind):
             lambda *_: ("formal-creator-user", "tenant", "en"),
         )
     monkeypatch.setattr(agent_api, "create_nl2agent_stream", provider)
-    monkeypatch.setattr(
-        agent_api, "get_current_user_id", lambda *_: ("formal-creator-user", "tenant")
-    )
+    monkeypatch.setattr(agent_api, "prepare_nl2agent_snapshot", agent_snapshot)
     monkeypatch.setattr(skill_api, "create_nl2skill_stream", provider)
+    monkeypatch.setattr(skill_api, "prepare_nl2skill_snapshot", skill_snapshot)
+    monkeypatch.setattr(
+        conversation_run, "get_current_user_id", lambda *_: ("formal-creator-user", "tenant")
+    )
     app = FastAPI()
-    app.include_router(agent_api.agent_runtime_router)
+    app.include_router(agent_api.router)
     app.include_router(skill_api.skill_creator_router)
+    app.include_router(conversation_run.router)
     app.dependency_overrides[agent_api.require_agent_create_permission] = lambda: (
         object()
     )
@@ -306,7 +336,7 @@ async def test_creator_http_reconnect_ownership_and_retry(monkeypatch, kind):
         # An existing unversioned conversation must retain append semantics too.
         for unit in rows[-1]["units"]:
             if unit["unit_type"] == "final_answer":
-                unit["unit_content"] = creator_runtime.unit_event(unit)["content"]
+                unit["unit_content"] = creator_events.unit_event(unit)["content"]
         status, legacy, _ = await http(app, path + "?resume=true", {**request, "conversation_id": 91})
         old = [json.loads(line[6:]) for line in legacy.decode().splitlines() if line.startswith("data: ")]
         old_answers = [event for event in old if event.get("type") == "final_answer"]

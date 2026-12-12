@@ -6,7 +6,6 @@ from unittest.mock import Mock
 import pytest
 import test_collection as fixtures
 from ops.services.trajectory.access import Actor
-from ops.services.trajectory.cache import ByteCache
 from ops.services.trajectory.collection import _matches, facets, records
 from ops.services.trajectory.primitives import QueryError
 
@@ -98,11 +97,7 @@ def test_manifest_lookup_failure_in_records_and_facets(service, status):
                 read()
 
 
-def test_membership_and_response_byte_limits_are_explicit(service):
-    service.queries = ByteCache(max_bytes=1)
-    with pytest.raises(QueryError, match="query_membership_budget_exceeded"):
-        records(service, ACTOR, {})
-    service.queries = ByteCache(max_bytes=64 * 1024 * 1024)
+def test_response_byte_limit_is_explicit(service):
     service.catalog.resolve.return_value["conversation_title"] = "x" * (2 * 1024 * 1024)
     with pytest.raises(QueryError, match="record_page_budget_exceeded"):
         records(service, ACTOR, {})

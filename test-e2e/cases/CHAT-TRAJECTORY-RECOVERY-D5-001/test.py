@@ -325,24 +325,28 @@ def test_trj_recovery_publication_order_and_no_resurrection(tmp_path, monkeypatc
             writer.close()
 
 
-def child_active(root):
+def child_active(root, state):
     store = open_store(root)
     metadata = SimpleNamespace(
         tenant_id=IDENTITY.tenant_id,
         user_id=IDENTITY.owner_user_id,
         conversation_id=123,
         agent_id=42,
-        extra_metadata={},
+        extra_metadata={"core_type": "jiuwen"},
     )
     processor = LocalTrajectoryProcessor(store, lambda: metadata)
-    manager = ThreadManager("active-fragment-risk", {"background-service": LanePolicy("background-service", 1, 0)})
+    manager = ThreadManager("ended-span-risk", {"background-service": LanePolicy("background-service", 1, 0)})
     manager.start()
     processor.start(manager, ManagedThreadSpec("writer", "risk-fixture", close_hook=processor.request_stop))
     provider = TracerProvider(sampler=ALWAYS_ON, shutdown_on_exit=False)
     provider.add_span_processor(processor)
     try:
-        with provider.get_tracer("risk-fixture").start_as_current_span("agent.run") as root_span:
+        tracer = provider.get_tracer("risk-fixture")
+        with tracer.start_as_current_span("agent.run") as root_span:
             root_span.set_attributes({"input.value": "active-input", "output.value": "partial-output"})
+            if state == "ended-child":
+                with tracer.start_as_current_span("model.attempt") as child_span:
+                    child_span.set_attributes({"input.value": "child-input", "output.value": "child-output"})
             assert processor.force_flush(3000)
             print(json.dumps(store.manifest(IDENTITY)["runs"][0]), flush=True)
             sys.stdin.read()
@@ -352,10 +356,11 @@ def child_active(root):
         asyncio.run(manager.shutdown(timeout=3))
 
 
-def test_trj_recovery_active_fragments_and_abandoned_temporaries(tmp_path):
+@pytest.mark.parametrize("state", ["no-ended-span", "ended-child"])
+def test_trj_recovery_ended_prefix_and_abandoned_temporaries(tmp_path, state):
     TrajectoryFileStore.provision(tmp_path)
     process = subprocess.Popen(
-        [sys.executable, __file__, "active", str(tmp_path)],
+        [sys.executable, __file__, "active", str(tmp_path), state],
         cwd=REPO,
         env=environment(),
         stdin=subprocess.PIPE,
@@ -368,40 +373,49 @@ def test_trj_recovery_active_fragments_and_abandoned_temporaries(tmp_path):
             selector.register(process.stdout, selectors.EVENT_READ)
             assert selector.select(timeout=15)
             before = json.loads(process.stdout.readline())
+        directory = tmp_path / "fixture-tenant/fixture-owner/42/123"
+        path = directory / f"{before['trajectory_id']}.otlp.jsonl"
+        confirmed = path.read_bytes()
+        assert before["publication_no"] is None and before["business_status"] == "running"
+        assert len(confirmed) == before["confirmed_bytes"]
         process.kill()
         process.wait(timeout=5)
         store = open_store(tmp_path)
         store.recover(IDENTITY, before["trajectory_id"])
         run = store.manifest(IDENTITY)["runs"][0]
-        directory = tmp_path / "fixture-tenant/fixture-owner/42/123"
-        raw = (directory / f"{before['trajectory_id']}.otlp.jsonl").read_bytes()
-        assert len(raw) >= before["confirmed_bytes"] > 0
-        assert b"partial-output" not in raw
-        snapshots = [
-            event
+        raw = path.read_bytes()
+        assert raw == confirmed
+        assert hashlib.sha256(raw).hexdigest() == run["file_sha256"] == before["confirmed_sha256"]
+        assert len(raw) == run["file_bytes"]
+        assert b"active-input" not in raw and b"partial-output" not in raw
+        spans = [
+            span
             for line in raw.splitlines()
             for resource in json.loads(line)["resourceSpans"]
             for scope in resource["scopeSpans"]
             for span in scope["spans"]
-            if span["name"] == "nexent.trajectory.fragment"
-            for event in span["events"]
-            if event["name"] == "nexent.trajectory.snapshot"
         ]
-        assert any(
-            {"key": "input.value", "value": {"stringValue": "active-input"}} in event["attributes"]
-            for event in snapshots
-        )
+        if state == "ended-child":
+            child, = spans
+            assert child["name"] == "model.attempt"
+            assert int(child["endTimeUnixNano"]) > 0
+            assert {"key": "output.value", "value": {"stringValue": "child-output"}} in child["attributes"]
+        else:
+            assert raw == b"" and spans == []
         assert run["business_status"] == "interrupted" and run["capture_state"] == "incomplete"
+        assert run["finished_at"] == (before["last_durable_at"] or before["started_at"])
         temporary = directory / f".tmp-{uuid4()}"
         temporary.write_text("partial metadata")
         orphan = directory / f"{uuid4()}.otlp.jsonl"
         orphan.touch()
         unregistered_valid = directory / f"{uuid4()}.otlp.jsonl"
-        unregistered_valid.write_bytes(raw)
+        if raw:
+            unregistered_valid.write_bytes(raw)
         assert store.reconcile(IDENTITY) == 2
         assert not temporary.exists() and not orphan.exists()
-        assert unregistered_valid.read_bytes() == raw
-        assert (directory / f"{before['trajectory_id']}.otlp.jsonl").read_bytes() == raw
+        if raw:
+            assert unregistered_valid.read_bytes() == raw
+        assert path.read_bytes() == raw
     finally:
         if process.poll() is None:
             process.kill()
@@ -461,7 +475,7 @@ def test_trj_recovery_publication_retries_after_repeated_metadata_failure(tmp_pa
 
 if __name__ == "__main__":
     if sys.argv[1] == "active":
-        child_active(Path(sys.argv[2]))
+        child_active(Path(sys.argv[2]), sys.argv[3])
     else:
         assert sys.argv[1] == "child"
         child(Path(sys.argv[2]), sys.argv[3])

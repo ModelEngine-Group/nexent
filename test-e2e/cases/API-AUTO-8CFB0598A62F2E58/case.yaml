@@ -5,46 +5,51 @@ case:
   case_id: API-AUTO-8CFB0598A62F2E58
   feature_id: F-184
   business_rule_ids: [F-184-RULE-01]
-  title: Market与Repository代理原路径及状态透传、隔离上游故障恢复
+  title: Nginx 与 Gateway 转发 Repository 请求、拒绝未注册 Market 路由并从上游故障恢复
   type: INTEGRATION
   priority: P0
   status: active
   automation: automated
-  objective: 分开验证代理传输契约与已注册Repository业务接口，不以旧Market的200作为代理通过条件。
+  objective: 验证运行中的 Web 镜像与 Gateway 如何处理请求和故障，并在已部署环境核对真实仓库接口。
   preconditions:
-  - 配置后端和前端已启动，使用已有服务配置及隔离租户管理员账号（具备Skill Repository权限）。
-  - Node.js及frontend的http-proxy依赖已准备，测试使用仓库server.js真实函数及错误处理。
-  - 故障注入仅针对测试创建的loopback上游，不停止共享容器。
+  - Docker 已有候选 Web 镜像，允许在临时端口运行 Gateway 和受控 HTTP 服务。
+  - 已部署的 Web、Gateway、Management 可访问，配置了具有 Skill Repository 权限的隔离租户管理员账号。
   test_data:
     upstream_statuses: [200, 403, 404]
     routes: ['/api/market/*', '/api/repository/*']
   steps:
   - order: 1
-    action: 在动态本地端口启动临时HTTP上游及运行生产代理函数的HTTP服务。
-    expected: 所有资源为本用例创建，不需要固定端口或修改环境变量。
+    action: 启动独占的 Web 容器、Gateway 和受控 Management 上游，向 Repository 和旧 Market 路由发送含编码、重复查询参数的请求。
+    expected: Gateway 收到对应浏览器入口路径和原查询字符串。已注册 Repository 请求以原方法、路径与查询到达 Management，Web 保留其 200、403、404、JSON 正文及标识头。未注册 Market 返回 Gateway 的 404，Management 收不到请求。
   - order: 2
-    action: 分别发送Market和Repository请求，包含编码查询参数，由上游返回200、403、404。
-    expected: 原始路径及查询参数、方法不变，状态和JSON正文及上游标识正确透传；不得分流到Runtime。
+    action: 先关闭临时 Management 并请求 Repository，再启动它。接着关闭临时 Gateway，请求 Market 与 Repository，再启动 Gateway 并重试。
+    expected: Management 断开时 Repository 返回 502 和 Upstream unavailable。Gateway 断开时两类请求都返回 502。恢复后 Repository 返回原有 200 及正文，未注册 Market 再次返回 404。
   - order: 3
-    action: 仅关闭临时上游，再请求两类路径，然后恢复临时上游并重试。
-    expected: 上游不可达返回502及Backend unavailable，恢复后返回原有200正文。
+    action: 使用同一隔离管理员账号，分别直连已部署 Gateway 并经 Web 请求 Repository 列表、标签及合法和非法过滤，再比较旧 Market 接口。
+    expected: 列表、标签及合法过滤返回 200，缺少 definition_id/value_ids 的谓词返回 400。每次 Web 响应与 Gateway 的状态、JSON 正文一致，响应中没有会话凭据。
   - order: 4
-    action: 使用相同账号分别直连真实配置后端及经过真实前端请求Repository列表、标签和过滤接口。
-    expected: 列表、标签及合法过滤返回200，缺definition_id/value_ids的非法谓词返回400；前端状态及JSON与上游一致。
-  - order: 5
-    action: 比较真实旧Market接口的直连与代理响应。
-    expected: 状态及JSON一致；上游404应透传404，不证明旧页面可用或已退役。
-  - order: 6
-    action: 关闭所有临时监听及代理对象，保存脱敏证据。
-    expected: 无残留监听，不影响共享服务，无凭据泄露。
+    action: 释放本用例的监听端口和容器并核对清理结果。
+    expected: 独占 HTTP 服务已退出、容器已移除，共享部署继续提供服务。
   expected_results:
-  - 原始路径及查询参数、上游状态与JSON响应正确透传。
-  - 隔离上游故障返回502，恢复后可用。
-  - 已注册Repository业务接口返回200，旧Market路由不与代理契约混淆。
-  forbidden_side_effects: [停止共享产品容器, 将旧页面残留伪报为通过, 泄露凭据]
+  - 已注册的请求正确路由，原方法、路径、查询、上游状态、标识头和正文得到保留。未注册的 Market 路由由 Gateway 返回 404。
+  - 受控上游或 Gateway 不可达时返回 502，依赖恢复后两类请求恢复预期结果。
+  - 已部署 Web 与 Gateway 对真实业务请求的响应一致，账号凭据未出现在响应中。
+  - 本次创建的容器和监听全部释放。
+  forbidden_side_effects: [停止共享产品容器, 泄露会话凭据]
+  acceptance:
+  - id: AC-PROXY
+    description: 验证 Nginx、Gateway 和受控 Management 之间的路由、状态、原始查询以及故障恢复，并清理独占资源。
+    expected_results: [1, 2, 4]
+    steps: [1, 2, 4]
+    forbidden_side_effects: [1]
+  - id: AC-BUSINESS
+    description: 比较同一身份在已部署 Web 和 Gateway 的仓库查询、参数校验和旧 Market 响应。
+    expected_results: [3]
+    steps: [3]
+    forbidden_side_effects: [2]
   integration_boundary:
-  - loopback受控上游与真实server.js处理函数通过HTTP交互，另验证真实部署前端与配置后端。
-  observations: [上游请求回执, HTTP状态和JSON, 502及恢复证据]
-  cleanup: [关闭临时监听及代理对象]
+  - 候选 Nginx 容器、当前 Gateway 应用、临时 Management HTTP 服务及配置的真实部署入口。
+  observations: [Gateway 请求记录, Management 回执, HTTP 状态和正文, 故障与恢复结果, 容器和线程清理结果]
+  cleanup: [停止本次启动的 HTTP 服务, 删除本次创建的 Web 容器]
   source:
-    notes: Strengthened existing V5 proxy case; legacy Market page lifecycle is deferred, not silently retired.
+    notes: Migrated the existing proxy and deployed business checks to the static Web architecture.

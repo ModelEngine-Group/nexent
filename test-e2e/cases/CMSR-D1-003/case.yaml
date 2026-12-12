@@ -14,14 +14,14 @@ case:
   priority: P0
   status: active
   automation: automated
-  objective: A protocol-invalid first attempt rolls back while its single preceding step label survives and the corrected
-    result streams and commits.
+  objective: A protocol-invalid first attempt rolls back and the corrected result streams and commits. Exhausted empty
+    recovery ends the run without starting semantic repair or executing an action.
   preconditions:
   - Protocol repair retry is enabled for the controlled Agent.
-  - A controlled model yields invalid content or exhausted empty response, then a pausable valid code action at step one.
+  - A controlled model yields either invalid nonempty content followed by valid code, or a terminal empty-recovery error.
   test_data:
     profile: mock
-    sequence: invalid code or exhausted empty response, rollback, corrected code chunks, commit, parse
+    sequence: invalid code → rollback → corrected streamed code → commit and parse; exhausted empty response → rollback and terminal error
   steps:
   - order: 1
     action: Begin step one and return protocol-invalid model content.
@@ -32,10 +32,14 @@ case:
   - order: 3
     action: Complete the repair and classify it.
     expected: Its attempt commits and a single parse follows.
+  - order: 4
+    action: Exhaust the transport's empty-response recovery and observe the Agent boundary.
+    expected: The terminal error propagates with one attempt rollback and no repair call or action execution.
   expected_results:
   - Corrected content is streamed and committed.
   - Only the corrected action is executed.
   - Lifecycle logs identify the repair without content.
+  - Exhausted empty recovery does not restart the physical attempt budget through semantic repair.
   forbidden_side_effects:
   - No failed content after rollback.
   - No repair instruction in user output.
@@ -52,7 +56,12 @@ case:
   - Invalid attempt rolls back once.
   acceptance:
   - id: AC-SILENT-REPAIR
-    description: Invalid output and exhausted empty responses use the same silent repair lifecycle, committing only corrected content and executing one action.
+    description: Invalid nonempty output is silently repaired; only corrected content commits and executes.
     steps: [1, 2, 3]
     expected_results: [1, 2, 3]
     forbidden_side_effects: [1, 2, 3]
+  - id: AC-EMPTY-TERMINAL
+    description: Exhausted empty recovery stays terminal without model repair or tool execution.
+    steps: [4]
+    expected_results: [4]
+    forbidden_side_effects: [1]

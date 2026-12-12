@@ -28,7 +28,7 @@ import { useConfig } from "@/hooks/useConfig";
 import { useAgentStore } from "@/stores/agentStore";
 import { useModelList } from "@/hooks/model/useModelList";
 import type { Agent } from "@/types/agentConfig";
-import type { STTModelConfig } from "@/types/modelConfig";
+import { isDictationConfigured } from "@/lib/dictationConfig";
 import { compositeAttachmentAdapter } from "@/app/newchat/adapter/attachment-adapter";
 import { ServerDictationAdapter } from "@/app/newchat/adapter/server-dictation-adapter";
 import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
@@ -36,14 +36,6 @@ import { Composer, type ChatMode } from "@/app/newchat/assistant-ui/composer";
 import { ModelSelector } from "@/app/newchat/ui/model-selector";
 import { DebugConversation } from "./debug-conversation";
 import { AgentComparisonLayout } from "../../../components/agent-comparison-layout";
-
-const isDictationConfigured = (config: STTModelConfig | undefined): boolean => {
-  if (!config?.modelName) return false;
-  if (config.modelFactory === "volcengine") {
-    return Boolean(config.modelAppid && config.accessToken);
-  }
-  return Boolean(config.apiConfig?.apiKey);
-};
 
 interface AgentDebugComparePanelProps {
   sourcesPanelCloseEpoch?: number;

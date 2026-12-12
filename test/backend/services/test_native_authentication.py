@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import jwt
 import pytest
 
-from contracts.errors.exceptions import UnauthorizedError, TenantResourceLimitError
+from contracts.errors.exceptions import AppException, UnauthorizedError, TenantResourceLimitError
 from management.utils.account_passwords import hash_password
 from management.services.permission.identity import registration
 from management.db.models import TenantInvitationCode
@@ -98,17 +98,125 @@ async def test_password_change_verifies_old_hash_and_detects_concurrent_updates(
     monkeypatch, account
 ):
     monkeypatch.setattr(auth, "require_active_account", lambda uid: account)
+    # The orchestration owns one transaction; every collaborator must join it.
+    session = MagicMock()
+    connect = MagicMock(return_value=nullcontext(session))
+    monkeypatch.setattr(auth, "get_db_session", connect)
     update = MagicMock(return_value=True)
     monkeypatch.setattr(auth, "change_password", update)
+    revoke = MagicMock()
+    monkeypatch.setattr(auth, "revoke_local_sessions_by_user", revoke)
+    issued = {"access_token": "fresh", "refresh_token": "fresh-refresh", "expires_at": 4242}
+    issue = MagicMock(return_value=issued)
+    monkeypatch.setattr(auth, "build_token_response", issue)
     with pytest.raises(UnauthorizedError):
         await auth.update_password("user-native", "wrong", "NewPassword456")
+    connect.assert_not_called()
     update.assert_not_called()
-    assert await auth.update_password("user-native", "Password123", "NewPassword456")
+    revoke.assert_not_called()
+    issue.assert_not_called()
+    result = await auth.update_password("user-native", "Password123", "NewPassword456")
+    assert result is issued
     assert update.call_args.args[1] == account["password_hash"]
     assert "NewPassword456" not in update.call_args.args[2]
+    # Every old session row (current client and other devices) is revoked
+    # before the replacement session is issued with the bumped version, and
+    # all three writes join the single caller-owned session.
+    assert update.call_args.kwargs["db_session"] is session
+    revoke.assert_called_once_with("user-native", db_session=session)
+    issue.assert_called_once_with("user-native", account["token_version"] + 1, db_session=session)
+    connect.assert_called_once_with()
     update.return_value = False
+    revoke.reset_mock()
+    issue.reset_mock()
     with pytest.raises(UnauthorizedError):
         await auth.update_password("user-native", "Password123", "NewPassword456")
+    revoke.assert_not_called()
+    issue.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failing_step", ["revoke", "issue"])
+async def test_password_change_rolls_back_every_write_when_a_later_step_fails(
+    monkeypatch, account, failing_step
+):
+    """A mid-transaction failure must not leave a committed password change.
+
+    The real get_db_session scope rolls back and re-raises when the body
+    throws; this test drives update_password through that real scope with a
+    mock session, so a failing revoke/issue proves the password write is
+    rolled back together with the session writes (review finding on PR #4549).
+    """
+    from contextlib import contextmanager
+
+    monkeypatch.setattr(auth, "require_active_account", lambda uid: account)
+    session = MagicMock()
+    entered = {"commit": 0, "rollback": 0}
+
+    @contextmanager
+    def real_scope(db_session=None):
+        # Mirror infrastructure.rdb.client.get_db_session semantics for an
+        # owned session: commit on clean exit, rollback + re-raise on error.
+        try:
+            yield session
+            entered["commit"] += 1
+        except Exception:
+            entered["rollback"] += 1
+            raise
+
+    monkeypatch.setattr(auth, "get_db_session", real_scope)
+    update = MagicMock(return_value=True)
+    monkeypatch.setattr(auth, "change_password", update)
+    revoke = MagicMock()
+    issue = MagicMock(return_value={"access_token": "fresh"})
+    if failing_step == "revoke":
+        revoke.side_effect = RuntimeError("session store write failed")
+    else:
+        issue.side_effect = RuntimeError("session insert failed")
+    monkeypatch.setattr(auth, "revoke_local_sessions_by_user", revoke)
+    monkeypatch.setattr(auth, "build_token_response", issue)
+
+    with pytest.raises(RuntimeError):
+        await auth.update_password("user-native", "Password123", "NewPassword456")
+
+    # The password write joined the same session and the scope rolled back;
+    # nothing was committed, so the old credentials remain usable.
+    assert update.call_args.kwargs["db_session"] is session
+    assert entered["rollback"] == 1
+    assert entered["commit"] == 0
+    if failing_step == "issue":
+        revoke.assert_called_once_with("user-native", db_session=session)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "new_password,error_code",
+    [
+        ("weakpass", "PROFILE_PASSWORD_WEAK"),
+        ("Password123", "PROFILE_PASSWORD_SAME_AS_OLD"),
+    ],
+)
+async def test_password_change_rejects_weak_or_unchanged_password_without_session_rotation(
+    monkeypatch, account, new_password, error_code
+):
+    from contracts.errors.codes import ErrorCode
+
+    monkeypatch.setattr(auth, "require_active_account", lambda uid: account)
+    connect = MagicMock()
+    monkeypatch.setattr(auth, "get_db_session", connect)
+    update = MagicMock(return_value=True)
+    monkeypatch.setattr(auth, "change_password", update)
+    revoke = MagicMock()
+    monkeypatch.setattr(auth, "revoke_local_sessions_by_user", revoke)
+    issue = MagicMock()
+    monkeypatch.setattr(auth, "build_token_response", issue)
+    with pytest.raises(AppException) as exc_info:
+        await auth.update_password("user-native", "Password123", new_password)
+    assert exc_info.value.error_code == getattr(ErrorCode, error_code)
+    connect.assert_not_called()
+    update.assert_not_called()
+    revoke.assert_not_called()
+    issue.assert_not_called()
 
 
 def test_jwt_signature_type_and_account_revision(monkeypatch, account):

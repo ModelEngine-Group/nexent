@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from fastapi import FastAPI
 from http import HTTPStatus
 
-from contracts.errors.exceptions import ModelProviderError, TokenExpiredError
+from contracts.errors.exceptions import ModelProviderError, RuntimeUpstreamError, TokenExpiredError
 
 # Add project root to sys.path so that the top-level `backend` package is importable
 PROJECT_ROOT = os.path.join(os.path.dirname(__file__), "../../..")
@@ -901,6 +901,24 @@ async def test_verify_model_config_failure_with_error(client, auth_header, sampl
     assert "Please verify the URL, API key, and network connection" in data["data"]["error"]
     mock_verify.assert_called_once()
     mock_suggest.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_temporary_healthcheck_maps_invalid_runtime_configuration(client, auth_header, sample_model_data, mocker):
+    """A rejected probe configuration is a client error at the public endpoint."""
+    command = mocker.patch(
+        "management.services.model.commands.AgentOSClient.model_command",
+        side_effect=RuntimeUpstreamError(400, b'{"code": "MODEL_INVALID_CONFIGURATION"}', {}),
+    )
+    response = client.post(
+        "/model/temporary_healthcheck",
+        json={**sample_model_data, "base_url": "not-a-url"},
+        headers=auth_header,
+    )
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert response.json()["detail"] == "Invalid model configuration"
+    command.assert_awaited_once()
 
 
 @pytest.mark.asyncio

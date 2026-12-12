@@ -15,6 +15,9 @@ import {
   aidpChannels,
   aidpErrors,
   aidpMethods,
+  aidpRerankMethodList,
+  aidpRerankMethods,
+  normalizeAidpRerankMethod,
   resolveAidpConfig,
 } from "@/lib/aidpRetrievalConfig";
 import { SectionChevron } from "@/components/resource-picker/ParamDialog";
@@ -25,11 +28,6 @@ const ENHANCEMENT_KEYS = [
   "query_expansion_enable",
   "related_search_enable",
   "multi_modal",
-] as const;
-
-const ONTOLOGY_ENHANCEMENT_KEYS = [
-  "ontology_enhance_enable",
-  "rule_enable",
 ] as const;
 
 const CANDIDATE_KEYS = {
@@ -398,10 +396,14 @@ export function AidpRetrievalParamsForm({
   const enhancementCount = ENHANCEMENT_KEYS.filter((key) =>
     Boolean(c[key])
   ).length;
-  const ontologyEnhancementCount = ONTOLOGY_ENHANCEMENT_KEYS.filter((key) =>
-    Boolean(c[key])
-  ).length;
-  const jargonConflict = Boolean(errors.ontology_enhance_enable);
+  const rerankMethods = aidpRerankMethodList(c.rerank_method);
+  const ontologyEnhancementCount = rerankMethods.length;
+  const toggleRerankMethod = (method: string, checked: boolean) => {
+    const next = aidpRerankMethods.filter((item) =>
+      item === method ? checked : rerankMethods.includes(item)
+    );
+    onChange({ rerank_method: normalizeAidpRerankMethod(next.join("|")) });
+  };
 
   const fieldLabel = (key: string): string => {
     if (key === "search_method") return t("aidpRetrieval.fields.search_method");
@@ -783,41 +785,36 @@ export function AidpRetrievalParamsForm({
         <p className={styles.inlineNote}>
           {t("aidpRetrieval.ontologyScopeHint")}
         </p>
-        <p className={styles.inlineNote}>
-          {t("aidpRetrieval.ontologyBackendDependency")}
-        </p>
-        <div className={styles.fields}>
-          <SwitchControl
-            label={t("aidpRetrieval.fields.ontology_enhance_enable")}
-            helpKey="ontology_enhance_enable"
-            checked={Boolean(c.ontology_enhance_enable)}
-            disabled={disabled}
-            stateText={switchState(Boolean(c.ontology_enhance_enable))}
-            onChange={(checked) =>
-              onChange({ ontology_enhance_enable: checked })
-            }
-            note={
-              jargonConflict ? (
-                <p className={styles.inlineError}>
-                  {t("aidpRetrieval.errors.jargon_conflict")}
-                </p>
-              ) : undefined
-            }
-          />
-          <SwitchControl
-            label={t("aidpRetrieval.fields.rule_enable")}
-            helpKey="rule_enable"
-            checked={Boolean(c.rule_enable)}
-            disabled={disabled}
-            stateText={switchState(Boolean(c.rule_enable))}
-            onChange={(checked) => onChange({ rule_enable: checked })}
-            note={
-              <p className={styles.inlineNote}>
-                {t("aidpRetrieval.ruleEnhancementHint")}
-              </p>
-            }
-          />
+        <div
+          role="group"
+          aria-label={t("aidpRetrieval.ontologyEnhancement")}
+          className={styles.checkList}
+        >
+          {aidpRerankMethods.map((method) => {
+            const label = t(`aidpRetrieval.rerankMethods.${method}`);
+            return (
+              <div key={method} className={styles.checkRow}>
+                <label className={styles.choice}>
+                  <input
+                    type="checkbox"
+                    checked={rerankMethods.includes(method)}
+                    disabled={disabled}
+                    onChange={(event) =>
+                      toggleRerankMethod(method, event.target.checked)
+                    }
+                  />
+                  <span>{label}</span>
+                </label>
+                <HelpTip helpKey={`rerankMethod.${method}`} label={label} />
+              </div>
+            );
+          })}
         </div>
+        {errorText("rerank_method") ? (
+          <p role="alert" className={styles.fieldError}>
+            {errorText("rerank_method")}
+          </p>
+        ) : null}
       </Section>
 
       {errorMessages.length > 0 ? (

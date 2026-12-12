@@ -6,9 +6,12 @@ import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, DatePicker, Input, Modal, Select, Tooltip } from "antd";
 import { DeleteOutlined, InfoCircleOutlined } from "@ant-design/icons";
-import dayjs from "dayjs";
 
 import type { AidpOntologyMetadataField } from "@/ext_components/aidp/shared/types/ontology";
+import {
+  formatAidpMetadataDate,
+  parseAidpMetadataDate,
+} from "./utils/aidpMetadataDate";
 import styles from "./AidpSemanticChunks.module.css";
 
 export const AIDP_METADATA_ROW_LIMIT = 20;
@@ -99,7 +102,14 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
         continue;
       }
       if (typeof raw !== "string" && typeof raw !== "number") continue;
-      matched.push({ fieldName: key, value: String(raw) });
+      const field = fields.find((item) => item.field_name === key);
+      matched.push({
+        fieldName: key,
+        value:
+          field?.field_type === "date"
+            ? formatAidpMetadataDate(raw)
+            : String(raw),
+      });
     }
     // Every key must be an ontology field with a scalar value; silently
     // dropping part of the user's JSON would hide the mistake.
@@ -129,9 +139,12 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
       return (
         <DatePicker
           className={styles.metadataFieldControl}
-          value={row.value ? dayjs(row.value) : null}
+          value={parseAidpMetadataDate(row.value)}
           onChange={(date) =>
-            handleRowValueChange(index, date ? date.format("YYYY-MM-DD") : "")
+            handleRowValueChange(
+              index,
+              date ? formatAidpMetadataDate(date) : ""
+            )
           }
           placeholder={t("aidpKnowledge.chunkMetadataDatePlaceholder")}
           disabled={submitting}

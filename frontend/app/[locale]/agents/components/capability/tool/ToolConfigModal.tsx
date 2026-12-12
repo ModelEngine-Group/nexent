@@ -2717,7 +2717,6 @@ export default function ToolConfigModal({
           selectedDatasetIds={selectedKbIds}
           knowledgeSets={haotianKnowledgeSets}
           isLoading={haotianSetsLoading}
-          title="Haotian knowledge sets"
         />
       ) : toolKbType === "aidp_search" || toolKbType === "ind_aidp_search" ? (
         <AidpKnowledgeSelectorModal
@@ -2747,7 +2746,6 @@ export default function ToolConfigModal({
           toolType={getToolType()}
           knowledgeBases={knowledgeBases}
           isLoading={kbLoading}
-          showCheckbox={true}
           onSync={async () => {
             try {
               const result = await refetchKnowledgeBases();

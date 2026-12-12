@@ -24,14 +24,18 @@ from backend.http.logging import (
 )
 
 
-logging.config.dictConfig(get_uvicorn_logging_config(categories=["config"]))
+def _logging_config():
+    return get_uvicorn_logging_config(categories=["config"], interface_error_service="management")
+
+
+logging.config.dictConfig(_logging_config())
 configure_elasticsearch_logging()
 logger = logging.getLogger("config")
 
 def main():
     logger.info("Starting server initialization...")
     logger.info(f"APP version is: {APP_VERSION}")
-    uvicorn.run(app, host="0.0.0.0", port=5010, log_level="info", log_config=get_uvicorn_logging_config(categories=["config"]))
+    uvicorn.run(app, host="0.0.0.0", port=5010, log_level="info", log_config=_logging_config())
 
 
 if __name__ == "__main__":

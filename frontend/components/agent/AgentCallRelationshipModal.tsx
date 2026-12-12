@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
@@ -474,7 +476,7 @@ export default function AgentCallRelationshipModal({
         )}
       </Modal>
 
-      <style jsx>{`
+      <style>{`
         .connection {
           stroke: #64748b;
           stroke-width: 2;

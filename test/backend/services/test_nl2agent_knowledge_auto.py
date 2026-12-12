@@ -50,7 +50,7 @@ async def test_text_defaults_are_private_and_do_not_change_state(context):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", [{"embedding_model_id": 99}, {"document_count": 0}, {"is_multimodal": True}, {"embedding_model_id": None}])
+@pytest.mark.parametrize("change", [{"document_count": 0}, {"is_multimodal": True}, {"embedding_model_id": None}])
 async def test_ineligible_knowledge_is_never_embedded_or_recommended(context, change, monkeypatch):
     module, scope, request, _, _, catalog = context
     catalog[0].update(change)
@@ -62,9 +62,35 @@ async def test_ineligible_knowledge_is_never_embedded_or_recommended(context, ch
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("default_model", [{"model_id": 11}, {}])
+async def test_recommends_knowledge_using_its_own_model(context, default_model):
+    module, scope, request, _, models, catalog = context
+    models["embedding"] = default_model
+    catalog[0]["embedding_model_id"] = 99
+    item = (await module.recommend(scope, request))["resources"][0]
+    assert [row["binding_value"] for row in item["recommendations"]] == ["expense"]
+    assert item["selected_values"] == ["expense"]
+
+
+@pytest.mark.asyncio
+async def test_hybrid_recommendations_preselect_one_model_group(context, monkeypatch):
+    module, scope, request, _, _, catalog = context
+    catalog.append({**catalog[0], "id": "2", "binding_value": "travel", "embedding_model_id": 99})
+    monkeypatch.setattr(module.semantic, "resolve_model", AsyncMock(return_value=object()))
+    monkeypatch.setattr(module.semantic, "retrieve", AsyncMock(return_value={
+        "r1": {"installed": [(0.95, {"candidate_ref": "knowledge:knowledge_base_search:2"})]},
+    }))
+    catalog[0]["name"] = "员工报销政策细则"
+    item = (await module.recommend(scope, request))["resources"][0]
+    assert {row["binding_value"] for row in item["recommendations"]} == {"expense", "travel"}
+    assert item["selected_values"] == [item["recommendations"][0]["binding_value"]]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("values", [[], ["expense"]])
 async def test_saved_selection_and_retrieval_settings_win_over_defaults(context, monkeypatch, values):
-    module, scope, request, _, _, _ = context
+    module, scope, request, _, _, catalog = context
+    catalog[0]["embedding_model_id"] = 99
     monkeypatch.setattr(module, "_saved", lambda scope: {"tool:7": {"index_names": values, "top_k": 8}})
     item = (await module.recommend(scope, request))["resources"][0]
     assert item["selected_values"] == values
@@ -121,13 +147,16 @@ def test_native_catalog_only_requests_counts_for_authorized_names(monkeypatch):
     module = importlib.import_module("services.nl2agent_knowledge_recommendations")
     scope = ResourceScope("tenant", "user", 1, "2", "")
     from unittest.mock import Mock
-    visible = [{"id": "1", "binding_value": "allowed", "name": "Policy"}]
+    visible = [{"id": "1", "binding_value": "allowed", "name": "Policy", "embedding_model_id": 99}]
     loader = Mock(return_value=visible)
     counts = Mock(return_value={"allowed": {"base_info": {"doc_count": 2}}, "private": {"base_info": {"doc_count": 9}}})
     monkeypatch.setattr(module, "load_visible_knowledge", loader)
+    model = Mock(return_value={"model_type": "multi_embedding"})
+    monkeypatch.setattr(module, "resolve_model_record", model)
     monkeypatch.setattr("management.services.knowledge_base.common.get_vector_db_core", lambda: type("Core", (), {"get_indices_detail": staticmethod(counts)})())
     result = module._catalog("knowledge_base_search", scope)
-    assert result == [{**visible[0], "document_count": 2}]
+    assert result == [{**visible[0], "document_count": 2, "is_multimodal": True}]
+    model.assert_called_once_with(99, "tenant", {})
     counts.assert_called_once_with(["allowed"])
     loader.assert_called_once_with("knowledge_base_search", user_id="user", tenant_id="tenant")
 

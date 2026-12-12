@@ -58,13 +58,12 @@
     }
   },
   {
-    "name": "ontology enhancement flags default off",
+    "name": "rerank method defaults off",
     "config": {
       "top_k": 10
     },
     "expected": {
-      "ontology_enhance_enable": false,
-      "rule_enable": false
+      "rerank_method": ""
     }
   }
 ]

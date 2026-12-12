@@ -24,7 +24,7 @@ from test.backend.app.test_model_managment_app import auth_header, client  # noq
 ])
 def test_model_responses_exclude_header_credentials(client, auth_header, mocker, method, path, body, service, envelope):
     row = {"model_id": 42, "model_name": "fixture-model", "model_type": "llm",
-           "api_key": "synthetic-api-secret",
+           "api_key": "synthetic-api-secret", "access_token": "synthetic-token-secret",
            "http_headers": {"Authorization": "Bearer synthetic-header-secret", "X-API-Key": "synthetic-x-key"},
            "extra": [{"http_headers": {"X-Secret": "synthetic-nested-secret"}, "keep": False}],
            "temperature": 0}
@@ -36,6 +36,8 @@ def test_model_responses_exclude_header_credentials(client, auth_header, mocker,
     public = response.json()["data"]
     public_row = public["models"][0] if envelope else public[0]
     assert "http_headers" not in public_row and "api_key" not in public_row
+    assert "access_token" not in public_row
+    assert public_row["has_api_key"] is True and public_row["has_access_token"] is True
     assert public_row["extra"] == [{"keep": False}]
     assert public_row["temperature"] == 0 and public_row["model_name"] == row["model_name"]
     assert "synthetic-" not in response.text

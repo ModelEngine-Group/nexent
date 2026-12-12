@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { expect, it } from "vitest";
 import { restoreCreationHistory } from "@/features/workbench/creationHistory";
 import type { ApiConversationDetail } from "@/types/conversation";
@@ -37,7 +39,8 @@ it("restores generated Skill files and completion from persisted turns", () => {
   } as ApiConversationDetail;
   const restored = restoreCreationHistory(conversation);
   expect(restored.skillDraft.complete).toBe(true);
-  expect(restored.skillDraft.files["SKILL.md"]).toContain("name: demo");
+  expect(restored.skillDraft.files["SKILL.md"]).toBe("Body");
+  expect(restored.skillDraft.metadata).toEqual({ name: "demo", description: "Example", tags: [] });
   expect(restored.skillDraft.files["script.py"]).toBe("print(1)");
 });
 

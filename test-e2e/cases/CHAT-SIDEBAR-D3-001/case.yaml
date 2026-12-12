@@ -10,7 +10,7 @@ case:
   - CHAT-PIN-TIMESTAMP-20261021
   business_rule_ids:
   - CHAT-SIDEBAR-RULE-003
-  title: Authenticated Workbench pin API persists ordered state in PostgreSQL
+  title: Authenticated personal pin API persists Workbench and Agent-chat pins in PostgreSQL
   type: INTEGRATION
   priority: P1
   status: active
@@ -43,20 +43,20 @@ case:
     expected: Repin moves first; serialized writes produce one pin timestamp per owned conversation
       with strict order.
   - order: 3
-    action: Read as another user and as the same owner under another tenant and attempt missing, foreign, deleted, Agent-chat,
-      malformed or unauthenticated writes.
-    expected: Other accounts are isolated; the same owner retains pins across tenant changes; inaccessible histories return 404, malformed inputs
+    action: Read as another user and as the same owner under another tenant. Pin and unpin an owned Agent-chat history,
+      and attempt missing, foreign, deleted, malformed or unauthenticated writes.
+    expected: The owner sees the Agent-chat pin with its conversation type across clients, and removing it leaves Workbench pins unchanged.
+      Other accounts are isolated; the same owner retains pins across tenant changes; inaccessible histories return 404, malformed inputs
       422 and missing identity 401 without changing confirmed pins.
   - order: 4
     action: Repeat the real pin flow under UTC, Asia/Shanghai and America/New_York database sessions and compare stored values with API timestamps.
     expected: New pin values are naive UTC within the execution clock window; returned ISO timestamps carry explicit UTC and identify the same instant with stable order.
   expected_results:
   - Independent clients receive identical persisted pin state and order.
-  - Invalid/unauthorized writes cannot leak or change pins.
+  - Agent-chat pins preserve their conversation type; invalid or unauthorized writes cannot leak or change pins.
   - UTC storage and explicit UTC wire timestamps remain consistent across database and application timezones.
   forbidden_side_effects:
-  - No model invocation or mutation of conversation content, titles, activity, Agent-chat
-    state or original schema/data.
+  - No model invocation or mutation of conversation content, titles, activity or original schema/data.
   integration_boundary:
   - Real FastAPI router, service, SQLAlchemy session and PostgreSQL; only authentication
     identities are controlled.

@@ -243,6 +243,15 @@ class MessageObserver:
             },
         )
 
+    def add_answer_preview(self, content: str, *, step_id: str) -> None:
+        """Append a sub-agent answer preview, resetting its slot on replacement."""
+        state = self._step_output()
+        if state.get("step_id") != step_id:
+            state["answer"] = []
+            state["step_id"] = step_id
+        state.setdefault("answer", []).append(content)
+        self._emit(ProcessType.FINAL_ANSWER, content, metadata={"answer_phase": "delta", "answer_preview": True})
+
     @property
     def token_buffer(self) -> deque:
         if not hasattr(self._stream_state, "token_buffer"):
@@ -788,12 +797,13 @@ class MessageObserver:
             metadata={
                 **{key: kwargs[key] for key in ("error_code", "retryable") if key in kwargs},
                 **{key: value for key, value in (kwargs.get("runtime_envelope") or {}).items()
-                   if key in {"schema_version", "runtime_mode", "agent_core", "turn_id", "block_id", "sequence",
+                   if key in {"schema_version", "runtime_mode", "agent_core", "turn_id", "block_id", "sequence", "attempt_id",
                               "phase", "local_call_id", "provider_call_id", "tool_call_id", "tool_name",
                               "tool_arguments", "raw_arguments", "result", "is_error", "usage", "finish_reason",
                               "source_protocol", "call_group_id", "call_index", "call_count", "parent_call_id",
                               "step_number", "duration", "step_error", "status", "end_reason", "final_content",
-                              "final_block_ids", "error", "context_capacity"}}
+                              "final_block_ids", "error", "context_capacity", "step_id", "answer_phase",
+                              "answer_preview"}}
             },
         )
 

@@ -52,7 +52,7 @@ def test_v2_defaults_use_effective_limit_for_trigger_and_target():
     snapshot = _calculate()
     assert snapshot.schema_version == 3
     assert snapshot.effective_input_limit_tokens == 128_000
-    assert snapshot.compaction_trigger_threshold_tokens == 108_000
+    assert snapshot.compaction_trigger_threshold_tokens == 115_200
     assert snapshot.compaction_target_tokens == 88_000
     assert not hasattr(snapshot, "hard_input_budget_tokens")
     assert budget.validate_context_budget_snapshot(snapshot) is snapshot
@@ -61,6 +61,25 @@ def test_custom_trigger_does_not_change_default_target():
     snapshot = _calculate(compaction_trigger_ratio=0.75, compaction_trigger_ratio_source="tenant_config")
     assert snapshot.compaction_trigger_threshold_tokens == 108_000
     assert snapshot.compaction_target_tokens == 88_000
+
+@pytest.mark.parametrize("window,trigger,target", [
+    (32_768, 29_491, 19_660),
+    (131_072, 117_964, 91_072),
+    (131_073, 111_073, 91_073),
+    (1_000_000, 980_000, 960_000),
+])
+def test_default_trigger_at_the_small_window_boundary(window, trigger, target):
+    snapshot = budget.ContextBudgetCalculator().calculate_context_budget(
+        capacity_snapshot=_capacity(context_window_tokens=window),
+        reserve_policy=budget.CapacityReservePolicy(),
+    )
+    assert snapshot.compaction_trigger_threshold_tokens == trigger
+    assert snapshot.compaction_target_tokens == target
+
+def test_explicit_headroom_cap_overrides_the_small_window_default():
+    snapshot = _calculate(remaining_window_max_tokens=15_000)
+    assert snapshot.compaction_trigger_threshold_tokens == 113_000
+    assert snapshot.compaction_target_tokens == 98_000
 
 @pytest.mark.parametrize("value", [0, 1.01])
 def test_invalid_trigger_ratio_is_rejected(value):

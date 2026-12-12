@@ -919,8 +919,8 @@ async def test_create_task_requires_and_reuses_bound_conversation(
     monkeypatch.setattr(facade_module, "resolve_agent_capabilities", fake_resolve_agent_capabilities)
     monkeypatch.setattr(
         facade_module.agent_identity_adapter,
-        "resolve_agent_display_names",
-        lambda references, tenant_id: {(3, 0): "销售助手"},
+        "resolve_agent_identities",
+        lambda references, tenant_id: ({(3, 0): "销售助手"}, set()),
     )
 
     def fake_create_task(task_data, user_id):
@@ -1001,8 +1001,8 @@ def test_list_tasks_enriches_agent_display_name(monkeypatch):
     )
     monkeypatch.setattr(
         facade_module.agent_identity_adapter,
-        "resolve_agent_display_names",
-        lambda references, tenant_id: {(3, 0): "天气查询助手"},
+        "resolve_agent_identities",
+        lambda references, tenant_id: ({(3, 0): "天气查询助手"}, set()),
     )
     monkeypatch.setattr(
         facade_module.agent_automation_db,
@@ -1035,8 +1035,8 @@ def test_list_tasks_enabled_filter_excludes_active_runs(monkeypatch):
     )
     monkeypatch.setattr(
         facade_module.agent_identity_adapter,
-        "resolve_agent_display_names",
-        lambda references, tenant_id: {(3, 0): "天气助手", (4, 0): "周报助手"},
+        "resolve_agent_identities",
+        lambda references, tenant_id: ({(3, 0): "天气助手", (4, 0): "周报助手"}, set()),
     )
     monkeypatch.setattr(
         facade_module.agent_automation_db,
@@ -1064,8 +1064,8 @@ def test_list_tasks_uses_database_pagination_when_no_post_filter(monkeypatch):
     )
     monkeypatch.setattr(
         facade_module.agent_identity_adapter,
-        "resolve_agent_display_names",
-        lambda references, tenant_id: {(3, 0): "天气助手"},
+        "resolve_agent_identities",
+        lambda references, tenant_id: ({(3, 0): "天气助手"}, set()),
     )
     monkeypatch.setattr(
         facade_module.agent_automation_db,
@@ -1093,12 +1093,12 @@ def test_list_tasks_paginates_after_running_and_agent_name_filters(monkeypatch):
     )
     monkeypatch.setattr(
         facade_module.agent_identity_adapter,
-        "resolve_agent_display_names",
-        lambda references, tenant_id: {
+        "resolve_agent_identities",
+        lambda references, tenant_id: ({
             (3, 0): "天气助手",
             (4, 0): "周报助手",
             (5, 0): "天气查询助手",
-        },
+        }, set()),
     )
     monkeypatch.setattr(
         facade_module.agent_automation_db,
@@ -1299,8 +1299,8 @@ async def test_patch_task_updates_schedule_runtime_and_capabilities(monkeypatch)
     monkeypatch.setattr(facade_module.agent_automation_db, "update_task", fake_update)
     monkeypatch.setattr(
         facade_module.agent_identity_adapter,
-        "resolve_agent_display_names",
-        lambda references, tenant_id: {(3, 2): "助手 V2"},
+        "resolve_agent_identities",
+        lambda references, tenant_id: ({(3, 2): "助手 V2"}, set()),
     )
     monkeypatch.setattr(
         facade_module.agent_automation_db,
@@ -1402,8 +1402,8 @@ async def test_task_management_methods_cover_successful_lifecycle(monkeypatch, a
 
     monkeypatch.setattr(
         facade_module.agent_identity_adapter,
-        "resolve_agent_display_names",
-        lambda references, tenant_id: {(3, 0): "助手"},
+        "resolve_agent_identities",
+        lambda references, tenant_id: ({(3, 0): "助手"}, set()),
     )
     monkeypatch.setattr(
         facade_module.agent_automation_db,
@@ -1564,7 +1564,7 @@ async def test_enrichment_and_cancellation_tolerate_optional_failures(monkeypatc
     assert facade_module._enrich_tasks_with_agent_names([], "tenant", "user") == []
     monkeypatch.setattr(
         facade_module.agent_identity_adapter,
-        "resolve_agent_display_names",
+        "resolve_agent_identities",
         lambda *args: (_ for _ in ()).throw(RuntimeError("identity unavailable")),
     )
     monkeypatch.setattr(
@@ -1579,6 +1579,7 @@ async def test_enrichment_and_cancellation_tolerate_optional_failures(monkeypatc
     )
     assert enriched[0]["agent_name"] == "Agent #3"
     assert enriched[0]["is_running"] is False
+    assert enriched[0]["agent_deleted"] is False
 
     monkeypatch.setattr(
         "management.services.automation.runner.agent_automation_runner.cancel_for_conversation",
@@ -1590,6 +1591,28 @@ async def test_enrichment_and_cancellation_tolerate_optional_failures(monkeypatc
         lambda *args: 0,
     )
     await service._cancel_active_runs_for_conversation(9, "user", "tenant", "cleanup")
+
+
+def test_enrichment_marks_deleted_agent_and_keeps_resolved_name(monkeypatch):
+    monkeypatch.setattr(
+        facade_module.agent_identity_adapter,
+        "resolve_agent_identities",
+        lambda references, tenant_id: ({(3, 0): "已删助手"}, {(3, 0)}),
+    )
+    monkeypatch.setattr(
+        facade_module.agent_automation_db,
+        "get_active_run_task_ids",
+        lambda task_ids, tenant_id, user_id: set(),
+    )
+
+    enriched = facade_module._enrich_tasks_with_agent_names(
+        [{"task_id": 1, "agent_id": 3, "runtime_snapshot": {}}],
+        "tenant",
+        "user",
+    )
+
+    assert enriched[0]["agent_name"] == "已删助手"
+    assert enriched[0]["agent_deleted"] is True
 
 
 @pytest.mark.asyncio

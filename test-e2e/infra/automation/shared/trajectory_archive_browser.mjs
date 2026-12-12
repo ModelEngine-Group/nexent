@@ -126,7 +126,6 @@ export async function installArchiveBrowser(page, payload) {
         total: 1,
         page: 1,
         page_size: 10,
-        query_id: "source-query",
         as_of: "2026-11-18T00:00:00Z",
         summary: {
           conversation_count: 1,

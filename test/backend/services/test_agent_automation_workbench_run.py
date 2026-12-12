@@ -31,6 +31,7 @@ async def test_workbench_runner_uses_task_configuration_and_surfaces_denials(moc
     mocker.patch.object(runner, "validate_bindings_available", AsyncMock(return_value={"available": True}))
     mocker.patch.object(runner, "get_conversation", return_value=conversation)
     mocker.patch.object(runner, "validate_selected_model")
+    mocker.patch.object(runner, "_bound_agent_deleted", return_value=False)
     mocker.patch.object(runner.automation_conversation_adapter, "append_run_prompt", return_value={
         "user_message_id": 5, "assistant_message_index": 7, "history": [],
     })
@@ -106,6 +107,7 @@ async def test_unavailable_workbench_cannot_launch_an_ordinary_background_run(mo
     mocker.patch.object(runner, "validate_bindings_available", return_value={"available": True})
     mocker.patch.object(runner, "get_conversation", return_value=None if problem == "missing_conversation" else conversation)
     mocker.patch.object(runner, "validate_selected_model")
+    mocker.patch.object(runner, "_bound_agent_deleted", return_value=False)
     mocker.patch.object(runner.automation_conversation_adapter, "append_run_prompt", return_value={
         "user_message_id": 5, "assistant_message_index": 7, "history": [],
     })

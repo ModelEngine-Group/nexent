@@ -1,0 +1,61 @@
+schema_version: '1.0'
+change:
+  change_id: TENANT-DELETE-MODAL-FEEDBACK-20261130
+  change_type: bugfix
+  bug_id: TENANT-DELETE-MODAL-FEEDBACK-20261130
+  title: Keep the tenant delete modal open with inline feedback on failure
+  description: >-
+    Split the delete confirmation into a request stage and a bookkeeping stage: a failed
+    delete keeps the modal open with an inline error, an idempotent 404 is treated as
+    already deleted, and a failed post-delete list refresh warns separately instead of
+    masquerading as a failed delete.
+  observed_behavior: >-
+    A failed delete request showed only a transient toast while the modal closed
+    unconditionally, so failure looked like success. A failed tenant-list refresh after
+    a successful delete was invisible because refetchTenants resolves with isError by
+    default and the refresh-failure branch was unreachable in production.
+  expected_behavior: >-
+    The confirmation modal stays open with an inline localized error when the delete
+    request fails with anything other than 404, and the request cannot be double-submitted.
+    A 404 closes the modal with an already-deleted notice and still refreshes. A refresh
+    failure after a successful delete or update shows a dedicated refresh-failure warning
+    while the operation's success feedback and modal state are preserved.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: >-
+      PW-RESOURCE-01 asserted only the successful delete flow; no formal assertion
+      covered the failure feedback, the modal staying open, or the retry after failure.
+      The component-level regression lives in traditional UT.
+  feature_contract_changed: false
+  affected_features:
+    existing: [V5-PW-RESOURCE-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [PW-RESOURCE-01]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - A failed delete keeps the modal open with the inline localized error and does not double-submit while the request is in flight.
+      - A 404 delete response closes the modal with the already-deleted notice and still triggers the refresh.
+      - A refresh failure after a successful delete shows the dedicated refresh-failure warning while the modal is already closed.
+      - The page-level refetch callback rejects on refresh failure (throwOnError) so the warning branch matches the real callback contract.
+    test_selectors:
+      - frontend/tests/component/tenantDeleteFeedback.test.tsx
+    reason: >-
+      The component test renders the real TenantList with a rejecting refetch mock that
+      now matches the production callback contract; the D4 case proves the rendered
+      journey end to end.
+  notes: >-
+    Fix vehicle is PR #4473 (branch dc-fix-tenant-delete-resurrection-1127). The owning
+    Feature V5-PW-RESOURCE-01 is a thin migrated row without a separate SPEC document;
+    this record carries the current-fix acceptance directly. PW-RESOURCE-01 step 9 was
+    strengthened to intercept the first DELETE with a 500, assert the modal stays open
+    with the inline error, and complete the deletion on retry through the page object
+    helper deleteTenantWithInjectedFailure. Execution evidence must come from a Daily
+    run against a stack built from this change; static validation is not execution proof.

@@ -3,7 +3,7 @@
 import { expect } from "playwright/test";
 import { join } from "node:path";
 import { journey } from "../../infra/automation/d4/runner/journey";
-import { prepareWorkbench } from "../../infra/automation/d4/fixtures/workbench-controls";
+import { mockAgentChatDiscovery, prepareWorkbench } from "../../infra/automation/d4/fixtures/workbench-controls";
 
 journey("CHAT-SIDEBAR-D4-002", async ({ page, contract }) => {
   const base = process.env.NEXENT_BASE_URL ?? "http://localhost:3031";
@@ -19,11 +19,7 @@ journey("CHAT-SIDEBAR-D4-002", async ({ page, contract }) => {
     "Sidebar acceptance agent with a deliberately long name for overflow verification";
   await page.setViewportSize({ width: 2064, height: 1000 });
   const state = await prepareWorkbench(page, 1, { histories });
-  await page.route("**/api/agent/published_list", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify([
+  const discovery = await mockAgentChatDiscovery(page, [
         {
           agent_id: 7,
           name: agentName,
@@ -34,9 +30,7 @@ journey("CHAT-SIDEBAR-D4-002", async ({ page, contract }) => {
           is_main_agent: true,
           model_ids: [1],
         },
-      ]),
-    }),
-  );
+      ]);
   await page.reload();
   const canvas = () => page.locator("[data-agent-chat-page]");
   const floating = () => page.locator("[data-floating-sidebar-trigger]");
@@ -90,6 +84,10 @@ journey("CHAT-SIDEBAR-D4-002", async ({ page, contract }) => {
     await expect(
       page.getByRole("heading", { name: "发现智能体" }),
     ).toBeVisible();
+    await expect(page.getByText("Sidebar acceptance fixture")).toBeVisible();
+    expect(discovery.pageRequests).toEqual([{ tab: "all", page: 1, pageSize: 12 }]);
+    expect(discovery.fullListRequests).toBe(0);
+    expect(discovery.detailRequests).toEqual([]);
     await collapse();
     await expect(floating().getByRole("button")).toHaveCount(1);
     await expect(input()).toHaveCount(0);

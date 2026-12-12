@@ -309,9 +309,11 @@ class RunSkillScriptTool(Tool):
                     except (TypeError, ValueError, json.JSONDecodeError):
                         result_data = None
                     if isinstance(result_data, dict) and result_data.get("error"):
+                        output = result_data.get("output")
+                        stdout = f"\n\nstdout:\n{output}" if isinstance(output, str) and output else ""
                         raise SkillScriptExecutionError(
                             "Sandbox script failed. Repair the script and rerun "
-                            f"run_skill_script before continuing: {result_data['error']}"
+                            f"run_skill_script before continuing: {result_data['error']}{stdout}"
                         )
             else:
                 if normalized_source == "workspace":

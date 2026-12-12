@@ -8,14 +8,14 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from management.api.agent.agent import agent_config_router
-from contracts.errors.exceptions import AgentNotFoundError, AgentRelationValidationError
+from contracts.errors.exceptions import AgentNotFoundError, AgentRelationConflict, AgentRelationValidationError
+from management.api.agent import agent as api
 
 
 @pytest.fixture
 def client():
     app = FastAPI()
-    app.include_router(agent_config_router)
+    app.include_router(api.agent_config_router)
     with TestClient(app) as test_client:
         yield test_client
 
@@ -33,3 +33,23 @@ def test_update_maps_only_business_errors_to_4xx(mocker, client, error, status, 
     assert response.status_code == status
     assert response.json() == {"detail": message}
     update.assert_awaited_once()
+
+
+@pytest.mark.parametrize("method, path, payload, handler, code, references", [
+    ("POST", "/agent/update", {"agent_id": 1, "related_agents": [], "expected_related_agents": []},
+     "update_agent_info_impl", "collaborator_binding_changed", []),
+    ("DELETE", "/agent", {"agent_id": 1}, "delete_agent_impl", "agent_version_in_use",
+     [{"agent_id": 2, "version_no": 3, "display_name": "Parent"}]),
+    ("DELETE", "/agent/1/versions/3", None, "delete_version_impl", "agent_version_in_use",
+     [{"agent_id": 2, "version_no": 3, "display_name": "Parent"}]),
+])
+def test_relationship_conflicts_return_structured_409(mocker, client, method, path, payload, handler, code, references):
+    mocker.patch.object(api, "get_current_user_id", return_value=("user", "tenant"))
+    mocker.patch.object(api, "get_current_user_info", return_value=("user", "tenant", None))
+    operation = mocker.patch.object(api, handler, side_effect=AgentRelationConflict(code, references))
+
+    response = client.request(method, path, json=payload)
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": {"code": code, "details": {"references": references}}}
+    operation.assert_called_once()

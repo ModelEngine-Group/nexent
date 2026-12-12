@@ -80,19 +80,12 @@ journey("PW-SHARE-01", async (context) => {
         await expect(turns.nth(1)).not.toBeChecked();
         await page
           .getByRole("region", { name: "分享对话" })
-          .getByRole("button", { name: "取消", exact: true })
-          .click();
-        const title = await chat.currentThreadTitle();
-        await page
-          .getByRole("button", { name: `${title} 的会话操作`, exact: true })
-          .click();
-        await page
-          .getByRole("menuitem", { name: "分享对话", exact: true })
-          .click();
+          .getByRole("checkbox", { name: "全选", exact: true })
+          .check();
         await expect(turns.nth(0)).toBeChecked();
         await expect(turns.nth(1)).toBeChecked();
         await turns.nth(1).uncheck();
-        return "verified history all-turn and answer single-turn defaults; excluded the second turn";
+        return "verified the answer's single-turn default, selected all turns, then excluded the second turn";
       },
       async () => {
         const [response] = await Promise.all([

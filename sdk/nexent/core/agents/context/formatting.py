@@ -85,18 +85,29 @@ def _format_tools_description(
             inputs = tool.get("inputs", "")
             output_type = tool.get("output_type", "")
             source = tool.get("source", "local")
-        inputs = _localize_schema_descriptions(inputs, language)
         source_marker = " [MCP]" if source == "mcp" else ""
         lines.append(f"- {name}{source_marker}: {desc}")
         if source == "mcp":
             lines.append("   " + render_prompt_text(labels["mcp_call_guidance"], {"name": name}))
-        lines.extend([
-            f"   {labels['input_label']}: {inputs}",
-            f"   {labels['output_label']}: {output_type}",
-        ])
+        lines.extend(_format_tool_contract(inputs, output_type, labels, language))
     guide = "file_url_guide_manager" if is_manager else "file_url_guide_worker"
     lines.extend(["", labels[guide]])
     return "\n".join(lines)
+
+def _format_tool_contract(inputs, output_type, labels, language):
+    inputs = _localize_schema_descriptions(inputs, language)
+    return [
+        f"   {labels['input_label']}: {inputs}",
+        f"   {labels['output_label']}: {output_type}",
+    ]
+
+
+def _append_subagent_contract(lines, agent, labels, language):
+    if isinstance(agent, dict) and "inputs" in agent:
+        lines.extend(_format_tool_contract(agent["inputs"], agent.get("output_type", ""), labels, language))
+        if agent.get("call_example"):
+            lines.extend(["", agent["call_example"], ""])
+
 
 def _format_worker_agents_description(
     worker_agents: Dict[str, Any],
@@ -105,11 +116,13 @@ def _format_worker_agents_description(
     """Format authorized worker agents with SDK-owned calling guidance."""
     if not worker_agents:
         return ""
-    labels = load_prompt(language, "agent/context_sections")["worker_agents"]
+    sections = load_prompt(language, "agent/context_sections")
+    labels = sections["worker_agents"]
     lines = [labels["heading"], labels["intro"]]
     for name, agent in worker_agents.items():
         desc = agent.description if hasattr(agent, "description") else agent.get("description", "")
         lines.append(f" - {name}: {desc}")
+        _append_subagent_contract(lines, agent, sections["tools"], language)
     lines.extend(["", labels["guidance"]])
     return "\n".join(lines)
 
@@ -120,7 +133,8 @@ def _format_external_agents_description(
     """Format authorized external agents with SDK-owned calling guidance."""
     if not external_a2a_agents:
         return ""
-    labels = load_prompt(language, "agent/context_sections")["external_agents"]
+    sections = load_prompt(language, "agent/context_sections")
+    labels = sections["external_agents"]
     lines = [labels["heading"]]
     lines.append(labels["intro"])
     for agent in external_a2a_agents.values():
@@ -132,5 +146,6 @@ def _format_external_agents_description(
         desc = agent.description if hasattr(agent, "description") else agent.get("description", "")
         label = name if display_name == name else f"{name} ({display_name})"
         lines.append(f" - {label}: {desc}")
+        _append_subagent_contract(lines, agent, sections["tools"], language)
     lines.extend(["", labels["guidance"]])
     return "\n".join(lines)

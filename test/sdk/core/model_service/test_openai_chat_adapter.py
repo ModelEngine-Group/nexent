@@ -90,8 +90,40 @@ def test_prepare_exact_profile_parameters_roles_and_media_without_mutation(profi
         {"role": "user", "content": media},
     ]
     assert body["enable_thinking"] is False
+    assert {"reasoning_effort", "thinking_budget", "max_tokens"}.isdisjoint(body)
     assert req.messages[1].content_parts == media
     assert "api_key" not in body
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_system_instructions_are_combined_before_conversation_messages(profile, stream):
+    roles_and_text = [
+        ("user_input", "Earlier question"),
+        ("platform_instruction", "Platform rules"),
+        ("assistant_history", "Earlier answer"),
+        ("application_instruction", "Agent instructions"),
+        ("user_input", "Latest question"),
+    ]
+    req = request(
+        profile,
+        stream=stream,
+        messages=[
+            ModelMessage(semantic_role=role, content_parts=[{"type": "text", "text": text}])
+            for role, text in roles_and_text
+        ],
+    )
+    original = req.model_dump()
+
+    body = json.loads(OpenAIChatAdapter().prepare_http_request(req, profile).body_bytes)
+
+    assert body["messages"] == [
+        {"role": "system", "content": "Platform rules\n\nAgent instructions"},
+        {"role": "user", "content": "Earlier question"},
+        {"role": "assistant", "content": "Earlier answer"},
+        {"role": "user", "content": "Latest question"},
+    ]
+    assert body["stream"] is stream
+    assert req.model_dump() == original
 
 
 def test_multiple_text_parts_and_cache_metadata_remain_distinct(profile):

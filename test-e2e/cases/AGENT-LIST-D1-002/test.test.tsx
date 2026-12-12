@@ -71,7 +71,7 @@ const publishedAgent = {
   name: "health_agent",
   display_name: "健康小助手",
   description: "一个专业、全面的健康咨询智能体，提供可靠、实用的健康信息。",
-  tags: ["医疗"],
+  tags: ["医疗", "研发", "金融", "教育", "行政"],
   create_time: "2026-01-23T12:00:00",
   update_time: "2026-02-04T09:30:00",
   current_version_no: 2,
@@ -96,6 +96,10 @@ describe("[AGENT-LIST-D1-002] measured Agent card metadata and callbacks", () =>
     ).toBeInTheDocument();
     expect(screen.getByText(publishedAgent.description)).toBeInTheDocument();
     expect(screen.getByText("医疗")).toBeInTheDocument();
+    expect(screen.getByText("研发")).toBeInTheDocument();
+    expect(screen.getByText("金融")).toBeInTheDocument();
+    expect(screen.getByText("+2")).toHaveAttribute("title", "教育, 行政");
+    expect(screen.queryByText("教育")).not.toBeInTheDocument();
     expect(screen.getByText("更新于2026-02-04")).toBeInTheDocument();
     expect(screen.queryByText("创建于2026-01-23")).not.toBeInTheDocument();
     expect(screen.getByTestId("agent-card-status")).toHaveTextContent("已上线");

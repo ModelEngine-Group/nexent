@@ -16,6 +16,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from infrastructure.rdb.client import get_db_session
 from management.db.models import SkillInfo, SkillToolRelation, SkillInstance, ToolInfo
+from management.db.skill.catalog import retire_inactive_skill_listings
 from infrastructure.rdb.orm import filter_property, as_dict
 from management.utils.serialization import convert_list_to_string, convert_string_to_list
 from management.utils.skill_params import strip_params_comments_for_db
@@ -137,9 +138,9 @@ def create_or_update_skill_by_skill_info(
         return as_dict(skill_instance)
 
 
-def query_skill_instances_by_agent_id(agent_id: int, tenant_id: str, version_no: int = 0):
+def query_skill_instances_by_agent_id(agent_id: int, tenant_id: str, version_no: int = 0, *, db_session=None):
     """Query all SkillInstance for an agent (regardless of enabled status)."""
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         query = session.query(SkillInstance).filter(
             SkillInstance.tenant_id == tenant_id,
             SkillInstance.agent_id == agent_id,
@@ -386,6 +387,7 @@ def _to_dict(skill: SkillInfo, *, include_content: bool = True) -> Dict[str, Any
         "config_schemas": skill.config_schemas,
         "config_values": skill.config_values,
         "source": skill.source,
+        "source_repository_id": skill.source_repository_id,
         "group_ids": convert_string_to_list(skill.group_ids),
         "ingroup_permission": skill.ingroup_permission,
         "created_by": skill.created_by,
@@ -446,6 +448,7 @@ def list_skill_mount_summaries(tenant_id: str) -> List[Dict[str, Any]]:
             .order_by(SkillInfo.create_time.desc(), SkillInfo.skill_id.desc())
             .all()
         )
+        # Omitting the deferred content here avoids a lazy query per Skill.
         return [_to_dict(skill, include_content=False) for skill in skills]
 
 
@@ -474,6 +477,17 @@ def list_skill_permission_summaries(tenant_id: str) -> List[Dict[str, Any]]:
             }
             for row in rows
         ]
+
+
+def get_skill_visibility_metadata(skill_name: str, tenant_id: str) -> Optional[Dict[str, Any]]:
+    """Return only the tenant of an active Skill in the requested scope."""
+    with get_db_session() as session:
+        row = (
+            session.query(SkillInfo.tenant_id)
+            .filter(SkillInfo.skill_name == skill_name, SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag != "Y")
+            .first()
+        )
+        return {"tenant_id": row.tenant_id} if row is not None else None
 
 
 def get_skill_by_name(skill_name: str, tenant_id: str) -> Optional[Dict[str, Any]]:
@@ -585,6 +599,7 @@ def create_skill(skill_data: Dict[str, Any], tenant_id: str) -> Dict[str, Any]:
             config_schemas=_params_value_for_db(skill_data.get("config_schemas")),
             config_values=_params_value_for_db(skill_data.get("config_values")),
             source=skill_data.get("source", "custom"),
+            source_repository_id=skill_data.get("source_repository_id"),
             group_ids=(
                 convert_list_to_string(skill_data.get("group_ids"))
                 if isinstance(skill_data.get("group_ids"), list)
@@ -616,7 +631,6 @@ def create_skill(skill_data: Dict[str, Any], tenant_id: str) -> Dict[str, Any]:
                 )
                 session.add(rel)
 
-        session.commit()
 
         result = _to_dict(skill)
         result["tool_ids"] = tool_ids
@@ -794,6 +808,7 @@ def delete_skill(skill_name: str, tenant_id: str, updated_by: Optional[str] = No
         skill = (
             session.query(SkillInfo)
             .filter(SkillInfo.skill_name == skill_name, SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag != "Y")
+            .with_for_update()
             .first()
         )
 
@@ -810,7 +825,9 @@ def delete_skill(skill_name: str, tenant_id: str, updated_by: Optional[str] = No
             SkillInstance.skill_id == skill_id, SkillInstance.delete_flag != "Y"
         ).update({SkillInstance.delete_flag: "Y", "updated_by": updated_by})
 
-        session.commit()
+        retire_inactive_skill_listings(
+            skill_id, tenant_id, user_id=updated_by, db_session=session, include_pending_review=True
+        )
         return True
 
 

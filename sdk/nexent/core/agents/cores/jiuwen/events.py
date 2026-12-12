@@ -74,6 +74,7 @@ class JiuwenEventAdapter:
         self._lock = threading.RLock()
         self.capacity_provider = capacity_provider
         self.artifact_output = False
+        self._artifact_attempt_id = None
         self.waiting_for_input = False
 
     def _capacity(self):
@@ -99,13 +100,22 @@ class JiuwenEventAdapter:
         self.blocks.append({"id": uuid.uuid4().hex, "text": "", "reasoning": "", "started": time.monotonic(),
                             "filters": {"text": PublicTextFilter(), "reasoning": PublicTextFilter()},
                             "received": set()})
+        if self.artifact_output:
+            self._artifact_attempt_id = self.blocks[-1]["id"]
+            self.output(ProcessType.MODEL_ATTEMPT_CONTROL, phase="begin", attempt_id=self._artifact_attempt_id)
+
+    def _end_artifact_attempt(self, phase):
+        if self._artifact_attempt_id is not None:
+            self.output(ProcessType.MODEL_ATTEMPT_CONTROL, phase=phase, attempt_id=self._artifact_attempt_id)
+            self._artifact_attempt_id = None
 
     def _model_text(self, block, key, text, kind):
         block["received"].add(key)
         visible = text if self.artifact_output and key == "text" else block["filters"][key].push(text)
         block[key] += visible
         if visible:
-            self.output(kind, visible, block_id=block["id"], phase="partial")
+            attempt = {"attempt_id": self._artifact_attempt_id} if self._artifact_attempt_id is not None else {}
+            self.output(kind, visible, block_id=block["id"], phase="partial", **attempt)
 
     def model_event(self, event):
         if event.type == "error":
@@ -142,6 +152,7 @@ class JiuwenEventAdapter:
 
     def record_error(self, error):
         self.last_error = error
+        self._end_artifact_attempt("rollback")
         if self.blocks and not self.blocks[-1].get("observed"):
             block = self.blocks[-1]
             block["observed"] = True
@@ -224,7 +235,10 @@ class JiuwenEventAdapter:
     def error(self, category, *, reason=None):
         return protocol_error(category, request_id=self.turn_id, lang=getattr(self.observer, "lang", "en"), reason=reason)
 
-    def finish(self, status="completed", error=None):
+    def answer_preview(self, text, step_id):
+        self.output(ProcessType.FINAL_ANSWER, text, step_id=step_id, answer_phase="delta", answer_preview=True)
+
+    def finish(self, status="completed", error=None, *, previewed=False):
         if self.result is not None:
             return self.result
         error = error or self.last_error
@@ -244,7 +258,7 @@ class JiuwenEventAdapter:
         if error is not None:
             error = public_error(error, getattr(self.observer, "lang", "en"))
         final_ids = []
-        if status == "completed" and not self.waiting_for_input:
+        if status == "completed" and not self.waiting_for_input and not previewed:
             matching = next((b for b in reversed(self.blocks) if b["text"].strip() == self.final_answer), None)
             if matching is None:
                 matching = {"id": uuid.uuid4().hex, "text": self.final_answer}
@@ -257,7 +271,8 @@ class JiuwenEventAdapter:
                         else error.category if error else "JIUWEN_EXECUTION_FAILED"),
             final_content=(self.final_answer or "") if status == "completed" else "", final_block_ids=final_ids,
             error=error if status != "completed" else None)
-        if status == "completed" and not self.waiting_for_input:
+        self._end_artifact_attempt("commit" if status == "completed" else "rollback")
+        if status == "completed" and not self.waiting_for_input and not previewed:
             self.observer.add_message(self.agent_name, ProcessType.FINAL_ANSWER, self.final_answer)
         self.output(ProcessType.RUN_TERMINAL, result.model_dump_json(), **result.model_dump(exclude={"turn_id"}))
         self.result = result

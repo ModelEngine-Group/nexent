@@ -15,7 +15,7 @@ The conversation and chat API provides complete conversation lifecycle managemen
 | **Automation task query** | List scheduled automation tasks of the current user and query task details |
 | **File download** | Download conversation attachments or knowledge base files, in presigned-URL or byte-stream mode |
 
-> For other capabilities (such as API Key management, Agent discovery, knowledge base management, A2A protocol, etc.), see subsequent chapters or [API Overview](./overview).
+> For other capabilities (such as Agent discovery, model listing, API Key management, health check, file fetching, knowledge base management, and the A2A protocol), see [Other Available Endpoints](#other-available-endpoints) below.
 
 ## Authentication
 
@@ -35,6 +35,10 @@ Carry the `Authorization` field in the request header:
 ```http
 Authorization: Bearer {access_key}
 ```
+
+> The platform reserves signature authentication via `X-Access-Key` / `X-Timestamp` / `X-Signature` (AK/SK), which is not enabled by default; use Bearer Token for northbound calls.
+>
+> Northbound endpoints are rate-limited by default to 120 requests per tenant per minute (`NORTHBOUND_RATE_LIMIT_PER_MINUTE`), adjustable or disableable in the deployment configuration (`NORTHBOUND_RATE_LIMIT_ENABLED`); exceeding the limit returns `429 RATE_LIMIT_EXCEEDED`.
 
 ### Example Request
 
@@ -118,12 +122,14 @@ POST /nb/v1/chat/run
 | `agent_name` | string | Yes | Target Agent name |
 | `query` | string | Yes | User input content |
 | `conversation_id` | integer | No | Existing conversation ID; if not provided, create new conversation |
-| `attachments` | array | No | Attachment list (S3 URLs or attachment metadata objects) |
+| `attachments` | array | No | Attachment list; accepts the `object_name` returned by the upload endpoint, `/nexent/...` or `s3://...` paths, or attachment objects containing `object_name` |
 | `model_id` | integer | No | Model ID (overrides Agent default model) |
 | `final_answer_mode` | string | No | Defaults to `complete`: one full root Agent `final_answer`; use `delta` to retain incremental answer events |
 | `metadata` | object | No | Runtime metadata (visible to Agent) |
 | `meta_data` | object | No | Audit metadata (recorded only, not exposed to Agent) |
 | `tool_params` | object | No | Tool parameter overrides |
+| `stream_cursor` | boolean | No | Defaults to `false`; when `true`, the response stream carries SSE event IDs for reconnectable runs |
+| `replay_cursor` | string | No | Resume the response stream from a given SSE event ID without starting a new run (≤ 64 characters) |
 
 ### Request Headers
 
@@ -156,7 +162,7 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
   -d '{
     "agent_name": "data-analyst",
     "query": "Please analyze this sales report",
-    "attachments": ["s3://nexent/attachments/user123/20260609_report.pdf"],
+    "attachments": ["attachments/user123/20260609_report.pdf"],
     "metadata": {"project_id": "P001", "manager": "Alice"},
     "meta_data": {"source": "crm", "ticket_id": "INC-1001"}
   }'
@@ -278,7 +284,7 @@ There are at most five questions, using `text`, `single_choice`, or `multiple_ch
 Combine the questions, readable option labels, and any additional text into an ordinary query using the actual conversation ID:
 
 ```bash
-curl -N 'https://your-nexent-domain.com/api/nb/v1/chat/run' \
+curl -N 'https://your-nexent-domain.com/nb/v1/chat/run' \
   -H "Authorization: Bearer ${NEXENT_API_KEY}" \
   -H 'Content-Type: application/json' \
   -d '{"conversation_id":123,"agent_name":"general-assistant","query":"Answers to the previous questions: the notice is for the internal team, specifically the engineering department."}'
@@ -320,22 +326,32 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/attachments/upload" \
 
 ```json
 {
+  "message": "Processed 2 files",
+  "requestId": "req-uuid-here",
+  "summary": {"total": 2, "uploaded": 2, "failed": 0},
   "files": [
     {
-      "filename": "report.pdf",
-      "s3_url": "s3://nexent/attachments/user123/report.pdf",
-      "size": 1024000
+      "object_name": "attachments/user123/report.pdf",
+      "name": "report.pdf",
+      "type": "file",
+      "size": 1024000,
+      "url": "/nexent/attachments/user123/report.pdf",
+      "description": ""
     },
     {
-      "filename": "diagram.png",
-      "s3_url": "s3://nexent/attachments/user123/diagram.png",
-      "size": 524288
+      "object_name": "attachments/user123/diagram.png",
+      "name": "diagram.png",
+      "type": "image",
+      "size": 524288,
+      "url": "/nexent/attachments/user123/diagram.png",
+      "description": ""
     }
   ]
 }
 ```
 
-Use the returned `s3_url` as the value of the `attachments` field in the `/nb/v1/chat/run` API.
+- `type`: `image` for image files, `file` otherwise; some responses may carry a `presigned_url` field
+- Use the returned `object_name` (or `url`) as the value of the `attachments` field in the `/nb/v1/chat/run` API
 
 ## Stop Conversation
 
@@ -384,20 +400,23 @@ GET /nb/v1/conversations/{conversation_id}
 
 ```json
 {
-  "conversation_id": 123,
-  "title": "Sales Data Analysis",
-  "messages": [
-    {
-      "role": "user",
-      "content": "Please analyze this month's sales data",
-      "timestamp": "2026-08-30T10:00:00Z"
-    },
-    {
-      "role": "assistant",
-      "content": "Based on your sales data, this month's sales increased 15% compared to last month...",
-      "timestamp": "2026-08-30T10:00:05Z"
-    }
-  ]
+  "message": "success",
+  "data": {
+    "conversation_id": 123,
+    "history": [
+      {
+        "role": "user",
+        "content": "Please analyze this month's sales data",
+        "minio_files": []
+      },
+      {
+        "role": "assistant",
+        "content": "Based on your sales data, this month's sales increased 15% compared to last month...",
+        "minio_files": []
+      }
+    ]
+  },
+  "requestId": "req-uuid-here"
 }
 ```
 
@@ -413,22 +432,32 @@ GET /nb/v1/conversations
 
 ```json
 {
-  "conversations": [
+  "message": "success",
+  "data": [
     {
       "conversation_id": 123,
-      "title": "Sales Data Analysis",
-      "create_time": "2026-08-30T10:00:00Z",
-      "update_time": "2026-08-30T10:30:00Z"
+      "conversation_title": "Sales Data Analysis",
+      "agent_id": 7,
+      "chat_mode": "execution",
+      "create_time": 1760000000000,
+      "update_time": 1760001800000,
+      "last_activity_time": 1760001800000
     },
     {
       "conversation_id": 124,
-      "title": "Customer Profile Analysis",
-      "create_time": "2026-08-30T14:00:00Z",
-      "update_time": "2026-08-30T14:20:00Z"
+      "conversation_title": "Customer Profile Analysis",
+      "agent_id": 7,
+      "chat_mode": "execution",
+      "create_time": 1760014400000,
+      "update_time": 1760015600000,
+      "last_activity_time": 1760015600000
     }
-  ]
+  ],
+  "requestId": "req-uuid-here"
 }
 ```
+
+> `create_time` / `update_time` / `last_activity_time` are **epoch millisecond** timestamps; the list is ordered by most recent activity.
 
 ## Generate Conversation Title
 
@@ -444,6 +473,7 @@ POST /nb/v1/generate_title
 |-----------|------|----------|-------------|
 | `conversation_id` | integer | Yes | Conversation ID |
 | `question` | string | Yes | Initial question (used to generate title) |
+| `model_id` | integer | No | Model ID (overrides default model) |
 
 ### Request Example
 
@@ -461,7 +491,9 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/generate_title" \
 
 ```json
 {
-  "title": "Q3 Regional Sales Performance Analysis"
+  "message": "success",
+  "data": "Q3 Regional Sales Performance Analysis",
+  "requestId": "req-uuid-here"
 }
 ```
 
@@ -1034,6 +1066,29 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/monitoring/models/refresh" \
   -d '{"start_date": "2026-11-20", "end_date": "2026-11-27"}'
 ```
 
+## Other Available Endpoints
+
+Beyond the conversation and chat APIs, the northbound API also provides the following capabilities (all paths are prefixed with `/nb/v1`):
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/nb/v1/health` | GET | Health check |
+| `/nb/v1/agents` | GET | List callable Agents |
+| `/nb/v1/agents/{agent_name}` | GET | Query details of a specific Agent |
+| `/nb/v1/agents/{agent_name}/knowledge-bases` | GET | Query knowledge bases associated with an Agent |
+| `/nb/v1/models` | GET | List available models |
+| `/nb/v1/api-keys/refresh` | POST | Refresh an API Key |
+| `/nb/v1/api-keys` | DELETE | Revoke an API Key |
+| `/nb/v1/api-users/batch` | POST | Batch-create northbound caller accounts |
+| `/nb/v1/file/fetch?presigned_url=...` | GET | Proxy-fetch file content via a presigned URL (for object storage reachable only from the container network; verified by signature, no API Key required) |
+| `/nb/v1/knowledge/*` | — | Knowledge base asset APIs (indices, chunks, hybrid search, file upload/download), restricted to the asset-owner tenant |
+
+The A2A service additionally supports:
+
+- `GET /nb/a2a/{endpoint_id}/tasks/{task_id}`: query a task by ID (with a `historyLength` parameter for history)
+- JSON-RPC methods: `SendStreamingMessage` (streaming), `GetTask`
+- Agent Card supports ETag / `If-None-Match` negotiation; cache hits return `304`
+
 ## Error Codes
 
 Business errors use the three-field envelope `{code, message, status, requestId}`. `code` is a stable string; clients should branch on `code` first and use the HTTP status code only as a fallback.
@@ -1079,7 +1134,7 @@ upload_response = requests.post(
     files={"files": open("sales-data.csv", "rb")}
 )
 upload_data = upload_response.json()
-s3_url = upload_data["files"][0]["s3_url"]
+object_name = upload_data["files"][0]["object_name"]
 
 # 2. Start conversation (streaming response)
 with requests.post(
@@ -1088,7 +1143,7 @@ with requests.post(
     json={
         "agent_name": "data-analyst",
         "query": "Analyze this sales data and find key trends",
-        "attachments": [s3_url],
+        "attachments": [object_name],
         "metadata": {"project_id": "Q3-REPORT"},
         "meta_data": {"source": "etl-pipeline", "batch_id": "B001"}
     },
@@ -1159,15 +1214,11 @@ If a parameter name not supported by the tool is passed in `tool_params`, it ret
 
 ### Q: Must attachments be uploaded first?
 
-Yes, attachments need to be uploaded first via `/nb/v1/chat/attachments/upload` to get `s3_url`, which is then passed to the conversation API via the `attachments` field.
+Yes, attachments need to be uploaded first via `/nb/v1/chat/attachments/upload` to get `object_name`, which is then passed to the conversation API via the `attachments` field.
 
 ### Q: How to access in local development environment?
 
-| Deployment Method | Path Prefix |
-|------------------|--------------|
-| Docker deployment | Replace with `http://localhost:5013/nb/v1` |
-| Kubernetes deployment | Replace with `http://localhost:30013/nb/v1` |
-| Production | Replace with actual server domain name or public IP |
+Append `/nb/v1` to the Web address, including any deployment prefix. For example, use `http://localhost:3000/nb/v1` if the UI opens at `http://localhost:3000/en/`, or `https://example.com/team/web/nb/v1` if it opens at `https://example.com/team/web/en/`.
 
 ### Q: How to upload multiple attachments?
 
@@ -1179,6 +1230,6 @@ Conversation histories are retained by default indefinitely unless users activel
 
 ## Related Resources
 
-- [API Overview](./overview) — Complete northbound API capability map
-- [Agent Export](./agents-export) — Agent configuration export and publish
-- [A2A Protocol Endpoints](./overview) — Agent-to-Agent communication standard
+- [Other Available Endpoints](#other-available-endpoints) — Agent discovery, models, API Key management, and other northbound capabilities
+- [Agent Publishing](./agents-publish) — Publish an Agent and obtain call credentials
+- [Agent Export](./agents-export) — Agent configuration export and import

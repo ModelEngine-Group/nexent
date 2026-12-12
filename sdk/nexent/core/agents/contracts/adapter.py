@@ -19,6 +19,10 @@ class AgentCoreAdapter(ABC):
         self.run_info = run_info
 
     @classmethod
+    def warmup(cls) -> None:
+        """Optionally load process-wide dependencies without allocating run resources."""
+
+    @classmethod
     @abstractmethod
     def capabilities(cls) -> frozenset[str]:
         """Return supported execution capabilities."""

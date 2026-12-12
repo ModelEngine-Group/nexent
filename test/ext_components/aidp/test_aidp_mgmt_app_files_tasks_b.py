@@ -41,12 +41,12 @@ class TestUploadTaskRetryEndpoint:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": [file_uuid]},
+                json={"retry_file_info": [{"file_uuid": file_uuid, "only_retry_graph": False}]},
             )
 
         assert response.status_code == HTTPStatus.OK
         assert response.json() == upstream_result
-        retry_docs.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", [file_uuid])
+        retry_docs.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", [{"file_uuid": file_uuid, "only_retry_graph": False}])
 
     def test_retry_requires_edit_permission(self):
         from ext_components.aidp.services import aidp_permission_service
@@ -72,7 +72,7 @@ class TestUploadTaskRetryEndpoint:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": ["00000000000040008000000000000003"]},
+                json={"retry_file_info": [{"file_uuid": "00000000000040008000000000000003", "only_retry_graph": False}]},
             )
         assert response.status_code == HTTPStatus.FORBIDDEN
         retry_docs.assert_not_called()
@@ -91,11 +91,11 @@ class TestUploadTaskRetryEndpoint:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": [first, second, first]},
+                json={"retry_file_info": [{"file_uuid": first, "only_retry_graph": False}, {"file_uuid": second, "only_retry_graph": False}, {"file_uuid": first, "only_retry_graph": False}]},
             )
 
         assert response.status_code == HTTPStatus.OK
-        retry_docs.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", [first, second])
+        retry_docs.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", [{"file_uuid": first, "only_retry_graph": False}, {"file_uuid": second, "only_retry_graph": False}])
 
     def test_retry_rejects_empty_uuid_list(self):
         from ext_components.aidp.services import aidp_permission_service
@@ -106,7 +106,7 @@ class TestUploadTaskRetryEndpoint:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": []},
+                json={"retry_file_info": []},
             )
         assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
 
@@ -124,7 +124,7 @@ class TestUploadTaskRetryEndpoint:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": ["00000000000040008000000000000003"]},
+                json={"retry_file_info": [{"file_uuid": "00000000000040008000000000000003", "only_retry_graph": False}]},
             )
 
         assert response.status_code == HTTPStatus.OK

@@ -46,15 +46,3 @@ export async function listOperationsResources(
   }
   return resources;
 }
-
-export async function listOperationsMcpTools(
-  serviceId: number,
-  signal?: AbortSignal
-): Promise<{ name: string }[]> {
-  const params = new URLSearchParams({ mcp_id: String(serviceId) });
-  const response = await fetchWithAuth(`${API_ENDPOINTS.mcp.tools}?${params}`, {
-    signal,
-  });
-  const { tools }: { tools: { name: string }[] } = await response.json();
-  return tools;
-}

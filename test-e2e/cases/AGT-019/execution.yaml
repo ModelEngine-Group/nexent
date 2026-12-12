@@ -10,7 +10,7 @@ implementations:
 - framework: pytest
   file: test-e2e/infra/automation/shared/case_evidence.py
   selector: AGT-019
-notes: Unknown targets may receive expiring cancellation signals, but not execution or business records.
+notes: The case verifies a missing numeric ID and creates and cleans its own inactive conversation.
 acceptance_bindings:
   AC-01: [test_agt_019]
 preparation:

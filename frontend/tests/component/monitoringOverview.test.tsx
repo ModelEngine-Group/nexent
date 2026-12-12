@@ -155,3 +155,67 @@ describe("Overview requests", () => {
     );
   });
 });
+
+describe("Overview trend empty states", () => {
+  const fetch = vi.mocked(fetchWithAuth);
+
+  // Regression (ops dashboard feedback): with a custom range holding no data,
+  // the MCP trend card rendered "—" (uncovered coverage) while the agent,
+  // model and skill cards showed the shared "no data" state. All four cards
+  // must use the same empty description.
+  it("shows the shared empty description for every trend card when the range has no data", async () => {
+    fetch.mockReset();
+    fetch.mockImplementation((url: unknown) => {
+      const path = String(url);
+      if (path.includes("mcp-tools/overview")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              coverage_state: "uncovered",
+              data: { calls_trend: [] },
+            })
+          )
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ data: [] })));
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const directories = {
+      tenant: "a",
+      mcpCatalog: { isError: false, isFetching: false },
+      mcpServiceCount: 0,
+      scope: { isError: false },
+      inventory: {
+        data: [agent, model],
+        isError: false,
+        isPending: false,
+        isFetching: false,
+      },
+    } as ComponentProps<typeof MonitoringOverview>["directories"];
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MonitoringOverview
+          userId="operator"
+          userTenant="a"
+          directories={directories}
+          canReadInventory
+          scopeLabel="tenant-a"
+          range={["2026-11-01", "2026-11-15"]}
+          dateControls={null}
+          dateLabel={null}
+        />
+      </QueryClientProvider>
+    );
+
+    for (const key of ["agentTrend", "modelTrend", "mcpTrend", "skillTrend"]) {
+      const title = await screen.findByText(
+        `ops.monitoring.overview.${key}`
+      );
+      const panel = title.closest("section")!;
+      expect(await within(panel).findByText("ops.empty")).toBeVisible();
+      expect(within(panel).queryByText("—")).not.toBeInTheDocument();
+    }
+  });
+});

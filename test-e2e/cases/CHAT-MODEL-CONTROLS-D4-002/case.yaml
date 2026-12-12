@@ -72,11 +72,16 @@ case:
       without discarding input/draft; no silent fallback. Missing permissions follow existing visibility/read-only rules and
       never permit a creator run; tenant changes do not retain another tenant's controls.
   - order: 5
-    action: At 908 by 608 CSS pixels in Chinese and English, select and reset a long effort label on an outlet with
-      no effort or sampling defaults. Open Advanced settings, restore sampling defaults and dismiss with Escape.
-    expected: The choice and reset labels are readable, the effort selector is at most 128 CSS pixels wide, and its
-      value agrees with the summary. The sampling panel, readable range placeholders and reset button fit inside
-      the viewport. After Escape the parent menu still allows effort selection.
+    action: At 908 by 608 CSS pixels in Chinese and English, select and clear a long effort label on an outlet with
+      no effort or sampling defaults. Open Advanced settings, set and clear a sampling value, then dismiss with Escape.
+      Compare the menu with short, longer and very long model names. Set and clear a thinking budget, test shorthand
+      against the model's range, and explicitly send a message with a 10K budget.
+    expected: The choice label is readable, the effort selector is at most 128 CSS pixels wide, and its
+      value agrees with the summary. The sampling panel, readable range placeholders and inline clear controls fit inside
+      the viewport. After Escape the parent menu still allows effort selection. The menu grows with the model name
+      up to 320 CSS pixels. Longer names are truncated and expose the full name on hover. Clearing a degree restores
+      its inherited value or shows the default label. The budget remains readable, rejects out-of-range shorthand, and
+      sends the 10K budget as the integer 10000.
   expected_results:
   - Candidate scope, thread isolation and existing reset/restore behavior remain correct across all entries.
   - Running/invalid states guard changes and recover after permitted cancel/reselection with original input and valid drafts

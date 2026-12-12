@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Button, Popover } from "antd";
+import { Popover } from "antd";
 import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ModelParameterSettingsControl } from "@/types/modelParameterSettings";
@@ -64,6 +64,7 @@ function ParameterLevel({
         schema={schema}
         disabled={disabled}
         showAllowedRange
+        allowClear={value !== undefined || (draft !== null && draft !== inheritedValue)}
         onChange={setDraft}
         onCommit={commit}
       />
@@ -183,11 +184,9 @@ export function ModelSamplingFields(
   }
 ) {
   const { t } = useTranslation();
-  const [resetVersion, setResetVersion] = useState(0);
   return (
     <>
       <ParameterLevel
-        key={`temperature-${resetVersion}`}
         label={t("workbench.controls.temperature", "温度")}
         value={control.value.temperature}
         inheritedValue={control.inheritedValue?.temperature}
@@ -196,17 +195,16 @@ export function ModelSamplingFields(
         onClear={() => {
           const next = { ...control.value };
           delete next.temperature;
-          control.onChange(next);
+          control.onChange(next, ["temperature"]);
         }}
         disabled={
           control.disabled || control.disabledFields?.includes("temperature")
         }
         onChange={(temperature) =>
-          control.onChange({ ...control.value, temperature })
+          control.onChange({ ...control.value, temperature }, ["temperature"])
         }
       />
       <ParameterLevel
-        key={`top-p-${resetVersion}`}
         label="Top P"
         value={control.value.top_p}
         inheritedValue={control.inheritedValue?.top_p}
@@ -215,28 +213,14 @@ export function ModelSamplingFields(
         onClear={() => {
           const next = { ...control.value };
           delete next.top_p;
-          control.onChange(next);
+          control.onChange(next, ["top_p"]);
         }}
         disabled={control.disabled || control.disabledFields?.includes("top_p")}
-        onChange={(top_p) => control.onChange({ ...control.value, top_p })}
+        onChange={(top_p) => control.onChange({ ...control.value, top_p }, ["top_p"])}
       />
       <p className="text-xs text-muted-foreground">
         {t("modelParams.samplingInheritanceHint")}
       </p>
-      <Button
-        size="small"
-        htmlType="button"
-        disabled={control.disabled}
-        onPointerDown={(event) => event.preventDefault()}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          control.onChange({ ...control.defaultValue });
-          setResetVersion((value) => value + 1);
-        }}
-      >
-        {t("workbench.controls.restore", "恢复默认")}
-      </Button>
     </>
   );
 }

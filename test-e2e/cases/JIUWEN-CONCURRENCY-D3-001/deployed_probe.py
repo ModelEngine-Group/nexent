@@ -8,6 +8,7 @@ import json
 import sys
 import threading
 import time
+import traceback
 from uuid import uuid4
 
 import httpx
@@ -41,6 +42,22 @@ def unpack(value):
     return value if isinstance(value, dict) else {}
 
 
+def successful_sandbox_children(events, child_ids):
+    calls = {
+        event["tool_call_id"]: event["invocation_id"]
+        for event in events
+        if event.get("type") == "tool"
+        and event.get("tool_name") in {"nexent_execute_python", "nexent_execute_block"}
+        and event.get("invocation_id") in child_ids and event.get("tool_call_id")
+    }
+    return {
+        calls[event["tool_call_id"]]
+        for event in events
+        if event.get("type") == "execution_logs" and event.get("is_error") is False
+        and event.get("tool_call_id") in calls
+    }
+
+
 def main():
     config = json.loads(sys.argv[1])
     source, model_id = int(config["source_agent_id"]), int(config["model_id"])
@@ -50,11 +67,11 @@ def main():
     prefix = "JIUWEN_CONCURRENCY_" + uuid4().hex
     with get_db_session() as session:
         draft = session.query(AgentInfo).filter_by(agent_id=source, version_no=0, delete_flag="N").one()
-        assert model_id in draft.model_ids
+        assert model_id in draft.model_ids, "The saved source does not bind the configured model"
         actor, tenant = draft.created_by, draft.tenant_id
         children = {row.selected_agent_id for row in session.query(AgentRelation).filter_by(
             parent_agent_id=source, version_no=draft.current_version_no or 0, delete_flag="N")}
-        assert len(children) == 3
+        assert len(children) == 3, "The published concurrency fixture must contain three distinct children"
         source_ids = children | {source}
         definitions = records(session, AgentInfo, AgentInfo.agent_id.in_(source_ids))
         outlet_ids = {identifier for row in definitions for identifier in row.get("model_ids") or []}
@@ -114,12 +131,14 @@ def main():
                 start_ids = {e["invocation_id"] for e in starts}
                 end_ids = {e["invocation_id"] for e in ends}
                 child_ids = {e["invocation_id"] for e in nested}
+                sandbox_children = successful_sandbox_children(events, child_ids)
                 child_statuses = [unpack(e["content"]).get("status") for e in ends]
                 payloads = [unpack(e["content"]) for e in starts]
                 final = "".join(str(e.get("content", "")) for e in events
                                 if e.get("type") == "final_answer" and not e.get("invocation_id"))
                 summary = {"slot": slot, "round": batch, "root_completed_answers": len(roots),
                            "child_statuses": child_statuses, "child_count": len(nested),
+                           "sandbox_children": len(sandbox_children),
                            "starts": len(starts), "ends": len(ends), "has_results": all(
                                value in final for value in config.get("expected_values", ["11", "22", "33"])),
                            "loop_errors": "bound to a different event loop" in str(events)}
@@ -128,6 +147,7 @@ def main():
                 assert len(roots) == 1 and roots[0].get("content"), "Root did not confirm a complete answer"
                 assert len(starts) == len(ends) == len(nested) == 3, "Extra or missing child attempt"
                 assert start_ids == end_ids == child_ids, "Invocation boundaries do not match"
+                assert sandbox_children == child_ids, "A completed child lacks a successful sandbox execution"
                 assert {e["agent_id"] for e in payloads} == children, "Unexpected child identity"
                 assert child_statuses == ["completed"] * 3, "A child failed before recovery"
                 assert not [e for e in events if e.get("type") == "error"], "Execution emitted an error"
@@ -166,8 +186,15 @@ def main():
         for batch in range(3):
             futures = [manager.submit("client", ManagedTaskSpec(task_name=f"probe-{batch}-{slot}", owner=__name__),
                                       invoke, slot, batch) for slot in range(2)]
+            deadline = time.monotonic() + 300
+            failures = []
             for execution in futures:
-                execution.future.result(timeout=300)
+                try:
+                    execution.future.result(timeout=max(0, deadline - time.monotonic()))
+                except Exception as error:
+                    failures.append(error)
+            if failures:
+                raise failures[0]
         report["status"] = "PASS"
     except Exception as error:
         report["failure_type"] = type(error).__name__
@@ -186,18 +213,29 @@ def main():
                 for active in tuple(clients):
                     active.close()
             drained = asyncio.run(manager.shutdown(timeout=10))
-            assert not drained.stuck_execution_ids
-            for cid in owned:
-                with get_db_session() as session:
-                    row = session.query(ConversationRecord).filter_by(conversation_id=cid).one()
-                    assert row.agent_id == source and row.created_by == actor and cid not in originals
-                assert client.delete(f"/conversation/{cid}").status_code == 200
+            report["cleanup_stuck_clients"] = len(drained.stuck_execution_ids)
+            if not drained.stuck_execution_ids:
+                for cid in owned:
+                    with get_db_session() as session:
+                        row = session.query(ConversationRecord).filter_by(conversation_id=cid).one()
+                        assert row.agent_id == source and row.created_by == actor and cid not in originals
+                    assert client.delete(f"/conversation/{cid}").status_code == 200
+                report["owned_conversations_cleaned"] = len(owned)
         with get_db_session() as session:
             report["source_unchanged"] = snapshot(session) == before
-        report["cleanup"] = manager.snapshot().active_count == 0
-        report["owned_conversations_cleaned"] = len(owned)
+        report["cleanup"] = not drained.stuck_execution_ids and manager.snapshot().active_count == 0
         print("CONCURRENCY_RESULT=" + json.dumps(report), flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        # Keep the failed fixture or cleanup phase in the case receipt without
+        # printing request bodies, tokens or raw database exception details.
+        frames = traceback.extract_tb(error.__traceback__)
+        location = next((frame for frame in reversed(frames) if frame.filename == "<stdin>"), frames[-1])
+        print("CONCURRENCY_PROBE_ERROR=" + json.dumps({
+            "error_type": type(error).__name__, "function": location.name, "line": location.lineno,
+        }), flush=True)
+        raise SystemExit(1) from error

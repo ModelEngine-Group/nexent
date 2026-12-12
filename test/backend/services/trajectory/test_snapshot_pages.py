@@ -6,7 +6,12 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from infrastructure.trace.trajectory_reader import TrajectoryReadBudgetExceeded
+
+from infrastructure.trace.trajectory_reader import (
+    PREVIEW_BYTES,
+    TrajectoryReadBudgetExceeded,
+    read_text,
+)
 from infrastructure.trace.trajectory_store import (
     CaptureIdentity,
     TrajectoryFileStore,
@@ -22,13 +27,22 @@ BODY = '中文😀\n"\\' * 2048
 
 @pytest.fixture
 def captured(tmp_path):
+    return capture(
+        tmp_path,
+        [
+            ("root", "AGENT", {"input.value": "query", "output.value": "answer"}),
+            ("first", "LLM", {"input.value": "query", "output.value": BODY}),
+            ("second", "LLM", {"input.value": "query", "output.value": "answer"}),
+        ],
+    )
+
+
+def capture(tmp_path, records, *, core_type="smolagents"):
     store = TrajectoryFileStore(tmp_path / "traces", authorize=lambda _: None)
     owner = CaptureIdentity("t", "u", "1", "7")
     run_id = str(uuid4())
     spans = []
-    for index, (name, kind) in enumerate(
-        (("root", "AGENT"), ("first", "LLM"), ("second", "LLM"))
-    ):
+    for index, (name, kind, bodies) in enumerate(records):
         attrs = {
             "tenant.id": "t",
             "nexent.owner_user_id": "u",
@@ -38,8 +52,7 @@ def captured(tmp_path):
             "nexent.trajectory_id": run_id,
             "openinference.span.kind": kind,
             "nexent.record_id": name,
-            "input.value": "query",
-            "output.value": BODY if index == 1 else "answer",
+            **bodies,
         }
         if index:
             attrs["nexent.parent_record_id"] = "root"
@@ -49,15 +62,15 @@ def captured(tmp_path):
                 "spanId": f"{index + 1:016x}",
                 "name": name,
                 "startTimeUnixNano": str(1_001_000_000 + index * 1_000_000),
-                "endTimeUnixNano": "1100000000",
+                "endTimeUnixNano": str(1_101_000_000 + index * 1_000_000),
                 "attributes": [
                     {"key": k, "value": {"stringValue": v}} for k, v in attrs.items()
                 ],
             }
         )
-    with store.start(owner, run_id, str(uuid4()), core_type="smolagents") as writer:
+    with store.start(owner, run_id, str(uuid4()), core_type=core_type) as writer:
         writer.append(
-            [{"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}],
+            [{"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]} for span in spans],
             batch_id=str(uuid4()),
             expected_offset=0,
         )
@@ -119,6 +132,64 @@ def test_selected_node_uses_frozen_snapshot_and_content_has_original_bytes(captu
     assert first["text"] + second["text"] == BODY
     assert second["complete"] and second["next_offset"] == len(BODY.encode())
     assert second["offset_unit"] == "utf8_bytes" and second["char_count"] == len(BODY)
+
+
+def test_large_cold_snapshot_reads_previews_only_for_selected_nodes(tmp_path, mocker):
+    long_body = "x" * PREVIEW_BYTES + " tail"
+    prefix = '中文😀\n"\\'
+    preview = prefix + "x" * (PREVIEW_BYTES - len(prefix.encode()) - 1)
+    late_output = preview + "😀尾部"
+    large_bodies = {
+        "input.value": "input " + long_body,
+        "output.value": "output " + long_body,
+        "nexent.reasoning.value": "reasoning " + long_body,
+        "nexent.raw.value": "raw " + long_body,
+    }
+    service, run_id = capture(
+        tmp_path,
+        [
+            ("root", "AGENT", {"input.value": "query", "output.value": "answer"}),
+            *((f"model-{i}", "LLM", large_bodies) for i in range(169)),
+            ("late", "LLM", {**large_bodies, "output.value": late_output}),
+        ],
+        core_type="jiuwen",
+    )
+    build = mocker.patch("ops.services.trajectory.service.build_nodes", wraps=build_nodes)
+    read = mocker.patch("ops.services.trajectory.service.read_text", wraps=read_text)
+
+    first = service.snapshot(ACTOR, "1", run_id, limit=1)
+
+    assert [node["id"] for node in first["nodes"]] == ["root"]
+    assert first["nodes"][0]["model_call_count"] == 170
+    assert first["next_cursor"] and first["coverage"]["complete"]
+    assert all(call.args[2] - call.args[1] < PREVIEW_BYTES for call in read.call_args_list)
+    read.reset_mock()
+
+    last = service.snapshot(
+        ACTOR, "1", run_id, snapshot_id=first["snapshot_id"], node_id="late", limit=1
+    )
+
+    assert build.call_count == 1
+    assert [node["id"] for node in last["nodes"]] == ["late"]
+    assert [node["id"] for node in last["context_nodes"]] == ["root"]
+    assert last["next_cursor"] is None
+    hydrated = [
+        call for call in read.call_args_list if call.args[2] - call.args[1] >= PREVIEW_BYTES
+    ]
+    assert len(hydrated) == 4
+    assert all(call.kwargs["limit"] == PREVIEW_BYTES for call in hydrated)
+
+    output = last["nodes"][0]["output"]
+    assert output["text"] == output["preview"] == preview
+    assert output["byte_count"] == len(late_output.encode())
+    assert output["char_count"] == len(late_output) and not output["complete"]
+    first_chunk = service.content(ACTOR, "1", output["content_id"], limit=7)
+    last_chunk = service.content(
+        ACTOR, "1", output["content_id"], offset=first_chunk["next_offset"], limit=32_768
+    )
+    assert first_chunk["text"] == "中文" and first_chunk["next_offset"] == 6
+    assert first_chunk["text"] + last_chunk["text"] == late_output
+    assert last_chunk["complete"] and last_chunk["next_offset"] == output["byte_count"]
 
 
 @pytest.mark.parametrize("limit", [0, 501])
@@ -207,7 +278,7 @@ def test_content_rejects_invalid_server_reference_coordinates(captured, change, 
 
 def test_unsupported_body_encoding_is_explicit(captured):
     service, _ = captured
-    assert service._body(None, None, None, None, {}, "input", {}) == {
+    assert service._body(None, None, None, None, {}, "input", {}, None, None) == {
         "availability": "unsupported_encoding",
         "text": None,
         "complete": False,

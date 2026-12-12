@@ -6,6 +6,7 @@ import { ApiError } from "@/services/api";
 
 const AUTOMATION_ERROR_KEYS: Record<string, string> = {
   AUTOMATION_ERROR: "agentAutomation.errors.generic",
+  AUTOMATION_AGENT_DELETED: "agentAutomation.errors.agentDeleted",
   AUTOMATION_MODEL_UNAVAILABLE: "agentAutomation.errors.modelUnavailable",
   AUTOMATION_CAPABILITY_NOT_READY: "agentAutomation.errors.capabilityNotReady",
   AUTOMATION_CAPABILITY_UNAVAILABLE:

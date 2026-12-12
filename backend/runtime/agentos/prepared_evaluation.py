@@ -131,7 +131,7 @@ def _agent_options(resource, language, sandbox_enabled):
         if any(item.get("id") in EXECUTOR_CONTEXT_IDS for item in items):
             raise ValueError("Executor context must be rendered by Runtime")
         role = "manager" if resource.subagents or resource.external_a2a else "managed"
-        composer = AgentPromptComposer(AgentPromptBundle.from_resource(role=role, language=language))
+        composer = AgentPromptComposer(AgentPromptBundle.from_resource(role=role, language=language, portable=True))
         context = composer.executor_context_item(
             sandbox_workspace_enabled=sandbox_enabled,
             restricted_python_authorized_imports=None if sandbox_enabled else get_local_python_authorized_imports(),
@@ -232,7 +232,7 @@ def _materialize_agent(
     local_tools.update(materialize_local_tools(
         resource, actor, language, allow_scoped_aidp=allow_scoped_aidp or native_knowledge,
         require_scoped_aidp_instance=native_knowledge,
-        allow_workbench_default_aidp=workbench_version is not None,
+        allow_workbench_default_aidp=workbench_version is not None or workbench_debug_run_id is not None,
         workbench_tools=mounted_tools, workbench_lookup=workbench_lookup,
     ))
     local_tools.update(_materialize_parallel_executor(
@@ -384,7 +384,9 @@ def prepare_run_snapshot(
     root_generation = payload.models.llm.root_generation
     turn_generation = payload.models.llm.turn_generation
     debug = isinstance(payload, PreparedEphemeralRun) and payload.debug is True
-    workbench_debug = debug and root_generation is not None and payload.resource.origin == "SYSTEM"
+    workbench_debug = debug and payload.resource.origin == "SYSTEM" and (
+        payload.workbench_debug is True or root_generation is not None
+    )
     native_run = isinstance(payload, PreparedAgentRun) or debug
     native_knowledge = native_run and payload.native_knowledge is True
     if (
@@ -496,6 +498,13 @@ def prepare_run_snapshot(
             info.runtime_metadata = strip_reserved_runtime_metadata_fields(payload.runtime_metadata)
         if isinstance(payload, PreparedAgentRun):
             info.runtime_metadata_version = payload.runtime_metadata_version
+            context_config = info.agent_config.context_manager_config
+            if context_config is not None and not payload.automation_proposal_only:
+                context_config.defer_completed_turn_compaction = True
+                if payload.historical_context is not None:
+                    context_config.pending_history_summary_message_id = (
+                        payload.historical_context.pending_history_summary_message_id
+                    )
         if lifecycle is not None:
             info.__dict__["_runtime_run_lifecycle"] = lifecycle
         info.context_input = build_authorized_context_input(info, historical_context)
@@ -550,15 +559,19 @@ def release_prepared_run(info: AgentRunInfo, conversation_id: int, user_id: str,
         discard_prepared_workspace(info)
 
 
-async def execute_prepared_evaluation(payload: PreparedEvaluationRun, actor: ServicePrincipal) -> EvaluationAgentResult:
-    run_id = uuid4().hex
+async def execute_prepared_evaluation(
+    payload: PreparedEvaluationRun, actor: ServicePrincipal, *, run_id: str | None = None,
+) -> EvaluationAgentResult:
+    execution_id = run_id or uuid4().hex
     root = asyncio.current_task()
     loop = asyncio.get_running_loop()
     ownership = await reserve_agentos_sandbox(
-        actor.tenant_id, actor.user_id, f"evaluation:{payload.conversation_id or run_id}", run_id, kind="EVALUATION",
+        actor.tenant_id, actor.user_id, f"evaluation:{payload.conversation_id or execution_id}", execution_id, kind="EVALUATION",
         cancel=lambda: loop.call_soon_threadsafe(root.cancel),
     )
-    materialize = partial(prepare_evaluation_run, sandbox_run_id=run_id) if ownership is not None else prepare_evaluation_run
+    materialize = prepare_evaluation_run
+    if ownership is not None or run_id is not None:
+        materialize = partial(prepare_evaluation_run, sandbox_run_id=execution_id)
     info = None
     try:
         info = await load_prepared_run(payload, actor, materialize)

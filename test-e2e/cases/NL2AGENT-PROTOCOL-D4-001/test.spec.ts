@@ -14,6 +14,7 @@ import {
   loginIsolated,
 } from "../../infra/automation/d4/runner/sessions";
 import { AgentPage } from "../../infra/automation/d4/pages/agent.page";
+import { assertSuccessfulRunStream } from "../../infra/automation/d4/runner/generation-progress";
 
 journey("NL2AGENT-PROTOCOL-D4-001", async (context) => {
   const { page, expect, contract } = context;
@@ -148,6 +149,7 @@ journey("NL2AGENT-PROTOCOL-D4-001", async (context) => {
       "execution_config",
     );
     const stream = await response.text();
+    assertSuccessfulRunStream(stream, `${entry} policy save`);
     expect(stream).toContain("agent_draft_fields_saved");
     expect(stream).toContain("enable_protocol_repair_retry");
     expect(stream).not.toContain("agent_generation_completed");
@@ -186,7 +188,9 @@ journey("NL2AGENT-PROTOCOL-D4-001", async (context) => {
       const response = await pending;
       expect(response.ok()).toBe(true);
       expect(Number(response.request().postDataJSON().agent_id)).toBe(id);
-      return response.text();
+      const body = await response.text();
+      assertSuccessfulRunStream(body, "Creator full generation");
+      return body;
     };
     let stream = await send(async () => {
       const input = page.getByRole("textbox", {
@@ -328,13 +332,10 @@ journey("NL2AGENT-PROTOCOL-D4-001", async (context) => {
           });
           expect(unclear.ok()).toBe(true);
           const clarification = await unclear.text();
-          const clarificationEvents = clarification
-            .split("\n")
-            .filter((line) => line.startsWith("data:"))
-            .map((line) => {
-              const value = JSON.parse(line.slice(5).trim());
-              return typeof value === "string" ? JSON.parse(value) : value;
-            });
+          const clarificationEvents = assertSuccessfulRunStream(
+            clarification,
+            "Ambiguous policy request",
+          );
           appendFileSync(
             join(contract.caseDir, "ambiguity-runs.jsonl"),
             JSON.stringify({
@@ -370,11 +371,10 @@ journey("NL2AGENT-PROTOCOL-D4-001", async (context) => {
             timeout: 180000,
           });
           expect(response.ok()).toBe(true);
-          const events = (await response.text())
-            .split("\n")
-            .filter((line) => line.startsWith("data:"))
-            .map((line) => JSON.parse(line.slice(5).trim()));
-          expect(events.some((event) => event.type === "error")).toBe(false);
+          const events = assertSuccessfulRunStream(
+            await response.text(),
+            "Generated Agent Debug",
+          );
           const final = events
             .filter((event) => event.type === "final_answer")
             .map((event) => String(event.content))

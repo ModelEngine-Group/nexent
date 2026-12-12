@@ -130,7 +130,8 @@
 
 .sliderValueGroup {
   display: flex;
-  width: 108px;
+  width: auto;
+  min-width: 108px;
   flex: none;
   align-items: center;
   gap: 8px;
@@ -158,6 +159,7 @@
 
 .sliderValueInput {
   width: 76px;
+  flex: none;
 }
 
 .sliderValueInput:global(.ant-input-number) {
@@ -165,8 +167,10 @@
 }
 
 .sliderUnit {
-  width: 24px;
+  width: auto;
+  min-width: 24px;
   flex: none;
+  white-space: nowrap;
   color: var(--aidp-secondary);
   font-size: var(--aidp-caption-size);
   text-align: right;

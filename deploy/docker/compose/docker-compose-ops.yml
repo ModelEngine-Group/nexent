@@ -18,6 +18,7 @@ services:
       OPS_PORT: "${OPS_PORT:-5016}"
       LOG_DIR: "/mnt/nexent-data/logs"
       NEXENT_SQL_STARTUP_MODE: "off"
+      TRAJECTORY_ROOT_DIR: /mnt/nexent-data/trajectory
       PYTHON_DOTENV_DISABLED: "1"
     entrypoint:
       - /opt/nexent/scripts/start-ops.sh

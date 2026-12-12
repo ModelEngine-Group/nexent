@@ -115,6 +115,7 @@ class SandboxSkillScriptRunner:
         workspace_path: Optional[str] = None,
         network_enabled: bool = False,
         workspace_mapping: Optional[SandboxWorkspace] = None,
+        pin_staged_skills: bool = False,
     ) -> None:
         self._executor = executor
         self._container = getattr(executor, "container", None)
@@ -124,6 +125,7 @@ class SandboxSkillScriptRunner:
         if workspace_mapping is not None:
             self._workspace_path = str(workspace_mapping.container_root)
         self._network_enabled = bool(network_enabled)
+        self._pin_staged_skills = pin_staged_skills
         self._pnpm_store_path = ""
         self._pnpm_store_seeded = False
         self._root = (
@@ -133,7 +135,7 @@ class SandboxSkillScriptRunner:
         )
         self._staged_skills: dict[str, str] = {}
         self._staged_script_fingerprints: dict[tuple[str, str], tuple[int, int]] = {}
-        self._stage_lock = threading.Lock()
+        self._stage_lock = threading.RLock()
 
     @property
     def available(self) -> bool:
@@ -266,7 +268,9 @@ class SandboxSkillScriptRunner:
         with self._stage_lock:
             staged_dir = self._staged_skills.get(local_skill_root)
             staged_fingerprint = self._staged_script_fingerprints.get(script_key)
-            if staged_dir and staged_fingerprint != script_fingerprint:
+            if staged_dir and self._pin_staged_skills and staged_fingerprint is not None:
+                return f"{staged_dir}/{relative_script.as_posix()}", normalized_script
+            if staged_dir and not self._pin_staged_skills and staged_fingerprint != script_fingerprint:
                 self._run_container_command(["rm", "-rf", "--", staged_dir], user="0")
                 self._staged_skills.pop(local_skill_root, None)
                 self._staged_script_fingerprints = {
@@ -275,13 +279,13 @@ class SandboxSkillScriptRunner:
                     if key[0] != local_skill_root
                 }
 
-        sandbox_skill_dir = self._stage_skill_directory(
-            local_skill_dir,
-            skill_name,
-            skills_root,
-        )
-        self._staged_script_fingerprints[script_key] = script_fingerprint
-        return f"{sandbox_skill_dir}/{relative_script.as_posix()}", normalized_script
+            sandbox_skill_dir = self._stage_skill_directory(local_skill_dir, skill_name, skills_root)
+            sandbox_script = f"{sandbox_skill_dir}/{relative_script.as_posix()}"
+            if normalized_script.endswith(".sh") and staged_fingerprint != script_fingerprint:
+                # Normalize the copy before exposing the script to concurrent callers.
+                self._normalize_staged_shell(sandbox_script)
+            self._staged_script_fingerprints[script_key] = script_fingerprint
+            return sandbox_script, normalized_script
 
     def _stage_skill_directory(
         self,
@@ -348,11 +352,6 @@ class SandboxSkillScriptRunner:
                 skills_root,
             )
             skill_python_path = sandbox_script[: -(len(normalized_script) + 1)]
-            if normalized_script.endswith(".sh"):
-                # Some third-party skill archives store shell scripts with
-                # CRLF line endings. Preserve the uploaded source and only
-                # normalize the run-scoped, read-only staging copy.
-                self._normalize_staged_shell(sandbox_script)
             interpreter_args = [
                 "python" if normalized_script.endswith(".py") else "bash",
                 sandbox_script,
@@ -440,7 +439,8 @@ class SandboxSkillScriptRunner:
             ),
         }
         if self._network_enabled and interpreter_args[0] == "bash":
-            self._ensure_network_pnpm_store(workspace_dir)
+            with self._stage_lock:
+                self._ensure_network_pnpm_store(workspace_dir)
         result = self._execute_process(
             command,
             user="sandbox",
@@ -1184,12 +1184,15 @@ def _install_host_tool_bridge(
     return executor
 
 
-def _execute_with_tool_context(executor: Any, code: str, *, trace_execution: bool = False) -> Any:
-    """Bind remote callbacks to the caller's active Python tool span."""
+def _execute_with_tool_context(
+    executor: Any, code: str, *, trace_execution: bool = False, capture_output: bool = True
+) -> Any:
+    """Bind remote callbacks to the active span and optionally capture raw output."""
     if trace_execution:
         traced_execute = getattr(type(executor), "execute_with_trace", None)
         if callable(traced_execute):
-            return traced_execute(executor, code)
+            trace_options = {} if capture_output else {"capture_output": False}
+            return traced_execute(executor, code, **trace_options)
 
         from nexent.monitor.phase_capture import trace_phase
         with trace_phase(
@@ -1197,10 +1200,11 @@ def _execute_with_tool_context(executor: Any, code: str, *, trace_execution: boo
             attributes={"execution.backend": getattr(executor, "_nexent_backend", "local")},
         ) as phase:
             result = _execute_with_tool_context(executor, code)
-            phase.set_output({
-                "output": getattr(result, "output", None),
-                "logs": getattr(result, "logs", ""),
-            })
+            if capture_output:
+                phase.set_output({
+                    "output": getattr(result, "output", None),
+                    "logs": getattr(result, "logs", ""),
+                })
             return result
     bridge = getattr(executor, "_nexent_tool_bridge", None)
     if not isinstance(bridge, _ToolBridge):
@@ -3446,9 +3450,8 @@ def build_python_executor(
     """
     Factory function: build a python_executor from ``SandboxConfig``.
 
-    This is the canonical entry point used by ``NexentAgent.create_single_agent``.
-    It delegates to ``SandboxPoolManager`` for system-scoped executors and builds
-    a fresh per-run executor for session-scoped requests.
+    Both Agent cores acquire executors here. The local initialization phase
+    measures allocation through readiness in ``SandboxPoolManager``.
 
     Args:
         config: sandbox configuration.
@@ -3464,40 +3467,32 @@ def build_python_executor(
         A wrapped python_executor. Strict Docker policy propagates startup
         failures; the compatibility policy permits local construction fallback.
     """
-    logger_.info(
-        "Sandbox requested_backend=%s scope=%s workspace_mode=%s failure_policy=%s image=%s",
-        config.level.value, config.scope.value, config.workspace_mode, config.failure_policy, config.docker_image,
-    )
-    if config.level == SandboxLevel.KUBERNETES and config.runtime_backend is None:
-        raise SandboxBackendUnavailableError('Kubernetes sandbox execution requires the T02 trusted Runtime backend')
-    if config.level == SandboxLevel.KUBERNETES:
-        if (config.scope != SandboxScope.SYSTEM or not isinstance(config.owner, SandboxOwner)
-                or not isinstance(config.system_profile, SystemSandboxProfile)):
-            raise ValueError('Kubernetes execution requires a trusted SYSTEM owner/profile')
-        config.system_profile.validate_config(config)
-    pool = SandboxPoolManager.get_instance()
+    from nexent.monitor.phase_capture import trace_phase
 
-    if config.scope == SandboxScope.SESSION:
-        # Per-run fresh executor — pool manager still calls _build_executor
-        # but we immediately destroy it when release() is called.
-        if session_container_group is None:
-            executor = pool.acquire(
-                config, logger_, host_tools_exist, cancellation_scope=cancellation_scope
-            )
-        else:
-            executor = pool.acquire(
-                config,
-                logger_,
-                host_tools_exist,
-                session_container_group=session_container_group,
-                cancellation_scope=cancellation_scope,
-            )
+    with trace_phase(
+        "agent.sandbox.initialize",
+        input_value={"level": config.level.value, "scope": config.scope.value},
+    ) as phase:
+        logger_.info(
+            "Sandbox requested_backend=%s scope=%s workspace_mode=%s failure_policy=%s image=%s",
+            config.level.value, config.scope.value, config.workspace_mode, config.failure_policy, config.docker_image,
+        )
+        if config.level == SandboxLevel.KUBERNETES:
+            if config.runtime_backend is None:
+                raise SandboxBackendUnavailableError('Kubernetes sandbox execution requires the T02 trusted Runtime backend')
+            if (config.scope != SandboxScope.SYSTEM or not isinstance(config.owner, SandboxOwner)
+                    or not isinstance(config.system_profile, SystemSandboxProfile)):
+                raise ValueError('Kubernetes execution requires a trusted SYSTEM owner/profile')
+            config.system_profile.validate_config(config)
+        options = {}
+        if config.scope == SandboxScope.SESSION and session_container_group is not None:
+            options["session_container_group"] = session_container_group
+        executor = SandboxPoolManager.get_instance().acquire(
+            config, logger_, host_tools_exist, cancellation_scope=cancellation_scope, **options,
+        )
+        backend = getattr(executor, "_nexent_backend", "unknown")
+        phase.set_output({"backend": backend, "fallback": backend == "local" and config.level != SandboxLevel.LOCAL})
         return executor
-
-    # SYSTEM scope — pool manager handles lifecycle.
-    return pool.acquire(
-        config, logger_, host_tools_exist, cancellation_scope=cancellation_scope
-    )
 
 
 def release_python_executor(executor: Any, logger_: logging.Logger) -> None:

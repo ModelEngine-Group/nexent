@@ -31,7 +31,6 @@ import {
   type SheetGrid,
 } from "@/lib/spreadsheetGrid";
 import log from "@/lib/logger";
-import LegacySpreadsheetPreview from "./LegacySpreadsheetPreview";
 import DocumentPages from "./DocumentPages";
 import PresentationSurface from "./PresentationSurface";
 import PreviewControls from "./PreviewControls";
@@ -708,13 +707,6 @@ export function RawStreamPreviewViewer(
   props: Readonly<RawStreamPreviewViewerProps>
 ) {
   const extension = props.fileName.split(".").pop()?.toLowerCase() ?? "";
-  if (props.loadOriginal && extension === "xls")
-    return (
-      <LegacySpreadsheetPreview
-        key={props.url + props.fileName}
-        loadOriginal={props.loadOriginal}
-      />
-    );
   return props.loadOriginal && ORIGINAL_READER_EXTENSIONS.has(extension) ? (
     <OriginalFilePreview
       key={props.url + props.fileName}

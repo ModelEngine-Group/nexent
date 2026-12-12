@@ -2,6 +2,7 @@
 """Scoped Redis KV adapter with atomic revision/TTL mutations and no write retries."""
 
 import json
+import logging
 from asyncio import get_running_loop
 from base64 import urlsafe_b64encode
 from contextlib import contextmanager
@@ -31,6 +32,8 @@ from nexent.storage.models import (
     TTLMode,
     WriteReceipt,
 )
+
+_error_logger = logging.getLogger("interface_errors.storageInterface")
 
 _MUTATE = """
 local revision = redis.call('HGET', KEYS[1], 'revision')
@@ -171,7 +174,7 @@ class RedisKeyValueStore:
         return self._prefix + urlsafe_b64encode(key.encode()).decode()
 
     @contextmanager
-    def _connection(self, context: OperationContext, *, write=False):
+    def _connection(self, context: OperationContext, *, command: str, write=False):
         try:
             get_running_loop()
         except RuntimeError:
@@ -182,7 +185,12 @@ class RedisKeyValueStore:
             raise Unavailable(operation_id=context.operation_id)
         timeout = min(context.remaining(), self._config.request_timeout)
         from redis.backoff import NoBackoff
-        from redis.exceptions import RedisError
+        from redis.exceptions import (
+            AuthenticationError,
+            BusyLoadingError,
+            RedisError,
+            ResponseError,
+        )
         from redis.retry import Retry
 
         factory = self._client_factory or _make_client
@@ -198,7 +206,12 @@ class RedisKeyValueStore:
                 context=context,
             ) as client:
                 yield client
-        except (RedisError, DeadlineExceeded, OperationCancelled):
+        except (RedisError, DeadlineExceeded, OperationCancelled) as exc:
+            if _error_logger.handlers and isinstance(exc, (ResponseError, AuthenticationError, BusyLoadingError)):
+                _error_logger.exception(
+                    "Redis KV request failed command=%s operation_id=%s",
+                    command, context.operation_id, stack_info=True,
+                )
             if write:
                 raise OutcomeUnknown(operation_id=context.operation_id) from None
             try:
@@ -209,7 +222,7 @@ class RedisKeyValueStore:
 
     def get(self, key: str, *, context: OperationContext) -> KVEntry | None:
         physical = self._key(key)
-        with self._connection(context) as client:
+        with self._connection(context, command="HMGET") as client:
             response = client.hmget(physical, "revision", "value")
         if not isinstance(response, (tuple, list)) or len(response) != 2:
             raise Unavailable(operation_id=context.operation_id)
@@ -233,7 +246,7 @@ class RedisKeyValueStore:
         if milliseconds > 2**53 - 1:
             raise InvalidInput()
         revision = uuid4().hex
-        with self._connection(context, write=True) as client:
+        with self._connection(context, command="EVAL", write=True) as client:
             response = client.eval(
                 _MUTATE,
                 1,

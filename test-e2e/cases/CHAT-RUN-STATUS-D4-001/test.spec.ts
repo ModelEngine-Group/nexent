@@ -61,9 +61,13 @@ async function prepare(page: Page, agentChat: boolean) {
               ),
             );
             target.finishStatusRun = () => {
+              const warning = JSON.stringify({
+                type: "max_steps_reached",
+                content: JSON.stringify({ completedSteps: 1, maxSteps: 1, message: "" }),
+              });
               controller.enqueue(
                 encoder.encode(
-                  'data: {"type":"final_answer","content":"Controlled status answer"}\n\n',
+                  `data: ${warning}\n\ndata: {"type":"final_answer","content":"Controlled status answer"}\n\n`,
                 ),
               );
               controller.close();
@@ -127,8 +131,14 @@ journey("CHAT-RUN-STATUS-D4-001", async ({ page, contract }) => {
   );
   const requests = (entry: Page) =>
     entry.evaluate(() => (window as ControlledWindow).statusRequests);
-  const finish = (entry: Page) =>
-    entry.evaluate(() => (window as ControlledWindow).finishStatusRun());
+  const finish = (entry: Page, visible: boolean) =>
+    entry.evaluate((foreground) => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: foreground ? "visible" : "hidden",
+      });
+      (window as ControlledWindow).finishStatusRun();
+    }, visible);
   const exercised = new Set<string>();
   await contract.precondition(
     contract.expectedIds("preconditions")[0],
@@ -154,8 +164,15 @@ journey("CHAT-RUN-STATUS-D4-001", async ({ page, contract }) => {
       await expect(row.locator('[role="status"].animate-spin')).toBeVisible();
       expect(await requests(entry)).toHaveLength(1);
       expect((await requests(entry))[0].conversation_id).toBeUndefined();
-      await finish(entry);
+      await finish(entry, false);
       await expect(row.locator('span[role="status"]')).toBeVisible();
+      await entry.evaluate(() => Reflect.deleteProperty(document, "visibilityState"));
+      const answer = entry.locator('[data-slot="aui_assistant-message-root"]').last();
+      const stepLimit = answer.getByText("已达到最大步数限制（1 步）。", { exact: true });
+      await expect(stepLimit).toBeVisible();
+      await expect(stepLimit.locator("../..").locator("svg")).toBeVisible();
+      await expect(answer.getByText("Controlled status answer", { exact: true })).toBeVisible();
+      await expect(answer.getByText(/completedSteps|maxSteps/)).toHaveCount(0);
       await entry.screenshot({
         path: `${contract.caseDir}/${index ? "agent" : "workbench"}-completed.png`,
       });
@@ -199,10 +216,10 @@ journey("CHAT-RUN-STATUS-D4-001", async ({ page, contract }) => {
         .click();
       await expect(row.locator('[role="status"].animate-spin')).toBeVisible();
       expect(await requests(entry)).toHaveLength(2);
-      await finish(entry);
-      await expect(row.locator('span[role="status"]')).toBeVisible();
-      await row.getByRole("button").first().click();
-      await expect(row.locator('span[role="status"]')).toHaveCount(0);
+      await finish(entry, true);
+      const reply = entry.locator('[data-slot="aui_assistant-message-root"]').last();
+      await expect(reply.getByText("Controlled status answer", { exact: true })).toBeVisible();
+      await expect(row.locator('[role="status"]')).toHaveCount(0);
       expect(await requests(entry)).toHaveLength(2);
       exercised.add(index ? "agent-retry" : "workbench-retry");
     }

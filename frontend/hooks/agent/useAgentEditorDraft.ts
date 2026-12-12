@@ -5,6 +5,20 @@ import { useEffect, useState } from "react";
 import { searchAgentInfo } from "@/services/agentConfigService";
 import { useAgentStore } from "@/stores/agentStore";
 
+/**
+ * Error raised when the backend reports the Agent no longer exists (HTTP 404).
+ * Soft-deleted Agents keep their data, but the editor entry must explain that
+ * the Agent was deleted instead of showing a generic load failure.
+ */
+export class AgentDeletedError extends Error {
+  readonly code = "AGENT_DELETED";
+
+  constructor() {
+    super("The agent has been deleted");
+    this.name = "AgentDeletedError";
+  }
+}
+
 /** Read back the persisted draft on entry, including Workbench's preloaded ID. */
 export function useAgentEditorDraft(agentId: number) {
   const isValidAgentId = Number.isInteger(agentId) && agentId > 0;
@@ -31,6 +45,8 @@ export function useAgentEditorDraft(agentId: number) {
         const result = await searchAgentInfo(agentId, undefined, 0);
         if (cancelled) return;
         if (!result.success || !result.data) {
+          const status = "status" in result ? result.status : undefined;
+          if (status === 404) throw new AgentDeletedError();
           throw new Error(result.message || "Failed to load the Agent draft");
         }
         const state = useAgentStore.getState();

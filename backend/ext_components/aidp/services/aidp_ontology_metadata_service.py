@@ -143,30 +143,6 @@ def delete_ontology_metadata_field_impl(
         raise
 
 
-def batch_unbind_metadata_impl(
-    server_url: str,
-    api_key: str,
-    domain_id: str,
-    *,
-    metadata_ids: list[int],
-    creator: str,
-    tenant_id: str | None = None,
-) -> dict[str, Any]:
-    """Submit AIDP's domain-wide asynchronous field unbind task.
-
-    The proxy supplies the authenticated creator; the browser never chooses it.
-    The response is only an acceptance snapshot (task_id/status/progress).
-    """
-    return _ontology_request(
-        server_url,
-        api_key,
-        "POST",
-        f"{_get_ontology_path(tenant_id)}/{_domain_id_value(domain_id)}/Metadata/BatchUnbindAsync",
-        operation="batch-unbind-metadata",
-        json_body={"metadata_id_list": metadata_ids, "creator": creator},
-    )
-
-
 def export_chunk_metadata_impl(
     server_url: str,
     api_key: str,

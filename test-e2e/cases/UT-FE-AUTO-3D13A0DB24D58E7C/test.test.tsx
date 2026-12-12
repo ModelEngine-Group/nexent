@@ -112,8 +112,14 @@ vi.mock('@/components/tag/ResourceTagAssignmentModal', () => ({
         data-can-edit={String(props.canEdit)}
         data-definitions-count={String((props.definitions ?? []).length)}
       >
-        <button type='button' onClick={props.onClose} data-testid='assignment-confirm'>
+        <button type='button' onClick={() => {
+          props.onSaved?.();
+          props.onClose();
+        }} data-testid='assignment-confirm'>
           confirm
+        </button>
+        <button type='button' onClick={props.onClose} data-testid='assignment-cancel'>
+          cancel
         </button>
         {props.onManageDefinitions ? (
           <button type='button' onClick={props.onManageDefinitions} data-testid='assignment-manage'>
@@ -199,8 +205,9 @@ function setupEditableAgent() {
   hoisted.refreshTagDefinitions = vi.fn();
 }
 
-function renderAgentInfo() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderAgentInfo(
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   function Harness() {
     const [form] = Form.useForm();
     return (
@@ -220,6 +227,28 @@ describe('AgentInfo 资源标签集成 (F-054 / PW-AGENT-01)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setupEditableAgent();
+  });
+
+  it('保存标签后让列表重新查询，取消时保留有效缓存', async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient();
+    const queryKey = ['agents', { page: 1 }];
+    const loadAgents = vi.fn()
+      .mockResolvedValueOnce([{ id: '123', tags: ['旧标签'] }])
+      .mockResolvedValueOnce([{ id: '123', tags: ['新标签'] }]);
+    const options = { queryKey, queryFn: loadAgents, staleTime: Infinity };
+    await queryClient.fetchQuery(options);
+    renderAgentInfo(queryClient);
+
+    await user.click(editButton());
+    await user.click(screen.getByTestId('assignment-cancel'));
+    expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(false);
+
+    await user.click(editButton());
+    await user.click(screen.getByTestId('assignment-confirm'));
+    expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true);
+    expect(await queryClient.fetchQuery(options)).toEqual([{ id: '123', tags: ['新标签'] }]);
+    expect(loadAgents).toHaveBeenCalledTimes(2);
   });
 
   it('UT-FE-AUTO-3D13A0DB24D58E7C 渲染“分配标签”标签区并按契约渲染 ResourceTagChips', () => {

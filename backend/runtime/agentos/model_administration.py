@@ -44,19 +44,23 @@ def _safe_result(value):
 
 async def _probe(payload: ModelProbe, actor):
     config = payload.model_dump(exclude={"probe_model_id"})
-    if payload.probe_model_id is not None and payload.api_key in (None, "", "sk-no-api-key"):
+    needs_key = payload.api_key in (None, "", "sk-no-api-key")
+    needs_token = payload.model_type in {"stt", "tts"} and not payload.access_token
+    if payload.probe_model_id is not None and (needs_key or needs_token):
         stored = get_model_by_model_id(payload.probe_model_id, tenant_id=actor.tenant_id)
         if (
             stored
-            and stored.get("api_key")
             and (payload.base_url or "").rstrip("/") == (stored.get("base_url") or "").rstrip("/")
             and stored.get("model_type") == payload.model_type
         ):
-            config.update(
-                api_key=stored["api_key"],
-                model_factory=stored.get("model_factory"),
-                base_url=stored["base_url"],
-            )
+            if needs_key and stored.get("api_key"):
+                config.update(
+                    api_key=stored["api_key"],
+                    model_factory=stored.get("model_factory"),
+                    base_url=stored["base_url"],
+                )
+            if needs_token and payload.model_factory == stored.get("model_factory"):
+                config["access_token"] = stored.get("access_token") or ""
     return await health.verify_model_config_connectivity(config)
 
 

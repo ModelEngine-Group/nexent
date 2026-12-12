@@ -4,6 +4,35 @@ Strict `validate_test_assets.py --phase implementation` remains the developer ga
 It fails on every finding. Daily uses `--daily-report <outside-checkout>/asset-validation.json`
 instead of `--generate`; it never rewrites repository assets or silently shrinks the plan.
 
+## D1 case-level parallelism
+
+The optional `d1_case_workers` setting in the test home's `config/pipeline.yaml`
+defaults to `1` when omitted and accepts at most `4`. The example uses
+`4`, the recommended D1 setting after host validation.
+
+In the Local deployment, active offline D1 Cases using pytest, Vitest or a
+case-local Node runner can run concurrently. Cases requiring declared shared
+assets, a controlled Mock service, preparation actions or a live profile stay
+serial. Set `run_serial: true` in a D1 Case's `execution.yaml` to give that Case
+exclusive execution and record the reason beside the setting. Keep fixed ports,
+scratch files and mutable fixtures Case-local in all
+offline D1 tests. Each parallel worker owns its temporary files and cache, and
+parallel Vitest invocations use one internal worker.
+The runner executes adjacent eligible Cases in waves and joins all workers
+before an exclusive Case, stage boundary, or deployment change. Per-Case
+timeouts include preparation, execution, and cleanup, but exclude time waiting
+for a preceding wave. The controller journals finished results in plan order.
+
+For a rollout, compare the same selected Cases with two and four workers using
+separate test homes and the same source. Compare Case verdicts, cleanup receipts,
+elapsed time and minimum available host memory. Run targeted comparisons with
+notifications disabled and without publishing Daily latest. Idle the target
+before editing the live setting. Revert to `1` for the next batch if the
+comparison or normal runner behavior regresses. Existing automatic resume still
+requires a contiguous clean journal prefix; if a parallel wave was interrupted
+and left receipts outside that prefix, inspect the retained evidence before
+retrying.
+
 ## Decisions
 
 - Unknown findings, malformed shared contracts/configuration, duplicate IDs and unsafe
@@ -76,6 +105,21 @@ Dependency/cache directories are pruned before walking the tree, not filtered af
 traversing their contents. This reduces repeated scanning without weakening byte
 change detection. Clean-source and environment-recovery checks remain required.
 
+## Shared Docker and Core deployment groups
+
+Use the test machine's existing Docker service for Daily and targeted Core
+validation. Starting another `dockerd` in the host network namespace can remove
+the main daemon's default bridge even when the two daemon sockets and data
+directories differ. D0 checks that the local default bridge exists before the
+build. A running application container is insufficient evidence that Docker can
+attach a new build container to that bridge.
+
+Run Local and Jiuwen in separate, consecutive deployment groups against the same
+Compose deployment. The campaign verifies the active Core after each switch and
+restores Local before releasing the deployment lock. Cases marked `both` require
+both Core executions. Cases marked `roundtrip` also verify behavior after the
+return to Local. Count one result per Case and retain each group's receipt.
+
 ## Retrying a failed deployment
 
 The scheduled `daily-launch.py` holds the test-home Daily lock and checkout
@@ -87,7 +131,11 @@ The freshly synchronized worker verifies its inherited locks and revision before
 checking owner exit, complete backup index/checksums, exact
 owned paths, Local baseline and absence of unrelated configuration edits. A failed
 check prevents recovery, deployment and Case execution; it does not undo the code
-update or delete any marker. Legacy journals require a terminal prior-batch receipt.
+update or delete any marker. If execution aborts before Local restoration, the
+campaign records that abort before starting restoration. When restoration is
+interrupted, the next Daily can use that record after verifying the recorded
+owner has exited. A stale `RUNNING` status without abort evidence still blocks
+automatic recovery. Legacy journals require a terminal prior-batch receipt.
 The worker saves the old journal and current configuration privately under
 `runtime/daily-recovery/`, then restores only the four owned configuration files.
 It can also revalidate a before-image already prepared by an older supervisor
@@ -95,7 +143,7 @@ without creating another backup. Prior reports, original backups and
 business data/volumes remain intact. Historical business-result files are not
 deployment-recovery authority and may be missing or damaged without blocking a
 validated redeploy. Their original evidence remains untouched. Active locks,
-validated configuration backups and the prior owner's terminal status
+validated configuration backups and prior-batch terminal or abort evidence
 remain mandatory. The legacy `recovery_cases` catalog field is optional and no longer
 participates in scheduling or Case-reference validation.
 
@@ -111,9 +159,12 @@ doctor. A new deployment campaign then adopts responsibility with its own backup
 and pending journal. It builds/deploys the latest synchronized revision, requires
 preflight and runtime-mode verification before starting ordinary Cases. Final Local
 restoration, service readiness and deployment-mode checks must pass before clearing
-that campaign's unchanged journal. Business Cases are never recovery gates: they run
-once in their normal group, and FAIL/TIMEOUT/CLEANUP_FAILED remains a failed result
-without suppressing independent Cases. A fault-injection pending journal is retained
+that campaign's unchanged journal. After a Jiuwen or TFP switch, the dedicated Local
+smoke must pass with successful cleanup and a successful execution summary.
+`DERIVED_VIEW_STALE` warnings remain in the campaign report and are outside the
+scope of that smoke. Ordinary business Cases run once in their normal group, and
+FAIL/TIMEOUT/CLEANUP_FAILED remains a failed result without suppressing independent
+Cases. A fault-injection pending journal is retained
 as evidence, not used as an admission or continuation gate by the launcher, Case
 coordinator or deployment campaign. It does not block build, redeploy, later groups
 or completion of Local configuration restoration. Existing service/mode preflight

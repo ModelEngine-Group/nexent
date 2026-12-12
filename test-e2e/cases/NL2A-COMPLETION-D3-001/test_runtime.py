@@ -15,7 +15,8 @@ from infrastructure.system_configuration import runtime as configuration
 from management.db.models import AgentInfo
 from model_controls.nl2agent_services import nl2agent_test_redis
 from model_controls.runtime import runtime_fixture
-from services import nl2agent_state_service, nl2agent_retrieval_progress
+from infrastructure.redis import nl2agent_retrieval_progress
+from infrastructure.redis import nl2agent_state as nl2agent_state_service
 from services.nl2agent_prompt_service import PromptScope
 
 pytestmark = [pytest.mark.case_id("NL2A-COMPLETION-D3-001"), pytest.mark.stage("D3")]

@@ -275,6 +275,23 @@ class TestUserSignup:
             assert response.status_code == HTTPStatus.BAD_REQUEST
             assert "ASSET_OWNER feature is not enabled" in response.json()["detail"]
 
+    def test_signup_invitation_disabled_returns_403(self):
+        """Test registration rejected by the invitation feature flag returns 403."""
+        with patch("management.api.identity.user_management.signup_user_with_invitation") as mock_signup:
+            mock_signup.side_effect = ValidationError("INVITATION_REGISTRATION_DISABLED")
+
+            response = client.post(
+                "/user/signup",
+                json={
+                    "email": "user@example.com",
+                    "password": "password123",
+                    "invite_code": "SHARE1",
+                },
+            )
+
+            assert response.status_code == HTTPStatus.FORBIDDEN
+            assert response.json()["detail"] == "INVITATION_REGISTRATION_DISABLED"
+
     def test_signup_tenant_limit_returns_standard_429_payload(self):
         """Test registration returns the structured tenant quota response."""
         with patch("management.api.identity.user_management.signup_user_with_invitation") as mock_signup:
@@ -1240,9 +1257,16 @@ class TestUpdatePasswordEndpoint:
     @patch('management.api.identity.user_management.update_password', new_callable=AsyncMock)
     @patch('management.api.identity.user_management.get_current_user_id')
     def test_update_password_success(self, mock_get_user_id, mock_update_password):
-        """Test successful password update."""
+        """Test successful password update returns the replacement session."""
         mock_get_user_id.return_value = ("user-123", "tenant-456")
-        mock_update_password.return_value = True
+        session = {
+            "access_token": "fresh-access",
+            "refresh_token": "fresh-refresh",
+            "expires_at": 1760000000,
+            "expires_in_seconds": 3600,
+            "refresh_expires_at": 1760003600,
+        }
+        mock_update_password.return_value = session
 
         response = client.put(
             "/user/password",
@@ -1256,6 +1280,9 @@ class TestUpdatePasswordEndpoint:
         assert response.status_code == HTTPStatus.OK
         data = response.json()
         assert data["message"] == "Password updated successfully"
+        # The signin-style envelope lets the web proxy inject session cookies
+        # so the current client stays signed in after the password change.
+        assert data["data"] == {"session": session}
         mock_update_password.assert_awaited_once_with(
             user_id="user-123",
             old_password="OldPass123",

@@ -155,14 +155,17 @@ for provider in ('default', 'disabled', 'otlp', 'phoenix', 'langfuse', 'langsmit
         assert volume['persistentVolumeClaim']['claimName'] == 'nexent-trajectory'
         mount = next(v for v in pod['containers'][0]['volumeMounts'] if v['name'] == volume_name)
         assert mount['mountPath'] == expected
-for file, target in (
-    ('docker-compose.yml', '/mnt/nexent-data/trajectory'),
-    ('docker-compose.prod.yml', '${TRAJECTORY_ROOT_DIR:-/mnt/nexent-data/trajectory}'),
+archive_target = '/mnt/nexent-data/trajectory'
+archive_mount = '${ROOT_DIR}/trajectory:' + archive_target
+for file, names in (
+    ('docker-compose.yml', ('nexent-runtime', 'nexent-config')),
+    ('docker-compose.prod.yml', ('nexent-runtime', 'nexent-config')),
+    ('docker-compose-ops.yml', ('nexent-ops',)),
 ):
     compose = yaml.safe_load((Path(sys.argv[2]) / 'deploy/docker/compose' / file).read_text())
-    for name in ('nexent-runtime', 'nexent-config'):
-        assert '${ROOT_DIR}/trajectory:' + target in compose['services'][name]['volumes']
-ops = yaml.safe_load((Path(sys.argv[2]) / 'deploy/docker/compose/docker-compose-ops.yml').read_text())
-assert '${ROOT_DIR}/trajectory:/mnt/nexent-data/trajectory' in ops['services']['nexent-ops']['volumes']
+    for name in names:
+        service = compose['services'][name]
+        assert archive_mount in service['volumes'], (file, name)
+        assert service['environment'].get('TRAJECTORY_ROOT_DIR') == archive_target, (file, name)
 PY
 printf 'All monitoring deployment option tests passed.\n'

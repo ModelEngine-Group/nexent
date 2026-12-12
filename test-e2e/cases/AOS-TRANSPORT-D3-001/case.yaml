@@ -250,7 +250,7 @@ case:
   - Automation recovery uses the original Memory Agent and prompt message under the owned automation projection.
   - Workbench root Skill execution pins visible Skill files and effective settings without transporting Skill configuration values.
   - Mounted Skills contribute only their authorized Local, MCP, and LangChain tools without transporting credentials or plugin code.
-  - Management retains Skill SSE and history. Signed Runtime runs the selected model, reports one safe failure, and stops on disconnect.
+  - Management retains Skill SSE and history, including validated metadata sent before the file events. Signed Runtime runs the selected model, reports one safe failure, and stops on disconnect.
   - NL2Agent uses signed bidirectional transport for execution and tools. Closing the stream revokes draft access.
   - Workbench image retrieval is bound to the admitted conversation and current mounted tool and does not transport credentials in the signed URL.
   - The request-owned debug plan stays local and retains the original plan and plan step events.
@@ -322,7 +322,8 @@ case:
     expected_results: [4]
     forbidden_side_effects: [2]
   - id: AC-05
-    description: Prepared evaluation hydrates its own tenant model under signed AgentOS and cleans up execution.
+    description: Prepared evaluation hydrates its own tenant model under signed AgentOS, preserves all 17 current
+      authorized attachments and a body longer than 10,000 characters in the execution query, and cleans up execution.
     steps: [5]
     expected_results: [5]
     forbidden_side_effects: [1, 2]
@@ -387,7 +388,7 @@ case:
     expected_results: [9]
     forbidden_side_effects: [2]
   - id: AC-10
-    description: "Public and Northbound stop preserve exact run identity and reject foreign scope through standard AgentOS; Runtime exposes no public or compatibility start handlers."
+    description: "Public stop requires a Gateway signature with Runtime audience. Public and Northbound stop preserve exact run identity and reject foreign scope. Runtime exposes no retired compatibility start handlers."
     steps: [10]
     expected_results: [10]
     forbidden_side_effects: [2]
@@ -517,7 +518,7 @@ case:
     expected_results: [35]
     forbidden_side_effects: [1, 2]
   - id: AC-44
-    description: NL2Skill creation uses the signed Runtime temporary run and preserves scoped history and Skill SSE.
+    description: NL2Skill creation uses the signed Runtime temporary run and preserves scoped history, metadata SSE and file SSE.
     steps: [35]
     expected_results: [36]
     forbidden_side_effects: [1, 2]

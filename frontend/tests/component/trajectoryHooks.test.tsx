@@ -46,28 +46,40 @@ beforeEach(() => {
   api.records.mockResolvedValue(recordsPage());
 });
 
-describe("trajectory query membership", () => {
-  it("retains query_id for page/sort, resets on filter and explicit refresh", async () => {
+describe("trajectory record queries", () => {
+  it("requests records with the current page, sorting and filters on each change or refresh", async () => {
+    const first: RecordsRequest = { page: 1, tenant_id: "t" };
+    const next: RecordsRequest = {
+      ...first,
+      page: 2,
+      page_size: 5,
+      sort_by: "duration_ms",
+      sort_order: "asc",
+    };
+    const filtered: RecordsRequest = { ...next, page: 1, tenant_id: "other" };
     const hook = renderHook(
       ({ params }: { params: RecordsRequest }) =>
         useTrajectoryRecords("actor", params),
       {
-        initialProps: { params: { page: 1, tenant_id: "t" } as RecordsRequest },
+        initialProps: { params: first },
         wrapper,
       }
     );
     await waitFor(() => expect(hook.result.current.isSuccess).toBe(true));
-    hook.rerender({
-      params: { page: 2, tenant_id: "t", sort_by: "duration_ms" },
-    });
-    await waitFor(() => expect(api.records).toHaveBeenCalledTimes(2));
-    expect(api.records.mock.calls[1][0].query_id).toBe("signed-query");
-    hook.rerender({ params: { page: 1, tenant_id: "other" } });
-    await waitFor(() => expect(api.records).toHaveBeenCalledTimes(3));
-    expect(api.records.mock.calls[2][0].query_id).toBeUndefined();
-    act(() => hook.result.current.refresh());
+    api.records.mockResolvedValueOnce({ ...recordsPage(), page: 2 });
+    hook.rerender({ params: next });
+    await waitFor(() => expect(hook.result.current.data?.page).toBe(2));
+    expect(api.records.mock.calls[1][0]).toStrictEqual(next);
+    api.records.mockResolvedValueOnce({ ...recordsPage(), total: 43 });
+    hook.rerender({ params: first });
+    await waitFor(() => expect(hook.result.current.data?.total).toBe(43));
+    expect(api.records.mock.calls[2][0]).toStrictEqual(first);
+    hook.rerender({ params: filtered });
     await waitFor(() => expect(api.records).toHaveBeenCalledTimes(4));
-    expect(api.records.mock.calls[3][0].query_id).toBeUndefined();
+    expect(api.records.mock.calls[3][0]).toStrictEqual(filtered);
+    act(() => hook.result.current.refresh());
+    await waitFor(() => expect(api.records).toHaveBeenCalledTimes(5));
+    expect(api.records.mock.calls[4][0]).toStrictEqual(filtered);
   });
   it("aborts stale requests and never displays their late result", async () => {
     let finish!: (page: RecordsPage) => void;
@@ -86,8 +98,8 @@ describe("trajectory query membership", () => {
     hook.rerender({ tenant: "new" });
     await waitFor(() => expect(hook.result.current.isSuccess).toBe(true));
     expect(oldSignal.aborted).toBe(true);
-    await act(async () => finish(recordsPage("stale")));
-    expect(hook.result.current.data?.query_id).toBe("signed-query");
+    await act(async () => finish({ ...recordsPage(), total: 99 }));
+    expect(hook.result.current.data?.total).toBe(recordsPage().total);
   });
   it("does not refresh on window focus", async () => {
     const hook = renderHook(() => useTrajectoryRecords("actor", {}), {

@@ -8,9 +8,10 @@ Nexent 支持多种 MCP 服务接入方式：
 
 | 接入方式 | 适用场景 | 前置条件 |
 |----------|----------|----------|
-| **远程链接** | 已独立部署的 MCP 服务（HTTP/SSE） | 服务 URL 可访问 |
+| **远程链接** | 已独立部署的 MCP 服务（SSE / Streamable HTTP） | 服务 URL 可访问 |
 | **容器化部署** | 以容器方式运行的 MCP 服务 | Docker 环境或镜像 |
 | **API 转 MCP** | 将 REST API 转换为 MCP 工具 | OpenAPI 规范文档 |
+| **上传 MCP 镜像** | 已有 Docker 镜像（.tar 文件）的 MCP 服务 | 管理员开启「上传镜像」功能 |
 
 ## 🌐 方式一：远程链接接入
 
@@ -20,18 +21,29 @@ Nexent 支持多种 MCP 服务接入方式：
 
 1. 进入 **MCP 仓库** → **我的 MCP** 页面
 2. 点击「添加 MCP 服务」
-3. 选择集成类型为「远程」
+3. 在弹出的添加窗口中切换到「添加MCP服务器」页签
 4. 填写服务配置：
 
 | 配置项 | 说明 | 示例 |
 |--------|------|------|
-| **服务名称** | MCP 服务的显示名称 | `modelscope-github` |
-| **服务 URL** | MCP 服务的 HTTP/SSE 端点地址 | `https://api.modelscope.cn/mcp/sse` |
-| **Authorization Token** | 认证令牌（如需要） | `Bearer xxx` |
-| **自定义请求头** | 额外的 HTTP 请求头（JSON 格式） | `{"X-API-Key": "xxx"}` |
+| **服务器名称** | MCP 服务的显示名称 | `modelscope-github` |
+| **服务器 URL** | MCP 服务端点地址（SSE 或 Streamable HTTP） | `https://api.modelscope.cn/mcp/sse` |
+| **服务描述** | 可选的服务说明 | `GitHub 仓库管理工具` |
+| **自定义 HTTP Headers** | 额外的 HTTP 请求头（JSON 格式） | `{"X-API-Key": "xxx"}` |
+| **服务器 Bearer Token** | 认证令牌（可选） | `Bearer xxx` |
+| **校验 SSL 证书** | 远程服务 HTTPS 证书校验开关，默认开启 | 勾选/取消勾选 |
 
-5. 点击「连通性校验」确认服务可访问
-6. 点击「保存」完成添加
+5. 点击「保存并添加」完成添加
+
+下图为「添加MCP服务器」页签的完整表单，「校验 SSL 证书」默认勾选：
+
+![添加 MCP 服务——「添加MCP服务器」页签](./../assets/mcp-add-remote-form.png)
+
+> 保存完成后，可在服务卡片上发起「连通性校验」，此时会完整拉取服务的工具列表。表单还支持填写服务描述，并可将服务加入用户组、设置组内权限。
+
+### SSL 证书校验
+
+如果远程 MCP 服务使用自签名或内部 CA 签发的 HTTPS 证书，可取消勾选「校验 SSL 证书」。该选项默认开启，同时作用于服务发现、健康检查与智能体运行时调用；保存后可在服务详情/编辑弹窗中修改。
 
 ### 示例：接入 ModelScope GitHub MCP
 
@@ -59,7 +71,7 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
 
 1. 进入 **MCP 仓库** → **我的 MCP** 页面
 2. 点击「添加 MCP 服务」
-3. 选择集成类型为「容器」
+3. 在弹出的添加窗口中切换到「添加容器化MCP服务」页签
 4. 填写容器配置 JSON：
 
 ```json
@@ -78,8 +90,10 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
 
 ### 端口说明
 
-- **Docker/Kubernetes 部署**：容器端口由系统自动分配，无需手动设置
-- **本地部署**：使用推荐端口或手动指定可用端口
+端口行为根据 Nexent 自身的部署方式自动区分：
+
+- **Docker/Kubernetes 部署**：容器端口为统一默认端口，由系统自动分配并锁定，无需手动设置
+- **本地部署**：端口由用户设置，可点击「推荐端口」一键获取可用端口，系统会自动检测端口占用
 
 ## 🔄 方式三：API 转 MCP
 
@@ -93,17 +107,19 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
 
 ### 操作步骤
 
-1. 进入 **智能体开发** → **MCP 配置**
-2. 选择集成类型为「API 转换为 MCP」
-3. 填写配置：
+该功能有两个入口：**MCP 仓库** → **我的 MCP** → 点击「添加 MCP 服务」后切换到「API转换为MCP」页签；或在 **智能体开发** 页面打开「MCP 配置」。
+
+1. 选择「API转换为MCP」页签
+2. 填写配置：
 
 | 配置项 | 说明 | 示例 |
 |--------|------|------|
 | **服务名称** | MCP 服务的显示名称 | `company-crm-api` |
-| **OpenAPI JSON** | OpenAPI 3.x 规范的 JSON 内容 | （粘贴 JSON） |
-| **基础服务 URL** | API 服务的基础地址 | `https://api.example.com` |
+| **OpenAPI JSON配置** | OpenAPI 3.x 规范的 JSON 内容 | （粘贴 JSON） |
+| **服务地址** | API 服务的基础地址 | `https://api.example.com` |
+| **自定义 Headers** | 调用 API 时附加的 HTTP 请求头（JSON 格式） | `{"Authorization": "Bearer xxx"}` |
 
-4. 点击「添加」完成转换
+3. 点击「添加」完成转换
 
 ### OpenAPI 规范要求
 
@@ -112,7 +128,7 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
 - GET/POST/PUT/DELETE 等 HTTP 方法
 - Path 参数、Query 参数、Header 参数
 - Request Body（JSON 格式）
-- 认证信息（Bearer Token、API Key 等）
+- 认证信息：通过「自定义 Headers」传入（如 `Authorization: Bearer ...`、`X-API-Key: ...`）
 
 ### 示例：将内部工单系统转换为 MCP
 
@@ -153,6 +169,16 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
 
 转换为 MCP 后，智能体即可通过自然语言调用这些接口，如「查询所有待处理的工单」。
 
+## 📦 方式四：上传 MCP 镜像
+
+如果第三方提供的是打包好的 Docker 镜像（.tar 文件），可以直接上传镜像部署为 MCP 服务：
+
+1. 在「添加 MCP 服务」窗口切换到「上传MCP镜像」页签
+2. 上传 `.tar` 镜像文件并填写端口号
+3. 提交后系统自动创建容器并注册服务
+
+> 该功能默认关闭，需要管理员在部署配置中开启「上传镜像」（`ENABLE_UPLOAD_IMAGE`）。在 Kubernetes 中部署时，镜像需预先发布到集群可访问的仓库，并在 `.env` 中登记镜像摘要与引用的映射，详见 [MCP 仓库](../../user-guide/resource-repository/mcp-repository)。
+
 ## 🛠️ 管理已接入的 MCP 服务
 
 ### 查看服务状态
@@ -164,7 +190,7 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
 | **启用/已启用** | 服务是否启用，禁用后工具不出现在智能体工具选择中 |
 | **审核中** | 申请上架待管理员审核 |
 | **已上架** | 已在仓库中共享 |
-| **审核驳回** | 上架申请未通过 |
+| **已驳回** | 上架申请未通过 |
 
 ### 常用操作
 
@@ -177,10 +203,11 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
 
 ### 分配到智能体
 
-1. 打开要编辑的智能体，进入“智能体配置”。
-2. 在“工具管理”中点击“点击添加工具”，切换到“MCP 服务”。
-3. 展开已接入的服务并勾选需要的工具。
-4. 填写工具的必填参数，确认选择后在“工具管理”中检查结果。界面步骤见[添加 MCP 工具](../../user-guide/local-tools/index.md#configure-mcp-tools)。
+1. 进入 **智能体开发** 页面
+2. 在「选择智能体的工具」中切换到 **MCP** 页签
+3. 找到已添加的 MCP 服务，展开查看工具列表
+4. 选择需要的工具，配置必要参数
+5. 保存智能体配置
 
 ### 工具测试
 
@@ -219,12 +246,19 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
 3. 验证认证信息是否正确
 4. 查看服务是否正常运行
 
-### Q: API 转 MCP 支持哪些认证方式？
+### Q: API 转 MCP 如何配置认证？
 
-当前支持：
-- Bearer Token
-- API Key（Query/Header）
-- Basic Auth
+通过「自定义 Headers」传入认证信息，例如：
+
+```json
+{"Authorization": "Bearer xxx"}
+```
+
+使用 API Key 请求头时：
+
+```json
+{"X-API-Key": "xxx"}
+```
 
 ### Q: 如何开发自己的 MCP 服务？
 

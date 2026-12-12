@@ -6,12 +6,12 @@ feature:
   feature_id: CHAT-AGENT-DISCOVERY
   name: Agent discovery pagination
   status: active
-  description: Local pagination of published agents on the Agent-chat discovery page.
+  description: Server pagination of published agents on the Agent-chat discovery page.
   business_rules:
   - rule_id: CHAT-AGENT-DISCOVERY-RULE-001
-    description: Discovery defaults to 12 cards per page with 10/12/20/50 options, matching Agent configuration. Local slicing honors the selected size; size, search and tab changes reset to page one without selecting an agent.
+    description: Discovery defaults to 12 cards per page with 10/12/20/50 options. The server applies size, search and tab criteria before returning a page. These criteria reset the page without selecting an agent. Ordinary entry loads only the first page and does not call the full published list.
   required_test_stages: []
   source:
     requirement_ids: [CHAT-DISCOVERY-PAGE-SIZE-20261026]
     spec_path: ../nexent-doc/docs/Developing/chat-discovery-page-size/proposal.md
-    notes: Isolated display configuration and pagination are proved by traditional frontend UT; no additional formal boundary is required for this change.
+    notes: Traditional UT proves size and filter behavior. The CHAT-SIDEBAR-D4-002 journey covers the discovery entry request.

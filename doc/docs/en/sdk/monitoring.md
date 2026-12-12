@@ -1,11 +1,11 @@
 # Nexent Agent Observability (OTLP)
 
-Enterprise-grade observability for AI agents using OpenTelemetry OTLP protocol. Supports integration with observability platforms like Arize Phoenix, Langfuse, LangSmith, Grafana Tempo, Zipkin, and more.
+Enterprise-grade observability for AI agents using OpenTelemetry OTLP protocol. Ships with integrations for Arize Phoenix, Langfuse, and LangSmith, and can forward to any OTLP-compatible backend.
 
 ## Architecture
 
 ```
-NexentAgent ──► OpenTelemetry SDK ──► OTLP Collector ──► Arize Phoenix / Langfuse / LangSmith / Grafana Tempo / Zipkin / OTLP Backend
+NexentAgent ──► OpenTelemetry SDK ──► OTLP Collector ──► Arize Phoenix / Langfuse / LangSmith / OTLP Backend
      │                                        │
      │   OpenInference Semantics              │
      │   (llm.*, agent.* attributes)          │
@@ -18,6 +18,70 @@ NexentAgent ──► OpenTelemetry SDK ──► OTLP Collector ──► Arize
 cd deploy
 bash deploy.sh docker --components infrastructure,monitoring --monitoring-provider otlp
 ```
+
+## Local Deployment Forms
+
+The Docker deployment script supports several forms through `--monitoring-provider`, all using the OpenTelemetry Collector as the single entry point. Services only send OTLP to the Collector and never need to know the backend platform differences.
+
+| Form | Command | Included services | Use case |
+|------|---------|-------------------|----------|
+| `otlp` | `bash deploy.sh docker --components infrastructure,monitoring --monitoring-provider otlp` | OpenTelemetry Collector | Validate instrumentation only, or forward to an external cloud platform |
+| `phoenix` | `bash deploy.sh docker --components infrastructure,monitoring --monitoring-provider phoenix` | Collector + Phoenix | Local trace debugging, OpenInference attribute inspection, experiment analysis |
+| `langfuse` | `bash deploy.sh docker --components infrastructure,monitoring --monitoring-provider langfuse` | Collector + Langfuse Web/Worker + Postgres + ClickHouse + MinIO + Redis | Full local LLMOps experience: sessions/users/feedback/cost analysis |
+| `langsmith` | `bash deploy.sh docker --components infrastructure,monitoring --monitoring-provider langsmith` | OpenTelemetry Collector | Forward traces to the online LangSmith platform |
+
+You can also set the default form in `deploy/env/monitoring.env`:
+
+```bash
+MONITORING_PROVIDER=phoenix
+```
+
+> A `local_file` form also exists: with `MONITORING_PROVIDER=local_file` the backend injects a local span capture and writes traces to local files, no external OTLP platform needed. OTLP metric export is disabled automatically in this mode, and the switch is `LOCAL_FILE_MONITORING_ENABLED` (default `true`).
+
+### Local Phoenix
+
+Phoenix local deployment uses the `arizephoenix/phoenix` image, with the UI on port `6006`, the gRPC OTLP port mapped to `4319`, and data persisted in the `phoenix-data` Docker volume.
+
+```bash
+cd deploy
+bash deploy.sh docker --components infrastructure,monitoring --monitoring-provider phoenix
+```
+
+Access points:
+
+- Phoenix UI: `http://localhost:6006`
+- Collector OTLP HTTP: `http://localhost:4318`
+- Collector OTLP gRPC: `localhost:4317`
+
+When the Nexent backend runs inside the Docker network:
+
+```bash
+ENABLE_TELEMETRY=true
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+OTEL_EXPORTER_OTLP_PROTOCOL=http
+OTEL_EXPORTER_OTLP_METRICS_ENABLED=false
+```
+
+When the backend runs directly on the host, change the endpoint to `http://localhost:4318`.
+
+### Local Langfuse
+
+Langfuse local deployment uses the v3 architecture: Web, Worker, Postgres, ClickHouse, MinIO, Redis. The default UI port is `3001`; the initial project and API keys come from `monitoring.env`.
+
+```bash
+cd deploy
+bash deploy.sh docker --components infrastructure,monitoring --monitoring-provider langfuse
+```
+
+Access points:
+
+- Langfuse UI: `http://localhost:3001`
+- Default admin: `admin@nexent.com` / `nexent@4321`
+- Default project keys: `pk-lf-nexent-local` / `sk-lf-nexent-local`
+
+The deploy script auto-generates `Basic base64(public_key:secret_key)` when `LANGFUSE_OTLP_AUTH_HEADER` is empty, and points the Collector at `http://langfuse-web:3000/api/public/otel`. The local default keys are for development only; production deployments must replace `LANGFUSE_NEXTAUTH_SECRET`, `LANGFUSE_SALT`, `LANGFUSE_ENCRYPTION_KEY`, database passwords, and object-storage keys.
+
+The frontend top-bar monitoring entry URL is controlled by `MONITORING_DASHBOARD_URL`, and the roles that can see it by `MONITORING_DASHBOARD_ALLOWED_ROLES` (see the environment variable table below).
 
 ## AI Observability Platforms
 
@@ -103,36 +167,15 @@ OTEL_EXPORTER_OTLP_METRICS_ENABLED=false
 
 For direct backend-to-LangSmith export, set `OTEL_EXPORTER_OTLP_ENDPOINT=https://api.smith.langchain.com/otel`, `LANGSMITH_API_KEY`, and optionally `LANGSMITH_PROJECT`.
 
-### Zipkin
-
-Zipkin provides a lightweight local trace query UI. For local deployment, Nexent sends OTLP to the Collector, and the Collector forwards traces to Zipkin.
-
-```bash
-MONITORING_PROVIDER=zipkin
-OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
-OTEL_EXPORTER_OTLP_PROTOCOL=http
-MONITORING_DASHBOARD_URL=http://localhost:9411
-```
-
-Set `MONITORING_DASHBOARD_URL` in `deploy/env/monitoring.env` to the browser-accessible monitoring UI URL. The backend returns this value to the frontend top bar without deriving a provider-specific path. Use `MONITORING_DASHBOARD_ALLOWED_ROLES` to control which roles see the top-bar entry. The default `SU,SPEED` preserves super-administrator access in standard mode and access in speed mode.
-
-```bash
-MONITORING_DASHBOARD_URL=http://localhost:6006
-MONITORING_DASHBOARD_URL=http://localhost:3001/project/nexent
-MONITORING_DASHBOARD_URL=http://localhost:3002/d/nexent-llm-agent/nexent-agent-trace-monitoring?orgId=1
-MONITORING_DASHBOARD_URL=http://localhost:9411
-MONITORING_DASHBOARD_ALLOWED_ROLES=SU,ADMIN,SPEED
-```
-
 ## Environment Variables
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `ENABLE_TELEMETRY` | `false` | Enable/disable monitoring |
-| `MONITORING_PROVIDER` | `otlp` | Provider profile: `otlp`, `phoenix`, `langfuse`, `langsmith`, `grafana`, `zipkin` |
+| `MONITORING_PROVIDER` | `otlp` | Provider profile: `otlp`, `phoenix`, `langfuse`, `langsmith`; plus `local_file` (local capture, see Local Deployment Forms) |
 | `MONITORING_DASHBOARD_URL` | (empty) | Browser-accessible monitoring UI URL used by the frontend top bar |
-| `MONITORING_DASHBOARD_ALLOWED_ROLES` | `SU,SPEED` | Comma-separated roles allowed to see the dashboard entry; set an empty value to hide it from every role |
-| `MONITORING_PROJECT_NAME` | `nexent` | Observability platform project name |
+| `MONITORING_DASHBOARD_ALLOWED_ROLES` | `SU` | Comma-separated roles allowed to see the dashboard entry (empty hides it from every role). The frontend hard-excludes the `SPEED` role, so the entry never shows in speed mode even if listed |
+| `MONITORING_PROJECT_NAME` | (empty) | Observability platform project name; when unset, no project-name attribute is written |
 | `MONITORING_TRACE_CONTENT_MODE` | `summary` | Trace payload mode: `summary` records bounded previews plus metadata, `metrics` records only structure/size metadata, `full` keeps full payloads subject to `MONITORING_TRACE_MAX_CHARS` |
 | `MONITORING_TRACE_MAX_CHARS` | `4000` | Maximum characters for each payload preview written to trace attributes |
 | `MONITORING_TRACE_MAX_ITEMS` | `20` | Maximum dict keys/list items included in payload previews |
@@ -149,6 +192,14 @@ MONITORING_DASHBOARD_ALLOWED_ROLES=SU,ADMIN,SPEED
 | `LANGSMITH_API_KEY` | (empty) | LangSmith API key; mapped to the `x-api-key` OTLP header |
 | `LANGSMITH_PROJECT` | (empty) | Optional LangSmith project header |
 | `LANGSMITH_OTLP_TRACES_ENDPOINT` | `https://api.smith.langchain.com/otel/v1/traces` | Collector trace endpoint for online LangSmith |
+| `LOCAL_FILE_MONITORING_ENABLED` | `true` | Switch for local trace capture when `MONITORING_PROVIDER=local_file` |
+| `MONITORING_FASTAPI_INCLUDED_URLS` | (empty) | FastAPI auto-instrumentation include-only URL patterns (comma-separated regex); takes precedence over excludes |
+| `MONITORING_EXCLUDED_ELASTICSEARCH_OPERATIONS` | `search,indices.stats,…` | Elasticsearch operations excluded from spans (set explicitly empty to disable the filter) |
+| `MONITORING_EXCLUDED_SPAN_NAMES` | `knowledge.process.submit,knowledge.upload.batch` | Span names excluded by name (set explicitly empty to disable the filter) |
+| `TELEMETRY_SAMPLE_RATE` | `1.0` | Span sampling rate (0-1) |
+| `ENABLE_MODEL_MONITORING` | `true` | Enable model-call records (DB records + OpenAI client interception) |
+| `MODEL_MONITORING_BATCH_SIZE` | `100` | Batch size for model-call record writes |
+| `MODEL_MONITORING_FLUSH_INTERVAL_SECONDS` | `30` | Flush interval for model-call records (seconds) |
 
 ## Code Integration
 
@@ -158,7 +209,8 @@ At the request boundary, business code only binds the resolved user and Agent me
 
 ```python
 from nexent.monitor.agent_observability import AgentRunMetadata
-from utils.monitoring import monitoring_manager
+# Backend services obtain the configured monitoring_manager from the infrastructure bootstrap layer
+from infrastructure.trace.bootstrap import monitoring_manager
 
 monitoring_manager.bind_agent_context(AgentRunMetadata(
     tenant_id=tenant_id,
@@ -175,9 +227,13 @@ monitoring_manager.bind_agent_context(AgentRunMetadata(
 
 ### Trace Payload Policy
 
-Tool input/output, retriever output, and Langfuse-compatible `input.value` / `output.value` attributes share the same payload policy. By default Nexent writes a bounded preview plus structured metadata such as `type`, `size_chars`, `item_count`, `truncated`, and `keys`. Memory search spans intentionally record only result summaries and statistics, not full memory text bodies.
+Tool input/output, retriever output, and the OpenInference `input.value` / `output.value` attributes share the same payload policy. By default Nexent writes a bounded preview plus structured metadata such as `type`, `size_chars`, `item_count`, `truncated`, and `keys`. Memory search spans intentionally record only result summaries and statistics, not full memory text bodies.
 
 Agent context metrics are emitted from the SDK lifecycle. Each action step records an `agent.step.metrics` event with estimated context tokens, compression calls, cache hits, compression ratio, and token threshold. The final Agent span also receives aggregate step count, max context size, average compression ratio, total compression calls, and cache hit totals.
+
+### Model Call Records
+
+Beyond OTLP traces, the SDK also persists each model call as a database record (controlled by `ENABLE_MODEL_MONITORING`, on by default): an OpenAI client interceptor captures request/response fingerprints and per-attempt details, and `MonitoringRecordBuffer` flushes them in batches for the backend monitoring APIs. Batch size and flush interval are controlled by `MODEL_MONITORING_BATCH_SIZE` and `MODEL_MONITORING_FLUSH_INTERVAL_SECONDS`.
 
 ### LLM Call Monitoring
 
@@ -213,6 +269,44 @@ with monitoring_manager.trace_retriever_call("knowledge_base_search", "agent_nam
     monitoring_manager.set_retriever_output(documents)
 ```
 
+### Phoenix Custom Hierarchy Instrumentation
+
+To make Phoenix display an `agent -> chain -> llm/retriever/tool` hierarchy, use the SDK Agent lifecycle entry points together with the OpenInference span-kind helpers:
+
+```python
+from nexent.monitor.agent_observability import AgentRunMetadata, get_monitoring_manager
+
+monitoring_manager = get_monitoring_manager()
+
+metadata = AgentRunMetadata(
+    tenant_id="tenant_id",
+    user_id="user_id",
+    agent_id=1,
+    conversation_id=1001,
+    agent_name="TestAgent",
+    query="hello",
+)
+
+with monitoring_manager.start_agent_run(metadata):
+    with monitoring_manager.trace_agent_step("Step 0", metadata, step_type="agent_loop"):
+        with monitoring_manager.trace_llm_request("OpenAIModel.generate", "gpt-4"):
+            result = call_llm()
+
+        with monitoring_manager.trace_retriever_call(
+            "knowledge_base_search",
+            "TestAgent",
+            {"query": "hello"},
+        ):
+            documents = search_knowledge_base("hello")
+            monitoring_manager.set_retriever_output(documents)
+
+        monitoring_manager.set_openinference_output({"answer": result})
+```
+
+The `agent`, `chain`, `llm`, `retriever`, and `tool` labels on the left of Phoenix come from `openinference.span.kind`. Spans must be created through nested `with` blocks for Phoenix to render them as a tree.
+
+These methods only write generic OpenInference / Nexent attributes; apart from `langfuse.trace.name` (needed for trace-name propagation) no Langfuse-specific span fields are written. The Langfuse provider still receives traces through the OTLP endpoint, and display/filtering relies on generic OTLP/OpenInference attributes.
+
 ## OpenInference Semantic Attributes
 
 The system uses OpenInference semantic conventions for AI-specific observability:
@@ -234,7 +328,7 @@ The system uses OpenInference semantic conventions for AI-specific observability
 |-----------|-------------|
 | `agent.name` | Agent identifier |
 | `agent.step.name` | Step name (e.g., `web_search`) |
-| `agent.step.type` | Step type: `tool_call`, `reasoning`, `action_selection` |
+| `agent.step.type` | Step type: `tool_call`, `retriever`, `agent_loop`, `protocol`, `verification`, `sandbox_warmup` |
 | `agent.tool.name` | Tool name |
 | `agent.tool.input` | Tool input preview using the configured trace payload policy |
 | `agent.tool.input.*` | Structured tool input metadata: type, size, item count, truncation, keys |
@@ -265,8 +359,8 @@ The system uses OpenInference semantic conventions for AI-specific observability
 | `llm.token_count.prompt` | Input tokens |
 | `llm.token_count.completion` | Output tokens |
 | `agent.step.count` | Agent step count |
-| `agent.execution.duration` | Agent execution time |
 | `agent.error.count` | Agent errors |
+| `llm.error.count` | LLM request error count |
 
 ## Collector Configuration
 
@@ -286,7 +380,13 @@ service:
       exporters: [otlphttp/langsmith, debug]
 ```
 
-See `deploy/docker/assets/monitoring/otel-collector-config.yml` for full configuration with platform examples.
+Local Phoenix and Langfuse each use a dedicated Collector configuration:
+
+- `deploy/docker/assets/monitoring/otel-collector-phoenix-config.yml`
+- `deploy/docker/assets/monitoring/otel-collector-langfuse-config.yml`
+- `deploy/docker/assets/monitoring/otel-collector-langsmith-config.yml`
+
+See `deploy/docker/assets/monitoring/otel-collector-config.yml` for the base debug-only configuration.
 
 ## Graceful Degradation
 

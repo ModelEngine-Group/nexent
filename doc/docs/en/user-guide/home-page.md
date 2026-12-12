@@ -55,6 +55,8 @@ See [Agent Configuration](./agent-configuration) for detailed instructions, or [
 
 ### Initialize or administer the platform
 
+See the [Invitation Code Guide](./invitation-code.md) to create codes for a self-hosted deployment. To join an existing team, request a code from its administrator.
+
 Follow the [Installation Guide](../quick-start/installation) to initialize accounts and tenants after the first deployment. Users with an existing account can sign in directly without creating another tenant administrator.
 
 Administrators can prepare models and configure users and resource permissions before developers create and publish agents. See [Resource Management](./resource-management) for roles and access control.

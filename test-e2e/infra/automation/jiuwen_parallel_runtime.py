@@ -22,7 +22,8 @@ from nexent.core.utils.observer import MessageObserver
 
 
 async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox_workspace=None, sandbox_timeout=False,
-                             sandbox_ready=None, repeat_sandbox_child=False, skill_fixture=None):
+                             sandbox_ready=None, repeat_sandbox_child=False, skill_fixture=None,
+                             sandbox_scope=SandboxScope.SYSTEM, skill_response_mode="chat"):
     import nexent.core.tools as tools
     from openjiuwen.core.runner import Runner
 
@@ -138,9 +139,10 @@ async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox
                 if use_sandbox:
                     name = "nexent_execute_python"
                     args = {"code": (
-                        "import time\nfrom pathlib import Path\n"
+                        "import os\nimport time\nfrom pathlib import Path\n"
+                        f"assert Path(os.environ['NEXENT_WORKSPACE']) == Path({str(sandbox_workspace / f'root{root}')!r})\n"
+                        "assert Path.cwd() == Path(os.environ['NEXENT_WORKSPACE']) / 'outputs'\n"
                         "started = time.monotonic()\n"
-                        f"Path('same.txt').write_text({letter!r}, encoding='utf-8')\n"
                         f"barrier = Path({sandbox_barrier!r})\n"
                         "barrier.mkdir(exist_ok=True)\n"
                         f"(barrier / {letter!r}).touch()\n"
@@ -149,6 +151,7 @@ async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox
                         "        raise RuntimeError('Native Python children did not overlap')\n"
                         "    time.sleep(0.05)\n"
                         + ("time.sleep(45)\n" if cancel_one or (sandbox_timeout and letter == "A") else "")
+                        + f"Path('child-{letter}.txt').write_text({letter!r}, encoding='utf-8')\n"
                         + f"print('SANDBOX_INTERVAL {letter}', started, time.monotonic())\n"
                     )}
             else:
@@ -159,11 +162,13 @@ async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox
                     {"id": f"skill-{index}", "type": "function", "function": {
                         "name": "run_skill_script", "arguments": json.dumps({
                             "skill_name": "sample", "script_path": script, "source": source,
-                            "params": f'"{sandbox_workspace / route / "inputs" / "attached.txt"}"',
+                            "params": f'"{sandbox_workspace / route / "inputs" / "attached.txt"}" {label}',
                         }),
                     }}
-                    for index, (script, source) in enumerate((
-                        ("scripts/bundled.py", "skill"), ("outputs/generated.py", "workspace"),
+                    for index, (script, source, label) in enumerate((
+                        ("scripts/bundled.py", "skill", "bundled-a"),
+                        ("scripts/bundled.py", "skill", "bundled-b"),
+                        ("outputs/generated.py", "workspace", "generated"),
                     ))
                 ]
                 name, text = None, ""
@@ -234,6 +239,7 @@ async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox
                         tools=[helper, uploader] if use_sandbox else [helper])
                     if skill_fixture is not None:
                         library, generated = skill_fixture
+                        config.response_mode = skill_response_mode
                         (workspace / "outputs").mkdir(parents=True)
                         (workspace / "outputs" / "generated.py").write_text(generated, encoding="utf-8")
                         (workspace / "outputs" / "previous.txt").write_text("prepared", encoding="utf-8")
@@ -253,7 +259,7 @@ async def run_parallel_roots(monkeypatch, protocol, *, cancel_one=False, sandbox
                         collaboration_timeout_seconds=25 if sandbox_timeout else 60 if use_sandbox else 10,
                         workspace_path=str(workspace) if use_sandbox else None,
                         workspace_run_id=workspace.name if use_sandbox else None,
-                        sandbox_config=SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM,
+                        sandbox_config=SandboxConfig(level=SandboxLevel.DOCKER, scope=sandbox_scope,
                             docker_image="nexent/nexent-sandbox-full:latest", failure_policy="error")
                         if use_sandbox else None))
                 infos.extend(current)

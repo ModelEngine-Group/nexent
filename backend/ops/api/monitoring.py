@@ -30,6 +30,7 @@ from ops.monitoring.model import summarize
 from ops.monitoring.query import (
     ResourceGroup,
     days_inclusive,
+    historical_agent_metadata,
     is_local_mcp_tool,
     mcp_server_catalog,
     mcp_server_rows,
@@ -411,6 +412,10 @@ def _read_agent_views(request, scope, principal, *, include_tokens=True):
         for key, usage in token_usage.agents.items():
             resources.setdefault(key, {"tenant_id": key[0], "agent_id": key[1], "is_current": False, "metrics": None})
             resources[key].update(usage)
+        # Token-only historical identities still need labels for deleted Agents.
+        unnamed = [key for key, item in resources.items() if "name" not in item]
+        for key, meta in historical_agent_metadata(unnamed).items():
+            resources[key].update(meta)
         history = [{**row, **token_usage.days[row["statistic_date"]]} for row in history]
         return list(resources.values()), current_count, history, {**status, "token_status": token_usage.status}
     except Exception as error:

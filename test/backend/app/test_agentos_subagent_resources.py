@@ -28,7 +28,7 @@ def test_nested_sandbox_configuration_survives_prepared_execution(mocker, depth,
     root = AgentConfig(agent_id=7, version_no=1, name="root", description="", tools=[], model_name=model.cite_name,
                        worker_agents=[child], sandbox_policy={"level": "local", "auto_sync_outputs": False})
     actor = ServicePrincipal("user-a", "tenant-a")
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[record])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     snapshot = evaluation_snapshot.export_snapshot(root, [model], "hello", None,
                                                   tenant_id="tenant-a", conversation_id=0, language="zh")

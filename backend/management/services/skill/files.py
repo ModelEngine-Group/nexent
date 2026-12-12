@@ -15,6 +15,7 @@ from contracts.errors.exceptions import ForbiddenError, SkillException
 from nexent.skills import SkillManager
 from nexent.skills.paths import (
     InvalidSkillNameError,
+    SkillPathResolver,
     UnsafeSkillPathError,
     UnsafeSkillRootError,
     resolve_skill_path,
@@ -182,12 +183,8 @@ def _is_obviously_binary(raw: bytes) -> bool:
     return control_count / len(raw) > 0.1
 
 
-def _skill_file_preview_status(
-    local_skills_dir: str,
-    skill_name: str,
-    relative_path: str,
-) -> str:
-    """Classify whether a local skill file may be exposed as editable text."""
+def _preview_status_from_path(relative_path: str) -> Optional[str]:
+    """Classify known file types without accessing the filesystem."""
     parts = [part.casefold() for part in relative_path.replace("\\", "/").split("/")]
     if any(part in _UNSUPPORTED_PREVIEW_DIRECTORIES for part in parts[:-1]):
         return "unsupported"
@@ -196,7 +193,18 @@ def _skill_file_preview_status(
         return "unsupported"
     if extension in _TEXT_PREVIEW_EXTENSIONS:
         return "readable"
+    return None
 
+
+def _skill_file_preview_status(
+    local_skills_dir: str,
+    skill_name: str,
+    relative_path: str,
+) -> str:
+    """Classify whether a local skill file may be exposed as editable text."""
+    status = _preview_status_from_path(relative_path)
+    if status is not None:
+        return status
     local_root = os.path.realpath(local_skills_dir)
     skill_root = os.path.realpath(
         _resolve_local_skill_path(local_skills_dir, skill_name)
@@ -208,6 +216,25 @@ def _skill_file_preview_status(
         skill_root + os.sep
     ):
         raise ForbiddenError("Unsafe local skill path")
+    return _probe_file_preview_status(file_path)
+
+
+def _probe_skill_file_preview_statuses(
+    local_skills_dir: str, skill_name: str, relative_paths: List[str]
+) -> List[str]:
+    """Reuse validated roots for all filesystem probes in a file tree."""
+    try:
+        resolver = SkillPathResolver(local_skills_dir, allowed_root=CONTAINER_SKILLS_PATH)
+        targets = resolver.resolve_many(str(skill_name or "").strip(), [(path,) for path in relative_paths])
+    except (InvalidSkillNameError, UnsafeSkillRootError) as exc:
+        raise SkillException(str(exc)) from exc
+    except UnsafeSkillPathError as exc:
+        raise ForbiddenError(str(exc)) from exc
+    return [_probe_file_preview_status(target) for target in targets]
+
+
+def _probe_file_preview_status(file_path: str) -> str:
+    """Inspect a bounded prefix of a file whose path has been validated."""
     try:
         with open(file_path, "rb") as file_obj:
             return (

@@ -17,7 +17,7 @@ import { useDeployment } from "@/components/providers/deploymentProvider";
 import { useConfig } from "@/hooks/useConfig";
 import { useAgentStore, type AgentDraft } from "@/stores/agentStore";
 import type { Agent } from "@/types/agentConfig";
-import type { STTModelConfig } from "@/types/modelConfig";
+import { isDictationConfigured } from "@/lib/dictationConfig";
 import { compositeAttachmentAdapter } from "../../../../newchat/adapter/attachment-adapter";
 import { ServerDictationAdapter } from "../../../../newchat/adapter/server-dictation-adapter";
 import { remoteChatModelAdapter } from "../../../../newchat/adapter/remote-chat-model-adapter";
@@ -52,14 +52,6 @@ const toDebugAgent = (agentId: number, draft: AgentDraft): Agent => ({
   id: String(agentId),
   ...draft,
 });
-
-const isDictationConfigured = (config: STTModelConfig | undefined): boolean => {
-  if (!config?.modelName) return false;
-  if (config.modelFactory === "volcengine") {
-    return Boolean(config.modelAppid && config.accessToken);
-  }
-  return Boolean(config.apiConfig?.apiKey);
-};
 
 interface AgentDebugChatProps {
   agent: Agent;

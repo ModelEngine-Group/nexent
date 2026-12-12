@@ -4,6 +4,8 @@
 schema_version: 1
 case_timeout_seconds: 1800
 command_timeout_seconds: 3600
+# Validated D1 setting. Set 1 to restore serial execution.
+d1_case_workers: 4
 notify: false
 hooks:
   build: []

@@ -1,6 +1,9 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryManager } from '@/app/[locale]/memory/MemoryManager';
 import { LongTermMemoryPanel } from '@/app/[locale]/memory/LongTermMemoryPanel';
 
@@ -22,6 +25,9 @@ vi.mock('antd', async original => {
 vi.mock('@/components/permission/Can', () => ({
   Can: ({ children }: { children: React.ReactNode }) => fx.allowed ? children : null,
 }));
+vi.mock('@/components/providers/AuthorizationProvider', () => ({
+  useAuthorizationContext: () => ({ user: { id: 'fixture-user', tenantId: 'fixture-tenant' } }),
+}));
 vi.mock('@/components/common/markdownRenderer', () => ({
   MarkdownRenderer: ({ content }: { content: string }) => <div data-testid="memory-content">{content}</div>,
 }));
@@ -36,6 +42,7 @@ vi.mock('@/lib/auth', () => ({ getAuthHeaders: () => ({ 'Content-Type': 'applica
 vi.mock('@/services/memoryService', async original => ({
   ...await original<typeof import('@/services/memoryService')>(),
   loadMemoryConfig: fx.config, setMemorySwitch: fx.switch,
+  loadTenantMemorySettings: async () => ({ enabled: true }),
   fetchLongTermActive: fx.active, fetchLongTermVersions: fx.versions,
   fetchLongTermVersion: fx.version, saveLongTermVersion: fx.save,
   activateLongTermVersion: fx.activate,
@@ -49,6 +56,12 @@ vi.mock('@/services/memoryRecordService', () => ({
 const active = { version_id: 21, version_no: 2, is_active: true, content: 'Current memory',
   source: 'manual', authored_at: '2026-01-01T00:00:00Z', fallback_details: {} };
 const history = { ...active, version_id: 20, version_no: 1, is_active: false, content: 'Historical memory' };
+
+function renderMemoryManager() {
+  const client = new QueryClient();
+  return render(<QueryClientProvider client={client}><MemoryManager /></QueryClientProvider>);
+}
+
 beforeEach(() => {
   const computed = window.getComputedStyle.bind(window);
   vi.spyOn(window, 'getComputedStyle').mockImplementation(element => computed(element));
@@ -56,7 +69,7 @@ beforeEach(() => {
   fx.sync.mockResolvedValue({ records: [], failedCount: 0 });
   fx.allowed = true;
   fx.config.mockResolvedValue({ memoryEnabled: true, shareOption: 'always',
-    disableAgentIds: [], disableUserAgentIds: [], externalProviderTopK: 20 });
+    disableAgentIds: [], disableUserAgentIds: [], externalProviderTopK: 20, dreamingEnabled: true });
   fx.switch.mockResolvedValue(true);
   fx.active.mockResolvedValue({ empty: false, version: active });
   fx.versions.mockResolvedValue({ items: [active, history], count: 2 });
@@ -76,16 +89,18 @@ describe('UT-FE-033 actual memory configuration and version controls', () => {
     fx.request.mockResolvedValueOnce({ json: async () => ({
       MEMORY_SWITCH: 'N', MEMORY_AGENT_SHARE: 'ask',
       DISABLE_AGENT_ID: ['fixture-agent'], DISABLE_USERAGENT_ID: ['fixture-user-agent'],
-      EXTERNAL_PROVIDER_TOP_K: '7',
+      EXTERNAL_PROVIDER_TOP_K: '7', DREAMING_SWITCH: 'N',
     }) });
     expect(await actual.loadMemoryConfig()).toEqual({ memoryEnabled: false, shareOption: 'ask',
-      disableAgentIds: ['fixture-agent'], disableUserAgentIds: ['fixture-user-agent'], externalProviderTopK: 7 });
+      disableAgentIds: ['fixture-agent'], disableUserAgentIds: ['fixture-user-agent'], externalProviderTopK: 7,
+      dreamingEnabled: false });
     expect(fx.request).toHaveBeenCalledWith('/fixture/memory/config', expect.objectContaining({ method: 'GET' }));
   });
   it('switch persists the requested value and subscription is removed on unmount', async () => {
     const removed = vi.spyOn(window, 'removeEventListener');
-    const view = render(<MemoryManager />);
+    const view = renderMemoryManager();
     const control = await screen.findByRole('switch');
+    await waitFor(() => expect(control).toBeEnabled());
     await userEvent.click(control);
     await waitFor(() => expect(fx.switch).toHaveBeenCalledWith(false));
     expect(control).toHaveAttribute('aria-checked', 'false');
@@ -94,8 +109,10 @@ describe('UT-FE-033 actual memory configuration and version controls', () => {
   });
   it('failed switch save rolls the UI back and reports an error', async () => {
     fx.switch.mockResolvedValueOnce(false);
-    render(<MemoryManager />);
-    await userEvent.click(await screen.findByRole('switch'));
+    renderMemoryManager();
+    const control = await screen.findByRole('switch');
+    await waitFor(() => expect(control).toBeEnabled());
+    await userEvent.click(control);
     await waitFor(() => expect(fx.message.error).toHaveBeenCalled());
     expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
   });

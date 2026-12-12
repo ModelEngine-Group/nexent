@@ -36,7 +36,7 @@ export const STORAGE_KEYS = {
   USER_INFO: "user_info",
 };
 
-// Cookie names managed by server.js BFF layer
+// Browser session cookies managed by Gateway
 export const COOKIE_NAMES = {
   ACCESS_TOKEN: "nexent_access_token",
   REFRESH_TOKEN: "nexent_refresh_token",

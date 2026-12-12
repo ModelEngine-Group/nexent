@@ -38,14 +38,14 @@ def test_references_survive_switching_instances_without_a_signing_key(caches):
         second.resolve(token, "nodes", actor="admin")
 
 
-def test_shared_membership_is_a_detached_frozen_value(caches):
-    value = {"members": [{"conversation_id": "123"}]}
-    assert caches[0].put("query", value, 100)
-    value["members"].clear()
-    loaded = caches[1].get("query")
-    assert loaded["members"] == [{"conversation_id": "123"}]
-    loaded["members"].clear()
-    assert caches[0].get("query")["members"] == [{"conversation_id": "123"}]
+def test_shared_cache_values_are_detached(caches):
+    value = {"position": ["7", "123"]}
+    assert caches[0].put("cursor", value, 100)
+    value["position"].clear()
+    loaded = caches[1].get("cursor")
+    assert loaded["position"] == ["7", "123"]
+    loaded["position"].clear()
+    assert caches[0].get("cursor")["position"] == ["7", "123"]
 
 
 def test_shared_budget_evicts_least_recently_used_and_replaces_sizes(caches):
@@ -92,20 +92,20 @@ def test_redis_failure_is_explicit_and_never_uses_local_fallback(
     assert "private" not in str(error.value)
 
 
-def test_namespaces_do_not_mix_references_and_list_membership(caches):
-    queries = RedisByteCache(caches[0].client, namespace="queries")
-    assert queries.put("same", {"members": [1]}, 100)
+def test_namespaces_do_not_mix_separate_cache_entries(caches):
+    other = RedisByteCache(caches[0].client, namespace="other")
+    assert other.put("same", {"state": [1]}, 100)
     assert caches[1].get("same") is None
     assert caches[1].put("same", "content", 100)
-    assert queries.get("same") == {"members": [1]}
+    assert other.get("same") == {"state": [1]}
 
 
 @pytest.mark.parametrize("url", [None, "", "invalid-redis-url"])
 def test_missing_or_invalid_redis_configuration_is_a_safe_domain_error(url):
-    from ops.services.trajectory.redis_cache import shared_caches
+    from ops.services.trajectory.redis_cache import shared_reference_cache
 
     with pytest.raises(QueryError) as error:
-        shared_caches(url)
+        shared_reference_cache(url)
     assert error.value.status == 503
     assert error.value.code in {
         "trajectory_cache_unavailable",
@@ -114,14 +114,14 @@ def test_missing_or_invalid_redis_configuration_is_a_safe_domain_error(url):
 
 
 def test_shared_clients_bound_transport_wait_and_do_not_retry_implicitly():
-    from ops.services.trajectory.redis_cache import shared_caches
+    from ops.services.trajectory.redis_cache import shared_reference_cache
 
-    client, references, queries = shared_caches("redis://test/1")
+    client, references = shared_reference_cache("redis://test/1")
     try:
         settings = client.connection_pool.connection_kwargs
         assert settings["socket_connect_timeout"] == settings["socket_timeout"] == 2
         assert settings["retry"].get_retries() == 0
-        assert references.client is queries.client is client
+        assert references.client is client
     finally:
         client.close()
 
@@ -134,8 +134,8 @@ def test_runtime_constructor_failure_closes_owned_redis_client(mocker):
     mocker.patch.object(runtime, "_service", None)
     mocker.patch.object(environment, "TRAJECTORY_READ_ENABLED", True)
     mocker.patch(
-        "ops.services.trajectory.redis_cache.shared_caches",
-        return_value=(client, Mock(), Mock()),
+        "ops.services.trajectory.redis_cache.shared_reference_cache",
+        return_value=(client, Mock()),
     )
     mocker.patch(
         "infrastructure.trace.trajectory_store.TrajectoryFileStore",

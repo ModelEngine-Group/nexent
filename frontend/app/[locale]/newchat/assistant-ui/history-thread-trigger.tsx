@@ -2,18 +2,28 @@
 
 "use client";
 
-import { type ComponentProps } from "react";
+import { createContext, useContext, type ComponentProps } from "react";
 import { ThreadListItemPrimitive, useAuiState } from "@assistant-ui/react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   resolveThreadAgentId,
   useThreadAgentOverrides,
 } from "../adapter/thread-agent-registry";
+import {
+  findCachedHistoryAgentMeta,
+  type HistoryAgentSelectionMeta,
+} from "../deletedAgentHistory";
+
+export const HistoryThreadSelectionContext = createContext<{
+  select: (threadId: string, selected?: () => void) => Promise<void>;
+  blocksSubmit: () => boolean;
+} | null>(null);
 
 export function HistoryThreadTrigger({
   onAgentSelected,
   ...props
 }: ComponentProps<typeof ThreadListItemPrimitive.Trigger> & {
-  onAgentSelected?: (agentId: number) => void;
+  onAgentSelected?: (agentId: number, meta?: HistoryAgentSelectionMeta) => void;
 }) {
   const thread = useAuiState((state) => state.threadListItem);
   const metadataAgentId = useAuiState(
@@ -22,6 +32,8 @@ export function HistoryThreadTrigger({
         ?.agentId
   );
   const overrides = useThreadAgentOverrides();
+  const queryClient = useQueryClient();
+  const selection = useContext(HistoryThreadSelectionContext);
   return (
     <ThreadListItemPrimitive.Trigger
       {...props}
@@ -32,7 +44,17 @@ export function HistoryThreadTrigger({
           metadataAgentId,
           overrides[thread.id]
         );
-        if (agentId !== null) onAgentSelected?.(agentId);
+        const selectAgent = () => {
+          if (agentId !== null) {
+            return onAgentSelected?.(agentId, findCachedHistoryAgentMeta(queryClient, agentId));
+          }
+        };
+        if (selection) {
+          event.preventDefault();
+          void selection.select(thread.id, selectAgent);
+          return;
+        }
+        selectAgent();
       }}
     />
   );

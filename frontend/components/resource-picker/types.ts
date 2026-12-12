@@ -5,6 +5,8 @@
 export interface SelectedItem {
   id: string;
   label: string;
+  versionNo?: number;
+  versionName?: string;
 }
 
 export interface ResourcePickerTab {

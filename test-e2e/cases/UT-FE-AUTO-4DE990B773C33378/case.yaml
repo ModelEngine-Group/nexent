@@ -27,7 +27,7 @@ case:
     expected: Switch to the new local thread, initialize it, then updateCustom with the selected agent ID; invalid agent
       IDs cause no thread mutation.
   - order: 2
-    action: 断言从 landing 选择 agent 时先将 shouldRestoreAgentRef 置为 true，允许后续恢复所选 agent。
+    action: 断言从 landing 选择 Agent 时暂停历史会话恢复，再委托 onAgentSelected 初始化新线程，保留用户本次选择。
     expected: 本地新线程在服务端尚无 conversation_id 时即可保存所选 agent，updateCustom 为 no-op，不要求后端会话 ID。
   - order: 3
     action: Verify the current landing callback delegates to onAgentSelected and the real thread helper binds metadata

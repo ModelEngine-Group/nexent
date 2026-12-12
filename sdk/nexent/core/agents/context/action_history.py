@@ -127,47 +127,23 @@ def persisted_actions(records):
 
 
 def render_persisted_actions(records, *, assistant_message_id, history=None, owner=None):
-    """Render native source/result once; raw storage remains independently addressable."""
-    from .history_facts import _render_legacy_execution_records
+    """Render verified CodeAgent steps; keep uncovered logs in storage."""
     from .rendering import _render_current_action
 
     if type(assistant_message_id) is not int or assistant_message_id <= 0:
-        actions = []
-    else:
-        actions = persisted_actions(records)
-    selected = {id(record): (payload, fields) for record, payload, fields in actions}
-    covered = {index for _, payload, _ in actions for index in payload["covered_unit_indices"]}
-    parts, raw = [], []
-
-    def flush():
-        if raw:
-            parts.append(_render_legacy_execution_records(list(raw)))
-            raw.clear()
-
-    for record in records:
-        accepted = selected.get(id(record))
-        if accepted is None:
-            if type(record.get("unit_index")) is not int or record["unit_index"] not in covered:
-                raw.append(record)
-            continue
-        flush()
-        payload, fields = accepted
+        return []
+    messages = []
+    for record, payload, fields in persisted_actions(records):
         reference = f"message:{assistant_message_id}/unit-index:{record['unit_index']}"
         if history is not None and owner is not None:
             history.restore(owner, assistant_message_id, record["unit_index"], fields)
-        action = payload["model_action"]
-        content = {
-            "step_number": action["step_number"],
-            "tool_calls": action["tool_calls"],
-            "execution_fields": fields,
-            "output_ref": reference,
-        }
+        calls = payload["model_action"]["tool_calls"]
+        content = {"tool_calls": calls, "execution_fields": fields, "output_ref": reference}
         view = payload.get("model_view")
         if isinstance(view, dict) and set(view) <= {"summary", "preview"} and len(view) == 1:
             key, value = next(iter(view.items()))
             if isinstance(value, str):
                 content[key] = value
         item = ContextItem.from_input(ContextItemInput(id=reference, type="current_action", content=content))
-        parts.extend(message["content"][0]["text"] for message in _render_current_action(item))
-    flush()
-    return "\n".join(parts)
+        messages.extend(_render_current_action(item))
+    return messages

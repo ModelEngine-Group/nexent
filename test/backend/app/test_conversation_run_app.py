@@ -5,6 +5,7 @@ import pytest
 from fastapi import FastAPI
 from starlette.responses import StreamingResponse
 
+from contracts.errors.exceptions import SnapshotCompilationError
 from management.api.agent import conversation_run
 
 RUN_ID = "a" * 32
@@ -15,6 +16,9 @@ def app(mocker):
     mocker.patch.object(conversation_run, "get_current_user_id", return_value=("actor", "tenant"))
     application = FastAPI()
     application.include_router(conversation_run.router)
+    from backend.http.server.exception_handlers import register_exception_handlers
+
+    register_exception_handlers(application)
     return application
 
 
@@ -122,3 +126,44 @@ async def test_public_numeric_stop_without_active_run_never_broadcasts(app, mock
         response = await client.get("/agent/stop/42")
     assert response.status_code == 200 and response.json()["already_stopped"]
     stop.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cause", [
+    ValueError("Ambiguous MCP endpoint: duplicate registration"),
+    LookupError("MCP server is not available"),
+])
+async def test_public_run_translates_configuration_snapshot_failures_to_conflict(app, mocker, cause):
+    # Regression: snapshot compilation failures of the configuration classes
+    # (contract/unresolved) leaked as an opaque 500; they now surface as an
+    # actionable 409 carrying the AGENTSPACE_AGENT_SNAPSHOT_CONFLICT code.
+    mocker.patch.object(
+        conversation_run, "forward_conversation_run",
+        side_effect=SnapshotCompilationError("resource", cause),
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://management") as client:
+        response = await client.post("/agent/run", json={"query": "question"})
+
+    assert response.status_code == 409
+    body = response.json()
+    assert body["code"] == "030106"
+    assert body["details"] == {
+        "stage": "resource",
+        "category": "contract" if isinstance(cause, ValueError) else "unresolved",
+        "cause": type(cause).__name__,
+    }
+
+
+@pytest.mark.asyncio
+async def test_public_run_keeps_compiler_snapshot_failures_on_the_500_path(app, mocker):
+    # Infrastructure-class compilation failures stay internal (500); only the
+    # configuration classes are translated into a client-actionable 409.
+    mocker.patch.object(
+        conversation_run, "forward_conversation_run",
+        side_effect=SnapshotCompilationError("resource", TypeError("boom")),
+    )
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://management") as client:
+        response = await client.post("/agent/run", json={"query": "question"})
+
+    assert response.status_code == 500

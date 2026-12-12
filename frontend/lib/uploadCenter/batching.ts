@@ -9,12 +9,21 @@ import type {
 export interface UploadBatchPlan {
   fileIds: string[];
   totalBytes: number;
+  directory: string;
 }
 
-/** Group files by the adapter's per-request count and byte limits. */
-export const buildUploadBatches = (
+const relativeDirectory = (relativePath: string): string => {
+  const normalized = relativePath
+    .replaceAll("\\", "/")
+    .replace(/^\/+|\/+$/g, "");
+  const separator = normalized.lastIndexOf("/");
+  return separator >= 0 ? normalized.slice(0, separator) : "";
+};
+
+const splitDirectory = (
   files: UploadFileRecord[],
-  capabilities: UploadCapabilities
+  capabilities: UploadCapabilities,
+  directory: string
 ): UploadBatchPlan[] => {
   const batches: UploadBatchPlan[] = [];
   let current: UploadFileRecord[] = [];
@@ -25,6 +34,7 @@ export const buildUploadBatches = (
     batches.push({
       fileIds: current.map((file) => file.id),
       totalBytes: currentBytes,
+      directory,
     });
     current = [];
     currentBytes = 0;
@@ -48,6 +58,25 @@ export const buildUploadBatches = (
 
   flush();
   return batches;
+};
+
+/** Group by directory before applying the adapter's per-request limits. */
+export const buildUploadBatches = (
+  files: UploadFileRecord[],
+  capabilities: UploadCapabilities
+): UploadBatchPlan[] => {
+  const groups = new Map<string, UploadFileRecord[]>();
+  for (const file of files) {
+    const directory = capabilities.supportsRelativePaths
+      ? relativeDirectory(file.relativePath)
+      : "";
+    const group = groups.get(directory);
+    if (group) group.push(file);
+    else groups.set(directory, [file]);
+  }
+  return Array.from(groups, ([directory, group]) =>
+    splitDirectory(group, capabilities, directory)
+  ).flat();
 };
 
 export interface UploadCenterSummary {

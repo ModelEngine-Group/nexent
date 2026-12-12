@@ -1,18 +1,23 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { ChatPage } from "../../infra/automation/d4/pages/chat.page";
-import { journey, readFixtureConfig } from "../../infra/automation/d4/runner/journey";
+import { journey, observeAgentRunBodies, readFixtureConfig } from "../../infra/automation/d4/runner/journey";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 journey("JIUWEN-DELEGATION-D4-001", async ({ page, contract, expect }) => {
-  const config = readFixtureConfig("NEXENT_REAL_UI_CONFIG");
+  const readRunBody = await observeAgentRunBodies(page);
+  const config = readFixtureConfig(
+    process.env.NEXENT_DELEGATION_CONFIG ? "NEXENT_DELEGATION_CONFIG" : "NEXENT_REAL_UI_CONFIG",
+  );
   const base = process.env.NEXENT_BASE_URL || "http://127.0.0.1:3000";
-  const container = config.container || "nexent-config";
-  const core = process.env.NEXENT_DELEGATION_CORE || "jiuwen";
-  expect(["jiuwen", "smolagents"]).toContain(core);
+  const container = process.env.NEXENT_CORE_CAMPAIGN ? "nexent-config" : config.container || "nexent-config";
+  const core = process.env.NEXENT_DELEGATION_CORE;
+  if (core !== "jiuwen" && core !== "smolagents") {
+    throw new Error("Set NEXENT_DELEGATION_CORE to the isolated deployment's Core; repeat for the other Core");
+  }
   const target =
     "/tmp/nexent_delegate_" + randomUUID().replaceAll("-", "").slice(0, 12);
   const privateState = join(contract.caseDir, "private-state.json");
@@ -35,6 +40,8 @@ journey("JIUWEN-DELEGATION-D4-001", async ({ page, contract, expect }) => {
         "exec",
         "-e",
         "PYTHONPATH=/opt:/opt/backend",
+        "-e",
+        "PYTHONDONTWRITEBYTECODE=1",
         "-w",
         "/opt/backend",
         container,
@@ -95,7 +102,7 @@ journey("JIUWEN-DELEGATION-D4-001", async ({ page, contract, expect }) => {
     async () => {
       expect(
         fixture(
-          "setup",
+          "setup-with-child",
           config.source_agent_id,
           config.user_id,
           config.source_message_id,
@@ -138,37 +145,36 @@ journey("JIUWEN-DELEGATION-D4-001", async ({ page, contract, expect }) => {
   const send = async (query: string) => {
     await new ChatPage(page).selectBoundModel(Number(state.copied_fields.model_ids[0]));
     await page.getByRole("textbox").last().fill(query);
-    const wire = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        new URL(response.url()).pathname === "/api/agent/run",
-      { timeout: 30000 },
-    );
-    await page.getByRole("button", { name: "发送", exact: true }).click();
-    const response = await wire;
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          new URL(response.url()).pathname === "/api/agent/run",
+        { timeout: 30000 },
+      ),
+      page.getByRole("button", { name: "发送", exact: true }).click(),
+    ]);
     expect(response.status()).toBe(200);
     cid =
       response.request().postDataJSON().conversation_id ||
       Number(response.headers()["conversation_id"]);
     expect(cid).toBeGreaterThan(0);
-    return response;
   };
-  const events = async (response: Awaited<ReturnType<typeof send>>) =>
-    (await response.body())
-      .toString("utf8")
+  const events = async () =>
+    (await readRunBody())
       .split(/\r?\n/)
       .filter((line) => line.startsWith("data:") && line.slice(5).trim() !== "[DONE]")
       .map((line) => JSON.parse(line.slice(5).trim()));
   const steps = contract.expectedIds("steps");
   await contract.step(steps[0], async () => {
     await page.goto(`${base}/zh/newchat?agent_id=${state.agent_id}`);
-    const response = await send(
+    await send(
       `调用子智能体，帮我生成一个docx文件，简单写点内容就行。文档正文必须包含验证标记 ${marker}，最后回答也请包含此标记和下载链接。`,
     );
     await expect(child()).toBeVisible({ timeout: 180000 });
     await expect(child().getByText("Running", { exact: true })).toBeVisible();
     await page.screenshot({ path: join(contract.caseDir, "child-live.png") });
-    const wire = await events(response);
+    const wire = await events();
     expect(wire.filter((event) => event.type === "error")).toEqual([]);
     expect(
       wire.filter(
@@ -247,11 +253,8 @@ journey("JIUWEN-DELEGATION-D4-001", async ({ page, contract, expect }) => {
     save();
   });
   await contract.step(steps[2], async () => {
-    const wire = await events(
-      await send(
-        "不要再次生成文件或调用工具。请根据上一轮结果，只回复文件名和文档中的验证标记。",
-      ),
-    );
+    await send("不要再次生成文件或调用工具。请根据上一轮结果，只回复文件名和文档中的验证标记。");
+    const wire = await events();
     expect(
       wire.filter((event) =>
         ["error", "tool", "subagent_start"].includes(event.type),

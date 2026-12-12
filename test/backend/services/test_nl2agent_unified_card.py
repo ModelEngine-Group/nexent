@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from contracts.nl2agent_resources import ResourceCardAction, RequirementEdit
+from infrastructure import nl2agent_resource_flow as shared_flow
 from services import nl2agent_resource_flow as flow
 from services.nl2agent_state_service import ResourceScope, ResourceStateError
 
@@ -39,8 +40,8 @@ def storage(monkeypatch, initial):
         current = change(deepcopy(current))
         return deepcopy(current)
 
-    monkeypatch.setattr(flow, "read_resource_state", read)
-    monkeypatch.setattr(flow, "update_resource_state", update)
+    monkeypatch.setattr(shared_flow, "read_resource_state", read)
+    monkeypatch.setattr(shared_flow, "update_resource_state", update)
     return read
 
 
@@ -51,7 +52,7 @@ async def test_unified_card_includes_bindable_resources_despite_gap(monkeypatch,
         if "catalogs" in kwargs:
             kwargs["catalogs"]["installed"] = []
         return {}
-    monkeypatch.setattr(flow, "_authorized_batch_result", authorized)
+    monkeypatch.setattr(shared_flow, "_authorized_batch_result", authorized)
     monkeypatch.setattr(flow, "_repository_mcp_installation_status", AsyncMock(return_value={}))
     monkeypatch.setattr(flow.legacy, "recommend_installed_resources_impl", AsyncMock(return_value=type(
         "Result", (), {"resources": []})()))
@@ -66,7 +67,7 @@ async def test_unified_card_includes_bindable_resources_despite_gap(monkeypatch,
 
 def test_modified_query_invalidates_only_its_derived_queries_and_evidence():
     initial = state()
-    updated = flow.apply_requirement_edits(initial, [
+    updated = shared_flow.apply_requirement_edits(initial, [
         RequirementEdit(requirement_id="r1", query="Search websites"),
         RequirementEdit(requirement_id="r2", query="Send email with attachments"),
     ])
@@ -96,7 +97,7 @@ async def test_unified_continue_rejects_gap_without_consuming_card(monkeypatch, 
     initial = state()
     initial["card"] = {"id": "card", "subtype": "requirement_resources"}
     read = storage(monkeypatch, initial)
-    monkeypatch.setattr(flow, "_authorized_batch_result", AsyncMock(return_value={}))
+    monkeypatch.setattr(shared_flow, "_authorized_batch_result", AsyncMock(return_value={}))
     monkeypatch.setattr(flow.legacy, "_load_verified_nl2agent_state", AsyncMock(return_value=(
         {}, [{"resource_type": "tool", "resource_id": 1}])) )
     with pytest.raises(ResourceStateError, match="required_resource_not_bound"):

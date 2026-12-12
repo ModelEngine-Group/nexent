@@ -2,8 +2,9 @@
 
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { Checkbox } from "antd";
 import {
   Pencil,
   CircleAlert,
@@ -62,6 +63,10 @@ const MIN_PAGE_SIZE = 8;
 const MAX_PAGE_SIZE = 50;
 const FALLBACK_ROW_HEIGHT = 64;
 
+function modelKey(model: ModelOption): string {
+  return `${model.id}:${model.type}`;
+}
+
 /** Derive the page size from measured geometry. Exported for unit tests. */
 export function computePageSize(
   viewportHeight: number,
@@ -91,6 +96,9 @@ const STATUS_FALLBACK_LABELS: Record<string, string> = {
 export function ModelLibraryList({
   models,
   defaultSlotMap,
+  actions,
+  onDeleteSelected,
+  deleting,
   onCheck,
   onEdit,
   onDelete,
@@ -98,7 +106,14 @@ export function ModelLibraryList({
   models: ModelOption[];
   /** displayName -> slot keys this model occupies (drives the 默认 badge). */
   defaultSlotMap: Record<string, string[]>;
-  onCheck: (displayName: string, modelType: ModelType) => void;
+  actions?: ReactNode;
+  onDeleteSelected: (models: ModelOption[]) => void;
+  deleting?: boolean;
+  onCheck: (
+    displayName: string,
+    modelType: ModelType,
+    signal?: AbortSignal
+  ) => void | Promise<void>;
   onEdit: (model: ModelOption) => void;
   onDelete: (model: ModelOption) => void;
 }) {
@@ -107,6 +122,10 @@ export function ModelLibraryList({
   const [typeFilter, setTypeFilter] = useState<ModelType | "all">("all");
   const [sourceFilter, setSourceFilter] = useState<ModelSource | "all">("all");
   const [page, setPage] = useState(1);
+  const [selectedKeys, setSelectedKeys] = useState(() => new Set<string>());
+  const [batchChecking, setBatchChecking] = useState(false);
+  const batchController = useRef<AbortController | null>(null);
+  useEffect(() => () => batchController.current?.abort(), []);
 
   /* ---------- Adaptive pagination (see computePageSize) ---------- */
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -159,6 +178,43 @@ export function ModelLibraryList({
 
   const start = (page - 1) * pageSize;
   const paged = filtered.slice(start, start + pageSize);
+  const selected = models.filter((model) => selectedKeys.has(modelKey(model)));
+  const checkable = selected.filter(
+    (model) => model.connect_status !== "detecting"
+  );
+  const selectedOnPage = paged.filter((model) =>
+    selectedKeys.has(modelKey(model))
+  ).length;
+
+  function selectModels(items: ModelOption[], checked: boolean) {
+    setSelectedKeys((previous) => {
+      const next = new Set(previous);
+      for (const model of items) {
+        if (checked) next.add(modelKey(model));
+        else next.delete(modelKey(model));
+      }
+      return next;
+    });
+  }
+
+  async function checkSelected() {
+    if (deleting || batchController.current || checkable.length === 0) {
+      return;
+    }
+    const controller = new AbortController();
+    batchController.current = controller;
+    setBatchChecking(true);
+    try {
+      await Promise.allSettled(
+        checkable.map(async (model) =>
+          onCheck(model.displayName, model.type, controller.signal)
+        )
+      );
+    } finally {
+      batchController.current = null;
+      if (!controller.signal.aborted) setBatchChecking(false);
+    }
+  }
 
   // Measure the scroll viewport, the first rendered row, and the (desktop
   // only) header so the page size follows the actual available height.
@@ -191,6 +247,52 @@ export function ModelLibraryList({
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col gap-4">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-baseline gap-2">
+          <h3 className="text-base font-semibold text-foreground">
+            {t("modelConfig.section.modelLibrary")}
+          </h3>
+          <span className="text-xs text-muted-foreground">
+            {t("modelConfig.section.modelLibraryHint")}
+          </span>
+          <Badge variant="secondary" className="tabular-nums text-[10px] font-normal">
+            {models.length}
+          </Badge>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {actions}
+          {selected.length > 0 && (
+            <>
+              <Can permission="model:delete">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="text-destructive hover:text-destructive"
+                  disabled={batchChecking || deleting}
+                  onClick={() => onDeleteSelected(selected)}
+                >
+                  <Trash2 className="size-4" />
+                  {t("common.delete", { defaultValue: "删除" })}
+                </Button>
+              </Can>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={batchChecking || deleting || checkable.length === 0}
+                aria-busy={batchChecking}
+                onClick={checkSelected}
+              >
+                {batchChecking ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <ShieldCheck className="size-4" />
+                )}
+                {t("modelConfig.list.checkSelected", { defaultValue: "检测" })}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
       {/* ---------- Toolbar (fixed) ---------- */}
       <div className="flex shrink-0 flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
@@ -263,9 +365,16 @@ export function ModelLibraryList({
           data-model-row-header
           className="hidden items-center gap-3 border-b bg-secondary/50 px-4 py-2.5 text-xs font-medium text-muted-foreground md:flex"
         >
-          <span className="w-64 shrink-0">
+          <div className="flex w-64 shrink-0 items-center gap-2">
+            <Checkbox
+              aria-label={t("modelConfig.list.selectPage")}
+              disabled={batchChecking || deleting || paged.length === 0}
+              checked={paged.length > 0 && selectedOnPage === paged.length}
+              indeterminate={selectedOnPage > 0 && selectedOnPage < paged.length}
+              onChange={(event) => selectModels(paged, event.target.checked)}
+            />
             {t("modelConfig.table.col.model", { defaultValue: "模型" })}
-          </span>
+          </div>
           <span className="w-40 shrink-0">
             {t("modelConfig.table.col.type", { defaultValue: "类型" })}
           </span>
@@ -283,10 +392,13 @@ export function ModelLibraryList({
         <div className="divide-y">
           {paged.map((m) => (
             <ModelRow
-              key={`${m.id}-${m.displayName}-${m.type}`}
+              key={modelKey(m)}
               model={m}
               isDefault={!!(defaultSlotMap[m.displayName] || []).length}
-              onCheck={() => onCheck(m.displayName, m.type)}
+              selected={selectedKeys.has(modelKey(m))}
+              selectionDisabled={batchChecking || !!deleting}
+              onSelect={(checked) => selectModels([m], checked)}
+              onCheck={() => void onCheck(m.displayName, m.type)}
               onEdit={() => onEdit(m)}
               onDelete={() => onDelete(m)}
             />
@@ -310,16 +422,29 @@ export function ModelLibraryList({
       </div>
 
       {/* ---------- Pagination (fixed) ---------- */}
-      {filtered.length > 0 && (
+      {(filtered.length > 0 || selected.length > 0) && (
         <div className="flex shrink-0 flex-col items-center justify-between gap-3 sm:flex-row">
-          <p className="text-xs text-muted-foreground">
-            {t("modelConfig.pagination.pageInfo", {
-              total: filtered.length,
-              page,
-              totalPages,
-              defaultValue: `共 ${filtered.length} 个模型，第 ${page}/${totalPages} 页`,
-            })}
-          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-xs text-muted-foreground">
+              {t("modelConfig.pagination.pageInfo", {
+                total: filtered.length,
+                page,
+                totalPages,
+                defaultValue: `共 ${filtered.length} 个模型，第 ${page}/${totalPages} 页`,
+              })}
+            </p>
+            {selected.length > 0 && (
+              <span
+                className="text-sm text-muted-foreground"
+                aria-live="polite"
+              >
+                {t("modelConfig.addDialog.selectedCount", {
+                  selectedCount: selected.length,
+                  defaultValue: `已选 ${selected.length} 个模型`,
+                })}
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-1">
             <Button
               size="sm"
@@ -362,12 +487,18 @@ export function ModelLibraryList({
 function ModelRow({
   model,
   isDefault,
+  selected,
+  selectionDisabled,
+  onSelect,
   onCheck,
   onEdit,
   onDelete,
 }: {
   model: ModelOption;
   isDefault: boolean;
+  selected: boolean;
+  selectionDisabled: boolean;
+  onSelect: (checked: boolean) => void;
   onCheck: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -387,9 +518,21 @@ function ModelRow({
     >
       {/* Model name */}
       <div className="flex min-w-0 items-center gap-2 md:w-64 md:shrink-0">
+        <Checkbox
+          aria-label={t("modelConfig.list.selectModel", {
+            name: model.displayName || model.name,
+            defaultValue: `选择 ${model.displayName || model.name}`,
+          })}
+          checked={selected}
+          disabled={selectionDisabled}
+          onChange={(event) => onSelect(event.target.checked)}
+        />
         <div className="flex min-w-0 flex-col">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate font-medium text-foreground">
+            <span
+              data-testid="model-display-name"
+              className="truncate font-medium text-foreground"
+            >
               {model.displayName || model.name}
             </span>
             {isDefault && (

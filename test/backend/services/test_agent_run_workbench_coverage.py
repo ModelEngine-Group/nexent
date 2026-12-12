@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 from starlette.responses import StreamingResponse
 
+from infrastructure.agentos_identity import ServicePrincipal
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from contracts.agentos import CompatibilityConversationRun
 from contracts.errors.codes import ErrorCode
@@ -52,7 +53,7 @@ async def test_workbench_compiler_receives_authorized_resources_and_pins_paramet
         desired_scope=config.knowledge_scope.model_dump(mode="json"), local_disabled=True, tool_params=ToolParamsRequest(),
     )
     mocker.patch.object(workbench, "ENABLE_AGENT_WORKBENCH", True)
-    resolve = mocker.patch.object(workbench, "resolve_workbench_config", return_value=(config, plan))
+    resolve = mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
     mocker.patch.object(run_controls, "validate_agent_model_selection")
     mocker.patch.object(run_controls, "preflight_agent_turn_controls")
     tree = mocker.patch.object(scope, "snapshot_runtime_knowledge_tree", return_value=[
@@ -65,7 +66,7 @@ async def test_workbench_compiler_receives_authorized_resources_and_pins_paramet
         request.model_parameter_preferences = settings
         result = await evaluation_snapshot.prepare_debug_snapshot(request, *ACTOR, language="en", timezone=None)
         assert result.workbench == config and result.knowledge is knowledge
-        resolve.assert_called_once_with(config, tenant_id=ACTOR[1], user_id=ACTOR[0], is_debug=True)
+        resolve.assert_called_once_with(config, ServicePrincipal(*ACTOR), is_debug=True)
     else:
         request.conversation_id = REFERENCE.conversation_id
         mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=False)
@@ -74,7 +75,7 @@ async def test_workbench_compiler_receives_authorized_resources_and_pins_paramet
             request, REFERENCE, *ACTOR, workbench=portable, new_conversation=True,
             owned_conversation={"model_parameter_preferences": settings},
         )
-        resolve.assert_called_once_with(config, tenant_id=ACTOR[1], user_id=ACTOR[0])
+        resolve.assert_called_once_with(config, ServicePrincipal(*ACTOR))
     tree.assert_called_once_with(7, ACTOR[1], 2)
     records.assert_called_once_with([], config.knowledge_scope, ACTOR[1])
     assert authorize.call_args.kwargs["runtime_agent_tree"] == [{"agent_id": 7, "tools": tools}]
@@ -107,7 +108,7 @@ def existing_workbench(flow, plan, mocker):
     compile_snapshot.return_value.runtime_metadata_version = 4
     mocker.patch.object(workbench, "ENABLE_AGENT_WORKBENCH", True)
     mocker.patch.object(runtime_client, "ENABLE_AGENT_WORKBENCH", True)
-    resolve = mocker.patch.object(workbench, "resolve_workbench_config", return_value=(canonical, plan))
+    resolve = mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(canonical, plan))
     reject = mocker.patch.object(prepared_turn, "reject_unstaged_turn")
     return SimpleNamespace(**locals())
 
@@ -119,7 +120,7 @@ async def test_existing_workbench_returns_the_confirmed_config_and_metadata_vers
     response = await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, state.client)
     chunks = [chunk async for chunk in response.body_iterator]
 
-    state.resolve.assert_called_once_with(state.stored, tenant_id=ACTOR[1], user_id=ACTOR[0])
+    state.resolve.assert_called_once_with(state.stored, ServicePrincipal(*ACTOR))
     assert state.operations == ["stage", "start", "confirm"]
     turn = prepared_turn.store.stage_turn.call_args.args[5]
     assert turn["workbench_update"] == {"config": state.canonical.model_dump(mode="json"), "expected_version": 2, "version": 3}

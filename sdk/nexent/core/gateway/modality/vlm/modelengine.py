@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """ModelEngine VLM adapter; protocol identical to OpenAI, only factory differs."""
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ import wave
 from typing import Any, Dict
 
 from nexent.core.concurrency import run_blocking
+from nexent.core.model_errors import model_error_diagnostics
 
 from ...registry import register_adapter
 from .openai import OpenAIVLMAdapter
@@ -61,8 +64,11 @@ class ModelEngineVLMAdapter(OpenAIVLMAdapter):
                 stream=False,
             )
             return True
-        except Exception:
-            logger.exception("ModelEngine audio connectivity check failed")
+        except Exception as error:
+            logger.error(
+                "ModelEngine audio connectivity check failed: %s",
+                model_error_diagnostics(error, client=self._model.client),
+            )
             return False
 
     @staticmethod

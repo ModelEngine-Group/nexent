@@ -72,10 +72,10 @@ vi.mock("@assistant-ui/react", async (importOriginal) => {
   };
 });
 
-const usePublishedAgentList = vi.fn(() => ({
-  isLoading: false,
-  agents: [agent],
-}));
+const fetchPublishedAgentForChat = vi.fn(async (id: number) =>
+  id === 41 ? agent : null
+);
+const fetchPublishedAgentList = vi.fn();
 
 vi.mock("next/navigation", () => ({
   useRouter: vi.fn(() => ({
@@ -117,11 +117,10 @@ vi.mock("../../app/[locale]/newchat/assistant-ui/threadlist-sidebar", () => ({
   ThreadListSidebar: () => <div>thread list</div>,
 }));
 
-vi.mock("@/hooks/agent/usePublishedAgentList", () => ({
-  usePublishedAgentList: () => usePublishedAgentList(),
-}));
-vi.mock("@/hooks/chat/useConversationAgentHistory", () => ({
-  useConversationAgentHistory: () => ({ data: undefined }),
+vi.mock("@/services/agentConfigService", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/agentConfigService")>()),
+  fetchPublishedAgentForChat: (id: number) => fetchPublishedAgentForChat(id),
+  fetchPublishedAgentList: () => fetchPublishedAgentList(),
 }));
 vi.mock("@/hooks/chat/useComposerResources", () => ({
   useComposerKnowledgeBases: () => ({ dataUpdatedAt: 0 }),
@@ -163,24 +162,32 @@ describe("newchat Agent deep-link page wiring", () => {
     window.history.replaceState({}, "", "/zh/newchat?agent_id=41");
   });
 
+  it("does not resolve an Agent or fetch the full list on ordinary entry", async () => {
+    window.history.replaceState({}, "", "/zh/newchat");
+    renderPage();
+    expect(await screen.findByText("Agent list")).toBeInTheDocument();
+    expect(fetchPublishedAgentForChat).not.toHaveBeenCalled();
+    expect(fetchPublishedAgentList).not.toHaveBeenCalled();
+  });
+
   it("selects the target Agent even while the runtime thread switch is pending", async () => {
     switchToNewThread.mockImplementation(
       () => new Promise<void>(() => undefined)
     );
     renderPage();
 
-
     expect(
       await screen.findByText("Agent chat: Fixed Agent")
     ).toBeInTheDocument();
     expect(switchToNewThread).toHaveBeenCalledTimes(1);
+    expect(fetchPublishedAgentForChat).toHaveBeenCalledExactlyOnceWith(41);
+    expect(fetchPublishedAgentList).not.toHaveBeenCalled();
   });
 
   it("consumes the deep link once and keeps manual selection working", async () => {
     switchToNewThread.mockResolvedValue(undefined);
     const user = userEvent.setup();
     renderPage();
-
 
     expect(
       await screen.findByText("Agent chat: Fixed Agent")

@@ -215,7 +215,7 @@ def _register_agent(role: str, agent_id: int, display_name: str) -> None:
     register_asset("agents", f"{role}_display_name", display_name, owner_case_id=owner)
 
 
-async def _resolve_multimodal_chat_model(identity) -> int:
+async def _resolve_multimodal_chat_model(identity) -> tuple[int, str]:
     """Resolve the configured VLM name to the real chat-model record.
 
     Nexent Agents execute chat models from the LLM registry.  Creating a
@@ -279,7 +279,7 @@ async def _resolve_multimodal_chat_model(identity) -> int:
         if created_here:
             from shared.model_health import ensure_model_health
             await ensure_model_health(identity, configured, matches[0], force=True)
-        return int(matches[0].get("model_id") or matches[0]["id"])
+        return int(matches[0].get("model_id") or matches[0]["id"]), expected_name
 
 
 async def _ensure_voice_config(identity, model_type: str) -> None:
@@ -397,11 +397,7 @@ async def _ensure_tts_config(identity) -> None:
 
 
 async def prepare_vlm(identity) -> dict:
-    multimodal_model_id = await _resolve_multimodal_chat_model(identity)
-    multimodal_config = configured_model("vlm")
-    multimodal_model_name = str(
-        multimodal_config.get("model") or multimodal_config.get("model_name") or ""
-    ).split(",")[0].strip()
+    multimodal_model_id, multimodal_model_name = await _resolve_multimodal_chat_model(identity)
     vlm_agent_id, vlm_agent, _ = await _create_agent(
         identity, prefix="D4 VLM Agent", model_type="llm",
         model_id_override=multimodal_model_id,

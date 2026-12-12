@@ -1360,10 +1360,14 @@ def test_export_agent_api_exception(mocker, mock_auth_header):
 
 def test_check_skills_api_returns_conflicts(mocker, mock_auth_header):
     """Skill conflict precheck returns service results without importing data."""
+    mocker.patch(
+        "management.api.agent.agent.get_current_user_info",
+        return_value=("test_user", "test_tenant", "en"),
+    )
     mock_check = mocker.patch("management.api.agent.agent.check_skill_conflicts_impl")
     mock_check.return_value = [{
         "skill_name": "SkillA",
-        "suggested_new_name": "SkillA 副本",
+        "suggested_new_name": "SkillA Copy",
     }]
 
     response = config_client.post(
@@ -1376,17 +1380,22 @@ def test_check_skills_api_returns_conflicts(mocker, mock_auth_header):
     assert response.json() == {
         "skill_conflicts": [{
             "skill_name": "SkillA",
-            "suggested_new_name": "SkillA 副本",
+            "suggested_new_name": "SkillA Copy",
         }]
     }
     mock_check.assert_called_once_with(
         ["SkillA", "SkillB"],
         AuthenticatedIdentity("test_user", "test_tenant"),
+        language="en",
     )
 
 
 def test_check_skills_api_error(mocker, mock_auth_header):
     """Skill conflict precheck maps unexpected failures to a server error."""
+    mocker.patch(
+        "management.api.agent.agent.get_current_user_info",
+        return_value=("test_user", "test_tenant", "zh"),
+    )
     mocker.patch(
         "management.api.agent.agent.check_skill_conflicts_impl",
         side_effect=Exception("database unavailable"),
@@ -1486,6 +1495,10 @@ def test_import_agent_api_returns_agent_quota_error(mocker, mock_auth_header):
 
 def test_import_agent_api_success_with_skills(mocker, mock_auth_header):
     """Test import_agent_api success case with skills."""
+    mocker.patch(
+        "management.api.agent.agent.get_current_user_info",
+        return_value=("test_user", "test_tenant", "en"),
+    )
     mock_import_with_skills = mocker.patch(
         "management.api.agent.agent.import_agent_with_skills_impl", new_callable=AsyncMock)
     mock_import_with_skills.return_value = {123: 456}
@@ -1514,7 +1527,7 @@ def test_import_agent_api_success_with_skills(mocker, mock_auth_header):
             "skill_resolutions": [{
                 "skill_name": "test_skill",
                 "action": "rename",
-                "new_name": "test_skill 副本"
+                "new_name": "test_skill Copy"
             }],
             "force_import": True
         },
@@ -1525,7 +1538,8 @@ def test_import_agent_api_success_with_skills(mocker, mock_auth_header):
     mock_import_with_skills.assert_called_once()
     args, kwargs = mock_import_with_skills.call_args
     assert kwargs["force_import"] is True
-    assert kwargs["skill_resolutions"][0].new_name == "test_skill 副本"
+    assert kwargs["skill_resolutions"][0].new_name == "test_skill Copy"
+    assert kwargs["language"] == "en"
 
 
 def test_import_agent_api_duplicate_error(mocker, mock_auth_header):
@@ -3235,3 +3249,14 @@ def test_publish_version_api_emits_audit_entry(mocker, mock_auth_header, caplog)
     assert "event=agent_version_publish" in messages[0]
     assert '"agent_id":123' in messages[0]
     assert '"version_name":"v1.0.0"' in messages[0]
+
+
+@pytest.fixture(autouse=True)
+def isolate_latest_review_projection(monkeypatch):
+    """Keep paged Agent API unit tests isolated from review-summary persistence."""
+    import sys
+    import types
+    from unittest.mock import MagicMock
+    module = types.ModuleType("management.services.repository.reviews")
+    module.attach_latest_reviews = MagicMock()
+    monkeypatch.setitem(sys.modules, "management.services.repository.reviews", module)

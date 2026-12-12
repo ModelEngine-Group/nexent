@@ -90,11 +90,11 @@ export function TrajectorySummary({
           {percentiles(valid?.ttft, true)}
         </section>
         <section style={{ borderLeftColor: "#08979C", color: "#08979C" }}>
-          <header>
+          <header title={t("trajectory.runDurationHint")}>
             {t("trajectory.runDuration")}
-            <small>{samples(valid?.conversation_duration?.sample_count)}</small>
+            <small>{samples(valid?.duration.sample_count)}</small>
           </header>
-          {percentiles(valid?.conversation_duration)}
+          {percentiles(valid?.duration)}
         </section>
       </div>
     </>

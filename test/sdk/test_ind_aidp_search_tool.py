@@ -307,11 +307,14 @@ def test_forward_emits_picture_messages_for_images():
     )
 
 
-@pytest.mark.parametrize("entity,rule", [
-    (False, False), (True, False), (False, True), (True, True),
+@pytest.mark.parametrize("method", [
+    "doc_name",
+    "ontology_entity_enhance",
+    "ontology_rule_enhance",
+    "doc_name|ontology_rule_enhance",
 ])
-def test_ontology_enhancement_flags_reach_the_http_body_only_when_enabled(entity, rule):
-    tool = make_tool(ontology_enhance_enable=entity, rule_enable=rule)
+def test_rerank_method_reaches_the_http_body(method):
+    tool = make_tool(rerank_method=method)
     request = httpx.Request("POST", tool._retrieve_url())
     tool._http_client = MagicMock()
     tool._http_client.post.return_value = httpx.Response(200, request=request, json={"result": []})
@@ -319,20 +322,21 @@ def test_ontology_enhancement_flags_reach_the_http_body_only_when_enabled(entity
     tool._execute_request("question")
     body = tool._http_client.post.call_args.kwargs["json"]
 
-    assert ("ontology_enhance_enable" in body) is entity
-    assert ("rule_enable" in body) is rule
-
-
-def test_old_configuration_and_disabled_flags_omit_enhancement_fields():
-    tool = make_tool()
-    body = tool._payload("question")
+    assert body["fusion_rerank_param"] == {"rerank_method": method}
     assert "ontology_enhance_enable" not in body
     assert "rule_enable" not in body
 
 
-def test_entity_enhancement_with_effective_jargon_fails_during_construction():
-    with pytest.raises(ValueError, match="ontology_enhance_enable"):
-        make_tool(
-            ontology_enhance_enable=True,
-            reranking_mode="jargon_coverage",
-        )
+def test_old_configuration_omits_enhancement_fields():
+    tool = make_tool()
+    body = tool._payload("question")
+    assert "fusion_rerank_param" not in body
+    assert tool.rerank_method == ""
+
+
+def test_rerank_method_works_with_reranking_disabled():
+    tool = make_tool(reranking_enable=False, rerank_method="ontology_entity_enhance")
+    body = tool._payload("question")
+    assert body["fusion_rerank_param"] == {
+        "rerank_method": "ontology_entity_enhance"
+    }

@@ -64,7 +64,13 @@ def _response(user_id, version, sid, refresh, issued_at, access_exp, refresh_exp
     }
 
 
-def issue_local_session(user_id: str, token_version: int | None = None) -> dict:
+def issue_local_session(user_id: str, token_version: int | None = None, *, db_session=None) -> dict:
+    """Persist a fresh session row and sign its credentials.
+
+    An optional caller-owned db_session joins the expired-row cleanup DELETE
+    and the INSERT to a wider transaction. Token signing is pure computation,
+    so a signing failure leaves no committed side effect either way.
+    """
     if token_version is None:
         token_version = require_active_account(user_id)["token_version"]
     sid = LOCAL_SESSION_PREFIX + uuid4().hex
@@ -72,7 +78,7 @@ def issue_local_session(user_id: str, token_version: int | None = None) -> dict:
     now = _utc_now()
     idle = now + timedelta(seconds=min(IDLE_SECONDS, ABSOLUTE_SECONDS))
     access_exp = min(now + timedelta(seconds=JWT_EXPIRY_SECONDS), idle)
-    with get_db_session() as db:
+    with get_db_session(db_session) as db:
         db.execute(text("""
             DELETE FROM nexent.user_local_session_t WHERE session_id IN (
                 SELECT session_id FROM nexent.user_local_session_t

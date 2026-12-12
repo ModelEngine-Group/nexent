@@ -1,25 +1,29 @@
-import yaml from "js-yaml";
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import { readSkillDraftMetadata, type SkillDraftMetadata } from "@/lib/skillDraftMetadata";
 
 export interface SkillCreationDraft {
   files: Record<string, string>;
   complete: boolean;
+  metadata: SkillDraftMetadata | null;
   targets: string[] | null;
   started: boolean;
   checkpoints: Record<
     string,
-    { files: Record<string, string>; started: boolean }
+    { files: Record<string, string>; started: boolean; metadata: SkillDraftMetadata | null }
   >;
 }
 
 export const initialSkillCreationDraft: SkillCreationDraft = {
   files: {},
   complete: false,
+  metadata: null,
   targets: null,
   started: false,
   checkpoints: {},
 };
 
-export interface SkillCreationEvent {
+export interface SkillCreationEvent extends Partial<SkillDraftMetadata> {
   type: string;
   content?: string;
   path?: string;
@@ -39,17 +43,22 @@ export function applySkillCreationEvent(
       checkpoints[event.attempt_id] = {
         files: { ...draft.files },
         started: draft.started,
+        metadata: draft.metadata,
       };
       return { ...draft, checkpoints };
     }
     const saved = checkpoints[event.attempt_id];
     delete checkpoints[event.attempt_id];
     return event.phase === "rollback" && saved
-      ? { ...draft, files: saved.files, started: saved.started, checkpoints }
+      ? { ...draft, ...saved, checkpoints }
       : { ...draft, checkpoints };
   }
   if (event.type === "agent_new_run") {
     return { ...draft, complete: false, started: false, targets: null };
+  }
+  if (event.type === "skill_metadata") {
+    const metadata = readSkillDraftMetadata(event);
+    return metadata ? { ...draft, metadata } : draft;
   }
   if (event.type === "target_files") {
     return { ...draft, targets: event.paths?.length ? event.paths : null };
@@ -79,32 +88,12 @@ export function applySkillCreationEvent(
 
 export function buildSkillSavePayload(draft: SkillCreationDraft) {
   if (!draft.complete) return null;
-  const raw = draft.files["SKILL.md"]?.trim();
-  if (!raw) return null;
-  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-  if (!match) return null;
-  let metadata: Record<string, unknown>;
-  try {
-    const parsed = yaml.load(match[1]);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-      return null;
-    metadata = parsed as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-  const name = typeof metadata.name === "string" ? metadata.name.trim() : "";
-  const description =
-    typeof metadata.description === "string" ? metadata.description.trim() : "";
-  if (!name || !description) return null;
-  const tags = Array.isArray(metadata.tags)
-    ? metadata.tags.filter((tag): tag is string => typeof tag === "string")
-    : [];
+  const content = draft.files["SKILL.md"];
+  if (!content?.trim() || !draft.metadata) return null;
   return {
-    name,
-    description,
-    tags,
+    ...draft.metadata,
     source: "custom",
-    content: raw.slice(match[0].length).trim(),
+    content,
     files: Object.entries(draft.files)
       .filter(([path]) => path !== "SKILL.md")
       .map(([path, content]) => ({ path, content })),

@@ -31,13 +31,16 @@ sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / "sdk"))
 
 import backend.http.ops_service
+
+assert "nexent.core.agents.contracts.config" not in sys.modules, "Ops must not load Agent SDK configuration"
+
 import backend.http.server.northbound
 import management.services.permission.identity.northbound
 import ops.api.monitoring
 import ops.api.northbound_envelope
 import ops.api.northbound_gates
 
-shipped = set(json.loads(sys.argv[2]))
+shipped = set(json.load(sys.stdin))
 excluded = ("test/", "test-e2e/", "scripts/", "deploy/", "doc/", "docs/", "frontend/")
 missing = []
 for name, module in sorted(sys.modules.items()):
@@ -79,7 +82,8 @@ def test_ops_entrypoint_import_graph_stays_inside_the_image_whitelist():
     assert shipped, "the ops Dockerfile must ship Python sources"
 
     result = subprocess.run(
-        [sys.executable, "-I", "-c", _GRAPH_PROBE, str(ROOT), json.dumps(sorted(shipped))],
+        [sys.executable, "-I", "-c", _GRAPH_PROBE, str(ROOT)],
+        input=json.dumps(sorted(shipped)),
         capture_output=True, text=True, cwd=ROOT, timeout=300,
     )
     assert result.returncode == 0, f"import probe failed:\n{result.stderr}"

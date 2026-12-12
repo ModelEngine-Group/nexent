@@ -22,6 +22,7 @@ import zipfile
 from typing import Dict, List, Optional
 
 from contracts.authentication import AuthenticatedIdentity
+from contracts.constants.constants import LANGUAGE
 from contracts.constants.environment import OFFICIAL_AGENTS_PATH
 from contracts.knowledge import KnowledgeBaseResolution
 from contracts.agent import KnowledgeBaseSeedDoc, OfficialAgentAgentInfo, OfficialAgentBundle, OfficialAgentInstallItem, OfficialAgentInstallStep, OfficialAgentListItem, OfficialAgentMcpPreview
@@ -31,6 +32,7 @@ from management.services.agent.naming import (
     check_agent_value_duplicate,
     generate_unique_agent_value,
 )
+from management.services.repository.knowledge_naming import plan_official_knowledge_base_names
 
 logger = logging.getLogger("official_agent_service")
 
@@ -554,6 +556,8 @@ async def _create_knowledge_bases(
     embedding_model_id: int,
     authorization: str,
     knowledge_base_resolutions: Optional[List[KnowledgeBaseResolution]] = None,
+    *,
+    language: str = LANGUAGE["ZH"],
 ) -> Dict[str, str]:
     """Create the bundle's knowledge bases for the tenant and index seed docs.
 
@@ -580,16 +584,26 @@ async def _create_knowledge_bases(
         item.knowledge_name: item.action
         for item in (knowledge_base_resolutions or [])
     }
+    knowledge_bases = bundle.knowledge_bases or []
+    knowledge_plan = (
+        plan_official_knowledge_base_names(
+            knowledge_bases, tenant_id, get_knowledge_record, language=language
+        )
+        if "create_new" in resolution_map.values()
+        else {}
+    )
 
-    for kb in bundle.knowledge_bases or []:
+    for kb in knowledge_bases:
         logical = kb.logical_index_name
         kb_name = kb.display_name or logical
         # Reuse by display name (matching the KB page's per-tenant uniqueness),
         # not by the logical key: logical keys never match a real index_name, so
         # name-based reuse avoids creating a duplicate KB on re-install.
-        existing = get_knowledge_record(
-            {"knowledge_name": kb_name, "tenant_id": tenant_id}
-        )
+        existing, suggested_new_name = knowledge_plan.get(logical, (None, None))
+        if not existing:
+            existing = get_knowledge_record(
+                {"knowledge_name": kb_name, "tenant_id": tenant_id}
+            )
         action = resolution_map.get(kb_name, "reuse")
         if existing and action == "reuse":
             existing_index = existing.get("index_name") or logical
@@ -635,14 +649,9 @@ async def _create_knowledge_bases(
             continue
 
         if existing and action == "create_new":
-            candidate = f"{kb_name} 副本"
-            suffix = 2
-            while get_knowledge_record(
-                {"knowledge_name": candidate, "tenant_id": tenant_id}
-            ):
-                candidate = f"{kb_name} 副本 {suffix}"
-                suffix += 1
-            kb_name = candidate
+            if suggested_new_name is None:
+                raise ValueError(f"Knowledge base name conflict changed for {kb_name!r}")
+            kb_name = suggested_new_name
 
         created = ElasticSearchService.create_knowledge_base(
             knowledge_name=kb_name,
@@ -854,6 +863,8 @@ async def _install_bundle(
     steps: Optional[List[OfficialAgentInstallStep]] = None,
     existing_agent_id: Optional[int] = None,
     knowledge_base_resolutions: Optional[List[KnowledgeBaseResolution]] = None,
+    *,
+    language: str = LANGUAGE["ZH"],
 ) -> Optional[int]:
     """Install one official agent bundle, returning the new main agent id.
 
@@ -912,6 +923,7 @@ async def _install_bundle(
                 embedding_model_id,
                 authorization=authorization,
                 knowledge_base_resolutions=knowledge_base_resolutions,
+                language=language,
             ),
         )
         _remap_kb_refs(bundle, kb_mapping)
@@ -931,6 +943,7 @@ async def _install_bundle(
                 bundle.skills,
                 identity,
                 skill_resolutions=skill_resolutions,
+                language=language,
             ),
         )
     elif existing_agent_id is not None:
@@ -987,6 +1000,8 @@ async def install_official_agents(
     embedding_model_ids: Optional[Dict[str, int]] = None,
     skill_resolutions: Optional[List[SkillResolution]] = None,
     knowledge_base_resolutions: Optional[List[KnowledgeBaseResolution]] = None,
+    *,
+    language: str = LANGUAGE["ZH"],
 ) -> List[OfficialAgentInstallItem]:
     """Install the requested official agents for a tenant.
 
@@ -1101,6 +1116,7 @@ async def install_official_agents(
                 knowledge_base_resolutions=knowledge_base_resolutions,
                 steps=steps,
                 existing_agent_id=existing_agent_id,
+                language=language,
             )
             results.append(
                 OfficialAgentInstallItem(

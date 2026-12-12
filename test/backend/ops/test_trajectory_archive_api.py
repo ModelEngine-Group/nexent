@@ -41,6 +41,44 @@ async def archive_api(mocker):
         yield client, identity, source, store
 
 
+async def test_records_ignore_legacy_query_id_and_keep_validation(archive_api, mocker):
+    client, _, source, _ = archive_api
+    records = mocker.patch.object(api, "records", return_value={"items": [], "total": 0})
+
+    response = await client.get(
+        "/trajectory/records",
+        params={"query_id": "expired-list-reference", "page": 2, "sort_by": "duration_ms"},
+        headers=AUTHORIZATION,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"] == {"items": [], "total": 0}
+    records.assert_called_once_with(
+        source.return_value, ACTOR, {"id_query": ""}, view="execution",
+        page=2, page_size=10, sort_by="duration_ms", sort_order="desc",
+    )
+    invalid = await client.get("/trajectory/records", params={"unexpected": "x"})
+    assert invalid.status_code == 422
+    records.assert_called_once()
+
+
+async def test_conversation_ignores_legacy_query_id_and_keeps_cursor(archive_api):
+    client, _, source, _ = archive_api
+    source.return_value.conversation.return_value = {"executions": []}
+
+    response = await client.get(
+        "/trajectory/conversations/42",
+        params={"query_id": "expired-list-reference", "cursor": "own-cursor", "limit": 1},
+        headers=AUTHORIZATION,
+    )
+
+    assert response.status_code == 200
+    source.return_value.conversation.assert_called_once_with(
+        ACTOR, "42", tenant_id=None, target_user_id=None, cursor="own-cursor",
+        limit=1, include=None, message_cursor=None, snapshot_id=None,
+    )
+
+
 async def test_export_returns_private_download_and_passes_requested_scope(archive_api, mocker):
     client, identity, source, _ = archive_api
     export = mocker.patch.object(api, "export_conversation", return_value=b"zip body")

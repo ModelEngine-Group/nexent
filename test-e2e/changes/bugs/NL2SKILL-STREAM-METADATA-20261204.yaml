@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: NL2SKILL-STREAM-METADATA-20261204
+  change_type: bugfix
+  bug_id: NL2SKILL-STREAM-METADATA-20261204
+  title: Stream Skill draft metadata separately from Markdown
+  description: Submit validated model metadata in a dedicated SSE event before file deltas.
+  observed_behavior: Indentation and surplus text in generated SKILL.md can make metadata extraction fail at save time.
+  expected_behavior: Valid structured metadata is independent of Markdown chunks, and persistence generates one YAML header.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The signed NL2Skill transport case exercised file streaming without proving metadata delivery or checkpoint persistence.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-078, AOS-TRANSPORT]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [AOS-TRANSPORT-D3-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Validate split metadata blocks, malformed metadata, attempt rollback and final Markdown serialization.
+    - Save structured drafts independently of body chunks and restore existing conversation records.
+    test_selectors:
+    - test/backend/services/test_nl2skill_service.py
+    - frontend/tests/workbench/CreationRuntime.test.ts
+    - frontend/tests/workbench/CreationHistory.test.ts
+    - frontend/tests/workbench/SkillCreationReasoningStream.test.ts
+    reason: Unit tests cover parsing and draft behavior while AC-44 covers signed transport and checkpoint data.
+  notes: >-
+    Design ../nexent-doc/docs/Developing/chat-shared-system-agents/changes/chat-nl2skill-metadata/design.md.
+    Existing AC-44 uses isolated loopback servers, a mock model worker and owned cleanup.

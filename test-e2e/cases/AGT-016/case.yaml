@@ -33,7 +33,7 @@ case:
     action: 立即以同一 conversation_id 调用 /agent/run?resume=true。
     expected: 最终会话中存在 RESUME-42，消息单元无重复、无丢失、顺序连续。
   - order: 4
-    action: 若运行仍在进行，断言返回 text/event-stream、出现 resumed 状态、事件序号连续且最终到达终态；若运行在重连竞态中已完成，断言返回 completed/stopped，并从会话持久化消息中读到 RESUME-42。
+    action: 若运行仍在进行，断言返回 text/event-stream、响应头 X-Stream-Status 为 resumed，同一运行的公开事件游标递增且不重复（内部事件可不公开），并最终到达终态；若运行在重连竞态中已完成，断言返回 completed/stopped，并从会话持久化消息中读到 RESUME-42。
     expected: 最终会话中存在 RESUME-42，消息单元无重复、无丢失、顺序连续。
   - order: 5
     action: 确认没有重复用户消息、重复工具调用或跨会话事件。
@@ -43,6 +43,11 @@ case:
   - 断连后重连返回 resumed 流，或明确返回已完成状态；两种竞态均不得返回空 SSE。
   - 最终会话中存在 RESUME-42，消息单元无重复、无丢失、顺序连续。
   forbidden_side_effects: []
+  acceptance:
+  - id: AC-01
+    description: 持久化运行断连后恢复，验证响应回执、同一运行游标和最终保存的会话。
+    steps: [1, 2, 3, 4, 5]
+    expected_results: [1, 2, 3]
   source:
     legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
     legacy_sheet: 02_测试用例基线

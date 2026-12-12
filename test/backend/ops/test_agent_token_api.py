@@ -39,6 +39,7 @@ def app(monkeypatch):
     reader = Mock(return_value=AgentTokenUsage(tokens, token_status,
                                                {("a", 21): usage, ("a", 24): usage}, {DAY: usage}))
     monkeypatch.setattr(monitoring, "read_agent_tokens", reader)
+    monkeypatch.setattr(monitoring, "historical_agent_metadata", lambda keys: {})
     return app, reader, tokens, token_status
 
 

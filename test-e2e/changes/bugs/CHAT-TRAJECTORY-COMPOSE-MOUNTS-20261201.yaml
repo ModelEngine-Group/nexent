@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-COMPOSE-MOUNTS-20261201
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-COMPOSE-MOUNTS-20261201
+  title: Use a fixed container trajectory path in Docker Compose
+  description: Set the container environment and shared bind mount destination to the fixed trajectory path in Config, Runtime, and Ops.
+  observed_behavior: An external TRAJECTORY_ROOT_DIR can affect the application path independently of the shared trajectory archive mount.
+  expected_behavior: Both application Compose variants mount the same host archive at /mnt/nexent-data/trajectory in Config, Runtime, and Ops. The services use that fixed container path even when an external TRAJECTORY_ROOT_DIR conflicts.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_assertion
+    description: The existing probe expected a configurable production path. It now checks that both Compose variants keep the fixed container path with conflicting .env, monitoring.env or host values.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-DEPLOYMENT-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Verify that Config, Runtime, and Ops use the fixed container trajectory path for the shared archive mount and service environment.
+    reason: Static deployment assertions cover both application Compose variants and Ops. The existing D5 probe checks both rendered configurations with test-owned files and isolated environment values.
+    test_selectors:
+    - test/backend/deploy/test_ops_chart.py::test_docker_ops_uses_monitoring_configuration_and_same_archive_as_runtime
+  notes: >-
+    Observability owns this regression through CHAT-TRAJECTORY and TRJ-RULE-007.
+    The Case's rendering probe uses temporary configuration files and leaves the Docker Engine untouched.
+    The live deployment Case still requires an isolated deployment and a complete execution binding.
+    The referenced sibling SPEC at nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md is unavailable in this checkout.

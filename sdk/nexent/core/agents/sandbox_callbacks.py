@@ -18,8 +18,8 @@ class SandboxCallbackAuthorizationError(PermissionError):
 class SandboxCallbackPublicError(RuntimeError):
     """A tool deliberately reports a caller-safe business error."""
 
-    def __init__(self, public_message: str):
-        super().__init__(public_message)
+    def __init__(self, public_message: str, *, internal_message: str | None = None):
+        super().__init__(public_message if internal_message is None else internal_message)
         self.public_message = public_message
 
 

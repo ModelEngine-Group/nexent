@@ -62,6 +62,7 @@ def test_publish_rejects_invalid_internal_name_before_snapshot(mocker, name, is_
     from management.services.agent import versions
 
     mocker.patch.object(versions, "is_system_agent", return_value=False)
+    mocker.patch.object(versions, "get_db_session")
     mocker.patch.object(versions, "query_agent_draft", return_value=({"name": name, "is_a2a": is_a2a}, [], []))
     writes = [mocker.patch.object(versions, key) for key in (
         "get_next_version_no", "insert_agent_snapshot", "insert_version", "update_agent_current_version",

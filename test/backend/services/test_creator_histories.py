@@ -25,7 +25,7 @@ def test_history_query_scopes_target_tenant_executor_owner_and_pagination(collab
     (agent if kind == "agent" else skill).assert_called_once_with(201, "t")
     executor.assert_called_once_with("t", f"nl2{kind}_main")
     page.assert_called_once_with(user_id="u", today_start_ms=0, week_start_ms=0,
-        offset=0, limit=3,
+        offset=20, limit=20,
         creator_agent_id=77, creator_target={"type": kind, "id": 201})
     service.retain_creator_histories.assert_called_once_with("u", 77, {"type": kind, "id": 201})
 

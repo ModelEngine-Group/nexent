@@ -68,6 +68,7 @@ def publication(monkeypatch):
     service = SimpleNamespace(store=store, zone=ZoneInfo("UTC"))
     monkeypatch.setattr(query, "agent_catalog", lambda *_: inventory)
     monkeypatch.setattr(query, "_read_published_rows", lambda *_, **__: (rows, states, states))
+    monkeypatch.setattr(query, "historical_agent_metadata", lambda keys: {})
     return service, rows, states
 
 
@@ -244,3 +245,66 @@ async def test_views_sanitize_dependency_failures(view_app, suffix, configured):
         del app.state.monitoring
     response = await get(app, suffix)
     assert response.status_code == 503 and "private database credentials" not in response.text
+
+
+def test_historical_deleted_agent_keeps_name_and_deletion_flag(publication, monkeypatch):
+    service, _, _ = publication
+    monkeypatch.setattr(query, "historical_agent_metadata", lambda keys: {
+        ("a", 99): {"name": "gone", "display_name": "Gone Agent", "agent_deleted": True},
+    })
+
+    items, _, _, _ = query.read_agent_views(
+        service, tenant=None, start=PREVIOUS, end=DAY, groups=[], agent_id=None,
+    )
+
+    lookup = {(row["tenant_id"], row["agent_id"]): row for row in items}
+    historical = lookup["a", 99]
+    assert historical["is_current"] is False
+    assert historical["name"] == "gone"
+    assert historical["display_name"] == "Gone Agent"
+    assert historical["agent_deleted"] is True
+    # Current inventory rows keep their existing shape without a deletion flag.
+    assert "agent_deleted" not in lookup["a", 21]
+
+
+def test_historical_agent_metadata_resolves_deleted_and_shared_rows(monkeypatch):
+    from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+
+    session = Mock()
+    session.execute.return_value.all.return_value = [
+        ("a", 99, "gone", "Gone Agent", "Y"),
+        (ASSET_OWNER_TENANT_ID, 100, "shared", "Shared Agent", "N"),
+    ]
+
+    @contextmanager
+    def database():
+        yield session
+
+    monkeypatch.setattr(query, "get_db_session", database)
+
+    resolved = query.historical_agent_metadata([("a", 99), ("a", 100), ("a", 101)])
+
+    assert resolved == {
+        ("a", 99): {"name": "gone", "display_name": "Gone Agent", "agent_deleted": True},
+        ("a", 100): {"name": "shared", "display_name": "Shared Agent", "agent_deleted": False},
+    }
+    sql = str(session.execute.call_args.args[0].compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    ))
+    assert "version_no = 0" in sql
+    # Deleted rows must stay visible for historical label resolution.
+    assert "delete_flag = 'N'" not in sql
+    assert "agent_id IN (99, 100, 101)" in sql
+
+
+def test_historical_agent_metadata_empty_keys_skip_query(monkeypatch):
+    session = Mock()
+
+    @contextmanager
+    def database():
+        yield session
+
+    monkeypatch.setattr(query, "get_db_session", database)
+
+    assert query.historical_agent_metadata([]) == {}
+    session.execute.assert_not_called()

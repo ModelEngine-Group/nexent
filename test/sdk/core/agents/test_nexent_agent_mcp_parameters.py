@@ -16,7 +16,15 @@ def test_mcp_dispatch_applies_parameters_without_mutating_template():
         name="add", inputs={"left": {}, "right": {}},
         forward=lambda left, right: left + right,
     )
-    agent.mcp_tool_collection = SimpleNamespace(tools=[template])
+
+    def create_lazy_tool(tool_config):
+        # Lazy MCP collections build a fresh tool from the cached schema on
+        # every create_tool call; runs never share tool instances.
+        return SimpleNamespace(
+            name=template.name, inputs=dict(template.inputs), forward=template.forward,
+        )
+
+    agent.mcp_tool_collection = SimpleNamespace(create_tool=create_lazy_tool)
     config = ToolConfig(
         class_name="add", name="add", description="Addition", inputs='{}',
         output_type="integer", params={"left": 40, "right": 2}, source="mcp", metadata={},

@@ -8,6 +8,7 @@ from typing import Literal
 
 from sqlalchemy import func, select
 
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.constants.environment import LOCAL_MCP_SERVER
 from infrastructure.monitoring.contracts import LOCAL_MCP_NAME
 from infrastructure.rdb.agent_monitoring import excluded_monitoring_agent_ids, monitored_agent_predicate
@@ -190,6 +191,43 @@ def agent_catalog(tenant: str | None, agent_id: int | None) -> list[dict]:
     return inventory
 
 
+def historical_agent_metadata(keys) -> dict:
+    """Resolve labels for Agents outside the current inventory, including deleted ones.
+
+    Published history keeps rows for Agents that were deleted or disabled after
+    execution. Name resolution must not drop them; the deletion flag lets the
+    UI mark such rows while keeping the original display name.
+    """
+    keys = list(keys)
+    if not keys:
+        return {}
+    tenants = sorted({tenant for tenant, _ in keys})
+    agent_ids = sorted({agent_id for _, agent_id in keys})
+    statement = select(
+        AgentInfo.tenant_id, AgentInfo.agent_id, AgentInfo.name,
+        AgentInfo.display_name, AgentInfo.delete_flag,
+    ).where(
+        AgentInfo.tenant_id.in_([*tenants, ASSET_OWNER_TENANT_ID]),
+        AgentInfo.agent_id.in_(agent_ids),
+        AgentInfo.version_no == 0,
+    )
+    with get_db_session() as session:
+        rows = session.execute(statement).all()
+    by_key = {}
+    for tenant, agent_id, name, display_name, delete_flag in rows:
+        by_key[(tenant, agent_id)] = {
+            "name": name,
+            "display_name": display_name,
+            "agent_deleted": delete_flag == "Y",
+        }
+    resolved = {}
+    for key in keys:
+        meta = by_key.get(key) or by_key.get((ASSET_OWNER_TENANT_ID, key[1]))
+        if meta is not None:
+            resolved[key] = dict(meta)
+    return resolved
+
+
 def read_agent_views(service, *, tenant, start: date, end: date, groups, agent_id, resource_group=None):
     """Join current inventory to one consistent published Agent snapshot."""
     inventory = agent_catalog(tenant, agent_id)
@@ -218,6 +256,10 @@ def read_agent_views(service, *, tenant, start: date, end: date, groups, agent_i
         identities.setdefault(key, {"tenant_id": key[0], "agent_id": key[1], "is_current": False})
         by_agent[key].append(row)
         by_date[date.fromisoformat(row["statistic_date"])].append(row)
+    # Deleted or disabled Agents keep their historical labels instead of bare IDs.
+    historical_keys = [key for key, item in identities.items() if not item.get("is_current")]
+    for key, meta in historical_agent_metadata(historical_keys).items():
+        identities[key].update(meta)
     items = []
     for key, metadata in identities.items():
         covered = all((key[0], day) in complete for day in all_dates)
@@ -525,10 +567,16 @@ def mcp_server_catalog(tenant: str | None, groups: list[int] | None = None) -> l
     local endpoint collapses into one selectable entry. This is a
     registered-inventory view: the summary endpoint's ``service_count``
     (registered services plus published history) uses a different scope.
+
+    Registered services carry the DB-derived ``tool_names`` directory
+    (registry snapshot with the tool-table cache as the legacy fallback), so
+    monitoring filters never depend on live MCP server connectivity. The
+    tenant-local endpoint keeps no directory: converted tools come from the
+    local server config, not the registry.
     """
     servers = []
     builtin = None
-    for entry in mcp_server_inventory(tenant):
+    for entry in _mcp_tool_inventory(mcp_server_inventory(tenant), None):
         if groups and not _mcp_group_allowed(entry["group_ids"], groups):
             continue
         server_id = entry["mcp_server_id"]
@@ -542,6 +590,8 @@ def mcp_server_catalog(tenant: str | None, groups: list[int] | None = None) -> l
         if server_id is None:
             server["instance_count"] = 1
             builtin = server
+        else:
+            server["tool_names"] = list(entry["tool_names"])
         servers.append(server)
     return servers
 

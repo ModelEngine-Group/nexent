@@ -393,15 +393,19 @@ it("UT-FE-WB-024 install selects the returned Skill ID even when renamed", async
   await userEvent.click(screen.getByRole("tab", { name: "仓库" }));
   vi.mocked(fetchSkillsList).mockResolvedValue([
     base,
-    { ...base, skill_id: "99", name: "Renamed Skill" },
+    { ...base, skill_id: "99", name: "Repository Skill Copy" },
   ]);
   await userEvent.click(
     await screen.findByRole("option", { name: /Repository Skill/ })
   );
   await waitFor(() =>
     expect(
-      screen.getByRole("option", { name: /Renamed Skill/ })
+      screen.getByRole("option", { name: /Repository Skill Copy/ })
     ).toHaveAttribute("aria-selected", "true")
+  );
+  expect(installSkillFromRepository).toHaveBeenCalledExactlyOnceWith(
+    5,
+    undefined
   );
   expect(confirm).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "确认" }));

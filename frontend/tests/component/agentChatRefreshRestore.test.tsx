@@ -53,6 +53,8 @@ const queryClientMock = vi.hoisted(() => ({
   getQueryState: vi.fn(),
   removeQueries: vi.fn(),
   invalidateQueries: vi.fn().mockResolvedValue(undefined),
+  getQueriesData: vi.fn(() => []),
+  getQueryCache: vi.fn(() => ({ subscribe: vi.fn(() => () => {}) })),
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {
@@ -242,6 +244,8 @@ describe("newchat refresh restore wiring", () => {
     sidebarState.selectedAgentId = undefined;
     queryClientMock.ensureQueryData.mockClear().mockResolvedValue(undefined);
     queryClientMock.invalidateQueries.mockClear().mockResolvedValue(undefined);
+    queryClientMock.getQueriesData.mockClear().mockReturnValue([]);
+    queryClientMock.getQueryState.mockClear().mockReturnValue(undefined);
     vi.mocked(conversationService.getKnowledgeCapabilities).mockClear();
     window.sessionStorage.clear();
     runtimeState = {
@@ -293,6 +297,53 @@ describe("newchat refresh restore wiring", () => {
     );
     expect(sidebarState.selectedAgentId).toBe(agent.id);
     expect(sidebarState.isRestoringView).toBe(false);
+  });
+
+  it("restores a deleted Agent's history when the selectable list is empty", async () => {
+    // Refresh on a conversation whose Agent was the last published one deleted:
+    // agents=[] must not block the confirmed-deleted read-only restore.
+    window.sessionStorage.setItem(CONVERSATION_KEY, "285");
+    usePublishedAgentList.mockReturnValue({ isLoading: false, agents: [] });
+    queryClientMock.getQueriesData.mockReturnValue([
+      [
+        ["agentConversationGroups", ""],
+        {
+          pages: [
+            {
+              items: [
+                {
+                  group_key: "agent:8",
+                  agent_id: 8,
+                  agent_name: "Gone",
+                  agent_available: false,
+                  agent_deleted: true,
+                  last_activity_time: 0,
+                  matched_conversation: false,
+                },
+              ],
+              pinned_items: [],
+              included_items: [],
+              next_cursor: null,
+            },
+          ],
+          pageParams: [null],
+        },
+      ],
+    ] as never);
+    queryClientMock.getQueryState.mockReturnValue({ dataUpdatedAt: 1000 });
+    runtimeState = {
+      threads: {
+        mainThreadId: "285",
+        isLoading: false,
+        threadItems: [{ id: "285", remoteId: "285", custom: { agentId: 8 } }],
+      },
+      thread: { isLoading: false, isRunning: false },
+    };
+
+    render(<Home />);
+
+    expect(await screen.findByText("Agent chat: Gone")).toBeVisible();
+    expect(sidebarState.selectedAgentId).toBe("8");
   });
 
   it("starts on the landing when the user returns via navigation, not refresh", () => {

@@ -1,4 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from infrastructure import automation_capabilities
+
 from types import SimpleNamespace
 
 import pytest
@@ -21,10 +23,10 @@ def test_binding_helpers_preserve_runtime_identity_and_metadata():
         metadata=None,
     )
 
-    knowledge = capability_resolver._tool_binding(knowledge_tool)
-    tool = capability_resolver._tool_binding(regular_tool)
-    skill = capability_resolver._skill_binding({"name": "report", "description": "Write reports"})
-    managed = capability_resolver._agent_binding(
+    knowledge = automation_capabilities._tool_binding(knowledge_tool)
+    tool = automation_capabilities._tool_binding(regular_tool)
+    skill = automation_capabilities._skill_binding({"name": "report", "description": "Write reports"})
+    managed = automation_capabilities._agent_binding(
         SimpleNamespace(agent_id=9, description=None),
         CapabilityType.WORKER_AGENT,
     )
@@ -37,8 +39,8 @@ def test_binding_helpers_preserve_runtime_identity_and_metadata():
     assert tool.reason == "Search the public web"
     assert skill.binding_ref == "skill:report"
     assert managed.name == "9"
-    assert capability_resolver._safe_text("ABC", None) == "abc "
-    assert capability_resolver._flatten_bindings([tool]) == {"tool:web_search": tool}
+    assert automation_capabilities._safe_text("ABC", None) == "abc "
+    assert automation_capabilities._flatten_bindings([tool]) == {"tool:web_search": tool}
 
 
 @pytest.mark.asyncio
@@ -83,8 +85,8 @@ async def test_resolve_agent_capabilities_collects_all_configured_sources(monkey
     )
     monkeypatch.setattr(
         capability_resolver,
-        "resolve_agent_display_names",
-        lambda references, tenant_id: {(7, 3): "天气助手"},
+        "resolve_agent_identities",
+        lambda references, tenant_id: ({(7, 3): "天气助手"}, set()),
     )
 
     resolution = await capability_resolver.resolve_agent_capabilities(
@@ -116,6 +118,7 @@ async def test_resolve_agent_capabilities_collects_all_configured_sources(monkey
         "skills_count": 2,
         "managed_agents_count": 1,
         "external_a2a_agents_count": 1,
+        "agent_deleted": False,
     }
     assert captured["allow_memory_search"] is False
     assert captured["last_user_query"] == "联网搜索项目资料"
@@ -143,7 +146,7 @@ async def test_resolve_agent_capabilities_reports_missing_requirements_and_toler
         "management.services.skill.service.SkillService.get_enabled_skills_for_agent",
         raise_skill_error,
     )
-    monkeypatch.setattr(capability_resolver, "resolve_agent_display_names", lambda references, tenant_id: {})
+    monkeypatch.setattr(capability_resolver, "resolve_agent_identities", lambda references, tenant_id: ({}, set()))
 
     resolution = await capability_resolver.resolve_agent_capabilities(
         8,
@@ -192,3 +195,17 @@ async def test_validate_bindings_available_returns_stale_bindings(monkeypatch):
     assert result["available"] is False
     assert result["unavailable_bindings"] == [stale]
     assert result["resolution"]["executable"] is True
+
+
+def test_knowledge_tool_without_readable_indexes_cannot_satisfy_a_knowledge_requirement():
+    knowledge = SimpleNamespace(
+        class_name="KnowledgeBaseSearchTool",
+        name="knowledge_base_search",
+        params={"index_names": ["configured"]},
+        metadata={"allowed_index_names": []},
+    )
+    resolution = automation_capabilities.assess_capabilities(
+        SimpleNamespace(tools=[knowledge]), [], "查找知识库", agent_id=7, version_no=5, agent_display_name=None,
+    )
+    assert not resolution.executable
+    assert [item["name"] for item in resolution.missing_capabilities] == ["knowledge_base"]

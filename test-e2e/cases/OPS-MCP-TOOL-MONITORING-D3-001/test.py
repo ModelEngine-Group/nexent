@@ -2,9 +2,6 @@
 """Run real SDK MCP transports, replay their observations and read Ops publication."""
 
 import json
-import os
-import shutil
-import subprocess
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -13,7 +10,6 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
-import psycopg2
 import pytest
 from elasticsearch import Elasticsearch
 from fastapi.testclient import TestClient
@@ -25,7 +21,6 @@ from nexent.monitor.monitoring import AgentRunMetadata, agent_monitoring_context
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from psycopg2 import sql
 from sqlalchemy import URL, create_engine, text
 
 from infrastructure.monitoring.facts import FACT_MODELS
@@ -140,41 +135,28 @@ def _metadata(tenant, catalog, *, is_debug=False):
 
 @pytest.fixture
 def ops_store():
-    host = os.environ.get("OPS_MONITORING_TEST_POSTGRES_HOST")
-    es_host = os.environ.get("OPS_MONITORING_TEST_ES_HOST")
-    if not (host and es_host and os.environ.get("OPS_MONITORING_TEST_ISOLATED") == "1"):
+    from shared.ops_monitoring_runtime import (
+        create_ops_database, drop_ops_database, load_ops_monitoring_connection, migrate_ops_database,
+    )
+
+    connection = load_ops_monitoring_connection()
+    if connection is None:
         pytest.skip("An isolated Ops PostgreSQL and Elasticsearch pair is required")
     project = Path(__file__).resolve().parents[3]
     database = f"ops_{uuid4().hex}"
-    admin = psycopg2.connect(host=host, dbname="postgres", user="postgres")
-    admin.autocommit = True
-    es = Elasticsearch(es_host, request_timeout=10)
-    engine = create_engine(URL.create("postgresql+psycopg2", username="postgres", host=host, database=database))
+    es = Elasticsearch(connection.es_host, request_timeout=10)
+    engine = create_engine(URL.create(
+        "postgresql+psycopg2", username=connection.postgres_user, password=connection.postgres_password,
+        host=connection.postgres_host, port=connection.postgres_port, database=database,
+    ))
     original_indexes = set(es.indices.get(index="monitoring-*", allow_no_indices=True))
     original_templates = {entry["name"] for entry in es.options(ignore_status=404).indices.get_index_template(
         name="monitoring-*"
     ).get("index_templates", [])}
     assert not original_indexes and not original_templates, "Expected a disposable empty monitoring namespace"
     try:
-        with admin.cursor() as cursor:
-            cursor.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
-        migration_env = {**os.environ, "POSTGRES_HOST": host, "POSTGRES_USER": "postgres",
-                         "POSTGRES_DB": "nexent", "OPS_POSTGRES_DB": database}
-        if shutil.which("psql"):
-            # Host has a PostgreSQL client: run the migration script directly.
-            subprocess.run(["bash", str(project / "deploy/common/run-ops-sql-migrations.sh")], check=True,
-                           timeout=120, env=migration_env, stdout=subprocess.DEVNULL)
-        else:
-            # No host client: run the script inside a throwaway postgres container
-            # (the image already ships psql and bash); the published host port is
-            # reachable from containers as host.docker.internal on Docker Desktop.
-            subprocess.run(
-                ["docker", "run", "--rm", "-v", f"{project}:/repo",
-                 "-e", "POSTGRES_HOST=host.docker.internal", "-e", "POSTGRES_USER=postgres",
-                 "-e", f"OPS_POSTGRES_DB={database}", "-e", "POSTGRES_DB=nexent",
-                 "postgres:16", "bash", "/repo/deploy/common/run-ops-sql-migrations.sh"],
-                check=True, timeout=120, env=migration_env, stdout=subprocess.DEVNULL,
-            )
+        create_ops_database(connection, database)
+        migrate_ops_database(connection, database, repo=project)
         kinds = dict(MONITORING_KINDS)
         install_templates(es, 0, kinds.values())
         yield Monitoring(ControlStore(engine), es, ZoneInfo("UTC"), kinds)
@@ -185,9 +167,7 @@ def ops_store():
         for name in ("monitoring-facts", "monitoring-daily"):
             es.options(ignore_status=404).indices.delete_index_template(name=name)
         es.close()
-        with admin.cursor() as cursor:
-            cursor.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(database)))
-        admin.close()
+        drop_ops_database(connection, database)
 
 
 def _flush(producer, service, tenant):

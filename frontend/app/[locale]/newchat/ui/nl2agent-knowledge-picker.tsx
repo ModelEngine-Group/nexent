@@ -6,7 +6,6 @@ import { useState } from "react";
 import { BookOpen, Check, Sparkles } from "lucide-react";
 import type { Nl2aKnowledgeRecommendation } from "../adapter/remote-chat-model-adapter";
 import type { Nl2AgentKnowledgePreparation } from "@/types/nl2AgentKnowledge";
-import { useConfig } from "@/hooks/useConfig";
 import { useTranslation } from "react-i18next";
 import { KnowledgeDrawer } from "@/components/resource-picker/KnowledgeDrawer";
 import { Button } from "antd";
@@ -55,7 +54,6 @@ export function Nl2AgentKnowledgePicker({
 }) {
   const { t } = useTranslation("common");
   const [userConfirmedSelection, setUserConfirmedSelection] = useState(false);
-  const { data: appConfig } = useConfig();
   const recommended =
     !compact &&
     !userEdited &&
@@ -198,26 +196,6 @@ export function Nl2AgentKnowledgePicker({
           isLoading={isLoading || isError}
           isAidpSearch={aidp}
           maxSelect={aidp ? 10 : undefined}
-          currentEmbeddingModelId={
-            appConfig?.models?.embedding?.id ||
-            preparation?.models.embedding_model_id ||
-            null
-          }
-          currentEmbeddingModel={
-            appConfig?.models?.embedding?.displayName ||
-            preparation?.models.embedding_model_name ||
-            null
-          }
-          currentMultiEmbeddingModelId={
-            appConfig?.models?.multiEmbedding?.id ||
-            preparation?.models.multi_embedding_model_id ||
-            null
-          }
-          currentMultiEmbeddingModel={
-            appConfig?.models?.multiEmbedding?.displayName ||
-            preparation?.models.multi_embedding_model_name ||
-            null
-          }
           toolMultimodal={
             params.find((param) => param.name === "multimodal")?.value ?? null
           }

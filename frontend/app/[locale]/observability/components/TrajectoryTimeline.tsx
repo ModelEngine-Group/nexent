@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  CircleX,
   Search,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -306,7 +307,9 @@ export function TrajectoryTimeline({
         role="tree"
         aria-label={t("trajectory.timeline")}
       >
-        {rows.length === 0 && <Empty description={t("trajectory.noNodes")} />}
+        {rows.length === 0 && (complete || nodes.length > 0) && (
+          <Empty description={t("trajectory.noNodes")} />
+        )}
         <div
           style={{ height: Math.min(start, rows.length) * 44 }}
           aria-hidden
@@ -365,6 +368,7 @@ export function TrajectoryTimeline({
           const hasChildren = (children.get(node.id)?.length ?? 0) > 0;
           const open = filtering || !collapsed.has(node.id);
           const bar = geometry(node);
+          const failed = node.status === "failed" || node.status === "error";
           let descendants = 0;
           for (
             let next = index + 1;
@@ -438,6 +442,16 @@ export function TrajectoryTimeline({
                     name={sourceById.get(node.id)?.name ?? node.name}
                   />
                   <span className="truncate">{node.name}</span>
+                  {failed && (
+                    <>
+                      <CircleX
+                        size={14}
+                        className="shrink-0 text-[var(--color-error)]"
+                        aria-hidden
+                      />
+                      <span className="sr-only">{t("trajectory.error")}</span>
+                    </>
+                  )}
                   {node.kind === "agent" && (
                     <span className="trajectory-tree-version">
                       <AgentVersion

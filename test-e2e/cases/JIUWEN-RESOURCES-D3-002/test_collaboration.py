@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT/'sdk'), str(ROOT/'backend'), str(ROOT/'test-e2e/infra/automation')]
 from jiuwen_collaboration_runtime import run_collaboration
 from jiuwen_bridge_runtime import stop_infrastructure
+from jiuwen_bridge_fixture import jiuwen_a2a_runtime
 from jiuwen_parallel_runtime import run_parallel_roots
 from jiuwen_resource_runtime import resource_provider, run_native_a2a_image_inspection, run_native_parallel_resources
 
@@ -20,7 +21,11 @@ def cleanup():
     yield
     stop_infrastructure()
 
-pytestmark = [pytest.mark.case_id("JIUWEN-RESOURCES-D3-002"), pytest.mark.stage("D3")]
+pytestmark = [
+    pytest.mark.case_id("JIUWEN-RESOURCES-D3-002"),
+    pytest.mark.stage("D3"),
+    pytest.mark.usefixtures("jiuwen_a2a_runtime"),
+]
 
 
 @pytest.mark.parametrize("parent,child,protocol", [
@@ -58,13 +63,32 @@ def test_only_root_clarifies_after_child_returns_missing_information(monkeypatch
     ("jiuwen", "smolagents", "native", "JSONRPC"),
     ("jiuwen", "smolagents", "text", "JSONRPC"),
     ("smolagents", "jiuwen", "native", "JSONRPC"),
+    ("smolagents", "a2a", "native", "JSONRPC"),
     ("jiuwen", "a2a", "native", "JSONRPC"),
     ("jiuwen", "a2a", "text", "HTTP+JSON"),
 ])
 def test_configured_collaboration(monkeypatch, parent, child, protocol, remote_protocol):
-    info, state, output, cores = asyncio.run(run_collaboration(monkeypatch, parent, child, protocol, remote_protocol))
+    info, state, output, cores = asyncio.run(run_collaboration(
+        monkeypatch, parent, child, protocol, remote_protocol, structured_context=True,
+    ))
     assert info.attempt_outcome == "completed", output[-2:]
     assert len(state["parent"]) == 2
+    request = state["parent"][0]
+    system = "\n".join(str(message["content"]) for message in request["messages"] if message["role"] == "system")
+    if parent == "smolagents":
+        assert system.count("result = delegate(task=") == 1
+        assert "'task': {'type': 'string'" in system and "Returns output type: string" in system
+        assert "additional_args" not in system
+    elif protocol == "native":
+        delegate = next(tool["function"] for tool in request["tools"] if tool["function"]["name"] == "delegate")
+        assert delegate["parameters"]["required"] == ["task"]
+        assert delegate["parameters"]["properties"]["task"]["type"] == "string"
+        assert "result = delegate(task=" not in system
+    else:
+        assert not request.get("tools")
+        messages = json.dumps(request["messages"])
+        assert "available_tools" in messages and "delegate" in messages and "Task to execute." in messages
+        assert "result = delegate(task=" not in system
     assert state["parent_effects"] == []
     assert ("parent", parent) in cores
     assert state["auth_ok"] and all(state["auth_ok"])
@@ -132,9 +156,36 @@ def test_native_a2a_stream_has_same_child_result_live_and_in_history(monkeypatch
         child_id = start["invocation_id"]
         assert child_id == end["invocation_id"]
         assert json.loads(end["content"])["status"] == "completed"
-        assert [(event.get("invocation_id"), event["content"]) for event in stream
-                if event["type"] == "final_answer"] == [(child_id, "CHILD_DONE"), (None, "PARENT_DONE")]
+        answers = [event for event in stream if event["type"] == "final_answer"]
+        assert [(event.get("invocation_id"), event.get("answer_phase"), event["content"]) for event in answers] == [
+            (child_id, "delta", "CHILD_"), (child_id, "delta", "DONE"),
+            (child_id, "complete", "CHILD_DONE"), (None, "complete", "PARENT_DONE"),
+        ]
+        assert all(event["answer_preview"] for event in answers[:2])
+        assert stream.index(start) < stream.index(answers[0]) < stream.index(answers[1]) < stream.index(end)
         assert not {"model_output", "run_terminal", "tool_result"} & {event["type"] for event in stream}
+
+
+@pytest.mark.parametrize("remote_protocol", ["JSONRPC", "HTTP+JSON"])
+def test_smolagents_a2a_stream_publishes_preview_and_returns_full_child_result(monkeypatch, remote_protocol):
+    info, state, events, _ = asyncio.run(run_collaboration(
+        monkeypatch, parent_core="smolagents", child_core="a2a", remote_protocol=remote_protocol,
+        remote_stream=True,
+    ))
+    assert info.attempt_outcome == "completed"
+    expected_method = "SendStreamingMessage" if remote_protocol == "JSONRPC" else "/remote/message:stream"
+    assert state["remote_methods"] == [expected_method] and state["remote_auth"] == [True]
+    start, = [event for event in events if event["type"] == "subagent_start"]
+    end, = [event for event in events if event["type"] == "subagent_end"]
+    child_id = start["invocation_id"]
+    answers = [event for event in events if event["type"] == "final_answer" and event.get("invocation_id") == child_id]
+    assert [(e["answer_phase"], e["content"]) for e in answers] == [
+        ("delta", "CHILD_"), ("delta", "DONE"), ("complete", ""),
+    ]
+    assert all(e["answer_preview"] for e in answers[:2])
+    assert answers[-1]["accepted_answer"] == "CHILD_DONE" and child_id == end["invocation_id"]
+    assert events.index(start) < events.index(answers[0]) < events.index(answers[-1]) < events.index(end)
+    assert "CHILD_DONE" in json.dumps(state["parent"][-1])
 
 
 def test_identical_child_calls_keep_read_only_contract(monkeypatch):
@@ -175,6 +226,11 @@ def test_native_a2a_ends_child_without_publishing_failed_partial_result(monkeypa
     child_turns = [event for event in events if event["type"] == "run_terminal" and event.get("invocation_id")]
     assert len(child_turns) == 1 and child_turns[0]["status"] == status
     assert not child_turns[0]["final_content"]
+    child_id = child_turns[0]["invocation_id"]
+    child_answers = [event for event in events if event.get("invocation_id") == child_id
+                     and event["type"] == "final_answer"]
+    assert child_answers and all(event.get("answer_phase") == "delta" and event["answer_preview"]
+                                 for event in child_answers)
     assert [event["type"] for event in events if event["type"] in {"subagent_start", "subagent_end"}] == [
         "subagent_start", "subagent_end",
     ]
@@ -269,8 +325,11 @@ def _assert_native_parallel_output(info, events, *, tool_count=9, child_count=3)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Run the Docker legacy workspace fixture from a Linux worker")
-@pytest.mark.parametrize("scenario", ["overlap", "identical-invocations", "isolated-timeout", "parent-cancellation"])
-def test_native_python_children_overlap_with_distinct_system_kernel_leases(monkeypatch, tmp_path, scenario):
+@pytest.mark.parametrize(("scenario", "scope"), [
+    ("overlap", "system"), ("overlap", "session"), ("identical-invocations", "system"),
+    ("isolated-timeout", "system"), ("parent-cancellation", "system"),
+])
+def test_native_python_children_overlap_in_parent_workspace(monkeypatch, tmp_path, scenario, scope):
     import docker
 
     from nexent.core.agents.sandbox import execution as sandbox
@@ -304,18 +363,23 @@ def test_native_python_children_overlap_with_distinct_system_kernel_leases(monke
         infos, outputs, state = asyncio.run(run_parallel_roots(
             monkeypatch, "native", sandbox_workspace=tmp_path, sandbox_timeout=timeout_child,
             cancel_one=cancel_parent, sandbox_ready=ready, repeat_sandbox_child=scenario == "identical-invocations",
+            sandbox_scope=sandbox.SandboxScope(scope),
         ))
         info, events = infos[0], outputs[0]
         assert info.attempt_outcome == ("stopped" if cancel_parent else "completed")
         assert len(acquired) == len({item[2] for item in acquired}) == 4
         assert len({item[3] for item in acquired}) == 1
-        assert all(config.network_disabled and config.scope.value == "system" for config, *_ in acquired)
+        assert all(config.network_disabled and config.scope.value == scope for config, *_ in acquired)
         assert all(lease._closed for _, lease, *_ in acquired)
         assert not pool._executors and not pool._lease_owners
         lease = acquired[0][1]
-        kernels = lease._requests.get(f"{lease.base_url}/api/kernels", timeout=5)
-        kernels.raise_for_status()
-        assert kernels.json() == []
+        if scope == "system":
+            kernels = lease._requests.get(f"{lease.base_url}/api/kernels", timeout=5)
+            kernels.raise_for_status()
+            assert kernels.json() == []
+        else:
+            with pytest.raises(docker.errors.NotFound):
+                client.containers.get(lease.container.id)
         assert not tmp_path.exists() or not any(tmp_path.iterdir())
         if cancel_parent:
             assert not state["uploads"] and len(state["requests"]["root0"]) == 1
@@ -335,10 +399,12 @@ def test_native_python_children_overlap_with_distinct_system_kernel_leases(monke
         assert set(intervals) == expected
         assert max(start for start, _ in intervals.values()) < min(end for _, end in intervals.values())
         assert len(state["uploads"]) == len(expected) and set(state["uploads"].values()) == expected
-        assert all(key.endswith("/outputs/same.txt") for key in state["uploads"])
+        assert all(key.endswith(f"/root0/outputs/child-{value}.txt") for key, value in state["uploads"].items())
+        assert not [event for event in events if event["type"] == "file_artifact" and event.get("invocation_id")]
         returned = [message["content"] for message in state["requests"]["root0"][1]["messages"]
                     if message["role"] == "tool"]
-        assert all(any(f"s3://fixture/{key}" in result for result in returned) for key in state["uploads"])
+        assert len(returned) == 3
+        assert sum(result.startswith("DONE_child") for result in returned) == len(expected)
         if scenario == "identical-invocations":
             parent_calls = [event for event in events if event["type"] == "tool" and not event.get("invocation_id")]
             assert len(parent_calls) == 3
@@ -368,10 +434,15 @@ def test_native_python_children_overlap_with_distinct_system_kernel_leases(monke
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Run the Docker legacy workspace fixture from a Linux worker")
-@pytest.mark.parametrize("fail_generated", [False, True])
-def test_native_skill_and_workspace_scripts_overlap_and_own_artifacts(monkeypatch, tmp_path, fail_generated):
+@pytest.mark.parametrize(("fail_generated", "workflow"), [
+    (False, False), (True, False), (False, True),
+], ids=["chat-success", "chat-failure", "workflow-success"])
+def test_native_skill_and_workspace_scripts_reuse_the_run_workspace(monkeypatch, tmp_path, fail_generated, workflow):
     import docker
 
+    from management.services.agent.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
+    from management.services.conversation.nexent_output import NexentOutputAdapter, normalize_nexent_history
+    from management.services.conversation.runtime_output import project_runtime_history
     from nexent.core.agents.sandbox import execution as sandbox
 
     name = f"jiuwen-parallel-test-{uuid4().hex[:12]}"
@@ -379,6 +450,22 @@ def test_native_skill_and_workspace_scripts_overlap_and_own_artifacts(monkeypatc
     monkeypatch.setattr(sandbox, "SANDBOX_CONTAINER_NAME", name)
     monkeypatch.setattr(sandbox, "SANDBOX_NETWORK_NAME", name)
     monkeypatch.setattr(sandbox.SandboxPoolManager, "_instance", pool)
+    package_copies, package_removals = [], []
+    put_archive = docker.models.containers.Container.put_archive
+    exec_run = docker.models.containers.Container.exec_run
+
+    def capture_archive(container, path, data):
+        if path.endswith("/root0/skills"):
+            package_copies.append(path)
+        return put_archive(container, path, data)
+
+    def capture_exec(container, command, *args, **kwargs):
+        if command[:3] == ["rm", "-rf", "--"] and command[-1].endswith("/root0/skills"):
+            package_removals.append(command[-1])
+        return exec_run(container, command, *args, **kwargs)
+
+    monkeypatch.setattr(docker.models.containers.Container, "put_archive", capture_archive)
+    monkeypatch.setattr(docker.models.containers.Container, "exec_run", capture_exec)
     library = tmp_path / "library"
     skill = library / "spike-tenant" / "sample"
     (skill / "scripts").mkdir(parents=True)
@@ -388,55 +475,99 @@ def test_native_skill_and_workspace_scripts_overlap_and_own_artifacts(monkeypatc
         encoding="utf-8",
     )
 
-    def script(label, fail=False):
+    def script(bundled, fail=False):
         content = (
-            "import sys\nimport time\nfrom pathlib import Path\n"
+            "import os\nimport sys\nimport time\nfrom pathlib import Path\n"
             "assert Path(sys.argv[1]).resolve() == Path('../inputs/attached.txt').resolve()\n"
             "assert Path(sys.argv[1]).read_text() == 'authorized input'\n"
             "assert Path('previous.txt').read_text() == 'prepared'\n"
-            f"Path('same.txt').write_text({label!r})\n"
-            f"barrier = Path('/tmp/{name}')\n"
-            "barrier.mkdir(exist_ok=True)\n"
-            f"(barrier / {label!r}).touch()\n"
-            "deadline = time.monotonic() + 8\n"
-            "while len(list(barrier.iterdir())) < 2:\n"
-            "    assert time.monotonic() < deadline, 'Skill subprocesses did not overlap'\n"
-            "    time.sleep(0.05)\n"
-            f"assert Path('same.txt').read_text() == {label!r}\n"
+            "assert Path.cwd() == Path(os.environ['NEXENT_WORKSPACE']) / 'outputs'\n"
+            "label = sys.argv[2]\n"
+            "output = Path(f'{label}.txt')\n"
         )
-        if label == "bundled":
+        if not workflow:
+            content += (
+                "barrier = Path('.cache/parallel')\n"
+                "barrier.mkdir(parents=True, exist_ok=True)\n"
+                "(barrier / label).touch()\n"
+                "deadline = time.monotonic() + 8\n"
+                "while len(list(barrier.iterdir())) < 3:\n"
+                "    assert time.monotonic() < deadline, 'Skill subprocesses did not overlap'\n"
+                "    time.sleep(0.05)\n"
+            )
+        if fail:
+            return content + "print('started before failure')\nraise RuntimeError('controlled failure')\n"
+        content += "output.write_text(label)\n"
+        if bundled:
             content += (
                 "import json\n"
-                "print(json.dumps({'status': 'success', 'artifacts': [{'kind': 'file', 'file_name': 'same.txt', "
-                "'mime_type': 'text/plain', 'absolute_path': str(Path('same.txt').resolve()), "
-                "'file_size_bytes': Path('same.txt').stat().st_size}]}))\n"
+                "print(json.dumps({'status': 'success', 'artifacts': [{'kind': 'file', 'file_name': output.name, "
+                "'mime_type': 'text/plain', 'absolute_path': str(output.resolve()), "
+                "'file_size_bytes': output.stat().st_size}]}))\n"
             )
         else:
-            content += f"print({label!r})\n"
-        return content + ("raise RuntimeError('controlled failure')\n" if fail else "")
+            content += "print(label)\n"
+        return content
 
-    (skill / "scripts" / "bundled.py").write_text(script("bundled"), encoding="utf-8")
+    (skill / "scripts" / "bundled.py").write_text(script(True), encoding="utf-8")
     workspaces = tmp_path / "runs"
     client = docker.from_env()
     try:
         infos, outputs, state = asyncio.run(run_parallel_roots(
             monkeypatch, "native", sandbox_workspace=workspaces,
-            skill_fixture=(library, script("generated", fail_generated)),
+            skill_fixture=(library, script(False, fail_generated)),
+            skill_response_mode="python_workflow" if workflow else "chat",
         ))
         assert infos[0].attempt_outcome == "completed"
-        assert not list(workspaces.glob("*"))
-        assert not pool._executors and not pool._lease_owners
         calls = [event for event in outputs[0] if event["type"] == "tool_result"]
         assert {event["provider_call_id"]: event["is_error"] for event in calls} == {
-            "skill-0": False, "skill-1": fail_generated,
+            "skill-0": False, "skill-1": False, "skill-2": fail_generated,
         }
-        uploads = {key: value for key, value in state["uploads"].items() if key.endswith("/outputs/same.txt")}
-        assert sorted(uploads.values()) == (["bundled"] if fail_generated else ["bundled", "generated"])
-        assert all("/root0/" not in key for key in uploads)
-        assert all("/root0/" in key for key in state["uploads"] if key not in uploads)
         assert len(state["requests"]["root0"]) == 2
-        results = [item["content"] for item in state["requests"]["root0"][1]["messages"] if item["role"] == "tool"]
-        assert all(any(f"s3://fixture/{key}" in result for result in results) for key in uploads)
+        model_results = {item["tool_call_id"]: item["content"]
+                         for item in state["requests"]["root0"][1]["messages"] if item["role"] == "tool"}
+        assert {event["provider_call_id"]: event["result"] for event in calls} == model_results
+        script_ids = {event["local_call_id"] for event in calls}
+        assert not any(event["type"] == "execution_logs" and event.get("tool_call_id") in script_ids
+                       for event in outputs[0])
+        if workflow:
+            projection = NexentOutputAdapter()
+            storage = AssistantMessageProjection(persist_units=True)
+            live = []
+            for event in outputs[0]:
+                live.extend(projection.push(event))
+                storage.project(json.dumps(event))
+            live.extend(projection.close("completed"))
+            finalize_buffered_unit_fragments(storage.units)
+            _, units, invalid = project_runtime_history(infos[0].run_result.final_content, storage.units)
+            assert not invalid
+            restored, status = normalize_nexent_history([
+                {"type": unit["unit_type"], "content": unit["unit_content"], "unit_index": unit["unit_index"],
+                 "tool_call_id": unit["tool_call_id"], "invocation_id": unit["invocation_id"]}
+                for unit in units
+            ], "completed")
+            assert status == "completed"
+            for stream in (live, restored):
+                public_ids = {event["tool_call_id"] for event in stream
+                              if event["type"] == "tool" and event["tool_name"] == "run_skill_script"}
+                assert len(public_ids) == len(model_results)
+                results = [(event["provider_call_id"], event["content"]) for event in stream
+                           if event["type"] == "execution_logs" and event.get("tool_call_id") in public_ids]
+                assert sorted(results) == sorted(model_results.items())
+        if fail_generated:
+            assert "RuntimeError: controlled failure" in model_results["skill-2"]
+            assert "started before failure" in model_results["skill-2"]
+        else:
+            assert model_results["skill-2"] == "generated\n"
+        assert not list(workspaces.glob("*"))
+        assert not pool._executors and not pool._lease_owners
+        assert package_copies == package_removals == [str(workspaces / "root0" / "skills")]
+        expected = ["bundled-a", "bundled-b"] + ([] if fail_generated else ["generated"])
+        uploads = {key: value for key, value in state["uploads"].items() if value in expected}
+        assert sorted(uploads.values()) == expected
+        assert all(key.endswith(f"/root0/outputs/{value}.txt") for key, value in uploads.items())
+        assert all(any(f"s3://fixture/{key}" in result for result in model_results.values())
+                   for key, value in uploads.items() if value.startswith("bundled"))
     finally:
         try:
             pool.shutdown(sandbox.logger)

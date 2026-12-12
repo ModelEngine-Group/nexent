@@ -3,7 +3,7 @@
 import json
 import logging
 from http import HTTPStatus
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 from fastapi import (
     APIRouter,
@@ -27,7 +27,7 @@ from contracts.knowledge import KnowledgeBaseResolution
 from contracts.roles import has_any_role
 from contracts.skill import SkillResolution
 from contracts.tag import TagAssignmentFilter
-from management.services.permission.identity.session import get_current_user_context, get_current_user_id
+from management.services.permission.identity.session import get_current_user_context, get_current_user_id, get_current_user_info
 from management.services.monitor.audit import record_security_event
 from management.services.repository.agent.listing import (
     check_repository_import_precheck_impl,
@@ -181,11 +181,14 @@ async def list_agent_repository_listings_api(
     ),
     tag: Optional[str] = Query(None, description="Filter by an exact tag"),
     sort_by_update_time: bool = Query(False, description="Sort by repository publish time descending"),
+    sort_by_published_time: bool = Query(False, description="Sort by actual approval time descending"),
+    sort_by_downloads: bool = Query(False, description="Sort by cumulative agent copies descending"),
     authorization: str = Header(None),
+    ownership: Literal["created", "others"] | None = None,
 ):
     """List all marketplace repository listings with optional status filter."""
     try:
-        _, tenant_id = get_current_user_id(authorization)
+        user_id, tenant_id = get_current_user_id(authorization)
         filters = {
             "status": status,
             "agent_id": agent_id,
@@ -193,7 +196,12 @@ async def list_agent_repository_listings_api(
             "page_size": page_size,
             "search": search,
             "sort_by_update_time": sort_by_update_time,
+            "user_id": user_id,
         }
+        if sort_by_published_time:
+            filters["sort_by_published_time"] = True
+        if sort_by_downloads:
+            filters["sort_by_downloads"] = True
         search_predicates = _parse_tag_predicates(search_tag_predicates)
         if search_predicates:
             filters["search_tag_predicates"] = search_predicates
@@ -202,6 +210,8 @@ async def list_agent_repository_listings_api(
             filters["tag_predicates"] = predicates
         if tag:
             filters["tag"] = tag
+        if ownership:
+            filters["ownership"] = ownership
         result = list_agent_repository_listings_impl(tenant_id, **filters)
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
     except UnauthorizedError as e:
@@ -273,6 +283,8 @@ async def list_my_editable_agents_api(
         if search_predicates:
             filters["search_tag_predicates"] = search_predicates
         result = await list_my_editable_agents_impl(**filters)
+        from management.services.repository.reviews import attach_latest_reviews
+        attach_latest_reviews(result["items"], "agent", "agent_id", user_id, tenant_id)
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
     except UnauthorizedError as e:
         logger.warning(f"Unauthorized my editable agents access attempt: {str(e)}")
@@ -404,14 +416,16 @@ async def create_agent_repository_listing_api(
 @agent_repository_router.get("/{agent_repository_id}/import_precheck")
 async def check_repository_import_precheck_api(
     agent_repository_id: int,
+    http_request: Request,
     authorization: str = Header(None),
 ):
     """Precheck import dependencies for a shared marketplace listing."""
     try:
-        _, tenant_id = get_current_user_id(authorization)
+        _, tenant_id, language = get_current_user_info(authorization, http_request)
         result = check_repository_import_precheck_impl(
             agent_repository_id=agent_repository_id,
             tenant_id=tenant_id,
+            language=language,
         )
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
     except UnauthorizedError as e:
@@ -431,7 +445,7 @@ async def import_agent_from_repository_api(
 ):
     """Import an agent tree from a marketplace repository listing into the current tenant."""
     try:
-        user_id, tenant_id = get_current_user_id(authorization)
+        user_id, tenant_id, language = get_current_user_info(authorization, http_request)
         skill_resolutions = None
         model_ids = None
         embedding_model_ids = None
@@ -459,6 +473,7 @@ async def import_agent_from_repository_api(
             knowledge_base_resolutions=knowledge_base_resolutions,
             user_id=user_id,
             return_root_id=True,
+            language=language,
         )
         record_security_event(
             "agent_repository_import",

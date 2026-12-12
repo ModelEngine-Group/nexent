@@ -94,7 +94,8 @@ def test_legacy_recovery_case_reference_cannot_block_campaign(tmp_path):
     shutil.copyfile(REPO / (modes.CATALOG.removesuffix(".yaml") + ".schema.json"),
                     config / "deployment-exceptions.schema.json")
     data = yaml.safe_load((REPO / modes.CATALOG).read_text(encoding="utf-8"))
-    records = [{"case_id": case_id} for case_id in data["cases"]]
+    managed_ids = data["cases"].keys() | data.get("dual_core_cases", {}).keys()
+    records = [{"case_id": case_id} for case_id in sorted(managed_ids)]
     for legacy in (None, [], ["REMOVED-RECOVERY-CASE"]):
         data.pop("recovery_cases", None)
         if legacy is not None:

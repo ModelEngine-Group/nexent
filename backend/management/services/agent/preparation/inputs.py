@@ -35,9 +35,9 @@ def _validate_run_minio_files(
 
 
 async def join_minio_file_description_to_query(
-    minio_files, query, history=None, max_files: int = 50, max_chars: int = 10000, language: str = "en",
+    minio_files, query, history=None, max_files: int = 50, language: str = "en",
 ):
-    return render_query_with_attachments(minio_files, query, history, max_files, max_chars, language)
+    return render_query_with_attachments(minio_files, query, history, max_files=max_files, language=language)
 
 
 async def prepare_prompt_templates(

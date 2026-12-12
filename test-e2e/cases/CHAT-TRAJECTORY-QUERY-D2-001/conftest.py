@@ -97,6 +97,10 @@ class Catalog:
             (tenant, agent): "Agent " + agent for tenant in tenants for agent in ids
         }
 
+    def agent_deleted(self, tenants, ids):
+        """All Agents in the query fixture are active."""
+        return set()
+
     def directory_page(
         self, tenant_id, user_id, category, group_key, after, limit, search
     ):
@@ -276,6 +280,7 @@ def harness(tmp_path, monkeypatch):
         legacy=False,
         agent_version=None,
         phases=False,
+        before_publish=None,
     ):
         row = catalog.rows[conversation]
         identity = CaptureIdentity(
@@ -425,6 +430,8 @@ def harness(tmp_path, monkeypatch):
         with store.start(
             identity, run, str(uuid4()), core_type="smolagents", started_at=begin
         ) as writer:
+            if before_publish:
+                before_publish(run)
             writer.append([request], batch_id=str(uuid4()), expected_offset=0)
             writer.finish(status, finished_at=begin + timedelta(milliseconds=duration))
         return SimpleNamespace(

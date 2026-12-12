@@ -2,20 +2,17 @@
 
 "use client";
 
-import React, { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useEmbeddingModelDialog } from "@/hooks/knowledge/useEmbeddingModelDialog";
 import { KnowledgeModelMismatchModal } from "@/components/tool-config/KnowledgeModelMismatchModal";
 
-import { Button, Input, Select, Spin, Checkbox, ConfigProvider } from "antd";
-import { SearchOutlined, SyncOutlined } from "@ant-design/icons";
+import { Button, Empty, Select, Spin } from "antd";
 
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { Can } from "@/components/permission/Can";
 import { useGroupList } from "@/hooks/group/useGroupList";
 import { KnowledgeBase } from "@/types/knowledgeBase";
 import { ToolKbType, getKnowledgeBaseSourcesForTool } from "./index";
-import { KB_LAYOUT, KB_TAG_VARIANTS } from "@/const/knowledgeBaseLayout";
 import {
   isEmbeddingModelCompatible as isEmbeddingModelCompatibleBase,
   isMultimodalConstraintMismatch as isMultimodalConstraintMismatchBase,
@@ -26,7 +23,10 @@ import knowledgeBaseService from "@/services/knowledgeBaseService";
 import log from "@/lib/logger";
 import EmbeddingModelConfigDialog from "./EmbeddingModelConfigDialog";
 import { ResourceDrawer } from "@/components/resource-picker/ResourceDrawer";
-import { formatDateOrFallback } from "@/lib/date";
+import { KnowledgeSelectionList } from "@/components/resource-picker/KnowledgeSelectionList";
+import styles from "@/components/resource-picker/ResourcePickerDrawer.module.css";
+import { formatDate, formatDateOrFallback } from "@/lib/date";
+import { cn } from "@/lib/utils";
 
 interface KnowledgeBaseSelectorProps {
   isOpen: boolean;
@@ -36,9 +36,6 @@ interface KnowledgeBaseSelectorProps {
   toolType: ToolKbType;
   title?: string;
   maxSelect?: number;
-  showCreateButton?: boolean;
-  showDeleteButton?: boolean;
-  showCheckbox?: boolean;
   // Dify/iData configuration for fetching knowledge bases
   difyConfig?: {
     serverUrl?: string;
@@ -55,8 +52,7 @@ interface KnowledgeSelectorDrawerProps extends KnowledgeBaseSelectorProps {
   onSync?: (
     toolType: string,
     difyConfig?: { serverUrl?: string; apiKey?: string }
-  ) => void;
-  showCheckbox?: boolean;
+  ) => void | Promise<void>;
   onSyncComplete?: (knowledgeBases: KnowledgeBase[]) => void;
   syncLoading?: boolean; // Loading state for sync button
   // Selection validation props
@@ -87,7 +83,6 @@ export default function KnowledgeSelectorDrawer({
   isLoading = false,
   getModelDisplayName = (modelId: string) => modelId,
   onSync,
-  showCheckbox = true,
   onSyncComplete,
   syncLoading = false,
   isSelectable,
@@ -100,9 +95,10 @@ export default function KnowledgeSelectorDrawer({
 }: KnowledgeSelectorDrawerProps) {
   const { t } = useTranslation("common");
   const isAidpSearch = toolType === "aidp_search";
-  const { data: allModels = [] } = useModelList({ enabled: !isAidpSearch });
+  const isLocalSearch = toolType === "knowledge_base_search";
+  const { data: allModels = [] } = useModelList({ enabled: isLocalSearch });
   const showSourceMetadata = !isAidpSearch;
-  const { user } = useAuthorizationContext();
+  const { user, isAuthzReady, hasPermission } = useAuthorizationContext();
   const { data: groupListData } = useGroupList(
     isAidpSearch ? (user?.tenantId ?? null) : null
   );
@@ -129,19 +125,11 @@ export default function KnowledgeSelectorDrawer({
     return (modelId: string) => modelLookup.get(modelId) || modelId;
   }, [allModels]);
 
-  // Use the internal model lookup to get display names
-  const effectiveGetModelDisplayName = resolveModelDisplayName;
-
-  // Selection state (kept for internal logic but not displayed)
   const [tempSelectedIds, setTempSelectedIds] = useState<string[]>([]);
   // Search and filter state
   const [searchKeyword, setSearchKeyword] = useState("");
   const [selectedSources, setSelectedSources] = useState<string[]>([]);
   const [selectedModels, setSelectedModels] = useState<string[]>([]);
-  // Track the embedding model from selected knowledge bases for auto-filtering
-  const [selectedEmbeddingModel, setSelectedEmbeddingModel] = useState<
-    string | null
-  >(null);
   // Model mismatch confirmation modal state
   const [pendingSelection, setPendingSelection] = useState<{
     id: string;
@@ -226,11 +214,16 @@ export default function KnowledgeSelectorDrawer({
   }, [knowledgeBases, allowedSources]);
 
   const availableModels = useMemo(() => {
-    const models = new Set(knowledgeBases.map((kb) => kb.embeddingModel));
+    if (!isLocalSearch) return [];
+    const models = new Set(
+      knowledgeBases
+        .filter((kb) => kb.source === "nexent")
+        .map((kb) => kb.embeddingModel)
+    );
     return Array.from(models)
       .filter((model) => model && model !== "unknown")
       .sort();
-  }, [knowledgeBases]);
+  }, [isLocalSearch, knowledgeBases]);
 
   const isMultimodalConstraintMismatch = useCallback(
     (kb: KnowledgeBase) => {
@@ -353,7 +346,7 @@ export default function KnowledgeSelectorDrawer({
 
       // Model filter
       if (
-        showSourceMetadata &&
+        isLocalSearch &&
         selectedModels.length > 0 &&
         !selectedModels.includes(kb.embeddingModel)
       ) {
@@ -376,6 +369,7 @@ export default function KnowledgeSelectorDrawer({
     allowedSources,
     searchKeyword,
     showSourceMetadata,
+    isLocalSearch,
     selectedSources,
     selectedModels,
   ]);
@@ -387,18 +381,12 @@ export default function KnowledgeSelectorDrawer({
       const kb = knowledgeBases.find((k) => k.id === id);
       if (!kb) return;
 
-      // Check if can be selected
-      if (!checkCanSelect(kb)) {
-        return;
-      }
-
       setTempSelectedIds((prev) => {
         if (prev.includes(id)) {
           // When deselecting, check if we need to clear the model filter
           const newSelected = prev.filter((itemId) => itemId !== id);
           // If no more selections, clear the model filter
           if (newSelected.length === 0) {
-            setSelectedEmbeddingModel(null);
             setSelectedModels([]); // Clear the model filter dropdown as well
           } else {
             // Check if remaining selected nexent KBs have consistent models
@@ -414,15 +402,15 @@ export default function KnowledgeSelectorDrawer({
               remainingIdentities.size === 1 &&
               remainingKBs[0]?.embeddingModel
             ) {
-              setSelectedEmbeddingModel(remainingKBs[0].embeddingModel);
               setSelectedModels([remainingKBs[0].embeddingModel]);
             } else if (remainingIdentities.size === 0) {
-              setSelectedEmbeddingModel(null);
               setSelectedModels([]);
             }
           }
           return newSelected;
         }
+
+        if (!checkCanSelect(kb)) return prev;
 
         // Check max select limit
         if (maxSelect && prev.length >= maxSelect) {
@@ -470,7 +458,6 @@ export default function KnowledgeSelectorDrawer({
           kb.embeddingModel &&
           kb.embeddingModel !== "unknown"
         ) {
-          setSelectedEmbeddingModel(kb.embeddingModel);
           setSelectedModels([kb.embeddingModel]);
         }
 
@@ -483,7 +470,6 @@ export default function KnowledgeSelectorDrawer({
   // Clear all selections
   const clearAllSelections = useCallback(() => {
     setTempSelectedIds([]);
-    setSelectedEmbeddingModel(null);
     setSelectedModels([]); // Clear the model filter as well
   }, []);
 
@@ -684,469 +670,169 @@ export default function KnowledgeSelectorDrawer({
     );
   }, [toolType, t]);
 
+  const selectedIdsSet = new Set(tempSelectedIds);
+  const selected = knowledgeBases
+    .filter((kb) => selectedIdsSet.has(kb.id))
+    .map((kb) => ({ id: kb.id, label: kb.display_name || kb.name }));
+  const selectableIds = filteredKnowledgeBases
+    .filter(checkCanSelect)
+    .map((kb) => kb.id);
+  const allSelected =
+    selectableIds.length > 0 &&
+    selectableIds.every((id) => selectedIdsSet.has(id));
+
+  const handleSelectAll = (checked: boolean) => {
+    if (!checked) {
+      clearAllSelections();
+      return;
+    }
+
+    setTempSelectedIds((previous) => {
+      const selectedIds = new Set(previous);
+      const newIds = selectableIds.filter((id) => !selectedIds.has(id));
+      const remaining = maxSelect
+        ? Math.max(0, maxSelect - previous.length)
+        : undefined;
+      return [
+        ...previous,
+        ...(remaining === undefined ? newIds : newIds.slice(0, remaining)),
+      ];
+    });
+  };
+
+  const handleRefresh = async () => {
+    await onSync?.(toolType, difyConfig);
+    onSyncComplete?.(knowledgeBases);
+  };
+
+  const canReadGroups =
+    isAidpSearch && !!user && isAuthzReady && hasPermission("group:read");
+
   return (
-    <ResourceDrawer
-      open={isOpen}
-      title={title || defaultTitle}
-      onClose={handleCancel}
-      onConfirm={() => {
-        void handleConfirm();
-      }}
-      confirmText={t("common.confirm")}
-      closeText={t("common.cancel")}
-      width="min(800px, 100vw)"
-    >
-      {/* Fixed header area - consistent with KnowledgeBaseList */}
-      <div
-        className={`${KB_LAYOUT.HEADER_PADDING} border-b border-gray-200 shrink-0 bg-white`}
-      >
-        <div className="flex items-center justify-between">
-          <div>
-            <h3
-              className={`${KB_LAYOUT.TITLE_MARGIN} ${KB_LAYOUT.TITLE_TEXT} text-gray-800`}
-            >
-              {t("knowledgeBase.list.title")}
-            </h3>
-          </div>
-          <div className="flex items-center" style={{ gap: "8px" }}>
-            <Button
-              style={{
-                padding: "4px 15px",
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: "8px",
-                backgroundColor: "#1677ff",
-                color: "white",
-                border: "none",
-              }}
-              className="hover:!bg-blue-600"
-              type="primary"
-              onClick={() => {
-                // Call the onSync callback with difyConfig and notify parent when complete
-                const syncResult = onSync?.(toolType, difyConfig);
-                // Check if the result is a Promise-like object
-                if (
-                  syncResult &&
-                  typeof (syncResult as Promise<void>).then === "function"
-                ) {
-                  (syncResult as Promise<void>).then(() => {
-                    // After sync completes, trigger onSyncComplete if provided
-                    // The parent will refresh the knowledgeBases list
-                    onSyncComplete?.(knowledgeBases);
-                  });
-                } else {
-                  // If onSync doesn't return a promise, still call onSyncComplete
-                  onSyncComplete?.(knowledgeBases);
-                }
-              }}
-            >
-              <span
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  width: "14px",
-                  height: "14px",
-                }}
-              >
-                <SyncOutlined spin={syncLoading} style={{ color: "white" }} />
-              </span>
-              <span>{t("knowledgeBase.button.sync")}</span>
-            </Button>
-          </div>
-        </div>
-
-        {/* Search and filter area */}
-        <div className="mt-3 flex items-center gap-3">
-          <Input
-            placeholder={t("knowledgeBase.search.placeholder")}
-            prefix={<SearchOutlined />}
-            value={searchKeyword}
-            onChange={(e) => setSearchKeyword(e.target.value)}
-            style={{ width: 250 }}
-            allowClear
-          />
-
-          {showSourceMetadata && availableSources.length > 0 && (
-            <Select
-              mode="multiple"
-              placeholder={t("knowledgeBase.filter.source.placeholder")}
-              value={selectedSources}
-              onChange={setSelectedSources}
-              style={{ minWidth: 150 }}
-              allowClear
-              maxTagCount={2}
-            >
-              {availableSources.map((source) => (
-                <Select.Option key={source} value={source}>
-                  {t(`knowledgeBase.source.${source}`, {
-                    defaultValue: source,
-                  })}
-                </Select.Option>
-              ))}
-            </Select>
-          )}
-
-          {showSourceMetadata && availableModels.length > 0 && (
-            <Select
-              mode="multiple"
-              placeholder={t("knowledgeBase.filter.model.placeholder")}
-              value={selectedModels}
-              onChange={setSelectedModels}
-              style={{ minWidth: 180 }}
-              allowClear
-              maxTagCount={2}
-            >
-              {availableModels.map((model) => (
-                <Select.Option key={model} value={model}>
-                  {getModelDisplayName(model)}
-                </Select.Option>
-              ))}
-            </Select>
-          )}
-        </div>
-      </div>
-
-      {/* Fixed selection status area */}
-      <div className="border-b border-gray-200 shrink-0 relative z-10 shadow-md">
-        <div className="px-5 py-2 bg-blue-50">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center">
-              <span className="font-medium text-blue-700">
-                {t("knowledgeBase.selected.prefix")}{" "}
-              </span>
-              <span className="mx-1 text-blue-600 font-bold text-lg">
-                {tempSelectedIds.length}
-              </span>
-              <span className="font-medium text-blue-700">
-                {t("knowledgeBase.selected.suffix")}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              {/* Select All button */}
-              {filteredKnowledgeBases.length > 0 &&
-                tempSelectedIds.length < filteredKnowledgeBases.length && (
-                  <Button
-                    type="link"
-                    size="small"
-                    className="text-blue-600 font-medium p-0 h-auto"
-                    onClick={() => {
-                      // Only select knowledge bases that can be selected
-                      const selectableIds = filteredKnowledgeBases
-                        .filter((kb) => checkCanSelect(kb))
-                        .map((kb) => kb.id);
-
-                      // Apply maxSelect limit if set
-                      if (maxSelect) {
-                        const remainingSlots =
-                          maxSelect - tempSelectedIds.length;
-                        if (remainingSlots > 0) {
-                          // Add selectable IDs that aren't already selected
-                          const availableToAdd = selectableIds.filter(
-                            (id) => !tempSelectedIds.includes(id)
-                          );
-                          // Limit to remaining slots
-                          const newIds = availableToAdd.slice(
-                            0,
-                            remainingSlots
-                          );
-                          setTempSelectedIds([...tempSelectedIds, ...newIds]);
-                          return;
-                        }
-                      }
-
-                      setTempSelectedIds(selectableIds);
-                    }}
-                  >
-                    {t("knowledgeBase.button.selectAll")}
-                  </Button>
-                )}
-              {/* Clear Selection button */}
-              {tempSelectedIds.length > 0 && (
-                <Button
-                  type="link"
-                  size="small"
-                  danger
-                  className="font-medium p-0 h-auto"
-                  onClick={clearAllSelections}
-                >
-                  {t("knowledgeBase.button.clearSelection")}
-                </Button>
+    <>
+      <ResourceDrawer
+        open={isOpen}
+        title={title || defaultTitle}
+        onClose={handleCancel}
+        onConfirm={() => void handleConfirm()}
+        width="min(768px, 100vw)"
+        bodyClassName={cn(styles.drawer, styles.knowledge)}
+        searchPlaceholder={t("knowledgeBase.search.placeholder")}
+        keyword={searchKeyword}
+        onSearch={setSearchKeyword}
+        tagFilter={
+          showSourceMetadata &&
+          (availableSources.length > 0 || availableModels.length > 0) ? (
+            <div className="flex min-w-0 flex-wrap gap-2">
+              {availableSources.length > 0 && (
+                <Select
+                  mode="multiple"
+                  aria-label={t("knowledgeBase.filter.source.placeholder")}
+                  placeholder={t("knowledgeBase.filter.source.placeholder")}
+                  value={selectedSources}
+                  onChange={setSelectedSources}
+                  className="w-32 !max-w-full"
+                  allowClear
+                  maxTagCount="responsive"
+                  options={availableSources.map((source) => ({
+                    value: source,
+                    label: t(`knowledgeBase.source.${source}`, {
+                      defaultValue: source,
+                    }),
+                  }))}
+                />
+              )}
+              {availableModels.length > 0 && (
+                <Select
+                  mode="multiple"
+                  aria-label={t("knowledgeBase.filter.model.placeholder")}
+                  placeholder={t("knowledgeBase.filter.model.placeholder")}
+                  value={selectedModels}
+                  onChange={setSelectedModels}
+                  className="w-40 !max-w-full"
+                  allowClear
+                  maxTagCount="responsive"
+                  options={availableModels.map((model) => ({
+                    value: model,
+                    label: getModelDisplayName(model),
+                  }))}
+                />
               )}
             </div>
-          </div>
-
-          {tempSelectedIds.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 mt-2 mb-1">
-              {tempSelectedIds.map((id) => {
-                const kb = knowledgeBases.find((kb) => kb.id === id);
-                return kb ? (
-                  <span
-                    key={id}
-                    className="inline-flex items-center justify-center bg-blue-100 text-blue-800 rounded text-sm font-medium group"
-                    style={{ maxWidth: "fit-content", padding: "2px 6px" }}
-                  >
-                    <span
-                      className="truncate"
-                      style={{
-                        maxWidth: "150px",
-                        ...KB_LAYOUT.KB_NAME_OVERFLOW,
-                      }}
-                      title={kb.name}
-                    >
-                      {kb.name}
-                    </span>
-                    <button
-                      className="ml-1.5 text-blue-600 hover:text-blue-800 flex-shrink-0 text-sm leading-none"
-                      onClick={() => toggleSelection(id)}
-                      aria-label={t("knowledgeBase.button.removeKb", {
-                        name: kb.name,
-                      })}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ) : null;
-              })}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Knowledge base list - consistent with KnowledgeBaseList */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden bg-white">
+          ) : null
+        }
+        selected={selected}
+        onRemoveSelected={toggleSelection}
+        selectedTrailing={
+          selected.length ? (
+            <Button type="link" size="small" onClick={clearAllSelections}>
+              {t("knowledgeBase.button.clearSelection")}
+            </Button>
+          ) : undefined
+        }
+        listTitle={t("resourcePicker.list.knowledge")}
+        onRefresh={onSync ? () => void handleRefresh() : undefined}
+        refreshLoading={syncLoading}
+        onSelectAll={handleSelectAll}
+        allSelected={allSelected}
+        partiallySelected={
+          !allSelected && selectableIds.some((id) => selectedIdsSet.has(id))
+        }
+        selectAllDisabled={isLoading || selectableIds.length === 0}
+      >
         {isLoading ? (
-          <div className="flex items-center justify-center h-full">
-            <Spin description={t("common.loading")} />
+          <div className="flex justify-center py-12">
+            <Spin />
           </div>
-        ) : filteredKnowledgeBases.length > 0 ? (
-          <div className="divide-y-0">
-            {filteredKnowledgeBases.map((kb, index) => {
-              // Use a more robust ID comparison to handle potential format differences
-              const isSelected = tempSelectedIds.some(
-                (selectedId) =>
-                  String(selectedId).trim() === String(kb.id).trim()
-              );
-              const canSelect = checkCanSelect(kb);
-              const hasModelMismatch = getModelMismatch(kb);
-              const groupNames = (kb.group_ids ?? [])
-                .map((groupId) => groupNameById.get(groupId))
-                .filter((groupName): groupName is string => Boolean(groupName));
-
-              return (
-                <div
-                  key={kb.id}
-                  className={`${KB_LAYOUT.ROW_PADDING} px-2 hover:bg-gray-50 transition-colors ${!canSelect ? "opacity-60" : ""}`}
-                  onClick={() => canSelect && toggleSelection(kb.id)}
-                >
-                  <div className="flex items-start">
-                    {showCheckbox && (
-                      <div
-                        className="kb-checkbox-wrapper px-2"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                        }}
-                        style={{
-                          minWidth: "40px",
-                          minHeight: "40px",
-                          display: "flex",
-                          alignItems: "flex-start",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <ConfigProvider>
-                          <Checkbox
-                            checked={isSelected}
-                            disabled={!canSelect && !isSelected}
-                            onChange={(e) => {
-                              e.stopPropagation();
-                              toggleSelection(kb.id);
-                            }}
-                            style={{
-                              cursor:
-                                canSelect || isSelected
-                                  ? "pointer"
-                                  : "not-allowed",
-                              transform: "scale(1.5)",
-                            }}
-                          />
-                        </ConfigProvider>
-                      </div>
-                    )}
-                    <div className="flex-1 min-w-0">
-                      {/* First row: Name */}
-                      <div className="flex items-center justify-between">
-                        <p
-                          className={`${KB_LAYOUT.KB_NAME_TEXT} ${!canSelect ? "text-gray-400" : "text-gray-800"} truncate`}
-                          style={{
-                            maxWidth: KB_LAYOUT.KB_NAME_MAX_WIDTH,
-                            ...KB_LAYOUT.KB_NAME_OVERFLOW,
-                          }}
-                          title={kb.name}
-                        >
-                          {kb.name}
-                        </p>
-                      </div>
-
-                      {isAidpSearch ? (
-                        <>
-                          <div
-                            className="mt-1 line-clamp-2 text-xs text-gray-500"
-                            title={
-                              kb.description || t("aidpKnowledge.noDescription")
-                            }
-                          >
-                            {kb.description || t("aidpKnowledge.noDescription")}
-                          </div>
-                          <div
-                            className={`flex flex-wrap items-center ${KB_LAYOUT.TAG_MARGIN} ${KB_LAYOUT.TAG_SPACING}`}
-                          >
-                            {kb.ingroup_permission === "PRIVATE" ? (
-                              <span
-                                className={`${KB_LAYOUT.TAG_PADDING} ${KB_LAYOUT.TAG_ROUNDED} ${KB_LAYOUT.TAG_TEXT} ${KB_TAG_VARIANTS.default}`}
-                              >
-                                {t("knowledgeBase.ingroup.permission.PRIVATE")}
-                              </span>
-                            ) : (
-                              <Can permission="group:read">
-                                {groupNames.map((groupName) => (
-                                  <span
-                                    key={groupName}
-                                    className={`${KB_LAYOUT.TAG_PADDING} ${KB_LAYOUT.TAG_ROUNDED} ${KB_LAYOUT.TAG_TEXT} border border-blue-200 bg-blue-100 text-blue-800`}
-                                  >
-                                    {groupName}
-                                  </span>
-                                ))}
-                              </Can>
-                            )}
-                            <span
-                              className={`${KB_LAYOUT.TAG_PADDING} ${KB_LAYOUT.TAG_ROUNDED} ${KB_LAYOUT.TAG_TEXT} ${KB_TAG_VARIANTS.default}`}
-                            >
-                              {t("knowledgeBase.tag.createdAt", {
-                                date: formatDateOrFallback(kb.createdAt),
-                              })}
-                            </span>
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          {/* First row: Basic info tags */}
-                          <div
-                            className={`flex flex-wrap items-center ${KB_LAYOUT.TAG_MARGIN} ${KB_LAYOUT.TAG_SPACING}`}
-                          >
-                            {kb.ingroup_permission === "PRIVATE" && (
-                              <span
-                                className={`inline-flex items-center ${KB_LAYOUT.TAG_PADDING} ${KB_LAYOUT.TAG_ROUNDED} ${KB_LAYOUT.TAG_TEXT} ${KB_TAG_VARIANTS.default} mr-1`}
-                              >
-                                {t("knowledgeBase.ingroup.permission.PRIVATE")}
-                              </span>
-                            )}
-
-                            {/* Document count tag */}
-                            <span
-                              className={`inline-flex items-center ${KB_LAYOUT.TAG_PADDING} ${KB_LAYOUT.TAG_ROUNDED} ${KB_LAYOUT.TAG_TEXT} ${KB_TAG_VARIANTS.default} mr-1`}
-                            >
-                              {t("knowledgeBase.tag.documents", {
-                                count: kb.documentCount || 0,
-                              })}
-                            </span>
-
-                            {showSourceMetadata && (
-                              <>
-                                {/* Chunk count tag */}
-                                <span
-                                  className={`inline-flex items-center ${KB_LAYOUT.TAG_PADDING} ${KB_LAYOUT.TAG_ROUNDED} ${KB_LAYOUT.TAG_TEXT} ${KB_TAG_VARIANTS.default} mr-1`}
-                                >
-                                  {t("knowledgeBase.tag.chunks", {
-                                    count: kb.chunkCount || 0,
-                                  })}
-                                </span>
-
-                                {/* Source tag */}
-                                <span
-                                  className={`inline-flex items-center ${KB_LAYOUT.TAG_PADDING} ${KB_LAYOUT.TAG_ROUNDED} ${KB_LAYOUT.TAG_TEXT} ${KB_TAG_VARIANTS.default} mr-1`}
-                                >
-                                  {t("knowledgeBase.tag.source", {
-                                    source: t(
-                                      `knowledgeBase.source.${kb.source}`,
-                                      {
-                                        defaultValue: kb.source,
-                                      }
-                                    ),
-                                  })}
-                                </span>
-                              </>
-                            )}
-
-                            {/* Creation date - only show when there are documents or chunks */}
-                            {((kb.documentCount || 0) > 0 ||
-                              (kb.chunkCount || 0) > 0) && (
-                              <span
-                                className={`inline-flex items-center ${KB_LAYOUT.TAG_PADDING} ${KB_LAYOUT.TAG_ROUNDED} ${KB_LAYOUT.TAG_TEXT} ${KB_TAG_VARIANTS.default} mr-1`}
-                              >
-                                {t("knowledgeBase.tag.createdAt", {
-                                  date: formatDateOrFallback(kb.createdAt),
-                                })}
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Second row: Model tags */}
-                          <div
-                            className={`flex flex-wrap items-center ${KB_LAYOUT.SECOND_ROW_TAG_MARGIN} ${KB_LAYOUT.TAG_SPACING}`}
-                          >
-                            {/* Model tag - only show when model is not "unknown" and there are documents or chunks */}
-                            {((kb.documentCount || 0) > 0 ||
-                              (kb.chunkCount || 0) > 0) &&
-                              kb.embeddingModel &&
-                              kb.embeddingModel !== "unknown" && (
-                                <span
-                                  className={`inline-flex items-center ${KB_LAYOUT.TAG_PADDING} ${KB_LAYOUT.TAG_ROUNDED} ${KB_LAYOUT.TAG_TEXT} ${KB_TAG_VARIANTS.model} mr-1`}
-                                >
-                                  {/* Use configuredModels state for updated display name, fallback to effectiveGetModelDisplayName */}
-                                  {configuredModels.get(kb.id) ||
-                                    effectiveGetModelDisplayName(
-                                      kb.embeddingModel
-                                    )}
-                                  {t("knowledgeBase.tag.model", {
-                                    model: "",
-                                  })}
-                                </span>
-                              )}
-                            {kb.is_multimodal && (
-                              <span
-                                className={`inline-flex items-center ${KB_LAYOUT.TAG_PADDING} ${KB_LAYOUT.TAG_ROUNDED} ${KB_LAYOUT.TAG_TEXT} ${KB_TAG_VARIANTS.red} mr-1`}
-                              >
-                                multimodal
-                              </span>
-                            )}
-                            {hasModelMismatch && (
-                              <span
-                                className={`inline-flex items-center ${KB_LAYOUT.TAG_PADDING} ${KB_LAYOUT.TAG_ROUNDED} ${KB_LAYOUT.TAG_TEXT} ${KB_TAG_VARIANTS.warning} mr-1`}
-                              >
-                                {t("knowledgeBase.tag.modelMismatch")}
-                              </span>
-                            )}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+        ) : filteredKnowledgeBases.length ? (
+          <KnowledgeSelectionList
+            knowledgeBases={filteredKnowledgeBases}
+            isAidpSearch={isAidpSearch}
+            selection={{
+              ids: selectedIdsSet,
+              toggle: toggleSelection,
+              canSelect: (kb) =>
+                selectedIdsSet.has(kb.id) || checkCanSelect(kb),
+            }}
+            groupNamesFor={(kb) =>
+              canReadGroups && kb.ingroup_permission !== "PRIVATE"
+                ? (kb.group_ids ?? [])
+                    .map((id) => groupNameById.get(id))
+                    .filter((name): name is string => Boolean(name))
+                : []
+            }
+            embeddingModelLabelFor={(kb) =>
+              configuredModels.get(kb.id) ??
+              resolveModelDisplayName(kb.embeddingModel)
+            }
+            additionalBadgesFor={(kb) => [
+              ...(!isAidpSearch && kb.ingroup_permission === "PRIVATE"
+                ? [t("knowledgeBase.ingroup.permission.PRIVATE")]
+                : []),
+              ...(getModelMismatch(kb)
+                ? [t("knowledgeBase.tag.modelMismatch")]
+                : []),
+            ]}
+            additionalDetailsFor={(kb) => {
+              const date =
+                kb.source === "idata"
+                  ? formatDate(kb.createdAt)
+                  : isAidpSearch || kb.documentCount > 0 || kb.chunkCount > 0
+                    ? formatDateOrFallback(kb.createdAt)
+                    : undefined;
+              return date ? [t("knowledgeBase.tag.createdAt", { date })] : [];
+            }}
+          />
         ) : (
-          <div
-            className={`${KB_LAYOUT.EMPTY_STATE_PADDING} text-center text-gray-500`}
-          >
-            {searchKeyword || selectedSources.length > 0
-              ? t("knowledgeBase.list.noResults")
-              : t("knowledgeBase.list.empty")}
-          </div>
+          <Empty
+            description={t(
+              searchKeyword.trim()
+                ? "knowledgeBase.list.noResults"
+                : "knowledgeBase.list.empty"
+            )}
+          />
         )}
-      </div>
+      </ResourceDrawer>
 
       {/* Model mismatch confirmation modal */}
       <KnowledgeModelMismatchModal
@@ -1159,34 +845,9 @@ export default function KnowledgeSelectorDrawer({
         }}
         onConfirm={() => {
           if (pendingSelection) {
-            setTempSelectedIds((prev) => {
-              // Remove all KBs with the old model
-              const existingKBs = knowledgeBases.filter((k) =>
-                prev.includes(k.id)
-              );
-              const existingModels = [
-                ...new Set(
-                  existingKBs
-                    .map((k) => k.embeddingModel)
-                    .filter((m) => m && m !== "unknown")
-                ),
-              ];
-              const idsToRemove = existingKBs
-                .filter((k) => existingModels.includes(k.embeddingModel))
-                .map((k) => k.id);
-
-              // Update model filter
-              if (
-                pendingSelection.kb.embeddingModel &&
-                pendingSelection.kb.embeddingModel !== "unknown"
-              ) {
-                setSelectedEmbeddingModel(pendingSelection.kb.embeddingModel);
-                setSelectedModels([pendingSelection.kb.embeddingModel]);
-              }
-
-              // Return new selection (only the new KB with different model)
-              return [pendingSelection.id];
-            });
+            const model = pendingSelection.kb.embeddingModel;
+            if (model && model !== "unknown") setSelectedModels([model]);
+            setTempSelectedIds([pendingSelection.id]);
           }
           setConfirmModalOpen(false);
           setPendingSelection(null);
@@ -1199,6 +860,6 @@ export default function KnowledgeSelectorDrawer({
         {...embeddingModelDialogProps}
         onConfigComplete={handleEmbeddingModelConfigComplete}
       />
-    </ResourceDrawer>
+    </>
   );
 }

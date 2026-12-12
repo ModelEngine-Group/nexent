@@ -172,7 +172,9 @@ async def dispatch(
 @router.get("/records")
 async def list_records(request: Request, authorization: str | None = Header(None)):
     def operation(service, actor):
-        query = RecordsQuery.model_validate(dict(request.query_params))
+        params = dict(request.query_params)
+        params.pop("query_id", None)  # Older clients may still send this field.
+        query = RecordsQuery.model_validate(params)
         if query.facet:
             return facets(
                 service,
@@ -188,7 +190,6 @@ async def list_records(request: Request, authorization: str | None = Header(None
             actor,
             query.filters,
             view=query.view,
-            query_id=query.query_id,
             page=query.page,
             page_size=query.page_size,
             sort_by=query.sort_by,
@@ -243,7 +244,6 @@ async def get_conversation(
     cursor: Annotated[str | None, Query(max_length=8192)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     include: str | None = None,
-    query_id: Annotated[str | None, Query(max_length=8192)] = None,
     message_cursor: Annotated[str | None, Query(max_length=8192)] = None,
     snapshot_id: Annotated[str | None, Query(max_length=8192)] = None,
 ):
@@ -260,7 +260,6 @@ async def get_conversation(
             include=include,
             message_cursor=message_cursor,
             snapshot_id=snapshot_id,
-            query_id=query_id,
         ),
     )
 

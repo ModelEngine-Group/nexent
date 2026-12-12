@@ -390,11 +390,10 @@ def _get_retrieval_path(tenant_id: str | None = None) -> str:
 
 
 def _get_batch_metadata_path(
-    kds_id: str, *, async_mode: bool = False, tenant_id: str | None = None
+    kds_id: str, *, tenant_id: str | None = None
 ) -> str:
-    """Build the batch chunk-metadata edit path (sync or async variant)."""
-    suffix = "BatchMetadataJsonAsync" if async_mode else "BatchMetadataJson"
-    return f"{_get_chunks_path(kds_id, tenant_id)}/{suffix}"
+    """Build the batch chunk-metadata edit path."""
+    return f"{_get_chunks_path(kds_id, tenant_id)}/BatchMetadataJson"
 
 
 def _build_list_query(page: int, page_size: int, keyword: str | None = None) -> str:

@@ -35,5 +35,4 @@ public/
 
 # Config files that should maintain specific formatting
 tailwind.config.*
-next.config.*
 postcss.config.*

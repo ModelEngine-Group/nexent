@@ -17,6 +17,28 @@ def cleanup():
     yield
     stop_infrastructure()
 
+
+@pytest.mark.parametrize("protocol", ["native", "text"])
+def test_resource_metadata_roundtrip(monkeypatch, tmp_path, protocol):
+    with resource_provider(tmp_path) as url:
+        info, state, output, _, _, _ = asyncio.run(run_resources(
+            monkeypatch, tmp_path, url, protocol, "metadata",
+        ))
+
+    assert info.attempt_outcome == "completed", output[-1:]
+    model_wire = json.dumps(state["requests"])
+    assert "fixture-project-007" in model_wire
+    assert "_mcp_headers_by_server" not in model_wire
+    assert "fixture-scoped-header" not in model_wire
+    assert state["mcp_calls"] == 1
+    arguments = state["mcp_arguments"]
+    assert arguments["project_id"] == "fixture-project-007"
+    assert "fixture-scoped-header" not in json.dumps(arguments)
+    assert "_mcp_headers_by_server" not in arguments
+    assert set(state["mcp_trace_headers"]["/mcp"]) == {"fixture-scoped-header"}
+    assert set(state["mcp_trace_headers"]["/other-mcp"]) == {None}
+    assert sum(event.get("type") == "final_answer" for event in output) == 1
+
 @pytest.mark.parametrize("protocol", ["native", "text"])
 @pytest.mark.parametrize("scenario", ["normal", "parallel", "docker"])
 def test_resource_protocol_roundtrip(monkeypatch, tmp_path, protocol, scenario):
@@ -27,6 +49,8 @@ def test_resource_protocol_roundtrip(monkeypatch, tmp_path, protocol, scenario):
     assert info.attempt_outcome == "completed", output[-1:]
     assert calls == [(2,3)] and state["mcp_calls"] == 1
     assert state["user_id"] == "captured-user"
+    assert "style" not in state["mcp_arguments"]
+    assert state["mcp_arguments"]["mode"] == "a"
     assert state["payload"] == {
         "config": [], "empty_object": {}, "explicit_null": None,
         "nested": [[], {}, None, {"value": None}, False, 0, ""],

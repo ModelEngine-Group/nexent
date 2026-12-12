@@ -88,6 +88,13 @@ def main():
                     text = str(results[0].get("content", ""))
                     assert len(text) > 40 and expected in text, "Visual result lacks expected fixture fact"
                 else:
+                    if calls:
+                        print("IMAGE_FAILURE=" + json.dumps({
+                            "phase": "follow_up",
+                            "tool_calls": len(calls),
+                            "image_tool_calls": sum(e.get("tool_name") == "analyze_image" for e in calls),
+                            "distinct_call_ids": len({e.get("tool_call_id") for e in calls if e.get("tool_call_id")}),
+                        }), flush=True)
                     assert not calls, "Follow-up replayed a tool"
                 final = finals[0].get("content") or ""
                 assert len(final) > 3 and expected in final, "Answer lacks the known image fact"

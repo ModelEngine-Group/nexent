@@ -241,12 +241,25 @@ class WorkspaceResources:
         self._workspace_uploads.append(upload)
 
 
-    def _prepare_file_workspace(self, query: str) -> str:
+    def _prepare_file_workspace(self, query: str, *, inherited: bool = False) -> str:
         """Create the run workspace and download current-request attachments."""
         if not self.workspace_path:
             return query
 
         workspace = Path(self.workspace_path)
+        if not inherited:
+            self._prepare_workspace_inputs(workspace)
+            self._push_file_workspace_to_sandbox()
+
+        language = getattr(self.observer, "lang", "en")
+        mapping = getattr(self, "workspace_mapping", None)
+        display_workspace = mapping.container_root if mapping is not None else workspace
+        workspace_note = render_user_context(language, "workspace_note", {"workspace": display_workspace})
+        self._initialize_sandbox_workspaces()
+        return query + workspace_note
+
+
+    def _prepare_workspace_inputs(self, workspace: Path) -> None:
         (workspace / "inputs").mkdir(parents=True, exist_ok=True)
         (workspace / "outputs").mkdir(parents=True, exist_ok=True)
         download_tool = (getattr(self.agent, "tools", {}) or {}).get("download_from_s3")
@@ -268,17 +281,6 @@ class WorkspaceResources:
             local_filename = f"inputs/{index:03d}_{filename}"
             result = json.loads(download_tool.forward(source_url, local_filename))
             downloaded.append({"name": filename, "path": result["local_path"]})
-
-        language = getattr(self.observer, "lang", "en")
-        mapping = getattr(self, "workspace_mapping", None)
-        display_workspace = mapping.container_root if mapping is not None else workspace
-        workspace_note = render_user_context(language, "workspace_note", {
-            "workspace": display_workspace,
-        })
-        self._push_file_workspace_to_sandbox()
-        self._initialize_sandbox_workspaces()
-        return query + workspace_note
-
 
     def _sandbox_container(self) -> Any:
         """Return the active Docker container when the executor exposes one."""

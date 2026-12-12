@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 from ops.services.trajectory.access import Actor
 from ops.services.trajectory.archive import Archive
+from ops.services.trajectory.pg_collection import records
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
 from ops.services.trajectory.service import TrajectoryService
 
@@ -121,9 +122,7 @@ def test_hidden_execution_state_changes_source_coverage(service, state):
         hidden["capture_state"] = "writing"
         hidden["publication_no"] = None
     elif state == "expired":
-        hidden["expires_at"] = (
-            service.archive.store.clock() - timedelta(seconds=1)
-        ).isoformat()
+        hidden.update(capture_state="expired", cleanup_reason="retention")
     else:
         hidden["capture_state"] = "corrupt"
 
@@ -163,13 +162,14 @@ def test_manual_cleanup_in_manifest_invalidates_retained_scope(service):
     assert "expired" in coverage["conversation"]["reasons"]
 
 
-def test_expiry_during_final_authorization_updates_states_and_coverage(service):
+def test_cleanup_during_final_authorization_updates_states_and_coverage(service):
     row = service.catalog.resolve.return_value
-    later = service.archive.store.clock() + timedelta(days=31)
+    runs = service.archive.manifest.return_value["runs"]
 
     def resolve(*args, **kwargs):
         if service.catalog.resolve.call_count == 2:
-            service.archive.store.clock = lambda: later
+            for run in runs:
+                run.update(capture_state="expired", cleanup_reason="retention")
         return row
 
     service.catalog.resolve.side_effect = resolve
@@ -252,6 +252,67 @@ def test_new_publication_does_not_change_old_snapshot_coverage(service):
     refreshed = view(service)
     assert refreshed["coverage"]["retention_window"]["execution_count"] == 3
     assert "partial" in refreshed["coverage"]["conversation"]["reasons"]
+
+
+def test_legacy_list_bound_cursor_resets_and_fresh_detail_reads_latest_run(service):
+    actor = Actor("admin", "t", "OPS")
+    row = service.catalog.resolve.return_value
+    meta = service.archive.manifest.return_value
+    legacy_state = {
+        **service.binding(actor, row, meta),
+        "message_upper": 3,
+        "run_after": 1,
+        "run_ids": [run["trajectory_id"] for run in meta["runs"]],
+    }
+    legacy_cursor = service.references.issue("runs", legacy_state)
+    latest = {
+        **meta["runs"][-1],
+        "trajectory_id": str(uuid4()),
+        "turn_no": 3,
+        "publication_no": 3,
+    }
+    meta["runs"].append(latest)
+    meta["publication_no"] = 3
+
+    with pytest.raises(QueryError, match="snapshot_reset") as error:
+        view(service, cursor=legacy_cursor)
+    assert error.value.status == 409
+
+    first = view(service, limit=1)
+    assert first["availability"] == "available"
+    assert [item["round_no"] for item in first["executions"]] == [1]
+    remaining = view(service, cursor=first["next_cursor"])
+    assert [item["round_no"] for item in remaining["executions"]] == [2, 3]
+    assert remaining["executions"][-1]["trajectory_id"] == latest["trajectory_id"]
+    assert remaining["next_cursor"] is None
+
+
+def test_detail_reads_published_archive_while_list_projection_lags(service):
+    execution_catalog = service.execution_catalog = Mock()
+    earlier, latest = service.archive.manifest.return_value["runs"]
+    execution_catalog.list_records.return_value = [
+        {
+            **service.catalog.resolve.return_value,
+            "status": None,
+            "availability": "unarchived",
+            "_runs": [{"id": latest["trajectory_id"], "status": "unarchived"}],
+        },
+    ], 1
+    service.catalog.names.return_value = {}
+    service.catalog.agent_names.return_value = {}
+    execution_catalog.statistics.return_value = {}
+
+    summary = records(service, Actor("admin", "t", "OPS"), {}, view="conversation")
+    assert summary["items"][0]["availability"] == "unarchived"
+    result = view(service)
+    assert result["availability"] == "available"
+    assert [item["trajectory_id"] for item in result["executions"]] == [
+        earlier["trajectory_id"],
+        latest["trajectory_id"],
+    ]
+    assert result["coverage"]["retention_window"]["execution_count"] == 2
+    execution_catalog.list_records.assert_called_once()
+    execution_catalog.validate.assert_called_once()
 
 
 def test_message_page_keeps_snapshot_upper_bound(service):

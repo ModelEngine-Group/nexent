@@ -52,7 +52,12 @@ for _finder in list(sys.meta_path):
         sys.meta_path.remove(_finder)
 del _finder
 
-_canonical_backend_packages = {
+_project_package_paths = {
+    "agents": os.path.join(_backend_dir, "agents"),
+    "consts": os.path.join(_backend_dir, "consts"),
+    "services": os.path.join(_backend_dir, "services"),
+    "utils": os.path.join(_backend_dir, "utils"),
+    "nexent": os.path.join(_sdk_dir, "nexent"),
     "backend": _backend_dir,
     "backend.http": os.path.join(_backend_dir, "http"),
     "backend.http.server": os.path.join(_backend_dir, "http", "server"),
@@ -60,29 +65,28 @@ _canonical_backend_packages = {
 }
 for _namespace in ("management", "infrastructure", "runtime", "contracts", "data_process", "gateway"):
     _namespace_path = Path(_repo_dir if _namespace == "infrastructure" else _backend_dir) / _namespace
-    _canonical_backend_packages[_namespace] = str(_namespace_path)
+    _project_package_paths[_namespace] = str(_namespace_path)
     for _initializer in _namespace_path.rglob("__init__.py"):
         _relative = _initializer.parent.relative_to(_namespace_path)
         _package_name = ".".join((_namespace, *_relative.parts))
-        _canonical_backend_packages[_package_name] = str(_initializer.parent)
+        _project_package_paths[_package_name] = str(_initializer.parent)
+
+_project_package_roots = frozenset(name.partition(".")[0] for name in _project_package_paths)
 
 
 def _restore_project_package_metadata() -> None:
     """Keep package-level test doubles capable of resolving real submodules."""
-    package_paths = {
-        "agents": os.path.join(_backend_dir, "agents"),
-        "consts": os.path.join(_backend_dir, "consts"),
-        "services": os.path.join(_backend_dir, "services"),
-        "utils": os.path.join(_backend_dir, "utils"),
-        "nexent": os.path.join(_sdk_dir, "nexent"),
-    }
-    package_paths.update(_canonical_backend_packages)
     active_parents = set()
     for module_name in tuple(sys.modules):
-        parts = module_name.split(".")
-        for count in range(1, len(parts)):
-            active_parents.add(".".join(parts[:count]))
-    for package_name, package_path in package_paths.items():
+        root, separator, _ = module_name.partition(".")
+        if not separator or root not in _project_package_roots:
+            continue
+        parent_name = module_name.rpartition(".")[0]
+        while parent_name:
+            if parent_name in _project_package_paths:
+                active_parents.add(parent_name)
+            parent_name = parent_name.rpartition(".")[0]
+    for package_name, package_path in _project_package_paths.items():
         package_module = sys.modules.get(package_name)
         if package_module is None:
             if package_name not in active_parents:
@@ -101,7 +105,7 @@ def _restore_project_package_metadata() -> None:
 
     for module_name, module in list(sys.modules.items()):
         parent_name, separator, child_name = module_name.rpartition(".")
-        if not separator or parent_name not in package_paths:
+        if not separator or parent_name not in _project_package_paths:
             continue
         parent_module = sys.modules.get(parent_name)
         if parent_module is not None:

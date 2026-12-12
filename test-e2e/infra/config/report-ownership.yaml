@@ -156,6 +156,7 @@ feature_overrides:
   AUTH-MULTI-ROLE: user_permissions
   AIDP-UPLOAD-PROGRESS: knowledge
   AGENT-EDITOR-WORKFLOWS: agent_config
+  AGENT-COLLABORATOR-VERSIONS: agent_config
   AGENT-LIST-VIEWS: agent_repository
   AGENT-PUBLICATION: agent_config
   AGENT-REPO-SORT-MAIN-TAG: agent_repository
@@ -164,6 +165,7 @@ feature_overrides:
   CAS-USER-DISPLAY: user_permissions
   CHAT-AGENT-DISCOVERY: runtime
   CHAT-CLARIFICATION-HISTORY: runtime
+  CHAT-TURN-METRICS: runtime
   CHAT-MODEL-CONTROLS: model
   CHAT-SIDEBAR: runtime
   CHAT-TRAJECTORY: observability
@@ -296,7 +298,12 @@ feature_overrides:
   V5-UT-BE-022: model
   V5-UT-BE-023: system
   V5-UT-FE-039: runtime
+  RESOURCE-CENTER-ACCESS: system
+  RESOURCE-CENTER-REVIEW: system
+  RESOURCE-CENTER-LIFECYCLE: system
+  RESOURCE-CENTER-MANAGE: system
 case_overrides:
+  AGENT-CORE-WARMUP-D3-001: runtime
   NEXENT-CONFIG-JOBS-D3-001: system
   NEXENT-CONFIG-STATE-D3-001: system
   NEXENT-NORTHBOUND-STATE-D3-001: runtime

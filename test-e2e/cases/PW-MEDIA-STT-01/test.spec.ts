@@ -1,23 +1,52 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { existsSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
-import { appPath, configuredModel } from "../../infra/automation/d4/runner/runtime-config";
+import { appPath, testAssetPath } from "../../infra/automation/d4/runner/runtime-config";
 import { loginCurrent } from "../../infra/automation/d4/runner/sessions";
 import { resolveReadyAsset } from "../../infra/automation/d4/runner/assets";
 import { ChatPage } from "../../infra/automation/d4/pages/chat.page";
 
 const root = () => process.env.TEST_ROOT || "";
-const fixture = (name: string) => join(root(), "assets", "d4", name);
+const spokenDigits = "零一二三四五六七八九";
+// Allow provider variation on the brand name while requiring the full number separately.
+const maxCer = 0.30;
+
+function normalizeTranscript(text: string): string {
+  return text.normalize("NFKC").toLowerCase()
+    .replace(/[零一二三四五六七八九]/g, digit => String(spokenDigits.indexOf(digit)))
+    .replace(/[\s\p{P}]/gu, "");
+}
+
+function characterErrorRate(reference: string, transcript: string): number {
+  const expected = Array.from(reference);
+  const actual = Array.from(transcript);
+  let previous = Array.from({ length: actual.length + 1 }, (_, index) => index);
+  for (const [index, character] of expected.entries()) {
+    const current = [index + 1];
+    for (const [position, received] of actual.entries()) {
+      current.push(Math.min(previous[position + 1] + 1, current[position] + 1,
+        previous[position] + Number(character !== received)));
+    }
+    previous = current;
+  }
+  return previous[actual.length] / expected.length;
+}
 
 journey("PW-MEDIA-STT-01", async (context) => {
   const { page, expect, contract } = context;
   const chat = new ChatPage(page);
   const wav = process.env.NEXENT_TEST_STT_WAV || join(root(), "assets", "audio", "stt_zh_number.wav");
+  const oracle = JSON.parse(readFileSync(testAssetPath("assets/expected/stt_expected.json"), "utf8"));
+  const keywords = oracle.required_keywords as string[];
+  const reference = normalizeTranscript(oracle.transcript_hint);
+  expect(keywords.length).toBeGreaterThan(0);
+  expect(reference.length).toBeGreaterThan(0);
   let agent = "";
   let transcript = "";
+  let normalizedTranscript = "";
   let conversationId = 0;
   contract.deferCleanup(async () => { if (conversationId) await chat.deleteConversationById(conversationId); });
   const sttSocketEvents: string[] = [];
@@ -68,22 +97,38 @@ journey("PW-MEDIA-STT-01", async (context) => {
         return `real STT wire and Composer both received the fixed WAV number marker: ${wav}`;
       },
       async () => { const stop = page.locator("button:has(svg.lucide-mic-off)"); if (await stop.isVisible()) await stop.click(); await expect(page.locator("button:has(svg.lucide-mic)")).toBeEnabled(); try { await expect.poll(async () => chat.composerText(), { timeout: 180_000 }).not.toBe(""); } catch { throw new Error(`STT returned no Composer text; websocket evidence=${JSON.stringify(sttSocketEvents)}`); } transcript = await chat.composerText(); return `transcription completed: ${transcript}; websocket events=${sttSocketEvents.length}`; },
-      async () => { if (!/Nex[ea]nt/i.test(transcript) || !/9\D*2\D*8\D*3\D*1|九\D*二\D*八\D*三\D*一/.test(transcript)) { const error = new Error(`STT Composer transcript failed the fixed keyword/number oracle: ${JSON.stringify(transcript)}; websocket evidence=${JSON.stringify(sttSocketEvents)}`); error.name = "ProductFailure"; throw error; } return "transcript satisfies the V5 keyword/CER oracle with punctuation and number-format tolerance"; },
+      async () => {
+        normalizedTranscript = normalizeTranscript(transcript);
+        const missing = keywords.filter(keyword => !normalizedTranscript.includes(keyword));
+        if (missing.length) {
+          const error = new Error(`STT Composer transcript is missing ${missing.join(", ")}: ${JSON.stringify(transcript)}`);
+          error.name = "ProductFailure";
+          throw error;
+        }
+        return "transcript contains the required keywords from stt_expected.json";
+      },
       async () => {
         const run = page.waitForResponse(r => r.request().method() === "POST" && r.url().includes("/api/agent/run") && (r.headers()["content-type"] || "").includes("text/event-stream"));
         await page.getByRole("button", { name: "发送", exact: true }).click();
         const response = await run;
         const headers = await response.allHeaders();
-        conversationId = Number(headers.conversation_id || response.request().postDataJSON()?.conversation_id);
+        const sent = response.request().postDataJSON();
+        conversationId = Number(headers.conversation_id || sent?.conversation_id);
         expect(Number.isInteger(conversationId) && conversationId > 0).toBe(true);
+        expect(sent?.query?.trim()).toBe(transcript.trim());
         await chat.waitForCompletion();
         return "transcribed text was sent and Chat completed with its server conversation id captured for cleanup";
       },
       async () => { await page.locator("button:has(svg.lucide-mic)").click(); await expect(page.locator("button:has(svg.lucide-mic-off)")).toBeVisible(); await page.locator("button:has(svg.lucide-mic-off)").click(); await expect(page.locator("button:has(svg.lucide-mic)")).toBeEnabled(); return "voice input reopened and returned to an enabled Mic state without a stale session"; },
     ],
     assertions: [
-      async () => { expect(transcript).toMatch(/Nex[ea]nt/i); return "the configured real STT produced the required content within the declared CER tolerance"; },
-      async () => { await chat.expectComposerText(/\S/); return "transcription entered the ordinary send path"; },
+      async () => {
+        for (const keyword of keywords) expect(normalizedTranscript).toContain(keyword);
+        const cer = characterErrorRate(reference, normalizedTranscript);
+        expect(cer, `CER for ${JSON.stringify(transcript)} (reference: ${oracle.transcript_hint})`).toBeLessThanOrEqual(maxCer);
+        return `the real STT produced all required keywords with CER ${cer.toFixed(3)} (limit ${maxCer})`;
+      },
+      async () => { await expect(chat.userMessages().last()).toContainText(transcript.trim()); return "the sent user message contains the transcript"; },
       async () => { await expect(page.locator("button:has(svg.lucide-mic)")).toBeEnabled(); return "voice connection terminated and Composer is not hung"; },
     ],
   });

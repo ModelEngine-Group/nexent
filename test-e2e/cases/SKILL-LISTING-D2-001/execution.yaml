@@ -1,0 +1,19 @@
+schema_version: '1.0'
+case_id: SKILL-LISTING-D2-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: SKILL-LISTING-D2-001
+notes: Uses the tenant administrator anchor and creates unique owned Skills, whose listings are taken down and whose sources are deleted in the test cleanup path.
+acceptance_bindings:
+  AC-01:
+  - test_skill_listing_reuse_and_retirement
+  AC-02:
+  - test_skill_listing_reuse_and_retirement
+  AC-03:
+  - test_deleted_pending_skill_cannot_be_approved
+preparation:
+  families: []
+  anchors: true
+  special_assets: false
+  d4_groups: []

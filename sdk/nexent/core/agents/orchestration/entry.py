@@ -303,11 +303,12 @@ def _agent_run_thread(agent_run_info: AgentRunInfo, *, observation=None):
         # Agent construction, MCP setup, and executor initialization can fail
         # before NexentAgent.agent_run_with_observer() enters its own cleanup
         # block. This idempotent outer guard owns the complete worker lifetime.
-        cleanup_run_workspace(
-            getattr(agent_run_info, "workspace_path", None),
-            getattr(agent_run_info, "workspace_run_id", None),
-            logger,
-        )
+        if not getattr(agent_run_info, "_retain_workspace", False):
+            cleanup_run_workspace(
+                getattr(agent_run_info, "workspace_path", None),
+                getattr(agent_run_info, "workspace_run_id", None),
+                logger,
+            )
 
 
 async def agent_run(

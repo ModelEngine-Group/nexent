@@ -587,6 +587,11 @@ function RunsTab() {
                   </Text>
                   <Select
                     showSearch
+                    filterOption={(input, option) =>
+                      String(option?.label || "")
+                        .toLowerCase()
+                        .includes(input.toLowerCase())
+                    }
                     status={errors.a ? "error" : undefined}
                     value={sA}
                     onChange={(v) => {
@@ -1302,8 +1307,7 @@ function EvaluatorsTab() {
       formData.append("file", file);
       const resp = await fetch(API_ENDPOINTS.evaluators.import, {
         method: "POST",
-        // 不设 Content-Type：multipart 需由浏览器自动生成 boundary；
-        // Authorization 已由 server.js 代理根据 cookie 自动注入。
+        // The browser sets the multipart boundary and sends its session cookie to Gateway.
         headers: { "User-Agent": "AgentFrontEnd/1.0" },
         body: formData,
       });
@@ -3067,6 +3071,11 @@ function SetsTab() {
                   <Select
                     allowClear
                     showSearch
+                    filterOption={(input, option) =>
+                      String(option?.label || "")
+                        .toLowerCase()
+                        .includes(input.toLowerCase())
+                    }
                     placeholder={t("agentEvaluation.genSelectExistingSet")}
                     value={genTargetSetId}
                     onChange={(v) => {

@@ -85,7 +85,7 @@ def test_issue_signs_token_and_persists_only_refresh_digest(monkeypatch, clock, 
     account = Mock(return_value={"token_version": VERSION})
     db = Mock()
     monkeypatch.setattr(local_session, "require_active_account", account)
-    monkeypatch.setattr(local_session, "get_db_session", lambda: nullcontext(db))
+    monkeypatch.setattr(local_session, "get_db_session", lambda db_session=None: nullcontext(db))
 
     result = authentication.build_token_response(USER_ID, version)
 
@@ -335,3 +335,25 @@ def test_session_repository_reads_active_owner_and_revokes_only_that_session(mon
     assert "idle_expires_at > :now AND absolute_expires_at > :now" in str(select_call.args[0])
     assert "revoked_at = :now, updated_by = :uid" in str(revoke_call.args[0])
     assert "update_time = :now" in str(revoke_call.args[0])
+
+
+def test_session_repository_revokes_every_active_session_of_the_user(monkeypatch, clock):
+    """Password change must revoke all rows of the user, not a single sid."""
+    db = Mock()
+    now = Mock(return_value=datetime.fromtimestamp(clock, UTC))
+    monkeypatch.setattr(session_db, "datetime", Mock(now=now))
+    monkeypatch.setattr(session_db, "get_db_session", lambda db_session=None: nullcontext(db))
+
+    session_db.revoke_local_sessions_by_user(USER_ID)
+
+    db.execute.assert_called_once()
+    sql, params = db.execute.call_args.args
+    statement = str(sql)
+    assert "UPDATE nexent.user_local_session_t" in statement
+    assert "WHERE user_id = :uid" in statement
+    assert "session_id" not in statement
+    assert "revoked_at IS NULL AND delete_flag = 'N'" in statement
+    assert "revoked_at = :now, updated_by = :uid" in statement
+    assert "update_time = :now" in statement
+    assert params == {"uid": USER_ID, "now": utc_at(clock)}
+    now.assert_called_once_with(UTC)

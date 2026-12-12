@@ -2,7 +2,7 @@
 
 import { act, renderHook } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { useConversationScopedState } from "@/features/workbench/hooks/useConversationScopedState";
+import { useConversationScopedState } from "@/hooks/chat/useConversationScopedState";
 
 it("retains edits within a session and resets from its target snapshot on switch", () => {
   const { result, rerender } = renderHook(

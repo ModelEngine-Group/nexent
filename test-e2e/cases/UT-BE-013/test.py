@@ -16,6 +16,7 @@ STAGE = pytest.mark.stage("D1")
 @pytest.mark.case_id("UT-BE-013")
 def test_repository_precheck_extracts_and_deduplicates_dependencies() -> None:
     from management.services.repository.precheck import (
+        _extract_bundled_skill_names,
         _extract_mcp_server_names,
         _extract_skill_names,
         _tool_lookup_key,
@@ -26,6 +27,7 @@ def test_repository_precheck_extracts_and_deduplicates_dependencies() -> None:
         mcp_info=[{"mcp_server_name": "mcp-a"}, {"mcp_server_name": "mcp-a"}],
         agent_info={},
     )
-    assert _extract_skill_names(snapshot) == ["alpha", "beta"]
+    bundled_skill_names = _extract_bundled_skill_names(snapshot)
+    assert _extract_skill_names(snapshot, bundled_skill_names) == ["alpha", "beta"]
     assert _extract_mcp_server_names(snapshot) == {"mcp-a"}
     assert _tool_lookup_key("SearchTool", "local") == "SearchTool&local"

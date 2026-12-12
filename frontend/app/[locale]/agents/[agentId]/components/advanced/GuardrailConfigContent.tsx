@@ -150,22 +150,28 @@ export function GuardrailConfigActions() {
   const { config, updateConfig } = useGuardrailConfigState();
   const { agentCore } = useDeployment();
   const readOnly = useAgentStore((state) => state.isReadOnly);
-  const disabled = readOnly || (agentCore === "jiuwen" && !config.enabled);
+  const coreUnsupported = agentCore === "jiuwen" && !config.enabled;
+  const disabled = readOnly || coreUnsupported;
 
   return (
     <Tooltip
+      trigger={coreUnsupported ? ["hover", "focus"] : ["hover"]}
       title={
-        config.enabled
-          ? (t("agent.guardrail.disable") || "Disable")
-          : (t("agent.guardrail.enable") || "Enable")
+        coreUnsupported
+          ? t("agent.guardrail.coreUnsupported")
+          : config.enabled
+            ? (t("agent.guardrail.disable") || "Disable")
+            : (t("agent.guardrail.enable") || "Enable")
       }
     >
-      <Switch
-        checked={config.enabled}
-        disabled={disabled}
-        onChange={(enabled) => updateConfig({ ...config, enabled })}
-        size="small"
-      />
+      <span className="inline-flex" tabIndex={coreUnsupported ? 0 : undefined}>
+        <Switch
+          checked={config.enabled}
+          disabled={disabled}
+          onChange={(enabled) => updateConfig({ ...config, enabled })}
+          size="small"
+        />
+      </span>
     </Tooltip>
   );
 }
@@ -182,6 +188,7 @@ const GuardrailConfigContent = forwardRef<
   const onConfigChange = onDraftChange ?? (!configProp ? storeState.updateConfig : undefined);
   const { token } = theme.useToken();
   const { t } = useTranslation("common");
+  const { agentCore } = useDeployment();
 
   const [draft, setDraft] = useState<GuardrailConfig>(config);
   const [selectedKeys, setSelectedKeys] = useState<number[]>([]);
@@ -696,7 +703,9 @@ const GuardrailConfigContent = forwardRef<
             borderRadius: "var(--radius-control)",
           }}>
             <Text type="secondary" style={{ fontSize: 12 }}>
-              {t("agent.guardrail.disabledHint") || "Guardrail is disabled. Toggle the switch to enable."}
+              {agentCore === "jiuwen"
+                ? t("agent.guardrail.coreUnsupported")
+                : (t("agent.guardrail.disabledHint") || "Guardrail is disabled. Toggle the switch to enable.")}
             </Text>
           </div>
         ) : draft.rules.length === 0 ? (

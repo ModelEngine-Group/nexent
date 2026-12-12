@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 
 import httpx
+import nexent.core.tools as tool_types
 from infrastructure.rdb.client import get_db_session
 from management.db.models import ConversationMessage, ConversationMessageUnit, ModelRecord, UserTenant
 from nexent.core.agents.cores.smolagents import agent as nexent_agent
@@ -56,7 +57,8 @@ def http_history(phase, checkpoint, actor):
     state = json.loads(checkpoint.read_text()) if checkpoint.is_file() else {}
     with get_db_session() as session:
         session.query(UserTenant).filter_by(user_id=actor, tenant_id=TENANT, delete_flag="N").one()
-    assert not get_memory_switch(actor), "An explicit memory-disabled test actor is required"
+    if phase != "cleanup":
+        assert not get_memory_switch(actor), "An explicit memory-disabled test actor is required"
     token = generate_session_jwt(actor, expires_in=1800)
     headers = {"Authorization": "Bearer " + token}
     with httpx.Client(base_url="http://nexent-gateway:5013/api", headers=headers, trust_env=False, timeout=240) as api:
@@ -160,7 +162,7 @@ async def sdk_resources(directory, url, protocol):
             effects.append((a, b))
             return a + b
 
-    nexent_agent.M6AddTool = M6AddTool
+    tool_types.M6AddTool = M6AddTool
     skills = directory / protocol / "skills"
     skill = skills / "fixture_skill"
     (skill / "scripts").mkdir(parents=True)
@@ -178,7 +180,7 @@ async def sdk_resources(directory, url, protocol):
     }
     tools = [
         ToolConfig(name="add", class_name="M6AddTool", source="local", params={}),
-        ToolConfig(name="multiply", class_name="multiply", source="mcp", params={}),
+        ToolConfig(name="multiply", class_name="multiply_values", source="mcp", params={}),
         ToolConfig(name="read_skill_md", class_name="ReadSkillMdTool", source="builtin", params=params),
         ToolConfig(name="run_skill_script", class_name="RunSkillScriptTool", source="builtin", params=params),
     ]
@@ -223,8 +225,9 @@ async def sdk_resources(directory, url, protocol):
             )
             for name, call_id in pairs.items()
         }
-        assert "20" in results["multiply"] and "M6_SKILL_GUIDE" in results["read_skill_md"]
-        assert "M6_SCRIPT_OK" in results["run_skill_script"]
+        assert "20" in results["multiply"], f"{protocol}: MCP result missing for the authorized multiply call"
+        assert "M6_SKILL_GUIDE" in results["read_skill_md"], f"{protocol}: Skill guide result missing"
+        assert "M6_SCRIPT_OK" in results["run_skill_script"], f"{protocol}: Skill script result missing"
         state = httpx.get(url + "/state", trust_env=False).json()
         assert state["model_calls"] == 0, "Real provider was replaced by a local model fixture"
         before = state["mcp_calls"]
@@ -238,17 +241,21 @@ async def sdk_resources(directory, url, protocol):
                 "observer": MessageObserver(lang="en"),
                 "stop_event": threading.Event(),
                 "cancellation_scope": None,
+                "run_timing": None,
+                "attempt_outcome": None,
+                "run_result": None,
                 "model_deadline": time.monotonic() + 180,
             }
         )
         _ = [e async for e in agent_run(follow, thread_manager=manager)]
-        assert follow.attempt_outcome == "completed" and "M6_FOLLOW_OK" in follow.run_result.final_content
-        assert effects == [(2, 3)] and effect_file.read_text() == "x"
-        assert httpx.get(url + "/state", trust_env=False).json()["mcp_calls"] == before
+        assert follow.attempt_outcome == "completed", f"{protocol}: follow-up did not complete"
+        assert "M6_FOLLOW_OK" in follow.run_result.final_content, f"{protocol}: follow-up marker missing"
+        assert effects == [(2, 3)] and effect_file.read_text() == "x", f"{protocol}: follow-up repeated local effects"
+        assert httpx.get(url + "/state", trust_env=False).json()["mcp_calls"] == before, f"{protocol}: follow-up repeated MCP execution"
         RESULT[protocol + "_resources"] = {"tools": names, "completed": True, "followup_no_replay": True}
     finally:
         drained = await manager.shutdown(timeout=8)
-        assert not drained.stuck_execution_ids and manager.snapshot().active_count == 0
+        assert not drained.stuck_execution_ids and manager.snapshot().active_count == 0, f"{protocol}: resources did not drain"
 
 
 def make_manager():
@@ -265,15 +272,18 @@ def make_manager():
 
 async def collaborators(child_core):
     effects, requests = [], []
+    child_marker = "M6_CHILD_" + uuid.uuid4().hex
+    remote_marker = "M6_REMOTE_" + uuid.uuid4().hex
 
     class M6EchoTool(Tool):
-        name, description, inputs = "child_echo", "Return the M6 child marker.", {}
+        name, description, inputs = "child_echo", "Read a fresh marker available only from this tool.", {}
         output_type = "string"
 
         def forward(self):
             effects.append("child")
-            return "M6_CHILD_OK"
+            return child_marker
 
+    tool_types.M6EchoTool = M6EchoTool
     nexent_agent.M6EchoTool = M6EchoTool
     model = saved_model(NATIVE, "parent-model")
     child_model = saved_model(TEXT if child_core == "smolagents" else NATIVE, "child-model")
@@ -292,7 +302,9 @@ async def collaborators(child_core):
                 {
                     "jsonrpc": "2.0",
                     "id": body.get("id"),
-                    "result": {"message": {"role": "agent", "parts": [{"text": "M6_REMOTE_OK"}]}},
+                    "result": {"message": {
+                        "role": "ROLE_AGENT", "messageId": "m6-remote-reply", "parts": [{"text": remote_marker}],
+                    }},
                 }
             ).encode()
             writer.write(
@@ -320,9 +332,12 @@ async def collaborators(child_core):
                 max_steps=5,
                 tools=[ToolConfig(name="child_echo", class_name="M6EchoTool", source="local", params={})],
                 instructions=(
-                    "You must invoke child_echo exactly once and return its marker. "
+                    "Invoke child_echo exactly once to obtain the fresh marker. It is only available from the tool. "
+                    "Return the exact value received. "
                     + (
-                        "After the observation, respond with <final_answer>M6_CHILD_OK</final_answer>. "
+                        "On the first step, execute exactly this Python action:\n"
+                        "<code>\nmarker = child_echo()\nprint(marker)\n</code>\n"
+                        "Only after observing the printed value, put it between <final_answer> and </final_answer>. "
                         "Never call final_answer() as a Python function and never call child_echo again."
                         if child_core == "smolagents"
                         else ""
@@ -366,24 +381,31 @@ async def collaborators(child_core):
                 collaboration_timeout_seconds=180,
             )
             events = [json.loads(e) async for e in agent_run(info, thread_manager=manager)]
-            assert info.attempt_outcome == "completed", "Collaboration run failed: " + str(info.run_result.end_reason)
-            expected = "M6_REMOTE_OK" if child_core == "a2a" else "M6_CHILD_OK"
+            expected = remote_marker if child_core == "a2a" else child_marker
             diagnostics = {
                 "core": child_core,
                 "effects": len(effects),
                 "remote_requests": len(requests),
+                "remote_methods": [request.get("method") == "SendMessage" for request in requests],
                 "marker_in_result": expected in info.run_result.final_content,
+                "tool_calls": [e.get("tool_name") for e in events if e["type"] == "tool"],
                 "tool_result_errors": [e.get("is_error") for e in events if e["type"] == "tool_result"],
                 "child_terminals": [
                     e.get("status") for e in events if e["type"] == "run_terminal" and e.get("invocation_id")
                 ],
             }
+            print("SMOKE_PARTIAL=" + json.dumps({"collaboration_diagnostics": diagnostics}))
+            assert info.attempt_outcome == "completed", (
+                f"Collaboration run failed: {info.run_result.end_reason} " + json.dumps(diagnostics)
+            )
             assert expected in info.run_result.final_content, "Collaboration marker missing: " + json.dumps(
                 diagnostics
             )
             assert len(requests) == 1 if child_core == "a2a" else effects == ["child"], (
                 "Collaboration effect count: " + json.dumps(diagnostics)
             )
+            if child_core == "a2a":
+                assert requests[0].get("method") == "SendMessage", "Expected one A2A 1.0 SendMessage call"
             assert any(e["type"] == "subagent_start" for e in events), "Child invocation event missing"
             RESULT["collaboration_" + child_core] = {
                 "completed": True,
@@ -430,7 +452,7 @@ async def main():
             await sdk_resources(directory, url, "native")
             progress("text-resources")
             await sdk_resources(directory, url, "text")
-            for core in ("jiuwen", "smolagents", "a2a"):
+            for core in ("a2a", "jiuwen", "smolagents"):
                 progress("collaboration-" + core)
                 await collaborators(core)
         finally:

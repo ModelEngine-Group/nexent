@@ -8,7 +8,11 @@ import pytest
 
 from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop
 from contracts.agentos import TrackedBackgroundResult
-from contracts.errors.exceptions import RunModelControlsError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from contracts.automation_ingress import AutomationManualCompletion
+from contracts.errors.exceptions import (
+    AgentRunAlreadyActiveError, AutomationNotFoundError, RunModelControlsError,
+    RuntimeServiceUnavailableError, RuntimeUpstreamError,
+)
 from management.services.agent.prepared_projection import ProjectedRun
 from management.services.automation import runner
 
@@ -41,11 +45,128 @@ def automation(mocker):
         "conversation_id": REFERENCE.conversation_id, "workbench_config": None, "selected_model_id": 102,
     })
     mocker.patch.object(runner, "validate_selected_model")
+    mocker.patch.object(runner, "_bound_agent_deleted", return_value=False)
     mocker.patch.object(runner, "validate_bindings_available", return_value={"available": True})
     mocker.patch.object(runner.automation_conversation_adapter, "append_run_prompt", return_value={
         "user_message_id": 31, "history": [], "assistant_message_index": 9,
     })
     return runner.AgentAutomationRunner(), run, task, client
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("failure", "status", "code"), [
+    (AgentRunAlreadyActiveError(), "SKIPPED", "AUTOMATION_RUN_ALREADY_ACTIVE"),
+    (TimeoutError(), "TIMEOUT", "AUTOMATION_RUN_TIMEOUT"),
+    (RunModelControlsError("model_not_available"), "FAILED", "AUTOMATION_MODEL_UNAVAILABLE"),
+    (RunModelControlsError("invalid_controls"), "FAILED", "AUTOMATION_RUN_FAILED"),
+    (RuntimeError("preparation failed"), "FAILED", "AUTOMATION_RUN_FAILED"),
+])
+async def test_manual_preparation_records_distinct_failures(automation, mocker, failure, status, code):
+    executor, run, task, client = automation
+    mocker.patch.object(executor, "_begin_task", return_value=(run, task, True))
+    mocker.patch.object(executor, "_prepare_active_run", side_effect=failure)
+    terminal = mocker.patch.object(executor, "_finish_run", side_effect=lambda r, t, s, values: {
+        **r, **values, "status": s,
+    })
+
+    result, snapshot, remaining = await executor.prepare_manual_run(task)
+
+    assert (result["status"], result["error_code"], snapshot, remaining) == (status, code, None, 0.0)
+    terminal.assert_called_once()
+    client.start_prepared_run.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["busy", "settled", "missing_snapshot", "lost_binding", "prepared"])
+async def test_manual_snapshot_is_returned_only_after_projection_binding(automation, mocker, state):
+    executor, run, task, client = automation
+    final = {**run, "status": "CANCELED"}
+    snapshot = SimpleNamespace(run_id=REFERENCE.run_id)
+    mocker.patch.object(executor, "_begin_task", return_value=(run, task, state != "busy"))
+    prepare = mocker.patch.object(executor, "_prepare_active_run", return_value=(
+        final if state == "settled"
+        else runner.PreparedAutomationInput(runner.AgentRequest(query="question", agent_id=2),
+                                            None if state == "missing_snapshot" else snapshot, 9, 31)
+    ))
+    fail = mocker.patch.object(executor, "_fail_run", return_value={**run, "status": "FAILED"})
+    bind = mocker.patch.object(executor, "_bind_run_projection", return_value=state != "lost_binding")
+    load = mocker.patch.object(runner.agent_automation_db, "get_run", return_value=final)
+
+    result, compiled, remaining = await executor.prepare_manual_run(task)
+
+    assert prepare.await_count == int(state != "busy")
+    assert fail.call_count == int(state == "missing_snapshot")
+    assert bind.call_count == int(state in {"lost_binding", "prepared"})
+    assert load.call_count == int(state == "lost_binding")
+    assert result["status"] == {
+        "busy": "RUNNING", "settled": "CANCELED", "missing_snapshot": "FAILED",
+        "lost_binding": "CANCELED", "prepared": "RUNNING",
+    }[state]
+    if state == "prepared":
+        assert compiled is snapshot
+        assert remaining > 0
+    else:
+        assert compiled is None and remaining == 0
+    client.start_prepared_run.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["missing_run", "foreign_reference", "unbound", "missing_task"])
+async def test_manual_completion_checks_ownership_and_bound_projection(automation, mocker, state):
+    executor, run, task, _ = automation
+    if state != "unbound":
+        run["projection_message_index"] = 9
+    reference = REFERENCE.model_copy(update={"run_id": "b" * 32}) if state == "foreign_reference" else REFERENCE
+    load = mocker.patch.object(runner.agent_automation_db, "get_run",
+                              return_value=None if state == "missing_run" else run)
+    lookup = mocker.patch.object(runner.agent_automation_db, "get_task",
+                                return_value=None if state == "missing_task" else task)
+    project = mocker.patch.object(executor, "_project_prepared_run")
+    payload = AutomationManualCompletion(run_id=run["run_id"], reference=reference, outcome="project")
+
+    if state == "unbound":
+        assert await executor.complete_manual_run(payload, *ACTOR) == run
+    else:
+        with pytest.raises(AutomationNotFoundError, match="Automation (run|task) not found"):
+            await executor.complete_manual_run(payload, *ACTOR)
+
+    load.assert_called_once_with(run["run_id"], ACTOR[1], ACTOR[0])
+    assert lookup.call_count == int(state == "missing_task")
+    project.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("outcome", "defer_projection"), [
+    ("timeout", False), ("skipped", False), ("rejected", False), ("project", False), ("project", True),
+])
+async def test_manual_completion_projects_or_records_terminal_outcome(automation, mocker, outcome, defer_projection):
+    executor, run, task, client = automation
+    run["projection_message_index"] = 9
+    task["timeout_seconds"] = 12
+    mocker.patch.object(runner.agent_automation_db, "get_run", return_value=run)
+    lookup = mocker.patch.object(runner.agent_automation_db, "get_task", return_value=task)
+    projection = ProjectedRun(31, "completed", [])
+    project = mocker.patch.object(executor, "_project_prepared_run", return_value=projection,
+                                  side_effect=RuntimeServiceUnavailableError("offline") if defer_projection else None)
+    finish = mocker.patch.object(executor, "_finish_prepared_projection", return_value={"status": "projected"})
+    persist = mocker.patch.object(executor, "_finish_run", side_effect=lambda r, t, status, changes: {"status": status})
+    payload = AutomationManualCompletion(run_id=run["run_id"], reference=REFERENCE, outcome=outcome)
+
+    result = await executor.complete_manual_run(payload, *ACTOR)
+
+    lookup.assert_called_once_with(run["task_id"], ACTOR[1], ACTOR[0])
+    if outcome in {"timeout", "skipped"}:
+        assert result["status"] == ("TIMEOUT" if outcome == "timeout" else "SKIPPED")
+        persist.assert_called_once()
+    elif defer_projection:
+        assert result is run
+    else:
+        assert result == {"status": "projected"}
+        finish.assert_called_once_with(run, task, projection if outcome == "project" else None)
+    if outcome == "project":
+        project.assert_awaited_once_with(client, REFERENCE, run)
+    else:
+        project.assert_not_awaited()
 
 
 @pytest.mark.asyncio

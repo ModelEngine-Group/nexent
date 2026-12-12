@@ -25,7 +25,7 @@ def bootstrap_commands(repo):
     frontend_commands.append((["npm", "ci", "--legacy-peer-deps"], frontend))
     return [
         (backend_sync, backend),
-        (["uv", "pip", "install", "--python", "{runtime_python}", "--editable", str(repo / "sdk")], repo),
+        (["uv", "pip", "install", "--python", "{runtime_python}", "--editable", f"{repo / 'sdk'}[performance]"], repo),
         *frontend_commands,
         (["node", str(repo / "frontend/node_modules/playwright/cli.js"), "install", "chromium"], repo),
         (["npm", "ci"], repo / "test-e2e/infra/automation/d1/frontend"),

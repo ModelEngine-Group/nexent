@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { API_ENDPOINTS } from "./api";
+import { API_ENDPOINTS, fetchWithErrorHandling, toApiError } from "./api";
 import log from "@/lib/logger";
 import { getAuthHeaders } from "@/lib/auth";
 
@@ -35,6 +35,7 @@ export interface Agent {
   model_ids?: number[];
   model_names?: string[];
   model_name?: string;
+  tags?: string[];
   max_steps: number;
   prompt?: string;
   parent_agent_id?: number;
@@ -54,7 +55,11 @@ export interface Agent {
   unavailable_reasons?: string[];
   tools: ToolInstance[];
   skills?: Array<{ skill_id: number; name?: string }>;
-  sub_agent_relations?: Array<{ agent_id: number; agent_name?: string }>;
+  sub_agent_relations?: Array<{
+    agent_id: number;
+    agent_name?: string;
+    version_no?: number | null;
+  }>;
 }
 
 export interface AgentVersion {
@@ -499,9 +504,18 @@ export async function compareVersions(
 export async function deleteVersion(
   agentId: number,
   versionNo: number
-): Promise<{ success: boolean; message: string }> {
+): Promise<{
+  success: boolean;
+  message: string;
+  errorCode?: string | number;
+  references?: {
+    agent_id: number;
+    version_no: number;
+    display_name?: string;
+  }[];
+}> {
   try {
-    const response = await fetch(
+    await fetchWithErrorHandling(
       API_ENDPOINTS.agent.versions.delete(agentId, versionNo),
       {
         method: "DELETE",
@@ -509,20 +523,20 @@ export async function deleteVersion(
       }
     );
 
-    if (!response.ok) {
-      throw new Error(`Request failed: ${response.status}`);
-    }
-
     return {
       success: true,
       message: "Version deleted successfully",
     };
   } catch (error) {
     log.error("Failed to delete agent version:", error);
+    const apiError = toApiError(error, "Failed to delete version");
     return {
       success: false,
-      message:
-        error instanceof Error ? error.message : "Failed to delete version",
+      message: apiError.message,
+      errorCode: apiError.code,
+      references: Array.isArray(apiError.details?.references)
+        ? apiError.details.references
+        : undefined,
     };
   }
 }

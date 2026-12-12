@@ -52,6 +52,7 @@ case:
   - Answer appears once outside reasoning in its own card before and after refresh.
   failure_evidence:
   - Retain screenshot and browser trace on failure.
+  - If the browser cancels SSE, require a completed matching server-side turn with a final answer before checking rendered output.
   execution:
     profiles:
     - name: real_smoke

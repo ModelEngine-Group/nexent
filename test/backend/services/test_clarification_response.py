@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from contracts.errors.exceptions import AppException
 from contracts.clarification import ClarificationResponse
+from infrastructure.rdb import conversation_message_write
 from management.db.conversation import repository as db
 
 FORM = {
@@ -109,8 +110,8 @@ def storage(monkeypatch):
                 yield session
 
         monkeypatch.setattr(db, 'get_db_session', sessions)
-        monkeypatch.setattr(db, '_enforce_conversation_turn_limit', lambda **kwargs: None)
-        monkeypatch.setattr(db, '_touch_conversation_activity', lambda *args: None)
+        monkeypatch.setattr(conversation_message_write, 'enforce_conversation_turn_limit', lambda **kwargs: None)
+        monkeypatch.setattr(conversation_message_write, 'touch_conversation_activity', lambda *args: None)
         monkeypatch.setattr(db, '_lock_conversation_limit_scope', lambda *args: None)
         yield connection
     engine.dispose()

@@ -26,11 +26,14 @@ export async function resolveRestoredWorkbench(conversation: {
   if (!config)
     throw new Error("This conversation does not belong to Workbench");
   const version = conversation.workbench_config_version ?? 0;
+  const agentNames: Record<string, string> = {};
   const skillNames: Record<number, string> = {};
   await Promise.all([
-    ...config.agent_mounts.map((mount) =>
-      previewWorkbenchAgent(mount.agent_id, mount.version_no)
-    ),
+    ...config.agent_mounts.map(async ({ agent_id, version_no }) => {
+      const preview = await previewWorkbenchAgent(agent_id, version_no);
+      if (preview?.display_name)
+        agentNames[`${agent_id}:${version_no}`] = preview.display_name;
+    }),
     ...config.skill_mounts.map(async (mount) => {
       const result = await fetchSkillById(mount.skill_id);
       if (!result.success || !result.data)
@@ -40,5 +43,5 @@ export async function resolveRestoredWorkbench(conversation: {
       skillNames[mount.skill_id] = result.data.name || `#${mount.skill_id}`;
     }),
   ]);
-  return { config, version, skillNames };
+  return { config, version, agentNames, skillNames };
 }

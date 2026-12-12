@@ -44,6 +44,9 @@ with (
     from management.services.agent import system_initialize as initialize_module
     from management.db.skill import repository as skill_db
     from management.db.tool import repository as tool_db
+    from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
+    from infrastructure.rdb.trajectory import repository as trajectory_db
+    from infrastructure.rdb.account_record import UserTenant
 
 pytestmark = [pytest.mark.case_id("SYS-AGENT-D5-001"), pytest.mark.stage("D5")]
 HISTORY_MODELS = (ConversationRecord, ConversationMessage, ConversationMessageUnit, ConversationSourceSearch, ConversationSourceImage)
@@ -67,7 +70,8 @@ def release_database(monkeypatch):
         connection.execute(CreateSchema(schema))
         AgentInfo.__table__.create(connection)
         AgentVersion.__table__.create(connection)
-        for model in (*HISTORY_MODELS, ToolInfo, ToolInstance, SkillInfo, SkillInstance, SkillToolRelation, AgentRelation):
+        for model in (*HISTORY_MODELS, ToolInfo, ToolInstance, SkillInfo, SkillInstance, SkillToolRelation, AgentRelation,
+                      TrajectoryExecution, TrajectoryStatistics, UserTenant):
             model.__table__.create(connection)
     with engine.begin() as connection:
         connection.execute(text(f"CREATE TABLE {schema}.schema_migrations (migration_id text PRIMARY KEY, checksum text NOT NULL, status text DEFAULT 'applied', source_file text)"))
@@ -77,6 +81,7 @@ def release_database(monkeypatch):
     monkeypatch.setattr(skill_db, "get_db_session", transaction)
     monkeypatch.setattr(repository, "get_db_session", transaction)
     monkeypatch.setattr(history_db, "get_db_session", transaction)
+    monkeypatch.setattr(trajectory_db, "get_db_session", transaction)
     with engine.begin() as connection:
         connection.execute(insert(ToolInfo).values(tool_id=1, name="knowledge_base_search", class_name="KnowledgeBaseSearchTool", author=ASSET_OWNER_TENANT_ID, source="local", params=[], is_available=True))
         connection.execute(insert(SkillInfo).values(skill_id=1, skill_name="pdf", tenant_id=ASSET_OWNER_TENANT_ID, source="official"))
@@ -505,12 +510,12 @@ def test_standalone_creator_history_does_not_persist_workbench_config(release_da
     monkeypatch.setattr(pins, "get_db_session", history_db.get_db_session)
     monkeypatch.setattr(groups, "get_db_session", history_db.get_db_session)
     identities = initialize_installation(engine)
-    created = []
+    created = {}
     for kind in ("agent", "skill"):
         actor = identities[f"nl2{kind}_main"]
         target = {"type": kind, "id": 201}
         for configured in (False, True):
-            config = {"schema_version": 3, "mode": f"{kind}_create", "agent_mounts": [], "skill_mounts": []} if configured else None
+            config = {"schema_version": 4, "mode": f"{kind}_create", "agent_mounts": [], "skill_mounts": []} if configured else None
             conversation_id, index = creation_history.prepare_creation_history(
                 conversation_id=None, mode=f"{kind}_create", query="create", minio_files=None,
                 workbench_config=config, agent_id=actor, target=target, user_id="user-a", tenant_id="tenant-a",
@@ -534,9 +539,12 @@ def test_standalone_creator_history_does_not_persist_workbench_config(release_da
             assert after["workbench_config_version"] == before["workbench_config_version"]
             messages = [row for row in records(engine, ConversationMessage) if row["conversation_id"] == conversation_id]
             assert len(messages) == 2
-            created.append(conversation_id)
+            created[kind, configured] = conversation_id
+    standalone_agent = created["agent", False]
+    visible = set(created.values()) - {standalone_agent}
     page = history_db.get_conversation_list_page("user-a", 0, 0, conversation_type="workbench")
-    assert {row["conversation_id"] for row in page["items"]} == set(created)
+    assert {row["conversation_id"] for row in page["items"]} == visible
+    assert page["metadata"]["total"] == len(visible)
     assert not history_db.get_conversation_list_page("user-b", 0, 0, conversation_type="workbench")["items"]
     assert not history_db.get_conversation_list_page("user-a", 0, 0, conversation_type="agent_chat")["items"]
     assert not groups.get_agent_conversation_group_page("user-a", "tenant-a")["items"]
@@ -550,8 +558,14 @@ def test_standalone_creator_history_does_not_persist_workbench_config(release_da
     for row in ordinary:
         assert history_db.get_conversation_history(row["conversation_id"], "user-a")["agent_system_key"] is None
     assert {row["agent_id"] for row in groups.get_agent_conversation_group_page("user-a", "tenant-a")["items"]} == {999, None}
-    pins_after = pins.set_workbench_pin(created[0], True, "user-a", "tenant-a")
-    assert pins_after[0]["conversation_type"] == "workbench"
+    for conversation_id in created.values():
+        pins.set_workbench_pin(conversation_id, True, "user-a", "tenant-a")
+    assert {
+        row["conversation_id"]: row["conversation_type"]
+        for row in pins.list_workbench_pins("user-a", "tenant-a")
+    } == dict.fromkeys(visible, "workbench")
+    stored = next(row for row in records(engine, ConversationRecord) if row["conversation_id"] == standalone_agent)
+    assert stored["workbench_pinned_at"] is not None
     assert not pins.list_workbench_pins("user-b", "tenant-b")
 
 

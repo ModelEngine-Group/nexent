@@ -131,13 +131,26 @@ async def test_memory_hot_update_isolated_inputs_and_wire_guards(monkeypatch, fa
         return {'search': counts[org or 'old']}
     mock.counts = observed
     mock.fault = AsyncMock()
-    state = {'org': 'old', 'ingested': False}
+    state = {'org': 'old', 'ingested': False, 'tenant_memory': True, 'user_memory': True,
+             'personal_agent_memory': True, 'draft_memory': True, 'agent_version_memory': True}
     def response(body, status=200):
         return httpx.Response(status, json=body, request=httpx.Request('POST', 'http://fixture'))
     class API:
         async def post(self, path, json):
             writes.append(path)
-            if path.endswith('/publish') or path in {'/agent/update', '/memory/config/set'}:
+            if path == '/agent/update':
+                state['draft_memory'] = json.get('enable_memory', True)
+                return response({})
+            if path.endswith('/publish'):
+                state['agent_version_memory'] = state['draft_memory']
+                return response({})
+            if path == '/memory/config/set':
+                assert json['key'] == 'MEMORY_SWITCH'
+                state['user_memory'] = json['value']
+                return response({})
+            if path == '/memory/config/disable_agent':
+                assert json['agent_id'] == '1'
+                state['personal_agent_memory'] = False
                 return response({})
             if path == '/memory/long-term/user/versions':
                 assert state.get('hot_checked'), 'Local long-term memory polluted the empty-scope acceptance'
@@ -172,18 +185,36 @@ async def test_memory_hot_update_isolated_inputs_and_wire_guards(monkeypatch, fa
                                  if state['ingested'] and state['org'] == 'old' else []})
             raise AssertionError(path)
         async def put(self, path, json):
-            state['org'] = json['params']['plugin.org_id']
+            if path == '/memory/config/tenant-switch':
+                state['tenant_memory'] = json['enabled']
+            else:
+                assert path == '/memory/providers/1'
+                state['org'] = json['params']['plugin.org_id']
+            return response({})
+        async def delete(self, path):
+            assert path == '/memory/config/disable_agent/1'
+            state['personal_agent_memory'] = True
             return response({})
         async def get(self, path, params=None):
+            if path == '/memory/config/tenant-switch':
+                return response({'enabled': state['tenant_memory'], 'can_edit': True})
             if path == '/memory/long-term/user':
                 return response({'empty': False, 'version': {'content': state['local_marker']}})
             if path == '/memory/context':
                 assert params == {'layers': 'user'}
                 return response({'user_long_term': [{'content': state['local_marker']}]})
-            code = ('timeout' if mock.fault.await_args.args[1] else 'provider_error') if mock.fault.await_args else None
+            assert path == '/memory/providers/1'
+            fault_args = mock.fault.await_args.args if mock.fault.await_args else ()
+            code = ('timeout' if fault_args[1] else 'provider_error') if fault_args else None
             return response({'timeout_seconds': 2, 'last_error_code': code})
     async def run(identity, agent, query, phase, *, expected_external=None):
         assert state['marker'] not in query, 'Answer must never be supplied by the question'
+        if phase.endswith('-memory-off'):
+            switch = phase.removesuffix('-memory-off').replace('-', '_') + '_memory'
+            effective = {key for key, enabled in state.items()
+                         if key.endswith('_memory') and key != 'draft_memory' and not enabled}
+            assert effective == {switch}
+            return 'NOT_FOUND'
         if phase == 'hot-update':
             assert '/memory/long-term/user/versions' not in writes
             counts['old' if fault == 'stale-org' else state['org']] += fault != 'no-search'
@@ -191,11 +222,14 @@ async def test_memory_hot_update_isolated_inputs_and_wire_guards(monkeypatch, fa
             return state['marker'] if fault == 'old-answer' else 'wrong' if fault == 'no-missing-answer' else 'NOT_FOUND'
         if phase == 'recovery':
             assert expected_external == state['marker']
-            assert state['recovery_seeded'] and query == state['lookup']
+            assert state['recovery_seeded'] and query == module.memory_lookup_question(state['lookup'])
             assert state['org'] == 'old' and writes.count('/memory/providers') == 1
-            assert state['local_lookup'].split('-', 1)[1] != query.split('-', 1)[1]
+            assert state['local_lookup'] not in query
             if fault == 'recovery-wrong-answer':
                 return state['local_marker']
+        if phase.startswith('local-'):
+            assert 'User Long-term Memory' in query
+            assert state['local_lookup'] in query and state['local_marker'] not in query
         if not (phase == 'recovery' and fault == 'recovery-no-search'):
             counts[state['org']] += 1
         if phase == 'recovery' and fault == 'recovery-mixed-answer':
@@ -288,7 +322,9 @@ function load(file) {
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  const resolve=(name)=>name==='playwright/test'?require(PACKAGE+'/test'):
   name.includes('runtime-config')?{appPath:x=>x}:
-  name==='./atomic-file'?load('test-e2e/infra/automation/d4/runner/atomic-file.ts'):require(name);
+  name==='./atomic-file'?load('test-e2e/infra/automation/d4/runner/atomic-file.ts'):
+  name==='../runner/generation-progress'?load('test-e2e/infra/automation/d4/runner/generation-progress.ts'):
+  require(name);
  new Function('require','module','exports',source)(resolve,mod,mod.exports);
  return mod.exports;
 }
@@ -300,11 +336,12 @@ function load(file) {
  assert.equal(kind.call({},Object.assign(new Error('dependency'),{name:'DependencyFailure'})),'BLOCKED_BY_DEPENDENCY');
  const browser=await chromium.launch({headless:true});
  let phase='setup';
+ let runEvent = {type:'model_output_thinking', content:'not an answer'};
  const deadline=setTimeout(()=>{console.error('debug fixture stalled: '+phase);void browser.close();},18000);
  const server=require('node:http').createServer((request,response)=>{
   response.writeHead(200,{'Content-Type':request.url.startsWith('/api/')?'text/event-stream':'text/html'});
   if(request.url==='/api/agent/run'){
-   response.write('data: {"type":"model_output_thinking","content":"not an answer"}\n\n');
+   response.write('data: ' + JSON.stringify(runEvent) + '\n\n');
    setTimeout(()=>response.end('data: [DONE]\n\n'),250);
   } else response.end(request.url.startsWith('/api/')?'data: [DONE]\n\n':'<html><body></body></html>');
  });
@@ -339,6 +376,13 @@ function load(file) {
   phase='empty answer';
   await assert.rejects(agents.sendDebug('empty','MISSING'),{name:'ProductFailure'});
   assert(Date.now()-emptyStart<10000,'Completed empty answer must not poll for five minutes');
+  phase='model TLS error';
+  runEvent = {type:'error', content:'The model service TLS connection failed.'};
+  await assert.rejects(agents.sendDebug('empty','MISSING'), error => {
+   assert.match(error.message, /Agent Debug: model service TLS connection or certificate verification failed/);
+   assert.equal(kind.call({currentKind:'steps'}, error), 'FAIL');
+   return true;
+  });
  } finally { phase='cleanup'; await browser.close(); await new Promise(resolve=>server.close(resolve)); clearTimeout(deadline); }
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '''
@@ -435,23 +479,31 @@ def test_chart_restore_uses_only_its_owned_conversation_label():
     script = r'''
 const assert=require('node:assert/strict'),fs=require('node:fs'),ts=require(__TS_PATH__);
 let pending,handlers,cleanup,title,seeded=false,opened=false,deleted=false;
-const page={request:{post:async(path,options)=>{
- assert.equal(path,'/api/conversation/rename');assert.equal(options.data.conversation_id,7);
- title=options.data.name;assert.equal(title,'chart-fixture');return {ok:()=>true,json:async()=>({code:0})};
-},get:async(path)=>{
- assert.equal(path,'/api/conversation/7');return {ok:()=>true,json:async()=>({data:[
-  {conversation_id:8,message:[{role:'assistant',message_id:88}]},
-  {conversation_id:7,message:[{role:'assistant',message_id:90}]},
- ]})};
-}},on:()=>{},reload:async()=>{assert.equal(seeded,true);}};
+const page={evaluate:async(callback,args)=>{
+ const execute=new Function('fetch','args','return ('+callback.toString()+')(args)');
+ return execute(async(path,options)=>{
+  assert.equal(path,'/api/conversation/rename');assert.equal(options.method,'POST');
+  const body=JSON.parse(options.body);
+  assert.equal(body.conversation_id,7);title=body.name;assert.equal(title,'chart-fixture');
+  return {status:200,json:async()=>({code:0})};
+ },args);
+},on:()=>{},reload:async()=>{assert.equal(seeded,true);}};
 const expect=value=>({toBe:other=>assert.equal(value,other),toBeGreaterThan:other=>assert(value>other)});
 const modules={
  'journey':{journey:(id,fn)=>pending=fn({page,expect,contract:{deferCleanup:fn=>cleanup=fn}})},
  'scenario':{executeFixedScenario:async(context,value)=>{handlers=value;}},
  'runtime-config':{runToken:()=> 'fixture'},'sessions':{},'assets':{},
  'chat.page':{ChatPage:class{
-  async sendAndWait(){} currentConversationId(){return 7;}
+  async startMessage(){} async waitForDisplayedCompletion(){}
+  registerOwnedConversation(caseId){
+   assert.equal(caseId,'PW-CHART-01');cleanup=()=>this.deleteConversationById(7);return 7;
+  }
+  async sendAndWaitForDisplayedCompletion(){} currentConversationId(){return 7;}
   currentThreadTitle(){throw new Error('duplicate default titles must not select shared history');}
+  async readConversation(id){assert.equal(id,7);return {status:200,payload:{data:[
+   {conversation_id:8,message:[{role:'assistant',message_id:88}]},
+   {conversation_id:7,message:[{role:'assistant',message_id:90}]},
+  ]}};}
   async persistedThreadTitle(id){assert.equal(id,7);return title;}
   async openThread(label,occurrence){assert.equal(label,title);assert.equal(occurrence,undefined);opened=true;}
   async deleteConversationById(id){assert.equal(id,7);deleted=true;}
@@ -462,7 +514,7 @@ const source=ts.transpileModule(fs.readFileSync(__SOURCE_PATH__,'utf8'),{compile
 new Function('require','module','exports',source)(name=>name==='node:child_process'?{
  execFileSync:(python,args)=>{assert.equal(args[args.indexOf('--conversation-id')+1],'7');assert.equal(args[args.indexOf('--message-id')+1],'90');seeded=true;}
 }:modules[name.split('/').pop()]||require(name),mod,mod.exports);
-(async()=>{await pending;await handlers.steps[9]();assert.equal(opened,true);await cleanup();assert.equal(deleted,true);})()
+(async()=>{await pending;await handlers.steps[0]();await handlers.steps[9]();assert.equal(opened,true);await cleanup();assert.equal(deleted,true);})()
  .catch(error=>{console.error(error);process.exitCode=1;});
 '''
     for name, value in [('__TS_PATH__', ROOT / 'frontend/node_modules/typescript/lib/typescript.js'),

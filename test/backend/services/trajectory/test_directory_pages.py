@@ -58,8 +58,8 @@ def test_inactive_owner_has_no_directory(service):
 def test_group_directory_preserves_other_and_agent_names_and_uses_cursor(service):
     first = directory(service, ACTOR, target_user_id="u", limit=2)
     assert first["items"] == [
-        {"group_key": "other", "agent_id": None, "agent_name": "Other"},
-        {"group_key": "agent:7", "agent_id": "7", "agent_name": "Agent"},
+        {"group_key": "other", "agent_id": None, "agent_name": "Other", "agent_deleted": False},
+        {"group_key": "agent:7", "agent_id": "7", "agent_name": "Agent", "agent_deleted": False},
     ]
     second = directory(
         service, ACTOR, target_user_id="u", limit=2, cursor=first["next_cursor"]
@@ -67,6 +67,20 @@ def test_group_directory_preserves_other_and_agent_names_and_uses_cursor(service
     assert second["items"] == []
     assert service.catalog.directory_page.call_args.args[-3:] == (7, 2, "")
     assert first["included"] == first["pinned"] == []
+
+
+def test_group_directory_marks_deleted_agents_and_keeps_their_name(service):
+    service.catalog.agent_names.return_value = {("t", "7"): "Deleted Agent", ("t", "8"): "Live Agent"}
+    service.catalog.agent_deleted.return_value = {("t", "7")}
+
+    response = directory(service, ACTOR, target_user_id="u", limit=3)
+
+    by_key = {item["group_key"]: item for item in response["items"]}
+    assert by_key["agent:7"]["agent_name"] == "Deleted Agent"
+    assert by_key["agent:7"]["agent_deleted"] is True
+    assert by_key["agent:8"]["agent_name"] == "Live Agent"
+    assert by_key["agent:8"]["agent_deleted"] is False
+    assert by_key["other"]["agent_deleted"] is False
 
 
 def test_group_page_only_returns_corresponding_conversations(service):

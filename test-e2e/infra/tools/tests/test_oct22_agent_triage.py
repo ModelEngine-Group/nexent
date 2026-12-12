@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'automation'))
+from d4 import faf_client
 from shared.final_answers import final_answer_text, assert_rejected_answer_stream
 from shared import runtime_fault
 from shared import faf
@@ -31,6 +32,30 @@ async def test_faf_default_model_selection_keeps_the_configured_factory(monkeypa
     monkeypatch.delenv('NEXENT_FAF_MODEL_NAME', raising=False)
     monkeypatch.setattr(faf, 'client', lambda *args, **kwargs: pytest.fail('Unexpected catalog lookup'))
     assert await faf.selected_faf_model(SimpleNamespace()) is None
+
+
+@pytest.mark.asyncio
+async def test_faf_cleanup_without_manifest_does_not_authenticate(tmp_path, monkeypatch):
+    monkeypatch.setenv('RESULT_DIR', str(tmp_path))
+    sign_in = AsyncMock()
+    monkeypatch.setattr(faf_client, 'sign_in', sign_in)
+    assert await faf_client.run('cleanup') == {'cleaned': True}
+    sign_in.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_faf_setup_cleans_owned_agents_if_a_model_has_no_catalog_name(tmp_path, monkeypatch):
+    monkeypatch.setenv('RESULT_DIR', str(tmp_path))
+    identity = SimpleNamespace()
+    fixtures = {'pure': {'agent_id': 10, 'model_id': 21}}
+    cleanup = AsyncMock()
+    monkeypatch.setattr(faf_client, 'sign_in', AsyncMock(return_value=identity))
+    monkeypatch.setattr(faf_client, 'load_model_catalog', AsyncMock(return_value=([], None, None)))
+    monkeypatch.setattr(faf_client, 'prepare_faf_agents', AsyncMock(return_value=fixtures))
+    monkeypatch.setattr(faf_client, 'cleanup_faf_agents', cleanup)
+    with pytest.raises(ValueError, match='no visible catalog name'):
+        await faf_client.run('setup')
+    cleanup.assert_awaited_once_with(identity, fixtures)
 
 
 @pytest.mark.asyncio

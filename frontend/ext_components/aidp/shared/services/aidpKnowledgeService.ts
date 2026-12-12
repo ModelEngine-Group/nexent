@@ -846,7 +846,7 @@ class AidpKnowledgeService {
    */
   async retryUploadTasks(
     id: string,
-    fileUuids: string[]
+    retryFileInfo: Array<{ file_uuid: string; only_retry_graph: boolean }>
   ): Promise<AidpDocumentRemoveResponse> {
     const url = buildUrl(API_ENDPOINTS.aidpMgmt.retryKbUploadTasks(id), {});
     const response = await fetchWithErrorHandling(url, {
@@ -855,7 +855,7 @@ class AidpKnowledgeService {
         ...getAuthHeaders(),
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ file_uuids: fileUuids }),
+      body: JSON.stringify({ retry_file_info: retryFileInfo }),
     });
     return response.json();
   }
@@ -927,19 +927,17 @@ class AidpKnowledgeService {
 
   /**
    * Search chunk content in one file through the Nexent backend's dedicated
-   * FusionSearch proxy. The backend applies the AIDP file-name condition; the
-   * page does not call the model-facing aidp_search tool.
+   * FusionSearch proxy. The backend applies an exact AIDP original file-name
+   * condition; the page does not call the model-facing aidp_search tool.
    */
   async searchChunks(
     id: string,
-    fileUuid: string,
     fileName: string,
     query: string,
     topk: number = 20,
     signal?: AbortSignal
   ): Promise<AidpChunkListResponse> {
     const url = buildUrl(API_ENDPOINTS.aidpMgmt.kbChunkSearch(id), {
-      file_uuid: fileUuid,
       file_name: fileName,
       query,
       topk,

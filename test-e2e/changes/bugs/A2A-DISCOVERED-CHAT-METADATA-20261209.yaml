@@ -1,0 +1,31 @@
+schema_version: '1.0'
+change:
+  change_id: A2A-DISCOVERED-CHAT-METADATA-20261209
+  change_type: bugfix
+  bug_id: A2A-DISCOVERED-CHAT-METADATA-20261209
+  title: 已发现 A2A 智能体普通对话省略空元数据
+  description: 区分聊天编辑器的空状态和用户提供的运行时元数据。
+  observed_behavior: 聊天弹窗在普通消息中发送空 metadata 对象，未开启运行时元数据的已发布智能体拒绝准备执行资源。
+  expected_behavior: 用户未填写或已清空元数据时，浏览器省略 metadata；用户提供非空对象时仍按原值发送。
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: 既有发现用例通过 Debug 委派，覆盖调用凭据的 API 测试主动提供元数据，都没有检查聊天弹窗发送的默认请求体。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [V5-PW-A2A-DISCOVERY-01]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [PW-A2A-DISCOVERY-01]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors: [frontend/tests/workbench/A2AChatMetadata.test.tsx]
+    behaviors:
+    - 未填写或清空元数据时省略该字段，保留用户填写的非空对象。
+    reason: 组件测试区分编辑器状态，浏览器用例核对真实请求体及回复。
+  notes: D4 复用专用环境的 A2A Mock，创建并回收自己的本地智能体、外部智能体登记及协作关系。

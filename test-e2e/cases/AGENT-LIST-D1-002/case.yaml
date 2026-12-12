@@ -10,6 +10,7 @@ case:
   - AGENT-LIST-RULE-007
   - AGENT-LIST-RULE-008
   - AGENT-LIST-RULE-010
+  - AGENT-LIST-RULE-014
   title: Render measured Agent card metadata and preserve existing callbacks
   type: FE-COMP
   priority: P1
@@ -28,6 +29,10 @@ case:
       description: 一个专业、全面的健康咨询智能体，提供可靠、实用的健康信息。
       tags:
       - 医疗
+      - 研发
+      - 金融
+      - 教育
+      - 行政
       create_time: '2026-01-23T12:00:00'
       update_time: '2026-02-04T09:30:00'
       current_version_no: 2
@@ -52,7 +57,8 @@ case:
       category, timestamp and status content.
     expected: Real fields render without fabricated metadata; the update date is labeled
       as updated, published status includes a decorative status dot, and the more
-      menu remains accessible.
+      menu remains accessible. The first three tag labels appear with an overflow
+      count and a tooltip listing the remaining labels.
   - order: 2
     action: Render the unpublished read-only row and a row with missing metadata.
     expected: Creation time is labeled as creation rather than update, unpublished
@@ -67,7 +73,7 @@ case:
   expected_results:
   - Actual title, description, category, timestamp and publication status content
     render with accessible controls; typography, colors and numeric geometry are separately
-    proved by AGENT-LIST-D4-002.
+    proved by AGENT-LIST-D4-002. The card shows three tags and identifies any additional tags.
   - Status and dates derive from actual metadata, with creation versus update labels
     preserved and missing data never fabricated.
   - Card configuration and version-menu callbacks retain their existing

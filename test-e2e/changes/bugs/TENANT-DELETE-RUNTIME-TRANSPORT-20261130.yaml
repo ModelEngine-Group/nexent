@@ -1,0 +1,84 @@
+schema_version: '1.0'
+change:
+  change_id: TENANT-DELETE-RUNTIME-TRANSPORT-20261130
+  change_type: bugfix
+  bug_id: TENANT-DELETE-RUNTIME-TRANSPORT-20261130
+  title: Tenant deletion disguised Runtime transport failures as client/server generic errors
+  description: >-
+    Propagate RuntimeServiceUnavailableError and RuntimeServiceTimeoutError out of
+    delete_tenant unwrapped, and map them at DELETE /tenants/{id} to 503/504 with the
+    real cause, so a transient Runtime outage during the post-restart warm-up window is
+    retryable instead of surfacing as 400/500.
+  observed_behavior: >-
+    delete_tenant calls deactivate_tenant_models before any local cascade. When the
+    AgentOS transport raised RuntimeServiceUnavailableError ("Runtime service is
+    unavailable") or RuntimeServiceTimeoutError, the service's catch-all wrapped it into
+    ValidationError, which the API maps to 400; on the November 23 batch deployment
+    (b-9eb721cfd725159ed7) the same condition surfaced as 500 {"message": "Failed to
+    delete tenant"} through the API catch-all, as recorded in product finding (1) of
+    TENANT-CLEANUP-QUOTA-RESOURCE-20261126. Reproduced locally on 2026-11-30: REL-05
+    stops and restarts nexent-runtime, then its isolated-tenant cleanup deletes a tenant
+    inside the warm-up window; nexent-config logged "Failed to delete tenant
+    4ae1def9-2d7f-4951-a631-e364547bc9f1: Runtime service is unavailable" and both owned
+    assets were marked ORPHANED (run 20261130T124519897656Z-REL-05). The same DELETE
+    returned 200 once Runtime finished warming up.
+  expected_behavior: >-
+    When Runtime cannot confirm model cleanup, the local cascade does not start and
+    DELETE /tenants/{id} returns 503 (unavailable) or 504 (timeout) with the real cause
+    in detail. The tenant stays intact, so the caller can safely retry after Runtime
+    recovers. Other failure mappings (404/400/401/500) are unchanged.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_assertion
+    description: >-
+      test_tenant_app.py's delete exception-mapping table covered NotFound/Validation/
+      Unauthorized/RuntimeError but no Runtime transport domain error, and no service
+      test asserted that delete_tenant propagates them unwrapped or that the local
+      cascade stays untouched. REL-05 surfaced the defect as a cleanup failure, but no
+      assertion pinned the 503/504 contract, so the wrapping passed every existing suite.
+  feature_contract_changed: true
+  affected_features:
+    existing: [V5-REL-05]
+    added: []
+    modified: [F-017]
+    retired: []
+  affected_cases:
+    existing: [REL-05]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - DELETE /tenants/{id} maps RuntimeServiceUnavailableError to 503 and
+      RuntimeServiceTimeoutError to 504, preserving the exception message as detail;
+      NotFound/Validation/Unauthorized/generic mappings stay 404/400/401/500.
+    - delete_tenant propagates Runtime transport errors unwrapped and aborts before the
+      local cascade (get_users_by_tenant_id never runs); unexpected errors still wrap
+      into ValidationError.
+    reason: >-
+      The two new regressions failed against the unfixed code (service wrapped both
+      errors into ValidationError; API returned 500 for the unavailable case) and pass
+      after the fix, so they detect the defect at both layers. Error conversion is a
+      unit boundary per nexent-python-tests; no new formal Case is added because the
+      runtime restart-plus-delete boundary is already owned by REL-05, which is reused
+      unchanged as the D5 regression and whose cleanup now retries the transient 503/504
+      window (companion record ISOLATED-IDENTITY-TRANSIENT-REPAIRS-20261130).
+    test_selectors:
+    - test/backend/app/test_tenant_app.py
+    - test/backend/services/test_tenant_service.py
+  notes: >-
+    Not a Simple fix: the change alters the endpoint's error contract. F-017 gained
+    F-017-RULE-03 because transient Runtime failure semantics during tenant deletion
+    were previously undefined. The document repository nexent-doc is not present in this
+    checkout, so no lightweight design.md could be searched or created; the bug record
+    carries the capability boundary instead. Search scope: backend/management/api/
+    identity/tenant.py, backend/management/services/permission/identity/tenants.py,
+    backend/management/services/model/commands.py, infrastructure/agentos_client.py,
+    test/backend/app/test_tenant_app.py, test/backend/services/test_tenant_service.py,
+    test-e2e REL-05/API-160/REL-002 assets and the TENANT-CLEANUP-QUOTA-RESOURCE-20261126
+    change record. API-024/API-025 were inspected and are unaffected: they prove cascade
+    and post-delete visibility with a healthy Runtime. Responsibility routing resolves
+    through F-017's existing 租户与资源权限 category with no new mapping. Verification:
+    the two UT files pass in full (49 and 53 tests) on backend/.venv Python 3.11.9;
+    full-stack REL-05 re-execution evidence is recorded in the companion test-fix record.

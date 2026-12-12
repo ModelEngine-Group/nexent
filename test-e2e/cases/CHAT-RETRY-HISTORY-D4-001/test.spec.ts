@@ -9,9 +9,12 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 journey("CHAT-RETRY-HISTORY-D4-001", async ({ page, contract, expect }) => {
-  const input = readFixtureConfig("NEXENT_REAL_UI_CONFIG");
+  const input = readFixtureConfig(
+    process.env.NEXENT_RETRY_HISTORY_CONFIG ? "NEXENT_RETRY_HISTORY_CONFIG" : "NEXENT_REAL_UI_CONFIG",
+  );
   const base = process.env.NEXENT_BASE_URL || "http://127.0.0.1:3000";
   const deployment = deploymentCoreSwitch(page, base);
+  const cores = deployment.core ? [deployment.core] : (["smolagents", "jiuwen"] as const);
   const readRunBody = await observeAgentRunBodies(page);
   const container = deployment.fixtureContainer;
   contract.deferCleanup(deployment.restore);
@@ -36,6 +39,8 @@ journey("CHAT-RETRY-HISTORY-D4-001", async ({ page, contract, expect }) => {
         "exec",
         "-e",
         "PYTHONPATH=/opt:/opt/backend",
+        "-e",
+        "PYTHONDONTWRITEBYTECODE=1",
         "-w",
         "/opt/backend",
         container,
@@ -189,7 +194,7 @@ journey("CHAT-RETRY-HISTORY-D4-001", async ({ page, contract, expect }) => {
   }[] = [];
   const steps = contract.expectedIds("steps");
   await contract.step(steps[0], async () => {
-    for (const core of ["smolagents", "jiuwen"] as const) {
+    for (const core of cores) {
       await deployment.select(core);
       await open();
       const marker = "RETRY_" + core + "_" + randomUUID().slice(0, 8);
@@ -272,7 +277,7 @@ journey("CHAT-RETRY-HISTORY-D4-001", async ({ page, contract, expect }) => {
     }
   });
   await contract.step(steps[2], async () => {
-    for (const core of ["smolagents", "jiuwen"] as const) {
+    for (const core of cores) {
       await deployment.select(core);
       await open();
       const marker = "STREAM_" + core + "_" + randomUUID().slice(0, 8);
@@ -348,11 +353,11 @@ journey("CHAT-RETRY-HISTORY-D4-001", async ({ page, contract, expect }) => {
       outcomes.filter(
         (row) => row.independent_equal_question && row.branch_navigation,
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(cores.length);
   });
   await contract.assertion(assertions[1], async () => {
     expect(
       outcomes.filter((row) => row.streaming_resume && row.no_fourth_branch),
-    ).toHaveLength(2);
+    ).toHaveLength(cores.length);
   });
 });

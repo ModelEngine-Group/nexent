@@ -16,12 +16,12 @@ Nexent 支持将 Agent 智能体发布为外部可调用的服务，发布后可
 1. 进入 **智能体开发** 页面，创建或编辑 Agent
 2. 完成 Agent 配置并保存
 3. 点击「发布」按钮
-4. 在发布选项中确认默认发布（不勾选 A2A）
-5. 确认发布，生成 API Key 后即可调用
+4. 确认发布（默认开放北向 RESTful API 调用）
+5. 发布成功后，平台会生成新的 Agent 版本；调用前请先在「个人信息」中生成 API 密钥（见下文）
 
 ### 获取 API Key
 
-发布成功后，需要为调用方生成 API Key：
+API 密钥与发布操作相互独立，需要在「个人信息」页面生成：
 
 1. 登录 Nexent 平台
 2. 进入「个人信息」页面
@@ -54,15 +54,11 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
 
 > 完整的接口定义、请求/响应示例、错误码说明，请参阅 [调用 Agent 北向 API](./northbound-api)。
 
-### 本地开发注意事项
+### 复制调用地址
 
-| 部署方式 | 路径前缀 |
-|----------|----------|
-| Docker 部署 | 替换为 `http://localhost:5013/nb/v1` |
-| Kubernetes 部署 | 替换为 `http://localhost:30013/nb/v1` |
-| 生产环境 | 替换为实际服务器域名或公网 IP |
+在智能体发布页或「我的智能体 → 调用与分享」复制 cURL 示例。地址使用当前 Web 的协议、主机、端口和部署前缀。例如从 `https://portal.example/nexent/zh/` 打开页面时，调用地址为 `https://portal.example/nexent/nb/v1/chat/run`。
 
-## 🌐 方式二：发布为 A2A Agent {#publish-as-a2a}
+## 🌐 方式二：发布为 A2A Agent
 
 将已发布的 Agent 进一步暴露为 A2A 服务，供外部系统通过 A2A 1.0 协议发现并调用。
 
@@ -70,9 +66,9 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
 
 1. 进入 **智能体开发** 页面，创建或编辑 Agent
 2. 完成 Agent 配置并保存
-3. 点击「发布」按钮
-4. 在发布选项中勾选「发布为 A2A Agent」
-5. 确认发布
+3. 点击「发布」按钮，先完成普通发布
+4. 在发布弹窗的 A2A 页签中启用「发布为 A2A Agent」
+5. 启用后系统生成 A2A 调用信息
 
 ### 获取调用信息
 
@@ -136,23 +132,19 @@ Content-Type: application/json
 }
 ```
 
-### 本地开发注意事项
-
-- **Docker 部署**：路径前缀 `/nb/a2a` 替换为 `http://localhost:5013/nb/a2a`
-- **Kubernetes 部署**：路径前缀 `/nb/a2a` 替换为 `http://localhost:30013/nb/a2a`
-- **生产环境**：替换为实际服务器域名或公网 IP 地址
+页面显示的 Agent Card、REST 和 JSON-RPC 地址可直接使用，均包含当前 Web 入口和部署前缀。
 
 ## 🔒 认证与安全
 
 ### 调用认证
 
-两种发布方式的调用均需要在请求头中携带认证信息：
+获取 Nexent 发布的 Agent Card 可以匿名访问。卡片通过 `securitySchemes` 和 `securityRequirements` 告知调用方，HTTP+JSON 和 JSON-RPC 均需使用 Nexent API Key。调用时使用以下请求头。
 
 ```http
 Authorization: Bearer {access_key}
 ```
 
-`access_key` 在平台的「个人信息」中通过「生成 API 密钥」获取。
+在提供智能体的 Nexent 平台，从「个人信息」生成 API 密钥。通过另一套 Nexent 调用时，在已发现列表的「Agent 认证」中填入密钥本身，系统会添加 `Bearer` 前缀。已有发现记录刷新卡片后即可读取认证要求。
 
 ### 安全建议
 
@@ -184,7 +176,7 @@ Authorization: Bearer {access_key}
 
 ### Q: 普通发布和 A2A 发布可以同时开启吗？
 
-可以。在发布时既默认开放北向 RESTful API，又勾选「发布为 A2A Agent」，即可同时支持两种调用方式。
+可以。发布后北向 RESTful API 默认开放，再在发布弹窗的 A2A 页签中启用「发布为 A2A Agent」，即可同时支持两种调用方式。
 
 ### Q: A2A 调用返回 401 错误
 
@@ -200,5 +192,6 @@ Authorization: Bearer {access_key}
 
 ## 🔗 相关资源
 
+- [发布为 A2A Agent](../../user-guide/agent-configuration#debug-and-publish) — 发布和调用 A2A Agent 的完整操作指南
 - [调用 Agent 北向 API](./northbound-api) — 北向 RESTful API 详细参考
 - [智能体配置](../../user-guide/agent-configuration) — Agent 配置详解

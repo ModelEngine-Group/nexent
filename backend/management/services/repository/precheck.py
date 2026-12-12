@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from contracts.model import ModelConnectStatusEnum
 from contracts.agent import RepositoryImportPrecheckResponse, RepositoryImportRequirementItem
+from contracts.constants.constants import LANGUAGE
 from contracts.tool import ToolSourceEnum
 from management.services.model.resolver import is_model_available
 from management.db.skill import repository as skill_db
@@ -15,7 +16,8 @@ from management.db.knowledge_base.repository import get_knowledge_name_map_by_in
 from management.db.model.repository import get_model_by_model_id, get_model_id_by_display_name
 from management.db.mcp.remote import get_mcp_server_by_name_and_tenant
 from management.db.tool.repository import query_all_tools
-from management.services.skill.naming import generate_available_copy_skill_name
+from management.services.repository.knowledge_naming import plan_official_knowledge_base_names
+from management.services.skill.naming import build_skill_import_conflicts
 from contracts.errors.exceptions import AgentToolImportError
 from management.services.agent.policy import validate_import_tool_params
 
@@ -132,27 +134,28 @@ def _tool_dict(tool: Any) -> Dict[str, Any]:
     return {}
 
 
-def _extract_skill_names(snapshot: Any) -> List[str]:
-    names: List[str] = []
-    seen: Set[str] = set()
+def _extract_bundled_skill_names(snapshot: Any) -> List[str]:
+    names = []
+    for entry in snapshot.skills or []:
+        skill_name = (
+            entry.get("skill_name")
+            if isinstance(entry, dict)
+            else getattr(entry, "skill_name", None)
+        )
+        if skill_name:
+            names.append(str(skill_name))
+    return names
 
-    if snapshot.skills:
-        for entry in snapshot.skills:
-            skill_name = getattr(entry, "skill_name", None)
-            if skill_name is None and isinstance(entry, dict):
-                skill_name = entry.get("skill_name")
-            if skill_name and skill_name not in seen:
-                seen.add(skill_name)
-                names.append(str(skill_name))
 
+def _extract_skill_names(snapshot: Any, bundled_skill_names: List[str]) -> List[str]:
+    names = dict.fromkeys(bundled_skill_names)
     for agent in snapshot.agent_info.values():
         agent_data = _agent_dict(agent)
         for skill_name in agent_data.get("skill_names") or []:
-            if skill_name and skill_name not in seen:
-                seen.add(str(skill_name))
-                names.append(str(skill_name))
+            if skill_name:
+                names[str(skill_name)] = None
 
-    return names
+    return list(names)
 
 
 def _mcp_dict(mcp: Any) -> Dict[str, Any]:
@@ -220,7 +223,7 @@ def _extract_knowledge_bases(
     for index_name in sorted(index_names):
         bundle_kb = bundle_kb_metadata.get(index_name)
         display_name = (
-            getattr(bundle_kb, "display_name", None)
+            bundle_kb.display_name or index_name
             if bundle_kb is not None
             else None
         ) or name_map.get(index_name) or index_name
@@ -283,6 +286,7 @@ def build_repository_import_precheck(
     snapshot: Any,
     tenant_id: str,
     require_kb_embedding_model: bool = False,
+    language: str = LANGUAGE["ZH"],
 ) -> RepositoryImportPrecheckResponse:
     """Build import precheck response for a repository listing snapshot."""
     tenant_tools = _build_tenant_tool_map(tenant_id)
@@ -306,18 +310,28 @@ def build_repository_import_precheck(
 
     # Only the official-bundle precheck opts into logical-name resolution.
     # Ordinary repository snapshots must keep their existing index_name path.
-    official_snapshot = require_kb_embedding_model and bool(
-        getattr(snapshot, "knowledge_bases", None)
+    bundle_knowledge_bases = getattr(snapshot, "knowledge_bases", None)
+    official_snapshot = require_kb_embedding_model and bool(bundle_knowledge_bases)
+    knowledge_plan = (
+        plan_official_knowledge_base_names(
+            bundle_knowledge_bases, tenant_id, get_knowledge_record, language=language
+        )
+        if official_snapshot
+        else {}
     )
     for key, kb_name, description in _extract_knowledge_bases(snapshot, tenant_id):
         index_name = key.split(":", 1)[1]
+        suggested_new_name = None
         if official_snapshot:
             # Official bundles do not contain a tenant index_name. They carry
             # a logical reference and a user-facing knowledge_name instead.
-            record = get_knowledge_record({
-                "knowledge_name": kb_name,
-                "tenant_id": tenant_id,
-            })
+            if index_name in knowledge_plan:
+                record, suggested_new_name = knowledge_plan[index_name]
+            else:
+                record = get_knowledge_record({
+                    "knowledge_name": kb_name,
+                    "tenant_id": tenant_id,
+                })
             available, reason = True, None
             if record and require_kb_embedding_model:
                 available, reason = _check_kb_embedding_available(record, tenant_id)
@@ -337,6 +351,7 @@ def build_repository_import_precheck(
             reason_code=reason,
             resolution_required=bool(official_snapshot and record),
             existing_index_name=record.get("index_name") if record else None,
+            suggested_new_name=suggested_new_name,
         ))
 
     for server_name in sorted(_extract_mcp_server_names(snapshot)):
@@ -349,24 +364,25 @@ def build_repository_import_precheck(
             reason_code=reason,
         ))
 
-    for skill_name in _extract_skill_names(snapshot):
+    bundled_skill_names = _extract_bundled_skill_names(snapshot)
+    skill_suggestions = {
+        conflict["skill_name"]: conflict["suggested_new_name"]
+        for conflict in build_skill_import_conflicts(
+            bundled_skill_names, existing_skill_names, language=language
+        )
+    }
+    for skill_name in _extract_skill_names(snapshot, bundled_skill_names):
         available, reason = _check_skill_available(
             skill_name,
             existing_skill_names,
         )
-        suggested_new_name = None
-        if not available and reason == _REASON_SKILL_DUPLICATE:
-            suggested_new_name = generate_available_copy_skill_name(
-                skill_name,
-                existing_skill_names,
-            )
         items.append(RepositoryImportRequirementItem(
             type="skill",
             key=f"skill:{skill_name}",
             name=skill_name,
             available=available,
             reason_code=reason,
-            suggested_new_name=suggested_new_name,
+            suggested_new_name=skill_suggestions.get(skill_name),
         ))
 
     for key, tool_name, class_name, source in _extract_tools(snapshot):

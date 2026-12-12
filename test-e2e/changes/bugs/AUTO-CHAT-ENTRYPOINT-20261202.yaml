@@ -1,0 +1,34 @@
+schema_version: '1.0'
+change:
+  change_id: AUTO-CHAT-ENTRYPOINT-20261202
+  change_type: bugfix
+  bug_id: AUTO-CHAT-ENTRYPOINT-20261202
+  title: Preserve the scheduled task entrypoint on the first chat request
+  description: Determine whether the active Agent chat already has a server-issued conversation ID before applying entry routing.
+  observed_behavior: The Agent chat page treats its temporary draft identifier as an existing conversation and omits the automation entrypoint.
+  expected_behavior: A draft opened through Create in Chat sends the automation entrypoint on its first run and subsequent messages in the same conversation. Ordinary chat and unrelated saved conversations retain ordinary routing.
+  escaped_stage: D4
+  coverage_gap:
+    type: no_gap
+    description: PW-TASK-01 already checks the entrypoint on the actual first request. Add an earlier regression check using the real page and thread runtime.
+  feature_contract_changed: false
+  affected_features:
+    existing: [V5-PW-TASK-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [PW-TASK-01]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - frontend/tests/workbench/AgentChatDetailRequests.test.tsx
+    - frontend/tests/workbench/ConversationModelDrafts.test.ts
+    behaviors:
+    - An unsent Agent draft with a temporary remote identifier still receives the requested automation entrypoint.
+    - The conversation retains that entrypoint after the server issues its ID. Ordinary drafts and unrelated saved conversations retain ordinary routing.
+    reason: The page integration verifies the entry flag before the adapter runs. The adapter regression verifies the serialized entrypoint.
+  notes: Reuses the chat-automation-proposal-routing design and PW-TASK-01 AC-01. The HTTP and proposal confirmation contracts are unchanged.

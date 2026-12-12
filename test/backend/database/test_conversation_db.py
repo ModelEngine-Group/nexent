@@ -9,7 +9,11 @@ import pytest
 # Load concrete model classes before replacing the SQL expression constructors.
 import sqlalchemy.exc  # noqa: F401
 
+import infrastructure.rdb.conversation_admission_state  # noqa: F401
+import infrastructure.rdb.conversation_memory_completion  # noqa: F401
+import infrastructure.rdb.creator_history  # noqa: F401
 import infrastructure.rdb.agent_execution  # noqa: F401
+from infrastructure.rdb import conversation_message_write, conversation_projection
 from infrastructure.rdb.conversation_state import fail_streaming_assistant_messages
 
 
@@ -39,6 +43,7 @@ sa_mod.asc = MagicMock(name="asc")
 sa_mod.desc = MagicMock(name="desc")
 sa_mod.func = MagicMock(name="func")
 sa_mod.select = MagicMock(name="select")
+sa_mod.literal_column = MagicMock(name="literal_column")
 sa_mod.text = MagicMock(name="text")
 sa_mod.String = MagicMock(name="String")
 sa_mod.cast = MagicMock(name="cast")
@@ -448,9 +453,14 @@ def test_creation_workflow_cannot_switch_to_chat_in_place(monkeypatch, mock_sess
 
 
 @pytest.fixture(autouse=True)
-def reset_captured():
+def reset_captured(monkeypatch):
     """Reset captured SQLAlchemy values before each test."""
     _reset_captured()
+    monkeypatch.setattr(conversation_message_write, "insert", sa_mod.insert)
+    monkeypatch.setattr(conversation_projection, "insert", sa_mod.insert)
+    monkeypatch.setattr(conversation_projection, "select", sa_mod.select)
+    monkeypatch.setattr(conversation_projection, "func", sa_mod.func)
+    monkeypatch.setattr(conversation_message_write, "get_config_snapshot", _system_config_snapshot)
     yield
     _reset_captured()
 
@@ -1000,7 +1010,7 @@ def test_create_conversation_message_rejects_turn_limit(monkeypatch):
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_config_snapshot",
+        "infrastructure.rdb.conversation_message_write.get_config_snapshot",
         lambda: _system_config_snapshot(MAX_CONVERSATION_TURNS=1),
     )
     monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
@@ -1230,7 +1240,7 @@ def test_persist_assistant_run_batch_uses_one_transaction(monkeypatch):
     ctx.__exit__.return_value = None
     session_factory = MagicMock(return_value=ctx)
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         session_factory,
     )
 
@@ -1301,7 +1311,7 @@ def test_persist_assistant_run_batch_rejects_finalized_parent(monkeypatch):
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -1343,7 +1353,7 @@ def test_persist_assistant_run_batch_rejects_invalid_terminal_status(monkeypatch
     """Only terminal assistant states may be persisted."""
     session_factory = MagicMock()
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         session_factory,
     )
 
@@ -1363,7 +1373,7 @@ def test_persist_assistant_run_batch_rejects_missing_parent(monkeypatch):
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -1382,7 +1392,7 @@ def test_persist_assistant_run_batch_accepts_empty_output(monkeypatch):
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -1410,7 +1420,7 @@ def test_persist_assistant_run_batch_rejects_missing_search_unit(monkeypatch):
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -1431,7 +1441,7 @@ def test_persist_assistant_run_batch_rejects_missing_automation_unit(monkeypatch
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -1458,7 +1468,7 @@ def test_persist_assistant_run_batch_rejects_missing_automation_proposal(monkeyp
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -1505,7 +1515,7 @@ def test_persist_assistant_run_batch_normalizes_existing_skill_files(
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -1534,7 +1544,7 @@ def test_persist_assistant_run_batch_initializes_empty_proposal_task(monkeypatch
     ctx.__enter__.return_value = session
     ctx.__exit__.return_value = None
     monkeypatch.setattr(
-        "management.db.conversation.repository.get_db_session",
+        "infrastructure.rdb.conversation_projection.get_db_session",
         lambda: ctx,
     )
 
@@ -2013,12 +2023,14 @@ def test_get_conversation_list_page_supports_unpaginated_empty_result(
     session.execute.assert_called_once()
 
 
-@pytest.mark.parametrize("conversation_type, predicate", [
-    ("agent_chat", "is_not"),
-    ("workbench", "is_not"),
+@pytest.mark.parametrize("conversation_type, predicate, expected_calls", [
+    ("agent_chat", "is_not", 1),
+    # Workbench scope applies both is_workbench_history and
+    # ~is_standalone_nl2agent_history; each checks the config column.
+    ("workbench", "is_not", 2),
 ])
 def test_conversation_page_filters_origin_before_pagination(
-    monkeypatch, mock_session_ctx, conversation_type, predicate
+    monkeypatch, mock_session_ctx, conversation_type, predicate, expected_calls
 ):
     """The source predicate is applied in SQL so counts and pages stay scoped."""
     from management.db.conversation import repository as conversation_db
@@ -2054,7 +2066,9 @@ def test_conversation_page_filters_origin_before_pagination(
         limit=10, offset=5, conversation_type=conversation_type,
     )
 
-    getattr(column, predicate).assert_called_once_with(None)
+    predicate_mock = getattr(column, predicate)
+    assert predicate_mock.call_count == expected_calls
+    predicate_mock.assert_called_with(None)
     assert session.execute.call_count == 2
     assert result["items"] == []
     assert result["metadata"] == {

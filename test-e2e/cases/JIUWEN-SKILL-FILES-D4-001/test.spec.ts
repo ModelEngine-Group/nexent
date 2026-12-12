@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import { ChatPage } from "../../infra/automation/d4/pages/chat.page";
-import { journey, observeAgentRunBodies, readFixtureConfig } from "../../infra/automation/d4/runner/journey";
+import { FixtureUnavailableError, journey, observeAgentRunBodies, readFixtureConfig } from "../../infra/automation/d4/runner/journey";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -8,8 +8,24 @@ import { randomUUID } from "node:crypto";
 
 journey("JIUWEN-SKILL-FILES-D4-001", async ({ page, contract, expect }) => {
   const input = readFixtureConfig("NEXENT_SKILL_FILES_CONFIG");
+  if (!Array.isArray(input.model_ids) || input.model_ids.length !== 2
+      || !input.model_ids.every((id: unknown) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)
+      || new Set(input.model_ids).size !== 2) {
+    throw new FixtureUnavailableError("Bind two distinct saved Qwen and DeepSeek model IDs for the actual document runs.");
+  }
   const base = process.env.NEXENT_BASE_URL || "http://127.0.0.1:3000";
   const container = input.container || "nexent-config";
+  let sandbox: string;
+  try {
+    sandbox = execFileSync("docker", ["exec", input.runtime_container || "nexent-runtime", "sh", "-c",
+      'printf "%s:%s" "${NEXENT_SANDBOX_ENABLED-true}" "${NEXENT_SANDBOX_PROVIDER-docker}"'],
+      { encoding: "utf8", timeout: 15000, stdio: ["ignore", "pipe", "pipe"] });
+  } catch {
+    throw new FixtureUnavailableError("Cannot inspect the designated Runtime sandbox container.");
+  }
+  if (sandbox.trim().toLowerCase() !== "true:docker") {
+    throw new FixtureUnavailableError("The actual document runs require an enabled Docker Runtime sandbox.");
+  }
   const unique = randomUUID().replaceAll("-", "").slice(0, 12);
   const target = `/tmp/nexent_skill_files_${unique}`;
   const local = join(contract.caseDir, "private-state.json");
@@ -45,9 +61,11 @@ journey("JIUWEN-SKILL-FILES-D4-001", async ({ page, contract, expect }) => {
   const send=async(query:string,model:number)=>{
     await new ChatPage(page).selectBoundModel(model);
     await page.getByRole("textbox").last().fill(query);
-    const wire=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname==="/api/agent/run");
-    await page.getByRole("button",{name:"发送",exact:true}).click();
-    const response=await wire;expect(response.status()).toBe(200);
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/agent/run"),
+      page.getByRole("button", { name: "发送", exact: true }).click(),
+    ]);
+    expect(response.status()).toBe(200);
     const request=response.request().postDataJSON();expect(request.agent_id).toBe(state.agent_id);
     expect(request.agent_core).toBeUndefined();expect(request.model_id).toBe(model);
     const conversation=request.conversation_id??Number(response.headers()["conversation_id"]);
@@ -68,7 +86,12 @@ journey("JIUWEN-SKILL-FILES-D4-001", async ({ page, contract, expect }) => {
       await page.goto(`${base}/zh/newchat?agent_id=${state.agent_id}`);
       await expect(page.getByRole("textbox").last()).toBeVisible();
       const marker="SKILL_DOCX_"+unique+"_"+model;
-      const generated=await send(`帮我随便生成一个docx文件，简单写点内容就行。文件名为 skill_${model}.docx，正文包含验收编号${marker}。请实际生成并上传，最终回复下载链接和编号。`,model);
+      const generated=await send([
+        `生成 skill_${model}.docx，正文包含验收编号 ${marker}。`,
+        "先读取 docx Skill，再用沙箱实际创建文件。Python 的当前目录是 outputs，写文件时直接用文件名。",
+        "若要调用工作区脚本，请使用相对于工作区根目录的路径（例如 outputs/create_docx.js）。",
+        "生成后调用 upload_to_s3 上传同一个文件，最终回复工具返回的下载链接和验收编号。",
+      ].join("\n"),model);
       const calls=generated.events.filter(e=>e.type==="tool");
       expect(calls.some(e=>e.tool_name==="read_skill_md")).toBe(true);
       expect(calls.some(e=>e.tool_name==="nexent_execute_python")).toBe(true);

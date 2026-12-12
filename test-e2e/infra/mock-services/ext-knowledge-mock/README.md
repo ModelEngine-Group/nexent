@@ -131,7 +131,7 @@ all of it.
 | DataMate | `datamate-kb-001` 运行手册知识库, `datamate-kb-002` 产品文档库, `datamate-kb-003`…`021` (empty page fillers), `datamate-kb-graph` | 001/002 carry retrievable chunks |
 | Dify | `dify-ds-handbook` (Nexent Product Handbook), `dify-ds-faq` 常见问题 FAQ, plus `dify-ds-empty` / `-archive` / `-legacy` / `-unicode` (empty) | handbook / faq carry chunks |
 | RAGFlow | `ragflow-ds-main` (Main Corpus, 25 docs), `ragflow-ds-legal` 合规语料库 (8), `ragflow-ds-faq` (3), `ragflow-ds-legacy` (1), `ragflow-ds-empty` | main / legal / faq carry chunks |
-| iData | `space-alpha` → `idata-kb-alpha-1` 设备维护手册, `idata-kb-alpha-2` Safety Regulations; `space-beta` → `idata-kb-beta-1` 民航规章库 | All three carry chunks |
+| iData | `space-alpha` → 设备维护手册, Safety Regulations; `space-beta` → 民航规章库, test1 | test1 has zero documents and a creation timestamp. The other three have retrieval chunks. |
 | Haotian | 军事知识集 → `ht-ds-001` 装备手册 (+ a `null` entry the product maps to a default UUID), 民用知识集 → `ht-ds-101` 民航规章 | Both carry chunks |
 | AIDP | 25 KBs in the catalog (`aidp-kb-product` AIDP Product Handbook, `aidp-kb-api`, `aidp-kb-faq`, `aidp-kb-04`…`25`); the product lists only KBs registered in its own permission table, so register the ones a journey needs | `aidp-kb-product` carries the retrieval oracle (`AIDP产品介绍.pdf`); `aidp-kb-faq` is renamed at startup into the 政务服务与城市治理知识库 demo with 8 Chinese files |
 

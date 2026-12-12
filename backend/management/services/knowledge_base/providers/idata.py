@@ -283,6 +283,7 @@ def fetch_idata_datasets_impl(
                     "stats": {
                         "base_info": {
                             "doc_count": 10,
+                            "creation_date": 1746534291951,
                             "process_source": "iData"
                         }
                     }
@@ -348,6 +349,7 @@ def fetch_idata_datasets_impl(
             "stats": {
                 "base_info": {
                     "doc_count": file_count,
+                    "creation_date": knowledge_base.get("createTime"),
                     "process_source": "iData"
                 }
             }

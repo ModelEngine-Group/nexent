@@ -22,13 +22,14 @@ case:
   test_data:
     profile: real_smoke
     locale: zh
+    owned_docx_min_steps: 10
     viewport:
       width: 1440
       height: 1000
   steps:
   - order: 1
     action: Clone source agent and explicitly copy its authorized enabled Skill bindings
-      and configuration; publish Jiuwen.
+      and configuration. Give the owned clone at least ten steps for file generation, upload and final response, and publish Jiuwen.
     expected: Equivalent prompts, tools, selected outlets and docx authorization are
       verified; source is unchanged.
   - order: 2

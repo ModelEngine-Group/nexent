@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -57,13 +57,15 @@ function makeModels(count: number): ModelOption[] {
   }));
 }
 
-function renderList(models: ModelOption[]) {
+function renderList(models: ModelOption[], onCheck = vi.fn(), onDeleteSelected = vi.fn()) {
   return render(
     <TooltipProvider>
       <ModelLibraryList
         models={models}
         defaultSlotMap={{}}
-        onCheck={vi.fn()}
+        onCheck={onCheck}
+        onDeleteSelected={onDeleteSelected}
+        actions={<><button>添加模型</button><button>批量修改</button></>}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
       />
@@ -201,6 +203,90 @@ describe("ModelLibraryList adaptive pagination", () => {
   });
 });
 
+describe("ModelLibraryList batch connectivity", () => {
+  it("checks only selected models across pages and keeps checking after a failure", async () => {
+    const user = userEvent.setup();
+    const onCheck = vi.fn().mockRejectedValueOnce(new Error("Probe failed"));
+    const models = makeModels(9);
+    const onDeleteSelected = vi.fn();
+    renderList(models, onCheck, onDeleteSelected);
+
+    expect(screen.getByRole("checkbox", { name: "选择 Model 01" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "检测" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "选择 Model 01" }));
+    await user.click(screen.getByRole("button", { name: "下一页" }));
+    await user.click(
+      screen.getByRole("checkbox", { name: "modelConfig.list.selectPage" })
+    );
+    expect(screen.getByText("已选 2 个模型")).toBeInTheDocument();
+    const batch = screen.getByRole("button", { name: "检测" });
+    expect(Array.from(batch.parentElement!.querySelectorAll("button"), (button) => button.textContent))
+      .toEqual(["添加模型", "批量修改", "删除", "检测"]);
+    await user.click(within(batch.parentElement!).getByRole("button", { name: "删除" }));
+    expect(onDeleteSelected).toHaveBeenCalledWith([models[0], models[8]]);
+    expect(onCheck).not.toHaveBeenCalled();
+    await user.click(batch);
+
+    expect(onCheck.mock.calls.map(([name, type]) => [name, type])).toEqual([
+      ["Model 01", "llm"],
+      ["Model 09", "llm"],
+    ]);
+    await waitFor(() => expect(batch).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "上一页" }));
+    expect(
+      screen.getByRole("checkbox", { name: "选择 Model 01" })
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "选择 Model 02" })
+    ).not.toBeChecked();
+    await user.click(screen.getByRole("checkbox", { name: "选择 Model 01" }));
+    await user.click(screen.getByRole("button", { name: "下一页" }));
+    await user.click(screen.getByRole("checkbox", { name: "选择 Model 09" }));
+    expect(batch).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "选择 Model 09" })).toBeInTheDocument();
+  });
+
+  it("skips a running check, locks the batch while pending, and aborts on unmount", async () => {
+    const user = userEvent.setup();
+    const onCheck = vi.fn().mockImplementation(
+      (_name: string, _type: string, signal: AbortSignal) =>
+        new Promise<void>((resolve) => {
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        })
+    );
+    const models = makeModels(2);
+    models[1].connect_status = "detecting";
+    const { unmount } = renderList(models, onCheck);
+    await user.click(screen.getByRole("checkbox", { name: "选择 Model 02" }));
+    const batch = screen.getByRole("button", { name: "检测" });
+    expect(batch).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: "选择 Model 01" }));
+    await user.click(batch);
+    expect(batch).toBeDisabled();
+    expect(batch).toHaveAttribute("aria-busy", "true");
+    expect(onCheck).toHaveBeenCalledExactlyOnceWith(
+      "Model 01",
+      "llm",
+      expect.any(AbortSignal)
+    );
+    await act(async () => unmount());
+    expect(onCheck.mock.calls[0][2].aborted).toBe(true);
+  });
+});
+
+it("marks the display name separately from a shared upstream model name", () => {
+  const [first, second] = makeModels(2);
+  renderList([
+    { ...first, name: "shared-model", displayName: "shared-model" },
+    { ...second, name: "shared-model", displayName: "Other outlet" },
+  ]);
+
+  expect(screen.getAllByText("shared-model", { exact: true })).toHaveLength(3);
+  expect(
+    screen.getAllByTestId("model-display-name").map((name) => name.textContent)
+  ).toEqual(["shared-model", "Other outlet"]);
+});
+
 it.each([
   ["migrated" as const, true, "modelMigration.pending"],
   ["failed" as const, undefined, "modelMigration.failed"],
@@ -219,6 +305,7 @@ it.each([
           models={[model]}
           defaultSlotMap={{}}
           onCheck={vi.fn()}
+          onDeleteSelected={vi.fn()}
           onEdit={edit}
           onDelete={vi.fn()}
         />

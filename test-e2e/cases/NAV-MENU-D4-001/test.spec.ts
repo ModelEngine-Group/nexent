@@ -43,7 +43,9 @@ scenario("[NAV-MENU-D4-001] permitted children retain actual navigation without 
     return json(route, defaultApiBody(route));
   });
   await page.route("**/api/tenant_config/deployment_version", (route) => json(route, { deployment_version: "speed", app_version: "test", status: "success", enable_agent_workbench: false }));
-  await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "navigation-fixture", tenant_id: "navigation-tenant", user_email: "navigation@nexent.test", user_role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessibleRoutes: ["/agents", "/newchat", "/agent-space"] } } }));
+  await page.route("**/locales/zh/custom.json", (route) => json(route, { homeTitle: "Nexent", aboutConfig: "open" }));
+  await page.route("**/locales/en/custom.json", (route) => json(route, { homeTitle: "Nexent", aboutConfig: "open" }));
+  await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "navigation-fixture", tenant_id: "navigation-tenant", user_email: "navigation@nexent.test", user_role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessiblePages: ["/agents", "/newchat", "/resource-space"] } } }));
   await page.route("**/api/memory/config/load", (route) => json(route, { MEMORY_SWITCH: "N" }));
   await page.route("**/api/groups/list", (route) => json(route, { data: [], total: 0 }));
   await page.route("**/api/agent/list/page?*", (route) => json(route, { items: [], pagination: { page: 1, page_size: 10, total: 0, total_pages: 0 } }));
@@ -53,10 +55,12 @@ scenario("[NAV-MENU-D4-001] permitted children retain actual navigation without 
   await expect(agents).toBeVisible();
   await expect(agents).toHaveAttribute("aria-current", "page");
   await expect(nav.getByRole("button", { name: labels["sidebar.agentDev"], exact: true })).toHaveCount(0);
-  await expect(nav.getByRole("button", { name: labels["sidebar.resourceSpace"], exact: true })).toHaveCount(0);
+  await expect(nav.getByRole("button", { name: labels["sidebar.resourceSpace"], exact: true })).toBeVisible();
   await expect(nav.getByRole("button", { name: labels["sidebar.modelConfig"], exact: true })).toHaveCount(0);
-  await expect(nav.getByRole("button", { name: labels["sidebar.agentSpace"], exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: labels["notifications.bell.label"], exact: true })).toHaveCount(0);
+  // The retired personal agent view renders no sidebar button for a stale
+  // authorized /agent-space entry.
+  await expect(nav.getByRole("button", { name: labels["sidebar.agentSpace"], exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: labels["notifications.bell.label"], exact: true })).toBeVisible();
   const footer = nav.locator("xpath=following-sibling::div");
   await expect(footer.locator(".ant-dropdown-trigger")).toBeVisible();
   await nav.getByRole("button", { name: labels["sidebar.startChat"], exact: true }).click();
@@ -74,7 +78,9 @@ for (const locale of ["zh", "en"]) {
     const json = (route, body) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
     await page.route("**/api/**", (route) => json(route, defaultApiBody(route)));
     await page.route("**/api/tenant_config/deployment_version", (route) => json(route, { deployment_version: "speed", app_version: "test", status: "success", enable_agent_workbench: true }));
-    await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "navigation-fixture", tenant_id: "navigation-tenant", user_email: "navigation@nexent.test", user_role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessibleRoutes: ["/", "/agents", "/newchat", "/workbench"] } } }));
+    await page.route("**/locales/zh/custom.json", (route) => json(route, { homeTitle: "Nexent", aboutConfig: "open" }));
+  await page.route("**/locales/en/custom.json", (route) => json(route, { homeTitle: "Nexent", aboutConfig: "open" }));
+  await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "navigation-fixture", tenant_id: "navigation-tenant", user_email: "navigation@nexent.test", user_role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessiblePages: ["/", "/agents", "/newchat", "/workbench"] } } }));
     await page.route("**/api/memory/config/load", (route) => json(route, { MEMORY_SWITCH: "N" }));
   await page.route("**/api/groups/list", (route) => json(route, { data: [], total: 0 }));
     await page.route("**/api/agent/list/page?*", (route) => json(route, { items: [], pagination: { page: 1, page_size: 10, total: 0, total_pages: 0 } }));
@@ -104,14 +110,16 @@ scenario("[NAV-MENU-D4-001] account menu replaces bars and switches language on 
     return json(route, { ...await response.json(), aboutConfig: "open" });
   });
   await page.route("**/api/tenant_config/deployment_version", (route) => json(route, { deployment_version: "speed", app_version: "v2.6.0", status: "success", enable_agent_workbench: false }));
-  await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "navigation-fixture", tenant_id: "navigation-tenant", user_email: "navigation@nexent.test", user_role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessibleRoutes: ["/agents", "/newchat", "/agent-space"] } } }));
+  await page.route("**/locales/zh/custom.json", (route) => json(route, { homeTitle: "Nexent", aboutConfig: "open" }));
+  await page.route("**/locales/en/custom.json", (route) => json(route, { homeTitle: "Nexent", aboutConfig: "open" }));
+  await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "navigation-fixture", tenant_id: "navigation-tenant", user_email: "navigation@nexent.test", user_role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessiblePages: ["/agents", "/newchat", "/resource-space"] } } }));
   await page.route("**/api/memory/config/load", (route) => json(route, { MEMORY_SWITCH: "N" }));
   await page.route("**/api/groups/list", (route) => json(route, { data: [], total: 0 }));
   await page.route("**/api/monitoring/status", (route) => json(route, { code: 0, data: { telemetry_enabled: true, dashboard_url: "https://monitoring.nexent.test", dashboard_allowed_roles: ["SPEED"] } }));
   await page.route("**/api/repository/**", (route) => json(route, { items: [], pagination: { page: 1, page_size: 10, total: 0, total_pages: 0 } }));
   await page.route("**/api/tag-libraries**", (route) => json(route, []));
   await page.route("**/api/agent/list/page?*", (route) => json(route, { items: [], pagination: { page: 1, page_size: 10, total: 0, total_pages: 0 } }));
-  await page.goto(`${baseUrl}/zh/agent-space`);
+  await page.goto(`${baseUrl}/zh/resource-space`);
   await expect(page.locator(".ant-layout-header, .ant-layout-footer")).toHaveCount(0);
   const button = page.getByRole("button", { name: text["accountMenu.open"], exact: true });
   await button.click();
@@ -187,7 +195,7 @@ scenario("[NAV-MENU-D4-001] account menu replaces bars and switches language on 
   await english.hover();
   await expectReferenceColor(english.locator('xpath=ancestor::li[1]'), 'background-color', 'lab(94.1288% -2.23359 -10.9012)');
   await english.click();
-  await expect(page).toHaveURL(/\/en\/agent-space$/);
+  await expect(page).toHaveURL(/\/en\/resource-space$/);
   expect((await page.context().cookies()).find(cookie => cookie.name === "NEXT_LOCALE")?.value).toBe("en");
   await expect(page.locator(".ant-layout-header, .ant-layout-footer")).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 720 });
@@ -211,9 +219,9 @@ scenario("[NAV-MENU-D4-001] hover rail overlays content and holds account popup"
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.route("**/api/**", (route) => json(route, defaultApiBody(route)));
   await page.route("**/locales/en/common.json", (route) => json(route, { ...text, "sidebar.knowledgeBaseConfig": longLabel }));
-  await page.route("**/locales/*/custom.json", (route) => json(route, { ...brandConfig, productName: longBrand }));
+  await page.route("**/locales/*/custom.json", (route) => json(route, { ...brandConfig, homeTitle: longBrand }));
   await page.route("**/api/tenant_config/deployment_version", (route) => json(route, { deployment_version: "speed", app_version: "v2.6.0", status: "success" }));
-  await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "hover-fixture", tenant_id: "hover-tenant", user_email: "hover@nexent.test", user_role: "SPEED", role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessibleRoutes: ["/agents", "/models", "/knowledges", "/agent-space", "/skill-space", "/resource-manage"] } } }));
+  await page.route("**/api/user/current_user_info", (route) => json(route, { data: { user: { user_id: "hover-fixture", tenant_id: "hover-tenant", user_email: "hover@nexent.test", user_role: "SPEED", role: "SPEED", auth_provider: "local", group_ids: [], permissions: [], accessiblePages: ["/agents", "/models", "/knowledges", "/resource-space", "/resource-manage"] } } }));
   await page.route("**/api/groups/list", (route) => json(route, { data: [], total: 0 }));
   await page.route("**/api/tag-libraries**", (route) => json(route, []));
   await page.route("**/api/monitoring/status", (route) => {
@@ -222,7 +230,7 @@ scenario("[NAV-MENU-D4-001] hover rail overlays content and holds account popup"
   });
   await page.route("**/api/repository/**", (route) => json(route, { items: [], pagination: { total: 0, page: 1, page_size: 10, total_pages: 0 } }));
   await page.route("**/api/agent/list/page?*", (route) => json(route, { items: [], pagination: { total: 0, page: 1, page_size: 10, total_pages: 0 } }));
-  await page.goto(`${baseUrl}/en/agent-space`);
+  await page.goto(`${baseUrl}/en/knowledges`);
   const rail = page.locator('[data-sidebar-expanded]');
   const divider = rail.locator('[data-sidebar-divider]');
   const checkDivider = async () => {
@@ -260,7 +268,7 @@ scenario("[NAV-MENU-D4-001] hover rail overlays content and holds account popup"
   await expect(brand).toHaveCSS('font-weight', '700');
   await expect(brand).toHaveCSS('margin-left', '0px');
   const logoGap = await brand.evaluate(el => el.getBoundingClientRect().left - el.parentElement.querySelector('img').getBoundingClientRect().right);
-  expect(logoGap).toBe(4);
+  expect(logoGap).toBe(2);
   await expect(rail.locator("img")).toHaveCSS("width", "40px");
   await expect(rail.locator("img")).toHaveCSS("height", "40px");
   await expect(brand).toHaveCSS('white-space', 'nowrap');
@@ -285,7 +293,7 @@ scenario("[NAV-MENU-D4-001] hover rail overlays content and holds account popup"
     expect(gap).toBe(8);
   }
   await expect(rail.locator('[aria-current="page"] svg')).toHaveCSS('color', 'rgb(38, 115, 229)');
-  await expect(rail.getByRole('button', { name: text['sidebar.skillSpace'], exact: true }).locator('svg')).toHaveClass(/lucide-sparkles/);
+  await expect(rail.getByRole('button', { name: text['sidebar.resourceSpace'], exact: true }).locator('svg')).toHaveClass(/lucide-globe/);
   await expect(rail.getByRole('button', { name: text['sidebar.resourceManage'], exact: true }).locator('svg')).toHaveClass(/lucide-folder-cog/);
   const account = page.getByRole('button', { name: text['accountMenu.open'], exact: true });
   await expect(account).toHaveCSS('cursor', 'pointer');
@@ -381,6 +389,13 @@ journey("NAV-MENU-D4-001", async ({ page, contract }) => {
     await page.goto("about:blank");
     await page.unrouteAll({ behavior: "wait" });
     await page.context().clearCookies();
+    // The session gate reads the BFF expires-at cookie; mocked scenarios must
+    // seed it or the app stays unauthenticated behind the welcome modal.
+    await page.context().addCookies([{
+      name: "nexent_token_expires_at",
+      value: String(Math.floor(Date.now() / 1000) + 3600),
+      url: baseUrl,
+    }]);
     // The audited assertion executes the complete scenario, including its boundary guards.
     await contract.step(contract.expectedIds("steps")[index], async () => {
       await contract.assertion(contract.expectedIds("assertions")[index], async () => {

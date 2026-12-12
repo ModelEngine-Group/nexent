@@ -49,7 +49,7 @@ test('UT-FE-AUTO-4DE990B773C33378 landing selection initializes its new thread b
   const start = src.indexOf('const handleAgentSelectedFromLanding');
   const end = src.indexOf('const handleAgentSwitched', start);
   assert.ok(start >= 0 && end > start);
-  assertOrdered(src.slice(start, end), ['shouldRestoreAgentRef.current = true', 'await onAgentSelected(agent)'], 'landing delegation');
+  assertOrdered(src.slice(start, end), ['shouldRestoreAgentRef.current = false', 'await onAgentSelected(agent)'], 'landing delegation');
   const calls: string[] = [];
   let selected = 'previous';
   const thread = {

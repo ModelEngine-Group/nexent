@@ -8,19 +8,50 @@ import re
 import unicodedata
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from fastmcp.server.dependencies import get_http_request
-from nexent.core.agent_names import validate_agent_name
 from pydantic import (
-    BaseModel, ConfigDict, Field, StrictBool, StringConstraints,
-    ValidationError, field_validator, model_validator,
+    BaseModel, ConfigDict, Field,
+    ValidationError,
 )
 
 from contracts.errors.exceptions import AgentDraftEditError, UnauthorizedError
-from contracts.nl2agent_resources import MAX_REQUIREMENTS
+from contracts.nl2agent_resource_tools import (
+    INSTALLED_RESOURCE_SOURCES,
+    MAX_REQUIREMENT_CLARIFICATION_QUESTIONS as MAX_REQUIREMENT_CLARIFICATION_QUESTIONS,
+    MAX_RESOURCE_REQUIREMENTS_PER_SEARCH as MAX_RESOURCE_REQUIREMENTS_PER_SEARCH,
+    NL2A_SUBTYPES as NL2A_SUBTYPES,
+    UNINSTALLED_RESOURCE_SOURCES,
+    InstalledResourceBindingPayload as InstalledResourceBindingPayload,
+    RequirementClarificationOption as RequirementClarificationOption,
+    RequirementClarificationPayload as RequirementClarificationPayload,
+    RequirementClarificationQuestion,
+    SuggestedResourceInstallationPayload as SuggestedResourceInstallationPayload,
+    build_nl2a_wrapper as build_nl2a_wrapper,
+    KnowledgeBaseRecommendation as KnowledgeBaseRecommendation,
+    RecommendResourcesInput as RecommendResourcesInput,
+    RecommendResourcesOutput as RecommendResourcesOutput,
+    RecommendedResource as RecommendedResource,
+    ResourceCandidate as ResourceCandidate,
+    ResourceInstallationOption as ResourceInstallationOption,
+    ResourceRequirement as ResourceRequirement,
+    ResourceSearchOutput as ResourceSearchOutput,
+    ResourceToolError as ResourceToolError,
+    SearchInstalledResourcesInput as SearchInstalledResourcesInput,
+    SearchUninstalledResourcesInput as SearchUninstalledResourcesInput,
+    _dump_resource_search_input_error as _dump_resource_search_input_error,
+    _dump_resource_tool_error as _dump_resource_tool_error,
+)
+from infrastructure.nl2agent_draft_fields import (
+    AgentDraftFields as AgentDraftFields,
+    SaveAgentDraftFieldsError as SaveAgentDraftFieldsError,
+    SaveAgentDraftFieldsInput as SaveAgentDraftFieldsInput,
+    SaveAgentDraftFieldsSuccess as SaveAgentDraftFieldsSuccess,
+    serialize_agent_draft_save_result as _serialize_agent_draft_save_result,
+)
+from infrastructure.nl2agent_tool_scope import NL2AgentToolScope as NL2AgentToolScope
 from infrastructure.nl2agent_tool_config import (
     NL2A_WRAPPER_DESCRIPTION,
     SAVE_AGENT_DRAFT_FIELDS_DESCRIPTION,
@@ -136,7 +167,6 @@ NL2AGENT_RESOURCE_PENDING_HEADER = "X-Nexent-NL2Agent-Resource-Confirmation-Pend
 NL2AGENT_RUN_ID_HEADER = "X-Nexent-NL2Agent-Run-ID"
 NL2AGENT_CONVERSATION_ID_HEADER = "X-Nexent-NL2Agent-Conversation-ID"
 NL2AGENT_RECEIPT_KEY = "nexent.nl2agent.receipt"
-MAX_RESOURCE_REQUIREMENTS_PER_SEARCH = MAX_REQUIREMENTS
 RESOURCE_REQUIREMENT_LIMIT_DESCRIPTION = (
     f"Use at most {MAX_RESOURCE_REQUIREMENTS_PER_SEARCH} requirements per search. "
     "If the batch exceeds the limit, ask the user to split the request or narrow its scope."
@@ -154,446 +184,6 @@ RECOMMEND_RESOURCES_DESCRIPTION = (
     f"unchanged to {NL2A_WRAPPER_NAME} with the matching installation or binding subtype."
 )
 NL2AGENT_MCP_TOOL_META = {"nexent_internal": True}
-MAX_REQUIREMENT_CLARIFICATION_QUESTIONS = 5
-_NL2AGENT_PROMPT_FIELDS = frozenset(
-    {
-        "prompt",
-        "greeting_message",
-        "example_questions",
-    }
-)
-_NL2AGENT_DRAFT_SYNC_FIELDS = frozenset(
-    {"name", "display_name", "description", "enable_protocol_repair_retry", *_NL2AGENT_PROMPT_FIELDS}
-)
-NL2A_SUBTYPES = Literal[
-    "requirement_clarification",
-    "suggested_resource_installation",
-    "installed_resource_binding",
-]
-
-INSTALLED_RESOURCE_SOURCES = frozenset(
-    {"LOCAL_TOOL", "MCP_TOOL", "INSTALLED_SKILL"}
-)
-UNINSTALLED_RESOURCE_SOURCES = frozenset(
-    {
-        "NEXENT_OFFICIAL_SKILL",
-        "TENANT_SKILL_REPOSITORY",
-        "TENANT_MCP_REPOSITORY",
-    }
-)
-
-
-class ResourceRequirement(BaseModel):
-    """One capability requirement shared by the phase-two search tools."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    requirement_id: str = Field(min_length=1, max_length=100)
-    query: str = Field(min_length=1, max_length=500)
-    resource_name_hint: str | None = Field(default=None, max_length=200)
-    search_terms: list[str] = Field(default_factory=list, max_length=8)
-
-    @model_validator(mode="after")
-    def validate_search_terms(self) -> "ResourceRequirement":
-        normalized = [
-            unicodedata.normalize("NFKC", term).casefold().strip()
-            for term in self.search_terms
-        ]
-        if any(not term for term in normalized) or len(normalized) != len(set(normalized)):
-            raise ValueError("search_terms must be non-empty and unique")
-        return self
-
-
-class ResourceCandidate(BaseModel):
-    """Frozen common output boundary for resource discovery."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    candidate_ref: str = Field(min_length=1)
-    resource_type: Literal["tool", "skill", "mcp_server"]
-    source: Literal[
-        "LOCAL_TOOL",
-        "MCP_TOOL",
-        "INSTALLED_SKILL",
-        "NEXENT_OFFICIAL_SKILL",
-        "TENANT_SKILL_REPOSITORY",
-        "TENANT_MCP_REPOSITORY",
-    ]
-    name: str = Field(min_length=1)
-    description: str = ""
-    requirement_ids: list[str] = Field(min_length=1)
-    score: float = Field(ge=0, le=1)
-    knowledge_queries: list[str] = Field(default_factory=list, max_length=32)
-
-    @model_validator(mode="after")
-    def validate_requirement_ids(self) -> "ResourceCandidate":
-        if len(self.requirement_ids) != len(set(self.requirement_ids)):
-            raise ValueError("requirement_ids must be unique")
-        return self
-
-
-class SearchInstalledResourcesInput(BaseModel):
-    """Frozen input for installed Tool/Skill discovery (implemented in PR2)."""
-
-    model_config = ConfigDict(extra="forbid")
-    requirements: list[ResourceRequirement] = Field(
-        min_length=1, max_length=MAX_RESOURCE_REQUIREMENTS_PER_SEARCH
-    )
-
-    @model_validator(mode="after")
-    def validate_requirement_ids(self) -> "SearchInstalledResourcesInput":
-        requirement_ids = [item.requirement_id for item in self.requirements]
-        if len(requirement_ids) != len(set(requirement_ids)):
-            raise ValueError("requirement_id values must be unique")
-        return self
-
-
-class SearchUninstalledResourcesInput(BaseModel):
-    """Frozen input for tenant-visible installable resource discovery."""
-
-    model_config = ConfigDict(extra="forbid")
-    requirements: list[ResourceRequirement] = Field(
-        min_length=1, max_length=MAX_RESOURCE_REQUIREMENTS_PER_SEARCH
-    )
-    exclude_refs: list[str] = Field(default_factory=list, max_length=100)
-
-    @model_validator(mode="after")
-    def validate_identifiers(self) -> "SearchUninstalledResourcesInput":
-        requirement_ids = [item.requirement_id for item in self.requirements]
-        if len(requirement_ids) != len(set(requirement_ids)):
-            raise ValueError("requirement_id values must be unique")
-        if (
-            len(self.exclude_refs) != len(set(self.exclude_refs))
-            or any(not ref.strip() for ref in self.exclude_refs)
-        ):
-            raise ValueError("exclude_refs must be non-empty and unique")
-        return self
-
-
-class ResourceSearchOutput(BaseModel):
-    """Frozen successful output shared by both resource search tools."""
-
-    model_config = ConfigDict(extra="forbid")
-    status: Literal["success"] = "success"
-    candidates: list[ResourceCandidate]
-    uncovered_requirement_ids: list[str]
-
-
-class RecommendResourcesInput(BaseModel):
-    """Frozen input for resolving selected candidates into card data (PR2)."""
-
-    model_config = ConfigDict(extra="forbid")
-    candidates: list[ResourceCandidate] = Field(min_length=1, max_length=12)
-    recommended_refs: list[str] = Field(default_factory=list, max_length=12)
-
-    @model_validator(mode="after")
-    def validate_refs(self) -> "RecommendResourcesInput":
-        candidate_refs = [candidate.candidate_ref for candidate in self.candidates]
-        if len(candidate_refs) != len(set(candidate_refs)):
-            raise ValueError("candidate_ref values must be unique")
-        if len(self.recommended_refs) != len(set(self.recommended_refs)):
-            raise ValueError("recommended_refs must be unique")
-        if not set(self.recommended_refs).issubset(candidate_refs):
-            raise ValueError("recommended_refs must be a subset of candidates")
-        return self
-
-
-class ResourceInstallationOption(BaseModel):
-    """One verified installation path for an installable resource."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    option_id: str = Field(min_length=1)
-    label: str = Field(min_length=1)
-    form_kind: Literal[
-        "SKILL_CONFIG",
-        "MCP_REMOTE",
-        "MCP_CONTAINER",
-    ]
-    config: dict[str, Any] | list[dict[str, Any]]
-
-
-class KnowledgeBaseRecommendation(BaseModel):
-    """Canonical authorized knowledge metadata and its provider binding value."""
-
-    model_config = ConfigDict(extra="forbid")
-    id: str
-    binding_value: str
-    name: str
-    score: float = Field(ge=0, le=1)
-
-
-class RecommendedResource(BaseModel):
-    """Frozen card-facing resource detail boundary (implemented in PR2)."""
-
-    model_config = ConfigDict(extra="forbid")
-    candidate: ResourceCandidate
-    recommendation: Literal["recommended", "optional"]
-    is_bound: bool = False
-    knowledge_recommendations: list[KnowledgeBaseRecommendation] = Field(default_factory=list)
-    knowledge_bound_values: list[str] = Field(default_factory=list)
-    form_kind: Literal[
-        "TOOL_CONFIG",
-        "SKILL_CONFIG",
-        "MCP_REMOTE",
-        "MCP_CONTAINER",
-    ]
-    config: dict[str, Any] | list[dict[str, Any]]
-    installation_options: list[ResourceInstallationOption] = Field(
-        default_factory=list
-    )
-    default_option_id: str | None = None
-
-    @model_validator(mode="after")
-    def validate_installation_options(self) -> "RecommendedResource":
-        option_ids = [option.option_id for option in self.installation_options]
-        if len(option_ids) != len(set(option_ids)):
-            raise ValueError("installation option IDs must be unique")
-        if self.installation_options:
-            if self.default_option_id not in set(option_ids):
-                raise ValueError("default_option_id must reference an option")
-        elif self.default_option_id is not None:
-            raise ValueError("default_option_id requires installation options")
-        return self
-
-
-class RecommendResourcesOutput(BaseModel):
-    """Frozen successful recommend-resources output (implemented in PR2)."""
-
-    model_config = ConfigDict(extra="forbid")
-    status: Literal["success"] = "success"
-    resources: list[RecommendedResource]
-
-
-class ResourceToolError(BaseModel):
-    """Stable non-sensitive error shared by PR2 resource tools."""
-
-    model_config = ConfigDict(extra="forbid")
-    status: Literal["error"] = "error"
-    code: Literal[
-        "invalid_requirements",
-        "requirements_limit_exceeded",
-        "resource_search_failed",
-        "invalid_candidates",
-        "resource_not_found",
-        "resource_not_visible",
-        "resource_resolution_failed",
-        "agent_context_mismatch",
-        "agent_not_found",
-        "agent_not_draft",
-        "agent_deleted",
-        "agent_read_only",
-        "unauthorized",
-    ]
-    retryable: bool
-    candidates: list[ResourceCandidate] = Field(default_factory=list)
-    resources: list[RecommendedResource] = Field(default_factory=list)
-    uncovered_requirement_ids: list[str] = Field(default_factory=list)
-
-
-class InstalledResourceBindingPayload(BaseModel):
-    """Verified NL2A payload for the installed-resource binding card."""
-
-    model_config = ConfigDict(extra="forbid")
-    subtype: Literal["installed_resource_binding"] = "installed_resource_binding"
-    agent_id: int = Field(gt=0)
-    resources: list[RecommendedResource] = Field(max_length=12)
-
-    @model_validator(mode="after")
-    def validate_installed_sources(self) -> "InstalledResourceBindingPayload":
-        if any(
-            resource.candidate.source not in INSTALLED_RESOURCE_SOURCES
-            or resource.installation_options
-            for resource in self.resources
-        ):
-            raise ValueError("binding resources must already be installed")
-        return self
-
-
-class SuggestedResourceInstallationPayload(BaseModel):
-    """Verified NL2A payload for the per-resource installation card."""
-
-    model_config = ConfigDict(extra="forbid")
-    subtype: Literal["suggested_resource_installation"] = (
-        "suggested_resource_installation"
-    )
-    agent_id: int = Field(gt=0)
-    resources: list[RecommendedResource] = Field(min_length=1, max_length=12)
-
-    @model_validator(mode="after")
-    def validate_installable_sources(
-        self,
-    ) -> "SuggestedResourceInstallationPayload":
-        if any(
-            resource.candidate.source not in UNINSTALLED_RESOURCE_SOURCES
-            or not resource.installation_options
-            for resource in self.resources
-        ):
-            raise ValueError("installation resources must be installable")
-        return self
-
-
-class AgentDraftFields(BaseModel):
-    """Whitelisted partial fields accepted by the database draft tool."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    name: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
-        default=None,
-        min_length=1,
-        max_length=100,
-        description="A valid Python identifier, not a Python keyword; no fixed suffix is required.",
-    )
-    display_name: str | None = Field(default=None, min_length=1, max_length=100)
-    description: str | None = None
-    enable_protocol_repair_retry: StrictBool | None = None
-    prompt: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
-        default=None,
-        description="Complete Agent instructions: responsibilities, constraints, tool-use rules and necessary few-shot.",
-    )
-    greeting_message: str | None = None
-    example_questions: list[str] | None = Field(
-        default=None, max_length=6, description="Array of suggested question strings; not a newline-delimited string."
-    )
-
-    @field_validator("name")
-    @classmethod
-    def validate_name_as_runtime_identifier(cls, value: str) -> str:
-        """Match backend import and runtime identifier rules without trimming names."""
-        return validate_agent_name(value)
-
-    @model_validator(mode="before")
-    @classmethod
-    def reject_explicit_null(cls, value: Any) -> Any:
-        if isinstance(value, dict):
-            null_fields = [key for key, item in value.items() if item is None]
-            if null_fields:
-                raise ValueError("agent draft fields cannot be null")
-        return value
-
-    @model_validator(mode="after")
-    def reject_empty_patch(self) -> "AgentDraftFields":
-        if not self.model_fields_set:
-            raise ValueError("agent draft fields cannot be empty")
-        return self
-
-
-class SaveAgentDraftFieldsInput(BaseModel):
-    """Frozen input model for existing-draft persistence."""
-
-    model_config = ConfigDict(extra="forbid")
-    agent_id: int = Field(gt=0)
-    fields: AgentDraftFields
-
-
-class SaveAgentDraftFieldsSuccess(BaseModel):
-    """Stable success result returned by save_agent_draft_fields."""
-
-    model_config = ConfigDict(extra="forbid")
-    status: Literal["success"] = "success"
-    agent_id: int = Field(gt=0)
-    created: Literal[False] = False
-    updated_fields: list[str]
-
-    @model_validator(mode="after")
-    def validate_updated_fields(self) -> "SaveAgentDraftFieldsSuccess":
-        if (
-            not self.updated_fields
-            or len(self.updated_fields) != len(set(self.updated_fields))
-            or any(
-                field_name not in _NL2AGENT_DRAFT_SYNC_FIELDS
-                for field_name in self.updated_fields
-            )
-        ):
-            raise ValueError("updated_fields must be non-empty, unique draft fields")
-        return self
-
-
-class SaveAgentDraftFieldsError(BaseModel):
-    """Stable non-sensitive error returned by save_agent_draft_fields."""
-
-    model_config = ConfigDict(extra="forbid")
-    status: Literal["error"] = "error"
-    agent_id: int | None = None
-    created: Literal[False] = False
-    updated_fields: list[str] = Field(default_factory=list)
-    code: Literal[
-        "invalid_agent_fields",
-        "policy_clarification_required",
-        "resource_confirmation_required",
-        "agent_not_found",
-        "agent_not_draft",
-        "agent_deleted",
-        "agent_read_only",
-        "agent_context_mismatch",
-        "draft_save_failed",
-        "agent_name_already_set",
-        "agent_name_duplicate",
-        "agent_display_name_immutable",
-        "draft_fields_incomplete",
-        "prompt_fields_incomplete",
-        "unauthorized",
-    ]
-    retryable: bool
-
-
-class RequirementClarificationOption(BaseModel):
-    """One selectable answer in a clarification question."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    option_id: str = Field(min_length=1, max_length=100)
-    label: str = Field(min_length=1, max_length=300)
-
-
-class RequirementClarificationQuestion(BaseModel):
-    """One schema-driven clarification question rendered by the old frontend."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    question_id: str = Field(min_length=1, max_length=100)
-    question_type: Literal["single_choice", "multiple_choice", "text"]
-    title: str = Field(min_length=1, max_length=500)
-    required: bool = True
-    options: list[RequirementClarificationOption] = Field(default_factory=list)
-    allow_other: bool = True
-    other_input_expanded: bool = True
-
-    @model_validator(mode="before")
-    @classmethod
-    def apply_question_type_defaults(cls, value: Any) -> Any:
-        if isinstance(value, dict) and value.get("question_type") == "text":
-            normalized = dict(value)
-            normalized.setdefault("allow_other", False)
-            normalized.setdefault("other_input_expanded", False)
-            return normalized
-        return value
-
-    @model_validator(mode="after")
-    def validate_options(self) -> "RequirementClarificationQuestion":
-        if self.question_type == "text":
-            if self.options:
-                raise ValueError("text clarification questions cannot have options")
-            if self.allow_other or self.other_input_expanded:
-                raise ValueError(
-                    "text clarification questions cannot allow other answers"
-                )
-        elif not self.options:
-            raise ValueError("choice clarification questions require options")
-        elif not self.allow_other or not self.other_input_expanded:
-            raise ValueError(
-                "choice clarification questions require expanded other input"
-            )
-        return self
-
-
-class RequirementClarificationPayload(BaseModel):
-    """NL2A payload for the PR1 clarification card."""
-
-    model_config = ConfigDict(extra="forbid")
-    subtype: Literal["requirement_clarification"] = "requirement_clarification"
-    agent_id: int = Field(gt=0)
-    questions: list[RequirementClarificationQuestion] = Field(
-        min_length=1,
-        max_length=MAX_REQUIREMENT_CLARIFICATION_QUESTIONS,
-    )
 
 
 class InstalledMcpToolRecommendation(BaseModel):
@@ -628,82 +218,11 @@ class SearchInstalledMcpToolsErrorObservation(BaseModel):
     retryable: Literal[True] = True
 
 
-def build_nl2a_wrapper(
-    subtype: NL2A_SUBTYPES,
-    agent_id: int,
-    resource_result: dict[str, Any] | RecommendResourcesOutput | None = None,
-    questions: list[RequirementClarificationQuestion] | None = None,
-) -> str:
-    """Fill the JSON template selected by subtype and return its wrapper."""
-
-    if subtype == "requirement_clarification":
-        if questions is None:
-            raise ValueError("requirement_clarification requires questions")
-        output = RequirementClarificationPayload(
-            agent_id=agent_id,
-            questions=questions,
-        ).model_dump(mode="json")
-    elif subtype in {
-        "suggested_resource_installation",
-        "installed_resource_binding",
-    }:
-        if agent_id is None or resource_result is None:
-            raise ValueError(
-                f"{subtype} requires agent_id and resource_result"
-            )
-        verified = RecommendResourcesOutput.model_validate(resource_result)
-        if subtype == "installed_resource_binding" and not verified.resources:
-            return json.dumps(
-                {
-                    "status": "success",
-                    "subtype": subtype,
-                    "agent_id": agent_id,
-                    "binding_required": False,
-                    "resources": [],
-                },
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
-        payload_model = (
-            SuggestedResourceInstallationPayload
-            if subtype == "suggested_resource_installation"
-            else InstalledResourceBindingPayload
-        )
-        output = payload_model(
-            agent_id=agent_id, resources=verified.resources
-        ).model_dump(mode="json")
-    else:
-        raise ValueError(f"unsupported nl2a subtype: {subtype}")
-
-    return _serialize_nl2a_payload(output)
-
-
-def _serialize_nl2a_payload(output: BaseModel | dict[str, Any]) -> str:
-    payload = (
-        output.model_dump(mode="json")
-        if isinstance(output, BaseModel)
-        else output
-    )
-    serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    return f"<nl2a>\n{serialized}\n</nl2a>\nNL2A payload generated."
-
-
 from infrastructure.nl2agent_tool_config import create_nl2agent_mcp_tool_configs
 
 
 class AgentContextMismatchError(Exception):
     """The model supplied an Agent ID that conflicts with trusted run context."""
-
-
-@dataclass(frozen=True)
-class NL2AgentToolScope:
-    agent_id: int
-    user_id: str
-    tenant_id: str
-    policy_clarification: bool
-    run_id: str = ""
-    conversation_id: str = ""
-    resource_pending: bool = False
 
 
 _tool_scope: ContextVar[NL2AgentToolScope | None] = ContextVar("nl2agent_tool_scope", default=None)
@@ -854,30 +373,6 @@ async def search_installed_mcp_tools(keywords: list[str]) -> dict[str, Any]:
             recommendations=recommendations,
         )
     )
-
-
-def _dump_resource_tool_error(
-    code: str,
-    *,
-    retryable: bool,
-) -> dict[str, Any]:
-    return ResourceToolError(
-        code=code,
-        retryable=retryable,
-    ).model_dump(mode="json")
-
-
-def _dump_resource_search_input_error(error: ValidationError) -> dict[str, Any]:
-    """Report an oversized batch without echoing any submitted requirement text."""
-    if any(
-        issue["type"] == "too_long" and issue["loc"] == ("requirements",)
-        for issue in error.errors(include_input=False)
-    ):
-        return {
-            **_dump_resource_tool_error("requirements_limit_exceeded", retryable=False),
-            "max_requirements": MAX_RESOURCE_REQUIREMENTS_PER_SEARCH,
-        }
-    return _dump_resource_tool_error("invalid_requirements", retryable=False)
 
 
 async def search_installed_resources(
@@ -1123,48 +618,6 @@ async def nl2a_wrapper(
     )
 
 
-def _serialize_agent_draft_save_result(
-    result: SaveAgentDraftFieldsSuccess | SaveAgentDraftFieldsError,
-    attempted_fields: list[str] | None = None,
-) -> str:
-    payload = result.model_dump(mode="json")
-    serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    if isinstance(result, SaveAgentDraftFieldsSuccess):
-        state_payload = {
-            "event": "agent_draft_fields_saved",
-            "agent_id": result.agent_id,
-            "updated_fields": payload["updated_fields"],
-        }
-        state = json.dumps(
-            state_payload,
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
-        return f"{serialized}\n<nl2a_state>{state}</nl2a_state>"
-
-    prompt_fields = sorted(
-        set(attempted_fields or [])
-        & _NL2AGENT_PROMPT_FIELDS
-    )
-    if (
-        isinstance(result, SaveAgentDraftFieldsError)
-        and isinstance(result.agent_id, int)
-        and result.agent_id > 0
-        and prompt_fields
-    ):
-        state = json.dumps(
-            {
-                "event": "prompt_generation_failed",
-                "agent_id": result.agent_id,
-                "failed_fields": prompt_fields,
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
-        return f"{serialized}\n<nl2a_state>{state}</nl2a_state>"
-    return serialized
-
-
 async def save_agent_draft_fields(
     agent_id: int,
     fields: dict[str, Any],
@@ -1199,7 +652,6 @@ async def save_agent_draft_fields(
 
     try:
         from management.services.agent.nl2agent import (
-            Nl2AgentCompletionError,
             Nl2AgentDraftSaveError,
             save_agent_draft_fields_impl,
         )

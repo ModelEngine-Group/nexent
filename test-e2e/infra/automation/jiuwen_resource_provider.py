@@ -27,12 +27,26 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 
+from fastmcp.server.middleware import Middleware
+
+
 state = {"requests": [], "script_calls": 0, "model_calls": 0, "mcp_calls": 0, "saw_skill": False, "tools": [], "messages": []}
 mcp = FastMCP("jiuwen-local-fixture")
+other_mcp = FastMCP("jiuwen-other-fixture")
+
+
+class CaptureArguments(Middleware):
+    async def on_call_tool(self, context, call_next):
+        state["mcp_arguments"] = dict(context.message.arguments)
+        return await call_next(context)
+
+
+mcp.add_middleware(CaptureArguments())
 
 
 @mcp.tool(name="multiply-values")
-async def multiply(a: int, b: int, user_id: str | None = None, payload: dict[str, Any] | None = None) -> int:
+async def multiply(a: int, b: int, user_id: str | None = None, payload: dict[str, Any] | None = None,
+                   style: dict[str, Any] | None = None, mode: str = "a", project_id: str | None = None) -> int:
     state["mcp_calls"] += 1
     state["user_id"] = user_id
     state["payload"] = payload
@@ -194,7 +208,7 @@ async def completions(request: Request):
                "nested": [[], {}, None, {"value": None}, False, 0, ""]}
     chain = [
         ("add", {"a": 2, "b": 3}),
-        ("multiply", {"a": 5, "b": 99, "payload": payload}),
+        ("multiply", {"a": 5, "b": 99, "payload": payload, "mode": "a"}),
         ("read_skill_md", {"skill_name": "fixture_skill"}),
         ("run_skill_script", {"skill_name": "fixture_skill", "script_path": "scripts/hello.py"}),
     ]
@@ -206,10 +220,22 @@ async def completions(request: Request):
         )}))
     text_mode = not body.get("tools")
     if "BLOCK_MCP_MARKER" in json.dumps(messages):
-        chain = [("multiply", {"a": 999, "b": 4})]
+        chain = [("multiply", {"a": 999, "b": 4, "mode": "a"})]
     if "PARALLEL_MARKER" in json.dumps(messages):
         chain = [("parallel_executor", {"tasks": [{"tool_name": "add", "arguments": {"a": 2, "b": 3}},
-                   {"tool_name": "multiply", "arguments": {"a": 5, "b": 99, "payload": payload}}]})]
+                   {"tool_name": "multiply", "arguments": {"a": 5, "b": 99, "payload": payload, "mode": "a"}}]})]
+    if "METADATA_MCP_MARKER" in json.dumps(messages):
+        marker = '<runtime_metadata trust="untrusted-data">'
+        current_task = next(
+            part["text"]
+            for message in messages if message["role"] == "user"
+            for part in (message["content"] if isinstance(message["content"], list)
+                         else [{"text": message["content"]}])
+            if "METADATA_MCP_MARKER" in part.get("text", "")
+        )
+        assert marker in current_task, "The model's current user message must contain runtime metadata"
+        metadata = json.loads(current_task.split(marker, 1)[1].split("</runtime_metadata>", 1)[0])
+        chain[1][1]["project_id"] = metadata["project_id"]
     if text_mode:
         completed = sum("historical_tool_result" in str(message.get("content", "")) for message in messages)
         remaining = chain[completed:]
@@ -277,11 +303,31 @@ async def status(request):
 
 
 mcp_app = mcp.http_app(path="/mcp")
+other_mcp_app = other_mcp.http_app(path="/other-mcp")
+
+
+class CaptureMcpHeaders:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] == "POST" and scope["path"] in {"/mcp", "/other-mcp"}:
+            value = dict(scope["headers"]).get(b"x-trace-id")
+            requests = state.setdefault("mcp_trace_headers", {})
+            requests.setdefault(scope["path"], []).append(value.decode("ascii") if value is not None else None)
+        await self.app(scope, receive, send)
 
 
 @asynccontextmanager
 async def lifespan(app):
-    async with mcp_app.lifespan(app):
+    tools = await mcp.get_tools()
+    parameters = tools["multiply-values"].parameters
+    parameters["properties"]["style"].pop("default", None)
+    parameters["oneOf"] = [
+        {"properties": {"mode": {"const": "a"}}},
+        {"properties": {"mode": {"const": "b"}, "style": {"default": None}}},
+    ]
+    async with mcp_app.lifespan(app), other_mcp_app.lifespan(app):
         yield
 
 
@@ -289,7 +335,8 @@ app = Starlette(routes=[Route("/v1/chat/completions", completions, methods=["POS
                         Route("/parallel-remote/{group}", parallel_remote, methods=["POST"]),
                         Route("/quality-agent", quality_agent, methods=["POST"]),
                         Route("/quality-inputs/{name}", quality_input),
-                        Route("/state", status), Mount("/", app=mcp_app)], lifespan=lifespan)
+                        Route("/state", status), *other_mcp_app.routes, Mount("/", app=mcp_app)], lifespan=lifespan)
+app.add_middleware(CaptureMcpHeaders)
 
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=int(sys.argv[1]), log_level="warning", timeout_graceful_shutdown=1)

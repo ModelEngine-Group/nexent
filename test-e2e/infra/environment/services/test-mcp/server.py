@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Deterministic Streamable HTTP MCP server for the isolated daily stack."""
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastmcp import FastMCP
 
@@ -45,6 +48,14 @@ def deterministic_add(left: int, right: int) -> int:
     """Return the exact sum of two integers."""
     result = left + right
     _record("deterministic_add", {"left": left, "right": right}, result)
+    return result
+
+
+@mcp.tool
+def get_current_date() -> str:
+    """Return the current calendar date in the acceptance time zone."""
+    result = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    _record("get_current_date", {}, result)
     return result
 
 

@@ -242,14 +242,18 @@ def _normalize_aidp_doc(raw: Dict[str, Any]) -> Dict[str, Any]:
     out = dict(raw)
     out["created_at"] = _timestamp_or_iso(_first_reported(raw, _CREATED_AT_KEYS))
     out["updated_at"] = _timestamp_or_iso(_first_reported(raw, _UPDATED_AT_KEYS))
-    # AIDP lists ``file_name`` without the extension and reports the extension
-    # in ``file_type``; retrieval filters on the extension-bearing
-    # ``original_file_name``. Keep the upstream field when it is present.
+    # AIDP may list ``file_name`` without the extension and report the
+    # extension in ``file_type``; retrieval filters on the extension-bearing
+    # ``original_file_name``. Keep the upstream field when present, and do not
+    # append a second suffix when ``file_name`` already carries one.
     if not out.get("original_file_name"):
         name = str(out.get("file_name") or "").strip()
         file_type = str(out.get("file_type") or "").strip()
         if name:
-            out["original_file_name"] = f"{name}.{file_type}" if file_type else name
+            has_suffix = "." in name.rsplit("/", 1)[-1]
+            out["original_file_name"] = (
+                name if has_suffix or not file_type else f"{name}.{file_type}"
+            )
     return out
 
 
@@ -1369,14 +1373,14 @@ def retry_aidp_docs_impl(
     server_url: str,
     api_key: str,
     kds_id: str,
-    file_uuids: List[str],
+    retry_file_info: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
     """Retry one or more failed AIDP knowledge files using the documented array body."""
     normalized_url = _validate_params(server_url, api_key)
     headers = _aidp_headers(api_key)
     retry_path = f"{_get_list_path()}/{kds_id}/KnowledgeFiles/Retry"
     retry_url = urljoin(f"{normalized_url}/", retry_path)
-    logger.info("Retrying %d AIDP documents for KB %s", len(file_uuids), kds_id)
+    logger.info("Retrying %d AIDP documents for KB %s", len(retry_file_info), kds_id)
 
     try:
         client = http_client_manager.get_sync_client(
@@ -1388,7 +1392,7 @@ def retry_aidp_docs_impl(
             lambda: client.post(
                 retry_url,
                 headers=headers,
-                json={"retry_file_info": [{"file_uuid": uuid} for uuid in file_uuids]},
+                json={"retry_file_info": retry_file_info},
             ),
             context=f"retry-docs:{kds_id}",
         )

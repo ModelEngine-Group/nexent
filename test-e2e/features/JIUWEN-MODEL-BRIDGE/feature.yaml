@@ -15,8 +15,9 @@ feature:
     description: Native or registered controlled-text protocol is fixed per run; complete authorized calls execute
       once and actual results return to the same Jiuwen loop.
   - rule_id: JIUWEN-MODEL-BRIDGE-RULE-003
-    description: Partial streams, invalid responses and cancellation fail without incomplete tool execution, retries
-      multiplying or resource leaks.
+    description: Rejected responses never execute tools. The bridge may request one response correction for eligible
+      incomplete streams or invalid execution blocks. Only a complete corrected response may succeed. Persistent
+      invalidity, unknown finish reasons and cancellation do not multiply attempts or leak resources.
   - rule_id: JIUWEN-MODEL-BRIDGE-RULE-004
     description: Identical repeated stream usage is idempotent and counted once; conflicting usage still fails without
       replay.

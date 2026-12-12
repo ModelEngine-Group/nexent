@@ -4,7 +4,11 @@ implementations:
 - framework: pytest
   file: test.py
   selector: REL-AUTO-1FAFCA5A681580F5
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: Runtime and Management lifecycle coverage uses case-owned collaborators.
+acceptance_bindings:
+  AC-RUNTIME-SHUTDOWN: [test_runtime_lifespan_graceful_shutdown_order]
+  AC-STREAM-TIMEOUT: [test_runtime_lifespan_graceful_shutdown_order, test_stream_shutdown_cancels_owned_task_and_reports_pending]
+  AC-SCHEDULER-SHUTDOWN: [test_management_owns_scheduler_lifecycle]
 preparation:
   families: []
   anchors: false

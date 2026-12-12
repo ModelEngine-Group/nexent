@@ -22,23 +22,18 @@ import {
   Star,
   MessageSquarePlus,
 } from "lucide-react";
-import { usePublishedAgentList } from "@/hooks/agent/usePublishedAgentList";
-import { useConversationAgentHistory } from "@/hooks/chat/useConversationAgentHistory";
+import { useAgentDiscovery } from "@/hooks/agent/useAgentDiscovery";
 import { useRouter } from "next/navigation";
-import type { PublishedAgent, Agent } from "@/types/agentConfig";
+import type { AgentDiscoveryTab, PublishedAgent } from "@/types/agentConfig";
 import { getAgentIcon } from "@/lib/chat/agentIconUtils";
 import { useTranslation } from "react-i18next";
+import {
+  readSessionRecentAgentIds,
+  RECENT_AGENT_IDS_KEY,
+} from "./recent-agent-ids";
 
 const LAST_USED_AGENT_KEY = "nexent_last_used_agent_id";
-const RECENT_AGENT_IDS_KEY = "nexent_recent_agent_ids";
 const FAVORITE_AGENT_IDS_KEY = "nexent_favorite_agent_ids";
-
-type LandingTab = "all" | "recent" | "favorites";
-
-function getLastUsedAgentId(): number | null {
-  if (typeof window === "undefined") return null;
-  return parseInt(sessionStorage.getItem(LAST_USED_AGENT_KEY) || "0");
-}
 
 function setLastUsedAgentId(agentId: number): void {
   if (typeof window === "undefined") return;
@@ -68,81 +63,49 @@ export const AgentLandingPage: FC<AgentLandingPageProps> = ({
   const antdLocale = i18n.language?.startsWith("zh") ? antdZhCn : antdEnUs;
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(12);
-  const [activeTab, setActiveTab] = useState<LandingTab>("all");
+  const [activeTab, setActiveTab] = useState<AgentDiscoveryTab>("all");
   const [favoriteIds, setFavoriteIds] = useState<number[]>([]);
   const [recentIds, setRecentIds] = useState<number[]>([]);
 
-  const { filteredAgents, isLoading, search, updateSearch } =
-    usePublishedAgentList();
-  const { data: conversations } = useConversationAgentHistory();
-
+  const [search, setSearch] = useState("");
+  const [querySearch, setQuerySearch] = useState("");
+  const normalizedSearch = search.trim();
+  useEffect(() => {
+    if (normalizedSearch === querySearch) return;
+    const timeout = window.setTimeout(
+      () => setQuerySearch(normalizedSearch),
+      250
+    );
+    return () => window.clearTimeout(timeout);
+  }, [normalizedSearch, querySearch]);
   useEffect(() => {
     setFavoriteIds(readIdList(window.localStorage, FAVORITE_AGENT_IDS_KEY));
-    setRecentIds(readIdList(window.sessionStorage, RECENT_AGENT_IDS_KEY));
+    setRecentIds(readSessionRecentAgentIds());
   }, []);
-
   const favoriteIdSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
-
-  const publishedAgents = useMemo(
-    () => filteredAgents as unknown as PublishedAgent[],
-    [filteredAgents]
+  const { data, isLoading, isError, refetch } = useAgentDiscovery(
+    {
+      tab: activeTab,
+      page,
+      pageSize,
+      search: querySearch,
+      agentIds:
+        activeTab === "favorites"
+          ? favoriteIds
+          : activeTab === "recent"
+            ? recentIds
+            : undefined,
+    },
+    normalizedSearch === querySearch
   );
-
-  // Agents that have had conversations, ordered most recent first.
-  const historyAgentIds = useMemo(() => {
-    const seen = new Set<number>();
-    const ordered: number[] = [];
-    for (const conversation of conversations ?? []) {
-      const id = conversation.agent_id;
-      if (typeof id === "number" && !seen.has(id)) {
-        seen.add(id);
-        ordered.push(id);
-      }
-    }
-    return ordered;
-  }, [conversations]);
-
-  const usedAgentIds = useMemo(() => {
-    // Session-started conversations may not be in the fetched history yet.
-    const merged: number[] = [];
-    const seen = new Set<number>();
-    for (const id of [...recentIds, ...historyAgentIds]) {
-      if (!seen.has(id)) {
-        seen.add(id);
-        merged.push(id);
-      }
-    }
-    return merged;
-  }, [recentIds, historyAgentIds]);
-
-  const tabFilteredAgents = useMemo(() => {
-    if (activeTab === "favorites") {
-      return publishedAgents.filter((agent) =>
-        favoriteIdSet.has(agent.agent_id)
-      );
-    }
-    if (activeTab === "recent") {
-      // Agents with conversation history, most recent first.
-      return usedAgentIds
-        .map(
-          (id) => publishedAgents.find((agent) => agent.agent_id === id) ?? null
-        )
-        .filter((agent): agent is PublishedAgent => agent !== null);
-    }
-    return publishedAgents;
-  }, [activeTab, publishedAgents, favoriteIdSet, usedAgentIds]);
-
-  const totalCount = tabFilteredAgents.length;
-  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
-
-  const pageAgents = useMemo(
-    () => tabFilteredAgents.slice((page - 1) * pageSize, page * pageSize),
-    [tabFilteredAgents, page, pageSize]
-  );
+  const pageAgents = data?.items ?? [];
+  const totalCount = data?.total ?? 0;
 
   useEffect(() => {
-    setPage(1);
-  }, [activeTab, search, pageSize]);
+    if (data && page > Math.max(1, Math.ceil(data.total / pageSize))) {
+      setPage(Math.max(1, Math.ceil(data.total / pageSize)));
+    }
+  }, [data, page, pageSize]);
 
   const toggleFavorite = useCallback((agentId: number) => {
     setFavoriteIds((prev) => {
@@ -183,25 +146,14 @@ export const AgentLandingPage: FC<AgentLandingPageProps> = ({
   };
 
   const handleSearchChange = (value: string) => {
-    updateSearch(value);
+    setSearch(value);
+    setPage(1);
   };
 
   const handleTabChange = (key: string) => {
-    setActiveTab(key as LandingTab);
+    setActiveTab(key as AgentDiscoveryTab);
+    setPage(1);
   };
-
-  if (isLoading) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
-          <p className="text-sm text-muted-foreground">
-            {t("chat.chat.loadingAgents")}
-          </p>
-        </div>
-      </div>
-    );
-  }
 
   const tabItems = [
     { key: "all", label: t("chat.agentLanding.tabAll") },
@@ -230,6 +182,7 @@ export const AgentLandingPage: FC<AgentLandingPageProps> = ({
       <div className="w-[360px] max-w-full">
         <Input
           value={search}
+          maxLength={256}
           onChange={(event) => handleSearchChange(event.target.value)}
           placeholder={t("chat.agentLanding.searchPlaceholderName")}
           prefix={
@@ -238,7 +191,16 @@ export const AgentLandingPage: FC<AgentLandingPageProps> = ({
         />
       </div>
 
-      {pageAgents.length > 0 ? (
+      {isLoading || normalizedSearch !== querySearch ? (
+        <p role="status">{t("chat.chat.loadingAgents")}</p>
+      ) : isError ? (
+        <div role="alert">
+          <p>{t("agentConfig.agents.publishedListFetchFailed")}</p>
+          <button type="button" onClick={() => void refetch()}>
+            {t("chat.threadList.retry")}
+          </button>
+        </div>
+      ) : pageAgents.length > 0 ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {pageAgents.map((agent) => (
             <AgentCard
@@ -270,7 +232,7 @@ export const AgentLandingPage: FC<AgentLandingPageProps> = ({
             pageSizeOptions={[10, 12, 20, 50]}
             className="[&_.ant-pagination-options]:!contents [&_.ant-pagination-options>.ant-select]:!order-first [&_.ant-pagination-options>.ant-select]:!mx-2 [&_.ant-pagination-options-quick-jumper]:!order-last [&_.ant-pagination-options-quick-jumper]:!ml-2"
             onChange={(nextPage, nextPageSize) => {
-              setPage(nextPage);
+              setPage(nextPageSize === pageSize ? nextPage : 1);
               setPageSize(nextPageSize);
             }}
           />
@@ -377,7 +339,7 @@ function AgentCard({
 }
 
 interface EmptyStateProps {
-  activeTab: LandingTab;
+  activeTab: AgentDiscoveryTab;
 }
 
 function EmptyState({ activeTab }: EmptyStateProps) {

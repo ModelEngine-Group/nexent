@@ -31,6 +31,7 @@ export interface WorkbenchSessionConfig {
 export interface WorkbenchCapabilityPreview {
   agent_id: number;
   version_no: number;
+  display_name?: string;
   default_skill_mounts: WorkbenchSkillMount[];
   default_skill_resources?: Array<{
     skill_id: number;

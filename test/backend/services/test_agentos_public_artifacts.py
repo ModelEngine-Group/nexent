@@ -10,6 +10,7 @@ import pytest
 from starlette.responses import StreamingResponse
 
 from contracts.agentos import AgentResume
+from infrastructure.agent_output.agentos_events import _present_observer
 from management.services.agent import agentos_events as events
 
 RUN_ID = "a" * 32
@@ -34,8 +35,8 @@ def frame(kind, content):
 async def test_public_artifact_frame_normalizes_names_and_discards_foreign_items(signer):
     items = [None, {"object_name": FOREIGN}, {"object_name": OWN, "file_name": "folder/report.txt",
              "size": 42, "mime_type": "text/plain", "presigned_url": "expired"}]
-    data, failed = await events._present_observer(
-        frame("file_artifact", json.dumps({"artifacts": items})), SimpleNamespace(run_id=RUN_ID), "actor",
+    data, failed = await _present_observer(
+        frame("file_artifact", json.dumps({"artifacts": items})), SimpleNamespace(run_id=RUN_ID), "actor", events._sign_outputs,
     )
     assert failed is False
     payload = json.loads(data.removeprefix(b"data: "))
@@ -55,7 +56,7 @@ async def test_public_artifact_frame_normalizes_names_and_discards_foreign_items
 ])
 async def test_public_observer_rejects_invalid_or_internal_frames(data, error, signer):
     with pytest.raises(ValueError, match=error):
-        await events._present_observer(data, SimpleNamespace(run_id=RUN_ID), "actor")
+        await _present_observer(data, SimpleNamespace(run_id=RUN_ID), "actor", events._sign_outputs)
     signer.assert_not_awaited()
 
 

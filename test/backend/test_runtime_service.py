@@ -148,8 +148,8 @@ class TestMainServiceModuleIntegration:
         "root": {"level": "INFO", "handlers": []},
     }
 
-    def test_logging_configuration_wires_runtime_and_model_call_categories(self):
-        """Both logging call sites must request the model_call category.
+    def test_logging_configuration_wires_model_calls_and_interface_errors(self):
+        """Both logging call sites must enable model and interface diagnostics.
 
         Model-layer loggers are routed to nexent_model_call.log only when the
         service passes categories=["runtime", "model_call"]; dropping it would
@@ -159,7 +159,7 @@ class TestMainServiceModuleIntegration:
         root = logging.getLogger()
         saved_handlers = list(root.handlers)
         saved_level = root.level
-        expected_call = call(categories=["runtime", "model_call"])
+        expected_call = call(categories=["runtime", "model_call"], interface_error_service="runtime")
         try:
             with patch(
                 'backend.http.logging.get_uvicorn_logging_config',
@@ -174,7 +174,7 @@ class TestMainServiceModuleIntegration:
             root.handlers[:] = saved_handlers
             root.setLevel(saved_level)
 
-        assert mock_get_config.call_args_list.count(expected_call) == 2
+        assert mock_get_config.call_args_list == [expected_call, expected_call]
         mock_configure_es.assert_called_once_with()
         assert mock_uvicorn_run.call_args.kwargs["log_config"] is self.RUNTIME_LOGGING_CONFIG
 

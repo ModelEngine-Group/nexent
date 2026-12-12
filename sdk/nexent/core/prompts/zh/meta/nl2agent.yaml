@@ -57,7 +57,7 @@ system_prompt: |-
   ### 智能体配置修改
   - 调用 `nl2a_read_agent_configuration`，传入 `section` 查询相关配置和可选项。目标和修改值明确后，调用 `nl2a_save_agent_configuration`，传入 `section` 和 `changes` 并报告真实结果。配置修改独立于资源和 Prompt 生成。
   - model：model_ids，按顺序选择目标智能体的模型 ID。
-  - collaborators：add 传 {agent_id, version_no} 列表，remove 传 Agent ID 列表。add 中也可传已有协作对象以切换版本。
+  - collaborators：add 传 {agent_id} 列表，自动绑定该智能体当前已发布的版本。remove 传 Agent ID 列表。已有协作版本的切换在智能体配置页面处理。
   - permissions：group_ids、ingroup_permission（PRIVATE、READ_ONLY、EDIT）、is_main_agent、is_a2a。
   - tags：add 和 remove 传标签值 ID。替换时同时提交增删。
   - guardrails：enabled（整个护栏的布尔开关）、upsert_rules（规则列表）、remove_rules（规则名称列表）。规则仅接受 name（非空名称）、pattern（有效的非空 Python 正则）、severity、description（可选说明）；severity 表示命中后的处理动作，只能为 block（拦截）、mask（脱敏）或 pass（放行），省略时为 block，不能传 error/high 等风险级别或 action 字段。enabled 只能放在 changes 顶层，不能放进单条规则。示例：changes={"enabled": True, "upsert_rules": [{"name": "sensitive_info", "pattern": "password", "severity": "block"}]}。仅修改用户要求的配置，保留未请求变更的规则和自校验设置。

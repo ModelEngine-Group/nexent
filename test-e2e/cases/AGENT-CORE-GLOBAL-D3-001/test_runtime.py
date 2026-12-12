@@ -156,7 +156,6 @@ def test_global_creator_stdout_cannot_open_an_interactive_card(monkeypatch, prot
 @pytest.mark.parametrize("protocol", ["native", "text"])
 def test_global_creator_native_mcp_card_and_history(monkeypatch, protocol):
     from unittest.mock import AsyncMock
-    from fastapi import FastAPI
     from langchain_core.tools import StructuredTool
     from starlette.responses import StreamingResponse
 
@@ -167,13 +166,12 @@ def test_global_creator_native_mcp_card_and_history(monkeypatch, protocol):
     from infrastructure.rdb.client import get_db_session
     from management.db.models import ConversationMessageUnit
     from jiuwen_output_runtime import context_database
-    from management.api.agent import nl2agent_callback as callback_api
     from management.db.conversation.repository import create_conversation, get_conversation_history
     from management.services.agent import creator_run, nl2agent_receipts
     from management.services.conversation.creator_checkpoints import checkpoint_creator_stream
     from management.services.conversation.service import get_conversation_history_service, save_message
-    from model_controls.runtime import serve_fixture
     from nexent.core.agents.contracts.config import ToolConfig
+    from runtime.agentos import nl2agent_draft_tools
 
     actor = ServicePrincipal("owner", "spike-tenant")
     payload = PreparedAgentCreatorRun.model_validate({
@@ -224,14 +222,10 @@ def test_global_creator_native_mcp_card_and_history(monkeypatch, protocol):
 
     monkeypatch.setattr(core_policy, "NEXENT_AGENT_CORE", "jiuwen")
     monkeypatch.setattr(environment, "JWT_SECRET", "core-fixture-agentos-key")
-    monkeypatch.setattr(callback_api, "execute_nl2agent_tool", execute)
-    callback = FastAPI()
-    callback.include_router(callback_api.router, prefix="/api")
-    with serve_fixture(callback) as url:
-        monkeypatch.setattr(prepared_agent_creator, "MANAGEMENT_AGENTOS_URL", url)
-        info, state, output = asyncio.run(run_worker(monkeypatch, protocol, "creator_mcp", configure_run=configure))
-        assert len(state["requests"]) == 1, output
-        assert called == ["wrapper"] and effects == []
+    monkeypatch.setattr(nl2agent_draft_tools, "execute_draft_tool", execute)
+    info, state, output = asyncio.run(run_worker(monkeypatch, protocol, "creator_mcp", configure_run=configure))
+    assert len(state["requests"]) == 1, output
+    assert called == ["wrapper"] and effects == []
     assert info.run_result.status == "completed" and info.run_result.end_reason == "awaiting_input"
     assert info.run_result.error is None
 

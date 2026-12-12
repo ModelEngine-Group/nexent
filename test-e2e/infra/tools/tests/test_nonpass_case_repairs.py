@@ -3,6 +3,7 @@
 import importlib.util
 import ast
 import json
+import runpy
 import subprocess
 import sys
 from contextlib import asynccontextmanager
@@ -15,6 +16,57 @@ import httpx
 
 REPO = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(REPO / 'test-e2e/infra/automation'))
+
+
+def test_jiuwen_sandbox_requires_a_successful_result_owned_by_each_child():
+    probe = REPO / "test-e2e/cases/JIUWEN-CONCURRENCY-D3-001/deployed_probe.py"
+    definition = next(
+        node for node in ast.parse(probe.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.FunctionDef) and node.name == "successful_sandbox_children"
+    )
+    names = {}
+    exec(compile(ast.Module(body=[definition], type_ignores=[]), str(probe), "exec"), names)
+    sandbox_children = names["successful_sandbox_children"]
+    children = {"first", "second"}
+    calls = [
+        {"type": "tool", "tool_name": "nexent_execute_python", "tool_call_id": "a", "invocation_id": "first"},
+        {"type": "tool", "tool_name": "nexent_execute_block", "tool_call_id": "b", "invocation_id": "second"},
+        {"type": "tool", "tool_name": "nexent_execute_python", "tool_call_id": "c", "invocation_id": None},
+    ]
+    logged = [
+        {"type": "execution_logs", "tool_call_id": "a", "is_error": False},
+        {"type": "execution_logs", "tool_call_id": "b", "is_error": True},
+        {"type": "execution_logs", "tool_call_id": "c", "is_error": False},
+    ]
+    assert not sandbox_children(calls, children)
+    assert sandbox_children(calls + logged, children) == {"first"}
+    logged[1]["is_error"] = False
+    assert sandbox_children(calls + logged, children) == children
+
+
+@pytest.mark.parametrize("probe_timeout", [False, True])
+def test_jiuwen_resource_probe_preserves_evidence_without_removing_live_state(monkeypatch, tmp_path, probe_timeout):
+    case = REPO / "test-e2e/cases/JIUWEN-RESOURCES-D3-003/test_deployed.py"
+    fixture = tmp_path / "fixture.json"
+    fixture.write_text('{"container": "isolated-config"}', encoding="utf-8")
+    monkeypatch.setenv("NEXENT_RESOURCE_ACCEPTANCE_CONFIG", str(fixture))
+    monkeypatch.setenv("RESULT_DIR", str(tmp_path))
+    calls = []
+
+    def docker(command, **kwargs):
+        calls.append(command)
+        if command[1] == "exec" and "-w" in command:
+            if probe_timeout:
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            return subprocess.CompletedProcess(command, 1, stdout="")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    expected = subprocess.TimeoutExpired if probe_timeout else AssertionError
+    with pytest.raises(expected):
+        runpy.run_path(str(case))["test_deployed_resource_acceptance"]()
+    assert any(cmd[1] == "cp" and cmd[-2].endswith("/.") for cmd in calls)
+    assert any(cmd[1] == "exec" and "-c" in cmd for cmd in calls) == (not probe_timeout)
 
 
 @pytest.mark.parametrize('status,message,valid', [
@@ -262,7 +314,7 @@ def test_case_mcp_binding_routes_all_consumers_and_restores_their_originals():
     fixture = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'runtime_fixture')
     call = next(node for node in ast.walk(fixture) if isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Name) and node.func.id == '_bind_case_mcp')
-    assert {node.id for node in call.args[2:]} == {'agent_preparation'}
+    assert {node.id for node in call.args[2:]} == {'mcp_addressing', 'mcp_execution'}
 
 
 @pytest.mark.asyncio
@@ -279,7 +331,8 @@ async def test_faf_uses_canonical_prompt_and_checks_both_snapshots(monkeypatch, 
     @asynccontextmanager
     async def draft(identity, *, name_prefix, **kwargs):
         ident = len(drafts) + 1
-        body = {'agent_id': ident, 'name': name_prefix.replace('-', '_'), 'display_name': name_prefix}
+        body = {'agent_id': ident, 'name': name_prefix.replace('-', '_'), 'display_name': name_prefix,
+                'model_ids': kwargs.get('model_ids', [23])}
         drafts[ident] = {**body, 'prompt': ''}
         yield ident, body
 
@@ -323,6 +376,7 @@ async def test_faf_uses_canonical_prompt_and_checks_both_snapshots(monkeypatch, 
         assert cleaned == [1]
     else:
         fixtures = await faf.prepare_faf_agents(identity, 'FAF-D3-001')
+        assert {fixture['model_id'] for fixture in fixtures.values()} == {23}
         assert len(writes) == 4
         assert readbacks == [(ident, version) for ident in range(1, 5) for version in (0, 1)]
         assert writes[0]['prompt'] == faf.PROMPTS['pure']

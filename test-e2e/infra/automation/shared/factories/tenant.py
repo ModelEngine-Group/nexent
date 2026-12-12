@@ -5,10 +5,12 @@ Credentials are memory-only. Shared users.yaml and anchor tenants are untouched.
 This factory is deliberately not an arbitrary resource-cleanup proxy: callers
 must not register resources under temporary identities for a later process.
 """
+import asyncio
 from contextlib import asynccontextmanager
 from functools import wraps
 import inspect
 import secrets
+import time
 import uuid
 
 from shared.auth import sign_in, sign_in_credentials
@@ -33,7 +35,15 @@ async def delete_isolated_user(api, tenant_id, user_id):
 
 
 async def delete_isolated_tenant(api, tenant_id):
-    deleted = await api.delete(f'/tenants/{tenant_id}')
+    # After a D5 service restart Runtime may still be warming up; the product
+    # reports that as 503/504 before any local cascade runs, so retry through
+    # the transient window instead of orphaning the owned tenant.
+    deadline = time.monotonic() + 90.0
+    while True:
+        deleted = await api.delete(f'/tenants/{tenant_id}')
+        if deleted.status_code not in (503, 504) or time.monotonic() >= deadline:
+            break
+        await asyncio.sleep(3.0)
     assert_status(deleted, (200, 404))
     listing = await api.post('/users/list', json={'tenant_id': tenant_id, 'page': 1, 'page_size': 100})
     assert_status(listing, 200)

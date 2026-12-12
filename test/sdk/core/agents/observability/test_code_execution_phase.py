@@ -33,8 +33,9 @@ def execution_clock(monkeypatch):
 
 
 @pytest.mark.parametrize("error", [None, RuntimeError, asyncio.CancelledError])
+@pytest.mark.parametrize("capture_output", [True, False])
 def test_deferred_code_duration_excludes_initialization_and_migration(
-    local_spans, execution_clock, error
+    local_spans, execution_clock, error, capture_output
 ):
     manager, exporter = local_spans
     clock = execution_clock
@@ -74,18 +75,18 @@ def test_deferred_code_duration_excludes_initialization_and_migration(
             if error:
                 with pytest.raises(error):
                     sandbox._execute_with_tool_context(
-                        wrapper, "print(1 + 2)", trace_execution=True
+                        wrapper, "print(1 + 2)", trace_execution=True, capture_output=capture_output,
                     )
             else:
                 assert (
                     sandbox._execute_with_tool_context(
-                        wrapper, "print(1 + 2)", trace_execution=True
+                        wrapper, "print(1 + 2)", trace_execution=True, capture_output=capture_output,
                     )
                     is output
                 )
                 assert (
                     sandbox._execute_with_tool_context(
-                        wrapper, "print(1 + 2)", trace_execution=True
+                        wrapper, "print(1 + 2)", trace_execution=True, capture_output=capture_output,
                     )
                     is output
                 )
@@ -107,7 +108,7 @@ def test_deferred_code_duration_excludes_initialization_and_migration(
             assert json.loads(node.attributes["input.value"]) == {
                 "code": "print(1 + 2)"
             }
-            if error:
+            if error or not capture_output:
                 assert "output.value" not in node.attributes
             else:
                 assert json.loads(node.attributes["output.value"]) == {

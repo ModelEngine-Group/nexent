@@ -6,10 +6,11 @@ import os
 from starlette.responses import JSONResponse
 
 from contracts.agentos import MANAGEMENT_OPERATION_PATHS, PRINCIPAL_KEY
-from gateway.identity.policy import canonical_path
+from gateway.identity.policy import canonical_path, is_agent_card_request
 from gateway.identity.downstream import (
-    IDENTITY_HEADER, LOOKUP_PATH, IdentityError, enabled, identity_context, signing_key, verify_identity,
+    IDENTITY_HEADER, LOOKUP_PATH, IdentityError, enabled, identity_context, signing_key,
 )
+from gateway.identity.protocol import verify_request_claims
 
 # Comma-separated canonical path prefixes that bypass the gateway identity check.
 # Intended for local-dev demo endpoints (e.g. an OpenAPI→MCP sample service) that the
@@ -65,8 +66,11 @@ class GatewayIdentityMiddleware:
                 user_id, tenant_id = verify_internal_runtime_jwt(headers.get("authorization"))
                 identity = {"user_id": user_id, "tenant_id": tenant_id, "kind": "internal"}
             else:
-                identity = verify_identity(headers.get(IDENTITY_HEADER, ""), self.audience,
-                                           method, scope["path"], scope.get("query_string", b""))
+                claims = verify_request_claims(headers.get(IDENTITY_HEADER, ""), self.audience, method,
+                                               scope["path"], scope.get("query_string", b""), key=signing_key())
+                identity = claims.get("identity")
+                if "public_base_url" in claims and self.audience == "management" and is_agent_card_request(method, scope["path"]):
+                    scope.setdefault("state", {})["public_base_url"] = claims["public_base_url"]
         except Exception as exc:
             # Only authentication failures become 401; unexpected programming errors propagate.
             from contracts.errors.exceptions import UnauthorizedError

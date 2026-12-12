@@ -1,8 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Incomplete responses must not cause execution or hidden stream replay."""
+"""Only complete responses may execute after a bounded, observable correction."""
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -22,16 +23,30 @@ def cleanup():
     stop_infrastructure()
 
 
-@pytest.mark.parametrize("protocol,scenario", [
-    ("native", "bad_args"), ("native", "unknown_finish"), ("native", "auth"),
-    ("native", "broken_stream"), ("text", "truncated"), ("text", "broken_stream"),
-    ("text", "ambiguous"),
+@pytest.mark.parametrize("protocol,scenario,attempts,outcome,correction", [
+    ("native", "bad_args", 2, "failed", "arguments"),
+    ("native", "unknown_finish", 1, "failed", None),
+    ("native", "auth", 1, "failed", None),
+    ("native", "broken_stream", 2, "failed", "response"),
+    ("text", "truncated", 2, "completed", "response"),
+    ("text", "broken_stream", 2, "failed", "response"),
+    ("text", "ambiguous", 2, "completed", "response"),
 ])
-def test_bridge_incomplete_response_zero_effects(monkeypatch, protocol, scenario):
+def test_bridge_incomplete_response_zero_effects(monkeypatch, protocol, scenario, attempts, outcome, correction):
     info, state, output = asyncio.run(run_worker(monkeypatch, protocol, scenario))
-    assert info.attempt_outcome == "failed", output[-1:]
+    assert info.attempt_outcome == outcome, output[-1:]
     assert state["tool_calls"] == []
-    assert len(state["requests"]) == (2 if scenario == "bad_args" else 1)
+    assert len(state["requests"]) == attempts
+    recovery_events = [
+        json.loads(event["content"]) for event in output
+        if event.get("type") == "other" and '"type": "logical_recovery"' in str(event.get("content"))
+    ]
+    assert [event["kind"] for event in recovery_events] == ([correction] if correction else [])
+    answers = [event for event in output if event.get("type") == "final_answer"]
+    if outcome == "completed":
+        assert any("SPIKE_FINAL_RESULT_5" in str(event["content"]) for event in answers)
+    else:
+        assert not answers
     if protocol == "text":
         assert any("<code>" in str(event) for event in output)
 

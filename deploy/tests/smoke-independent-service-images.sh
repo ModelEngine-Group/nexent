@@ -63,7 +63,7 @@ env_args=(
   -e "JWT_SECRET=$signing_key" -e GATEWAY_AUTH_ENABLED=false -e LANGFUSE_ENABLED=false
   -e MINIO_ENDPOINT=http://minio:9000
   -e MINIO_ACCESS_KEY=smoke -e "MINIO_SECRET_KEY=$password"
-  -e RUNTIME_SERVICE_URL=http://runtime:5014 -e MANAGEMENT_AGENTOS_URL=http://management:5010
+  -e RUNTIME_SERVICE_URL=http://runtime:5014
   -e ELASTICSEARCH_HOST=http://elasticsearch:9200 -e ELASTICSEARCH_API_KEY=
 )
 

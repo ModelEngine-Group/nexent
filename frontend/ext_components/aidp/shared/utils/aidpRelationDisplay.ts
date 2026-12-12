@@ -1,10 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 /** Human-readable name for an AIDP relation target. */
-export const aidpRelationName = (
-  value: unknown,
-  fallback = "—"
-): string => {
+export const aidpRelationName = (value: unknown, fallback = "—"): string => {
   if (typeof value === "string") return value;
   if (value && typeof value === "object") {
     const record = value as Record<string, unknown>;
@@ -29,4 +26,11 @@ export const aidpRelationId = (value: unknown): string => {
     return String(record.entity_id ?? record.id ?? "");
   }
   return "";
+};
+
+/** Relation edge id used to remove an existing parent/child/synonym link. */
+export const aidpRelationLinkId = (value: unknown): string => {
+  if (!value || typeof value !== "object") return "";
+  const record = value as Record<string, unknown>;
+  return record.relation_id == null ? "" : String(record.relation_id);
 };

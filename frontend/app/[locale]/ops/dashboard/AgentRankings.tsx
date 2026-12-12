@@ -96,6 +96,9 @@ export function AgentRankings({
                 row.display_name ||
                 row.name ||
                 t("ops.monitoring.agent.details.agentId", { id: row.agent_id });
+              const label = row.agent_deleted
+                ? `${name}${t("common.deletedAgentSuffix")}`
+                : name;
               const samples = row.metrics?.success_sample_count;
               const width = max ? (100 * Number(value)) / max : 0;
               const valueLabel = format(value);
@@ -105,7 +108,7 @@ export function AgentRankings({
                   className={styles.rankRow}
                 >
                   <span className={styles.rankName}>
-                    {name}
+                    {label}
                     {selection?.tenantId === null && (
                       <small className={styles.rowTenant}>
                         {tenantLabel(row.tenant_id)}

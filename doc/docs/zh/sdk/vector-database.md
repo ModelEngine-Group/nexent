@@ -6,8 +6,10 @@
 
 1. 安装依赖:
 
+`nexent` SDK 已将 `elasticsearch==8.17.2` 作为基础依赖锁定，安装 SDK 即可。仅在不通过 SDK 使用本模块时才需要显式安装客户端：
+
 ```bash
-uv pip install elasticsearch
+uv pip install "elasticsearch==8.17.2"
 ```
 
 2. 连接凭据通过构造函数参数传入（SDK 不读取环境变量，环境变量由服务层读取后传给 SDK）：
@@ -22,6 +24,8 @@ vdb_core = ElasticSearchCore(
 嵌入模型通过 `nexent.core.gateway.modality` 中的 `EmbeddingAdapter` 适配器传入，例如 `JinaEmbeddingAdapter`、`OpenAICompatibleEmbeddingAdapter` 等。
 
 ## Docker 部署指南
+
+> 本节是面向独立 Elasticsearch + Kibana 堆栈的通用手动安装指南。仓库自带的 compose 部署与之不同：Elasticsearch 以 HTTP（关闭 SSL）暴露在宿主机 `9210` 端口，使用基本认证（`ELASTIC_PASSWORD`）而非 API Key，且不包含 Kibana 服务。
 
 ### 前置条件
 
@@ -212,6 +216,7 @@ docker network rm elastic
      ELASTICSEARCH_HOST=https://remote_server:9200
      ELASTICSEARCH_API_KEY=your_api_key
      ```
+   - 注意：`deploy/env/.env.example` 中没有 `ELASTICSEARCH_API_KEY`——部署堆栈使用 `ELASTIC_PASSWORD` 基本认证，API Key 变量按需由 `deploy/docker/generate_env.sh` 生成。
    
    - 如果使用SSH隧道，可以保持使用localhost：
      ```
@@ -234,7 +239,7 @@ docker network rm elastic
 
 - `elasticsearch_core.py`: 主类 `ElasticSearchCore`，包含所有 Elasticsearch 操作
 - `base.py`: 抽象基类 `VectorDatabaseCore`，定义向量库统一接口（便于扩展其他后端）
-- `datamate_core.py`: `DataMateCore`，DataMate 向量库实现（`nexent.vector_database` 默认导出）
+- `datamate_core.py`: `DataMateCore`，DataMate 向量库实现（`nexent.vector_database` 默认导出）。注意其局限：`VectorDatabaseCore` 的大多数方法会抛出 `NotImplementedError`（索引创建/删除、`vectorize_documents`、`delete_documents`、chunk CRUD、精确/语义搜索），且其 `hybrid_search` 语义与默认值不同（`top_k=10`；`weight_accurate` 作为相似度阈值透传，而非融合权重）。
 - `utils.py`: 数据格式化和查询构建的工具函数
 
 嵌入向量由 `nexent.core.gateway.modality` 中的 `EmbeddingAdapter` 适配器（如 `JinaEmbeddingAdapter`、`OpenAICompatibleEmbeddingAdapter`、`DashScopeEmbeddingAdapter`、`SiliconflowEmbeddingAdapter`）生成。
@@ -258,7 +263,7 @@ vdb_core = ElasticSearchCore(
 ### 索引管理
 
 ```python
-# 创建新的向量索引（embedding_dim 可选，未指定时使用嵌入模型维度）
+# 创建新的向量索引（embedding_dim 可选，未指定时使用固定回退值 1024——不会查询嵌入模型的维度）
 vdb_core.create_index("my_documents")
 
 # 列出所有用户索引
@@ -330,7 +335,7 @@ results = vdb_core.accurate_search(["my_documents"], "示例查询", top_k=5)
 for result in results:
     print(f"得分: {result['score']}, 文档: {result['document']['title']}")
 
-# 语义向量搜索（需要传入嵌入模型）
+# 语义向量搜索（需要传入嵌入模型；也可以改为传入预计算的 query_embedding 而非模型——两者必须提供其一）
 results = vdb_core.semantic_search(["my_documents"], "示例查询", embedding_model, top_k=5)
 for result in results:
     print(f"得分: {result['score']}, 文档: {result['document']['title']}")
@@ -373,13 +378,14 @@ ElasticSearchCore 类提供了以下主要功能:
 
 - **索引管理**: 创建和删除索引，检查索引是否存在，获取用户索引列表
 - **文档操作**: 批量索引带有嵌入向量的文档，删除指定文档，以及单个文本块的增删改查（`create_chunk` / `update_chunk` / `delete_chunk`）
-- **搜索操作**: 提供精确文本搜索、语义向量搜索、以及混合搜索（支持可选的 ES filter 过滤）
-- **统计和监控**: 获取索引统计数据（`get_indices_detail`）、文件列表信息（`get_documents_detail`）、文档计数（`count_documents`）
+- **搜索操作**: 提供精确文本搜索、语义向量搜索、以及混合搜索（支持可选的 ES filter 过滤）；另提供原始查询 API（`search` / `multi_search`）
+- **多模态索引**: 使用 `multi_embedding` 模型时，图像 chunk（`process_source="UniversalImageExtractor"`）走双字段 kNN 索引路径，并在结果中单独合并
+- **统计和监控**: 获取索引统计数据（`get_indices_detail`）、文件列表信息（`get_documents_detail`）、文档计数（`count_documents`）；批量写入会将错误归类为 `es_disk_watermark` / `es_dim_mismatch` / `es_bulk_failed` 等错误码
 
 ### 高级功能示例
 
 ```python
-# 获取索引的文件列表及详细信息（返回字段: path_or_url, filename, file_size, create_time）
+# 获取索引的文件列表及详细信息（返回字段: path_or_url, filename, file_size, create_time, chunk_count）
 files = vdb_core.get_documents_detail("my_documents")
 for file in files:
     print(f"文件路径: {file['path_or_url']}")
@@ -392,14 +398,14 @@ for file in files:
 all_stats = vdb_core.get_indices_detail(["my_documents", "other_index"])
 for index_name, stats in all_stats.items():
     print(f"索引: {index_name}")
-    print(f"文档数: {stats['base_info']['doc_count']}")
+    print(f"文件数（唯一 path_or_url）: {stats['base_info']['doc_count']}")
     print(f"使用的嵌入模型: {stats['base_info'].get('embedding_model')}")
     print("---")
 ```
 
 ## REST API
 
-SDK 本身不内置 REST 服务。当前仓库中，知识库相关的 REST API 由后端服务提供（如 `backend/apps/northbound_knowledge_app.py`），包括：
+SDK 本身不内置 REST 服务。当前仓库中，知识库相关的 REST API 由后端 management 服务提供（`backend/management/api/knowledge_base/vectordatabase.py`，北向接口见 `backend/management/api/northbound.py`），包括：
 
 - **POST** `/indices/{index_name}`: 创建索引
 - **DELETE** `/indices/{index_name}`: 删除索引
@@ -409,7 +415,7 @@ SDK 本身不内置 REST 服务。当前仓库中，知识库相关的 REST API 
   - `scope=full`: 删除 ES 文档、MinIO 源文件，并清理相关 Redis 任务记录
 - **GET** `/indices/{index_name}/files`: 获取索引文件列表
 
-具体的请求/响应格式以 `backend/apps/northbound_knowledge_app.py` 中的路由定义为准。
+具体的请求/响应格式以 `backend/management/api/knowledge_base/vectordatabase.py` 中的路由定义为准。
 
 ## 许可证
 

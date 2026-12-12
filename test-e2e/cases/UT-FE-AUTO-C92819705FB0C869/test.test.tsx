@@ -1,8 +1,10 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import React from "react";
 import { App } from "antd";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react/pure";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ProviderConfigCard } from "@/app/[locale]/memory/ProviderConfigCard";
 import { ProviderConfigDialog } from "@/app/[locale]/memory/ProviderConfigDialog";
@@ -23,13 +25,6 @@ const i18nMock = vi.hoisted(() => ({
 vi.mock("antd", async (importOriginal) => {
   const actual = (await importOriginal()) as any;
   const ReactModule = await import("react");
-  const app = actual.App;
-  const stableContext = {
-    message: actual.message,
-    notification: actual.notification,
-    modal: { confirm: actual.Modal.confirm },
-  };
-  app.useApp = () => stableContext;
   const Select = (props: any) => {
     return ReactModule.createElement(
       "div",
@@ -60,7 +55,7 @@ vi.mock("antd", async (importOriginal) => {
           ),
     );
   };
-  return { ...actual, App: app, Select };
+  return { ...actual, Select };
 });
 vi.mock("@/hooks/permission/usePermission", () => ({
   usePermission: () => ({
@@ -151,17 +146,28 @@ function renderCard() {
 }
 
 function renderDialog(editing: ProviderConfig | null) {
-  return render(
-    <App>
-      <ProviderConfigDialog
-        open
-        editing={editing}
-        onClose={() => undefined}
-        onSaved={() => undefined}
-      />
-    </App>
-  );
+  const onSaved = vi.fn();
+  return {
+    ...render(
+      <App>
+        <ProviderConfigDialog
+          open
+          editing={editing}
+          onClose={() => undefined}
+          onSaved={onSaved}
+        />
+      </App>
+    ),
+    onSaved,
+  };
 }
+
+afterEach(async () => {
+  // Unmount the App and its feedback holders before Vitest tears down jsdom.
+  await act(async () => {
+    cleanup();
+  });
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -234,7 +240,10 @@ describe("ProviderConfigCard", () => {
     await waitFor(() => expect(screen.getByText("weaviate-prod")).toBeTruthy());
     await userEvent.click(screen.getAllByRole("switch")[0]);
 
-    await waitFor(() => expect(updateProvider).toHaveBeenCalledWith(7, { enabled: false }));
+    await waitFor(() => {
+      expect(updateProvider).toHaveBeenCalledWith(7, { enabled: false });
+      expect(screen.getAllByRole("switch")[0]).toHaveAttribute("aria-checked", "false");
+    });
   });
 
   it("Switch 失败提示 updateFailed", async () => {
@@ -260,7 +269,10 @@ describe("ProviderConfigCard", () => {
     await waitFor(() => expect(screen.getAllByText("memory.external.providers.deleteTitle").length).toBeGreaterThan(0));
     await userEvent.click(await screen.findByRole("button", { name: "memory.external.actions.delete" }));
 
-    await waitFor(() => expect(deleteProvider).toHaveBeenCalledWith(9));
+    await waitFor(() => {
+      expect(deleteProvider).toHaveBeenCalledWith(9);
+      expect(screen.queryByText("weaviate-prod")).not.toBeInTheDocument();
+    });
   });
 
   it("插件为空时新增按钮 disabled，非空时可用并打开新增对话框", async () => {
@@ -306,7 +318,7 @@ describe("ProviderConfigDialog", () => {
 
   it("编辑已有 provider 时 secret 回显掩码，未修改不覆盖原值，修改后提交新值", async () => {
     const existing = makeProvider({ provider_config_id: 11 });
-    renderDialog(existing);
+    const { onSaved } = renderDialog(existing);
 
     const passwordInput = await screen.findByPlaceholderText(SECRET_MASK);
     expect((passwordInput as HTMLInputElement).value).toBe(SECRET_MASK);
@@ -314,7 +326,10 @@ describe("ProviderConfigDialog", () => {
     vi.mocked(updateProvider).mockResolvedValue(existing);
     await userEvent.click(screen.getByRole("button", { name: "memory.external.actions.save" }));
 
-    await waitFor(() => expect(updateProvider).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(updateProvider).toHaveBeenCalledTimes(1);
+      expect(onSaved).toHaveBeenCalledWith(existing, false);
+    });
     const preserveBody = vi.mocked(updateProvider).mock.calls[0][1] as { params: Record<string, string> };
     expect(preserveBody.params).not.toHaveProperty("plugin.api_key");
 
@@ -322,14 +337,28 @@ describe("ProviderConfigDialog", () => {
     await userEvent.type(passwordInput, "new-secret");
     await userEvent.click(screen.getByRole("button", { name: "memory.external.actions.save" }));
 
-    await waitFor(() => expect(updateProvider).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      expect(updateProvider).toHaveBeenCalledTimes(2);
+      expect(onSaved).toHaveBeenCalledTimes(2);
+    });
     const changedBody = vi.mocked(updateProvider).mock.calls[1][1] as { params: Record<string, string> };
     expect(changedBody.params["plugin.api_key"]).toBe("new-secret");
   });
 
   it("provider_name 必填校验阻断保存", async () => {
+    let resolvePlugins!: (plugins: PluginInfo[]) => void;
+    const pluginsLoaded = new Promise<PluginInfo[]>((resolve) => {
+      resolvePlugins = resolve;
+    });
+    vi.mocked(listPlugins).mockReturnValue(pluginsLoaded);
     renderDialog(null);
 
+    // Let the plugin response and the resulting form reset finish before validating the empty form.
+    await act(async () => {
+      resolvePlugins([plugin]);
+      await pluginsLoaded;
+    });
+    expect(screen.getByLabelText("memory.external.form.providerName")).toHaveValue("");
     await userEvent.click(screen.getByRole("button", { name: "memory.external.actions.save" }));
     await waitFor(() => expect(screen.getByText("memory.external.form.providerNameRequired")).toBeTruthy());
     expect(createProvider).not.toHaveBeenCalled();
@@ -345,8 +374,9 @@ describe("ProviderConfigDialog", () => {
 
   it("新增走 createProvider 携带 connection_type=plugin 与 params.plugin.name", async () => {
     vi.mocked(listPlugins).mockResolvedValue([plugin]);
-    vi.mocked(createProvider).mockResolvedValue(makeProvider());
-    renderDialog(null);
+    const created = makeProvider();
+    vi.mocked(createProvider).mockResolvedValue(created);
+    const { onSaved } = renderDialog(null);
 
     const combo = screen.getByRole("combobox");
     await waitFor(() => expect(listPlugins).toHaveBeenCalled());
@@ -364,7 +394,10 @@ describe("ProviderConfigDialog", () => {
     await userEvent.type(await screen.findByLabelText(/API Key/), "controlled-test-key");
     await userEvent.click(screen.getByRole("button", { name: "memory.external.actions.save" }));
 
-    await waitFor(() => expect(createProvider).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(createProvider).toHaveBeenCalledTimes(1);
+      expect(onSaved).toHaveBeenCalledWith(created, false);
+    });
     const body = vi.mocked(createProvider).mock.calls[0][0];
     expect(body.connection_type).toBe("plugin");
     expect(body.params["plugin.name"]).toBe("weaviate");

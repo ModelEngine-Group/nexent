@@ -203,7 +203,8 @@ class TestBuildModelConfigSTT:
 
         assert result["modelFactory"] == "volc"
         assert result["modelAppid"] == "stt_appid"
-        assert result["accessToken"] == "stt_token"
+        assert result["accessToken"] == ""
+        assert result["hasAccessToken"] is True
 
     def test_build_model_config_stt_empty_fields(self, service_mocks):
         """Test build_model_config with STT model and empty voice fields."""

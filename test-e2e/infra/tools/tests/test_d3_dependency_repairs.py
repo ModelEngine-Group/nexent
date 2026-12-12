@@ -201,11 +201,24 @@ async def test_external_memory_workflow_requires_each_independent_proof(monkeypa
 
         def __init__(self):
             self.seeds = {}
+            self.tenant_memory = True
+            self.user_memory = False
+            self.disabled_agents = set()
+            self.draft_memory = True
+            self.published_memory = True
 
         async def post(self, path, json):
             if path.endswith('/publish'):
                 self.published = True
+                self.published_memory = self.draft_memory
                 return response(200, {'version_no': 1})
+            if path == '/memory/config/set':
+                assert json['key'] == 'MEMORY_SWITCH'
+                self.user_memory = json['value']
+            if path == '/memory/config/disable_agent':
+                self.disabled_agents.add(int(json['agent_id']))
+            if path == '/agent/update' and 'enable_memory' in json:
+                self.draft_memory = json['enable_memory']
             if path == '/memory/long-term/user/versions':
                 self.local_marker = json['content'].split()[-1]
                 return response(201, {'version_id': 25})
@@ -227,11 +240,20 @@ async def test_external_memory_workflow_requires_each_independent_proof(monkeypa
             return response(200, {})
 
         async def put(self, path, json):
+            if path == '/memory/config/tenant-switch':
+                self.tenant_memory = json['enabled']
             if 'params' in json:
                 mock.current_org = json['params']['plugin.org_id']
             return response(200, {})
 
+        async def delete(self, path):
+            assert path.startswith('/memory/config/disable_agent/')
+            self.disabled_agents.remove(int(path.rsplit('/', 1)[1]))
+            return response(200, {})
+
         async def get(self, path, **kwargs):
+            if path == '/memory/config/tenant-switch':
+                return response(200, {'enabled': self.tenant_memory, 'can_edit': True})
             if path == '/memory/long-term/user':
                 return response(200, {'empty': not bool(self.local_marker),
                                       'version': {'content': self.local_marker}})
@@ -257,6 +279,8 @@ async def test_external_memory_workflow_requires_each_independent_proof(monkeypa
         assert api.published, 'Normal memory chat requires the owned published Agent'
         assert not api.marker or api.marker not in query, 'Answer leaked into input'
         assert not api.local_marker or api.local_marker not in query, 'Local answer leaked into input'
+        if not (api.tenant_memory and api.user_memory and api.published_memory and agent_id not in api.disabled_agents):
+            return 'NOT_FOUND'
         if break_proof != 'wire':
             mock.searches[mock.current_org] = mock.searches.get(mock.current_org, 0) + 1
         if phase.startswith('local-'):

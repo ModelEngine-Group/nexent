@@ -2,7 +2,7 @@
 
 "use client";
 
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Checkbox, Tooltip } from "antd";
 import {
@@ -12,10 +12,12 @@ import {
 } from "@ant-design/icons";
 
 import type { AidpChunk } from "@/ext_components/aidp/shared/types/chunks";
+import type { AidpOntologyMetadataField } from "@/ext_components/aidp/shared/types/ontology";
 import {
   isAidpChunkEditable,
   normalizeAidpChunkType,
 } from "@/ext_components/aidp/shared/utils/aidpChunkType";
+import { formatAidpMetadataValue } from "./utils/aidpMetadataDate";
 import styles from "./AidpSemanticChunks.module.css";
 
 interface AidpChunkCardProps {
@@ -30,21 +32,10 @@ interface AidpChunkCardProps {
   onDelete: () => void;
   /** True when the KB is bound to an ontology domain (metadata is editable). */
   metadataEnabled: boolean;
+  /** Metadata types let date fields render as dates instead of raw epochs. */
+  metadataFields: AidpOntologyMetadataField[];
   onExportMetadata: () => void;
 }
-
-const formatMetadataValue = (value: unknown): string => {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
-};
 
 /**
  * One semantic chunk summary. Every displayed value comes from AIDP; a field
@@ -60,6 +51,7 @@ const AidpChunkCard: React.FC<AidpChunkCardProps> = ({
   onEdit,
   onDelete,
   metadataEnabled,
+  metadataFields,
   onExportMetadata,
 }) => {
   const { t } = useTranslation();
@@ -71,14 +63,25 @@ const AidpChunkCard: React.FC<AidpChunkCardProps> = ({
   const chunkType = normalizeAidpChunkType(chunk.chunk_type);
   // Ontology auto-tags arrive only on newer AIDP builds; absent means empty.
   const tags = chunk.tag ?? [];
+  const metadataTypeByName = useMemo(
+    () =>
+      new Map(
+        metadataFields.map((field) => [field.field_name, field.field_type])
+      ),
+    [metadataFields]
+  );
   // Only the user-defined metadata is surfaced; AIDP's system metadata
   // (chapter/page_index/parent_chunk...) stays out of the page.
-  const metadataEntries = Object.entries(chunk.metadata_json ?? {}).filter(
-    ([key, value]) =>
-      key.trim().length > 0 &&
-      value !== null &&
-      value !== undefined &&
-      formatMetadataValue(value) !== ""
+  const metadataEntries = useMemo(
+    () =>
+      Object.entries(chunk.metadata_json ?? {}).flatMap(([key, value]) => {
+        const formatted = formatAidpMetadataValue(
+          value,
+          metadataTypeByName.get(key)
+        );
+        return key.trim() && formatted ? [[key, formatted] as const] : [];
+      }),
+    [chunk.metadata_json, metadataTypeByName]
   );
 
   // Show the expand control only while the clamped preview actually hides
@@ -191,12 +194,12 @@ const AidpChunkCard: React.FC<AidpChunkCardProps> = ({
                 mouseEnterDelay={0.25}
                 title={
                   <div className={styles.cardTooltipContent}>
-                    {key}: {formatMetadataValue(value)}
+                    {key}: {value}
                   </div>
                 }
               >
                 <span className={styles.cardMetadataTag}>
-                  {key}: {formatMetadataValue(value)}
+                  {key}: {value}
                 </span>
               </Tooltip>
             ))}

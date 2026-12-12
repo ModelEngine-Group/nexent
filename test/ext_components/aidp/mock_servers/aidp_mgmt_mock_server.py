@@ -581,6 +581,16 @@ def _seed_ontology_data() -> None:
                 {"api_name": "price", "display_name": "价格", "value": "6999"},
             ],
         ),
+        entity(
+            "203",
+            "Phone",
+            "手机",
+            "entity",
+            "智能手机的同义实体",
+            properties=[
+                {"api_name": "price", "display_name": "价格", "value": "3999"},
+            ],
+        ),
     ]
     _ONTOLOGY_ENTITIES["1"][0].update(
         {
@@ -606,8 +616,9 @@ def _seed_ontology_data() -> None:
     )
     _ONTOLOGY_RELATIONS["1"] = [
         {
-            "api_name": "belongs_to",
-            "display_name": "属于类目",
+            "relation_id": 1,
+            "api_name": "is-a",
+            "display_name": "201_101",
             "source_api_name": "Smartphone",
             "source_kind": "entity",
             "object_api_name": "Category",
@@ -615,12 +626,23 @@ def _seed_ontology_data() -> None:
             "source_ids": [],
         },
         {
-            "api_name": "belongs_to",
-            "display_name": "属于类目",
+            "relation_id": 2,
+            "api_name": "is-a",
+            "display_name": "202_101",
             "source_api_name": "Notebook",
             "source_kind": "entity",
             "object_api_name": "Category",
             "object_kind": "type",
+            "source_ids": [],
+        },
+        {
+            "relation_id": 3,
+            "api_name": "is",
+            "display_name": "201_203",
+            "source_api_name": "Smartphone",
+            "source_kind": "entity",
+            "object_api_name": "Phone",
+            "object_kind": "entity",
             "source_ids": [],
         },
     ]
@@ -2068,8 +2090,13 @@ class DocHistoryBody(BaseModel):
     keyword: Optional[str] = Field(default=None, max_length=200)
 
 
+class RetryFileInfo(BaseModel):
+    file_uuid: str
+    only_retry_graph: bool = False
+
+
 class RetryDocumentsBody(BaseModel):
-    retry_file_info: List[Dict[str, str]] = Field(..., min_length=1)
+    retry_file_info: List[RetryFileInfo] = Field(..., min_length=1)
 
 
 class DocStatusBody(BaseModel):
@@ -2107,6 +2134,12 @@ class GraphSearchConfig(BaseModel):
     graph_reranking_enable: bool = True
 
 
+class FusionRerankParam(BaseModel):
+    """Fusion reranking methods accepted by the current AIDP contract."""
+
+    rerank_method: str = ""
+
+
 class FusionSearchRequest(BaseModel):
     """FusionSearch request mirroring the current AIDP wire contract.
 
@@ -2130,8 +2163,7 @@ class FusionSearchRequest(BaseModel):
     hybrid_search_config: Optional[HybridSearchConfig] = None
     graph_search_config: Optional[GraphSearchConfig] = None
     metadata_condition: Optional[MetadataCondition] = None
-    ontology_enhance_enable: bool = False
-    rule_enable: bool = False
+    fusion_rerank_param: Optional[FusionRerankParam] = None
 
     @model_validator(mode="before")
     @classmethod
@@ -3757,7 +3789,14 @@ def view_image(
     _check_auth(authorization)
     if kds_id not in _KNOWLEDGE_BASES:
         raise HTTPException(status_code=404, detail=f"Knowledge base {kds_id} not found")
-    if not re.fullmatch(r"[A-Za-z0-9_-]+\.png", file_id):
+    if not file_id.endswith(".png") or len(file_id) > 200:
+        raise HTTPException(status_code=400, detail="Invalid FileID format")
+    stem = file_id[:-4]
+    if not stem or any(
+        character
+        not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+        for character in stem
+    ):
         raise HTTPException(status_code=400, detail="Invalid FileID format")
     # Demo fixtures may hold the real picture bytes under the image uuid; a
     # seeded demo otherwise falls back to the synthetic PNG.
@@ -4167,7 +4206,7 @@ def retry_documents(
     success_list: List[Dict[str, str]] = []
     failed_list: List[Dict[str, str]] = []
     retryable = {3, 5, "3", "5", STATUS_FAILED, "VECTOR_INGESTION_FAILED", "GRAPH_INGESTION_FAILED"}
-    file_uuids = [entry.get("file_uuid") for entry in body.retry_file_info if isinstance(entry, dict)]
+    file_uuids = [entry.file_uuid for entry in body.retry_file_info]
     for file_uuid in dict.fromkeys(file_uuids):
         doc = _find_document(kds_id, file_uuid)
         if doc is None or doc.get("status") not in retryable:
@@ -6444,7 +6483,10 @@ def list_ontology_entities(
         else None
     )
     return {
-        "items": [_public_entity(item) for item in page_items],
+        "items": [
+            _public_entity_with_relations(str(domain_id), item)
+            for item in page_items
+        ],
         "page": page,
         "page_size": page_size,
         "total": total,
@@ -6515,7 +6557,7 @@ def get_ontology_entity(
         if str(item.get("entity_id")) == str(entity_id):
             # Confirmed contract: named `entity` wrapper, no id inside, and a
             # permanently empty neighbor list.
-            entity = _public_entity(item)
+            entity = _public_entity_with_relations(str(domain_id), item)
             entity.pop("entity_id", None)
             return {"entity": entity, "neighbor": []}
     raise HTTPException(status_code=404, detail="Entity not found")
@@ -6590,7 +6632,7 @@ def _rule_or_404(domain_id: str, rule_id: str) -> Dict[str, Any]:
 def list_ontology_rules(
     domain_id: str,
     page: int = Query(1, ge=1),
-    size: int = Query(20, ge=1, le=200),
+    size: int = Query(20, ge=1, le=100),
     enabled_only: bool = False,
     authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
@@ -6602,8 +6644,14 @@ def list_ontology_rules(
     items.sort(key=lambda item: int(item.get("rule_id") or 0))
     total = len(items)
     start = (page - 1) * size
+    next_link = (
+        f"{_ONTOLOGY_PREFIX}/{domain_id}/Rules"
+        f"?page={page + 1}&size={size}"
+        f"{'&enabled_only=true' if enabled_only else ''}"
+    )
     return {
         "value": [_public_rule(item) for item in items[start:start + size]],
+        "next_link": next_link,
         "total_count": total,
     }
 
@@ -6803,7 +6851,7 @@ def _mock_metadata_field(domain_id: str, metadata_id: str) -> Optional[Dict[str,
     return None
 
 
-@app.post(f"{_ONTOLOGY_PREFIX}/{{domain_id}}/Metadata/BatchUnbindAsync")
+@app.post(f"{_ONTOLOGY_PREFIX}/{{domain_id}}/Metadata/BatchUnbind")
 def batch_unbind_ontology_metadata(
     domain_id: str,
     body: Dict[str, Any] = Body(...),
@@ -6812,23 +6860,62 @@ def batch_unbind_ontology_metadata(
     _check_auth(authorization)
     _ontology_domain_or_404(domain_id)
     ids = body.get("metadata_id_list") or []
-    creator = str(body.get("creator") or "").strip()
     if not isinstance(ids, list) or not ids:
         raise HTTPException(status_code=400, detail="metadata_id_list is required")
-    if not creator:
-        raise HTTPException(status_code=400, detail="creator is required")
     fields = _ONTOLOGY_METADATA.get(str(domain_id), [])
-    known = {str(item.get("id")) for item in fields}
-    if not {str(value) for value in ids}.issubset(known):
+    by_id = {str(item.get("id")): item for item in fields}
+    if not {str(value) for value in ids}.issubset(by_id):
         raise HTTPException(status_code=404, detail="Metadata field not found")
+    kbs = [
+        binding["kds_id"]
+        for binding in _ONTOLOGY_BINDINGS
+        if str(binding.get("od_id")) == str(domain_id)
+    ]
+    results = []
+    cleared_rows = 0
+    for metadata_id in ids:
+        field = by_id[str(metadata_id)]
+        field_name = field.get("fieldName") or field.get("field_name")
+        rows = 0
+        cleared_kbs: List[int] = []
+        for kb_id in kbs:
+            kb_rows = 0
+            for chunk in _DOCUMENT_CHUNKS_BY_KB.get(str(kb_id), []):
+                metadata = chunk.get("metadata_json") or {}
+                if field_name in metadata:
+                    metadata.pop(field_name, None)
+                    kb_rows += 1
+            if kb_rows:
+                cleared_kbs.append(int(kb_id) if str(kb_id).isdigit() else 0)
+            rows += kb_rows
+        cleared_rows += rows
+        results.append(
+            {
+                "metadata_id": int(metadata_id)
+                if str(metadata_id).isdigit()
+                else metadata_id,
+                "field_name": field_name,
+                "column_index": field.get("columnIndex"),
+                "cleared_kds": cleared_kbs,
+                "cleared_rows": rows,
+                "failed_kds": [],
+                "partial_failure": False,
+                "success": True,
+            }
+        )
     _save_state()
     return JSONResponse(
         status_code=200,
         content={
-            "task_id": "mock-unbind-001",
-            "status": "RUNNING",
-            "progress": 0,
-            "creator": creator,
+            "cleared_rows": cleared_rows,
+            "failed_kds": [],
+            "failed_unbind": [],
+            "od_id": str(domain_id),
+            "partial_failure": False,
+            "results": results,
+            "status": "ok",
+            "succeeded_unbind": len(results),
+            "total_unbind": len(ids),
         },
     )
 
@@ -7027,11 +7114,49 @@ def _relation_rows(domain_id: str, relation_type: Optional[str]) -> List[Dict[st
     return rows
 
 
+def _entity_relation_columns(
+    domain_id: str, entity_id: Any
+) -> Dict[str, List[Dict[str, Any]]]:
+    parents: List[Dict[str, Any]] = []
+    children: List[Dict[str, Any]] = []
+    synonyms: List[Dict[str, Any]] = []
+    for relation in _relation_rows(domain_id, None):
+        api_name = str(relation.get("api_name") or "").lower()
+        subject = relation.get("subject_entity") or {}
+        obj = relation.get("object_entity") or {}
+        subject_id = subject.get("entity_id")
+        object_id = obj.get("entity_id")
+        relation_id = relation.get("relation_id")
+        if api_name in ("is-a", "is_a"):
+            if str(subject_id) == str(entity_id):
+                parents.append({**obj, "relation_id": relation_id})
+            if str(object_id) == str(entity_id):
+                children.append({**subject, "relation_id": relation_id})
+        elif api_name == "is":
+            if str(subject_id) == str(entity_id):
+                synonyms.append({**obj, "relation_id": relation_id})
+            if str(object_id) == str(entity_id):
+                synonyms.append({**subject, "relation_id": relation_id})
+    return {
+        "parent_entities": parents,
+        "child_entities": children,
+        "synonym_entities": synonyms,
+    }
+
+
+def _public_entity_with_relations(
+    domain_id: str, item: Dict[str, Any]
+) -> Dict[str, Any]:
+    entity = _public_entity(item)
+    entity.update(_entity_relation_columns(domain_id, item.get("entity_id")))
+    return entity
+
+
 @app.get(f"{_ONTOLOGY_PREFIX}/{{domain_id}}/Relations")
 def list_ontology_relations(
     domain_id: str,
     page: int = Query(1, ge=1),
-    size: int = Query(100, ge=1, le=500),
+    size: int = Query(100, ge=1, le=100),
     relation_type: Optional[str] = None,
     authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:

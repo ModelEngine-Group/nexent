@@ -67,6 +67,16 @@ export interface UploadBatchFailure {
 export interface UploadBatchResult {
   successFileIds: string[];
   failed: UploadBatchFailure[];
+  /** True when the request itself failed before a batch-level response. */
+  requestFailed?: boolean;
+}
+
+export type UploadDirectoryState = "unregistered" | "registered" | "blocked";
+
+/** Per-batch hints for adapters with directory-based upload semantics. */
+export interface UploadBatchContext {
+  directory: string;
+  mode: "create" | "flat";
 }
 
 export type UploadProgressHandler = (loaded: number, total: number) => void;
@@ -80,6 +90,7 @@ export interface UploadTransport {
   uploadBatch(
     files: UploadBatchFile[],
     context: UploadContext,
+    batch: UploadBatchContext,
     signal: AbortSignal,
     onProgress: UploadProgressHandler
   ): Promise<UploadBatchResult>;
@@ -111,6 +122,8 @@ export interface UploadBatchRecord {
   status: UploadBatchStatus;
   totalBytes: number;
   loadedBytes: number;
+  /** Relative directory for adapters that create folders from upload paths. */
+  directory?: string;
 }
 
 export interface UploadJobRecord {
@@ -120,6 +133,7 @@ export interface UploadJobRecord {
   fileIds: string[];
   batchIds: string[];
   status: "queued" | "uploading" | "completed";
+  directoryStates?: Record<string, UploadDirectoryState>;
 }
 
 export interface UploadCenterSnapshot {

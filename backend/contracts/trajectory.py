@@ -14,6 +14,8 @@ from pydantic import (
     model_validator,
 )
 
+from contracts.constants.constants import MAX_TRAJECTORY_CLEANUP_DAYS
+
 
 class RecordsQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -31,7 +33,6 @@ class RecordsQuery(BaseModel):
     sort_order: Literal["asc", "desc"] = "desc"
     page: int = Field(1, ge=1, le=1_000_000)
     page_size: int = Field(10, ge=1, le=100)
-    query_id: str | None = Field(None, max_length=8192)
     facet: Literal["tenants", "users", "agents", "conversations", "models"] | None = None
     search: str = Field("", max_length=200)
     cursor: str | None = Field(None, max_length=8192)
@@ -94,7 +95,7 @@ class RecordsQuery(BaseModel):
 class CleanupPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: StrictBool
-    retention_days: StrictInt = Field(ge=1, le=30)
+    retention_days: StrictInt = Field(ge=1, le=MAX_TRAJECTORY_CLEANUP_DAYS)
 
 
 class CleanupScheduleRequest(CleanupPolicy):
@@ -110,6 +111,6 @@ class CleanupScheduleRequest(CleanupPolicy):
 
 class CleanupRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    before_days: StrictInt = Field(ge=1, le=30)
+    before_days: StrictInt = Field(ge=1, le=MAX_TRAJECTORY_CLEANUP_DAYS)
     cursor: str | None = Field(None, max_length=8192)
     tenant_id: str | None = Field(None, min_length=1, max_length=128)

@@ -13,7 +13,7 @@ notes: >-
 timeout_seconds: 600
 acceptance_bindings:
   AC-01:
-  - test_startup_order_and_conditional_backfill
+  - test_startup_order_and_recovery_boundaries
   AC-02:
   - test_external_configuration_validation
   AC-03:
@@ -25,7 +25,7 @@ acceptance_bindings:
   AC-06:
   - test_shutdown_error_still_clears_default
   AC-07:
-  - test_startup_order_and_conditional_backfill
+  - test_startup_order_and_recovery_boundaries
   - test_external_configuration_validation
   - test_readiness_created_running_stuck_and_closed
   - test_startup_failure_recovers_after_process_restart

@@ -1,0 +1,88 @@
+schema_version: '1.0'
+change:
+  change_id: JIUWEN-DAILY-REGRESSIONS-20261130
+  change_type: test-fix
+  title: Route live Jiuwen acceptance and repair confirmed regression fixtures
+  description: >-
+    Use one managed Jiuwen deployment for the live native Cases, and require
+    separate execution for acceptance that needs both Cores. Verify runtime Core,
+    configuration restoration, and Local recovery. Update stale model, lifecycle,
+    authorization, and UI bindings in the 2026-11-28 Daily Cases.
+    Check the two self-contained Jiuwen Cases against the checkout's Python
+    dependencies, align personal pin tests with both conversation types, and
+    verify stale scheduler writes and expired lease takeover in isolated PostgreSQL.
+    Exercise Workbench pin hydration on window focus and use the current model
+    profile and conversation preference API in the reasoning controls fixture.
+    Handle browser SSE request failures explicitly. In final-answer, plan
+    continuation and memory journeys require matching completed history and UI
+    after browser cancellation. Configure the final-answer model per case and
+    disable thinking through its conversation controls. Verify absence of an
+    owned conversation after repeated cleanup, and exercise provider edit and
+    deletion using the exact visible controls and matching responses.
+    Verify Workbench clarification with the public AgentOS terminal frame,
+    the persisted Core and end reason, and submit every requested birth fact
+    when a single free-text field covers several facts. Require successful sandbox tool evidence
+    per child for concurrency acceptance. Keep the retry-history and document
+    delegation fixtures independent of image and vision model provisioning while
+    preserving source history checks.
+    Use the deployed interpreter for release phases and clarification cleanup.
+    Register release probe tools in the shared SDK tool namespace used by Jiuwen
+    and bind the normalized name of the MCP fixture's multiply-values tool.
+    Return an A2A 1.0 Message with the required message ID and role enum from the release fixture.
+    Generate fresh collaboration markers inside the fixture tools so results cannot come from the prompt.
+    Ask for the actual memory section and answer without including the marker.
+    Specify the sandbox path conventions and the upload step in the Skill prompt.
+    Budget at least ten steps in the owned document fixtures so that file
+    generation, upload, and answer completion are all exercised. Keep saved sources intact.
+    Retry a read-only UI history load once after a Core switch only when Chromium
+    reports a network change for that conversation's history request.
+    Check that the source for the unified file journey actually has a published
+    child. Isolate image probe files and retain safe follow-up tool counts.
+    Clean up resource probe files after failed preparation or a completed probe,
+    while retaining in-container state when a timed-out probe may still own it.
+    Align the deployed resource case with one Jiuwen Core and a pinned child
+    with an independent model outlet. Match public run events to real tool results.
+    Authenticate the Creator fixture before checking the deployed Core and clean
+    up through Gateway. Prevent helper bytecode from leaking into switch workspaces.
+    Require two distinct model IDs and the declared Docker sandbox for Skill files.
+    Check resume acknowledgement from the response header and preserve run identity,
+    cursor ordering and terminal assertions. Keep a timed-out load request in
+    the failure count and drain the same conversation before reissuing. Support
+    scoped Docker service discovery for isolated performance acceptance. Retain
+    safe errors for aborted concurrency probes and provide a calendar-date tool
+    on the test-only MCP server for real protocol acceptance. Require an explicit
+    successful MCP result while allowing separate informational messages of the
+    same call. Keep release cleanup independent of the test actor's memory
+    preference and align the offline memory fixture with the current switches.
+    Capture the live delegation stream before browser navigation can discard it.
+    Use a saved business model for the cross-Core image journey and start with
+    context management disabled so the test can verify the transition itself.
+    Identify the usage percentage by its current control label in live and reloaded chat.
+    Initialize the owned browser clone with the editor's disabled guardrail defaults
+    before comparing exact published configuration across Core deployments.
+    Validate context capacity against the root turn so delegated children retain their own policies.
+    Let both started concurrency requests settle within one deadline and retain
+    the case failure and the cleanup outcome if a worker is still active.
+    Align repeated Stop with the public responses for missing numeric conversation
+    IDs and authorized inactive conversations, while checking for side effects.
+    Select the share scope from the Agent reply's share menu and its Select All
+    control while preserving the public snapshot assertions.
+  affected_features:
+    existing: [AGENT-CORE-CONFIG, AOS-TRANSPORT, CHAT-MODEL-CONTROLS, CMSR-005, F-056, F-065, F-112, F-126, F-131, F-179, JIUWEN-MODEL-BRIDGE, V5-PERF-02,
+      CHAT-SIDEBAR, F-057, FAF-001, JIUWEN-OUTPUT, JIUWEN-RELEASE, JIUWEN-RESOURCES, V5-PW-CHAT-01, V5-PW-CHAT-03, V5-PW-MEM-02, V5-PW-MEMORY-PROVIDER-01,
+      V5-PW-SHARE-01, V5-UT-BE-019, V5-UT-FE-033, WB-CONTROLS]
+    added: []
+    modified: [V5-REL-AUTO-1FAFCA5A681580F5]
+    retired: []
+  affected_cases:
+    existing: [JIUWEN-SKILL-CREATOR-D4-001, FAF-D3-001]
+    added: []
+    modified: [AGT-016, AGT-019, AOS-TRANSPORT-D3-001, API-AUTO-95BBFF3CC39D73F0, AUTO-RESULT-D4-001, AUTO-RUN-D5-001,
+      CHAT-MODEL-CONTROLS-D3-001, CHAT-MODEL-CONTROLS-D3-002, CHAT-SIDEBAR-D3-001, CHAT-SIDEBAR-D4-001, CMSR-D1-003,
+      FAF-D4-001, CHAT-RETRY-HISTORY-D4-001, JIUWEN-CLARIFICATION-D4-001, JIUWEN-CONCURRENCY-D3-001,
+      JIUWEN-CREATOR-RESOURCES-D4-001, JIUWEN-DELEGATION-D4-001, JIUWEN-IMAGE-D3-001, JIUWEN-OUTPUT-D3-001, JIUWEN-REAL-UI-D4-001,
+      JIUWEN-RELEASE-D3-001, JIUWEN-RESOURCES-D3-002, JIUWEN-RESOURCES-D3-003,
+      JIUWEN-SKILL-FILES-D4-001, JIUWEN-WORKBENCH-HITL-D4-001, PERF-02, PW-CHAT-01, PW-CHAT-03, PW-MEM-02, PW-SHARE-01,
+      PW-MEMORY-PROVIDER-01, REL-AUTO-1FAFCA5A681580F5, UT-BE-019, UT-BE-AUTO-A5E5C8329C318684, UT-FE-033,
+      UT-FE-AUTO-02FA904A1C3AD386, UT-FE-AUTO-4DE990B773C33378, UT-FE-AUTO-ED44D96A53903DD0, WB-CONTROLS-D4-003, WB-SKILL-SUMMARY-D2-001]
+    retired: []

@@ -30,6 +30,9 @@ feature:
     description: A completed stop response with no visible body or tool calls may retry once within the shared
       attempt budget, reusing the immutable request and rolling back failed fragments; cancellation, length,
       filtering and tool-only output are not retried as empty recovery.
+  - rule_id: CMSR-RULE-020
+    description: A transport failure after visible model output rolls back the uncommitted attempt, ends with
+      a user-visible connection error, and does not replay the request.
   required_test_stages:
   - D1
   - D2

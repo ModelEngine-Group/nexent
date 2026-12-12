@@ -31,6 +31,20 @@ def test_deployment_publication_keeps_mode_evidence_but_not_private_configuratio
                      "aidp/logs/deploy-1.log", "restore-local/logs/preflight-1.log"}
 
 
+def test_dual_core_publication_keeps_only_reported_phase_evidence(tmp_path):
+    batch = tmp_path / "batch"
+    save(batch / "deployment-plan.json", {"local": ["CASE"], "jiuwen": ["CASE"]})
+    public = ["profiles/local/cases/CASE/receipt.json", "profiles/jiuwen/cases/CASE/receipt.json"]
+    private = ["profiles/jiuwen/cases/CASE/private-state.json", "profiles/jiuwen/cases/OTHER/receipt.json",
+               "core-state/CASE.json"]
+    for entry in public + private:
+        save(batch / entry, {})
+    rows = [{"case_id": "CASE", "result": "FAIL",
+             "deployment_variants": {"local": {"result": "PASS"}, "jiuwen": {"result": "FAIL"}}}]
+    files, _ = suite_publish.selected_files(batch, rows)
+    assert {path.relative_to(batch).as_posix() for path in files} == {"deployment-plan.json", *public}
+
+
 def make_batch(home, name="complete-batch", results=("PASS", "FAIL", "TIMEOUT")):
     batch = home / "runs/repository-daily" / name
     plan = [{"case_id": f"CASE-{index}", "stage": "D4"} for index in range(len(results))]

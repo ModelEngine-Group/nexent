@@ -36,11 +36,13 @@ case:
       unrelated rows.
   - order: 3
     action: Race cancellation and completion through the common terminal transaction;
-      inject task-update failure, replay finalizers and stale scheduled claims, and
+      inject task-update failure, replay finalizers and stale scheduled claims, exercise lease takeover, and
       query mixed manual/scheduled history.
     expected: Run and task finalization commit or roll back together; each scheduled
       occurrence advances once, manual and paused schedules are preserved, stale claims
-      do not run, and history uses actual time with deterministic ties.
+      do not start or finalize a run, and history uses actual time with deterministic ties.
+      A valid replacement lease is preserved, and taking over an expired lease
+      finalizes the previous scheduled run as TIMEOUT.
   expected_results:
   - Message creation, units and run links commit together or roll back; retries reuse
     the existing message without overwriting a different binding.
@@ -48,8 +50,8 @@ case:
     ordering and ownership, and late work cannot overwrite a terminal run or mutate
     unrelated rows.
   - Run and task finalization commit or roll back together; each scheduled occurrence
-    advances once, manual and paused schedules are preserved, stale claims do not
-    run, and history uses actual time with deterministic ties.
+    advances once, manual and paused schedules are preserved, and history uses actual time with deterministic ties.
+    Stale workers cannot write completion; the next valid claimant finalizes the expired run.
   forbidden_side_effects:
   - No business-data mutation, schema migration, ordinary quota bypass, false success
     or association with another run/conversation.
@@ -85,7 +87,8 @@ case:
   - id: AC-03
     description: Run and task finalization commit or roll back together; each scheduled
       occurrence advances once, manual and paused schedules are preserved, stale claims
-      do not run, and history uses actual time with deterministic ties.
+      cannot start or finalize runs, the next claimant recovers an expired run,
+      and history uses actual time with deterministic ties.
     steps:
     - 3
     expected_results:

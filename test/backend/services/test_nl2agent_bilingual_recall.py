@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from contracts.nl2agent_resources import RequirementDiscoveryInput, RequirementEdit, VerificationCheck
 from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
+from infrastructure import nl2agent_resource_flow as shared_flow
 from services import nl2agent_resource_flow as flow
 from services.nl2agent_state_service import ResourceScope, ResourceStateError
 from tool_collection.mcp import nl2agent_resource_tools as tools
@@ -19,8 +20,8 @@ PAIR = {"zh": "联网搜索", "en": "web search"}
 
 @pytest.fixture(autouse=True)
 def lexical_environment(mocker):
-    mocker.patch.object(flow.semantic, "resolve_model", new=AsyncMock(return_value=None))
-    mocker.patch.object(flow, "_progress", new=AsyncMock())
+    mocker.patch.object(shared_flow.semantic, "resolve_model", new=AsyncMock(return_value=None))
+    mocker.patch.object(shared_flow, "_progress", new=AsyncMock())
 
 
 def resource(ref, name, description):
@@ -37,7 +38,7 @@ def resource(ref, name, description):
      "网页助手", "联网搜索"),
 ])
 def test_opposite_language_reaches_candidates(query, pair, name, description):
-    candidates = flow._rank("r1", query, [resource("tool:1", name, description)], search_queries=pair)
+    candidates = shared_flow._rank("r1", query, [resource("tool:1", name, description)], search_queries=pair)
     assert [item["candidate_ref"] for item in candidates] == ["tool:1"]
 
 
@@ -48,8 +49,8 @@ def test_each_route_keeps_its_quota_and_uses_maximum_score(mocker):
         if requirement.query == PAIR["zh"]:
             return [0.9, 0.8, 0.7, 0.1, 0.1, 0.1, 0.49][index]
         return [0.1, 0.1, 0.95, 0.85, 0.75, 0.65, 0.49][index]
-    mocker.patch.object(flow.legacy, "_score_resource_requirement", side_effect=score)
-    result = flow._rank("r1", PAIR["zh"], catalog, search_queries=PAIR)
+    mocker.patch.object(shared_flow, "_score_resource_requirement", side_effect=score)
+    result = shared_flow._rank("r1", PAIR["zh"], catalog, search_queries=PAIR)
     assert [row["candidate_ref"] for row in result] == ["tool:2", "tool:0", "tool:3", "tool:1", "tool:4"]
     assert result[0]["retrieval_score"] == 0.95
     assert len({row["candidate_ref"] for row in result}) == len(result)
@@ -58,9 +59,9 @@ def test_each_route_keeps_its_quota_and_uses_maximum_score(mocker):
 
 @pytest.mark.parametrize("score,expected", [(0.4999, []), (0.5, ["tool:1"])])
 def test_route_threshold_is_inclusive(mocker, score, expected):
-    mocker.patch.object(flow.legacy, "_score_resource_requirement", return_value=score)
+    mocker.patch.object(shared_flow, "_score_resource_requirement", return_value=score)
     # Thresholds apply independently to every expression.
-    result = flow._rank("r", "联网搜索", [resource("tool:1", "unrelated", "web")], search_queries=PAIR)
+    result = shared_flow._rank("r", "联网搜索", [resource("tool:1", "unrelated", "web")], search_queries=PAIR)
     assert [row["candidate_ref"] for row in result] == expected
 
 
@@ -73,8 +74,8 @@ def memory(mocker):
         state.clear()
         state.update(value)
         return state.copy()
-    mocker.patch.object(flow, "update_resource_state", side_effect=update)
-    mocker.patch.object(flow, "read_resource_state", side_effect=lambda _: state.copy())
+    mocker.patch.object(shared_flow, "update_resource_state", side_effect=update)
+    mocker.patch.object(shared_flow, "read_resource_state", side_effect=lambda _: state.copy())
     installed = mocker.patch.object(flow.legacy, "_load_installed_resource_catalog", new=AsyncMock(return_value=[]))
     repository = mocker.patch.object(flow.legacy, "_load_internal_uninstalled_resource_catalog", new=AsyncMock(return_value=[]))
     return scope, state, installed, repository
@@ -100,11 +101,11 @@ async def test_initial_queries_are_retained_and_do_not_establish_coverage(memory
     result = await flow.discover(scope, [RequirementDiscoveryInput(query="联网搜索", search_queries=PAIR)], "generate")
     assert result["requirements"][0]["query"] == "联网搜索"
     assert result["requirements"][0]["installed_candidates"][0]["candidate_ref"] == "tool:1"
-    assert flow.coverage_rows(state)[0]["coverage_status"] == "uncovered"
+    assert shared_flow.coverage_rows(state)[0]["coverage_status"] == "uncovered"
     await flow.verify(scope, result["verification_batch_id"], [VerificationCheck(requirement_id="r1", accepted=[], assessments=[
         {"candidate_ref": item["candidate_ref"], "satisfies": False, "reason": "Required capability is absent."}
-        for item in flow._candidates_in_batch(state["requirements"]["r1"])])])
-    assert flow.coverage_rows(state)[0]["coverage_status"] == "uncovered"
+        for item in shared_flow._candidates_in_batch(state["requirements"]["r1"])])])
+    assert shared_flow.coverage_rows(state)[0]["coverage_status"] == "uncovered"
 
 
 async def test_merged_candidates_are_all_verified_across_batches(memory):
@@ -123,16 +124,16 @@ async def test_merged_candidates_are_all_verified_across_batches(memory):
     assert len(first["installed_candidates"]) + len(first["installable_candidates"]) == 6
     result = await flow.verify(scope, result["verification_batch_id"], [VerificationCheck(requirement_id="r1", accepted=[], assessments=[
         {"candidate_ref": item["candidate_ref"], "satisfies": False, "reason": "Required capability is absent."}
-        for item in flow._candidates_in_batch(state["requirements"]["r1"])])])
+        for item in shared_flow._candidates_in_batch(state["requirements"]["r1"])])])
     assert "accepted" not in state["requirements"]["r1"]
     second = result["requirements"][0]
     assert len(second["installed_candidates"]) + len(second["installable_candidates"]) == 6
     result = await flow.verify(scope, result["verification_batch_id"], [VerificationCheck(requirement_id="r1", accepted=[], assessments=[
         {"candidate_ref": item["candidate_ref"], "satisfies": False, "reason": "Required capability is absent."}
-        for item in flow._candidates_in_batch(state["requirements"]["r1"])])])
+        for item in shared_flow._candidates_in_batch(state["requirements"]["r1"])])])
     assert result["verification_batch_id"] is None
     assert state["requirements"]["r1"]["accepted"] == []
-    assert flow.coverage_rows(state)[0]["coverage_status"] == "uncovered"
+    assert shared_flow.coverage_rows(state)[0]["coverage_status"] == "uncovered"
 
 
 async def test_edit_requires_new_translations_and_keeps_unchanged_evidence(memory):
@@ -141,7 +142,7 @@ async def test_edit_requires_new_translations_and_keeps_unchanged_evidence(memor
     unchanged = {"query": "发送邮件", "required": True, "accepted": [], "installed": [], "installable": [],
                  "search_queries": {"zh": "发送邮件", "en": "send email"}}
     state["requirements"]["keep"] = unchanged
-    state.update(flow.apply_requirement_edits(state, [
+    state.update(shared_flow.apply_requirement_edits(state, [
         RequirementEdit(requirement_id="r1", query="搜索实时余票"),
         RequirementEdit(requirement_id="keep", query="发送邮件"),
     ]))
@@ -156,11 +157,11 @@ async def test_edit_requires_new_translations_and_keeps_unchanged_evidence(memor
 def test_confirming_a_legacy_gap_prepares_bilingual_recall_once():
     state = {"requirements": {"r1": {"query": "联网搜索", "required": True,
               "installed": [], "installable": [], "accepted": []}}, "batch": None}
-    result = flow.apply_requirement_edits(state, [RequirementEdit(requirement_id="r1", query="联网搜索")])
+    result = shared_flow.apply_requirement_edits(state, [RequirementEdit(requirement_id="r1", query="联网搜索")])
     assert result["requirements"]["r1"] == {"query": "联网搜索", "required": True}
     current = {**state["requirements"]["r1"], "search_queries": PAIR}
     state["requirements"]["r1"] = current
-    repeated = flow.apply_requirement_edits(state, [RequirementEdit(requirement_id="r1", query="联网搜索")])
+    repeated = shared_flow.apply_requirement_edits(state, [RequirementEdit(requirement_id="r1", query="联网搜索")])
     assert repeated["requirements"]["r1"] == current
 
 

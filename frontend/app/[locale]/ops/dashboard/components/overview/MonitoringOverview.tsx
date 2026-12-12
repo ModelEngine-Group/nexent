@@ -202,9 +202,6 @@ export function MonitoringOverview({
         />
         <OverviewTrend
           title={t("ops.monitoring.overview.mcpTrend")}
-          emptyDescription={
-            mcp.data?.coverage_state === "uncovered" ? "—" : undefined
-          }
           trend={{
             points: mcp.data?.data.calls_trend.map((day) => ({
               date: day.statistic_date,

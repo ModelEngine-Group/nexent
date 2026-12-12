@@ -18,7 +18,6 @@ interface Address {
 /** One execution segment per read; React Query bounds retained segment previews. */
 export function useConversationTrajectory(
   row: TrajectoryRecord,
-  queryId?: string,
   enabled = true
 ) {
   return useInfiniteQuery({
@@ -26,7 +25,6 @@ export function useConversationTrajectory(
     queryKey: [
       "trajectory-conversation",
       recordKey(row),
-      queryId,
       enabled ? "service" : "local",
     ],
     initialPageParam: {} as Address,
@@ -40,7 +38,6 @@ export function useConversationTrajectory(
               snapshot_id: address.directoryCursor
                 ? undefined
                 : address.directorySnapshot,
-              query_id: queryId,
               limit: 1,
             },
             signal

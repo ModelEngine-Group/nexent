@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-SUBMISSION-LIFECYCLE-20261208
+  change_type: bugfix
+  bug_id: CHAT-SUBMISSION-LIFECYCLE-20261208
+  title: Keep new and switching conversations bound to their own messages
+  description: Acknowledge the durable first message before model preparation, guard history transitions, and clear completion indicators after viewing.
+  observed_behavior: Refreshing before the first conversation ID can restore an already submitted draft or leave a recovered conversation with its default title. Switching ordinary chat history can send a message to the previous thread. Completion can mark a conversation unread while it is open.
+  expected_behavior: The same first submission recovers the original conversation and message. Automatic naming completes independently of the browser and preserves manual titles. A history transition blocks submission until the target is ready. A response that completes while its conversation is visible stays read.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Assert the captured request conversation ID after history loading and both foreground and background completion behavior. Exercise first-turn acceptance before preparation in Runtime.
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-SIDEBAR, WB-CONTROLS, F-065]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [WB-EXECUTION-RECOVERY-D4-001]
+    added: []
+    modified: [WB-CONTROLS-D4-003, CHAT-RUN-STATUS-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Return the durable first-turn receipt before preparing the agent, and reject reusing its key for a different request.
+    - Preserve the original receipt after an asynchronous failure and stop a queued first turn without dispatching it.
+    - Start one background title attempt after accepting the first message, continue after the stream closes, and preserve explicit renames.
+    test_selectors:
+    - test/backend/runtime/test_first_conversation.py
+    - test/backend/runtime/test_public_agent_stop.py
+    - test/backend/runtime/test_first_conversation_title.py
+    - test/backend/services/title_observability/test_title_rename_race.py
+    - frontend/tests/workbench/FirstSubmissionTitle.test.tsx
+    reason: Runtime UT verifies acceptance, failure, and stop boundaries. The existing browser cases verify interaction and history recovery.
+  notes: The history and indicator browser journeys use self-contained fixtures. The deployment check verifies that the first SSE stays independent of naming and compares stored titles after a pre-receipt reload and manual rename.

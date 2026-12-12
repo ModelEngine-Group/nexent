@@ -4,6 +4,7 @@
 from contracts.agentos import AgentRunLookup, AgentRunReference
 from contracts.errors.exceptions import AppException, RuntimeUpstreamError
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.automation_proposal_tool import read_proposal_context
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from management.db.conversation import prepared_turn as store
 from management.services.agent.runtime_client import _agentos_client
@@ -13,15 +14,7 @@ from nexent.core.concurrency import run_blocking
 
 
 def _read_context(turn) -> AutomationToolRuntimeContext | None:
-    source = store.automation_source(turn)
-    if source is None:
-        return None
-    if source.get("confirm_from_chat"):
-        source["confirmation_before_index"] = turn.message_index - 1
-    return AutomationToolRuntimeContext(
-        tenant_id=turn.tenant_id, user_id=turn.user_id,
-        conversation_id=turn.reference.conversation_id, **source,
-    )
+    return read_proposal_context(turn, store.automation_source)
 
 
 async def create_automation_proposal(reference: AgentRunReference, actor: ServicePrincipal) -> dict | None:

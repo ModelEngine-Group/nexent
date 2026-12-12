@@ -188,6 +188,34 @@ describe("AgentListCard", () => {
     expect(onManageVersions).toHaveBeenCalledWith(42);
   });
 
+  it("shows up to three distinct tags and identifies the remaining tags", () => {
+    const { rerender } = render(
+      <AgentListCard
+        agent={{
+          ...agent,
+          tags: ["marketing", "营销", "customer_service", "研发", "金融", "教育", "金融"],
+        }}
+        onOpen={vi.fn()}
+        onManageVersions={vi.fn()}
+      />
+    );
+
+    for (const label of ["营销", "客服", "研发"]) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    expect(screen.getByText("+2")).toHaveAttribute("title", "金融, 教育");
+    expect(screen.queryByText("金融")).not.toBeInTheDocument();
+
+    rerender(
+      <AgentListCard
+        agent={{ ...agent, tags: ["marketing", "营销", "customer_service", "研发"] }}
+        onOpen={vi.fn()}
+        onManageVersions={vi.fn()}
+      />
+    );
+    expect(screen.queryByText(/^\+\d+$/)).not.toBeInTheDocument();
+  });
+
   it("omits publication shortcuts for a read-only Agent", () => {
     render(
       <AgentListCard

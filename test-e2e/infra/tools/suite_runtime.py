@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import time
 
 from report_ownership import git_label, responsibility_label
 from suite_terminal import beijing_time, notification_text, terminal_context, write_report
@@ -110,26 +111,80 @@ class CommandTimeoutCleanupError(RuntimeError):
     """A timed-out owned command could not be confirmed reclaimed."""
 
 
-def logged(command, cwd, env, log, timeout, *, new_session=True, raise_on_timeout=False):
-    """Bound each command and its children; never print env or argv secrets."""
+def start_logged_process(command, cwd, env, log, *, new_session):
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("w", encoding="utf-8") as output:
-        process = subprocess.Popen([str(item) for item in command], cwd=cwd, env=env,
-                                   stdout=output, stderr=subprocess.STDOUT,
-                                   start_new_session=os.name != "nt" and new_session)
+        return subprocess.Popen([str(item) for item in command], cwd=cwd, env=env,
+                                stdout=output, stderr=subprocess.STDOUT,
+                                start_new_session=os.name != "nt" and new_session)
+
+
+def logged(command, cwd, env, log, timeout, *, new_session=True, raise_on_timeout=False):
+    """Bound each command and its children; never print env or argv secrets."""
+    process = start_logged_process(command, cwd, env, log, new_session=new_session)
+    try:
+        return process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
         try:
-            return process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            try:
-                terminate_tree(process, group=new_session)
-            except Exception as exc:
-                raise CommandTimeoutCleanupError("Timed-out command cleanup failed") from exc
-            if raise_on_timeout:
-                raise
-            return 124
-        except BaseException:
             terminate_tree(process, group=new_session)
+        except Exception as exc:
+            raise CommandTimeoutCleanupError("Timed-out command cleanup failed") from exc
+        if raise_on_timeout:
             raise
+        return 124
+    except BaseException:
+        terminate_tree(process, group=new_session)
+        raise
+
+
+def logged_parallel(commands, cwd, env, case_environments=None):
+    """Run one bounded wave and join its owned processes before returning."""
+    active, finished = {}, {}
+    interrupted = False
+
+    def stop(*_):
+        nonlocal interrupted
+        interrupted = True
+
+    # Defer interruption until each newly spawned process is registered.
+    handlers = {sig: signal.signal(sig, stop) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        for case_id, (command, log, timeout) in commands.items():
+            if interrupted:
+                break
+            started_at, started = now(), time.monotonic()
+            case_env = case_environments.get(case_id, env) if case_environments else env
+            process = start_logged_process(command, cwd, case_env, log, new_session=True)
+            active[case_id] = process, started_at, started, timeout
+        while active:
+            for case_id, (process, started_at, started, timeout) in list(active.items()):
+                code = process.poll()
+                if code is None and time.monotonic() - started >= timeout and not interrupted:
+                    try:
+                        terminate_tree(process)
+                    except Exception as exc:
+                        raise CommandTimeoutCleanupError("Timed-out Case cleanup failed") from exc
+                    code = 124
+                if code is not None:
+                    finished[case_id] = code, started_at, time.monotonic() - started
+                    del active[case_id]
+            if interrupted or not active:
+                break
+            time.sleep(0.05)
+    finally:
+        cleanup_error = None
+        try:
+            for process, *_ in active.values():
+                try:
+                    terminate_tree(process)
+                except Exception as exc:
+                    cleanup_error = exc
+        finally:
+            for sig, handler in handlers.items():
+                signal.signal(sig, handler)
+        if cleanup_error is not None:
+            raise CommandTimeoutCleanupError("Interrupted Case cleanup failed") from cleanup_error
+    return finished, interrupted
 
 
 def fingerprint(repo):
@@ -339,6 +394,17 @@ def render_report(directory, plan, rows, summary, *, metadata_directory=None, ev
                      f"{excluded} | {percent(counts['PASS'] / total * 100 if total else None)} |")
     def cell(value):
         return str(value if value is not None else "").replace("|", "\\|").replace("\n", "<br>").replace("\r", "")
+
+    dual_core = [row for row in rows if row.get("deployment_variants")]
+    if dual_core:
+        phases = ("local", "jiuwen", "restore-local")
+        lines += ["", "## Dual Core deployment evidence", "",
+                  "| Case | Local | Jiuwen | Local restoration check | Final |",
+                  "| --- | --- | --- | --- | --- |"]
+        for row in dual_core:
+            variants = row["deployment_variants"]
+            statuses = [variants.get(phase, {}).get("result", "—") for phase in phases]
+            lines.append("| " + " | ".join(cell(item) for item in (row["case_id"], *statuses, row["result"])) + " |")
 
     performance = []
     for case_id, filename in (("PERF-02", "conversation-load.json"), ("DB-MIGRATION-D5-001", "upgrade-metrics.json")):

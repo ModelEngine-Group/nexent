@@ -100,8 +100,8 @@ case:
       unchanged evidence remains in Redis. Gaps and stale actions cannot advance generation or write bindings.
   - order: 14
     action: Request concrete knowledge recommendations through the authorized current-card HTTP endpoint with real ES,
-      controlled embeddings, compatible and mismatched models, empty and revoked knowledge and stale card versions.
-    expected: Only visible selectable knowledge is returned. Repeated requests reuse metadata vectors, text fallback remains
+      controlled embeddings, nondefault knowledge models, incompatible modalities, empty and revoked knowledge and stale card versions.
+    expected: Visible selectable knowledge can be recommended with a nondefault model. Repeated requests reuse metadata vectors, text fallback remains
       available, stale versions are rejected and no selection, resource coverage or Agent draft is persisted.
   - order: 15
     action: Save tenant tool, MCP service and skill exclusions; add global names after a card is issued, then remove the global exclusions.
@@ -130,7 +130,7 @@ case:
     queries and draft bindings are preserved.
   - The unified card includes bindable resources despite gaps. Only changed queries prepare fresh bilingual expressions; unchanged
     evidence remains in Redis. Gaps and stale actions cannot advance generation or write bindings.
-  - An authorized current-card HTTP request recommends compatible visible knowledge metadata using real ES and controlled
+  - An authorized current-card HTTP request recommends compatible visible knowledge metadata with a nondefault model using real ES and controlled
     embeddings, reuses metadata vectors, falls back to text, rejects stale cards and preserves the draft and resource state.
   - Tool, MCP service and skill exclusions apply to current discovery and earlier cards without adding a binding; tenant isolation and saved tenant rules survive global exclusion removal.
   forbidden_side_effects:
@@ -150,7 +150,7 @@ case:
     expected_results: [15]
     forbidden_side_effects: [1]
   - id: AC-KNOWLEDGE-AUTO
-    description: Concrete knowledge recommendations use current authorized model-compatible metadata, cached vectors and text fallback without business writes.
+    description: Concrete knowledge recommendations include authorized selectable knowledge with nondefault models, reuse cached vectors and fall back to text without business writes.
     steps: [14]
     expected_results: [14]
     forbidden_side_effects: [1]

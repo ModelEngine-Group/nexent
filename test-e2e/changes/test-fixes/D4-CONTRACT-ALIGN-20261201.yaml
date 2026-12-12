@@ -1,0 +1,56 @@
+schema_version: '1.0'
+change:
+  change_id: D4-CONTRACT-ALIGN-20261201
+  change_type: test-fix
+  title: Align four D4 cases with the current authorization, session and navigation contracts
+  description: >-
+    Repairs for the four D4 cases of the Nov 23 batch after local reproduction with the
+    locked Playwright/Chromium toolchain. (1) The authorization response grants
+    accessiblePages (LEFT_NAV_MENU identifiers) instead of accessibleRoutes; NAV-MENU
+    mocks and the PW-UI-01 route reader now use accessiblePages. (2) The session gate
+    reads the BFF nexent_token_expires_at cookie, so fully mocked NAV-MENU scenarios
+    seed it; without it the app stays behind the welcome modal. (3) Speed mode was
+    retired by the product (deploymentProvider hardcodes isSpeedMode false), so
+    NAV-MENU-D4-001 AC-01/step 1/actor drop the speed-mode framing and expect the
+    authenticated notification bell instead of its absence. (4) NAV-MENU-D4-002 treats
+    POST /api/users/list as the read-only list call it is. (5) The shared auth page
+    object resolves the account trigger bilingually (用户设置 / User settings) so the
+    en-to-zh language switch works. (6) SYSTEM-BRANDING-D4-001 gains the third V5
+    precondition (tenant_a_admin sign-in and navigation) and settles the hover-expanded
+    rail before clicking save, because protocol-driven fills leave the pointer on the
+    rail overlay. (7) Machine-local daily.env gained the container-reachable controlled
+    service hosts required by anchored cases (PW-UI-01). (8) The SU EN homepage-branding
+    check navigated to /en/workbench, a route SU no longer holds since the multi-role
+    rework; the guard modal and home redirect to the ops dashboard then blocked every
+    later interaction. The check now uses /en/resource-manage, which SU holds, and the
+    boot observation no longer holds any request across a reload (blocked/failed image
+    exercises the transparent-icon contract). Controlled probes verified the product
+    guard and SU grants behave correctly: stale case route assumption, not a product
+    defect.
+  affected_features:
+    existing: [V5-PW-UI-01]
+    added: []
+    modified: [NAV-MENU-VISIBILITY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [NAV-MENU-D4-001, NAV-MENU-D4-002, PW-UI-01, SYSTEM-BRANDING-D4-001]
+    retired: []
+  traditional_ut:
+    decision: exempt
+    behaviors: []
+    reason: >-
+      All edits live under test-e2e (case contracts, scripts and the shared D4 auth page
+      object); no product code changed. The product evolutions being aligned to
+      (accessiblePages authorization, cookie session gate, speed-mode retirement)
+      shipped through their own PRs with their own tests.
+  notes: >-
+    NAV-MENU-D4-001 acceptance change rationale: speed mode is a deliberate product
+    removal, not a defect; the remaining obligations (inert controls hidden, granted
+    children navigable, localized routes, account control) are preserved. Evidence:
+    local batches under runs/repository-daily/2026-12-01T03* show the progression from
+    welcome-modal/authz failures to step-level assertions; PW-UI-01 steps 1-5 pass once
+    the controlled-service hosts are configured. SYSTEM-BRANDING-D4-001 PASS at
+    2026-12-01T065737…15d0c6da after the SU route fix, completing 12/12 local passes
+    for the Nov 23 batch slice. Responsibility routing is unchanged.

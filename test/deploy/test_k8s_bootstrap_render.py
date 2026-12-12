@@ -44,8 +44,12 @@ def test_paused_release_creates_isolated_job_with_shared_environment_and_storage
     assert pod["spec"]["serviceAccountName"] == config["serviceAccountName"]
     container = pod["spec"]["containers"][0]
     original = config["containers"][0]
-    for key in ("image", "env", "envFrom", "volumeMounts", "resources"):
+    for key in ("image", "envFrom", "volumeMounts", "resources"):
         assert container[key] == original[key]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    original_env = {item["name"]: item.get("value") for item in original["env"]}
+    assert env == {**original_env, "NEXENT_SQL_STARTUP_MODE": "migrate", "NEXENT_SQL_SKIP_IF_CURRENT": "false"}
+    assert original_env["NEXENT_SQL_STARTUP_MODE"] == "wait"
     assert container["image"].endswith(":review-new")
     assert "ports" not in container and "livenessProbe" not in container and "startupProbe" not in container
     assert "exec" in container["readinessProbe"]
@@ -56,7 +60,7 @@ def test_active_release_restores_declared_replicas_and_removes_bootstrap_job(cha
         "--set", "global.businessPaused=false", "--set", "nexent-web.replicaCount=3"])
     assert result.returncode == 0, result.stderr
     docs = _documents(result.stdout)
-    assert not [doc for doc in docs if doc.get("kind") == "Job"]
+    assert {doc["metadata"]["labels"]["app"] for doc in docs if doc.get("kind") == "Job"} == {"nexent-sql-migrate"}
     for doc in docs:
         if doc.get("kind") == "Deployment" and doc["metadata"]["name"] in BUSINESS:
             assert doc["spec"]["replicas"] == (3 if doc["metadata"]["name"] == "nexent-web" else 1)
@@ -117,7 +121,7 @@ def test_bootstrap_job_identity_is_scoped_to_paused_helm_release(chart_dirs):
     paused_docs, active_docs = _documents(paused.stdout), _documents(active.stdout)
     bootstrap, = [doc for doc in paused_docs if doc["kind"] == "Job"]
     assert bootstrap["metadata"]["labels"]["nexent.io/bootstrap-run-id"] == BOOTSTRAP_RUN_ID
-    assert not any(doc["kind"] == "Job" for doc in active_docs)
+    assert {doc["metadata"]["labels"]["app"] for doc in active_docs if doc.get("kind") == "Job"} == {"nexent-sql-migrate"}
     for docs, count in ((paused_docs, 0), (active_docs, 1)):
         assert not any(doc["metadata"]["name"] == "nexent-runtime-maintenance" for doc in docs)
         for name in ("nexent-runtime", "nexent-config"):

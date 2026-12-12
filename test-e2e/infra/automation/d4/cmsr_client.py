@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Bounded Python bridge; never prints identity credentials."""
 import argparse
 import asyncio
@@ -14,12 +16,26 @@ from shared.http import client, assert_status
 
 async def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('operation', choices=['setup', 'reset', 'state', 'failed', 'success', 'delete', 'history'])
+    parser.add_argument('operation', choices=['setup', 'reset', 'state', 'failed', 'success', 'delete', 'history',
+                                              'failed-history', 'rename-conversation', 'delete-conversation'])
     parser.add_argument('--nonce')
     parser.add_argument('--mode', choices=['transport', 'semantic'])
     parser.add_argument('--conversation', type=int)
     args = parser.parse_args()
-    if args.operation == 'history':
+    if args.operation in {'rename-conversation', 'delete-conversation'}:
+        identity = await sign_in('tenant_a_admin')
+        async with client('config', token=identity.access_token) as api:
+            if args.operation == 'rename-conversation':
+                response = await api.post('/conversation/rename', json={
+                    'conversation_id': args.conversation, 'name': f'CMSR-{args.nonce}',
+                })
+                assert_status(response, 200)
+                assert response.json()['code'] == 0
+            else:
+                response = await api.delete(f'/conversation/{args.conversation}')
+                assert_status(response, (200, 404))
+        result = {'verified': True}
+    elif args.operation in {'history', 'failed-history'}:
         identity = await sign_in('tenant_a_admin')
         async with client('runtime', token=identity.access_token) as api:
             response = await api.get(f'/conversation/{args.conversation}')
@@ -29,7 +45,15 @@ async def main():
             'history': history_diagnostics(response.json(), args.nonce) if response.status_code == 200 else None,
         })
         assert_status(response, 200)
-        verify_history(response.json(), args.nonce)
+        if args.operation == 'history':
+            verify_history(response.json(), args.nonce)
+        else:
+            assistants = [message for row in response.json()['data'] for message in row['message']
+                          if message.get('role') == 'assistant']
+            assert len(assistants) == 1 and assistants[0]['status'] == 'failed'
+            assert not any(part.get('type') == 'parse' or (
+                part.get('type') == 'final_answer' and part.get('content')
+            ) or f'CMSR_FAILED_{args.nonce}' in str(part.get('content')) for part in assistants[0]['message'])
         result = {'verified': True}
     else:
         result = await setup('CMSR-D4-001', publish=True) if args.operation == 'setup' else await control(

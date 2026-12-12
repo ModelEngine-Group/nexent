@@ -13,6 +13,7 @@ import { I18nextProvider } from "react-i18next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MonitoringDashboard } from "@/app/ops/dashboard/MonitoringDashboard";
 import * as agentService from "@/services/agentMonitoringService";
+import { getMcpMonitoringCatalog } from "@/services/mcpMonitoringService";
 import * as operationsService from "@/services/operationsService";
 import { getTenant, listTenants } from "@/services/tenantService";
 import en from "@/public/locales/en/common.json";
@@ -34,7 +35,6 @@ vi.mock("@/services/tenantService", () => ({
 vi.mock("@/services/operationsService", () => ({
   checkOperationsScope: vi.fn(),
   listOperationsResources: vi.fn(),
-  listOperationsMcpTools: vi.fn(),
 }));
 vi.mock("@/services/mcpMonitoringService", () => ({
   getMcpMonitoringCatalog: vi.fn(async () => []),
@@ -253,4 +253,33 @@ it("starts the Agent trend on calls and lets the operator switch to Token", asyn
   expect(calls.closest("label")).toHaveClass("ant-segmented-item-selected");
   fireEvent.click(tokens);
   expect(tokens.closest("label")).toHaveClass("ant-segmented-item-selected");
+});
+
+it("derives MCP tool choices from the monitoring catalog, not a live server scan", async () => {
+  vi.mocked(getMcpMonitoringCatalog).mockResolvedValue([
+    {
+      service_id: 3,
+      name: "docs",
+      type: "remote",
+      group_ids: null,
+      tool_names: ["add_ok", "echo_ok"],
+    },
+  ]);
+  try {
+    await mount();
+    fireEvent.click(screen.getByRole("tab", { name: "MCP" }));
+    fireEvent.mouseDown(await screen.findByRole("combobox", { name: "MCP" }));
+    fireEvent.click(await screen.findByText("docs"));
+    const toolCombobox = await screen.findByRole("combobox", {
+      name: "MCP 工具",
+    });
+    fireEvent.mouseDown(toolCombobox);
+    // antd's virtual list keeps jsdom-rendered options at zero height, so the
+    // assertions check option presence in the (possibly hidden) portal.
+    expect(await screen.findAllByText("echo_ok")).not.toEqual([]);
+    expect(screen.getAllByText("add_ok")).not.toEqual([]);
+    expect(screen.getAllByText("全部工具")).not.toEqual([]);
+  } finally {
+    vi.mocked(getMcpMonitoringCatalog).mockResolvedValue([]);
+  }
 });

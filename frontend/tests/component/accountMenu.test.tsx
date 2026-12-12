@@ -30,6 +30,7 @@ const state = vi.hoisted(() => ({
   version: "v2.6.0",
   monitoring: null as string | null,
   language: "zh",
+  invitation: true,
   changeLanguage: vi.fn(),
   login: vi.fn(),
   register: vi.fn(),
@@ -64,7 +65,10 @@ vi.mock("@/components/providers/AuthenticationProvider", () => ({
   }),
 }));
 vi.mock("@/components/providers/deploymentProvider", () => ({
-  useDeployment: () => ({ appVersion: state.version }),
+  useDeployment: () => ({
+    appVersion: state.version,
+    enableInvitation: state.invitation,
+  }),
 }));
 vi.mock("@/stores/global", () => ({
   useGlobalConfigStore: () => ({ config: { aboutConfig: state.about } }),
@@ -94,6 +98,7 @@ beforeEach(() => {
   state.version = "v2.6.0";
   state.monitoring = null;
   state.language = "zh";
+  state.invitation = true;
 });
 
 async function openMenu() {
@@ -156,9 +161,15 @@ test("account menu retains identity, profile and external links without copyrigh
     "href",
     "https://github.com/nexent-hub/nexent?tab=License-1-ov-file#readme"
   );
+  const monitoringLink = screen.getByRole("link", {
+    name: "accountMenu.openThirdPartyMonitoringDashboard",
+  });
+  expect(monitoringLink).toHaveAttribute("rel", "noopener noreferrer");
+  expect(monitoringLink).toHaveAttribute("target", "_blank");
+  expect(monitoringLink.lastElementChild).toHaveClass("lucide-arrow-up-right");
   expect(
-    screen.getByRole("link", { name: "monitoring.topbar.openDashboard" })
-  ).toHaveAttribute("rel", "noopener noreferrer");
+    monitoringLink.closest("li")?.querySelector(".lucide-activity")
+  ).toBeNull();
   expect(screen.queryByText(/appearance/i)).toBeNull();
 });
 
@@ -185,7 +196,9 @@ test("closed about settings hide links while retaining version fallback and lang
   expect(screen.queryByRole("link", { name: "accountMenu.github" })).toBeNull();
   expect(screen.queryByRole("link", { name: "page.termsOfUse" })).toBeNull();
   expect(
-    screen.queryByRole("link", { name: "monitoring.topbar.openDashboard" })
+    screen.queryByRole("link", {
+      name: "accountMenu.openThirdPartyMonitoringDashboard",
+    })
   ).toBeNull();
 });
 
@@ -205,6 +218,37 @@ test.each(["login", "register"])(
     ).toHaveBeenCalledOnce();
   }
 );
+
+test("anonymous menu hides the register entry when invitation registration is disabled", async () => {
+  state.user = null;
+  state.invitation = false;
+  render(<AvatarDropdown rail />);
+  await openMenu();
+  expect(screen.getByText("auth.notLoggedIn")).toBeVisible();
+  expect(screen.getByText("auth.login")).toBeVisible();
+  expect(screen.queryByText("auth.register")).toBeNull();
+});
+
+test("anonymous rail aligns the status beside the icon when expanded and can reopen login", async () => {
+  state.user = null;
+  const { rerender } = render(<AvatarDropdown rail />);
+  const account = screen.getByRole("button", { name: "accountMenu.open" });
+  expect(within(account).queryByText("auth.notLoggedIn")).toBeNull();
+
+  rerender(<AvatarDropdown rail expanded />);
+  const label = within(account).getByText("auth.notLoggedIn");
+  expect(label.parentElement).toBe(account);
+  expect(
+    label.previousElementSibling?.querySelector("svg")
+  ).toBeInTheDocument();
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    await openMenu();
+    fireEvent.click(within(screen.getByRole("menu")).getByText("auth.login"));
+    expect(state.login).toHaveBeenCalledTimes(attempt);
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  }
+});
 
 test("language submenu checks current locale and delegates selected language", async () => {
   render(<AvatarDropdown rail />);

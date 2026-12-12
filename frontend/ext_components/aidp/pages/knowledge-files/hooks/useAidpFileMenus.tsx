@@ -173,8 +173,16 @@ export const useAidpFileMenus = (
   } = actions;
 
   const retryUploadMutation = useMutation({
-    mutationFn: (fileUuid: string) =>
-      aidpKnowledgeService.retryUploadTasks(knowledgeBase.kds_id, [fileUuid]),
+    mutationFn: ({
+      fileUuid,
+      onlyRetryGraph,
+    }: {
+      fileUuid: string;
+      onlyRetryGraph: boolean;
+    }) =>
+      aidpKnowledgeService.retryUploadTasks(knowledgeBase.kds_id, [
+        { file_uuid: fileUuid, only_retry_graph: onlyRetryGraph },
+      ]),
   });
   const saveMetadataMutation = useMutation({
     mutationFn: ({
@@ -238,8 +246,12 @@ export const useAidpFileMenus = (
     async (file: AidpFolderFileItem) => {
       if (!file.file_uuid) return;
       setRetryingFileUuid(file.file_uuid);
+      const onlyRetryGraph = folderTreeStatusMeta(file.status)?.code === 5;
       try {
-        const result = await retryUploadMutation.mutateAsync(file.file_uuid);
+        const result = await retryUploadMutation.mutateAsync({
+          fileUuid: file.file_uuid,
+          onlyRetryGraph,
+        });
         if (result.summary.failed > 0) {
           const first = result.failed_list[0];
           const reason = localizedFailureReason(

@@ -26,6 +26,8 @@ export interface AgentConversationGroup {
   agent_id: number | null;
   agent_name: string | null;
   agent_available: boolean;
+  /** True when the bound Agent was soft-deleted; history stays readable. */
+  agent_deleted?: boolean;
   last_activity_time: number;
   matched_conversation: boolean;
 }
@@ -126,6 +128,8 @@ export interface ApiMessageAnnotation {
 }
 
 export interface ApiMessage {
+  /** Finalized statistics included directly on the assistant message in history responses. */
+  turn_metrics?: unknown;
   clarification_response?: unknown;
   annotations?: ApiMessageAnnotation[];
   status?: "pending" | "streaming" | "completed" | "failed" | "stopped";

@@ -18,6 +18,9 @@ from suite_runtime import BatchLock, deployment_lock_owned, now, save
 MODE_MARKER = "state/deployment-exceptions/pending.json"
 _RETRY = ContextVar("daily_deployment_retry", default=None)
 MODE_KEYS = {"ENABLE_AIDP_KNOWLEDGE", "MODEL_ENGINE_ENABLED", "AIDP_SERVER_URL", "AIDP_API_KEY", "AIDP_TENANT_ID"}
+CORE_KEY = "NEXENT_AGENT_CORE"
+DEFAULT_CORE = "smolagents"
+JIUWEN_MODE = {CORE_KEY: "jiuwen"}
 TFP_MODE = {
     "NEXENT_AGENT_CORE": "smolagents",
     "NEXENT_SANDBOX_DEFAULT_SCOPE": "session",
@@ -151,15 +154,24 @@ class DailyRetry:
                 if owner_alive(value["owner_pid"]):
                     raise RuntimeError("Previous deployment owner is still active")
             previous = document(batch / "status.json")
-            if previous.get("status") not in {"INCOMPLETE", "FAILED", "PASSED", "COMPLETE"}:
+            terminal = previous.get("status") in {"INCOMPLETE", "FAILED", "PASSED", "COMPLETE"}
+            aborted = (previous.get("status") == "RUNNING" and previous.get("execution_aborted") is True
+                       and "owner_pid" in value)
+            if not (terminal or aborted):
                 raise RuntimeError("Deployment journal has no terminal owner evidence")
             # Historical Case receipts are reporting evidence, not deployment recovery authority.
             # The active fault lease/marker is checked by prepare_daily_retry before any writes.
             if not isinstance(files, list) or len(files) not in {4, 6} or document(backup / "index.json") != {"files": files}:
                 raise ValueError("incomplete backup index")
             has_tfp_state = len(files) == 6
-            tfp_settings = TFP_MODE if has_tfp_state else {}
-            mode_keys = MODE_KEYS | tfp_settings.keys()
+            jiuwen_requested = value.get("jiuwen_requested", False)
+            if type(jiuwen_requested) is not bool:
+                raise ValueError("invalid Jiuwen recovery marker")
+            managed_settings = TFP_MODE if has_tfp_state else {}
+            allowed_settings = {key: {target} for key, target in managed_settings.items()}
+            if jiuwen_requested:
+                allowed_settings.setdefault(CORE_KEY, set()).add(JIUWEN_MODE[CORE_KEY])
+            mode_keys = MODE_KEYS | allowed_settings.keys()
             originals = {}
             for index, path in enumerate(configuration_paths(self.repo, self.home, monitoring=has_tfp_state)):
                 plain(path)
@@ -184,8 +196,8 @@ class DailyRetry:
             current, problems = env_file(env_path)
             if problems or {k: v for k, v in current.items() if k not in mode_keys} != {k: v for k, v in baseline.items() if k not in mode_keys}:
                 raise ValueError("unrelated deployment settings changed")
-            if any(current.get(key) not in {baseline.get(key), target} for key, target in tfp_settings.items()):
-                raise ValueError("unexpected TFP deployment setting")
+            if any(current.get(key) not in {baseline.get(key), *targets} for key, targets in allowed_settings.items()):
+                raise ValueError("unexpected managed deployment setting")
             config = yaml.safe_load(originals[config_path])
             current_config = yaml.safe_load(config_path.read_bytes())
             for candidate in (config, current_config):

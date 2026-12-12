@@ -62,7 +62,7 @@ export class AuthPage {
 
   /** Language options sit in a second-level submenu, so expand it before clicking. */
   async switchLanguageTo(option: string): Promise<void> {
-    const accountButton = this.page.getByRole("button", { name: "用户设置", exact: true }).last();
+    const accountButton = this.page.getByRole("button", { name: /^(用户设置|User settings)$/, exact: true }).last();
     await expect(accountButton).toBeVisible();
     await accountButton.click();
 

@@ -1,3 +1,4 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import { expect as pwExpect } from "playwright/test";
 import type { BrowserContext, Page } from "playwright/test";
 import { journey } from "../../infra/automation/d4/runner/journey";
@@ -143,9 +144,9 @@ journey("PW-RESOURCE-01", async ({ page, contract, expect }) => {
     return `renamed the tenant to ${renamed} and confirmed persistence after reload`;
   });
   await contract.step("STEP-09", async () => {
-    await resource.deleteTenant(renamed);
+    await resource.deleteTenantWithInjectedFailure(renamed);
     exists = false;
-    return "deleted the run-scoped tenant through the confirmation flow";
+    return "delete-confirmation failure kept the modal open with inline feedback and the retry completed the deletion";
   });
 
   await contract.assertion("ASSERT-01", async () => {

@@ -1,0 +1,55 @@
+schema_version: '1.0'
+stage: D4
+module: AGENT-EDITOR
+case:
+  case_id: AGENT-COLLABORATOR-VERSIONS-D4-001
+  feature_id: AGENT-COLLABORATOR-VERSIONS
+  requirement_ids: [AGENT-COLLABORATOR-VERSIONS-20261202]
+  business_rule_ids: [AGENT-COLLABORATOR-VERSIONS-RULE-003]
+  title: Update selected collaborator versions and undo before confirmation
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: Prove the visible editor workflow and immutable release pins across republishing.
+  preconditions:
+  - Sign in as the tenant admin and create one parent and two local collaborators with unique names and an available model.
+  test_data:
+    profile: mock
+    identities: [tenant_a_admin]
+  steps:
+  - order: 1
+    action: Publish both collaborators, bind them to the parent through the editor, and publish the parent.
+    expected: Both matches are selected and the update notice is absent.
+  - order: 2
+    action: Publish new versions of both collaborators and publish the parent again without changing its draft bindings.
+    expected: Selected cards report the newer versions. Both parent releases still pin the first version of each collaborator.
+  - order: 3
+    action: Stage a batch update, undo it on the first card and confirm. Publish a new parent release.
+    expected: Only the second collaborator changes in the parent draft and third release. Earlier releases keep both older pins.
+  expected_results:
+  - The notice appears only for selected version differences.
+  - A newer child publication alone does not change an already-published or newly republished parent pin.
+  - Batch staging permits per-card undo and only the remaining changes persist after confirmation.
+  forbidden_side_effects:
+  - No collaborator draft save while staging or undoing before confirmation.
+  actor: Tenant administrator using the real editor
+  journey:
+  - Publish both collaborators and bind them to the parent.
+  - Publish newer child versions and republish the parent while preserving its draft bindings.
+  - Stage the batch, undo on one card, confirm, and publish the updated parent draft.
+  final_business_result:
+  - The first two published parent versions retain both initial child pins. The third changes only the second child pin.
+  failure_evidence:
+  - Case assertions, failure screenshot, and browser trace in the machine-local test home.
+  acceptance:
+  - id: AC-01
+    description: The editor shows updates only for selected version differences.
+    steps: [1, 2]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Republish retains old bindings and confirmation saves only the remaining staged change.
+    steps: [2, 3]
+    expected_results: [2, 3]
+    forbidden_side_effects: [1]

@@ -38,6 +38,8 @@ def reconcile_executions() -> None:
     renew_execution_leases()
     if NEXENT_RECOVERY_MODE == "startup" and not uses_distributed_runtime():
         recover_expired_executions()
+    elif NEXENT_RECOVERY_MODE == "fixed_replicas":
+        recover_expired_executions(runtime_creator_only=True)
     repair_deadline = monotonic() + 10
     for identity, status in pending_journal_repairs():
         if monotonic() >= repair_deadline:

@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Union
 
 from contracts.constants.environment import ROOT_DIR
+from infrastructure.skill_local_config import overlay_skill_config_files
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ForbiddenError, SkillException
@@ -131,6 +132,8 @@ from management.services.skill.files import (
     _local_skill_config_yaml_path,
     _local_skill_schema_yaml_path,
     _normalize_zip_entry_path,
+    _preview_status_from_path,
+    _probe_skill_file_preview_statuses,
     _read_zip_member,
     _remove_local_skill_config_yaml,
     _replace_skill_frontmatter_name,
@@ -169,6 +172,7 @@ from management.services.skill.params import (
     _tooltip_for_commented_seq_index,
     _tuple_slot2,
 )
+from management.db.repository_transactions import repository_unit_of_work
 from management.services.skill.permission import (
     _apply_default_skill_permission_fields,
     _can_edit_skill,
@@ -276,9 +280,8 @@ class SkillService(SkillArchiveOperations):
         config/config.yaml → config_values (runtime defaults dict)
         config/schema.yaml → config_schemas (parameter metadata list)
 
-        If a file does not exist, the corresponding DB key is removed so the
-        response never contains stale data (e.g. {"configs": null} instead of
-        the old DB value).
+        Skills without a local directory use their database configuration.
+        For local Skills, a missing YAML file clears the corresponding field.
         """
         out = dict(skill)
         local_dir = path_context.local_dir if path_context is not None else self._resolve_local_skills_dir_for_overlay()
@@ -288,34 +291,15 @@ class SkillService(SkillArchiveOperations):
         if not name:
             return out
         if path_context is not None:
-            (config_path, config_exists), (schema_path, schema_exists) = path_context.files_for(name)
+            files = path_context.files_for(name)
         else:
             config_path = _local_skill_config_yaml_path(name, local_dir)
-            config_exists = os.path.isfile(config_path)
-        if config_exists:
-            try:
-                out["config_values"] = skill_yaml_cache.load(config_path, _parse_skill_params_from_config_bytes)
-            except Exception as exc:
-                logger.warning(
-                    "Could not parse local config.yaml for skill %s: %s", name, exc
-                )
-        else:
-            out.pop("config_values", None)
-        # schema.yaml takes precedence over DB config_schemas
-        if path_context is None:
             schema_path = _local_skill_schema_yaml_path(name, local_dir)
-            schema_exists = os.path.isfile(schema_path)
-        if schema_exists:
-            try:
-                parsed = skill_yaml_cache.load(schema_path, _parse_skill_schema_from_yaml_bytes)
-                out["config_schemas"] = parsed
-            except Exception as exc:
-                logger.warning(
-                    "Could not parse local schema.yaml for skill %s: %s", name, exc
-                )
-        else:
-            out.pop("config_schemas", None)
-        return out
+            files = [(path, os.path.isfile(path)) for path in (config_path, schema_path)]
+        return overlay_skill_config_files(
+            out, files, cache=skill_yaml_cache, parse_config=_parse_skill_params_from_config_bytes,
+            parse_schema=_parse_skill_schema_from_yaml_bytes, logger=logger,
+        )
 
     def list_skills(
         self, tenant_id: Optional[str] = None, *, include_content: bool = True, for_mount: bool = False
@@ -442,6 +426,15 @@ class SkillService(SkillArchiveOperations):
         """Get a skill ID with the shared configuration overlay."""
         return self._get_skill(skill_id, tenant_id=tenant_id, by_id=True)
 
+    def get_skill_visibility_metadata(self, skill_name: str) -> Optional[Dict[str, Any]]:
+        """Read the tenant needed to check file tree access."""
+        tenant_id = self._require_tenant_id(None)
+        try:
+            return skill_db.get_skill_visibility_metadata(skill_name, tenant_id)
+        except Exception as exc:
+            logger.error("Error getting skill visibility for %s: %s", skill_name, exc)
+            raise SkillException(f"Failed to get skill: {exc}") from exc
+
     def _get_skill(self, identifier, *, tenant_id: Optional[str], by_id: bool = False):
         tenant_id = self._require_tenant_id(tenant_id)
         try:
@@ -565,6 +558,7 @@ class SkillService(SkillArchiveOperations):
         skip_duplicate_check: bool = False,
         ingroup_permission: Optional[str] = None,
         rewrite_name: bool = False,
+        source_repository_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Share parsing and persistence while keeping operation-specific policies."""
         limit_mb = get_config_snapshot().get("MAX_SKILL_UPLOAD_SIZE_MB")
@@ -709,29 +703,58 @@ class SkillService(SkillArchiveOperations):
             if ingroup_permission is not None:
                 data["ingroup_permission"] = ingroup_permission
             _apply_default_skill_permission_fields(data, user_id)
-            result = skill_db.create_skill(data, tenant_id)
-
-        self.skill_manager.save_skill(data, tenant_id=tenant_id)
-        if is_zip:
-            overrides = None
-            if rewrite_name and str(parsed.get("name") or "") != name:
-                overrides = {
-                    manifest_path: _replace_skill_frontmatter_name(text, name).encode(
-                        "utf-8"
-                    )
-                }
-            if rewrite_name:
-                self._upload_zip_files(
-                    content,
-                    name,
-                    original_root,
-                    tenant_id=tenant_id,
-                    file_overrides=overrides,
-                )
+            if source_repository_id is not None:
+                data["source_repository_id"] = source_repository_id
+                result = None
             else:
-                self._upload_zip_files(
-                    content, name, original_root, tenant_id=tenant_id
-                )
+                result = skill_db.create_skill(data, tenant_id)
+
+        try:
+            self.skill_manager.save_skill(data, tenant_id=tenant_id)
+            if is_zip:
+                overrides = None
+                if rewrite_name and str(parsed.get("name") or "") != name:
+                    overrides = {
+                        manifest_path: _replace_skill_frontmatter_name(text, name).encode(
+                            "utf-8"
+                        )
+                    }
+                if rewrite_name:
+                    self._upload_zip_files(
+                        content,
+                        name,
+                        original_root,
+                        tenant_id=tenant_id,
+                        file_overrides=overrides,
+                    )
+                else:
+                    self._upload_zip_files(
+                        content, name, original_root, tenant_id=tenant_id
+                    )
+        except Exception:
+            if source_repository_id is not None:
+                self._delete_local_skill_files(name, tenant_id=tenant_id)
+            raise
+        if source_repository_id is not None:
+            from sqlalchemy import select
+            from management.db.skill.models import SkillRepository
+            from management.db.skill.catalog import increment_skill_repository_downloads
+
+            try:
+                with repository_unit_of_work() as session:
+                    listing = session.scalar(select(SkillRepository).where(
+                        SkillRepository.skill_repository_id == source_repository_id,
+                        SkillRepository.publisher_tenant_id == tenant_id,
+                        SkillRepository.status == "shared", SkillRepository.delete_flag != "Y",
+                    ).with_for_update())
+                    if listing is None:
+                        raise SkillException("Repository listing is no longer available")
+                    result = skill_db.create_skill(data, tenant_id)
+                    if increment_skill_repository_downloads(repository_id=source_repository_id, user_id=user_id) != 1:
+                        raise SkillException("Could not record repository installation")
+            except Exception:
+                self._delete_local_skill_files(name, tenant_id=tenant_id)
+                raise
         return self._enrich_configs_from_yaml(result)
 
     def update_skill_from_file(
@@ -890,7 +913,7 @@ class SkillService(SkillArchiveOperations):
         tenant_id: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> bool:
-        """Delete a skill for a tenant.
+        """Delete a tenant skill as its creator or a tenant-wide skill manager.
 
         Args:
             skill_name: Name of the skill to delete
@@ -905,6 +928,11 @@ class SkillService(SkillArchiveOperations):
             raise SkillException("tenant_id is required")
         try:
             skill = skill_db.get_skill_by_name(skill_name, effective_tenant_id)
+            if not skill:
+                return False
+            if not _can_manage_skill_access(skill, user_id):
+                raise ForbiddenError("Not authorized to delete this skill")
+
             # Delete local skill files from filesystem
             skill_dir = _resolve_local_skill_path(
                 self._local_skills_dir(effective_tenant_id),
@@ -920,13 +948,15 @@ class SkillService(SkillArchiveOperations):
             deleted = skill_db.delete_skill(
                 skill_name, effective_tenant_id, updated_by=user_id
             )
-            if deleted and skill:
+            if deleted:
                 from management.services.tag.library import TagManagementService
 
                 TagManagementService.cleanup_resource_assignments(
                     effective_tenant_id, "skill", str(skill["skill_id"]), user_id or ""
                 )
             return deleted
+        except ForbiddenError:
+            raise
         except Exception as e:
             logger.error(f"Error deleting skill {skill_name}: {e}")
             raise SkillException(f"Failed to delete skill: {str(e)}") from e
@@ -1140,9 +1170,9 @@ class SkillService(SkillArchiveOperations):
             if not tree:
                 return tree
 
-            local_skills_dir = self._local_skills_dir(effective_tenant_id)
+            to_probe: list[tuple[Dict[str, Any], str]] = []
 
-            def annotate(node: Dict[str, Any], parent_path: str = "") -> None:
+            def collect_files(node: Dict[str, Any], parent_path: str = "") -> None:
                 is_root = (
                     not parent_path
                     and node.get("type") == "directory"
@@ -1158,15 +1188,23 @@ class SkillService(SkillArchiveOperations):
                     )
                 )
                 if node.get("type") == "file":
-                    node["preview_status"] = _skill_file_preview_status(
-                        local_skills_dir,
-                        skill_name,
-                        relative_path,
-                    )
+                    status = _preview_status_from_path(relative_path)
+                    if status is None:
+                        to_probe.append((node, relative_path))
+                    else:
+                        node["preview_status"] = status
                 for child in node.get("children") or []:
-                    annotate(child, relative_path)
+                    collect_files(child, relative_path)
 
-            annotate(tree)
+            collect_files(tree)
+            if to_probe:
+                statuses = _probe_skill_file_preview_statuses(
+                    self._local_skills_dir(effective_tenant_id),
+                    skill_name,
+                    [path for _, path in to_probe],
+                )
+                for (node, _), status in zip(to_probe, statuses):
+                    node["preview_status"] = status
             return tree
         except Exception as e:
             logger.error(f"Error getting skill file tree: {e}")
@@ -1310,6 +1348,7 @@ class SkillService(SkillArchiveOperations):
         tenant_id: Optional[str] = None,
         skip_duplicate_check: bool = False,
         ingroup_permission: Optional[str] = None,
+        source_repository_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Import through the shared pipeline with optional frontmatter rename."""
         return self._save_skill_upload(
@@ -1319,10 +1358,37 @@ class SkillService(SkillArchiveOperations):
             tenant_id=tenant_id,
             user_id=user_id,
             source=source,
+            source_repository_id=source_repository_id,
             skip_duplicate_check=skip_duplicate_check,
             ingroup_permission=ingroup_permission,
             rewrite_name=True,
         )
+
+    def export_visible_skill(self, skill_id: int, user_id: str, tenant_id: str) -> bytes:
+        """Export the saved file package for a skill visible to the caller."""
+        import base64
+
+        skill = skill_db.get_skill_by_id(skill_id, tenant_id)
+        if not skill:
+            raise FileNotFoundError("Skill not found")
+        if not can_view_skill(
+            skill=skill,
+            user_id=user_id,
+            user_role=_get_user_role(user_id),
+            user_group_ids=set(query_group_ids_by_user(user_id) or []),
+        ):
+            raise ForbiddenError("You are not authorized to view this skill")
+
+        name = skill["name"]
+        archives = self.export_skills_by_names([name], tenant_id=tenant_id)
+        if not archives:
+            raise FileNotFoundError("Skill archive not found")
+        archive = base64.b64decode(archives[0]["skill_zip_base64"], validate=True)
+        with zipfile.ZipFile(io.BytesIO(archive)) as files:
+            guide_path = f"{name}/skill.md".casefold()
+            if not any(path.casefold() == guide_path for path in files.namelist()):
+                raise FileNotFoundError("Skill archive has no SKILL.md")
+        return archive
 
     def export_skills_by_names(
         self, skill_names: List[str], tenant_id: Optional[str] = None
@@ -1381,6 +1447,8 @@ class SkillService(SkillArchiveOperations):
                 for root, dirs, files in os.walk(skill_dir):
                     for file in files:
                         file_path = os.path.join(root, file)
+                        if os.path.islink(file_path):
+                            continue
                         rel_path = os.path.relpath(file_path, skill_dir)
                         arcname = os.path.join(skill_name, rel_path)
                         zf.write(file_path, arcname)

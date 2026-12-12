@@ -70,7 +70,11 @@ journey("PW-CHAT-03", async (context) => {
       },
       async () => {
         await chat.selectMode("执行");
-        const response = await chat.sendAndWait(`上一轮规划已停止，不要恢复它。本轮不调用工具，立即且只返回 <final_answer>EXEC-${token}</final_answer>。`);
+        const response = await chat.sendAndWait(
+          `上一轮规划已停止，不要恢复它。本轮不调用工具，立即且只返回 <final_answer>EXEC-${token}</final_answer>。`,
+          300_000,
+          { confirmAbortedRunInHistory: true },
+        );
         try {
           await expect(response).toContainText(`EXEC-${token}`, { timeout: 180_000 });
         } catch (cause) {

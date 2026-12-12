@@ -34,6 +34,7 @@ import { deleteAgent, searchAgentInfo } from "@/services/agentConfigService";
 import { useResourceAgentVersions } from "@/hooks/agent/useResourceAgentVersions";
 import { Agent } from "@/types/agentConfig";
 import ExpandEditModal from "@/components/common/ExpandEditModal";
+import { getAgentDeleteErrorMessage } from "@/lib/agentDeleteError";
 import { getUnavailableReasonLabels } from "@/lib/agentLabelMapper";
 import ManageOfficialAgentsModal from "@/components/agent/ManageOfficialAgentsModal";
 
@@ -170,9 +171,7 @@ export default function AgentList({
         message.success(t("businessLogic.config.error.agentDeleteSuccess"));
         queryClient.invalidateQueries({ queryKey: ["agents"] });
       } else {
-        message.error(
-          res.message || t("businessLogic.config.error.agentDeleteFailed")
-        );
+        message.error(getAgentDeleteErrorMessage(res.error, t));
       }
     } catch (error) {
       message.error(t("common.unknownError"));

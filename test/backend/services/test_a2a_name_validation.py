@@ -83,6 +83,7 @@ def test_invalid_a2a_publication_has_no_version_side_effects(mocker, name):
     from management.services.agent import versions
 
     mocker.patch.object(versions, "is_system_agent", return_value=False)
+    mocker.patch.object(versions, "get_db_session")
     mocker.patch.object(versions, "query_agent_draft", return_value=(
         {"name": name, "is_a2a": True}, [], []
     ))

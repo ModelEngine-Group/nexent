@@ -1,0 +1,39 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-BODY-PREVIEW-BUDGET-20261202
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-BODY-PREVIEW-BUDGET-20261202
+  title: Bound retained trajectory body previews across large archives
+  description: Read historical node structure under the default snapshot budget and load only the previews needed by the returned page.
+  observed_behavior: An archived Jiuwen execution exceeded the cumulative preview budget during a cold snapshot read and returned 503 query_budget_exceeded with no node page.
+  expected_behavior: An execution within inspection limits can expose bounded pages and authorized references for the original large bodies. The response retains node order, hierarchy and subtree metrics.
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_assertion
+    description: Existing HTTP coverage uses one 1 to 4 MiB body and exercises body offsets. It does not exceed the cumulative retention budget with many body previews in the same archive.
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-TRAJECTORY]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-ARCHIVE-D2-001, CHAT-TRAJECTORY-SAVED-IMPORT-D2-001, CHAT-TRAJECTORY-JIUWEN-IO-D3-001]
+    added: []
+    modified: [CHAT-TRAJECTORY-QUERY-D2-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Preserve body source offsets, decoded lengths and full digests when retaining compact references.
+    - Keep retained preview work separate from archive structure limits and materialize only previews needed by a snapshot page.
+    reason: Unit tests isolate body and budget semantics. D2 checks default-budget cold HTTP reads with a real archive and exact chunked body content.
+    test_selectors:
+    - test/backend/services/trajectory/test_snapshot_pages.py::test_large_cold_snapshot_reads_previews_only_for_selected_nodes
+    - test/backend/services/trajectory/test_summary_projection.py::test_projection_retains_metrics_for_large_jiuwen_archive
+    - test/backend/services/trajectory/test_nodes.py::test_duplicate_large_bodies_compare_full_content_not_preview
+  notes: >-
+    Observability owns the D2 Case. The existing SPEC defines AC-003 and AC-005 for readable archived bodies,
+    bounded pages and static node paging. The D2 fixture owns the TestClient, managed reader lanes and temporary
+    archive and requires no shared preparation families. Existing archive and saved-import D2 Cases cover shared ZIP
+    readers. The existing D3 Case covers actual Jiuwen capture and cold reads.

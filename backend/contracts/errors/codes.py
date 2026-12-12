@@ -99,6 +99,7 @@ class ErrorCode(Enum):
     AGENTSPACE_AGENT_RUN_FAILED = "030103"  # Agent run failed
     AGENTSPACE_AGENT_NAME_DUPLICATE = "030104"  # Duplicate agent name
     AGENTSPACE_VERSION_NOT_FOUND = "030105"  # Agent version not found
+    AGENTSPACE_AGENT_SNAPSHOT_CONFLICT = "030106"  # Agent snapshot conflicts with resource registrations
 
     # ==================== 04 AgentMarket / 智能体市场 ====================
     # 01 - Agent
@@ -337,6 +338,8 @@ ERROR_CODE_HTTP_STATUS = {
     ErrorCode.CHAT_MCP_HEADER_KEY_FORBIDDEN: 400,
     ErrorCode.CHAT_MCP_HEADER_VALUE_TOO_LARGE: 400,
     ErrorCode.CHAT_MCP_HEADER_ROUTE_NOT_FOUND: 400,
+    # AgentSpace - Snapshot conflicts with resource registrations
+    ErrorCode.AGENTSPACE_AGENT_SNAPSHOT_CONFLICT: 409,
     ErrorCode.TENANT_PERSONAL_KB_QUOTA_EXCEEDED: 403,
     ErrorCode.TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE: 503,
     ErrorCode.TENANT_PERSONAL_KB_QUOTA_BELOW_USAGE: 400,

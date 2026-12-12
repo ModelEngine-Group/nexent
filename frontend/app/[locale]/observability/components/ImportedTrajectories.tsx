@@ -150,7 +150,9 @@ export function ImportedTrajectories({ user }: { user: User }) {
     {
       title: t("trajectory.agentSession"),
       render: (_, item) =>
-        item.row.root_agent_name || t("trajectory.unknownAgent"),
+        `${item.row.root_agent_name || t("trajectory.unknownAgent")}${
+          item.row.root_agent_deleted ? t("common.deletedAgentSuffix") : ""
+        }`,
       width: 180,
     },
     {

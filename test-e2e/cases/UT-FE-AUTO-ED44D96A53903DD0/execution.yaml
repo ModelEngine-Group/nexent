@@ -7,5 +7,4 @@ implementations:
 notes: V5 source binding migrated; runtime parity is not yet certified.
 acceptance_bindings:
   AC-SELECTION:
-  - explicit model invalidation contract > UT-FE-AUTO-ED44D96A53903DD0 keeps an available
-    selection and blocks sending when it becomes unavailable
+  - explicit model invalidation contract > UT-FE-AUTO-ED44D96A53903DD0 keeps the selected outlet until the catalog removes it

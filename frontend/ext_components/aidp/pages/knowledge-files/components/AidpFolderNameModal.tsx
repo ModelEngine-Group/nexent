@@ -94,7 +94,6 @@ const AidpFolderNameModal: React.FC<AidpFolderNameModalProps> = ({
             setValue(event.target.value);
             if (error) setError(null);
           }}
-          onPressEnter={submit}
         />
         {displayedError && (
           <div className="text-xs text-red-500">{displayedError}</div>

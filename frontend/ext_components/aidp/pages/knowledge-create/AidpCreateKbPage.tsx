@@ -246,7 +246,9 @@ const AidpCreateKbPage: React.FC = () => {
   const goNext = async () => {
     if (step === 0) {
       try {
-        await form.validateFields(["name", "description"]);
+        // Step 0 owns every creation field; it is unmounted on step 1, so the
+        // whole form must pass validation before advancing.
+        await form.validateFields();
       } catch (error) {
         scrollToFirstAidpFormError(form, error);
         return;

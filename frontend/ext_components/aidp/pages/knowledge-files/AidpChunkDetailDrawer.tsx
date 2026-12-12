@@ -16,6 +16,7 @@ import {
 } from "@ant-design/icons";
 
 import type { AidpChunk } from "@/ext_components/aidp/shared/types/chunks";
+import type { AidpOntologyMetadataField } from "@/ext_components/aidp/shared/types/ontology";
 import { useAidpChunkDetail } from "./hooks/useAidpFileChunks";
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
@@ -25,6 +26,8 @@ import {
   normalizeAidpChunkType,
 } from "@/ext_components/aidp/shared/utils/aidpChunkType";
 import { sanitizeAidpTableHtml } from "@/ext_components/aidp/shared/utils/aidpTableHtml";
+import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
+import { formatAidpMetadataValue } from "./utils/aidpMetadataDate";
 import styles from "./AidpSemanticChunks.module.css";
 
 interface AidpChunkDetailDrawerProps {
@@ -35,23 +38,12 @@ interface AidpChunkDetailDrawerProps {
   pageChunks: AidpChunk[];
   offset: number;
   canEdit: boolean;
+  /** Metadata types let date fields render as dates instead of raw epochs. */
+  metadataFields: AidpOntologyMetadataField[];
   onClose: () => void;
   onNavigate: (chunkId: number) => void;
   onEdit: (chunk: AidpChunk) => void;
 }
-
-const formatMetadataValue = (value: unknown): string => {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
-};
 
 /**
  * TABLE chunks currently carry only text. When AIDP formats it as pipe-
@@ -95,6 +87,7 @@ const AidpChunkDetailDrawer: React.FC<AidpChunkDetailDrawerProps> = ({
   pageChunks,
   offset,
   canEdit,
+  metadataFields,
   onClose,
   onNavigate,
   onEdit,
@@ -117,18 +110,25 @@ const AidpChunkDetailDrawer: React.FC<AidpChunkDetailDrawerProps> = ({
       ? pageChunks[position + 1]
       : null;
 
+  const metadataTypeByName = useMemo(
+    () =>
+      new Map(
+        metadataFields.map((field) => [field.field_name, field.field_type])
+      ),
+    [metadataFields]
+  );
   // Only the user-defined metadata is surfaced; AIDP's system metadata
   // (chapter/page_index/parent_chunk...) stays out of the page.
   const metadataEntries = useMemo(
     () =>
-      Object.entries(chunk?.metadata_json ?? {}).filter(
-        ([key, value]) =>
-          key.trim().length > 0 &&
-          value !== null &&
-          value !== undefined &&
-          formatMetadataValue(value) !== ""
-      ),
-    [chunk?.metadata_json]
+      Object.entries(chunk?.metadata_json ?? {}).flatMap(([key, value]) => {
+        const formatted = formatAidpMetadataValue(
+          value,
+          metadataTypeByName.get(key)
+        );
+        return key.trim() && formatted ? [[key, formatted] as const] : [];
+      }),
+    [chunk?.metadata_json, metadataTypeByName]
   );
   // Ontology auto-tags arrive only on newer AIDP builds; absent means empty.
   const tags = chunk?.tag ?? [];
@@ -330,7 +330,7 @@ const AidpChunkDetailDrawer: React.FC<AidpChunkDetailDrawerProps> = ({
                     {t("aidpKnowledge.chunkUpdatedAt")}
                   </span>
                   <span className={styles.detailMetaValue}>
-                    {chunk?.updated_at || "—"}
+                    {formatAidpDateTime(chunk?.updated_at)}
                   </span>
                 </div>
               </div>
@@ -342,7 +342,6 @@ const AidpChunkDetailDrawer: React.FC<AidpChunkDetailDrawerProps> = ({
                       <Spin size="small" />
                     </div>
                   ) : image.url ? (
-                    // eslint-disable-next-line @next/next/no-img-element -- object URL from an authenticated fetch cannot be an optimized <Image>.
                     <img
                       className={styles.detailImage}
                       src={image.url}
@@ -416,7 +415,7 @@ const AidpChunkDetailDrawer: React.FC<AidpChunkDetailDrawerProps> = ({
                   <div className={styles.metadataList}>
                     {metadataEntries.map(([key, value]) => (
                       <span key={key} className={styles.metadataTag}>
-                        {key}: {formatMetadataValue(value)}
+                        {key}: {value}
                       </span>
                     ))}
                   </div>

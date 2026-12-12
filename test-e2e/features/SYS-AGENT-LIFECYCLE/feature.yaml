@@ -30,6 +30,8 @@ feature:
       existing conversation/message identity without duplicates. Standalone creators
       leave Workbench configuration unset; history and target restore from verified
       executor identity without persisting inferred UI state.
+      Workbench history and pins omit standalone NL2Agent conversations. Configured
+      Workbench creator conversations and standalone NL2Skill remain visible there.
   - rule_id: SYS-AGENT-LIFECYCLE-RULE-005
     description: Configuration-page creator histories and counts are scoped to authenticated
       owner, current-tenant target and public executor; opening history resumes its

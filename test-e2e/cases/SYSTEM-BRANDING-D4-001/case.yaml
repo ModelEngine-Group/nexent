@@ -10,6 +10,7 @@ case:
   - SYSTEM-TAB-BRANDING-20261028
   - SYSTEM-TAB-TITLE-RACE-20261029
   - SYSTEM-TAB-ICON-FLASH-20261029
+  - WEB-NGINX-STATIC-20261202
   title: 首页品牌配置保存、空标题logo扩展与系统标签页隔离
   type: E2E
   priority: P1
@@ -32,11 +33,13 @@ case:
   steps:
   - order: 1
     action: Open system configuration, leave homepage title/logo empty, save a system
-      name and system logo, then reload with branding and system-image requests
-      delayed; repeat with a failed system-image request and finally restore loading.
+      name and system logo, then reload with branding requests flowing and the
+      system image blocked; repeat with a failed system-image request and finally
+      restore loading.
     expected: The browser tab uses system name/logo; navigation has no title and uses
-      the system logo; while branding is unavailable the browser title is blank,
-      and pending or failed system-image loads keep all browser icons transparent.
+      the system logo; the browser title is blank only before the branding config
+      loads and then follows the system name (应用名称), independent of the homepage
+      title; blocked or failed system-image loads keep all browser icons transparent.
   - order: 2
     action: Save independent Chinese/English homepage titles and a homepage logo;
       reload, sign in with a fresh session, use sidebar navigation and switch locales.
@@ -61,7 +64,7 @@ case:
     states; collapsed navigation clips the image to its leftmost visible portion.
   - Browser title stays blank before a system name is available and never changes to
     a default Nexent title during login, refresh or sidebar navigation.
-  - Initial and pending/failed system-image loads use transparent icons, without
+  - Initial and blocked/failed system-image loads use transparent icons, without
     competing default icon links; successful loading switches to the system logo.
   forbidden_side_effects:
   - Homepage overrides must not change browser tab title/favicon or overwrite the
@@ -98,7 +101,7 @@ case:
     expected_results:
     - 4
   - id: AC-04
-    description: Browser icons remain transparent during initial SSR and slow/failed
+    description: Browser icons remain transparent in the initial HTML and during slow/failed
       image loads, then use the system logo only after a successful load.
     steps:
     - 1

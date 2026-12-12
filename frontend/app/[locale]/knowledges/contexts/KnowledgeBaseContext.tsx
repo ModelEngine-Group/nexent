@@ -519,10 +519,6 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
         return true;
       } catch (error) {
         log.error(t("knowledgeBase.error.delete"), error);
-        dispatch({
-          type: KNOWLEDGE_BASE_ACTION_TYPES.ERROR,
-          payload: t("knowledgeBase.error.deleteRetry"),
-        });
         // Keep the original API error so the caller can show its EDS code/details.
         throw error;
       }

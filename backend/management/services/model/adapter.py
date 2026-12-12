@@ -37,12 +37,16 @@ def get_vlm_adapter_from_config(
     return get_adapter_from_config(cfg, "vlm", slot, tenant_id, **construct_extras)
 
 
+class SelectedModelNotFoundError(ValueError):
+    """The explicitly selected model is no longer available to the tenant."""
+
+
 def _fetch_slot_config(tenant_id, model_id, expected_type, slot_key):
     """Fetch a model config by model_id (with type check) or by slot key."""
     if model_id:
         cfg = get_model_by_model_id(int(model_id), tenant_id)
         if not cfg:
-            raise ValueError(f"Model not found: {model_id}")
+            raise SelectedModelNotFoundError(f"Model not found: {model_id}")
         if cfg.get("model_type") != expected_type:
             type_label = "an LLM" if expected_type == "llm" else f"a {expected_type}"
             raise ValueError(f"Selected model {model_id} is not {type_label} model")

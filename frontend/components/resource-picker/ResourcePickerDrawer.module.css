@@ -120,6 +120,18 @@
   padding: 16px 24px;
 }
 
+.agentCardCompact {
+  min-height: 162px;
+  gap: 8px;
+  padding: 16px;
+  background: var(--color-bg-2);
+}
+
+.agentCardCompact[aria-disabled="false"]:hover,
+.agentCardCompact[aria-selected="true"] {
+  box-shadow: inset 0 0 0 1px var(--palette-brand-30);
+}
+
 .agentMetadata {
   display: flex;
   height: 18px;

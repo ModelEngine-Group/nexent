@@ -6,22 +6,34 @@ import time
 from contextlib import asynccontextmanager
 
 from backend.http.server.app_factory import create_app
+from backend.http.server.thread_capacity import operator_thread_capacity
+from runtime.agentos.automation_completion import recover_pending_manual_projections
 from runtime.agentos.memory import create_memory_store_router
 from runtime.agentos.middleware import AgentOSMiddleware
+from runtime.api.agent_stop import router as agent_stop_router
+from runtime.api.agent_automation import router as agent_automation_router
+from runtime.api.conversation_run import router as conversation_run_router
+from runtime.api.creator_ingress import router as creator_ingress_router
+from runtime.api.evaluation_trial import router as evaluation_trial_router
+from runtime.api.northbound_a2a import router as northbound_a2a_router
+from runtime.api.northbound_chat import router as northbound_chat_router
 from runtime.agentos.model import create_model_router
 from runtime.agentos.model_administration import create_model_administration_router
 from runtime.agentos.prepared_run import create_prepared_run_router
 from runtime.agentos.resume import create_run_lifecycle_router
 from runtime.model.service import ModelService
+from runtime.agentos.conversation_projection import recover_pending_turns
+from runtime.agentos.first_conversation import recover_first_turns
+from runtime.agentos.memory_completion import recover_memory_jobs
 from runtime.recovery import recover_streaming_runs, watch_executions
 from infrastructure.rdb.model_records import fail_detecting_models_on_startup, get_model_by_model_id
 from infrastructure.model_adapter import get_adapter_from_config
-from runtime.agentos.debug import stop_agentos_debug
+from runtime.agentos.debug import stop_agentos_debug as stop_agentos_debug
 from runtime.agentos.ephemeral import create_ephemeral_run_router
 from runtime.agentos.evaluation import create_evaluation_router
 from runtime.api.voice.streaming import voice_runtime_router as voice_router
 from contracts.constants.environment import (
-    NEXENT_RECOVERY_MODE, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+    NEXENT_AGENT_CORE, NEXENT_RECOVERY_MODE, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
 )
 from runtime.api.exception_handler import ExceptionHandlerMiddleware
 from runtime.api.sandbox import router as sandbox_router
@@ -29,6 +41,7 @@ from infrastructure.system_configuration.runtime import (
     start_system_configuration,
     stop_system_configuration,
 )
+from nexent.core.agents.factory import AgentCoreFactory
 from nexent.core.concurrency import (
     ManagedTaskSpec,
     ManagedThreadSpec,
@@ -43,6 +56,24 @@ from runtime.sandbox_runtime import configure_runtime_coordination
 from infrastructure.redis.run_state import runtime_state_service
 
 logger = logging.getLogger("runtime_app")
+
+
+async def _warm_agent_core(core: str) -> None:
+    started = time.monotonic()
+    try:
+        await runtime_thread_manager.run(
+            "control-io",
+            ManagedTaskSpec(task_name="agent-core-warmup", owner=__name__),
+            AgentCoreFactory.warmup,
+            core,
+        )
+    except Exception as error:
+        logger.error(
+            "event=agent_core_warmup_failed core=%s elapsed_ms=%.1f exception_type=%s",
+            core, (time.monotonic() - started) * 1000, type(error).__name__,
+        )
+        raise
+    logger.info("event=agent_core_warmup_completed core=%s elapsed_ms=%.1f", core, (time.monotonic() - started) * 1000)
 
 
 async def recover_runtime_state():
@@ -81,9 +112,6 @@ async def runtime_lifespan(_app):
         if _app is not None:
             _app.state.configuration_runtime = configuration_runtime
         if local_trajectory_processor is not None:
-            from infrastructure.trace.trajectory_runtime import conversation_deleted
-
-            local_trajectory_processor.deleted_conversation_check = conversation_deleted
             local_trajectory_processor.start(
                 runtime_thread_manager,
                 ManagedThreadSpec(
@@ -107,12 +135,21 @@ async def runtime_lifespan(_app):
             runtime_thread_manager,
             getattr(_app, "state", None),
         )
+        await _warm_agent_core(NEXENT_AGENT_CORE)
+        recovery = asyncio.create_task(recover_pending_turns(), name="prepared-public-turn-recovery")
+        first_recovery = asyncio.create_task(recover_first_turns(), name="first-conversation-recovery")
+        memory_recovery = asyncio.create_task(recover_memory_jobs(), name="prepared-memory-recovery")
+        automation_recovery = asyncio.create_task(recover_pending_manual_projections(), name="manual-automation-recovery")
         reconciler = asyncio.create_task(watch_executions(runtime_thread_manager))
         try:
             yield
         finally:
+            recovery.cancel()
+            first_recovery.cancel()
+            memory_recovery.cancel()
+            automation_recovery.cancel()
             reconciler.cancel()
-            await asyncio.gather(reconciler, return_exceptions=True)
+            await asyncio.gather(recovery, first_recovery, memory_recovery, automation_recovery, reconciler, return_exceptions=True)
     finally:
         shutdown_deadline = time.monotonic() + RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
 
@@ -172,6 +209,11 @@ async def thread_capacity():
     return runtime_thread_manager.snapshot()
 
 
+@app.get("/ops/v1/thread-capacity/runtime")
+async def runtime_capacity_for_operator():
+    return operator_thread_capacity(runtime_thread_manager)
+
+
 app.add_middleware(ExceptionHandlerMiddleware)
 app.add_middleware(AgentOSMiddleware)
 
@@ -180,6 +222,13 @@ app.include_router(create_memory_store_router())
 app.include_router(create_model_administration_router())
 app.include_router(create_evaluation_router())
 app.include_router(create_run_lifecycle_router())
+app.include_router(agent_stop_router)
+app.include_router(conversation_run_router)
+app.include_router(creator_ingress_router)
+app.include_router(agent_automation_router)
+app.include_router(evaluation_trial_router)
+app.include_router(northbound_chat_router)
+app.include_router(northbound_a2a_router)
 app.include_router(create_prepared_run_router())
 app.include_router(create_ephemeral_run_router())
 app.include_router(voice_router)

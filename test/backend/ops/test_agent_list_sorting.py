@@ -61,6 +61,7 @@ def sorting_app(monkeypatch):
     tokens = Mock(return_value=AgentTokenUsage({}, dict(STATUS), usage, {}))
     monkeypatch.setattr(monitoring, "read_agent_views", views)
     monkeypatch.setattr(monitoring, "read_agent_tokens", tokens)
+    monkeypatch.setattr(monitoring, "historical_agent_metadata", lambda keys: {})
     return app, views, tokens
 
 

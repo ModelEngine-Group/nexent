@@ -2,7 +2,7 @@
 
 import { App } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   ConversationModelParameters,
@@ -41,6 +41,7 @@ const view = () => ({
       condition: { key: "enable_thinking", op: "eq", value: true },
     },
     rule("temperature", { type: "number", minimum: 0, maximum: 2 }),
+    rule("top_p", { type: "number", minimum: 0.01, maximum: 1 }),
   ],
   issues: [],
   reasoning_status: "supported",
@@ -153,8 +154,8 @@ it("advanced edits display the validation category and preserve explicit server 
   const input = await screen.findByRole("spinbutton", {
     name: "workbench.controls.temperature",
   });
-  expect(input).toHaveValue(0);
-  fireEvent.change(input, { target: { value: "0.5" } });
+  expect(input).toHaveValue("0");
+  fireEvent.input(input, { target: { value: "0.5" } });
   fireEvent.blur(input);
   await waitFor(() =>
     expect(api.patchConversationModelPreferences).toHaveBeenCalledWith(
@@ -166,8 +167,57 @@ it("advanced edits display the validation category and preserve explicit server 
   expect(
     (await screen.findAllByText("modelProfile.validation.fixed")).length
   ).toBeGreaterThan(0);
-  expect(input).toHaveValue(0.5);
+  expect(input).toHaveValue("0.5");
   const saved = await api.getConversationModelPreferences.mock.results[0].value;
   expect(saved.defaults.temperature).toBe(0);
   expect(saved.parameter_values).toEqual({});
+  api.patchConversationModelPreferences.mockResolvedValueOnce({});
+  fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
+  await waitFor(() =>
+    expect(api.patchConversationModelPreferences).toHaveBeenCalledTimes(2)
+  );
+  expect(api.patchConversationModelPreferences.mock.calls[1][2]).toEqual({
+    parameter_values: { temperature: 0.5 },
+    delete_parameters: [],
+  });
+});
+
+it("preserves consecutive sampling edits while the first patch is in flight", async () => {
+  let release!: () => void;
+  const first = new Promise<void>((resolve) => { release = resolve; });
+  const saved: Record<string, number> = {};
+  api.getConversationModelPreferences.mockImplementation(async () => ({
+    ...view(),
+    defaults: { ...view().defaults, temperature: 0.7 },
+    parameter_values: { ...saved },
+  }));
+  api.patchConversationModelPreferences.mockImplementation(async (_conversation, _model, patch) => {
+    if (Object.hasOwn(patch.parameter_values, "temperature")) await first;
+    Object.assign(saved, patch.parameter_values);
+  });
+  setup(766);
+  const advanced = await screen.findByRole("button", {
+    name: "workbench.controls.advanced",
+  });
+  await waitFor(() => expect(advanced).toBeEnabled());
+  fireEvent.click(advanced);
+  const temperature = await screen.findByRole("spinbutton", {
+    name: "workbench.controls.temperature",
+  });
+  const topP = screen.getByRole("spinbutton", { name: "Top P" });
+
+  fireEvent.input(temperature, { target: { value: "0" } });
+  fireEvent.blur(temperature);
+  await waitFor(() => expect(api.patchConversationModelPreferences).toHaveBeenCalledTimes(1));
+  expect(topP).toBeEnabled();
+  fireEvent.input(topP, { target: { value: "0.8" } });
+  fireEvent.blur(topP);
+  expect(topP).toHaveValue("0.8");
+  expect(api.patchConversationModelPreferences).toHaveBeenCalledTimes(1);
+  await act(async () => release());
+  await waitFor(() => expect(saved).toEqual({ temperature: 0, top_p: 0.8 }));
+  expect(api.patchConversationModelPreferences.mock.calls.map((call) => call[2])).toEqual([
+    { parameter_values: { temperature: 0 }, delete_parameters: [] },
+    { parameter_values: { top_p: 0.8 }, delete_parameters: [] },
+  ]);
 });

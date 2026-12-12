@@ -706,6 +706,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
               onEdit={() => openEdit(chunk)}
               onDelete={() => setDeleteTargets([chunk.chunk_id])}
               metadataEnabled={odId !== null}
+              metadataFields={metadataFields}
               onExportMetadata={() => handleExportChunkMetadata(chunk)}
             />
           ))
@@ -746,6 +747,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
         pageChunks={displayChunks}
         offset={offset}
         canEdit={canEdit}
+        metadataFields={metadataFields}
         onClose={closeDetail}
         onNavigate={setDetailId}
         onEdit={openEditFromDetail}

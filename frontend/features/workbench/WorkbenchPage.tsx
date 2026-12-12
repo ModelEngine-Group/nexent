@@ -20,6 +20,7 @@ import type {
   Nl2SkillStreamEvent,
 } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import type { ChatMode } from "@/app/newchat/assistant-ui/composer";
+import { FirstConversationRecovery, useFirstConversationSubmission } from "@/hooks/chat/useFirstConversationSubmission";
 import { useWorkbenchComposerDraft } from "./hooks/useWorkbenchComposerDraft";
 import { ThreadListSidebar } from "@/app/newchat/assistant-ui/threadlist-sidebar";
 import { getWorkbenchPinStorageKey } from "@/app/newchat/assistant-ui/thread-pins";
@@ -33,7 +34,7 @@ import {
 } from "@/app/newchat/adapter/conversation-thread-list-adapter";
 import { applyComposerRunConfig } from "@/app/newchat/adapter/composer-run-config";
 import { useConversationResume } from "./hooks/useConversationResume";
-import { useConversationScopedState } from "./hooks/useConversationScopedState";
+import { useConversationScopedState } from "@/hooks/chat/useConversationScopedState";
 import { useCreationModeConfirmation } from "./hooks/useCreationModeConfirmation";
 import { CreationModeConfirmationContext } from "@/components/interaction/creation-mode-context";
 import { WorkbenchConversationLayout } from "./components/WorkbenchConversationLayout";
@@ -252,7 +253,7 @@ const HomeContent: FC = () => {
   >(new Map());
 
   const handleServerConversationId = useCallback(
-    (threadId: string, serverId: string, initialQuestion?: string) => {
+    (threadId: string, serverId: string, initialQuestion?: string, titleManaged = false) => {
       const map = serverConversationIdsRef.current;
       const previous = map.get(threadId);
       const numericId = String(Number(serverId));
@@ -266,7 +267,7 @@ const HomeContent: FC = () => {
         }
       }
 
-      if (initialQuestion && previous !== numericId) {
+      if (initialQuestion && previous !== numericId && !titleManaged) {
         const revision = titleGuard.current.capture(threadId);
         void generateConversationTitle(numericId, initialQuestion)
           .then((title) => {
@@ -374,15 +375,26 @@ const HomeContent: FC = () => {
   const numericConversationId = Number(activeConversationId);
   const isPersistedConversation =
     Number.isInteger(numericConversationId) && numericConversationId > 0;
+  const showSavedTitle = useCallback((id: string, title: string) => {
+    setGeneratedTitles((titles) => titles.has(id) ? titles : new Map(titles).set(id, title));
+  }, []);
+  const { handle: firstSubmissionHandle, discardReceipt, ...firstSubmission } = useFirstConversationSubmission({
+    identity: user ? JSON.stringify([user.tenantId, user.id]) : undefined,
+    entrypoint: "workbench", ready,
+    canRestore: !isPersistedConversation,
+    onTitle: showSavedTitle,
+  });
   const composerDraft = useWorkbenchComposerDraft({
     runtime,
     identity: user ? JSON.stringify([user.tenantId, user.id]) : undefined,
     threadId: activeThreadId,
     conversationId: isPersistedConversation ? activeConversationId : undefined,
-    enabled: ready && workbenchState.config.mode === "generic_chat" && !workbenchState.resolving,
+    enabled: ready && !firstSubmission.waiting && !firstSubmission.checking &&
+      workbenchState.config.mode === "generic_chat" && !workbenchState.resolving,
     isRunning: isThreadRunning,
     mode: chatMode,
     setMode: setChatMode,
+    refreshDetail: conversationDetails.refresh,
   });
   const localSnapshot =
     activeThreadId && !isPersistedConversation
@@ -393,6 +405,8 @@ const HomeContent: FC = () => {
     : undefined;
   // A live thread keeps its UI state when the backend first assigns its ID.
   const scopeKey = activeThreadId ?? "";
+  const [restoredAgentNames, setRestoredAgentNames] =
+    useConversationScopedState<Record<string, string>>(scopeKey, {});
   const [knowledgeScope, setKnowledgeScope] =
     useConversationScopedState<ConversationKnowledgeScope | null>(
       scopeKey,
@@ -475,7 +489,7 @@ const HomeContent: FC = () => {
   // Read files at request time without notifying the runtime for every token.
   const getSkillDraftSnapshot = useCallback(
     () => ({
-      ...(buildSkillSavePayload(skillDraftRef.current) ?? {}),
+      ...(skillDraftRef.current.metadata ?? {}),
       files: Object.entries(skillDraftRef.current.files).map(
         ([path, content]) => ({
           path,
@@ -603,6 +617,7 @@ const HomeContent: FC = () => {
         if (conversation.workbench_config == null)
           standaloneCreatorIds.current.add(numericConversationId);
         else standaloneCreatorIds.current.delete(numericConversationId);
+        setRestoredAgentNames(restored.agentNames);
         dispatchWorkbench({
           type: "set-skill-names",
           names: restored.skillNames,
@@ -700,6 +715,7 @@ const HomeContent: FC = () => {
     resetNl2AgentFlow,
     onRestoreAgent,
     cacheKnowledge,
+    setRestoredAgentNames,
     setKnowledgeScope,
     setKnowledgePreview,
     t,
@@ -1130,20 +1146,25 @@ const HomeContent: FC = () => {
       ...(!["agent_create", "skill_create"].includes(workbenchState.config.mode)
         ? {
             workbenchConfig: effectiveWorkbenchConfig,
+            firstSubmission: firstSubmissionHandle,
             workbenchConfigVersion: workbenchState.configVersion,
             onMessageAccepted: composerDraft.acknowledge,
+            onMessageSubmitted: composerDraft.markSubmitted,
+            onMessageRejected: composerDraft.reject,
           }
         : {}),
       ...(activeThreadId
         ? {
             onServerConversationId: (
               serverId: string,
-              initialQuestion?: string
+              initialQuestion?: string,
+              titleManaged?: boolean
             ) =>
               handleServerConversationId(
                 activeThreadId,
                 serverId,
-                initialQuestion
+                initialQuestion,
+                titleManaged
               ),
           }
         : {}),
@@ -1157,6 +1178,9 @@ const HomeContent: FC = () => {
     activeThreadId,
     chatMode,
     composerDraft.acknowledge,
+    firstSubmissionHandle,
+    composerDraft.markSubmitted,
+    composerDraft.reject,
     handleNl2AgentState,
     handleNl2SkillEvent,
     resetNl2AgentFlow,
@@ -1210,6 +1234,7 @@ const HomeContent: FC = () => {
     handleGenerationStopped,
     loadDetail: conversationDetails.load,
     invalidateDetail: conversationDetails.invalidate,
+    reconciledSubmission: composerDraft.reconciledSubmission,
   });
 
   // Publish the server conversation id registry to the thread-list adapter so
@@ -1250,10 +1275,11 @@ const HomeContent: FC = () => {
   ]);
 
   const handlePrepareNewConversation = useCallback(() => {
+    discardReceipt();
     // Do not restore the agent from the thread that is being left.
     shouldRestoreAgentRef.current = false;
     onBack();
-  }, [onBack]);
+  }, [discardReceipt, onBack]);
 
   const handleNewConversation = useCallback(async () => {
     try {
@@ -1476,10 +1502,12 @@ const HomeContent: FC = () => {
       >
         <div className="flex min-h-0 flex-1 min-w-0 flex-col">
           <div className="min-h-0 flex-1">
+            {firstSubmission.waiting && <FirstConversationRecovery {...firstSubmission} />}
             <Chat
               showConversationTitle={false}
               generatedTitle={
-                activeThreadId ? generatedTitles.get(activeThreadId) : undefined
+                (activeThreadId ? generatedTitles.get(activeThreadId) : undefined) ??
+                (activeConversationId ? generatedTitles.get(activeConversationId) : undefined)
               }
               conversationId={
                 activeConversationId && Number(activeConversationId) > 0
@@ -1525,6 +1553,8 @@ const HomeContent: FC = () => {
               runtimeMetadata={runtimeMetadata}
               onRuntimeMetadataChange={handleRuntimeMetadataChange}
               readOnly={
+                firstSubmission.waiting ||
+                firstSubmission.checking ||
                 isLoadingModels ||
                 isLoadingWorkbenchBootstrap ||
                 !workbenchSendability.canSend ||
@@ -1560,15 +1590,23 @@ const HomeContent: FC = () => {
                 isCreating
                   ? undefined
                   : {
-                      agents: workbenchState.config.agent_mounts.map(({ agent_id }) => {
-                        const agent =
-                          agents.find(({ id }) => Number(id) === agent_id) ??
-                          (Number(selectedAgent?.id) === agent_id ? selectedAgent : null);
-                        return {
-                          id: agent_id,
-                          name: agent?.display_name || agent?.name || `#${agent_id}`,
-                        };
-                      }),
+                      agents: workbenchState.config.agent_mounts.map(
+                        ({ agent_id, version_no }) => {
+                          const agent =
+                            agents.find(({ id }) => Number(id) === agent_id) ??
+                            (Number(selectedAgent?.id) === agent_id
+                              ? selectedAgent
+                              : null);
+                          return {
+                            id: agent_id,
+                            name:
+                              restoredAgentNames[`${agent_id}:${version_no}`] ||
+                              agent?.display_name ||
+                              agent?.name ||
+                              `#${agent_id}`,
+                          };
+                        }
+                      ),
                       skills: workbenchState.config.skill_mounts.map(
                         ({ skill_id }) => ({
                           id: skill_id,

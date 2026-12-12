@@ -173,14 +173,46 @@ def test_agent_names_match_existing_display_and_public_fallback(catalog, mocker)
     assert service.agent_names(["t"], ["7"]) == {("t", "7"): "7"}
     assert "coalesce" in statements[-1] and "display_name" in statements[-1]
     mocker.patch(
-        "sqlalchemy.orm.Query.all", return_value=[(ASSET_OWNER_TENANT_ID, 7, "Public")]
+        "sqlalchemy.orm.Query.all", return_value=[(ASSET_OWNER_TENANT_ID, 7, "Public", "N")]
     )
     assert service.agent_names(["t"], ["7"]) == {("t", "7"): "Public"}
     mocker.patch(
         "sqlalchemy.orm.Query.all",
-        return_value=[(ASSET_OWNER_TENANT_ID, 7, "Public"), ("t", 7, "Local")],
+        return_value=[(ASSET_OWNER_TENANT_ID, 7, "Public", "N"), ("t", 7, "Local", "N")],
     )
     assert service.agent_names(["t"], ["7"]) == {("t", "7"): "Local"}
+
+
+def test_agent_names_keep_deleted_labels_and_flag_them_separately(catalog, mocker):
+    from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+
+    service, statements = catalog
+    assert service.agent_names(["t"], ["7"]) == {("t", "7"): "7"}
+    # Name resolution must not restrict rows to live Agents anymore.
+    assert "delete_flag = 'N'" not in statements[-1]
+    mocker.patch(
+        "sqlalchemy.orm.Query.all",
+        return_value=[("t", 7, "Deleted local", "Y"), (ASSET_OWNER_TENANT_ID, 8, "Deleted public", "Y")],
+    )
+    assert service.agent_names(["t"], ["7", "8", "9"]) == {
+        ("t", "7"): "Deleted local",
+        ("t", "8"): "Deleted public",
+        ("t", "9"): "9",
+    }
+    assert service.agent_deleted(["t"], ["7", "8", "9"]) == {("t", "7"), ("t", "8")}
+
+
+def test_agent_deleted_prefers_tenant_row_and_handles_empty_ids(catalog, mocker):
+    from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+
+    service, _ = catalog
+    assert service.agent_deleted(["t"], set()) == set()
+    mocker.patch(
+        "sqlalchemy.orm.Query.all",
+        return_value=[("t", 7, "Live local", "N"), (ASSET_OWNER_TENANT_ID, 7, "Deleted public", "Y")],
+    )
+    assert service.agent_deleted(["t"], ["7"]) == set()
+    assert service.agent_names(["t"], ["7"]) == {("t", "7"): "Live local"}
 
 
 

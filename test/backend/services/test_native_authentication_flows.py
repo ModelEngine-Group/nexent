@@ -56,7 +56,7 @@ async def test_signup_uses_atomic_registration_and_optional_session(signup, auto
             "expires_at": 12345,
             "expires_in_seconds": 3600,
         }
-        signup.mint.assert_called_once_with("native", None)
+        signup.mint.assert_called_once_with("native", None, db_session=None)
     else:
         assert result["session"] is None
         signup.mint.assert_not_called()

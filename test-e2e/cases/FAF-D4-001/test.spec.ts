@@ -8,6 +8,7 @@ import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario"
 import { loginCurrent } from "../../infra/automation/d4/runner/sessions";
 import { ChatPage } from "../../infra/automation/d4/pages/chat.page";
 import { appPath } from "../../infra/automation/d4/runner/runtime-config";
+import { openControls, settings } from "../../infra/automation/d4/fixtures/model-controls";
 
 const execute = promisify(execFile);
 async function fixtures(operation: "setup" | "cleanup") {
@@ -47,10 +48,16 @@ journey("FAF-D4-001", async (context) => {
     currentKind = kind;
     await chat.openAgent(agents[kind].display_name);
     await chat.selectModelByDisplayName(agents[kind].model_display_name);
+    await openControls(page);
+    const thinking = settings(page).getByRole("switch");
+    await expect(thinking).toBeVisible();
+    if ((await thinking.getAttribute("aria-checked")) === "true") await thinking.click();
+    await expect(thinking).toHaveAttribute("aria-checked", "false");
+    await page.keyboard.press("Escape");
     await chat.selectMode("执行");
     await chat.startMessage("Execute the final-answer acceptance task.");
     conversations.push(chat.registerOwnedConversation("FAF-D4-001"));
-    await chat.waitForCompletion();
+    await chat.waitForCompletion(300_000, { confirmAbortedRunInHistory: true });
   };
   const expandChild = async () => {
     const group = chat.assistantMessages().last().getByRole("button", { name: "1 subagent call", exact: true });
