@@ -577,9 +577,35 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
     variant_rows = {case_id: {} for case_id in dual}
     started_dual, failed_cleanup = set(), set()
     rows, error, recovery_error = [], None, None
+    stage_cases = {stage: {record["case_id"] for record in records if record["stage"] == stage}
+                   for stage in ("D1", "D2", "D3", "D4", "D5")}
     restoration_ok = deployment_started = False
     old_handler = signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     print(f"Deployment campaign: {directory}", flush=True)
+
+    def update_case_stages(*, terminal=False):
+        results = {row["case_id"]: row["result"] for row in rows}
+        # An aggregate Core result can hide a missing or interrupted phase.
+        for case_id in results.keys() & dual.keys():
+            variants = variant_rows[case_id]
+            phase_results = {row["result"] for row in variants.values()}
+            if not phase_results - {"NOT_EXECUTED"}:
+                results[case_id] = "NOT_EXECUTED"
+            elif phase_results & {"NOT_EXECUTED", "INTERRUPTED"} or (
+                    phase_results == {"PASS"} and len(variants) < len(dual[case_id][1])):
+                results[case_id] = "INTERRUPTED"
+
+        started = {case_id for case_id, result in results.items() if result != "NOT_EXECUTED"}
+        completed = {case_id for case_id in started if results[case_id] != "INTERRUPTED"}
+        for stage, expected in stage_cases.items():
+            if not expected:
+                continue
+            if expected <= completed:
+                state["stages"][stage] = "COMPLETE"
+            elif expected & started:
+                state["stages"][stage] = "INTERRUPTED" if terminal else "RUNNING"
+            else:
+                state["stages"][stage] = "NOT_EXECUTED" if terminal else "PENDING"
 
     def child(label, group, *, blocked_reason=None):
         child_dir = directory / "profiles" / label
@@ -613,11 +639,7 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
                     out.write(json.dumps(row, ensure_ascii=False) + "\n")
                 save(directory / "progress.json", {"finished": len(rows), "planned": len(records), "profile": label,
                                                     "last_case": case_id})
-                accounted = {item["case_id"] for item in rows}
-                for stage in (f"D{i}" for i in range(1, 6)):
-                    expected = {item["case_id"] for item in records if item["stage"] == stage}
-                    state["stages"][stage] = ("COMPLETE" if expected <= accounted else
-                                              "RUNNING" if row["stage"] == stage or expected & accounted else "PENDING")
+                update_case_stages()
                 save(directory / "status.json", state)
 
         runnable, preblocked = [], []
@@ -772,7 +794,10 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
         summary = finalize(directory, report_records, rows, error, environment=env, recovery_error=recovery_error)
         state.update(status=summary["status"], finished_at=now(), error=error, recovery_error=recovery_error,
                      local_restored_and_verified=restoration_ok)
+        update_case_stages(terminal=True)
         for stage, status in state["stages"].items():
+            if stage_cases.get(stage):
+                continue
             if summary["execution_complete"]:
                 state["stages"][stage] = "COMPLETE"
             elif status in {"PENDING", "RUNNING"}:

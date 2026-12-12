@@ -513,7 +513,7 @@ def campaign_fixture(tmp_path):
     return repo, home, env_path, original, records, settings
 
 
-@pytest.mark.parametrize("failed_phase", [None, "local", "restore-local"])
+@pytest.mark.parametrize("failed_phase", [None, "local", "jiuwen", "restore-local"])
 def test_dual_core_campaign_publishes_one_result_and_keeps_phase_receipts(tmp_path, failed_phase):
     repo, home, env_path, original, records, settings = campaign_fixture(tmp_path)
     case_id = "JIUWEN-REAL-UI-D4-001"
@@ -534,6 +534,10 @@ def test_dual_core_campaign_publishes_one_result_and_keeps_phase_receipts(tmp_pa
         label = directory.name
         executions.append(label)
         assert deployment_profile == label and core_campaign == directory.parents[1]
+        if label == failed_phase == "jiuwen":
+            directory.mkdir(parents=True)
+            finalize(directory, group, [], "injected Jiuwen interruption")
+            return 1
         result = "FAIL" if label == failed_phase else "PASS"
         row = {"case_id": record["case_id"], "stage": record["stage"], "result": result,
                "cleanup_exit_code": 0, "acceptance_status": "MAPPED_EXECUTION_PASSED" if result == "PASS" else "FAIL"}
@@ -552,15 +556,20 @@ def test_dual_core_campaign_publishes_one_result_and_keeps_phase_receipts(tmp_pa
         )
     assert code == int(failed_phase is not None)
     assert deploys == [("jiuwen", "jiuwen"), ("restore-local", "smolagents")]
-    assert executions == (["local"] if failed_phase == "local" else ["local", "jiuwen", "restore-local"])
+    assert executions == {
+        "local": ["local"],
+        "jiuwen": ["local", "jiuwen"],
+    }.get(failed_phase, ["local", "jiuwen", "restore-local"])
     cleanup.assert_called_once()
     batch = next((home / "runs/repository-daily").iterdir())
     rows = (batch / "checkpoints/results.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(rows) == 1
     row = json.loads(rows[0])
-    assert row["result"] == ("PASS" if failed_phase is None else "FAIL")
-    assert set(row["deployment_variants"]) == ({"local", "jiuwen"} if failed_phase == "local"
+    assert row["result"] == {None: "PASS", "jiuwen": "BLOCKED_BY_DEPENDENCY"}.get(failed_phase, "FAIL")
+    assert set(row["deployment_variants"]) == ({"local", "jiuwen"} if failed_phase in {"local", "jiuwen"}
                                                else set(modes.CORE_PHASES["roundtrip"]))
+    state = json.loads((batch / "status.json").read_text())
+    assert state["stages"]["D4"] == ("INTERRUPTED" if failed_phase == "jiuwen" else "COMPLETE")
     assert env_path.read_bytes() == original
     assert not (home / modes.MARKER).exists()
 
@@ -861,6 +870,48 @@ def test_campaign_restores_on_failures_and_accounts_for_every_case(tmp_path, fai
         original_evidence = directories[0] / "profiles/modelengine/cases/CTR-047/evidence.log"
         assert original_evidence.is_file()
         assert (directories[0] / "cases/CTR-047/evidence.log").read_text() == original_evidence.read_text()
+
+
+@pytest.mark.parametrize(("first_result", "last_result", "expected_stage"), [
+    ("PASS", "NOT_EXECUTED", "INTERRUPTED"),
+    ("PASS", "INTERRUPTED", "INTERRUPTED"),
+    ("NOT_EXECUTED", "NOT_EXECUTED", "NOT_EXECUTED"),
+])
+def test_campaign_stage_status_survives_incomplete_child_receipts(tmp_path, first_result, last_result, expected_stage):
+    repo, home, _, _, records, settings = campaign_fixture(tmp_path)
+    local = [
+        {"case_id": case_id, "stage": stage, "status": "active", "execution": {}}
+        for case_id, stage in [("FINISHED", "D1"), ("FIRST", "D2"), ("LAST", "D2")]
+    ]
+    selected = [*local, *records[:2]]
+
+    def execute(_repo, _home, group, _settings, *, directory, on_result):
+        assert directory.name == "local"
+        directory.mkdir(parents=True)
+        results = {"FINISHED": "FAIL", "FIRST": first_result, "LAST": last_result}
+        finished = [
+            {"case_id": case["case_id"], "stage": case["stage"], "result": results[case["case_id"]]}
+            for case in group if results[case["case_id"]] != "NOT_EXECUTED"
+        ]
+        for row in finished:
+            on_result(dict(row))
+        finalize(directory, group, finished, "injected interruption")
+        return 1
+
+    with patch.object(modes.ModeSwitch, "verify"), \
+            patch.object(modes, "fingerprint", return_value={"head": "fixture"}), \
+            patch("report_ownership.enrich", side_effect=lambda _repo, rows, _head: (rows, [])):
+        assert modes.execute_campaign(repo, home, selected, settings, daily=False, publish_latest=False,
+                                      execute_one=execute, all_records=[*local, *records],
+                                      hook=lambda *_: None, machine_env=lambda *_: {}) == 1
+    batch = next((home / "runs/repository-daily").iterdir())
+    summary = json.loads((batch / "summary.json").read_text())
+    stages = json.loads((batch / "status.json").read_text())["stages"]
+    assert not summary["execution_complete"]
+    assert stages["D1"] == "COMPLETE"
+    assert stages["D2"] == expected_stage
+    assert stages["D3"] == stages["D4"] == "NOT_EXECUTED"
+    assert stages["D6"] == "COMPLETE"
 
 
 @pytest.mark.parametrize("failure", ["build", "deploy", "mode-switch"])
