@@ -121,7 +121,6 @@ const buildRelationDelta = (
 };
 
 const DATA_TYPE_OPTIONS: PropertyDataType[] = [
-  "str",
   "string",
   "float",
   "datetime",
@@ -147,6 +146,7 @@ const propertyValueToText = (
   return String(value);
 };
 
+// The legacy "str" alias and unknown values both use the text option.
 const toDataType = (value: unknown): PropertyDataType =>
   DATA_TYPE_OPTIONS.includes(value as PropertyDataType)
     ? (value as PropertyDataType)
@@ -169,7 +169,8 @@ const PropertyValueInput: React.FC<PropertyValueInputProps> = ({
   disabled,
 }) => {
   const dataType = Form.useWatch(["properties", name, "data_type"]) as
-    PropertyDataType | undefined;
+    | PropertyDataType
+    | undefined;
   switch (dataType) {
     case "list[str]": {
       const listValue = Array.isArray(value)

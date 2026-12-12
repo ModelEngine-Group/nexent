@@ -138,7 +138,8 @@ title: 搜索工具
   - `score_threshold`：相似度阈值（0–1），默认 0.0
   - `top_k`：返回结果数量（1–100），默认 10
   - `multi_modal`：是否返回多模态 Chunk（图片/表格），默认开启
-  - 通道细参：`vector_candidates` / `full_text_candidates`（候选数，默认 10）、`hybrid_top_k` / `graph_top_k`（通道返回上限，0 表示不单独限制）、`vector_score_threshold` / `full_text_score_threshold` / `graph_score_threshold`（各通道阈值）、`graph_reranking_enable`（图谱参与重排）
+  - 通道细参：`vector_candidates` / `full_text_candidates`（候选数，默认 10）、`hybrid_top_k` / `graph_top_k`（通道返回上限）、`vector_score_threshold` / `full_text_score_threshold` / `graph_score_threshold`（各通道阈值）、`graph_reranking_enable`（图谱参与重排）
+  - 两个通道上限的整数 0 按默认值 5 处理。未指定的上限保留为空。请求 AIDP 时省略默认上限，由 AIDP 分配结果。总返回条数 `top_k` 仍须为正整数。
 - 返回文本、表格、图片等多模态检索块；图片另通过独立通道发送
 - 检索范围按当前对话用户的 AIDP 权限白名单过滤：无论使用默认范围还是 LLM 传入的 `kds_list`，都会与用户有权限访问的知识库取交集，未授权的知识库会被剔除
 - 若过滤后无可访问的知识库，工具会返回明确的无权限提示，而非静默返回空结果

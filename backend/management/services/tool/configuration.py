@@ -50,7 +50,7 @@ from management.services.tool.langchain import discover_langchain_modules
 from mcpadapt.smolagents_adapter import _sanitize_function_name
 from nexent.core.concurrency import run_blocking
 from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_NAMES
-from nexent.core.ext_components.aidp.retrieval_config import prepare_config
+from nexent.core.ext_components.aidp.retrieval_config import has_zero_cap, normalize_caps, prepare_config
 from nexent.monitor import set_monitoring_context, set_monitoring_operation
 from pydantic_core import PydanticUndefined
 
@@ -465,7 +465,10 @@ def load_last_tool_config_impl(tool_id: int, tenant_id: str, user_id: str):
     tool_instance = search_last_tool_instance_by_tool_id(tool_id, tenant_id, user_id)
     if tool_instance is None:
         raise ValueError(f"Tool configuration not found for tool ID: {tool_id}")
-    return tool_instance.get("params", {})
+    params = tool_instance.get("params") or {}
+    if has_zero_cap(params) and _tool_name(tool_id) in AIDP_SEARCH_TOOL_NAMES:
+        return normalize_caps(params)
+    return params
 
 
 from management.services.mcp.openapi import (
@@ -482,6 +485,7 @@ from management.services.tool.discovery import (
     _is_aidp_search_tool,
     _parse_kds_list,
     _resolve_aidp_snapshot,
+    _tool_name,
     get_all_mcp_tools,
     get_langchain_tools,
     get_local_tools,

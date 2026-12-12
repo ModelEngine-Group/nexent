@@ -191,7 +191,7 @@ export const useAidpFileMenus = (
       fileUuids,
     }: {
       odIdValue: number;
-      metadataJson: Record<string, string>;
+      metadataJson: Record<string, string | number>;
       fileUuids: string[];
     }) =>
       aidpKnowledgeService.batchUpdateChunkMetadata(knowledgeBase.kds_id, {
@@ -586,7 +586,7 @@ export const useAidpFileMenus = (
   );
 
   const handleSaveFileMetadata = useCallback(
-    async (metadataJson: Record<string, string>) => {
+    async (metadataJson: Record<string, string | number>) => {
       if (!metadataFile || odId === null) return;
       setMetadataSubmitting(true);
       try {
@@ -615,7 +615,7 @@ export const useAidpFileMenus = (
   );
 
   const handleSaveBatchFileMetadata = useCallback(
-    async (metadataJson: Record<string, string>) => {
+    async (metadataJson: Record<string, string | number>) => {
       const fileUuids = (batchMetadataFiles ?? [])
         .map((file) => file.file_uuid)
         .filter(Boolean);

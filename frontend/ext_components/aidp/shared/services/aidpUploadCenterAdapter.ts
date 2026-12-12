@@ -120,14 +120,6 @@ const reasonForFailure = (
     : item.reason_en || item.reason_zh || "uploadCenter.error.unknown";
 };
 
-const relativeDirectory = (relativePath: string): string => {
-  const normalized = relativePath
-    .replaceAll("\\", "/")
-    .replace(/^\/+|\/+$/g, "");
-  const separator = normalized.lastIndexOf("/");
-  return separator >= 0 ? normalized.slice(0, separator) : "";
-};
-
 const uploadBatch = async (
   files: UploadBatchFile[],
   context: UploadContext,
@@ -136,36 +128,22 @@ const uploadBatch = async (
   onProgress: (loaded: number, total: number) => void
 ): Promise<UploadBatchResult> => {
   const byName = new Map(files.map((file) => [file.file.name, file.id]));
-  const byNameAndRelativeDir = new Map(
-    files.map((file) => [
-      `${relativeDirectory(file.relativePath)}\u0000${file.file.name}`,
-      file.id,
-    ])
-  );
-  const resolveFileId = (
-    fileName: string | undefined,
-    relativeDir: string | undefined
-  ): string | undefined => {
-    if (fileName) {
-      const matched = byNameAndRelativeDir.get(
-        `${relativeDir ?? ""}\u0000${fileName}`
-      );
-      if (matched) return matched;
-    }
-    return fileName ? byName.get(fileName) : undefined;
-  };
   const nonRetryableReason = (reason: string): boolean =>
     /已存在|already exists|启动入库失败|Failed to initiate file ingestion/i.test(
       reason
     );
-  const createDirectory = batch.mode === "create" && Boolean(batch.directory);
-  const targetFolder = createDirectory
-    ? (context.targetFolder ?? "/")
-    : joinFolderPath(context.targetFolder ?? "/", batch.directory);
-  const relativePaths =
-    createDirectory || batch.directory === ""
-      ? files.map((file) => file.relativePath)
-      : undefined;
+  // Each batch contains only one directory. Never ask AIDP to create
+  // an ancestor that an earlier upload has already created.
+  const targetFolder = joinFolderPath(
+    context.targetFolder ?? "/",
+    batch.relativeRoot
+  );
+  const suffix = batch.directory
+    .slice(batch.relativeRoot.length)
+    .replace(/^\//, "");
+  const relativePaths = files.map(({ file }) =>
+    suffix ? suffix + "/" + file.name : file.name
+  );
   let response;
   try {
     response = await aidpKnowledgeService.uploadDocsWithProgress(
@@ -202,14 +180,14 @@ const uploadBatch = async (
   const handled = new Set<string>();
 
   for (const item of response.success_list ?? []) {
-    const fileId = resolveFileId(item.file_name, item.relative_path);
+    const fileId = item.file_name && byName.get(item.file_name);
     if (fileId) {
       successFileIds.push(fileId);
       handled.add(fileId);
     }
   }
   for (const item of response.failed_list ?? []) {
-    const fileId = resolveFileId(item.file_name, item.relative_path);
+    const fileId = item.file_name && byName.get(item.file_name);
     if (!fileId) continue;
     const reason = reasonForFailure(item, context.language);
     failed.push({

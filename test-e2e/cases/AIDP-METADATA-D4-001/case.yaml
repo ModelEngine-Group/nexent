@@ -1,0 +1,47 @@
+schema_version: '1.0'
+stage: D4
+module: V5-BASELINE
+case:
+  case_id: AIDP-METADATA-D4-001
+  feature_id: V5-PW-KB-AIDP-01
+  business_rule_ids: [V5-PW-KB-AIDP-01-RULE-02]
+  title: 文件与切片元数据按本体类型提交，拦截非法数字
+  type: E2E
+  priority: P1
+  status: manual
+  automation: manual
+  objective: 从表单和 JSON 输入保存元数据，核对实际请求及切片回显。
+  actor: 可编辑测试知识库的用户
+  preconditions:
+  - 准备本次专用的 AIDP 知识库及绑定本体，导入两份各含至少两个切片的文件，等待解析完成。
+  - 在浏览器网络面板记录元数据写请求，仅保留脱敏后的字段和值。
+  test_data:
+    fields: {year: number, code: string, day: date}
+    valid_json: '{"year":3.5,"code":"2025","day":"2025-01-01"}'
+    invalid_json: '{"year":"abc"}'
+  steps:
+  - order: 1
+    action: 在单个文件的元数据表单中填写 year 为 2025、code 为 2025、day 为 2025-01-01，保存后查看切片。
+    expected: metadata_json 中 year 是数字，code 和 day 为字符串，文件内两条切片均显示对应值。
+  - order: 2
+    action: 勾选两个文件批量设置 year 为 0，再在其中一个文件勾选两条切片，批量应用 valid_json 并保存。
+    expected: 两次请求的 year 分别为数字 0 和 3.5。第二次请求保留文本和日期字符串，未选切片的 year 仍为 0。
+  - order: 3
+    action: 在单切片编辑中尝试应用 invalid_json，核对提示及请求记录。取消后重新打开，删除已有 year 行并保存。
+    expected: 非法数字有明确提示且未发写请求。删除时 year 为 null，重开仅该切片的 year 消失，code 和 day 保留。
+  expected_results:
+  - 数字、文本和日期的 JSON 类型符合字段定义，零值可回读。
+  - 无效数字不能提交，显式删除只影响指定字段和对象。
+  forbidden_side_effects:
+  - 不得向上游发送隐藏在空白输入框中的非法字符串，或将零值当成删除。
+  - 不得改动未选文件、未选切片或其他用户的数据。
+  journey: [编辑文件元数据, 批量填写文件, 批量导入切片 JSON, 校验并删除单个切片字段]
+  final_business_result: [用户能保存数字字段、纠正非法输入并单独删除已有值。]
+  failure_evidence: [脱敏后的写请求体、提示和切片回显截图。]
+  cleanup: [通过产品界面删除本次知识库并清理本次绑定的测试本体。]
+  acceptance:
+  - id: AC-03
+    description: 表单与 JSON 的字段类型、非法数字拦截和删除语义一致。
+    steps: [1, 2, 3]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1, 2]

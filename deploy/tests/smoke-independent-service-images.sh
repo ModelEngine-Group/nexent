@@ -126,6 +126,7 @@ docker run -d --name "$prefix-runtime" --network "$prefix" --network-alias runti
   --entrypoint /opt/nexent/scripts/start-backend.sh "$2" python -m backend.http.runtime_service >/dev/null
 wait_ready "$prefix-runtime" 5014
 check_shared_monitoring "$prefix-runtime"
+docker exec "$prefix-runtime" python -c 'from ext_components.aidp.services.aidp_access_service import resolve_current_aidp_access'
 docker exec "$prefix-runtime" sh -ec '
   test ! -d /opt/backend/management
   test ! -d /opt/backend/data_process

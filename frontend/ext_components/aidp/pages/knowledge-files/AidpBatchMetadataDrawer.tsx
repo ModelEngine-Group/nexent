@@ -18,7 +18,7 @@ interface AidpBatchMetadataDrawerProps {
   metadataFields: AidpOntologyMetadataField[];
   submitting: boolean;
   onClose: () => void;
-  onSave: (metadataJson: Record<string, string>) => Promise<void>;
+  onSave: (metadataJson: Record<string, string | number>) => Promise<void>;
   /** Batch-file mode only; omit for chunk batches. */
   files?: AidpMetadataTargetFile[];
   /** Chunk mode only; shown in the hint. */

@@ -1,0 +1,55 @@
+schema_version: '1.0'
+change:
+  change_id: AIDP-KB-FIXES-20261212
+  change_type: bugfix
+  bug_id: BUG-AIDP-KB-RETRIEVAL-UPLOAD
+  title: 修复 AIDP 检索配置、运行镜像、元数据输入、目录上传和属性类型显示
+  description: 覆盖工具配置保存和执行，以及 AIDP 知识库文件管理和本体编辑流程。
+  observed_behavior: >-
+    检索通道上限填 0 时保存被拒，Runtime 独立镜像缺少 aidp_client.py。
+    元数据数字按文本提交，嵌套上传重复创建父目录，实体扩展属性出现两个文本选项。
+  expected_behavior: >-
+    AC-01 前端提交或历史配置中 hybrid_top_k、graph_top_k 的整数 0 按 5 处理，缺失字段不补写，默认上限不发给 AIDP。
+    AC-02 Runtime 可独立加载 AIDP 访问服务。
+    AC-03 文件和切片元数据按字段类型提交，JSON 输入同样校验。
+    AC-04 串行上传复用本次页面内的成功目录，提示用户避免中断和修改目录。
+    AC-05 文本类型仅显示一次并兼容历史别名。
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_boundary
+    description: >-
+      原 SDK 测试把通道上限 0 判为非法。镜像清单未覆盖访问服务间接导入的客户端。
+      现有导入用例仅发送根目录单文件，未覆盖共享父目录、元数据 JSON 类型或本体属性别名。
+  feature_contract_changed: true
+  affected_features:
+    existing: [F-111, F-173]
+    modified: [AIDP-RETRIEVAL, V5-PW-KB-AIDP-01]
+    added: []
+    retired: []
+  affected_cases:
+    existing: [AIDP-RET-PROTOCOL-D2-001, AIDP-FE-FILES-01]
+    added: [AIDP-METADATA-D4-001, AIDP-FOLDER-UPLOAD-D4-001, AIDP-ENTITY-TYPE-D4-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - 两个通道上限兼容整数 0，缺失值保持缺失。top_k 为 0 或启用的通道上限为字符串、浮点零、布尔值时仍拒绝。
+      - 读取托管和独立 AIDP 工具时历史上限 0 显示为 5。保留知识库可见范围过滤，不改变其他工具的参数及原始数据。
+      - Runtime 镜像按需复制 aidp_client.py，保持与管理端隔离。
+      - 元数据保留数字和文本的 JSON 类型，支持用 null 删除字段，拒绝布尔值与非有限数。
+    test_selectors:
+      - test/sdk/test_aidp_retrieval_config.py::test_zero_caps_use_defaults
+      - test/sdk/test_aidp_retrieval_config.py::test_strict_validation
+      - test/sdk/test_aidp_retrieval_config.py::test_sparse_caps_preserve_missing_fields
+      - test/backend/services/test_tool_configuration_service.py::test_search_aidp_tool_config_only_returns_visible_selected_ids
+      - test/backend/services/test_tool_configuration_service.py::test_legacy_caps_on_tool_read
+      - test/backend/deploy/test_service_image_sources.py::test_runtime_packages_aidp_search_without_management_extensions
+      - test/backend/ext_components/aidp/test_aidp_ontology_routes.py::test_metadata_json_keeps_number_values_and_strings
+    reason: SDK 和管理端校验及镜像源码清单由 Python 单测验证。前端不新增单测，用户操作和请求内容由手工用例核查。
+  notes: >-
+    设计见本地 local-docs/aidp-kb-review/design.md，参考 aidp-directories-upload-center 和 aidp-ontology-metadata-management。
+    检查了检索配置 API 和协议脚本。API 脚本的零值覆盖分数阈值，协议脚本只回归默认上限省略和通道隔离。
+    AIDP-FE-FILES-01 回归普通单文件导入。手工用例沿用 AIDP 责任域，仅使用测试专属数据。
+    独立镜像导入由 deploy/tests/smoke-independent-service-images.sh 验证，源码清单不能证明镜像已通过验证。
+    目录登记不跨页面刷新或跨用户恢复。

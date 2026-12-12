@@ -1,0 +1,52 @@
+schema_version: '1.0'
+stage: D4
+module: V5-BASELINE
+case:
+  case_id: AIDP-FOLDER-UPLOAD-D4-001
+  feature_id: V5-PW-KB-AIDP-01
+  business_rule_ids: [V5-PW-KB-AIDP-01-RULE-03]
+  title: 嵌套目录串行导入，后续批次复用已创建的祖先目录
+  type: E2E
+  priority: P1
+  status: manual
+  automation: manual
+  objective: 验证同一页面中共享父目录的上传批次不会重复创建目录，并检查导入提示和失败处理。
+  actor: 可向测试知识库上传文件的用户
+  preconditions:
+  - 在本次专用的 AIDP 知识库中进入空目录 /新建文件夹。打开浏览器网络面板，保留请求时序和表单字段。
+  - 使用测试专属的可控服务，使首次请求延迟返回。目录创建后可指定文件上传失败，也可让指定父目录返回 409。
+  test_data:
+    first: [12/word.doc, 12/213/word.pdf, 12/2请问1/测试.txt]
+    second: [12/213/more.txt]
+    file_failure: [partial/x.txt, partial/child/y.txt]
+    failure: [other/a.txt, other/child/b.txt]
+  steps:
+  - order: 1
+    action: 拖入第一组目录并导入，在首个请求结束前将第二组加入同一目标目录。核对页面提示和请求时序。
+    expected: 提示用户导入完成前不要刷新或关闭浏览器，不要移动、重命名或删除正在上传的目录。首个请求上传 12/word.doc，尚无并发上传。
+  - order: 2
+    action: 让每个上传请求依次返回 200。检查各批次的 target_folder、relative_paths、上传中心状态和目标目录内的文件。
+    expected: 第一组先完成。两个子目录均从 /新建文件夹/12 上传，仅携带各自剩余路径。第二组从 /新建文件夹/12/213 上传 more.txt。四个文件各就位一次。
+  - order: 3
+    action: 导入 partial 目录，让首批创建目录后返回 HTTP 200，但将 x.txt 列入 failed_list。允许其子批次正常上传。
+    expected: x.txt 显示失败，子批次从 /新建文件夹/partial 上传 child/y.txt 并成功，不再创建 partial。
+  - order: 4
+    action: 在同一页面导入失败场景的目录，让创建 other 的父批次返回 409。观察上传中心及后续网络请求。
+    expected: 父批次和依赖它的子批次均可见失败状态，子批次未发送请求。
+  expected_results:
+  - 导入提示可见，组间与组内的上传请求无重叠。
+  - HTTP 200 确认父目录已创建，即使文件本身失败也复用目录，成功文件保留层级。
+  - 创建失败的目录不作为子批次的上传目标。
+  forbidden_side_effects:
+  - 不得重复创建已登记目录，或把失败批次显示为成功。
+  - 不得覆盖既有文件或将子目录文件写到父目录。
+  journey: [拖入目录, 追加上传, 核对提交顺序与目录结构, 检查父批次失败]
+  final_business_result: [用户在当前页面可连续上传同一目录树，成功文件位置正确，失败批次可识别。]
+  failure_evidence: [脱敏后的上传时序与表单、上传中心状态和实际目录截图。]
+  cleanup: [撤销测试服务的延迟和失败设置，通过界面删除本次知识库。]
+  acceptance:
+  - id: AC-04
+    description: 单页上传提示、串行顺序、路径复用和父目录失败处理符合预期。
+    steps: [1, 2, 3, 4]
+    expected_results: [1, 2, 3]
+    forbidden_side_effects: [1, 2]

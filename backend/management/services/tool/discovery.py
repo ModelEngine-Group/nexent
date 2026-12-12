@@ -18,6 +18,8 @@ from management.services.tool.common import (
     logger,
 )
 from management.services.tool.langchain import discover_langchain_modules
+from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_NAMES
+from nexent.core.ext_components.aidp.retrieval_config import has_zero_cap, normalize_caps
 from pydantic_core import PydanticUndefined
 
 
@@ -43,11 +45,15 @@ def _parse_kds_list(value: Any) -> list[str]:
     return list(dict.fromkeys(str(item).strip() for item in value if str(item).strip()))
 
 
+def _tool_name(tool_id: int):
+    tools = query_tools_by_ids([tool_id])
+    return tools[0].get("name") if tools else None
+
+
 def _is_aidp_search_tool(tool_id: int, tool_name: Any = None) -> bool:
     if isinstance(tool_name, str):
         return tool_name == "aidp_search"
-    tools = query_tools_by_ids([tool_id])
-    return bool(tools and tools[0].get("name") == "aidp_search")
+    return _tool_name(tool_id) == "aidp_search"
 
 
 def _resolve_aidp_snapshot(user_id: str, tenant_id: str):
@@ -402,7 +408,10 @@ def search_tool_info_impl(
 
     if tool_instance:
         params = dict(tool_instance["params"] or {})
-        if user_id and _is_aidp_search_tool(tool_id):
+        name = _tool_name(tool_id) if user_id or has_zero_cap(params) else None
+        if name in AIDP_SEARCH_TOOL_NAMES:
+            params = normalize_caps(params)
+        if user_id and name == "aidp_search":
             snapshot = _resolve_aidp_snapshot(user_id, tenant_id)
             existing_ids = _parse_kds_list(params.get("kds_list"))
             params["kds_list"] = [

@@ -10,6 +10,12 @@ feature:
   business_rules:
   - rule_id: V5-PW-KB-AIDP-01-RULE-01
     description: AIDP Knowledge页面→检索→Agent绑定/对话
+  - rule_id: V5-PW-KB-AIDP-01-RULE-02
+    description: 文件和切片的元数据表单与 JSON 输入都按本体定义提交值。数字字段发送数字，文本和日期发送字符串，删除已有值时发送 null。
+  - rule_id: V5-PW-KB-AIDP-01-RULE-03
+    description: 同一页面中，AIDP 文件夹上传按组串行，父目录先于子目录。创建请求返回 HTTP 200 后复用该目录，逐文件结果单独处理。页面提示导入期间避免中断或改动目录。
+  - rule_id: V5-PW-KB-AIDP-01-RULE-04
+    description: 本体实体扩展属性的文本类型只显示一项。历史 str 和 string 均回显为文本。
   required_test_stages:
   - D4
   source:
