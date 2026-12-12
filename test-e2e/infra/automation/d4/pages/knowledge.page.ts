@@ -132,9 +132,9 @@ export class KnowledgePage {
   }
 
   async retrieve(query: string, expectedMarker: string): Promise<{ status: number; body: unknown }> {
-    // The tab searches the entire knowledge base. Row actions limit results to one document.
+    // Open the knowledge-wide tab directly, without selecting a document preview.
     await this.page.getByRole("tab", { name: /^分片详情(?:\s*\d+)?$/ }).click();
-    const input = this.page.getByPlaceholder("召回检索...");
+    const input = this.page.getByRole("textbox", { name: "搜索分片内容", exact: true });
     await expect(input).toBeVisible();
     const responsePromise = this.page.waitForResponse(
       (response) => response.request().method() === "POST" && response.url().includes("/api/indices/search/hybrid"),
@@ -145,13 +145,10 @@ export class KnowledgePage {
     const response = await responsePromise;
     if (!response.ok()) throw knowledgeRetrievalFailure(response.status(), await response.text());
     const body = await response.json();
-    const serialized = JSON.stringify(body);
-    if (!serialized.includes(expectedMarker)) throw new Error(`hybrid search response omitted marker ${expectedMarker}`);
-    // Search renders one document tab at a time; Top-K does not require the
-    // matching document to be the first-ranked, initially selected result.
-    const resultTab = this.page.getByRole("tab", { name: new RegExp(expectedMarker, "i") });
-    if (await resultTab.count()) await resultTab.click();
-    await expect(this.page.getByText(new RegExp(expectedMarker)).first()).toBeVisible();
+    // Only a returned chunk's content proves retrieval. File names can also contain the marker.
+    const hit = body.results?.find((item: { content?: string }) => item.content?.includes(expectedMarker));
+    if (!hit) throw new Error(`hybrid search response omitted marker ${expectedMarker}`);
+    await expect(this.page.getByText(hit.content, { exact: true }).first()).toBeVisible();
     return { status: response.status(), body };
   }
 

@@ -2,12 +2,15 @@ schema_version: '1.0'
 change:
   change_id: D4-KB-RETRIEVAL-20261212
   change_type: test-fix
-  title: Open the knowledge-wide chunks tab for Local retrieval
+  title: Verify knowledge retrieval and report rejected Agent Debug requests
   description: >-
     The document list replaced the chunks button with a tab whose label can
     include a count. Select the tab so retrieval covers the entire knowledge
     base even when individual document rows offer their own preview buttons.
-    Keep the hybrid response, rendered marker, Agent RAG and cleanup checks.
+    Search through the chunk content input. Require the marker in a returned
+    chunk and verify that chunk is visible. Reject unsuccessful Agent Debug
+    responses immediately with the HTTP status instead of waiting for an
+    assistant message. Keep the real RAG and cleanup checks.
   affected_features:
     existing: [V5-PW-KB-LOCAL-01, V5-PW-MODEL-02]
     added: []
