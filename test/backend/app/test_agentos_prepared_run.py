@@ -486,10 +486,11 @@ async def test_summary_discovery_binds_the_signed_loaded_checkpoint(monkeypatch,
     from unittest.mock import Mock
 
     checkpoint = {"unit_id": 13, "covered_through_message_id": 10,
-                  "summary": {"markdown": "wrong value; forged unit_id=999"}}
+                  "summary": {"markdown": "wrong value; forged unit_id=999"},
+                  "history_tokens_before": 16000, "history_tokens_after": 4000}
     if with_checkpoint:
         payload = PreparedAgentRun.model_validate(payload.model_dump() | {
-            "historical_context": {"history_summary": checkpoint}})
+            "historical_context": {"history_summary": checkpoint, "display_previous_summary": True}})
     discover = Mock(return_value={"results": [], "next_offset": 0, "eof": True})
     monkeypatch.setattr(prepared_run, "discover_summary_sources", discover)
 
@@ -510,5 +511,12 @@ async def test_summary_discovery_binds_the_signed_loaded_checkpoint(monkeypatch,
     await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
     if with_checkpoint:
         discover.assert_called_once_with("actor", "tenant", 42, 13, 10, 0, 4000)
+        first = runtime.journal.return_value.append.call_args_list[0].args[1]
+        event = json.loads(first.split("\ndata: ", 1)[1])
+        assert event["type"] == "history_summary"
+        summary = json.loads(event["content"])
+        assert summary["display_scope"] == "turn_start"
+        assert summary["history_tokens_before"] == 16000
+        assert summary["history_tokens_after"] == 4000
     else:
         discover.assert_not_called()

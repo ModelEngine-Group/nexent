@@ -65,7 +65,13 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
     if(id==="child"){
       add("model_output",result,{turn_id:id,invocation_id:id,block_id:id});
       add("run_terminal","",{turn_id:id,invocation_id:id,status:"completed",end_reason:"runner_answer",final_content:result,final_block_ids:[id]});
-    }else events.push({type:"final_answer",invocation_id:id,content:result});
+    }else {
+      const preview = {turn_id:id,invocation_id:id,step_id:id,answer_phase:"delta",answer_preview:true};
+      add("final_answer","A2A_",preview);
+      add("final_answer","RESULT",preview);
+      add("run_terminal","",{turn_id:id,invocation_id:id,status:"completed",end_reason:"runner_answer",
+        final_content:result,final_block_ids:[]});
+    }
     events.push({type:"subagent_end",invocation_id:id,content:JSON.stringify({invocation_id:id})});
   }
   add("model_output","FINAL_ONCE",{block_id:"final"});
@@ -148,7 +154,11 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
     await expect(runtime.getByText(/EXPLICIT_REASONING/).first()).toBeVisible();
     await expect(runtime.getByText(/INTERMEDIATE_TWO/).first()).toBeVisible();
     await expect(runtime.getByText("CHILD_ANSWER",{exact:true})).toBeVisible();
-    await expect(runtime.getByText("A2A_RESULT",{exact:true})).toBeVisible();
+    const remote=runtime.locator("[data-subagent-run-id]").filter({
+      has: page.getByRole("button",{name:/A2A agent/}),
+    });
+    await expect(remote.getByText("A2A_RESULT",{exact:true})).toBeVisible();
+    await expect(runtime.getByText("A2A_RESULT",{exact:true})).toHaveCount(1);
     await expect(runtime.getByTestId("turn-metrics")).toContainText(label("chat.tokenUsage.unknown"));
     for(const [name,result] of [["local_tool","LOCAL_RESULT"],["mcp_tool","MCP_RESULT"],["run_skill_script","SKILL_RESULT"]]){
       const button=runtime.getByRole("button",{name:`Used tool: ${name}`,exact:true});

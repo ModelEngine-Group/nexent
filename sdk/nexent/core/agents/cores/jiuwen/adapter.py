@@ -319,6 +319,13 @@ class JiuwenAdapter(AgentCoreAdapter):
             error=diagnostic, parent_call_id=parent_call_id,
         )
         if self.context_bridge is not None:
+            if (provider_id and parent_call_id is None and diagnostic is None
+                    and isinstance(result, str) and len(result) > 2400
+                    and "read_execution_output" in self.business_tools):
+                key = self.execution_history.register(self.owner_id, {"OUTPUT": result})
+                self.context_bridge.recoverable_tool_results[provider_id] = key
+                self.events.output(ProcessType.EXECUTION_RESULT, json.dumps({"execution_key": key}),
+                                   tool_call_id=call_id)
             self.context_bridge.completed_tool(
                 name, result, call_id, provider_call_id=provider_id, parent_call_id=parent_call_id,
             )
@@ -565,6 +572,7 @@ class JiuwenAdapter(AgentCoreAdapter):
                                                   message_format="openai_chat_completions")
         self.context_bridge.context_manager.config.execution_history = self.execution_history
         model.prepare_messages = self._prepare_model_messages
+        model.context_recovery = self.context_bridge
         model.prefix = []
         create_agent = create_collaboration_host if collaborators or self.native_parallel else create_deep_agent
         self.native_agent = create_agent(
@@ -609,10 +617,12 @@ class JiuwenAdapter(AgentCoreAdapter):
         from nexent.core.agents.cores.jiuwen.a2a import invoke_native_a2a
         from nexent.core.agents.cores.jiuwen.collaboration import current_a2a_batch_slots
         from nexent.core.agents.output.answer import normalize_public_answer
+        from nexent.core.agents.resources.a2a_preview import A2AAnswerPreview
 
         async def invoke(task):
             info = self.run_info
             events = JiuwenEventAdapter(info.observer, external.name)
+            preview = A2AAnswerPreview(events.answer_preview)
             try:
                 timeout = min(external.timeout, self._collaboration_deadline() - time.monotonic())
                 if timeout <= 0:
@@ -622,6 +632,7 @@ class JiuwenAdapter(AgentCoreAdapter):
                     user_context=info.user_context, timeout=timeout, close_timeout=info.mcp_close_timeout_seconds,
                     batch_slots=current_a2a_batch_slots() if parallel else None,
                     manager=self.manager if parallel else None,
+                    on_preview=preview.update,
                 )
                 events.final_answer = normalize_public_answer(answer)
             except asyncio.CancelledError:
@@ -638,7 +649,7 @@ class JiuwenAdapter(AgentCoreAdapter):
                 if diagnostic is not None and diagnostic.category == "a2a_timeout":
                     raise TimeoutError("A2A request timed out") from None
                 raise RuntimeError("A2A request failed") from None
-            events.finish()
+            events.finish(previewed=preview.emitted)
             return events.final_answer
 
         async def observed(task):
@@ -1167,6 +1178,7 @@ class JiuwenAdapter(AgentCoreAdapter):
             self.mcp = JiuwenMCPCollection(
                 observe=self._observe_tool, manager=self.manager,
                 emit_result=self._resource_result, user_context=info.user_context,
+                observer=info.observer,
                 server_parameters=info.mcp_host, cancellation_scope=self.scope,
                 tool_timeout_seconds=info.mcp_tool_timeout_seconds,
                 close_timeout_seconds=info.mcp_close_timeout_seconds,

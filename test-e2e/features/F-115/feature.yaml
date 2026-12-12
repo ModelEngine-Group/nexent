@@ -10,6 +10,8 @@ feature:
   business_rules:
   - rule_id: F-115-RULE-01
     description: image/search/all sources 权限及不存在消息；来源卡片引用高亮（retrieval_highlight_terms 持久化、score_overall 放宽与前端角标/片段高亮）
+  - rule_id: F-115-RULE-02
+    description: 前端只展示能匹配当前消息实际来源的引用角标；来源缺失时隐藏，来源延迟到达后可显示，不跨工具借用同号来源。保留有效来源的点击定位和数字旧角标；逗号分组角标逐个解析且仍须匹配来源，不修改普通文本或代码块。
   required_test_stages:
   - D1
   - D2

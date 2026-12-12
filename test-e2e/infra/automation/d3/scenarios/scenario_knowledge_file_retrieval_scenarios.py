@@ -82,7 +82,13 @@ async def _kb_lifecycle(identity, valid: bool) -> None:
             exists = await api.post("/indices/check_exist", json={"knowledge_name": kb["display_name"]})
             updated = await api.patch(
                 f"/indices/{kb['index_name']}",
-                json={"knowledge_name": renamed, "ingroup_permission": "PRIVATE", "group_ids": [], "quota_limit_bytes": 6_000_000},
+                json={
+                    "knowledge_name": renamed,
+                    "ingroup_permission": "PRIVATE",
+                    "group_ids": [],
+                    "quota_limit_bytes": 6_000_000,
+                    "preserve_source_file": False,
+                },
             )
             frequency = await api.patch(
                 f"/indices/{kb['index_name']}/summary_frequency", json={"summary_frequency": "1d"},
@@ -96,6 +102,16 @@ async def _kb_lifecycle(identity, valid: bool) -> None:
         rows = listing.json().get("indices_info") or []
         row = next(item for item in rows if item.get("name") == kb["index_name"])
         assert row.get("display_name") == renamed and row.get("summary_frequency") == "1d"
+        assert row["preserve_source_file"] is False
+        async with client("config", token=identity.access_token) as api:
+            updated = await api.patch(
+                f"/indices/{kb['index_name']}", json={"preserve_source_file": True}
+            )
+            listing = await api.get("/indices", params={"include_stats": True, "keyword": renamed, "limit": 20})
+        assert_status(updated, 200)
+        assert_status(listing, 200)
+        row = next(item for item in listing.json()["indices_info"] if item.get("name") == kb["index_name"])
+        assert row["preserve_source_file"] is True
 
 
 async def _file_upload(identity, valid: bool) -> None:

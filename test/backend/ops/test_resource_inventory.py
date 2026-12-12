@@ -5,7 +5,7 @@ from contextlib import nullcontext
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import Column, MetaData, Table, create_engine
+from sqlalchemy import Column, MetaData, Table, create_engine, text
 from sqlalchemy.orm import Session
 
 from management.db.models import AgentInfo, KnowledgeRecord, McpRecord, ModelRecord
@@ -16,11 +16,11 @@ from permissions.models import CurrentUser
 @pytest.fixture
 def inventory(mocker):
     records = (
-        (AgentInfo, ("agent_id", "name", "version_no", "prompt", "system_key", "group_ids", "agent_origin"), [
-            (1, "Agent A", 0, "synthetic prompt", None, "1,2", "USER", "a", "N"),
-            (1, "Published snapshot", 1, "snapshot prompt", None, "1", "USER", "a", "N"),
-            (2, "Agent B", 0, "synthetic prompt", None, "", "USER", "b", "N"),
-            (97, "Renamed Workbench", 0, "synthetic prompt", "workbench_main", None, "SYSTEM", "a", "N"),
+        (AgentInfo, ("agent_id", "name", "display_name", "version_no", "prompt", "system_key", "group_ids", "agent_origin"), [
+            (1, "agent_a", "Agent A", 0, "synthetic prompt", None, "1,2", "USER", "a", "N"),
+            (1, "Published snapshot", None, 1, "snapshot prompt", None, "1", "USER", "a", "N"),
+            (2, "Agent B", None, 0, "synthetic prompt", None, "", "USER", "b", "N"),
+            (97, "Renamed Workbench", None, 0, "synthetic prompt", "workbench_main", None, "SYSTEM", "a", "N"),
         ]),
         (KnowledgeRecord, ("knowledge_id", "knowledge_name", "knowledge_describe", "group_ids"), [
             (3, "Knowledge A", "synthetic content", "3", "a", "N"),
@@ -83,6 +83,26 @@ def test_platform_inventory_paginates_after_tenant_filter(inventory):
     }
     assert access.resource_inventory(user, "b", page=2, page_size=1) == {
         "total": 1, "page": 2, "page_size": 1, "items": [],
+    }
+
+
+@pytest.mark.parametrize("display_name, expected", [
+    ("智能问答助手", "智能问答助手"),
+    (None, "agent_a"),
+    ("", "agent_a"),
+])
+def test_agent_inventory_prefers_display_name_with_variable_name_fallback(inventory, display_name, expected):
+    with access.get_db_session() as session:
+        session.execute(
+            text("UPDATE ag_tenant_agent_t SET display_name = :name "
+                 "WHERE tenant_id = 'a' AND agent_id = 1 AND version_no = 0"),
+            {"name": display_name},
+        )
+
+    result = access.resource_inventory(CurrentUser("operator", "a", "OPS"))
+
+    assert result["items"][0] == {
+        "kind": "agent", "id": 1, "name": expected, "tenant_id": "a", "group_ids": [1, 2],
     }
 
 

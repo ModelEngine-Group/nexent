@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { App } from "antd";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -59,7 +61,7 @@ vi.mock(
   () => ({ default: () => null }),
 );
 vi.mock(
-  "../../../frontend/app/[locale]/agents/components/capability/SkillBuildModal",
+  "../../../frontend/components/skill/SkillBuildModal",
   () => ({ default: () => null }),
 );
 vi.mock(

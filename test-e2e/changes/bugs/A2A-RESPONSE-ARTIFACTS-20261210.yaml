@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: A2A-RESPONSE-ARTIFACTS-20261210
+  change_type: bugfix
+  bug_id: A2A-RESPONSE-ARTIFACTS-20261210
+  title: Separate A2A process events from answer text
+  description: Publish standard answer text and stream intermediate Nexent events in a separate artifact.
+  observed_behavior: Server responses expose answer events as custom data parts and emit stream updates without an initial task or stable artifact IDs.
+  expected_behavior: Non-streaming replies expose complete text. Streams start with a task, separate process events from text chunks, and end with task status.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The independent publication probe accepts legacy execution data as an answer and does not verify standard text parts.
+  feature_contract_changed: false
+  affected_features:
+    existing: [V5-PW-A2A-PUBLISH-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [PW-A2A-PUBLISH-01]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - REST and JSON-RPC return a standard message or task with the accepted answer text.
+      - Streams start with a queryable task and project process events and answer deltas to distinct artifacts without repeating the final answer.
+      - Clients receive a failed task status when an admitted stream encounters a runtime error.
+    reason: API tests exercise both bindings with deterministic observer events and cover the Management compatibility path and task storage.
+    test_selectors:
+      - test/backend/runtime/test_public_northbound_a2a.py
+      - test/backend/services/test_a2a_server_service_message.py
+      - test/backend/database/test_a2a_task_records.py
+      - test/backend/app/test_northbound_base_app.py
+  notes: 'Design: nexent-doc/docs/Developing/dev-agent-a2a-published-version/design.md, Published answer and process artifacts. PW-A2A-PUBLISH-01 owns its published Agent and any API key it creates; deterministic streaming coverage stays in API tests.'

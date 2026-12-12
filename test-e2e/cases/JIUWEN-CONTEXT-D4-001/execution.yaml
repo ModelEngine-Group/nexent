@@ -8,6 +8,8 @@ timeout_seconds: 240
 acceptance_bindings:
   AC-01:
   - JIUWEN-CONTEXT-D4-001
+  AC-SUMMARY-PLACEMENT:
+  - JIUWEN-CONTEXT-D4-001
 preparation:
   families: []
   anchors: false

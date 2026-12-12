@@ -63,6 +63,8 @@ class ContextManagerConfig:
     # Runtime-only notification used by the Agent stream. Candidate content is
     # never sent through this callback.
     history_summary_status_sink: Callable[[dict[str, Any]], Any] | None = None
+    defer_completed_turn_compaction: bool = False
+    pending_history_summary_message_id: int | None = None
 
     def __post_init__(
         self,

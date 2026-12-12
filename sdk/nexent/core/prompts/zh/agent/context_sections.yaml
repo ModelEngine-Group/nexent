@@ -63,8 +63,6 @@ history:
     pending_items: 待办事项
     next_steps: 后续步骤
     context_to_preserve: 需保留的上下文
-  completed_action_notice: 这是一条已完成的操作记录，仅作为历史证据使用。
-  completed_action_format_notice: 不要将这条记录的格式复制到下一次回复中。
 builtin_tools:
   run_skill_script: 在 Docker 沙箱中执行已启用技能的脚本或本轮生成的工作区脚本。普通智能体代码不得用 Shell 执行系统命令。
   read_skill_md: 读取已启用技能的执行指南及按需附加文件。

@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Skill } from "@/types/agentConfig";
-import SkillDetailModal from "@/app/agents/components/capability/SkillDetailModal";
+import SkillDetailModal from "@/components/skill/SkillDetailModal";
 
 const api = vi.hoisted(() => ({
   fetchSkillById: vi.fn(),
@@ -29,7 +29,7 @@ vi.mock("@/lib/logger", () => ({ default: { error: vi.fn() } }));
 vi.mock("@/components/common/markdownRenderer", () => ({
   MarkdownRenderer: ({ content }: { content: string }) => <pre>{content}</pre>,
 }));
-vi.mock("@/app/agents/components/capability/SkillCodePreview", () => ({
+vi.mock("@/components/skill/SkillCodePreview", () => ({
   SkillCodePreview: ({ code }: { code: string }) => <pre>{code}</pre>,
 }));
 
