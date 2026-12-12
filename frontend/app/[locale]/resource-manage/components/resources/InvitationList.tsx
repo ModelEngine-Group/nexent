@@ -113,7 +113,10 @@ export default function InvitationList({
   const roleLabel = (role: string) => {
     const key = roleLabelKey(role);
     if (key) return t(key);
-    return roleNames.get(role) ?? (/^R\d+$/.test(role) ? t("tenantResources.roles.retired") : role);
+    return (
+      roleNames.get(role) ??
+      (/^R\d+$/.test(role) ? t("tenantResources.roles.retired") : role)
+    );
   };
 
   // Fetch invitations
@@ -613,6 +616,7 @@ export default function InvitationList({
             >
               <Select
                 mode="multiple"
+                showSearch={{ optionFilterProp: "label" }}
                 options={roleOptionList.map((item) => ({
                   value: item.role_id,
                   label: roleLabel(item.role_id),
