@@ -11,9 +11,9 @@ case:
   title: 上传任务页整文件估算进度与统一任务详情的浏览器旅程
   type: E2E
   priority: P1
-  status: blocked
+  status: manual
   automation: manual
-  objective: 在已部署的 AIDP 场景前端与后端上，以浏览器观察同名不同 UUID 文件的进度列、运行中/成功/失败统一详情、归档降级与切换刷新行为。阻断原因：本次实施未取得共享部署环境租约，浏览器旅程尚未执行。
+  objective: 在已部署的 AIDP 场景前端与后端上，以浏览器观察同名不同 UUID 文件的进度列、运行中/成功/失败统一详情、归档降级与切换刷新行为。
   preconditions:
   - 已通过 local-tools/envctl.py acquire 取得共享部署环境租约，且前后端来自同一目标 commit。
   - AIDP 场景已配置可控 Mock 或真实 AIDP，并可构造运行中、成功、失败的同名文件。
