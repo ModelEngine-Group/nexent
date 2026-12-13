@@ -11,6 +11,7 @@ from management.api.agent import agent as agent_app
 from management.api.agent import conversation_run
 from management.api.agent import creator as creator_api
 from management.services.agent import conversation_submission, prepared_turn, runtime_client
+from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 
 
 @pytest.mark.asyncio
@@ -154,6 +155,23 @@ async def test_nl2agent_history_is_hidden_when_workbench_disabled(monkeypatch):
         )
     assert caught.value.status_code == 404
     assert caught.value.detail == {"code": "WORKBENCH_DISABLED"}
+
+
+@pytest.mark.asyncio
+async def test_agent_run_maps_missing_context_window_to_safe_preflight_error(monkeypatch):
+    monkeypatch.setattr(conversation_run, "get_current_user_id", lambda _: ("owner", "tenant"))
+    dispatch = AsyncMock(side_effect=ProviderCapabilityUnknown("private provider metadata"))
+    monkeypatch.setattr(conversation_run, "forward_conversation_run", dispatch)
+
+    with pytest.raises(HTTPException) as caught:
+        await conversation_run.run_conversation(
+            AgentRequest(query="hello"),
+            Request(scope={"type": "http", "headers": []}),
+        )
+
+    assert caught.value.status_code == 422
+    assert caught.value.detail == {"code": "model_capacity_not_configured"}
+    dispatch.assert_awaited_once()
 
 
 @pytest.mark.asyncio

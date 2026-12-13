@@ -60,6 +60,42 @@ def test_invalid_configuration_fails_before_startup(name, value):
         load_settings({name: value})
 
 
+def test_root_web_prefix_and_empty_https_mode_use_http_defaults():
+    settings = load_settings({"NEXT_PUBLIC_BASE_PATH": " / ", "NEXENT_HTTPS_MODE": ""})
+
+    assert settings.web_base_path == ""
+    assert settings.web_scheme == "http"
+    assert settings.auth_cookie_secure is True
+
+
+@pytest.mark.parametrize("origin", [
+    "portal.test", "ftp://portal.test", "https://user@portal.test",
+    "https://portal.test:65536", "https://portal.test:0", "https://portal.test:",
+    "https://portal.test/", "https://portal.test/team", "https://portal.test?", "https://portal.test#",
+])
+def test_invalid_public_origin_is_rejected_before_gateway_startup(origin):
+    with pytest.raises(ValueError):
+        load_settings({"NEXENT_WEB_PUBLIC_ORIGIN": origin})
+
+
+@pytest.mark.parametrize("prefix,message", [
+    ("team/web", "normalized URL path prefix"),
+    ("/team/web/", "normalized URL path prefix"),
+    ("/team/../web", "cannot contain dot segments"),
+    ("/team/./web", "cannot contain dot segments"),
+])
+def test_invalid_web_prefix_is_rejected_before_gateway_startup(prefix, message):
+    with pytest.raises(ValueError, match=message):
+        load_settings({"NEXT_PUBLIC_BASE_PATH": prefix})
+
+
+def test_unknown_https_mode_and_non_http_scheme_are_rejected():
+    with pytest.raises(ValueError, match="Invalid NEXENT_HTTPS_MODE"):
+        load_settings({"NEXENT_HTTPS_MODE": "auto"})
+    with pytest.raises(ValueError, match="Browser entry scheme must be HTTP or HTTPS"):
+        GatewaySettings(web_scheme="ftp")
+
+
 def test_pure_protocol_has_no_implicit_key_and_derived_key_matches_backend(monkeypatch):
     from contracts.constants import environment
     from gateway.identity.downstream import sign_identity as backend_sign, signing_key

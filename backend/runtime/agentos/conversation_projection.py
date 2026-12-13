@@ -15,6 +15,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb import conversation_admission_state as store
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.rdb.conversation_projection import get_prepared_projection_receipt, persist_prepared_assistant_projection
+from infrastructure.rdb.conversation_turn_metrics import finalize_turn_metrics, read_turn_metrics
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.conversation_confirmation import confirm_conversation
@@ -28,14 +29,20 @@ async def _io(name, function, *args, **kwargs):
     return await run_blocking(name, function, *args, lane="control-io", owner="runtime", **kwargs)
 
 
-async def project_conversation(reference: AgentRunReference, actor: ServicePrincipal) -> bool:
+async def project_conversation(reference: AgentRunReference, actor: ServicePrincipal) -> bool | dict:
     """Finalize a completed journal or leave its staging record for recovery."""
     try:
         turn = await _io("agentos-projection-turn", store.read_prepared_turn, reference, actor.user_id, actor.tenant_id)
         if turn is not None:
             if turn.assistant_message_id is None:
                 return False
-            await finish_projection(turn, actor)
+            metrics = await finish_projection(turn, actor)
+            if metrics is not None:
+                return {"assistant_message_id": turn.assistant_message_id, "turn_metrics": metrics}
+        else:
+            saved = await _io("prepared-turn-read-metrics", read_turn_metrics, reference, actor.user_id, actor.tenant_id)
+            if saved is not None:
+                return saved
     except (AdmissionScopeError, HTTPException, RuntimeServiceUnavailableError, RuntimeUpstreamError,
             SQLAlchemyError, ThreadCapacityExceeded, ThreadQueueTimedOut, ValueError) as exc:
         logger.warning("Deferred terminal conversation projection run_id=%s error=%s", reference.run_id, type(exc).__name__)
@@ -43,7 +50,7 @@ async def project_conversation(reference: AgentRunReference, actor: ServicePrinc
     return True
 
 
-async def finish_projection(turn: store.PreparedTurn, actor: ServicePrincipal) -> None:
+async def finish_projection(turn: store.PreparedTurn, actor: ServicePrincipal) -> dict | None:
     reference = turn.reference
     scope = {
         "projection_run_id": reference.run_id,
@@ -75,7 +82,9 @@ async def finish_projection(turn: store.PreparedTurn, actor: ServicePrincipal) -
             await acknowledge_projection(reference, actor)
     except (TimeoutError, HTTPException, SQLAlchemyError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
         logger.warning("Deferred projection journal cleanup run_id=%s error=%s", reference.run_id, type(exc).__name__)
+    metrics = await _io("prepared-turn-metrics", finalize_turn_metrics, turn)
     await _io("prepared-turn-finished", store.close_turn, turn)
+    return metrics
 
 
 async def reconcile_turn(turn: store.PreparedTurn) -> None:

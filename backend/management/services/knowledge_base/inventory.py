@@ -151,7 +151,10 @@ class KnowledgeInventory:
         rows = [row for row in rows if visible[row['knowledge_id']].present]
         if include_assets:
             rows.sort(key=knowledge_list_sort_key, reverse=True)
-        rows, pagination = prepare_indices_page(rows, pagination_enabled, offset, limit, keyword, sources, models)
+        rows, pagination = prepare_indices_page(
+            rows, pagination_enabled, offset, limit, keyword, sources, models,
+            search_summary=not inventory_read,
+        )
         indices = [row['index_name'] for row in rows]
         result = {'indices': indices, 'count': len(indices)}
         if not include_assets:
@@ -180,6 +183,8 @@ class KnowledgeInventory:
                     'embedding_model_id': row.get('embedding_model_id'), 'update_time': row.get('update_time'),
                     'summary_frequency': row.get('summary_frequency'), 'last_summary_time': row.get('last_summary_time'),
                     'preserve_source_file': row.get('preserve_source_file', True)}
+                if not inventory_read:
+                    info['description'] = row.get('knowledge_describe')
                 if include_stats:
                     stats = _stats(descriptions[key])
                     if 'base_info' in stats:

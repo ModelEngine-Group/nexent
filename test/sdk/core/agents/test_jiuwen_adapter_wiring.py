@@ -141,6 +141,7 @@ def test_prepare_registers_agent_cards_separately_from_tools(adapter, mocker, te
                 "enable_model_anomaly_detection_rail", "enable_tool_resilience_rail", "enable_skill_discovery"):
         assert settings[key] is False
     assert settings["parallel_tool_calls"] is not text_protocol
+    assert adapter._parallel_prompt_tools == (set() if text_protocol else {"remote"})
     assert not any(tool.card.parallel_safe for tool in settings["tools"])
     assert model.prefix == [] and model.prepare_messages == adapter._prepare_model_messages
     context_type.assert_called_once_with(adapter.run_info, adapter.scope, adapter.manager, model, adapter.context_items,

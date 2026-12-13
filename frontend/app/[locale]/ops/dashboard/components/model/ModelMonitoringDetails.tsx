@@ -11,9 +11,13 @@ import type {
   ModelMonitoringRow,
   ModelMonitoringSelection,
 } from "@/types/modelMonitoring";
-import { formatAgentMetric } from "../../agentMonitoringValues";
 import { resourceKey } from "../../useMonitoringDirectories";
 import { MonitoringColumnSearch } from "../shared/MonitoringColumnSearch";
+import {
+  formatMonitoringTableNumber,
+  formatMonitoringTableRate,
+  MonitoringTokenCell,
+} from "../shared/monitoringTableValues";
 import styles from "../../agentMonitoring.module.css";
 
 const defaultList: ModelListRequest = {
@@ -65,7 +69,7 @@ export function ModelMonitoringDetails({
     scopeLoading ||
     (selection !== null && (details.isPending || details.isFetching));
   const number = (value: number | null | undefined) =>
-    formatAgentMetric(value ?? null, "execution_count", i18n.language);
+    formatMonitoringTableNumber(value, i18n.language);
   const sortColumn = (
     key: ModelListSort,
     title: string
@@ -149,24 +153,18 @@ export function ModelMonitoringDetails({
         ...sortColumn(key, label(numericColumns[key])),
         render: (_: unknown, row: ModelMonitoringRow) =>
           key === "error_rate"
-            ? formatAgentMetric(
-                row.metrics?.error_rate ?? null,
-                "success_rate",
-                i18n.language
-              )
+            ? formatMonitoringTableRate(row.metrics?.error_rate, i18n.language)
             : number(row.metrics?.[key]),
       })
     ),
     {
       ...sortColumn("total_tokens", label("tokens")),
       render: (_, row) => (
-        <span className={styles.tokenValue}>
-          {formatAgentMetric(
-            row.metrics?.total_tokens?.value ?? null,
-            "total_tokens",
-            i18n.language
-          )}
-        </span>
+        <MonitoringTokenCell
+          className={styles.tokenValue}
+          value={row.metrics?.total_tokens?.value}
+          language={i18n.language}
+        />
       ),
     },
     {

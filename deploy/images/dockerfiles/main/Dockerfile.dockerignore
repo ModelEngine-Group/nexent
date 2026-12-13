@@ -4,6 +4,10 @@
 !backend/**
 !sdk/**
 !infrastructure/**
+!frontend/public/modelengine-logo.png
+!frontend/public/modelengine-logo2.png
+!frontend/public/locales/zh/custom.json
+!frontend/public/locales/en/custom.json
 !deploy/common/run-sql-migrations.sh
 !deploy/common/run-ops-sql-migrations.sh
 !deploy/common/start-backend.sh

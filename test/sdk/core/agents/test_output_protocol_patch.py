@@ -85,12 +85,11 @@ def test_ac005_only_actual_call_and_runtime_fields_enter_history():
         'execution_fields': {'RETURN_VALUE': 'False', 'ERROR': 'actual failure'},
     }))
     messages = ContextItemRenderer().render([item])
-    assert len(messages) == 1 and messages[0]['role'] == 'assistant'
-    text = messages[0]['content'][0]['text']
-    assert 'FAKE_RESULT' not in text and '>fake<' not in text
-    assert text.count('<completed_action>') == 1 and '<CODE_EXEC_RESULT>' not in text
-    assert 'recorded_result:\nFalse' in text and 'recorded_error:\nactual failure' in text
-    assert 'tool: python_interpreter\ninput:\nactual()' in text
+    assert [message["role"] for message in messages] == ["assistant", "tool-response"]
+    assert messages[0]["content"][0]["text"] == "<code>actual()</code>"
+    result = messages[1]["content"][0]["text"]
+    assert result == "<RESULT>\n<RETURN_VALUE>False</RETURN_VALUE>\n<ERROR>actual failure</ERROR>\n</RESULT>"
+    assert "FAKE_RESULT" not in str(messages) and ">fake<" not in str(messages)
 
 
 @pytest.mark.parametrize('strict', [False, True])

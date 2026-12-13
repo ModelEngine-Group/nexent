@@ -14,6 +14,7 @@ import {
   type ComponentPropsWithoutRef,
   type ReactNode,
 } from "react";
+import { Popover as PopoverPrimitive } from "radix-ui";
 import { cva, type VariantProps } from "class-variance-authority";
 import { automaticModelId } from "@/lib/modelSelection";
 import {
@@ -302,6 +303,7 @@ function ModelSelectorContent({
   className,
   align = "start",
   sideOffset = 6,
+  collisionPadding = 12,
   children,
   onInteractOutside,
   onEscapeKeyDown,
@@ -316,8 +318,10 @@ function ModelSelectorContent({
       data-slot="model-selector-content"
       align={align}
       sideOffset={sideOffset}
+      collisionPadding={collisionPadding}
       className={cn(
-        "z-[1100] bg-popover/95 w-80 max-w-[calc(100vw-24px)] min-w-(--radix-popover-trigger-width) overflow-hidden rounded-xl p-0 shadow-lg backdrop-blur-sm",
+        "z-[1100] bg-popover/95 w-max min-w-[min(14rem,calc(100vw-24px))] max-w-[min(20rem,calc(100vw-24px))] overflow-hidden rounded-xl p-0 shadow-lg backdrop-blur-sm [&:lang(en)]:min-w-[min(16rem,calc(100vw-24px))]",
+        "[&:has([data-model-budget])]:min-w-[min(16rem,calc(100vw-24px))] [&:lang(en):has([data-model-budget])]:min-w-[min(18rem,calc(100vw-24px))]",
         className
       )}
       {...props}
@@ -479,10 +483,12 @@ function ModelSelectorItem({
       {children ?? (
         <>
           {model.icon && <ModelIcon>{model.icon}</ModelIcon>}
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate font-medium">{model.name}</span>
+          <span className="flex min-w-0 grow flex-col">
+            <span className="truncate font-medium" title={model.name}>
+              {model.name}
+            </span>
             {model.connectStatus && model.connectStatus !== "available" && (
-              <span className="text-muted-foreground text-xs">
+              <span className="text-muted-foreground w-0 min-w-full text-xs">
                 {t(
                   model.connectStatus === "unavailable"
                     ? "modelProfile.selectionCheckFailed"
@@ -491,7 +497,7 @@ function ModelSelectorItem({
               </span>
             )}
             {model.description && (
-              <span className="text-muted-foreground truncate text-xs">
+              <span className="text-muted-foreground w-0 min-w-full truncate text-xs">
                 {model.description}
               </span>
             )}
@@ -508,6 +514,7 @@ function ModelSelectorItem({
 }
 
 export type ModelSelectorProps = {
+  anchorAboveComposer?: boolean;
   conversationId?: number;
   disabled?: boolean;
   parameterSettingsScopeKey?: string;
@@ -573,6 +580,7 @@ const ModelSelectorBody = ({
   size,
   className,
   contentClassName,
+  anchorAboveComposer,
 }: ModelSelectorProps) => {
   return (
     <>
@@ -589,7 +597,20 @@ const ModelSelectorBody = ({
           draftScope={parameterSettingsScopeKey}
         />
       </ModelSelectorTrigger>
-      <ModelSelectorContent align="end" className={contentClassName}>
+      {anchorAboveComposer && (
+        <PopoverPrimitive.Anchor asChild>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 right-3 size-px sm:right-4"
+          />
+        </PopoverPrimitive.Anchor>
+      )}
+      <ModelSelectorContent
+        align="end"
+        side={anchorAboveComposer ? "top" : undefined}
+        avoidCollisions={anchorAboveComposer ? false : undefined}
+        className={contentClassName}
+      >
         {searchable && <ModelSelectorSearch />}
         <ModelSelectorAdvancedSettings
           conversationId={conversationId}

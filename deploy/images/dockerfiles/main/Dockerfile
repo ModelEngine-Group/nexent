@@ -174,6 +174,9 @@ ENV NLTK_DATA=/opt/models/nltk_data \
     TABLE_TRANSFORMER_MODEL_PATH=/opt/models/table-transformer-structure-recognition \
     UNSTRUCTURED_DEFAULT_MODEL_INITIALIZE_PARAMS_JSON_PATH=/opt/models/yolox/config.json \
     MANAGEMENT_FILE_CLEANSE_ENABLED=true
+COPY frontend/public/modelengine-logo.png frontend/public/modelengine-logo2.png /opt/frontend/public/
+COPY frontend/public/locales/zh/custom.json /opt/frontend/public/locales/zh/
+COPY frontend/public/locales/en/custom.json /opt/frontend/public/locales/en/
 
 ENV NEXENT_SQL_STARTUP_MODE=migrate
 COPY deploy/sql/tools/supabase_to_postgres /opt/deploy/sql/tools/supabase_to_postgres

@@ -75,6 +75,7 @@ async def stage_authorized_conversation(payload, agent_request, actor, *, northb
         staged = await prepared_turn.stage_conversation_turn(
             claimed, agent_request, user_id, tenant_id, find_active_run=_agentos_client().find_active_run,
             **({"metadata_from_northbound": True} if northbound and agent_request.metadata is not None else {}),
+            **({"northbound_run": True} if northbound else {}),
         )
         if staged is None:
             await prepared_turn.reject_unstaged_turn(claimed, user_id, tenant_id)

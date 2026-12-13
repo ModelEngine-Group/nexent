@@ -39,6 +39,10 @@ containers:
 {{ include "nexent.backendPlatformEnv" . | indent 6 }}
       - name: NEXENT_SQL_STARTUP_MODE
         value: {{ $migrationMode | quote }}
+      - name: PROJECT_CONFIG_DIR
+        value: "/mnt/nexent-data/project-config"
+      - name: FILE_UPLOAD_SIZE_LIMIT
+        value: {{ default "10" .Values.config.fileUploadSizeLimit | quote }}
       - name: NEXENT_RECOVERY_MODE
         value: "fixed_replicas"
       - name: DEPLOYMENT_VERSION
@@ -68,6 +72,8 @@ containers:
       initialDelaySeconds: 5
       periodSeconds: 5
     volumeMounts:
+      - name: nexent-project-config
+        mountPath: /mnt/nexent-data/project-config
       - name: nexent-sql-files
         mountPath: /opt/nexent/sql
         readOnly: true
@@ -94,6 +100,9 @@ containers:
         memory: {{ .Values.resources.backend.limits.memory }}
         cpu: {{ .Values.resources.backend.limits.cpu }}
 volumes:
+  - name: nexent-project-config
+    persistentVolumeClaim:
+      claimName: {{ default "nexent-project-config" (default dict $sharedStorage.projectConfig).existingClaim }}
 {{ include "nexent.sqlManifestVolume" $global | indent 2 }}
 {{- if $mountSshKeys }}
   - name: nexent-ssh-keys

@@ -3450,9 +3450,8 @@ def build_python_executor(
     """
     Factory function: build a python_executor from ``SandboxConfig``.
 
-    This is the canonical entry point used by ``NexentAgent.create_single_agent``.
-    It delegates to ``SandboxPoolManager`` for system-scoped executors and builds
-    a fresh per-run executor for session-scoped requests.
+    Both Agent cores acquire executors here. The local initialization phase
+    measures allocation through readiness in ``SandboxPoolManager``.
 
     Args:
         config: sandbox configuration.
@@ -3468,40 +3467,32 @@ def build_python_executor(
         A wrapped python_executor. Strict Docker policy propagates startup
         failures; the compatibility policy permits local construction fallback.
     """
-    logger_.info(
-        "Sandbox requested_backend=%s scope=%s workspace_mode=%s failure_policy=%s image=%s",
-        config.level.value, config.scope.value, config.workspace_mode, config.failure_policy, config.docker_image,
-    )
-    if config.level == SandboxLevel.KUBERNETES and config.runtime_backend is None:
-        raise SandboxBackendUnavailableError('Kubernetes sandbox execution requires the T02 trusted Runtime backend')
-    if config.level == SandboxLevel.KUBERNETES:
-        if (config.scope != SandboxScope.SYSTEM or not isinstance(config.owner, SandboxOwner)
-                or not isinstance(config.system_profile, SystemSandboxProfile)):
-            raise ValueError('Kubernetes execution requires a trusted SYSTEM owner/profile')
-        config.system_profile.validate_config(config)
-    pool = SandboxPoolManager.get_instance()
+    from nexent.monitor.phase_capture import trace_phase
 
-    if config.scope == SandboxScope.SESSION:
-        # Per-run fresh executor — pool manager still calls _build_executor
-        # but we immediately destroy it when release() is called.
-        if session_container_group is None:
-            executor = pool.acquire(
-                config, logger_, host_tools_exist, cancellation_scope=cancellation_scope
-            )
-        else:
-            executor = pool.acquire(
-                config,
-                logger_,
-                host_tools_exist,
-                session_container_group=session_container_group,
-                cancellation_scope=cancellation_scope,
-            )
+    with trace_phase(
+        "agent.sandbox.initialize",
+        input_value={"level": config.level.value, "scope": config.scope.value},
+    ) as phase:
+        logger_.info(
+            "Sandbox requested_backend=%s scope=%s workspace_mode=%s failure_policy=%s image=%s",
+            config.level.value, config.scope.value, config.workspace_mode, config.failure_policy, config.docker_image,
+        )
+        if config.level == SandboxLevel.KUBERNETES:
+            if config.runtime_backend is None:
+                raise SandboxBackendUnavailableError('Kubernetes sandbox execution requires the T02 trusted Runtime backend')
+            if (config.scope != SandboxScope.SYSTEM or not isinstance(config.owner, SandboxOwner)
+                    or not isinstance(config.system_profile, SystemSandboxProfile)):
+                raise ValueError('Kubernetes execution requires a trusted SYSTEM owner/profile')
+            config.system_profile.validate_config(config)
+        options = {}
+        if config.scope == SandboxScope.SESSION and session_container_group is not None:
+            options["session_container_group"] = session_container_group
+        executor = SandboxPoolManager.get_instance().acquire(
+            config, logger_, host_tools_exist, cancellation_scope=cancellation_scope, **options,
+        )
+        backend = getattr(executor, "_nexent_backend", "unknown")
+        phase.set_output({"backend": backend, "fallback": backend == "local" and config.level != SandboxLevel.LOCAL})
         return executor
-
-    # SYSTEM scope — pool manager handles lifecycle.
-    return pool.acquire(
-        config, logger_, host_tools_exist, cancellation_scope=cancellation_scope
-    )
 
 
 def release_python_executor(executor: Any, logger_: logging.Logger) -> None:

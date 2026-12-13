@@ -4,6 +4,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "../../../frontend/node_modules/vitest/dist/config.js";
+import { spaTestAliases } from "../../../frontend/spa/aliases.mjs";
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -17,6 +18,7 @@ export default defineConfig({
   root: frontendRoot,
   resolve: {
     alias: [
+      ...spaTestAliases,
       {
         find: "@/app/i18n",
         replacement: path.join(frontendRoot, "tests/component/i18nStub.ts"),
@@ -40,7 +42,6 @@ export default defineConfig({
         "antd",
         "react-i18next",
         "@tanstack/react-query",
-        "next/navigation",
       ].map((name) => ({
         find: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`),
         replacement: frontendRequire.resolve(name),

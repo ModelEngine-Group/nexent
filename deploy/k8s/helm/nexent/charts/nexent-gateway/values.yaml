@@ -1,5 +1,8 @@
 replicaCount: 1
 
+config:
+  authCookieSecure: "false"
+
 # Emergency kill switch: comma-separated capability ids/paths removed from
 # the exposure registry at gateway startup (empty = expose all declared rows).
 nbExcludedCapabilities: ""

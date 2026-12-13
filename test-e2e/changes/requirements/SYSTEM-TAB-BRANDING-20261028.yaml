@@ -27,7 +27,8 @@ change:
     - frontend/tests/component/browserTabBranding.test.tsx
     - frontend/tests/component/sidebarHover.test.tsx
     - frontend/tests/component/projectConfigBranding.test.tsx
-    - frontend/tests/projectBranding.test.mjs
+    - test/backend/services/test_web_branding.py
+    - test/backend/app/test_web_branding.py
     behaviors:
     - Browser title uses system name and favicon uses the system logo after loading,
       regardless of homepage overrides; unavailable names remain blank and pending

@@ -1,4 +1,7 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import type { ThreadMessage, ThreadRuntime } from "@assistant-ui/react";
+import { ApiError } from "@/services/api";
 
 export function ordinarySendError(
   error: unknown,
@@ -8,7 +11,10 @@ export function ordinarySendError(
   const localizedLimitMessage = localizeError?.(error) ?? null;
   if (localizedLimitMessage) return localizedLimitMessage;
 
-  if (error instanceof Error && error.message === "agent_run_conflict") {
+  if (
+    (error instanceof Error && error.message === "agent_run_conflict") ||
+    (error instanceof ApiError && error.code === "AGENTOS_RUN_ALREADY_ACTIVE")
+  ) {
     return language.startsWith("zh")
       ? "上一轮正在结束，请稍后再发送"
       : "The previous run is finishing. Please send again shortly.";

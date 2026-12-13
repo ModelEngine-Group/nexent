@@ -100,6 +100,18 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
     return "Authenticated Core, owned assistant, context settings and reference image are verified.";
   });
   const roots = () => page.locator('[data-slot="aui_assistant-message-root"]');
+  const verifyContextMetrics = async (row: ReturnType<typeof roots>) => {
+    const usage = row.getByTestId("turn-metrics");
+    await expect(usage).toContainText(/上下文 \d+%/);
+    await usage.click();
+    const details = page.getByRole("tooltip").filter({ hasText: "会话上下文" });
+    const window = new Intl.NumberFormat("zh", {
+      notation: "compact",
+      maximumFractionDigits: 1,
+    }).format(referenceCapacity.window);
+    await expect(details).toContainText(`/ ${window} tokens`);
+    await usage.click();
+  };
   const openHistory = async (count: number) => {
     const before = runCount;
     const query = conversation ? "thread_id=" + conversation : "agent_id=" + state.agent_id;
@@ -216,11 +228,7 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
     await expect(page.locator("[data-runtime-output]")).toHaveCount(0);
     const texts = await renderedFinal(row);
     expect(texts).toHaveLength(1); expect(texts[0]).toContain(marker); expect(texts[0]).toContain(input.expected_fact);
-    await expect(row.locator('[data-token-usage="summary"]')).toHaveCount(0);
-    const usageButton = row.getByRole("button", { name: /^\d+%\s*上下文已用$/ });
-    await expect(usageButton).toBeVisible(); await usageButton.click();
-    await expect(row).toContainText(referenceCapacity.window.toLocaleString("en-US"));
-    await usageButton.click();
+    await verifyContextMetrics(row);
     if (upload) {
       await openProcess(row);
       const tool = row.getByRole("button", { name: "Used tool: analyze_image", exact: true });
@@ -300,11 +308,7 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
     for (let index = 0; index < 10; index++) {
       const text = await renderedFinal(roots().nth(index));
       expect(text).toHaveLength(1); expect(text[0]).toContain(marker); expect(text[0]).toContain(input.expected_fact);
-      const row=roots().nth(index);await expect(row.locator('[data-token-usage="summary"]')).toHaveCount(0);
-      const usage = row.getByRole("button", { name: /^\d+%\s*上下文已用$/ });
-      await expect(usage).toBeVisible();
-      await usage.click();
-      await expect(row).toContainText(referenceCapacity.window.toLocaleString("en-US"));await usage.click();
+      await verifyContextMetrics(roots().nth(index));
     }
     const signatures = imageViews.map(({ reasoning, tool, finals }) => ({ process: reasoning > 0, tool, finals }));
     expect(signatures).toHaveLength(2); expect(signatures[0]).toEqual(signatures[1]);

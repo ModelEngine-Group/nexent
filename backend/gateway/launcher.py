@@ -20,6 +20,12 @@ LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 def configure_logging(settings: GatewaySettings) -> None:
     """Keep the console streams and optionally add a shared rotating file."""
     config = deepcopy(LOGGING_CONFIG)
+    config.setdefault("filters", {})["gateway_access"] = {"()": "gateway.access_log.GatewayAccessFilter"}
+    config["formatters"]["access"]["fmt"] += " request_id=%(gateway_request_id)s elapsed_ms=%(gateway_elapsed_ms)s"
+    for name in ("uvicorn.access", "uvicorn.error"):
+        config["loggers"][name]["filters"] = ["gateway_access"]
+    # HTTPX's per-request INFO record includes the original query parameters.
+    config["loggers"]["httpx"] = {"level": "WARNING", "propagate": True}
     config["formatters"]["gateway"] = {"format": LOG_FORMAT}
     config["handlers"]["gateway"] = {
         "class": "logging.StreamHandler",

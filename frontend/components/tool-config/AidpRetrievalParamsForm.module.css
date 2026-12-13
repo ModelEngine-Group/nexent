@@ -199,6 +199,20 @@
   gap: 12px 20px;
 }
 
+.checkList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+}
+
 .choice {
   display: inline-flex;
   align-items: center;
@@ -252,6 +266,7 @@
   line-height: 18px;
 }
 
+.inlineError,
 .fieldError {
   margin: 6px 0 0;
   color: #c83e3e;

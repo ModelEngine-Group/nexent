@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 """Offline regression for exception selection, opt-in, backups and recovery."""
+from functools import partial
 from pathlib import Path
 import json
 import os
@@ -544,8 +545,10 @@ def test_dual_core_campaign_publishes_one_result_and_keeps_phase_receipts(tmp_pa
     assert not (home / modes.MARKER).exists()
 
 
-@pytest.mark.parametrize("failed_switch", [False, True])
-def test_jiuwen_campaign_restores_core_once_and_never_starts_the_isolated_case(tmp_path, failed_switch):
+@pytest.mark.parametrize(("failed_switch", "smoke_outcome"), [
+    (False, "PASS"), (True, "PASS"), (False, "FAIL"), (False, "CLEANUP_FAILED"), (False, "INCOMPLETE"),
+])
+def test_jiuwen_campaign_restores_core_once_and_never_starts_the_isolated_case(tmp_path, failed_switch, smoke_outcome):
     repo, home, env_path, original, records, settings = campaign_fixture(tmp_path)
     fixed, isolated = "JIUWEN-IMAGE-D3-001", "JIUWEN-RELEASE-D3-001"
     path = repo / modes.CATALOG
@@ -557,6 +560,10 @@ def test_jiuwen_campaign_restores_core_once_and_never_starts_the_isolated_case(t
                 for case_id in (fixed, isolated)]
     recovery = {**records[-1], "execution": {"test": True}}
     calls = []
+    validation = {"status": "INCOMPLETE", "ready": True, "blocked_cases": [], "issues": [
+        {"code": "DERIVED_VIEW_STALE", "severity": "WARNING", "case_id": None, "location": name, "detail": "stale"}
+        for name in ("registry.json", "baseline.xlsx")
+    ]}
 
     def hook(name, _settings, _repo, _home, directory, _env):
         if name == "deploy":
@@ -565,7 +572,8 @@ def test_jiuwen_campaign_restores_core_once_and_never_starts_the_isolated_case(t
             if core == "jiuwen" and failed_switch:
                 raise RuntimeError("Controlled switch error")
 
-    def execute(_repo, _home, group, _settings, *, directory, on_result, deployment_profile=None):
+    def execute(_repo, _home, group, _settings, *, directory, on_result, deployment_profile=None, validation_report):
+        save(directory / "asset-validation.json", validation_report)
         for record in group:
             case_id = record["case_id"]
             assert case_id != isolated
@@ -574,24 +582,31 @@ def test_jiuwen_campaign_restores_core_once_and_never_starts_the_isolated_case(t
             else:
                 assert case_id == recovery["case_id"] and directory.name == "business-smoke"
             calls.append((directory.name, case_id))
-            row = {"case_id": case_id, "stage": record["stage"], "result": "PASS", "cleanup_exit_code": 0}
+            result = smoke_outcome if directory.name == "business-smoke" else "PASS"
+            row = {"case_id": case_id, "stage": record["stage"], "result": "FAIL" if result == "FAIL" else "PASS",
+                   "cleanup_exit_code": int(result == "CLEANUP_FAILED")}
             save(directory / "cases" / case_id / "receipt.json", row)
             on_result(dict(row))
-            finalize(directory, group, [row], None)
-        return 0
+            summary = finalize(directory, group, [row], "interrupted" if result == "INCOMPLETE" else None)
+        return int(summary["status"] != "PASSED")
 
     with patch.object(modes.ModeSwitch, "verify"), \
             patch.object(modes, "fingerprint", return_value={"head": "same", "test_assets_sha256": "same"}), \
             patch("report_ownership.enrich", side_effect=lambda _, selected, __: (selected, [])):
         assert modes.execute_campaign(
-            repo, home, selected, settings, daily=False, publish_latest=False, execute_one=execute,
-            all_records=[*selected, recovery], hook=hook, machine_env=lambda *_: {},
+            repo, home, selected, settings, daily=False, publish_latest=False,
+            execute_one=partial(execute, validation_report=validation),
+            all_records=[*selected, recovery], hook=hook, machine_env=lambda *_: {}, validation_report=validation,
         ) == 1  # The standalone Case is blocked, or the switch failed before it.
     assert env_path.read_bytes() == original
     assert calls == [("jiuwen", "jiuwen"), *([] if failed_switch else [("jiuwen", fixed)]),
                      ("restore-local", "smolagents"), ("business-smoke", recovery["case_id"])]
-    assert not (home / modes.MARKER).exists()
+    assert (home / modes.MARKER).exists() == (smoke_outcome != "PASS")
     batch = next((home / "runs/repository-daily").iterdir())
+    assert json.loads((batch / "asset-validation.json").read_text()) == validation
+    assert json.loads((batch / "summary.json").read_text())["coverage_integrity"] == "INCOMPLETE"
+    smoke = json.loads((batch / "restore-local/business-smoke.json").read_text())
+    assert smoke["status"] == ("PASS" if smoke_outcome == "PASS" else "FAILED")
     if not failed_switch:
         row = json.loads((batch / "cases" / isolated / "receipt.json").read_text())
         assert row["result"] == "BLOCKED_BY_DEPENDENCY"

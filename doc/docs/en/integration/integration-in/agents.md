@@ -226,5 +226,5 @@ See the [A2A Protocol Specification](https://a2a-protocol.org/), or refer to Nex
 
 ## Related Resources
 
-- [Add External A2A Agent](../../user-guide/a2a-external) — Detailed instructions for adding external A2A Agent
+- [A2A Configuration](../../user-guide/a2a-configuration.md#a2a-client) — Discover external agents, configure protocols and authentication, and call them as subagents
 - [A2A Protocol Specification](https://a2a-protocol.org/) — Official protocol documentation

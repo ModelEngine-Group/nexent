@@ -7,6 +7,7 @@ from typing import Any, Collection, Dict, FrozenSet, List, Optional, Tuple
 from contracts.constants.constants import OWNERSHIP_ALL, OWNERSHIP_CREATED, OWNERSHIP_OTHERS, STATUS_NOT_SHARED, STATUS_PENDING_REVIEW, STATUS_REJECTED, STATUS_SHARED, VALID_OWNERSHIP_FILTERS, VALID_REPOSITORY_STATUSES
 from contracts.constants.constants import SYSTEM_TENANT_ID
 from contracts.errors.exceptions import UnauthorizedError
+from contracts.roles import has_any_role
 from contracts.agent import AgentRepositorySnapshot
 from contracts.knowledge import KnowledgeBaseResolution
 from contracts.skill import SkillResolution
@@ -15,6 +16,7 @@ from management.db.agent.repository import delete_agent_by_id, search_agent_info
 from management.db.agent.catalog import fetch_draft_agent_mine_metadata, get_agent_repository_by_agent_id, get_agent_repository_by_id, increment_agent_repository_downloads, insert_agent_repository_record, list_agent_repository_by_agent_ids, list_agent_repository_summaries, reset_agent_repository_status, soft_delete_agent_repository_record, sum_agent_repository_downloads_by_agent_ids, update_agent_repository_by_id, update_agent_repository_status_by_id
 from management.db.agent.version import search_version_by_version_no
 from management.db.tag.repository import TagManagementDB
+from management.db.identity.user_identity import get_repository_agent_identity_ids
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.services.agent.icon import read_icon_image, upload_icon_image
 from management.services.agent.service import (
@@ -121,6 +123,10 @@ def list_agent_repository_listings_impl(
     tag_predicates: Optional[list] = None,
     tag: Optional[str] = None,
     sort_by_update_time: bool = False,
+    sort_by_published_time: bool = False,
+    sort_by_downloads: bool = False,
+    user_id: Optional[str] = None,
+    ownership: Optional[str] = None,
 ) -> Dict[str, Any]:
     """List repository listings for the caller tenant with optional status filter."""
     if status is not None and status not in VALID_REPOSITORY_STATUSES:
@@ -193,10 +199,38 @@ def list_agent_repository_listings_impl(
         records = [
             record for record in records if tag.strip() in (record.get("tags") or [])
         ]
-    if sort_by_update_time:
+    if not sort_by_downloads and sort_by_published_time:
+        records.sort(key=lambda row: (row.get("published_at") is not None,
+            str(row.get("published_at") or ""), _repository_id_sort_key(row)), reverse=True)
+    elif not sort_by_downloads and sort_by_update_time:
         # Order the merged tenant+official set as one list; ordering only in
         # SQL would interleave the two query blocks incorrectly.
         records = _order_listings_by_publish_time(records)
+    if user_id is not None and not has_any_role(_get_user_role(user_id), {"ADMIN"}):
+        records = [row for row in records if row.get("status") == STATUS_SHARED
+                   or row.get("submitted_user_id") == user_id
+                   or (row.get("status") == STATUS_NOT_SHARED and row.get("publisher_user_id") == user_id)]
+    if ownership and user_id is not None:
+        identities = get_repository_agent_identity_ids(
+            row["agent_repository_id"] for row in records
+        )
+        records = [
+            row for row in records
+            if (identities.get(row["agent_repository_id"], {}).get("author_id") == user_id)
+            == (ownership == "created")
+        ]
+    download_totals = None
+    if sort_by_downloads:
+        download_totals = _get_agent_download_totals(
+            [int(row["agent_id"]) for row in records if row.get("agent_id") is not None]
+        )
+        records.sort(
+            key=lambda row: (
+                download_totals.get(int(row["agent_id"]), 0) if row.get("agent_id") is not None else 0,
+                _repository_id_sort_key(row),
+            ),
+            reverse=True,
+        )
     total = len(records)
     start = (page - 1) * page_size
     paged_records = records[start : start + page_size]
@@ -207,11 +241,13 @@ def list_agent_repository_listings_impl(
         if record.get("agent_id") is not None
     ]
     _apply_agent_main_flags(paged_records)
-    download_totals = _get_agent_download_totals(paged_agent_ids)
+    if download_totals is None:
+        download_totals = _get_agent_download_totals(paged_agent_ids)
     return {
         "items": [
             _to_summary_item(
                 record,
+                viewer_user_id=user_id,
                 download_total=download_totals.get(int(record["agent_id"]), 0)
                 if record.get("agent_id") is not None
                 else 0,

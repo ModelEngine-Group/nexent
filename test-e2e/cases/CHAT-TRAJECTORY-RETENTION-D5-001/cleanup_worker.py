@@ -35,7 +35,6 @@ def scheduled_cleanup(root, clock, fault):
     processor._maintenance_store.clock = lambda: wall[0]
     # Tenant policies are the controlled PG boundary; the real scheduler and files remain active.
     processor._cleanup_policy_provider = dict
-    processor.deleted_conversation_check = lambda _: False
     processor._maintenance_store.initialization_guard = None
     processor._maintenance_store.expire_callback = None
     before = sorted(str(path) for path in Path(root).rglob("*.otlp.jsonl"))

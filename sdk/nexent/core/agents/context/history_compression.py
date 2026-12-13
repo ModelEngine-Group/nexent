@@ -8,7 +8,8 @@ import json
 from dataclasses import dataclass
 from typing import Any, Sequence
 
-from .history_facts import turn_execution_text, turn_user_text
+from .bounded_summary import summarize_messages
+from .history_facts import turn_user_text
 from .llm_summary import LLMSummary
 from .models import ContextItem, ContextItemInput, ContextItemType
 
@@ -72,8 +73,7 @@ class HistorySummaryInput:
         canonical_turns = tuple(
             (
                 turn_user_text(turn.content),
-                "\n".join(filter(None, (turn_execution_text(turn.content),
-                                         str(turn.content["assistant_final_answer"])))),
+                str(turn.content["assistant_final_answer"]),
             )
             for turn in turns
         )
@@ -131,6 +131,7 @@ class HistoryCompressor:
         summary: ContextItem | None,
         turns: Sequence[ContextItem],
         model: Any,
+        *, history_messages: list[dict] | None = None,
     ) -> HistoryCompressionResult:
         if not turns and summary is None:
             return HistoryCompressionResult()
@@ -147,23 +148,27 @@ class HistoryCompressor:
                 self._llm.config.max_summary_reduce_tokens or max(64, input_tokens // 2),
             ),
         )
-        generated = self._llm.generate_summary(
-            summary_input.render(), model,
-            call_type="history_incremental" if summary else "history_summary",
-            prompt_type="incremental" if summary else "initial",
-            max_output_tokens=max_output_tokens,
-        )
-        validated = (
-            _validate_summary_contract(
-                generated.summary_text,
-                tuple(self._llm.config.summary_json_schema),
-                source_text=summary_input.render(),
+        if history_messages is None:
+            from .rendering import ContextItemRenderer
+
+            history_messages = ContextItemRenderer().render(([summary] if summary is not None else []) + list(turns))
+        records = []
+
+        def generate(source_messages):
+            generated = self._llm.generate_summary(
+                "", model, call_type="history_incremental" if summary else "history_summary",
+                prompt_type="incremental" if summary else "initial", max_output_tokens=max_output_tokens,
+                retry_context_error=False, source_messages=source_messages,
             )
-            if generated.summary_text else None
-        )
+            records.extend(generated.records)
+            return generated
+
+        scope = getattr(getattr(model, "model", model), "scope", None)
+        text = summarize_messages(history_messages, generate, cancelled=lambda: scope is not None and scope.cancelled is True)
+        validated = _validate_summary_contract(text, tuple(self._llm.config.summary_json_schema))
         if validated is None:
             return HistoryCompressionResult(
-                records=tuple(generated.records),
+                records=tuple(records),
                 fallback_turns=self._safe_fallback(turns),
             )
         return HistoryCompressionResult(
@@ -172,7 +177,7 @@ class HistoryCompressor:
                 covered_through_message_id=summary_input.covered_through_message_id,
                 previous_summary_unit_id=summary_input.previous_summary_unit_id,
             ),
-            records=tuple(generated.records),
+            records=tuple(records),
         )
 
     def _safe_fallback(self, turns: Sequence[ContextItem]) -> tuple[ContextItem, ...]:

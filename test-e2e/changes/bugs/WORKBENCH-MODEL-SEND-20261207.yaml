@@ -1,0 +1,43 @@
+schema_version: '1.0'
+change:
+  change_id: WORKBENCH-MODEL-SEND-20261207
+  change_type: bugfix
+  bug_id: BUG-WORKBENCH-MODEL-SEND
+  title: Preserve workbench model edits and reconcile interrupted submissions
+  description: Keep the model list clear of the composer, preserve consecutive parameter edits, and reconcile runs interrupted during admission.
+  observed_behavior: The selector intercepted editor clicks, missing model capacity returned a generic server error, and the first sampling save blocked the second edit. Early stop or refresh could leave a run active while exposing its original text for resubmission.
+  expected_behavior: Composer clicks keep the chosen model, missing capacity returns a localized configuration error, and consecutive sampling edits both persist. Early cancellation targets its admitted run and a late admitted message is reconciled with the saved draft.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Model and recovery journeys covered narrow layout and ordinary drafts but lacked editor hit testing, overlapping parameter saves, and delayed run admission.
+  feature_contract_changed: false
+  affected_features:
+    existing: [WB-CONTROLS, F-065]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [WB-CONTROLS-D4-003, WB-EXECUTION-RECOVERY-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: Validate delayed writes, exact run cancellation, late history reconciliation and safe preflight error mapping with isolated fixtures.
+    behaviors:
+      - Serialize field-specific model changes even when the first write is still in flight.
+      - Wait for the exact run identity before stopping and hold a same-thread follow-up until the stop response.
+      - Keep a submitted draft out of the composer when fresh history confirms its acceptance after refresh.
+      - Translate an incomplete capacity configuration to a safe error with a localized recovery action.
+    test_selectors:
+      - frontend/tests/component/savedModelPreferences.test.tsx
+      - frontend/tests/workbench/ExecutionStreamState.test.ts
+      - frontend/tests/workbench/WorkbenchComposerDraft.test.tsx
+      - frontend/tests/workbench/AgentModelError.test.ts
+      - test/backend/app/test_agent_app_workbench_coverage.py
+  notes: >-
+    Session baseline is nexent-doc/docs/Developing/chat-workbench-session-state/changes/execution-recovery/design.md.
+    The selected D4 journeys use isolated browser contexts and owned mock HTTP routes with empty preparation families.
+    Delayed writes and exact cancellation are covered by traditional tests.
+    The model journey covers editor focus at three widths; the recovery journey covers reload before admission without submitting a duplicate.

@@ -18,6 +18,7 @@ services:
       NEXENT_POSTGRES_PASSWORD: "${NEXENT_POSTGRES_PASSWORD:?PostgreSQL password is required}"
       GATEWAY_AUTH_ENABLED: "true"
       GATEWAY_PORT: "5013"
+      NEXENT_WEB_PUBLIC_ORIGIN: "${NEXENT_WEB_PUBLIC_ORIGIN:-}"
       DEPLOYMENT_VERSION: "${DEPLOYMENT_VERSION:-full}"
       JWT_ISSUER: "${JWT_ISSUER:-nexent}"
       JWT_SECRET: "${JWT_SECRET:?Gateway requires the configured JWT_SECRET}"

@@ -75,11 +75,14 @@ async def test_role_union_creator_group_private_and_datamate_rules(listing, role
 @pytest.mark.asyncio
 async def test_stats_preserve_full_contract_and_read_model_from_postgres_without_writes(listing):
     s=listing
+    with s.s.engine.begin() as conn:
+        conn.execute(knowledge.update().where(knowledge.c.knowledge_id == 1).values(knowledge_describe="Saved summary"))
     result=await invoke(s,include_stats=True)
     info=result['indices_info'][0]
     assert set(info)=={'knowledge_id','tags','name','display_name','permission','group_ids','knowledge_sources',
         'ingroup_permission','is_multimodal','tenant_id','embedding_model_name','embedding_model_id','update_time',
-        'summary_frequency','last_summary_time','preserve_source_file','stats'}
+        'summary_frequency','last_summary_time','preserve_source_file','stats','description'}
+    assert info['description'] == "Saved summary"
     assert info['name']=='kb-1' and info['display_name']=='Name 1' and info['permission']=='CREATOR'
     assert info['tags']==['Second','First'] and info['group_ids']==[9]
     assert info['embedding_model_name']=='Displayed' and info['is_multimodal'] and info['preserve_source_file'] is False
@@ -211,6 +214,7 @@ async def test_provider_denial_and_cancellation_do_not_retry_or_return_partial_l
 async def test_inventory_does_not_backfill_and_all_permissions_are_read_only(listing):
     s=listing;s.s.roles[:]=['OPS']
     result=await invoke(s,include_stats=True,inventory_read=True)
+    assert all('description' not in info for info in result['indices_info'])
     assert set(result['index_permissions'].values())=={'READ_ONLY'}
     assert all(c.args[0].view=='inventory' for c in s.client.describe_knowledge_collections.call_args_list)
     with s.s.engine.connect() as conn:

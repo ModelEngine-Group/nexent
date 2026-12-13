@@ -20,8 +20,8 @@ from contracts.errors.exceptions import (
 from infrastructure.agent_stream_channels import streaming_channel_manager
 from infrastructure.local_execution_registry import LocalExecutionRegistry
 from management.thread_management import config_thread_manager as runtime_thread_manager
-from management.services.conversation.runtime_output import is_runtime_event
 from infrastructure.agent_output import creator_replay
+from infrastructure.agent_output.creator_events import creator_sse_chunks, creator_terminal_status
 from management.db.conversation.repository import (
     checkpoint_creator_message,
     get_conversation_history,
@@ -209,6 +209,106 @@ async def claim_creator(conversation_id, user_id, generation, *, execution_id=No
         raise
 
 
+async def _watch_creator_cancel(control, producer, conversation_id, user_id):
+    try:
+        while await runtime_state_service.creator_lease_async(
+            user_id, conversation_id, control.generation, True
+        ):
+            if control.stop_event.is_set() or await control.is_cancelled(conversation_id, user_id):
+                break
+            await asyncio.sleep(0.25)
+        control.cancel()
+        producer.cancel()
+    except Exception:
+        logger.exception("Creator ownership heartbeat failed run_id=%s", control.generation)
+        control.cancel()
+        producer.cancel()
+
+
+async def _release_creator_producer(control, channel, info, conversation_id, user_id, status):
+    def release(_future=None):
+        agent_run_manager.unregister_agent_run(
+            conversation_id, user_id, status, agent_run_info=info
+        )
+
+    try:
+        await streaming_channel_manager.remove_channel(
+            conversation_id, user_id, expected_channel=channel
+        )
+    finally:
+        try:
+            if control.execution is not None and not control.execution.future.done():
+                control.execution.future.add_done_callback(release)
+            else:
+                release()
+        finally:
+            if control.durable is not None:
+                control.close_transport()
+                control.durable.outcome = status
+                control.durable.close()
+
+
+async def _finish_creator_producer(stream, control, channel, info, conversation_id, user_id, status):
+    try:
+        try:
+            await stream.aclose()
+        except Exception:
+            status = "failed"
+            logger.exception("Creator stream cleanup failed conversation_id=%s", conversation_id)
+        channel.complete(status)
+        event_count = channel.durable_event_count
+        await runtime_state_service.mark_stream_completed_async(
+            user_id, conversation_id, status, generation=control.generation,
+            **({"event_count": event_count} if event_count is not None else {}),
+        )
+        await runtime_state_service._run_managed(
+            "creator-finish", runtime_state_service.mark_run_finished,
+            user_id, conversation_id, status, control.generation,
+        )
+    finally:
+        # An old producer only releases the channel and reservation it registered.
+        await _release_creator_producer(control, channel, info, conversation_id, user_id, status)
+
+
+async def _produce_creator(stream, control, channel, info, conversation_id, user_id, started):
+    status = "completed"
+    watcher = asyncio.create_task(
+        _watch_creator_cancel(control, asyncio.current_task(), conversation_id, user_id)
+    )
+    try:
+        started.set()
+        async for event in stream:
+            if control.stop_event.is_set() or not await runtime_state_service.creator_lease_async(
+                user_id, conversation_id, control.generation
+            ):
+                raise asyncio.CancelledError()
+            for chunk in creator_sse_chunks(event):
+                status = creator_terminal_status(chunk) or status
+            await channel.publish(event)
+    except asyncio.CancelledError:
+        status = "stopped"
+        control.cancel()
+    except Exception:
+        status = "failed"
+        control.cancel()
+        logger.exception(
+            "Creator producer failed conversation_id=%s run_id=%s",
+            conversation_id, control.generation,
+        )
+        await channel.publish('data: {"type":"error","content":"Creator execution failed."}\n\n')
+    finally:
+        watcher.cancel()
+        with suppress(asyncio.CancelledError):
+            await watcher
+        finalize = _finish_creator_producer(
+            stream, control, channel, info, conversation_id, user_id, status
+        )
+        if control.durable is not None:
+            await wait_creator_step(finalize)
+        else:
+            await finalize
+
+
 async def launch_creator(stream, *, control, conversation_id, user_id, reservation):
     # Replacing a completed channel cannot affect subscribers holding its object.
     previous = streaming_channel_manager.get_channel(conversation_id, user_id)
@@ -226,118 +326,9 @@ async def launch_creator(stream, *, control, conversation_id, user_id, reservati
     agent_run_manager.register_agent_run(conversation_id, info, user_id, reservation)
     started = asyncio.Event()
 
-    async def produce():
-        status = "completed"
-        producer = asyncio.current_task()
-
-        async def finalize():
-            nonlocal status
-
-            def release(_future=None):
-                agent_run_manager.unregister_agent_run(
-                    conversation_id, user_id, status, agent_run_info=info
-                )
-
-            try:
-                try:
-                    await stream.aclose()
-                except Exception:
-                    status = "failed"
-                    logger.exception("Creator stream cleanup failed conversation_id=%s", conversation_id)
-                channel.complete(status)
-                event_count = channel.durable_event_count
-                await runtime_state_service.mark_stream_completed_async(
-                    user_id, conversation_id, status, generation=control.generation,
-                    **({"event_count": event_count} if event_count is not None else {}),
-                )
-                await runtime_state_service._run_managed(
-                    "creator-finish", runtime_state_service.mark_run_finished,
-                    user_id, conversation_id, status, control.generation,
-                )
-            finally:
-                try:
-                    await streaming_channel_manager.remove_channel(
-                        conversation_id, user_id, expected_channel=channel
-                    )
-                finally:
-                    try:
-                        if control.execution is not None and not control.execution.future.done():
-                            control.execution.future.add_done_callback(release)
-                        else:
-                            release()
-                    finally:
-                        if control.durable is not None:
-                            control.close_transport()
-                            control.durable.outcome = status
-                            control.durable.close()
-
-        async def watch_cancel():
-            try:
-                while True:
-                    alive = await runtime_state_service.creator_lease_async(
-                        user_id, conversation_id, control.generation, True
-                    )
-                    if (
-                        not alive
-                        or control.stop_event.is_set()
-                        or await control.is_cancelled(conversation_id, user_id)
-                    ):
-                        control.cancel()
-                        producer.cancel()
-                        return
-                    await asyncio.sleep(0.25)
-            except Exception:
-                logger.exception(
-                    "Creator ownership heartbeat failed run_id=%s", control.generation
-                )
-                control.cancel()
-                producer.cancel()
-
-        watcher = asyncio.create_task(watch_cancel())
-        try:
-            started.set()
-            async for event in stream:
-                if control.stop_event.is_set():
-                    raise asyncio.CancelledError()
-                if not await runtime_state_service.creator_lease_async(
-                    user_id, conversation_id, control.generation
-                ):
-                    raise asyncio.CancelledError()
-                for line in event.splitlines():
-                    if not line.startswith("data: "):
-                        continue
-                    chunk = json.loads(line[6:])
-                    if chunk.get("type") == "error":
-                        status = "failed"
-                    elif (is_runtime_event(chunk) and chunk.get("type") == "run_terminal"
-                          and not chunk.get("invocation_id")
-                          and chunk.get("status") in {"completed", "failed", "stopped"}):
-                        status = chunk["status"]
-                await channel.publish(event)
-        except asyncio.CancelledError:
-            status = "stopped"
-            control.cancel()
-        except Exception:
-            status = "failed"
-            control.cancel()
-            logger.exception(
-                "Creator producer failed conversation_id=%s run_id=%s",
-                conversation_id,
-                control.generation,
-            )
-            await channel.publish(
-                'data: {"type":"error","content":"Creator execution failed."}\n\n'
-            )
-        finally:
-            watcher.cancel()
-            with suppress(asyncio.CancelledError):
-                await watcher
-            if control.durable is not None:
-                await wait_creator_step(finalize())
-            else:
-                await finalize()
-
-    task = asyncio.create_task(produce())
+    task = asyncio.create_task(
+        _produce_creator(stream, control, channel, info, conversation_id, user_id, started)
+    )
     control.producer_started = True
     _producers.add(task)
 

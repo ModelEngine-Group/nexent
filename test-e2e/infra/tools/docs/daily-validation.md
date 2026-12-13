@@ -131,7 +131,11 @@ The freshly synchronized worker verifies its inherited locks and revision before
 checking owner exit, complete backup index/checksums, exact
 owned paths, Local baseline and absence of unrelated configuration edits. A failed
 check prevents recovery, deployment and Case execution; it does not undo the code
-update or delete any marker. Legacy journals require a terminal prior-batch receipt.
+update or delete any marker. If execution aborts before Local restoration, the
+campaign records that abort before starting restoration. When restoration is
+interrupted, the next Daily can use that record after verifying the recorded
+owner has exited. A stale `RUNNING` status without abort evidence still blocks
+automatic recovery. Legacy journals require a terminal prior-batch receipt.
 The worker saves the old journal and current configuration privately under
 `runtime/daily-recovery/`, then restores only the four owned configuration files.
 It can also revalidate a before-image already prepared by an older supervisor
@@ -139,7 +143,7 @@ without creating another backup. Prior reports, original backups and
 business data/volumes remain intact. Historical business-result files are not
 deployment-recovery authority and may be missing or damaged without blocking a
 validated redeploy. Their original evidence remains untouched. Active locks,
-validated configuration backups and the prior owner's terminal status
+validated configuration backups and prior-batch terminal or abort evidence
 remain mandatory. The legacy `recovery_cases` catalog field is optional and no longer
 participates in scheduling or Case-reference validation.
 
@@ -155,9 +159,12 @@ doctor. A new deployment campaign then adopts responsibility with its own backup
 and pending journal. It builds/deploys the latest synchronized revision, requires
 preflight and runtime-mode verification before starting ordinary Cases. Final Local
 restoration, service readiness and deployment-mode checks must pass before clearing
-that campaign's unchanged journal. Business Cases are never recovery gates: they run
-once in their normal group, and FAIL/TIMEOUT/CLEANUP_FAILED remains a failed result
-without suppressing independent Cases. A fault-injection pending journal is retained
+that campaign's unchanged journal. After a Jiuwen or TFP switch, the dedicated Local
+smoke must pass with successful cleanup and a successful execution summary.
+`DERIVED_VIEW_STALE` warnings remain in the campaign report and are outside the
+scope of that smoke. Ordinary business Cases run once in their normal group, and
+FAIL/TIMEOUT/CLEANUP_FAILED remains a failed result without suppressing independent
+Cases. A fault-injection pending journal is retained
 as evidence, not used as an admission or continuation gate by the launcher, Case
 coordinator or deployment campaign. It does not block build, redeploy, later groups
 or completion of Local configuration restoration. Existing service/mode preflight

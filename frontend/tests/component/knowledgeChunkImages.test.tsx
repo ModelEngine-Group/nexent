@@ -53,7 +53,6 @@ it("renders authenticated images in preview and groups image search hits under t
         knowledgeBaseName="KB"
         knowledgeBaseId="kb"
         documents={[document]}
-        getFileIcon={() => ""}
         permission="READ_ONLY"
       />
     </App>
@@ -64,7 +63,7 @@ it("renders authenticated images in preview and groups image search hits under t
   );
   expect(screen.getByText("Text stays visible")).toBeVisible();
 
-  const search = screen.getByPlaceholderText("document.chunk.search.placeholder");
+  const search = screen.getByPlaceholderText("document.chunk.search.content");
   fireEvent.change(search, { target: { value: "illustration" } });
   fireEvent.keyDown(search, { key: "Enter", code: "Enter", keyCode: 13 });
   expect(await screen.findByRole("img", { name: imageName })).toHaveAttribute(

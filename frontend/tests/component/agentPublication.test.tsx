@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { usePublishedAgentList } from "@/hooks/agent/usePublishedAgentList";
 import { AgentPublication } from "../../app/[locale]/agents/[agentId]/components/agent-publication";
 
+vi.mock("@/base-path.mjs", () => ({ BASE_PATH: "/team/web" }));
+
 const mocks = vi.hoisted(() => ({
   settings: vi.fn(),
   config: vi.fn(),
@@ -57,7 +59,7 @@ beforeEach(() => {
     value: { writeText: mocks.copy },
   });
   mocks.config.mockResolvedValue({
-    northboundBaseUrl: "https://api.example.test",
+    northboundBaseUrl: "https://old-gateway.example.test",
   });
   mocks.published.mockResolvedValue({
     success: true,
@@ -71,12 +73,12 @@ beforeEach(() => {
       supported_interfaces: [
         {
           protocolBinding: "HTTP+JSON",
-          url: "/nb/a2a/a2a_example",
+          url: "http://internal-gateway:5013/api/nb/a2a/a2a_example",
           protocolVersion: "1.0",
         },
         {
           protocolBinding: "JSONRPC",
-          url: "/nb/a2a/a2a_example/v1",
+          url: "http://internal-gateway:5013/api/nb/a2a/a2a_example/v1",
           protocolVersion: "1.0",
         },
       ],
@@ -85,42 +87,67 @@ beforeEach(() => {
 });
 
 describe("published agent access information", () => {
-  it("uses the northbound service default for the API example when no public URL is configured", async () => {
-    mocks.config.mockResolvedValue({});
+  it("displays and copies the API example using only the current Web entry", async () => {
     setup();
     await waitFor(() =>
       expect(screen.getByText(/published_name/)).toBeInTheDocument()
     );
     const example = screen.getByText(/published_name/).textContent;
-    expect(example).toContain("http://localhost:5013/api/nb/v1/chat/run");
+    expect(example).toContain(
+      `${window.location.origin}/team/web/nb/v1/chat/run`
+    );
     expect(example).toContain("Authorization: Bearer <YOUR_API_KEY>");
-    expect(example).not.toContain(`${window.location.origin}/nb/`);
     expect(example).not.toContain("Cookie");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "common.copy agent.publication.example",
+      })
+    );
+    await waitFor(() => expect(mocks.copy).toHaveBeenCalledWith(example));
+    expect(mocks.config).not.toHaveBeenCalled();
   });
 
-  it("uses the published name and configured service address for the API example", async () => {
-    mocks.config.mockResolvedValue({
-      northboundBaseUrl: "https://api.example.test/api/",
-    });
+  it("uses the same public Web entry for every advertised A2A protocol", async () => {
     setup();
     await waitFor(() =>
       expect(screen.getByText(/published_name/)).toBeInTheDocument()
     );
-    expect(screen.getByText(/published_name/).textContent).toContain(
-      "https://api.example.test/api/nb/v1/chat/run"
+    const base = `${window.location.origin}/team/web/nb/a2a/a2a_example`;
+    const card = `${base}/.well-known/agent-card.json`;
+    expect(screen.getByLabelText("a2a.server.agentCardUrl")).toHaveValue(card);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "common.copy a2a.server.agentCardUrl",
+      })
     );
-    expect(screen.getByText(/published_name/).textContent).toContain(
-      "<YOUR_API_KEY>"
-    );
-    expect(screen.getByLabelText("a2a.server.agentCardUrl")).toHaveValue(
-      "/nb/a2a/a2a_example/.well-known/agent-card.json"
-    );
-    expect(
-      screen.getByText("/nb/a2a/a2a_example/message:stream")
-    ).toBeInTheDocument();
-    expect(screen.getByText("/nb/a2a/a2a_example/v1")).toBeInTheDocument();
+    await waitFor(() => expect(mocks.copy).toHaveBeenCalledWith(card));
+    for (const suffix of [
+      "/message:send",
+      "/message:stream",
+      "/tasks/{task_id}",
+      "/v1",
+    ]) {
+      expect(screen.getByText(base + suffix)).toBeInTheDocument();
+    }
     expect(mocks.settings).toHaveBeenCalledWith(42);
     expect(screen.getByTestId("published-agent-count")).toHaveTextContent("1");
+  });
+
+  it("only lists endpoints for protocols supported by the published agent", async () => {
+    mocks.settings.mockResolvedValue({
+      success: true,
+      data: {
+        is_enabled: true,
+        endpoint_id: "rpc_only",
+        supported_interfaces: [
+          { protocolBinding: "JSONRPC", protocolVersion: "1.0" },
+        ],
+      },
+    });
+    setup();
+    const base = `${window.location.origin}/team/web/nb/a2a/rpc_only`;
+    expect(await screen.findByText(base + "/v1")).toBeInTheDocument();
+    expect(screen.queryByText(base + "/message:send")).not.toBeInTheDocument();
   });
 
   it("copies the selected agent link and opens preview and API key settings in the current tab", async () => {
@@ -130,23 +157,35 @@ describe("published agent access information", () => {
     );
     await waitFor(() =>
       expect(mocks.copy).toHaveBeenCalledWith(
-        `${window.location.origin}/zh/newchat?agent_id=42`
+        `${window.location.origin}/team/web/zh/newchat?agent_id=42`
       )
     );
-    const preview = screen.getByRole("link", {
+    const preview = screen.getByRole("button", {
       name: "agent.publication.preview",
     });
-    expect(preview).toHaveAttribute(
-      "href",
-      `${window.location.origin}/zh/newchat?agent_id=42`
-    );
-    expect(preview).not.toHaveAttribute("target");
+    const locationDescriptor = Object.getOwnPropertyDescriptor(
+      window,
+      "location"
+    )!;
+    const assign = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, assign },
+    });
+    try {
+      fireEvent.click(preview);
+      expect(assign).toHaveBeenCalledWith(
+        `${window.location.origin}/team/web/zh/newchat?agent_id=42`
+      );
+    } finally {
+      Object.defineProperty(window, "location", locationDescriptor);
+    }
     expect(screen.getByRole("link", { name: /API Key/ })).not.toHaveAttribute(
       "target"
     );
     expect(screen.getByRole("link", { name: /API Key/ })).toHaveAttribute(
       "href",
-      "/zh/users"
+      "/team/web/zh/users"
     );
   });
 

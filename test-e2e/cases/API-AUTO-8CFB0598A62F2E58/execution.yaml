@@ -4,9 +4,12 @@ implementations:
 - framework: pytest
   file: test.py
   selector: API-AUTO-8CFB0598A62F2E58
-notes: V5 source binding migrated; runtime parity is not yet certified.
+acceptance_bindings:
+  AC-PROXY: [test_market_repository_proxy_topology_and_degradation]
+  AC-BUSINESS: [test_deployed_repository_and_market]
+notes: The transport test starts and removes a candidate Web container and two temporary HTTP services. The deployed comparison uses the configured tenant_a_admin identity and read-only repository requests. It needs no pre-generated model, group or other anchor assets beyond that existing account.
 preparation:
   families: []
-  anchors: true
+  anchors: false
   special_assets: false
   d4_groups: []

@@ -148,12 +148,17 @@ assert_contains "$output" "--no-cache" "explicit no-cache option should be forwa
 assert_contains "$output" "nexent/nexent-runtime:latest" "explicit no-cache build should still build selected image"
 
 output="$(bash "$BUILD_SCRIPT" --web --version v9.9.9 --registry mainland --dry-run)"
-assert_contains "$output" "--no-cache" "mainland web build should avoid stale Docker cache"
+assert_not_contains "$output" "--no-cache" "mainland web build should reuse cached layers by default"
 assert_contains "$output" "nexent/nexent-web:v9.9.9" "mainland web build without push should keep local Nexent tag"
 
 output="$(bash "$BUILD_SCRIPT" --web --version v9.9.9 --registry mainland --push --dry-run)"
-assert_contains "$output" "--no-cache" "mainland web push should avoid stale Docker cache"
+assert_not_contains "$output" "--no-cache" "mainland web push should reuse cached layers by default"
 assert_contains "$output" "ccr.ccs.tencentyun.com/nexent-hub/nexent-web:v9.9.9" "mainland web push should use CCS tag"
+
+for registry in general mainland; do
+  output="$(bash "$BUILD_SCRIPT" --web --version latest --registry "$registry" --no-cache --dry-run)"
+  assert_contains "$output" "--no-cache" "explicit no-cache should rebuild Web layers for $registry"
+done
 
 output="$(bash "$BUILD_SCRIPT" --terminal --version v9.9.9 --registry mainland --dry-run)"
 assert_contains "$output" "nexent/nexent-ubuntu-terminal:v9.9.9" "mainland build without push should keep local Nexent tag"
@@ -170,6 +175,7 @@ assert_contains "$output" "nexent/nexent-docs:v8.8.8" "docs option should build 
 assert_not_contains "$output" "nexent/nexent-data-process:v8.8.8" "data-process image should not be built when option is absent"
 
 output="$(bash "$BUILD_SCRIPT" --image web --version v1.2.3 --registry general --dry-run)"
+assert_not_contains "$output" "--no-cache" "general web build should reuse cached layers by default"
 assert_contains "$output" "nexent/nexent-web:v1.2.3" "explicit image build should keep supporting selected versions"
 assert_not_contains "$output" "nexent/nexent:v1.2.3" "single image build should not build main image"
 

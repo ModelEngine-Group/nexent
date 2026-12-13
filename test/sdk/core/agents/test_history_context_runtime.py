@@ -136,7 +136,7 @@ def test_adaptive_incrementally_compresses_only_summary_and_completed_turns(monk
     )
     prompt = " ".join(
         part.get("text", "") for message in model.calls[0]
-        for part in message.content if isinstance(part, dict)
+        for part in (message["content"] if isinstance(message, dict) else message.content) if isinstance(part, dict)
     )
     assert "old" in prompt and "new question" in prompt and "new answer" in prompt
     assert "CURRENT RUN MUST NOT ENTER SUMMARY" not in prompt
@@ -274,7 +274,7 @@ def test_projects_planning_and_multiple_actions_in_stable_run_order(monkeypatch)
         "CURRENT TASK", "CURRENT PLAN", "observation 1", "observation 2",
     )]
     assert positions == sorted(positions)
-    assert '<completed_action>' in rendered
+    assert '<RESULT>' in rendered
     assert "Calling tools:" not in rendered
     assert "Observation:" not in rendered
 
@@ -320,16 +320,16 @@ def test_projects_tool_calls_as_json_serializable_payloads(monkeypatch):
         model=None, memory=memory, current_run_start_idx=0, run_context=run,
     )
     rendered = _rendered_text(result.messages)
-    assert "<code>" not in rendered
+    assert rendered.count("<code>") == 1
     assert "print(" in rendered and "ok" in rendered
-    assert "outcome:\nok" in rendered
-    assert "recorded_result:\ndone" in rendered
+    assert "<OUTPUT>ok</OUTPUT>" in rendered
+    assert "<RETURN_VALUE>done</RETURN_VALUE>" in rendered
     assert "Calling tools:" not in rendered
     assert "Observation:" not in rendered
 
     summary_rendered = _rendered_text(manager.render_memory_messages(memory))
-    assert "<code>" not in summary_rendered
-    assert "outcome:\nok" in summary_rendered
+    assert summary_rendered.count("<code>") == 1
+    assert "<OUTPUT>ok</OUTPUT>" in summary_rendered
     assert "Calling tools:" not in summary_rendered
     assert "Observation:" not in summary_rendered
 

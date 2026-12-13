@@ -1,10 +1,11 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { AssistantRuntime } from "@assistant-ui/react";
 import { useWorkbenchComposerDraft } from "@/features/workbench/hooks/useWorkbenchComposerDraft";
-import { readWorkbenchDraft, workbenchDraftKey } from "@/lib/workbenchDrafts";
+import { readWorkbenchDraft, workbenchDraftKey, writeWorkbenchDraft } from "@/lib/workbenchDrafts";
+import type { ApiConversationDetail } from "@/types/conversation";
 
 beforeEach(() => sessionStorage.clear());
 function fixture() {
@@ -40,6 +41,34 @@ const defaults = {
   mode: "execution" as const,
   setMode: vi.fn(),
 };
+
+it("reconciles a submitted draft that commits after reload without restoring it to the composer", async () => {
+  const f = fixture();
+  const key = workbenchDraftKey(defaults.identity, "12");
+  writeWorkbenchDraft(key, {
+    text: "same question",
+    mode: "execution",
+    owner: "before-refresh",
+    submittedAfterUserId: 5,
+  });
+  const old = { role: "user" as const, message: "same question", message_id: 5 };
+  const refreshDetail = vi.fn()
+    .mockResolvedValueOnce({ message: [old] } as ApiConversationDetail)
+    .mockResolvedValue({ message: [old, { ...old, message_id: 8 }] } as ApiConversationDetail);
+  const hook = renderHook(() => useWorkbenchComposerDraft({
+    ...defaults,
+    conversationId: "12",
+    runtime: f.runtime,
+    refreshDetail,
+  }));
+  expect(f.composer.getState().text).toBe("");
+  expect(readWorkbenchDraft(key)?.text).toBe("same question");
+  await waitFor(() => expect(hook.result.current.reconciledSubmission)
+    .toEqual({ conversationId: "12", userId: 8 }));
+  expect(refreshDetail).toHaveBeenCalledTimes(2);
+  expect(f.composer.getState().text).toBe("");
+  expect(readWorkbenchDraft(key)).toBeUndefined();
+});
 
 it("restores a new unsent execution draft after remount with a new local runtime id", async () => {
   const a = fixture();

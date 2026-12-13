@@ -1,0 +1,21 @@
+schema_version: '1.0'
+case_id: CHAT-TRAJECTORY-SUMMARY-NOTIFY-D3-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_
+timeout_seconds: 90
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  Observability owns this Case. Its real Redis and PostgreSQL connections use the
+  repository test environment. The script prepares a private channel, schema and
+  archive root, produces synthetic Runtime executions, and runs the Ops managed
+  worker. It checks that the worker, subscription, schema and archive root are
+  released. The Mock profile refers to synthetic OTLP input.
+acceptance_bindings:
+  AC-01: [test_notification_updates_target_before_next_scan]
+  AC-02: [test_periodic_reconciliation_recovers_missed_notification]

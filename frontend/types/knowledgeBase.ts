@@ -117,6 +117,7 @@ export interface DocumentState {
   uploadFiles: File[];
   isUploading: boolean;
   loadingKbIds: Set<string>;
+  loadErrorsByKbId?: Record<string, string>;
   isLoadingDocuments: boolean;
   error: string | null;
 }
@@ -148,7 +149,7 @@ export type DocumentAction =
       payload: { kbId: string; isLoading: boolean };
     }
   | { type: typeof DOCUMENT_ACTION_TYPES.CLEAR_DOCUMENTS; payload?: undefined }
-  | { type: typeof DOCUMENT_ACTION_TYPES.ERROR; payload: string };
+  | { type: typeof DOCUMENT_ACTION_TYPES.ERROR; payload: string; kbId?: string };
 
 // Knowledge base state interface
 export interface KnowledgeBaseState {
@@ -283,6 +284,8 @@ export interface KnowledgeBaseListQuery {
   keyword?: string;
   sources?: string[];
   models?: string[];
+  /** Limits the catalog to knowledge bases whose index name matches. */
+  pattern?: string;
 }
 
 export interface KnowledgeBaseDeletionPreview {

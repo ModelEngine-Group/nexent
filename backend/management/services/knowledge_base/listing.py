@@ -118,6 +118,7 @@ def prepare_indices_page(
     keyword: str | None,
     sources: list[str] | None,
     models: list[str] | None,
+    search_summary: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Apply list filters and optional pagination to ordered visible records."""
     facets = {
@@ -146,6 +147,15 @@ def prepare_indices_page(
             not normalized_keyword
             or normalized_keyword in str(record.get("knowledge_name") or "").lower()
             or normalized_keyword in str(record.get("description") or "").lower()
+            or (
+                search_summary
+                and normalized_keyword in (
+                    str(record.get("knowledge_describe") or "")
+                    .replace("<p>", "")
+                    .replace("</p>", " ")
+                    .lower()
+                )
+            )
             or normalized_keyword in str(record.get("nickname") or "").lower()
         )
         and (

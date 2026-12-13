@@ -116,8 +116,8 @@ export interface ModelOutletCreateRequest extends ModelProfileDraftRequest {
 export interface ModelOutletProfile {
   provenance?: {
     atomic_refs?: {
-      model?: { key: string } | null;
-      provider?: { key: string } | null;
+      model?: { key: string; revision?: string } | null;
+      provider?: { key: string; revision?: string } | null;
     };
     provider_metadata?: {
       operator_thinking?: { preset?: ThinkingControlFormat };

@@ -3,6 +3,7 @@
 
 import hashlib
 import io
+from time import monotonic
 from types import SimpleNamespace
 
 import pytest
@@ -25,6 +26,7 @@ from nexent.storage.models import (
     FieldPatch,
     ObjectMetadata,
     ObjectRef,
+    OperationContext,
     Page,
     PageRequest,
     RecordQuery,
@@ -121,8 +123,11 @@ def release(prepared, monkeypatch):  # noqa: F811
                                  error_code=error_code, context=context())
         return public, state, prefix
 
-    def cleanup():
-        return p.service.cleanup_file(p.reference, tenant_id='tenant-a', user_id='user-b', context=context())
+    def cleanup(*, operation_context=None):
+        return p.service.cleanup_file(
+            p.reference, tenant_id='tenant-a', user_id='user-b',
+            context=operation_context or context(),
+        )
 
     return SimpleNamespace(**locals())
 
@@ -235,7 +240,9 @@ def test_job_and_object_pagination_cannot_skip_later_private_outputs(release):
     s = release
     for number in range(101):
         s.completed(key=f'job-{number}')
-    assert s.cleanup()['artifacts_released']
+    # One cleanup spans every page and all 101 durable job transactions.
+    batch = OperationContext("paginated-cleanup", monotonic() + 60)
+    assert s.cleanup(operation_context=batch)['artifacts_released']
     assert len(s.objects.deleted) == 202 and not s.objects.data
     assert len(s.opened) == 101
 

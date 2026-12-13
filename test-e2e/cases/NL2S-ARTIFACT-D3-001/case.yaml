@@ -1,0 +1,52 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: NL2S-ARTIFACT-D3-001
+  feature_id: F-078
+  requirement_ids: [AGENT-CORE-PROMPTS-20261125]
+  business_rule_ids: [F-078-RULE-02]
+  title: Both Core adapters complete and persist localized Skill artifacts
+  type: AGENT-IT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify the real Skill creator model requests, artifact streaming, history and save path on both cores.
+  preconditions:
+  - An isolated PostgreSQL schema, disposable turn-state store and controlled HTTP streaming provider are available.
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: Run a Skill creation request through each Core and inspect the model request and fragmented response.
+    expected: The request contains one localized completion instruction and the shared Skill payload contract. Metadata, files and summary retain their exact content and are confirmed once.
+  - order: 2
+    action: Request clarification and then retry a failed targeted edit on each Core with a saved draft snapshot. Return an invalid candidate before a successful model correction in the same turn.
+    expected: Clarification emits only a question. The failed attempt does not confirm an artifact. The successful edit changes only the selected file and confirms once.
+  - order: 3
+    action: Save the resulting Skill and reload both the Skill and its conversation history.
+    expected: Saved metadata and file contents round trip, including the untouched file. History preserves the successful payloads and explicitly rolls back failed candidates.
+  expected_results:
+  - Both Core adapters send the applicable completion instruction once and expose no execution tools.
+  - New Skill metadata and all file contents match the streamed payload, and a clarification yields a question without an artifact.
+  - A failed attempt leaves no confirmed artifact. A successful targeted edit emits only its authorized file and the result can be saved and read back.
+  forbidden_side_effects:
+  - Do not overwrite non-targeted files or confirm failed candidate artifacts.
+  - Do not keep the case-owned schema, workers, model listener or files after cleanup.
+  acceptance:
+  - id: AC-01
+    description: Verify actual model prompts and exact fragmented outputs for creation and clarification on both cores.
+    steps: [1, 2]
+    expected_results: [1, 2]
+    forbidden_side_effects: [2]
+  - id: AC-02
+    description: Verify targeted retries, confirmed artifact scope, actual Skill persistence and exact historical output on both cores.
+    steps: [2, 3]
+    expected_results: [3]
+    forbidden_side_effects: [1, 2]
+  integration_boundary:
+  - Signed Management to Runtime, actual SDK adapters and model transport, public Skill event projection, PostgreSQL-backed conversation history, and Skill service local persistence.
+  observations:
+  - Inspect outbound model requests, metadata and file events, completion or error events, historical units, Skill records and local files.
+  cleanup:
+  - Stop owned service workers and loopback providers, drop the isolated schema, release turn state and remove the case-owned Skill directory after use.
