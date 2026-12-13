@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-SQL-PAGINATION-20261202
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-SQL-PAGINATION-20261202
+  title: Page trajectory record lists in PostgreSQL
+  description: Count and sort current authorized summaries in PostgreSQL and enrich only the returned page. Keep both list views, filters, aggregates and independent statistics.
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-QUERY-D2-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Use SQL ordering and pagination for both execution and conversation views, including null metrics and stable ties.
+    - Preserve the matched record count, matching execution rules, whole-conversation totals and authorization recheck.
+    - Enrich and validate only the returned page and preserve independent statistics and empty-page behavior.
+    reason: Traditional tests check repository SQL and service boundaries. D2 checks the same pagination contract through the real HTTP request without deployment dependencies.
+    test_selectors:
+    - test/backend/services/trajectory/test_pg_pages.py
+    - test/backend/services/trajectory/test_pg_numeric_serialization.py
+    - test/backend/services/trajectory/test_summary_projection.py
+  notes: >-
+    Observability owns the case through CHAT-TRAJECTORY and TRJ-RULE-002/003. The D2 fixture uses a private
+    HTTP client, managed worker lanes and owned temporary storage. It controls the PG execution boundary and
+    requires no shared preparation families. Existing D5 deployment performance acceptance remains separate.

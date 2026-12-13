@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { useState, useEffect } from "react";
@@ -26,7 +28,7 @@ import {
 import { a2aClientService, A2AExternalAgent, NacosConfig } from "@/services/a2aService";
 import log from "@/lib/logger";
 
-const { Text, Title } = Typography;
+const { Text } = Typography;
 
 interface NacosDiscoveryPanelProps {
   onAgentDiscovered?: (agent: A2AExternalAgent) => void;
@@ -235,6 +237,7 @@ export default function NacosDiscoveryPanel({
   };
 
   const handleDiscoverFromNacos = async () => {
+    if (scanning) return;
     if (!selectedNacosConfigId) {
       messageApi.error(t("a2a.discovery.selectNacosConfig"));
       return;
@@ -247,32 +250,38 @@ export default function NacosDiscoveryPanel({
 
     const selectedConfig = nacosConfigs.find(c => c.config_id === selectedNacosConfigId);
     setScanning(true);
-    const result = await a2aClientService.discoverFromNacos({
-      nacos_config_id: selectedNacosConfigId,
-      agent_names: agentNames.map(name => name.trim()).filter(name => name.length > 0),
-      namespace: selectedConfig?.namespace_id || "public",
-    });
-    setScanning(false);
+    try {
+      const result = await a2aClientService.discoverFromNacos({
+        nacos_config_id: selectedNacosConfigId,
+        agent_names: agentNames.map(name => name.trim()).filter(name => name.length > 0),
+        namespace: selectedConfig?.namespace_id || "public",
+      });
 
-    if (result.success && result.data) {
-      setDiscoveredAgents(result.data);
-      if (result.data.length === 0) {
-        messageApi.warning(t("a2a.discovery.noAgentsFound"));
-      } else {
-        messageApi.success(
-          t("a2a.discovery.foundAgents", { count: result.data.length })
-        );
-        result.data.forEach((agent) => {
-          if (onAgentDiscovered) {
-            onAgentDiscovered(agent);
+      if (result.success && result.data) {
+        setDiscoveredAgents(result.data);
+        if (result.data.length === 0) {
+          messageApi.warning(t("a2a.discovery.noAgentsFound"));
+        } else {
+          messageApi.success(
+            t("a2a.discovery.foundAgents", { count: result.data.length })
+          );
+          result.data.forEach((agent) => {
+            if (onAgentDiscovered) {
+              onAgentDiscovered(agent);
+            }
+          });
+          if (onDiscoverSuccess) {
+            onDiscoverSuccess();
           }
-        });
-        if (onDiscoverSuccess) {
-          onDiscoverSuccess();
         }
+      } else {
+        messageApi.error(result.message || t("a2a.discovery.scanFailed"));
       }
-    } else {
-      messageApi.error(result.message || t("a2a.discovery.scanFailed"));
+    } catch (error) {
+      log.error("Agent discovery failed:", error);
+      messageApi.error(t("a2a.discovery.failed"));
+    } finally {
+      setScanning(false);
     }
   };
 
@@ -360,13 +369,10 @@ export default function NacosDiscoveryPanel({
   return (
     <>
       {contextHolder}
-      <div className="space-y-4">
+      <div className="flex flex-col gap-4">
         {/* Existing Nacos Configs List */}
-        <div>
-          <div className="flex justify-between items-center mb-2">
-            <Title level={5} style={{ margin: 0 }}>
-              {t("a2a.discovery.nacosConfigList")}
-            </Title>
+        <div className="flex flex-col gap-4">
+          <div className="flex justify-end">
             <Space>
               <Button
                 type="primary"
@@ -386,7 +392,6 @@ export default function NacosDiscoveryPanel({
                 {t("a2a.discovery.addNacosConfig")}
               </Button>
               <Button
-                size="small"
                 icon={<RefreshCw size={14} />}
                 onClick={loadNacosConfigs}
                 loading={loadingNacosConfigs}
@@ -398,7 +403,7 @@ export default function NacosDiscoveryPanel({
 
           {/* Add/Edit Nacos Config Form - Toggleable */}
           {showAddNacosForm && (
-            <Card size="small" className="mb-4">
+            <Card size="small">
               <Form
                 layout="horizontal"
                 labelAlign="left"
@@ -557,7 +562,7 @@ export default function NacosDiscoveryPanel({
 
         {/* Discovered Agents */}
         {discoveredAgents.length > 0 && (
-          <div className="space-y-4">
+          <div className="flex flex-col gap-3">
             <Text strong>
               {t("a2a.discovery.discoveredAgents", {
                 count: discoveredAgents.length,
@@ -592,8 +597,8 @@ function AgentDetailCard({ agent, onAddToLocalAgent }: AgentDetailCardProps) {
 
   return (
     <Card size="small">
-      <div className="flex justify-between items-start">
-        <div className="flex-1">
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 mb-1">
             <Text strong>{agent.name}</Text>
             <Tag color={agent.source_type === "url" ? "blue" : "green"}>
@@ -603,14 +608,14 @@ function AgentDetailCard({ agent, onAddToLocalAgent }: AgentDetailCardProps) {
           <Text type="secondary" className="block text-sm">
             {agent.description || t("a2a.discovery.noDescription")}
           </Text>
-          <Text type="secondary" className="block text-xs mt-1">
+          <Text type="secondary" className="mt-1 block break-all text-xs">
             {agent.agent_url || agent.source_url}
           </Text>
         </div>
         {onAddToLocalAgent && (
           <Button
             type="primary"
-            size="small"
+            className="shrink-0"
             icon={<Plus size={14} />}
             onClick={onAddToLocalAgent}
           >

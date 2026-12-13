@@ -1,8 +1,18 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
+import { useMessageSources } from "../ui/message-sources";
+
+import { useConversationModelControls } from "@/features/model-controls/useConversationModelControls";
+import { useConversationModelThreadKey } from "@/features/model-controls/ConversationModelControlsProvider";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+
+import type { SourceAttributes } from "@/types/source";
+
 import {
+  createElement,
   useCallback,
-  useEffect,
   useMemo,
   useState,
   type FC,
@@ -13,12 +23,24 @@ import type { CompleteAttachment } from "@assistant-ui/react";
 import { useTranslation } from "react-i18next";
 import { MarkdownText } from "../ui/markdown-text";
 import { UserMessageBubble } from "@/components/interaction/user-message-bubble";
+import { UserMessageEditComposer } from "../components/user-message-edit-composer";
+import {
+  ThreadMessageRenderProvider,
+  threadMessageRenderers,
+} from "./thread-message-renderers";
 import { ClarificationMessageCard } from "../components/clarification-message-card";
 import { Reasoning, GroupReasoningTrigger } from "../ui/reasoning";
 import { ExecutionCodeBlock } from "../ui/execution-code-block";
 import { SubAgentContainer } from "../ui/subagent";
 import { TooltipIconButton } from "../ui/tooltip-icon-button";
-import { Composer, type ChatMode } from "./composer";
+import { ReadAloudButton, ReadAloudProvider } from "./read-aloud";
+import { Composer, type ChatMode, type ComposerInputTools } from "./composer";
+import { AgentWelcome } from "@/components/agent/agent-welcome";
+import { TextSuggestion } from "@/components/agent/agent-suggestion";
+import type { AgentSuggestionItem } from "@/types/agentSuggestion";
+import { NewChatWelcomeBackdrop } from "./newchat-welcome-backdrop";
+import { deriveWelcomeSuggestions } from "./welcome-suggestions";
+import newChatStyles from "./newchat-design.module.css";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -33,22 +55,54 @@ import {
   ActionBarPrimitive,
   AuiIf,
   ErrorPrimitive,
-  groupPartByType,
   MessagePrimitive,
   ThreadPrimitive,
   useAui,
   useAuiState,
 } from "@assistant-ui/react";
-import { Sources } from "../ui/sources";
-import { SourcesPanel, type PanelSourceItem } from "../ui/sources-panel";
+import { SourcesPanel } from "../ui/sources-panel";
+import { ConversationArtifactsPanel } from "../ui/artifacts-panel";
+import {
+  ConversationIdMenuItem,
+  ConversationToolbar,
+} from "./conversation-toolbar";
+import { ConversationArtifactsEntryProvider } from "../ui/conversation-artifacts-context";
+import { QuestionDirectoryRail } from "../ui/question-directory-rail";
+import { useAutoArtifactPreview } from "../components/use-auto-artifact-preview";
+import { ArtifactDocumentPanel } from "../components/artifact-document-panel";
+import { markFileWithExistingUpload } from "../adapter/attachment-adapter";
+import {
+  fetchArtifactFile,
+  useConversationArtifacts,
+  type ArtifactAttachmentLike,
+  type ConversationArtifact,
+} from "../utils/conversation-artifacts";
+import { MessageAnnotationBubble } from "./message-annotation-bubble";
+import { MessageAnnotationCards } from "./message-annotation-cards";
+import { ViewportScrollRescue } from "./viewport-scroll-rescue";
+import {
+  createMessageAnnotation,
+  MESSAGE_ANNOTATION_COMMENT_MAX,
+  MESSAGE_ANNOTATION_MAX_COUNT,
+  type MessageAnnotation,
+  type MessageAnnotationDraft,
+  type MessageAnnotationsControl,
+} from "../utils/message-annotations";
+import {
+  scrollThreadToMessage,
+  useActiveQuestionId,
+  useQuestionDirectory,
+  type QuestionDirectoryEntry,
+} from "../utils/question-directory";
 import {
   SourcesPanelProvider,
   useSourcesPanel,
+  useSourcesPanelState,
   type SourcesPanelSelection,
 } from "../ui/sources-panel-context";
 import {
-  ArrowDownIcon,
   CheckIcon,
+  ChevronDownIcon,
   CopyIcon,
   DownloadIcon,
   FileTextIcon,
@@ -57,15 +111,15 @@ import {
   MoreHorizontalIcon,
   RefreshCwIcon,
   ArrowLeft,
+  ArrowDownIcon,
   AlertTriangleIcon,
-  SparklesIcon,
-  type LucideIcon,
   PencilIcon,
   Share2Icon,
   XCircleIcon,
   XIcon,
 } from "lucide-react";
 import { message } from "antd";
+import log from "@/lib/logger";
 import type { Agent, PublishedAgent } from "@/types/agentConfig";
 import { getConversationResourceLimitMessage } from "@/const/errorMessageI18n";
 import { getAgentIcon } from "@/lib/chat/agentIconUtils";
@@ -85,14 +139,16 @@ import { DirectiveText, SkillDirectiveText } from "../ui/directive-text";
 import { QuoteBlock } from "../ui/quote";
 import { BranchPicker } from "../ui/branch-picker";
 import { getCreationRetryTarget } from "@/features/workbench/creationRetry";
+import { getConversationRetryTarget } from "@/lib/conversationRetry";
 import { DotMatrix } from "../ui/dot-matrix";
-import { MessageTiming } from "../ui/message-timing";
-import { SingleTurnTokenUsage } from "../ui/token-usage";
+import { TurnMetrics } from "../ui/turn-metrics";
 import { ToolFallback } from "../ui/tool-fallback";
 import { ToolRecommendations } from "../ui/tool-recommendations";
 import { AgentDraftCard } from "../ui/agent-draft-card";
 import { AgentCreationResultCard } from "@/features/workbench/components/CreationResultCards";
 import { RequirementClarificationCard } from "../ui/requirement-clarification-card";
+import { PromptGenerationCard } from "../ui/prompt-generation-card";
+import { findRequirementSubmission } from "../ui/requirement-clarification-history";
 import { InstalledResourceBindingCard } from "../ui/installed-resource-binding-card";
 import { SuggestedResourceInstallationCard } from "../ui/suggested-resource-installation-card";
 import {
@@ -101,8 +157,7 @@ import {
   ToolGroupTrigger,
 } from "../ui/tool-group";
 import {
-  searchSourcesRegistry,
-  conversationSourcesRegistry,
+  INDEPENDENT_AIDP_THUMBNAIL_PART,
   skillFileUploadsRegistry,
   type Nl2aMessage,
   type Nl2SkillFileCardData,
@@ -110,13 +165,15 @@ import {
 } from "../adapter/remote-chat-model-adapter";
 
 type HistorySummaryData = {
-  status?: "compacting" | "accepted";
+  status?: "compacting" | "ready" | "accepted";
   summary?: { markdown?: string } | string;
   covered_through_message_id?: number;
+  history_tokens_before?: number;
+  history_tokens_after?: number;
 };
 
 const HistorySummaryCard: FC<{ data: HistorySummaryData }> = ({ data }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   if (data.status === "compacting") {
     return (
       <div className="my-2 flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
@@ -126,14 +183,22 @@ const HistorySummaryCard: FC<{ data: HistorySummaryData }> = ({ data }) => {
     );
   }
   const markdown =
-    typeof data.summary === "string"
-      ? data.summary
-      : data.summary?.markdown || "";
+    typeof data.summary === "string" ? data.summary : data.summary?.markdown || "";
   if (!markdown) return null;
+  const before = data.history_tokens_before;
+  const after = data.history_tokens_after;
+  const hasCompressionEstimate =
+    typeof before === "number" &&
+    typeof after === "number" &&
+    Number.isSafeInteger(before) &&
+    Number.isSafeInteger(after) &&
+    after >= 0 &&
+    before > after;
+  const numberFormat = new Intl.NumberFormat(i18n.language);
   return (
-    <details className="my-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm">
-      <summary className="flex cursor-pointer items-center gap-2 font-medium">
-        <FileTextIcon className="size-4" aria-hidden="true" />
+    <details className="group/history-summary my-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 font-medium [&::-webkit-details-marker]:hidden">
+        <FileTextIcon className="size-4 shrink-0" aria-hidden="true" />
         {t("taskWindow.historySummary.title")}
         {typeof data.covered_through_message_id === "number" && (
           <span className="text-xs font-normal text-muted-foreground">
@@ -142,6 +207,24 @@ const HistorySummaryCard: FC<{ data: HistorySummaryData }> = ({ data }) => {
             })}
           </span>
         )}
+        <span className="ml-auto flex items-center gap-2 text-muted-foreground">
+          {hasCompressionEstimate && (
+            <span className="text-right text-xs tabular-nums">
+              {t("taskWindow.historySummary.compressionEstimate", {
+                before: numberFormat.format(before),
+                after: numberFormat.format(after),
+                percent: new Intl.NumberFormat(i18n.language, {
+                  style: "percent",
+                  maximumFractionDigits: 1,
+                }).format((before - after) / before),
+              })}
+            </span>
+          )}
+          <ChevronDownIcon
+            className="size-4 shrink-0 group-open/history-summary:rotate-180 motion-safe:transition-transform"
+            aria-hidden="true"
+          />
+        </span>
       </summary>
       <div className="mt-3 whitespace-pre-wrap border-t pt-3 text-muted-foreground">
         {markdown}
@@ -159,7 +242,13 @@ import { cn } from "@/lib/utils";
 import { AuthenticatedImage } from "../ui/authenticated-image";
 import { copyToClipboard } from "@/lib/clipboard";
 import { formatWarningText } from "@/lib/warningText";
-import { configService } from "@/services/configService";
+import { useConversationShare } from "./use-conversation-share";
+import { ConversationShareContext } from "./conversation-share-context";
+import { ConversationShareFooter } from "./conversation-share-footer";
+import { ConversationShareMenuItem } from "./conversation-share-menu-item";
+import { ConversationBranchContext } from "./conversation-branch-context";
+import { ConversationBranchMenuItem } from "./conversation-branch-menu-item";
+import { computeBranchTurnIndex } from "../utils/conversation-branch";
 import { conversationService } from "@/services/conversationService";
 import type {
   ConversationKnowledgeScope,
@@ -169,13 +258,7 @@ import type {
 import { SkillFileCard } from "../ui/skill-file-card";
 import type { SkillFileContent } from "@/types/skill";
 
-export interface WelcomeSuggestion {
-  id: string;
-  title: string;
-  description: string;
-  prompt: string;
-  icon: LucideIcon;
-}
+export type WelcomeSuggestion = AgentSuggestionItem;
 
 export interface ThreadProps {
   agent: Agent | PublishedAgent;
@@ -184,19 +267,18 @@ export interface ThreadProps {
   welcomeSuggestions?: readonly WelcomeSuggestion[];
   welcomeContent?: ReactNode;
   conversationId?: number;
+  modelPreferenceConversationId?: number;
+  newChatDesign?: boolean;
   onBack?: () => void;
   selectedModelId?: string;
   onModelChange?: (modelId: string) => void;
-  deepThinking?: boolean;
-  onDeepThinkingChange?: (enabled: boolean) => void;
-  thinkingEffort?: "low" | "medium" | "high";
-  onThinkingEffortChange?: (effort: "low" | "medium" | "high") => void;
   chatMode: ChatMode;
-  onChatModeChange: (mode: ChatMode) => void;
+  onChatModeChange?: (mode: ChatMode) => void;
   showModelSelector?: boolean;
   modelSelectionScope?: ModelSelectionScope;
   showConversationTitle?: boolean;
-  isDictationConfigured?: boolean;
+  showAgentCreationResult?: boolean;
+  inputTools?: ComposerInputTools;
   knowledgeScope?: ConversationKnowledgeScope | null;
   knowledgePreview?: KnowledgeScopeEffectivePreview | null;
   knowledgeCapabilities?: KnowledgeCapabilities | null;
@@ -212,10 +294,15 @@ export interface ThreadProps {
   readOnly?: boolean;
   readOnlyReason?: string;
   showComposer?: boolean;
+  configurationLayout?: boolean;
+  debugLayout?: boolean;
+  onSourcesPanelOpen?: () => void;
+  sourcesPanelCloseEpoch?: number;
+  emptyFooterContent?: ReactNode;
+  footerContent?: ReactNode;
   interactionContent?: ReactNode;
   workbenchPresentation?: import("@/features/workbench/types").WorkbenchComposerPresentation;
   workbenchResources?: import("@/features/workbench/types").WorkbenchResourceControls;
-  onRemoveWorkbenchSkill?: (skillId: number) => void;
   onOpenWorkbenchSkillPicker?: () => void;
 }
 
@@ -242,19 +329,18 @@ export const Thread: FC<ThreadProps> = ({
   welcomeSuggestions,
   welcomeContent,
   conversationId,
+  modelPreferenceConversationId = conversationId,
+  newChatDesign = false,
   onBack,
   selectedModelId,
   onModelChange,
-  deepThinking,
-  onDeepThinkingChange,
-  thinkingEffort,
-  onThinkingEffortChange,
   chatMode,
   onChatModeChange,
   showModelSelector = true,
   modelSelectionScope = "agent",
   showConversationTitle = true,
-  isDictationConfigured = false,
+  showAgentCreationResult = true,
+  inputTools,
   knowledgeScope = null,
   knowledgePreview = null,
   knowledgeCapabilities = null,
@@ -267,40 +353,59 @@ export const Thread: FC<ThreadProps> = ({
   readOnly = false,
   readOnlyReason,
   showComposer = true,
+  configurationLayout = false,
+  debugLayout = false,
+  onSourcesPanelOpen,
+  sourcesPanelCloseEpoch,
+  emptyFooterContent,
+  footerContent,
   interactionContent,
   workbenchPresentation,
   workbenchResources,
-  onRemoveWorkbenchSkill,
   onOpenWorkbenchSkillPicker,
 }) => {
   const { t } = useTranslation();
   const models = useAgentModels(agent, modelSelectionScope);
-  const [localSelectedModelId, setLocalSelectedModelId] = useState<string>();
-  const selectedModelIsValid = Boolean(
-    selectedModelId && models.some((model) => model.id === selectedModelId)
+  const threadKey = useAuiState((state) => state.threads.mainThreadId);
+  const remoteThreadKey = useAuiState(
+    (state) =>
+      state.threads.threadItems.find(
+        (item) => item.id === state.threads.mainThreadId
+      )?.remoteId
   );
-  const fallbackModelId = models[0]?.id;
-  const effectiveSelectedModelId = selectedModelIsValid
-    ? selectedModelId
-    : onModelChange
-      ? ""
-      : localSelectedModelId &&
-          models.some((model) => model.id === localSelectedModelId)
-        ? localSelectedModelId
-        : fallbackModelId;
-  const handleModelChange = useCallback(
-    (modelId: string) => {
-      if (!models.some((model) => model.id === modelId)) return;
-      if (onModelChange) {
-        onModelChange(modelId);
-      } else {
-        setLocalSelectedModelId(modelId);
-      }
-    },
-    [models, onModelChange]
+  const modelThreadKey = useConversationModelThreadKey(
+    threadKey,
+    remoteThreadKey
   );
+  const { user } = useAuthorizationContext();
+  const controls = useConversationModelControls(
+    models,
+    `${user?.tenantId ?? ""}:${user?.id ?? ""}:${agent.id}:${modelThreadKey}`,
+    selectedModelId,
+    onModelChange ? (selectedModelId ?? "") : undefined,
+    modelPreferenceConversationId
+  );
+  const effectiveSelectedModelId = onModelChange
+    ? (selectedModelId ?? "")
+    : controls.selectedModelId;
+  const modelIsValid =
+    models.some((model) => model.id === effectiveSelectedModelId) &&
+    controls.canSend;
+  const handleModelChange = (id: string) => {
+    controls.onModelChange(id);
+    onModelChange?.(id);
+  };
 
   const messages = useAuiState((s) => s.thread.messages);
+  // Conversation-wide agent-generated files feed the trailing "view all
+  // artifacts" entry on each assistant message and the side panel it opens.
+  // Computed here so the entry and the panel share one aggregation pass over
+  // the thread messages.
+  const conversationArtifacts = useConversationArtifacts(messages);
+  // Conversation-wide user questions feed the question directory entry at the
+  // top of the thread. Same single-pass pattern as the artifacts aggregation.
+  const questionDirectory = useQuestionDirectory(messages);
+  const [artifactsOpen, setArtifactsOpen] = useState(false);
   const currentThreadTitle = useAuiState((s) => {
     const currentThread = s.threads.threadItems.find(
       (item) => item.id === s.threads.mainThreadId
@@ -314,290 +419,312 @@ export const Thread: FC<ThreadProps> = ({
     generatedTitle?.trim() ||
     currentThreadTitle?.trim() ||
     t("chat.thread.newChat");
-  const [isShareMode, setIsShareMode] = useState(false);
-  const [selectedShareMessageIds, setSelectedShareMessageIds] = useState<
-    Set<number>
-  >(new Set());
-  const [backendMessageIdsByAuiId, setBackendMessageIdsByAuiId] = useState<
-    Map<string, number>
-  >(new Map());
-  const [isCreatingShare, setIsCreatingShare] = useState(false);
-  const [manualShareUrl, setManualShareUrl] = useState<string | null>(null);
+  const threadId = useAuiState((state) => state.threads.mainThreadId);
+  const isLoading = useAuiState((state) => state.thread.isLoading);
+  const {
+    isShareMode,
+    selectedShareMessageIds,
+    backendMessageIdsByAuiId,
+    isCreatingShare,
+    manualShareUrl,
+    setManualShareUrl,
+    enterShareMode,
+    leaveShareMode,
+    toggleShareMessage,
+    toggleShareAll,
+    createShare,
+    disabled: shareDisabled,
+  } = useConversationShare({
+    conversationId,
+    threadId,
+    messages,
+    isRunning,
+    isLoading,
+    readOnly,
+  });
+
+  const artifactPreview = useAutoArtifactPreview({
+    scopeKey: threadId,
+    artifacts: conversationArtifacts,
+    isRunning,
+    isLoading,
+    enabled: !readOnly && !isShareMode && !configurationLayout && !debugLayout,
+  });
+  const openArtifactsPanel = useCallback(() => {
+    artifactPreview.close();
+    setArtifactsOpen(true);
+  }, [artifactPreview.close]);
+
+  const aui = useAui();
+  const [isBranching, setIsBranching] = useState(false);
+  const branchDisabled =
+    !conversationId || readOnly || isRunning || isLoading || isBranching;
+
+  // Branch the conversation into a new chat that keeps every turn up to and
+  // including the one the selected assistant message answers, then switch to
+  // the branched thread. The original conversation stays untouched.
+  const branchFromMessage = useCallback(
+    (assistantMessageId: string, answerIndex: number) => {
+      if (!conversationId || branchDisabled) return;
+      const turnIndex = computeBranchTurnIndex(messages, assistantMessageId);
+      if (turnIndex === null) {
+        message.error(t("chat.thread.branchConversationFailed"));
+        return;
+      }
+      setIsBranching(true);
+      conversationService
+        .branch(conversationId, turnIndex, assistantMessageId, answerIndex)
+        .then(async (data) => {
+          const newConversationId = Number(data?.conversation_id);
+          if (!Number.isInteger(newConversationId) || newConversationId <= 0) {
+            throw new Error("Invalid branch response");
+          }
+          await aui.threads.switchToThread(String(newConversationId));
+          await aui.threads.reload();
+          message.success(t("chat.thread.branchConversationSuccess"));
+        })
+        .catch((error) => {
+          log.error("[Thread] Failed to branch conversation:", error);
+          message.error(t("chat.thread.branchConversationFailed"));
+        })
+        .finally(() => setIsBranching(false));
+    },
+    [aui, branchDisabled, conversationId, messages, t]
+  );
+
+  const branchContextValue = useMemo(
+    () => ({ disabled: branchDisabled, branchFromMessage }),
+    [branchDisabled, branchFromMessage]
+  );
+
+  // Reply annotations ("add to chat") attach to the next outgoing message.
+  // State lives at the Thread level so the selection bubble, the composer
+  // chip and the send flow share one source of truth. The source excerpt is
+  // captured when the annotation is created so it keeps referencing the reply
+  // content the user saw when selecting.
+  const [messageAnnotations, setMessageAnnotations] = useState<
+    MessageAnnotation[]
+  >([]);
+  // Pending annotations belong to the active thread: switching threads resets
+  // them during render (the same keyed-state pattern the composer uses for
+  // the knowledge modal) so they never leak across conversations.
+  const [annotationThreadId, setAnnotationThreadId] = useState(threadId);
+  if (annotationThreadId !== threadId) {
+    setAnnotationThreadId(threadId);
+    setMessageAnnotations([]);
+  }
+
+  const addMessageAnnotation = useCallback(
+    (draft: MessageAnnotationDraft) => {
+      setMessageAnnotations((current) => {
+        // Cap matches the backend limit; the excess annotation would be
+        // silently dropped by the request-time normalization anyway.
+        if (current.length >= MESSAGE_ANNOTATION_MAX_COUNT) {
+          message.warning(
+            t("chat.annotation.maxCountReached", {
+              maxCount: MESSAGE_ANNOTATION_MAX_COUNT,
+            })
+          );
+          return current;
+        }
+        return [
+          ...current,
+          createMessageAnnotation(draft, messages, crypto.randomUUID()),
+        ];
+      });
+    },
+    // `message` is a module-level antd import, not a reactive value.
+    [messages, t]
+  );
+  const updateMessageAnnotationComment = useCallback(
+    (id: string, comment: string) => {
+      setMessageAnnotations((current) =>
+        current.map((annotation) =>
+          annotation.id === id
+            ? {
+                ...annotation,
+                comment:
+                  comment.trim().slice(0, MESSAGE_ANNOTATION_COMMENT_MAX) ||
+                  undefined,
+              }
+            : annotation
+        )
+      );
+    },
+    []
+  );
+  const removeMessageAnnotation = useCallback((id: string) => {
+    setMessageAnnotations((current) =>
+      current.filter((annotation) => annotation.id !== id)
+    );
+  }, []);
+  const clearMessageAnnotations = useCallback(() => {
+    setMessageAnnotations([]);
+  }, []);
+
+  const messageAnnotationsControl = useMemo<MessageAnnotationsControl>(
+    () => ({
+      annotations: messageAnnotations,
+      addAnnotation: addMessageAnnotation,
+      updateAnnotationComment: updateMessageAnnotationComment,
+      removeAnnotation: removeMessageAnnotation,
+      clearAnnotations: clearMessageAnnotations,
+      // Consumed annotations attach to exactly one outgoing message; the
+      // composer invokes this once the run has accepted them.
+      consumeAnnotations: clearMessageAnnotations,
+    }),
+    [
+      messageAnnotations,
+      addMessageAnnotation,
+      updateMessageAnnotationComment,
+      removeMessageAnnotation,
+      clearMessageAnnotations,
+    ]
+  );
 
   // Sources panel state lives at the Thread level so the right-hand panel and
   // each `group-source` button share a single source of truth. The selection
   // carries the snapshot of sources/images for the group that opened it,
   // letting the panel render even if the original message parts change.
-  const [selection, setSelection] = useState<SourcesPanelSelection | null>(
-    null
+  const panelContextValue = useSourcesPanelState(
+    onSourcesPanelOpen,
+    sourcesPanelCloseEpoch
   );
-
-  const open = useCallback((payload: SourcesPanelSelection) => {
-    setSelection(payload);
-  }, []);
-
-  const toggle = useCallback((payload: SourcesPanelSelection) => {
-    setSelection((current) => {
-      if (
-        current &&
-        current.messageId === payload.messageId &&
-        current.groupId === payload.groupId
-      ) {
-        return null;
-      }
-      return payload;
-    });
-  }, []);
-
-  const close = useCallback(() => {
-    setSelection(null);
-  }, []);
-
-  const panelContextValue = useMemo(
-    () => ({ selection, isOpen: selection !== null, open, toggle, close }),
-    [selection, open, toggle, close]
-  );
-
-  const shareableUserMessageIds = useMemo(
-    () => Array.from(backendMessageIdsByAuiId.values()),
-    [backendMessageIdsByAuiId]
-  );
-
-  const leaveShareMode = useCallback(() => {
-    setIsShareMode(false);
-    setSelectedShareMessageIds(new Set());
-    setBackendMessageIdsByAuiId(new Map());
-  }, []);
-
-  const enterShareMode = useCallback(async () => {
-    if (!conversationId || isRunning) return;
-    const auiUserMessageIds = messages
-      .filter((item) => item.role === "user")
-      .map((item) => String(item.id));
-    const directBackendMessageIds = auiUserMessageIds.map((id) => Number(id));
-    if (
-      directBackendMessageIds.length > 0 &&
-      directBackendMessageIds.every(
-        (id) => Number.isSafeInteger(id) && id > 0
-      ) &&
-      new Set(directBackendMessageIds).size === directBackendMessageIds.length
-    ) {
-      setBackendMessageIdsByAuiId(
-        new Map(
-          auiUserMessageIds.map((id, index) => [
-            id,
-            directBackendMessageIds[index],
-          ])
-        )
-      );
-      setSelectedShareMessageIds(new Set());
-      setIsShareMode(true);
-      return;
-    }
-
-    try {
-      const response = await conversationService.getDetail(conversationId);
-      const backendUserMessageIds = (response.data?.[0]?.message ?? [])
-        .filter(
-          (item) => item.role === "user" && Number.isInteger(item.message_id)
-        )
-        .map((item) => item.message_id as number);
-      if (
-        !backendUserMessageIds.length ||
-        backendUserMessageIds.length !== auiUserMessageIds.length
-      ) {
-        message.error(t("chatInterface.shareCreateFailed", "创建分享链接失败"));
-        return;
-      }
-      setBackendMessageIdsByAuiId(
-        new Map(
-          auiUserMessageIds.map((id, index) => [
-            id,
-            backendUserMessageIds[index],
-          ])
-        )
-      );
-      setSelectedShareMessageIds(new Set());
-      setIsShareMode(true);
-    } catch {
-      message.error(t("chatInterface.shareCreateFailed", "创建分享链接失败"));
-    }
-  }, [conversationId, isRunning, messages, t]);
-
-  const toggleShareMessage = useCallback((messageId: number) => {
-    setSelectedShareMessageIds((previous) => {
-      const next = new Set(previous);
-      if (next.has(messageId)) next.delete(messageId);
-      else next.add(messageId);
-      return next;
-    });
-  }, []);
-
-  const toggleShareAll = useCallback(() => {
-    setSelectedShareMessageIds((previous) =>
-      previous.size === shareableUserMessageIds.length
-        ? new Set()
-        : new Set(shareableUserMessageIds)
-    );
-  }, [shareableUserMessageIds]);
-
-  const createShare = useCallback(async () => {
-    if (!conversationId) return;
-    if (!selectedShareMessageIds.size) {
-      message.warning(
-        t("chatInterface.selectShareMessages", "请至少选择一组问答")
-      );
-      return;
-    }
-    setIsCreatingShare(true);
-    try {
-      const result = await conversationService.createShare({
-        conversationId,
-        mode:
-          selectedShareMessageIds.size === shareableUserMessageIds.length
-            ? "all"
-            : "selected",
-        selected_user_message_ids: Array.from(selectedShareMessageIds),
-        render_version: "newchat",
-      });
-      const runtimeConfig = await configService
-        .fetchRuntimeFrontendConfig()
-        .catch((): { shareBaseUrl?: string } => ({}));
-      const baseUrl = (
-        runtimeConfig.shareBaseUrl ||
-        process.env.NEXT_PUBLIC_SHARE_BASE_URL ||
-        window.location.origin
-      ).replace(/\/$/, "");
-      const locale =
-        window.location.pathname.split("/").filter(Boolean)[0] || "zh";
-      const shareUrl = `${baseUrl}/${locale}/share/${result.share_id}`;
-      try {
-        await copyToClipboard(shareUrl);
-        message.success(t("chatInterface.shareLinkCopied", "分享链接已复制"));
-      } catch {
-        setManualShareUrl(shareUrl);
-      }
-      leaveShareMode();
-    } catch {
-      message.error(t("chatInterface.shareCreateFailed", "创建分享链接失败"));
-    } finally {
-      setIsCreatingShare(false);
-    }
-  }, [
-    conversationId,
-    leaveShareMode,
-    selectedShareMessageIds,
-    shareableUserMessageIds,
-    t,
-  ]);
+  const { selection, close } = panelContextValue;
 
   return (
-    <SourcesPanelProvider value={panelContextValue}>
-      <ThreadView
-        agent={agent}
-        welcomeTitle={welcomeTitle}
-        welcomeSuggestions={welcomeSuggestions}
-        welcomeContent={welcomeContent}
-        onBack={onBack}
-        models={models}
-        selectedModelId={effectiveSelectedModelId}
-        onModelChange={handleModelChange}
-        deepThinking={deepThinking}
-        onDeepThinkingChange={onDeepThinkingChange}
-        thinkingEffort={thinkingEffort}
-        onThinkingEffortChange={onThinkingEffortChange}
-        chatMode={chatMode}
-        onChatModeChange={onChatModeChange}
-        showModelSelector={showModelSelector}
-        showConversationTitle={showConversationTitle}
-        isDictationConfigured={isDictationConfigured}
-        knowledgeScope={knowledgeScope}
-        knowledgePreview={knowledgePreview}
-        knowledgeCapabilities={knowledgeCapabilities}
-        onKnowledgeScopeChange={onKnowledgeScopeChange}
-        variant={variant}
-        skillFiles={skillFiles}
-        onSkillFileSelect={onSkillFileSelect}
-        runtimeMetadata={runtimeMetadata}
-        onRuntimeMetadataChange={onRuntimeMetadataChange}
-        readOnly={readOnly}
-        readOnlyReason={readOnlyReason}
-        showComposer={showComposer}
-        interactionContent={interactionContent}
-        workbenchPresentation={workbenchPresentation}
-        workbenchResources={workbenchResources}
-        onRemoveWorkbenchSkill={onRemoveWorkbenchSkill}
-        onOpenWorkbenchSkillPicker={onOpenWorkbenchSkillPicker}
-        hasMessages={hasMessages}
-        displayName={displayName}
-        conversationTitle={conversationTitle}
-        conversationId={conversationId}
-        isRunning={isRunning}
-        isShareMode={isShareMode}
-        selectedShareMessageIds={selectedShareMessageIds}
-        backendMessageIdsByAuiId={backendMessageIdsByAuiId}
-        isCreatingShare={isCreatingShare}
-        onEnterShareMode={enterShareMode}
-        onLeaveShareMode={leaveShareMode}
-        onToggleShareAll={toggleShareAll}
-        onToggleShareMessage={toggleShareMessage}
-        onCreateShare={createShare}
-        selection={selection}
-        onPanelClose={close}
-      />
-      <Dialog
-        open={Boolean(manualShareUrl)}
-        onOpenChange={(open) => !open && setManualShareUrl(null)}
-      >
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>
-              {t("chatInterface.shareLinkReady", "分享链接已生成")}
-            </DialogTitle>
-            <DialogDescription>
-              {t(
-                "chatInterface.shareCreatedCopyFailed",
-                "分享链接已创建，但当前环境无法自动复制"
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <input
-            value={manualShareUrl ?? ""}
-            readOnly
-            onFocus={(event) => event.currentTarget.select()}
-            className="w-full rounded-md border bg-muted/30 px-3 py-2 text-sm"
-          />
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setManualShareUrl(null)}
-            >
-              {t("common.close", "关闭")}
-            </Button>
-            <Button
-              type="button"
-              onClick={async () => {
-                if (!manualShareUrl) return;
-                try {
-                  await copyToClipboard(manualShareUrl);
-                  message.success(
-                    t("chatInterface.shareLinkCopied", "分享链接已复制")
-                  );
-                  setManualShareUrl(null);
-                } catch {
-                  message.warning(
-                    t("chatInterface.shareManualCopyRequired", "请手动复制链接")
-                  );
-                }
-              }}
-            >
-              {t("chatInterface.copyShareLink", "复制链接")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </SourcesPanelProvider>
+    <ConversationShareContext.Provider
+      value={{ disabled: shareDisabled, shareTurn: enterShareMode }}
+    >
+      <ConversationBranchContext.Provider value={branchContextValue}>
+        <SourcesPanelProvider value={panelContextValue}>
+          <ConversationArtifactsEntryProvider
+            count={conversationArtifacts.length}
+            open={openArtifactsPanel}
+          >
+            <ThreadView
+              agent={agent}
+              welcomeTitle={welcomeTitle}
+              welcomeSuggestions={welcomeSuggestions}
+              welcomeContent={welcomeContent}
+              onBack={onBack}
+              models={models}
+              selectedModelId={modelIsValid ? effectiveSelectedModelId : ""}
+              onModelChange={handleModelChange}
+              chatMode={chatMode}
+              onChatModeChange={onChatModeChange}
+              showModelSelector={showModelSelector}
+              showConversationTitle={showConversationTitle}
+              showAgentCreationResult={showAgentCreationResult}
+              inputTools={inputTools}
+              knowledgeScope={knowledgeScope}
+              knowledgePreview={knowledgePreview}
+              knowledgeCapabilities={knowledgeCapabilities}
+              onKnowledgeScopeChange={onKnowledgeScopeChange}
+              variant={variant}
+              skillFiles={skillFiles}
+              onSkillFileSelect={onSkillFileSelect}
+              runtimeMetadata={runtimeMetadata}
+              onRuntimeMetadataChange={onRuntimeMetadataChange}
+              readOnly={readOnly || (showModelSelector && !modelIsValid)}
+              modelSelectionDisabled={readOnly}
+              readOnlyReason={
+                readOnlyReason ??
+                (showModelSelector ? controls.error : undefined)
+              }
+              showComposer={showComposer}
+              configurationLayout={configurationLayout}
+              debugLayout={debugLayout}
+              emptyFooterContent={emptyFooterContent}
+              footerContent={footerContent}
+              interactionContent={interactionContent}
+              workbenchPresentation={workbenchPresentation}
+              workbenchResources={workbenchResources}
+              onOpenWorkbenchSkillPicker={onOpenWorkbenchSkillPicker}
+              hasMessages={hasMessages}
+              displayName={displayName}
+              conversationTitle={conversationTitle}
+              conversationId={conversationId}
+              modelPreferenceConversationId={modelPreferenceConversationId}
+              newChatDesign={newChatDesign}
+              isRunning={isRunning}
+              isShareMode={isShareMode}
+              selectedShareMessageIds={selectedShareMessageIds}
+              backendMessageIdsByAuiId={backendMessageIdsByAuiId}
+              isCreatingShare={isCreatingShare}
+              onEnterShareMode={() => void enterShareMode()}
+              onLeaveShareMode={leaveShareMode}
+              onToggleShareAll={toggleShareAll}
+              onToggleShareMessage={toggleShareMessage}
+              onCreateShare={createShare}
+              selection={selection}
+              onPanelClose={close}
+              conversationArtifacts={conversationArtifacts}
+              artifactPreview={artifactPreview}
+              artifactsOpen={artifactsOpen}
+              onArtifactsOpenChange={setArtifactsOpen}
+              questionDirectory={questionDirectory}
+              messageAnnotations={messageAnnotationsControl}
+            />
+          </ConversationArtifactsEntryProvider>
+          <Dialog
+            open={Boolean(manualShareUrl)}
+            onOpenChange={(open) => !open && setManualShareUrl(null)}
+          >
+            <DialogContent className="max-w-lg">
+              <DialogHeader>
+                <DialogTitle>
+                  {t("chatInterface.shareLinkReady", "分享链接已生成")}
+                </DialogTitle>
+                <DialogDescription>
+                  {t(
+                    "chatInterface.shareCreatedCopyFailed",
+                    "分享链接已创建，但当前环境无法自动复制"
+                  )}
+                </DialogDescription>
+              </DialogHeader>
+              <input
+                value={manualShareUrl ?? ""}
+                readOnly
+                onFocus={(event) => event.currentTarget.select()}
+                className="w-full rounded-md border bg-muted/30 px-3 py-2 text-sm"
+              />
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setManualShareUrl(null)}
+                >
+                  {t("common.close", "关闭")}
+                </Button>
+                <Button
+                  type="button"
+                  onClick={async () => {
+                    if (!manualShareUrl) return;
+                    try {
+                      await copyToClipboard(manualShareUrl);
+                      message.success(
+                        t("chatInterface.shareLinkCopied", "分享链接已复制")
+                      );
+                      setManualShareUrl(null);
+                    } catch {
+                      message.warning(
+                        t(
+                          "chatInterface.shareManualCopyRequired",
+                          "请手动复制链接"
+                        )
+                      );
+                    }
+                  }}
+                >
+                  {t("chatInterface.copyShareLink", "复制链接")}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </SourcesPanelProvider>
+      </ConversationBranchContext.Provider>
+    </ConversationShareContext.Provider>
   );
 };
 
@@ -610,15 +737,12 @@ interface ThreadViewProps {
   models: readonly ModelOption[];
   selectedModelId?: string;
   onModelChange?: (modelId: string) => void;
-  deepThinking?: boolean;
-  onDeepThinkingChange?: (enabled: boolean) => void;
-  thinkingEffort?: "low" | "medium" | "high";
-  onThinkingEffortChange?: (effort: "low" | "medium" | "high") => void;
   chatMode: ChatMode;
-  onChatModeChange: (mode: ChatMode) => void;
+  onChatModeChange?: (mode: ChatMode) => void;
   showModelSelector: boolean;
   showConversationTitle: boolean;
-  isDictationConfigured: boolean;
+  showAgentCreationResult: boolean;
+  inputTools?: ComposerInputTools;
   knowledgeScope: ConversationKnowledgeScope | null;
   knowledgePreview: KnowledgeScopeEffectivePreview | null;
   knowledgeCapabilities: KnowledgeCapabilities | null;
@@ -630,6 +754,8 @@ interface ThreadViewProps {
   displayName: string;
   conversationTitle: string;
   conversationId?: number;
+  modelPreferenceConversationId?: number;
+  newChatDesign?: boolean;
   isRunning: boolean;
   isShareMode: boolean;
   selectedShareMessageIds: Set<number>;
@@ -642,18 +768,28 @@ interface ThreadViewProps {
   onCreateShare: () => void;
   selection: SourcesPanelSelection | null;
   onPanelClose: () => void;
+  conversationArtifacts: ConversationArtifact[];
+  artifactPreview: ReturnType<typeof useAutoArtifactPreview>;
+  artifactsOpen: boolean;
+  onArtifactsOpenChange: (open: boolean) => void;
+  questionDirectory: QuestionDirectoryEntry[];
+  messageAnnotations: MessageAnnotationsControl;
   variant: "default" | "embedded";
   skillFiles?: readonly SkillFileContent[];
   onSkillFileSelect?: (path: string) => void;
   runtimeMetadata: Record<string, unknown>;
   onRuntimeMetadataChange?: (value: Record<string, unknown>) => void;
   readOnly: boolean;
+  modelSelectionDisabled?: boolean;
   readOnlyReason?: string;
   showComposer: boolean;
+  configurationLayout: boolean;
+  debugLayout: boolean;
+  emptyFooterContent?: ReactNode;
+  footerContent?: ReactNode;
   interactionContent?: ReactNode;
   workbenchPresentation?: import("@/features/workbench/types").WorkbenchComposerPresentation;
   workbenchResources?: import("@/features/workbench/types").WorkbenchResourceControls;
-  onRemoveWorkbenchSkill?: (skillId: number) => void;
   onOpenWorkbenchSkillPicker?: () => void;
 }
 
@@ -666,15 +802,12 @@ const ThreadView: FC<ThreadViewProps> = ({
   models,
   selectedModelId,
   onModelChange,
-  deepThinking,
-  onDeepThinkingChange,
-  thinkingEffort,
-  onThinkingEffortChange,
   chatMode,
   onChatModeChange,
   showModelSelector,
   showConversationTitle,
-  isDictationConfigured,
+  showAgentCreationResult,
+  inputTools,
   knowledgeScope,
   knowledgePreview,
   knowledgeCapabilities,
@@ -683,6 +816,8 @@ const ThreadView: FC<ThreadViewProps> = ({
   displayName,
   conversationTitle,
   conversationId,
+  modelPreferenceConversationId,
+  newChatDesign = false,
   isRunning,
   isShareMode,
   selectedShareMessageIds,
@@ -695,222 +830,396 @@ const ThreadView: FC<ThreadViewProps> = ({
   onCreateShare,
   selection,
   onPanelClose,
+  conversationArtifacts,
+  artifactPreview,
+  artifactsOpen,
+  onArtifactsOpenChange,
+  questionDirectory,
+  messageAnnotations,
   variant,
   skillFiles,
   onSkillFileSelect,
   runtimeMetadata,
   onRuntimeMetadataChange,
   readOnly,
+  modelSelectionDisabled,
   readOnlyReason,
   showComposer,
+  configurationLayout,
+  debugLayout,
+  emptyFooterContent,
+  footerContent,
   interactionContent,
   workbenchPresentation,
   workbenchResources,
-  onRemoveWorkbenchSkill,
   onOpenWorkbenchSkillPicker,
 }) => {
   const { t } = useTranslation();
   const workbenchLanding = Boolean(
     workbenchPresentation && !hasMessages && !isShareMode
   );
+  // Reply annotations only make sense where the composer is live. They stay
+  // disabled for read-only threads, share mode, skill-file chats and the
+  // preview layouts, which either block sending or render no real replies.
+  const annotationsEnabled = Boolean(
+    showComposer &&
+    !isShareMode &&
+    !readOnly &&
+    !skillFiles &&
+    !configurationLayout &&
+    !debugLayout
+  );
+  const aui = useAui();
+  const visibleConversationId =
+    !configurationLayout && !debugLayout && variant !== "embedded" && !isShareMode
+      ? conversationId
+      : undefined;
+  const suggestions = deriveWelcomeSuggestions(
+    welcomeSuggestions,
+    agent.example_questions
+  );
+
+  // "Add to chat": re-attach an agent-generated artifact into the composer so
+  // the next outgoing message references the already-stored object instead of
+  // uploading its bytes a second time.
+  const handleArtifactToComposer = useCallback(
+    async (attachment: ArtifactAttachmentLike) => {
+      const name = attachment.name || "Generated file";
+      try {
+        const file = await fetchArtifactFile(attachment);
+        const objectName = attachment.object_name ?? "";
+        // Artifacts with a known MinIO object carry their storage metadata so
+        // the attachment adapter skips the redundant upload; the rest fall
+        // back to the regular upload path.
+        const enriched = objectName
+          ? markFileWithExistingUpload(file, {
+              object_name: objectName,
+              url:
+                attachment.preview_url ??
+                attachment.presigned_url ??
+                attachment.url ??
+                "",
+              presigned_url: attachment.presigned_url,
+              type: attachment.contentType ?? file.type,
+              size: attachment.size ?? file.size,
+            })
+          : file;
+        const runtime = aui.threads().__internal_getAssistantRuntime?.();
+        const threadId = runtime?.threads.getState().mainThreadId;
+        const thread = threadId
+          ? runtime?.threads.getById(threadId)
+          : undefined;
+        if (!thread) {
+          log.error("[Artifacts] Composer runtime unavailable");
+          message.error(t("chat.artifacts.addToChatFailed"));
+          return;
+        }
+        await thread.composer.addAttachment(enriched);
+        message.success(t("chat.artifacts.addedToChat", { name }));
+      } catch (error) {
+        log.error("Failed to add conversation artifact to composer:", error);
+        message.error(t("chat.artifacts.addToChatFailed"));
+      }
+    },
+    [aui, t]
+  );
+
+  // "Question directory": jump the viewport to the message with the clicked
+  // question. Navigation is safe in read-only and while a run is streaming.
+  const handleJumpToQuestion = useCallback((messageId: string) => {
+    if (!scrollThreadToMessage(messageId)) {
+      log.warn("[QuestionDirectory] Jump target not found:", messageId);
+    }
+  }, []);
+
+  // Question the viewport is currently scrolled to; highlights the matching
+  // directory row so long conversations show "where am I" at a glance.
+  const activeQuestionId = useActiveQuestionId(questionDirectory);
+  const contentThreadId = useAuiState((state) => state.threads.mainThreadId);
 
   return (
     <ThreadPrimitive.Root
+      data-conversation-content={contentThreadId}
       className={cn(
         "flex h-full flex-row bg-background",
+        newChatDesign && newChatStyles.font,
+        configurationLayout && "!bg-transparent",
+        debugLayout && "!bg-transparent",
+        debugLayout && selection !== null && "gap-6",
         variant === "embedded" &&
           "[&_.aui-assistant-action-bar-root]:hidden [&_.aui-user-action-bar-root]:hidden"
       )}
     >
       <div
         className={cn(
-          "flex h-full min-w-0 flex-1 flex-col",
-          workbenchLanding && "overflow-y-auto pb-[10vh]"
+          "relative flex h-full min-w-0 flex-1 flex-col",
+          questionDirectory.length > 0 && "pl-8",
+          newChatDesign && "relative [container-type:size]",
+          workbenchLanding && "overflow-y-auto pb-[10vh] [container-type:size]"
         )}
       >
-        {showConversationTitle && (
-          <header className="flex items-center gap-2 border-b px-3 py-2">
-            {isShareMode ? (
-              <>
-                <div className="flex min-w-0 flex-1 justify-center text-sm font-medium text-foreground">
-                  {conversationTitle}
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={onLeaveShareMode}
-                  aria-label={t("common.close", "关闭")}
-                >
-                  <XIcon className="size-4" />
-                </Button>
-              </>
-            ) : (
-              <>
-                {onBack && (
-                  <Button variant="ghost" size="icon" onClick={onBack}>
-                    <ArrowLeft className="size-4" />
+        {newChatDesign && !hasMessages && <NewChatWelcomeBackdrop />}
+        {showConversationTitle &&
+          (isShareMode || (!newChatDesign && workbenchPresentation)) && (
+            <header className="flex items-center gap-2 border-b px-3 py-2">
+              {isShareMode ? (
+                <>
+                  <div className="flex min-w-0 flex-1 justify-center text-sm font-medium text-foreground">
+                    {conversationTitle}
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    disabled={isCreatingShare}
+                    onClick={onLeaveShareMode}
+                    aria-label={t("common.close", "关闭")}
+                  >
+                    <XIcon className="size-4" />
                   </Button>
-                )}
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-sm font-medium text-foreground">
-                    {workbenchPresentation || hasMessages
-                      ? conversationTitle
-                      : displayName}
-                  </span>
-                  {hasMessages && variant !== "embedded" && (
-                    <span className="text-xs text-muted-foreground">
-                      {displayName}
-                    </span>
+                </>
+              ) : (
+                <>
+                  {onBack && (
+                    <Button variant="ghost" size="icon" onClick={onBack}>
+                      <ArrowLeft className="size-4" />
+                    </Button>
                   )}
-                  {!hasMessages &&
-                    workbenchPresentation &&
-                    variant !== "embedded" && (
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <span className="text-sm font-medium text-foreground">
+                      {workbenchPresentation || hasMessages
+                        ? conversationTitle
+                        : displayName}
+                    </span>
+                    {hasMessages && variant !== "embedded" && (
                       <span className="text-xs text-muted-foreground">
                         {displayName}
                       </span>
                     )}
-                </div>
-                {hasMessages && conversationId && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t(
-                      "chatInterface.shareConversation",
-                      "分享对话"
-                    )}
-                    disabled={isRunning}
-                    onClick={onEnterShareMode}
-                  >
-                    <Share2Icon className="size-4" />
-                  </Button>
-                )}
-              </>
-            )}
-          </header>
-        )}
+                    {!hasMessages &&
+                      workbenchPresentation &&
+                      variant !== "embedded" && (
+                        <span className="text-xs text-muted-foreground">
+                          {displayName}
+                        </span>
+                      )}
+                  </div>
+                  {hasMessages && conversationId && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={t(
+                        "chatInterface.shareConversation",
+                        "分享对话"
+                      )}
+                      disabled={isRunning}
+                      onClick={onEnterShareMode}
+                    >
+                      <Share2Icon className="size-4" />
+                    </Button>
+                  )}
+                </>
+              )}
+            </header>
+          )}
 
-        {isShareMode && (
-          <div className="flex items-center justify-between border-b bg-muted/30 px-4 py-2">
-            <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
-              <input
-                type="checkbox"
-                checked={
-                  backendMessageIdsByAuiId.size > 0 &&
-                  selectedShareMessageIds.size === backendMessageIdsByAuiId.size
-                }
-                onChange={onToggleShareAll}
-              />
-              {t("common.selectAll", "全选")}
-            </label>
-            <div className="flex items-center gap-3">
-              <span className="text-sm text-muted-foreground">
-                {t("chatInterface.selectedShareCount", {
-                  count: selectedShareMessageIds.size,
-                  defaultValue: "已选择 {{count}}",
-                })}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onLeaveShareMode}
-              >
-                {t("common.cancel", "取消")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={onCreateShare}
-                disabled={isCreatingShare}
-              >
-                {isCreatingShare
-                  ? t("common.loading", "处理中...")
-                  : t("chatInterface.copyShareLink", "复制链接")}
-              </Button>
-            </div>
-          </div>
-        )}
+        <ConversationToolbar conversationId={visibleConversationId} />
+        <QuestionDirectoryRail
+          questions={questionDirectory}
+          onJump={handleJumpToQuestion}
+          activeMessageId={activeQuestionId}
+        />
 
         <ThreadPrimitive.Viewport
           className={cn(
             "mx-auto flex min-h-0 min-w-0 w-full max-w-4xl flex-1 flex-col overflow-x-hidden overflow-y-auto",
             variant === "embedded" ? "px-4 py-4" : "px-8 py-6",
+            newChatDesign && "relative !max-w-[922px] !px-4 !py-0",
+            newChatDesign && !hasMessages && "!max-w-none",
+            !hasMessages &&
+              variant !== "embedded" &&
+              !workbenchLanding &&
+              !debugLayout &&
+              "!overflow-y-hidden",
+            debugLayout && "!max-w-none !p-0",
+            configurationLayout &&
+              !hasMessages &&
+              "!max-w-none !overflow-hidden !p-0",
             workbenchLanding &&
-              "mt-auto flex-none overflow-visible px-4 pb-0 pt-6 sm:px-8"
+              "relative mt-[max(24px,calc(50cqh-220px))] flex-none max-w-[890px] overflow-visible px-4 pb-0 pt-6 sm:px-8"
           )}
         >
+          {/* Re-implements the auto-scroll triggers that the legacy runtime
+              fails to deliver (run start / history load / streaming follow). */}
+          <ViewportScrollRescue />
+          {workbenchLanding && (
+            <div
+              aria-hidden
+              className="pointer-events-none absolute left-1/2 top-full z-0 h-[437px] w-[682px] -translate-x-1/2 -translate-y-1/2"
+              style={{
+                marginTop: 73,
+                background:
+                  "radial-gradient(50% 50% at 50% 50%, rgba(148,181,255,0.42) 0%, rgba(187,161,255,0.24) 48%, rgba(255,255,255,0) 100%)",
+              }}
+            />
+          )}
           {hasMessages ? (
             <ThreadMessages
               agent={agent}
-              readOnly={readOnly}
+              conversationId={visibleConversationId}
+              showAgentCreationResult={showAgentCreationResult}
+              readOnly={readOnly || isShareMode}
               enableSkillDirectives={Boolean(skillFiles)}
               onSkillFileSelect={onSkillFileSelect}
               shareMode={isShareMode}
+              shareSelectionDisabled={isCreatingShare}
               selectedShareMessageIds={selectedShareMessageIds}
               backendMessageIdsByAuiId={backendMessageIdsByAuiId}
               onToggleShareMessage={onToggleShareMessage}
             />
           ) : (
             (welcomeContent ?? (
-              <ThreadWelcomeContent
-                agent={agent}
-                title={welcomeTitle}
-                suggestions={welcomeSuggestions}
-              />
+              <AgentWelcome
+                title={welcomeTitle || agent.display_name || agent.name}
+                greeting={agent.greeting_message || agent.description}
+                icon={
+                  <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-[#FFA654] to-[#F056A0]">
+                    {createElement(getAgentIcon(agent), {
+                      className: "size-7 text-white",
+                      "aria-hidden": true,
+                    })}
+                  </span>
+                }
+              >
+                <TextSuggestion
+                  suggestions={suggestions}
+                  disabled={readOnly || isRunning}
+                  onSelect={(prompt) => aui.composer().setText(prompt)}
+                />
+              </AgentWelcome>
             ))
           )}
           {interactionContent}
         </ThreadPrimitive.Viewport>
 
-        {showComposer && (
+        {isShareMode && (
+          <ConversationShareFooter
+            selectedCount={selectedShareMessageIds.size}
+            totalCount={backendMessageIdsByAuiId.size}
+            creating={isCreatingShare}
+            onToggleAll={onToggleShareAll}
+            onCancel={onLeaveShareMode}
+            onCreate={onCreateShare}
+          />
+        )}
+
+        {showComposer && !isShareMode && (
           <ThreadPrimitive.ViewportFooter
             className={cn(
               "sticky bottom-0 mx-auto flex w-full max-w-4xl flex-col",
               variant === "embedded" ? "gap-2 px-4 pb-4" : "gap-4 px-8 pb-8",
-              workbenchLanding && "static mb-auto gap-4 px-4 pb-6 pt-8 sm:px-8"
+              newChatDesign && "!max-w-[922px] shrink-0 !gap-0 !px-4 !pb-6",
+              debugLayout && "!max-w-none !shrink-0 !gap-4 !px-0 !pb-0",
+              workbenchLanding &&
+                "static shrink-0 max-w-[890px] gap-4 px-4 pb-6 pt-8 sm:px-8"
             )}
           >
-            <ThreadScrollToBottom />
+            {!newChatDesign && (!debugLayout || hasMessages) && (
+              <ThreadScrollToBottom />
+            )}
+            {!hasMessages &&
+              emptyFooterContent &&
+              (debugLayout ? (
+                <div className="agent-debug-question-scroll">
+                  {emptyFooterContent}
+                </div>
+              ) : (
+                emptyFooterContent
+              ))}
             <Composer
+              conversationId={modelPreferenceConversationId}
+              inputTools={inputTools}
+              knowledgeAgent={
+                onKnowledgeScopeChange &&
+                !workbenchPresentation?.allowsSessionKnowledge
+                  ? {
+                      id: Number(agent.id),
+                      versionNo: agent.current_version_no,
+                      sources: agent.knowledge_sources,
+                    }
+                  : undefined
+              }
+              hidePlan={debugLayout}
               models={models}
               selectedModelId={selectedModelId}
               onModelChange={onModelChange}
-              deepThinking={deepThinking}
-              onDeepThinkingChange={onDeepThinkingChange}
-              thinkingEffort={thinkingEffort}
-              onThinkingEffortChange={onThinkingEffortChange}
               chatMode={chatMode}
               onChatModeChange={onChatModeChange}
               showModelSelector={showModelSelector}
-              isDictationConfigured={isDictationConfigured}
               knowledgeScope={knowledgeScope}
               knowledgePreview={knowledgePreview}
               knowledgeCapabilities={knowledgeCapabilities}
               onKnowledgeScopeChange={onKnowledgeScopeChange}
-              compact={variant === "embedded"}
               skillFiles={skillFiles}
               runtimeMetadata={runtimeMetadata}
               onRuntimeMetadataChange={onRuntimeMetadataChange}
               allowRuntimeMetadata={agent.allow_chat_metadata === true}
               disabled={readOnly}
+              modelSelectionDisabled={modelSelectionDisabled}
               disabledReason={readOnlyReason}
+              annotations={annotationsEnabled ? messageAnnotations : undefined}
               workbenchPresentation={workbenchPresentation}
               workbenchResources={workbenchResources}
-              onRemoveWorkbenchSkill={onRemoveWorkbenchSkill}
               onOpenWorkbenchSkillPicker={onOpenWorkbenchSkillPicker}
-            />
+            ></Composer>
+            {footerContent}
           </ThreadPrimitive.ViewportFooter>
         )}
       </div>
 
       <SourcesPanel
+        messageId={selection?.messageId}
         sources={selection?.sources ?? []}
         images={selection?.images ?? []}
-        open={selection !== null}
+        open={selection !== null && !artifactPreview.selected}
         selectedCitationKey={selection?.selectedCitationKey}
         citationContext={selection?.citationContext}
+        selectionToken={selection ?? undefined}
         onClose={onPanelClose}
       />
+
+      <ConversationArtifactsPanel
+        open={artifactsOpen && !artifactPreview.selected}
+        artifacts={conversationArtifacts}
+        onPreview={artifactPreview.open}
+        onClose={() => onArtifactsOpenChange(false)}
+        onAddToComposer={
+          showComposer && !isShareMode && !readOnly
+            ? handleArtifactToComposer
+            : undefined
+        }
+      />
+
+      {/* The document surface occupies a sibling column without covering desktop chat. */}
+      {artifactPreview.selected && (
+        <ArtifactDocumentPanel
+          artifact={artifactPreview.selected}
+          onClose={artifactPreview.close}
+          onShowArtifacts={() => {
+            artifactPreview.close();
+            onArtifactsOpenChange(true);
+          }}
+        />
+      )}
+
+      {/* Mounted only while quotable so the bubble state resets whenever the
+          thread turns read-only, enters share mode, or switches to a preview
+          layout. */}
+      {annotationsEnabled ? (
+        <MessageAnnotationBubble
+          enabled
+          onAdd={messageAnnotations.addAnnotation}
+        />
+      ) : null}
     </ThreadPrimitive.Root>
   );
 };
@@ -923,6 +1232,16 @@ export const ReadOnlyConversation: FC<{
   const [selection, setSelection] = useState<SourcesPanelSelection | null>(
     null
   );
+  const messages = useAuiState((s) => s.thread.messages);
+  const questionDirectory = useQuestionDirectory(messages);
+  // "Where am I" tracking for the read-only share view as well; the scroll
+  // listener is cheap and keeps the directory consistent across surfaces.
+  const activeQuestionId = useActiveQuestionId(questionDirectory);
+  const handleJumpToQuestion = useCallback((messageId: string) => {
+    if (!scrollThreadToMessage(messageId)) {
+      log.warn("[QuestionDirectory] Jump target not found:", messageId);
+    }
+  }, []);
   const open = useCallback(
     (payload: SourcesPanelSelection) => setSelection(payload),
     []
@@ -944,24 +1263,43 @@ export const ReadOnlyConversation: FC<{
 
   return (
     <SourcesPanelProvider value={panelContextValue}>
-      <ThreadPrimitive.Root className="flex h-full flex-row bg-background">
-        <main className="flex min-w-0 flex-1 flex-col">
-          <header className="border-b px-6 py-4">
-            <h1 className="text-lg font-semibold text-foreground">{title}</h1>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t("chatInterface.shareReadOnly", "分享对话仅可查看")}
-            </p>
+      <ThreadPrimitive.Root
+        className={cn(
+          "flex h-full min-h-0 flex-row bg-background",
+          newChatStyles.font
+        )}
+      >
+        <main
+          className={cn(
+            "relative flex min-w-0 flex-1 flex-col",
+            questionDirectory.length > 0 && "pl-8"
+          )}
+        >
+          <header className="mx-auto flex w-full max-w-[922px] items-start justify-between gap-2 border-b px-4 py-4">
+            <div className="min-w-0">
+              <h1 className="text-lg font-semibold text-foreground">{title}</h1>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t("chatInterface.shareReadOnly", "分享对话仅可查看")}
+              </p>
+            </div>
           </header>
-          <ThreadPrimitive.Viewport className="mx-auto flex w-full max-w-4xl flex-1 flex-col overflow-y-auto px-8 py-6">
+          <QuestionDirectoryRail
+            questions={questionDirectory}
+            onJump={handleJumpToQuestion}
+            activeMessageId={activeQuestionId}
+          />
+          <ThreadPrimitive.Viewport className="mx-auto flex min-h-0 w-full max-w-[922px] flex-1 flex-col overflow-x-hidden overflow-y-auto px-4 py-6">
             <ThreadMessages agent={agent} readOnly />
           </ThreadPrimitive.Viewport>
         </main>
         <SourcesPanel
+          messageId={selection?.messageId}
           sources={selection?.sources ?? []}
           images={selection?.images ?? []}
           open={selection !== null}
           selectedCitationKey={selection?.selectedCitationKey}
           citationContext={selection?.citationContext}
+          selectionToken={selection ?? undefined}
           onClose={close}
         />
       </ThreadPrimitive.Root>
@@ -969,104 +1307,14 @@ export const ReadOnlyConversation: FC<{
   );
 };
 
-interface ThreadWelcomeContentProps {
-  agent: Agent | PublishedAgent;
-  title?: string;
-  suggestions?: readonly WelcomeSuggestion[];
-}
-
-const ThreadWelcomeContent: FC<ThreadWelcomeContentProps> = ({
-  agent,
-  title,
-  suggestions = [],
-}) => {
-  const aui = useAui();
-  const { t } = useTranslation();
-  const Icon = getAgentIcon(agent);
-  const displayName = agent.display_name || agent.name;
-  const sampleQuestions = (agent.example_questions || []).slice(0, 4);
-  const displayedSuggestions = suggestions.slice(0, 4);
-
-  const handleSampleQuestionClick = useCallback(
-    (question: string) => {
-      aui.composer().setText(question);
-    },
-    [aui]
-  );
-
-  return (
-    <div className="flex h-full flex-col overflow-y-auto px-8 py-8">
-      <div className="flex flex-1 items-center justify-center">
-        <div className="flex w-full max-w-2xl flex-col items-center gap-6">
-          <div className="flex size-16 items-center justify-center rounded-full bg-primary/10 ring-4 ring-primary/10">
-            <Icon className="size-8 text-primary" />
-          </div>
-
-          <div className="text-center">
-            <h1 className="text-balance text-2xl font-bold text-foreground md:text-3xl">
-              {title ?? t("chat.thread.helloAgent", { agent: displayName })}
-            </h1>
-            <p className="mx-auto mt-3 max-w-xl text-pretty text-sm leading-relaxed text-muted-foreground">
-              {agent.greeting_message || agent.description}
-            </p>
-          </div>
-
-          {displayedSuggestions.length > 0 ? (
-            <div className="grid w-full auto-rows-fr grid-cols-1 gap-2 sm:grid-cols-2">
-              {displayedSuggestions.map((suggestion) => {
-                const SuggestionIcon = suggestion.icon;
-                return (
-                  <button
-                    key={suggestion.id}
-                    type="button"
-                    onClick={() => handleSampleQuestionClick(suggestion.prompt)}
-                    className="flex h-full min-h-20 items-center gap-3 rounded-lg border border-border bg-card px-4 py-3 text-left transition-colors hover:border-primary/40 hover:bg-accent/50"
-                  >
-                    <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
-                      <SuggestionIcon className="size-5" />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-sm font-medium leading-5 text-foreground">
-                        {suggestion.title}
-                      </span>
-                      <span className="mt-1 block text-xs leading-5 text-muted-foreground">
-                        {suggestion.description}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : sampleQuestions.length > 0 ? (
-            <div className="w-full">
-              <p className="mb-4 flex items-center justify-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <SparklesIcon className="size-3.5 text-primary" />
-                {t("chat.thread.tryQuestions")}
-              </p>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {sampleQuestions.map((q, index) => (
-                  <button
-                    key={index}
-                    type="button"
-                    onClick={() => handleSampleQuestionClick(q)}
-                    className="truncate rounded-xl border border-border bg-card px-4 py-3 text-left text-sm text-foreground transition-colors hover:border-primary/40 hover:bg-accent/50"
-                  >
-                    {q}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      </div>
-    </div>
-  );
-};
-
 export const ThreadMessages: FC<{
   agent: Agent | PublishedAgent;
+  conversationId?: number;
+  showAgentCreationResult?: boolean;
   readOnly?: boolean;
+  modelSelectionDisabled?: boolean;
   shareMode?: boolean;
+  shareSelectionDisabled?: boolean;
   selectedShareMessageIds?: Set<number>;
   backendMessageIdsByAuiId?: Map<string, number>;
   onToggleShareMessage?: (messageId: number) => void;
@@ -1074,8 +1322,11 @@ export const ThreadMessages: FC<{
   onSkillFileSelect?: (path: string) => void;
 }> = ({
   agent,
+  conversationId,
+  showAgentCreationResult = true,
   readOnly = false,
   shareMode = false,
+  shareSelectionDisabled = false,
   selectedShareMessageIds,
   backendMessageIdsByAuiId,
   onToggleShareMessage,
@@ -1083,6 +1334,7 @@ export const ThreadMessages: FC<{
   onSkillFileSelect,
 }) => {
   const { t } = useTranslation();
+  const readAloudThreadId = useAuiState((s) => s.threads.mainThreadId);
   const messages = useAuiState((s) => s.thread.messages);
   const shareMessageGroups = useMemo(() => {
     const groups: {
@@ -1111,26 +1363,25 @@ export const ThreadMessages: FC<{
 
   const messageComponents = useMemo(
     () => ({
-      UserMessage: () => (
-        <UserMessage
-          readOnly={readOnly}
-          enableSkillDirectives={enableSkillDirectives}
-        />
-      ),
-      AssistantMessage: () => (
-        <AssistantMessage
-          agent={agent}
-          readOnly={readOnly}
-          onSkillFileSelect={onSkillFileSelect}
-        />
-      ),
+      ...threadMessageRenderers,
+      EditComposer: readOnly || shareMode ? undefined : UserMessageEditComposer,
     }),
-    [agent, enableSkillDirectives, onSkillFileSelect, readOnly]
+    [readOnly, shareMode]
   );
+  const renderState = {
+    agent,
+    conversationId,
+    showAgentCreationResult,
+    readOnly,
+    enableSkillDirectives,
+    onSkillFileSelect,
+    UserMessage,
+    AssistantMessage,
+  };
 
   if (shareMode) {
     return (
-      <>
+      <ThreadMessageRenderProvider {...renderState}>
         {shareMessageGroups.map((group) => {
           const shareSelected =
             group.userMessageId !== undefined &&
@@ -1138,16 +1389,15 @@ export const ThreadMessages: FC<{
           return (
             <div
               key={group.key}
-              className={`relative mb-4 w-full rounded-xl px-2 pt-1 pb-2 ${
-                shareSelected
-                  ? "bg-blue-100/80 shadow-[0_4px_18px_rgba(37,99,235,0.28)]"
-                  : ""
+              className={`relative mb-4 w-full rounded-xl pl-7 pr-2 pt-1 pb-2 ${
+                shareSelected ? "bg-muted/50" : ""
               }`}
             >
               {group.userMessageId !== undefined && (
-                <label className="absolute -left-6 top-3 z-10 flex cursor-pointer items-center justify-center">
+                <label className="absolute left-0 top-3 z-10 flex cursor-pointer items-center justify-center">
                   <input
                     type="checkbox"
+                    disabled={shareSelectionDisabled}
                     aria-label={t(
                       "chatInterface.selectShareMessages",
                       "请选择要分享的问答"
@@ -1169,34 +1419,20 @@ export const ThreadMessages: FC<{
             </div>
           );
         })}
-      </>
+      </ThreadMessageRenderProvider>
     );
   }
 
   return (
-    <ThreadPrimitive.Messages>
-      {({ message }) => {
-        if (message.role === "user") {
-          return (
-            <UserMessage
-              readOnly={readOnly}
-              enableSkillDirectives={enableSkillDirectives}
-              shareMode={shareMode}
-              selectedShareMessageIds={selectedShareMessageIds}
-              backendMessageIdsByAuiId={backendMessageIdsByAuiId}
-              onToggleShareMessage={onToggleShareMessage}
-            />
-          );
-        }
-        return (
-          <AssistantMessage
-            agent={agent}
-            readOnly={readOnly}
-            onSkillFileSelect={onSkillFileSelect}
-          />
-        );
-      }}
-    </ThreadPrimitive.Messages>
+    <ThreadMessageRenderProvider {...renderState}>
+      {readOnly ? (
+        <ThreadPrimitive.Messages components={messageComponents} />
+      ) : (
+        <ReadAloudProvider key={readAloudThreadId}>
+          <ThreadPrimitive.Messages components={messageComponents} />
+        </ReadAloudProvider>
+      )}
+    </ThreadMessageRenderProvider>
   );
 };
 
@@ -1217,6 +1453,9 @@ const ThreadScrollToBottom: FC = () => {
 
 const MessageError: FC = () => {
   const { t } = useTranslation();
+  const hasInlineError = useAuiState((s) =>
+    s.message.content.some((part) => (part as { isError?: boolean }).isError)
+  );
   const rawError = useAuiState((state) => {
     const status = state.message.status;
     return status?.type === "incomplete" && status.reason === "error"
@@ -1224,6 +1463,7 @@ const MessageError: FC = () => {
       : undefined;
   });
   const localizedMessage = getConversationResourceLimitMessage(rawError, t);
+  if (hasInlineError) return null;
 
   return (
     <MessagePrimitive.Error>
@@ -1263,18 +1503,37 @@ const AssistantWorkingIndicator: FC = () => {
 
 const AssistantCompletionIndicator: FC = () => {
   const { t } = useTranslation();
-  const isComplete = useAuiState((s) => s.message.status?.type === "complete");
+  const status = useAuiState((s) => s.message.status);
+  const isComplete = status?.type === "complete";
+  const failed = status?.type === "incomplete" && status.reason === "error";
+  const stopped =
+    status?.type === "incomplete" && status.reason === "cancelled";
 
-  if (!isComplete) return null;
+  if (!isComplete && !failed && !stopped) return null;
 
   return (
     <span
       data-slot="aui_assistant-message-completion-indicator"
-      className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400"
+      className={cn(
+        "inline-flex items-center gap-1 text-xs",
+        failed
+          ? "text-destructive"
+          : stopped
+            ? "text-muted-foreground"
+            : "text-emerald-600 dark:text-emerald-400"
+      )}
       role="status"
     >
-      <DotMatrix state="success" aria-hidden />
-      <span>{t("chat.thread.complete")}</span>
+      {isComplete && <DotMatrix state="success" aria-hidden />}
+      <span>
+        {t(
+          failed
+            ? "chat.thread.failed"
+            : stopped
+              ? "chat.thread.stopped"
+              : "chat.thread.complete"
+        )}
+      </span>
     </span>
   );
 };
@@ -1289,7 +1548,7 @@ const getDatabaseCreateTime = (metadata: unknown): number | undefined => {
   return custom?.databaseCreateTime;
 };
 
-const MessageTimestamp: FC<{ className?: string }> = ({ className }) => {
+const MessageTimestamp: FC = () => {
   const createTime = useAuiState((s) =>
     getDatabaseCreateTime(s.message.metadata)
   );
@@ -1300,7 +1559,7 @@ const MessageTimestamp: FC<{ className?: string }> = ({ className }) => {
   return (
     <time
       dateTime={new Date(createTime!).toISOString()}
-      className={cn("text-xs text-muted-foreground", className)}
+      className="text-xs text-muted-foreground"
     >
       {displayTime}
     </time>
@@ -1342,9 +1601,19 @@ const MessageDateSeparator: FC = () => {
 
 const AssistantMessage: FC<{
   agent: Agent | PublishedAgent;
+  conversationId?: number;
+  showAgentCreationResult?: boolean;
   readOnly?: boolean;
   onSkillFileSelect?: (path: string) => void;
-}> = ({ agent, readOnly = false, onSkillFileSelect }) => {
+  compactResourceCard?: boolean;
+}> = ({
+  agent,
+  conversationId,
+  readOnly = false,
+  onSkillFileSelect,
+  showAgentCreationResult = true,
+  compactResourceCard = false,
+}) => {
   const { t } = useTranslation();
   // Reserves space for the action bar; `-mb` compensates so the action bar's
   // hover-revealed position does not shift the message spacing. For pt-[n]
@@ -1352,7 +1621,6 @@ const AssistantMessage: FC<{
   const ACTION_BAR_PT = "pt-1 pb-1 mb-1";
   const ACTION_BAR_HEIGHT = `-mb-7.5 min-h-7.5 ${ACTION_BAR_PT}`;
 
-  const AgentIcon = getAgentIcon(agent);
   const agentName = agent.display_name || agent.name;
 
   const nl2a = useAuiState(
@@ -1362,7 +1630,57 @@ const AssistantMessage: FC<{
   const isLatestMessage = useAuiState(
     (s) => s.thread.messages.at(-1)?.id === s.message.id
   );
+  const isLatestResourceCard = useAuiState(
+    (s) =>
+      s.thread.messages.findLast((message) => {
+        const card = (
+          message.metadata.custom as { nl2a?: Nl2aMessage } | undefined
+        )?.nl2a?.content;
+        return (
+          card && "protocol_version" in card && card.protocol_version === 2
+        );
+      })?.id === s.message.id
+  );
   const messageId = useAuiState((s) => s.message.id as string | undefined);
+  const isLatestPromptCard = useAuiState(
+    (s) =>
+      s.thread.messages.findLast((message) => {
+        const metadata = message.metadata.custom as
+          | {
+              nl2a?: Nl2aMessage;
+              nl2agentStates?: Array<{
+                event: string;
+                updated_fields?: string[];
+              }>;
+            }
+          | undefined;
+        return (
+          metadata?.nl2a?.content.subtype === "prompt_generation" ||
+          metadata?.nl2agentStates?.some(
+            (event) =>
+              event.event === "agent_draft_fields_saved" &&
+              event.updated_fields?.includes("prompt")
+          )
+        );
+      })?.id === s.message.id
+  );
+  const requirementMessages = useAuiState((s) =>
+    nl2a?.content.subtype === "requirement_clarification"
+      ? s.thread.messages
+      : undefined
+  );
+  const requirementSubmission = useMemo(
+    () =>
+      requirementMessages &&
+      nl2a?.content.subtype === "requirement_clarification"
+        ? findRequirementSubmission(
+            requirementMessages,
+            messageId,
+            nl2a.content
+          )
+        : undefined,
+    [requirementMessages, messageId, nl2a]
+  );
   const content = useAuiState((s) => s.message.content) as ReadonlyArray<{
     type?: string;
     name?: string;
@@ -1384,6 +1702,22 @@ const AssistantMessage: FC<{
   const skillFileAttachments =
     streamedSkillFileAttachments ??
     (messageId ? skillFileUploadsRegistry.get(messageId) : undefined);
+  const resourceCard = nl2a?.content.subtype === "requirement_resources" ? (
+    <InstalledResourceBindingCard
+      key={nl2a.content.card_id}
+      payload={nl2a.content}
+      unifiedPayload={nl2a.content}
+      disabled={readOnly || !isLatestResourceCard}
+    />
+  ) : null;
+
+  if (compactResourceCard) {
+    return (
+      <MessagePrimitive.Root className="mx-auto w-full min-w-0 max-w-(--thread-max-width) px-2">
+        {resourceCard}
+      </MessagePrimitive.Root>
+    );
+  }
 
   return (
     <MessagePrimitive.Root
@@ -1403,7 +1737,9 @@ const AssistantMessage: FC<{
               className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 ring-1 ring-primary/10"
               aria-hidden
             >
-              <AgentIcon className="size-4 text-primary" />
+              {createElement(getAgentIcon(agent), {
+                className: "size-4 text-primary",
+              })}
             </div>
             <span className="text-sm font-medium text-foreground">
               {agentName}
@@ -1414,6 +1750,7 @@ const AssistantMessage: FC<{
         </header>
         <MessagePrimitive.GroupedParts
           groupBy={(part) => {
+            if (part.type === "source") return [];
             // Sub-agent parts first enter a shared calls summary, then a
             // run-specific group. Distinct `runId` suffixes keep repeated or
             // parallel invocations as separate cards inside the summary.
@@ -1427,8 +1764,7 @@ const AssistantMessage: FC<{
             const subagentId = meta?.subagentId;
             const runId = meta?.runId;
             const isImagePart =
-              (part.type === "image" &&
-                Boolean((part as { image?: string }).image)) ||
+              Boolean(getSearchThumbnailUrl(part)) ||
               (part.type === "text" &&
                 Boolean(
                   (
@@ -1450,9 +1786,7 @@ const AssistantMessage: FC<{
                   ? ["group-chainOfThought", "group-execution-code"]
                   : part.type === "tool-call"
                     ? ["group-chainOfThought", "group-tool"]
-                    : part.type === "source"
-                      ? ["group-source"]
-                      : ["group-default"];
+                    : ["group-default"];
             if (subagentId !== undefined) {
               const groupKey =
                 `group-subagent-${subagentId}-${runId ?? "unknown"}` as const;
@@ -1499,6 +1833,20 @@ const AssistantMessage: FC<{
               );
             }
 
+            const thumbnailUrl = getSearchThumbnailUrl(part);
+            if (thumbnailUrl) {
+              return (
+                <GlobalSearchImage
+                  source={{
+                    type: "source",
+                    sourceType: "url",
+                    url: thumbnailUrl,
+                    title: thumbnailUrl,
+                  }}
+                />
+              );
+            }
+
             switch (part.type) {
               case "group-image":
                 return (
@@ -1539,21 +1887,13 @@ const AssistantMessage: FC<{
               }
               case "group-execution-code":
                 return <div data-slot="aui_execution-code">{children}</div>;
-              case "group-source":
-                return (
-                  <SourceGroupButton
-                    indices={
-                      (part as typeof part & { indices?: unknown[] }).indices ??
-                      []
-                    }
-                  />
-                );
               case "group-default":
                 return <>{children}</>;
               case "text": {
                 const textPart = part as typeof part & {
                   isError?: boolean;
                   isWarning?: boolean;
+                  errorReference?: string;
                   text?: string;
                   isSearchImage?: boolean;
                   imageSource?: SourcePartLike;
@@ -1561,11 +1901,21 @@ const AssistantMessage: FC<{
                 if (textPart.isSearchImage && textPart.imageSource) {
                   return <GlobalSearchImage source={textPart.imageSource} />;
                 }
+                const reference = textPart.errorReference && (
+                  <div className="mt-1 break-all text-xs opacity-80">
+                    {t("chat.runError.reference", {
+                      id: textPart.errorReference,
+                    })}
+                  </div>
+                );
                 if (textPart.isError) {
                   return (
                     <div className="mt-2 flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
                       <XCircleIcon className="mt-0.5 size-4 shrink-0 text-red-500 dark:text-red-400" />
-                      <span className="break-all">{textPart.text}</span>
+                      <div className="min-w-0 break-words">
+                        <span>{textPart.text}</span>
+                        {reference}
+                      </div>
                     </div>
                   );
                 }
@@ -1574,27 +1924,16 @@ const AssistantMessage: FC<{
                   return (
                     <div className="mt-2 flex items-start gap-2 rounded-md border border-gray-200 bg-gray-50 p-3 text-sm text-gray-600 dark:border-gray-700 dark:bg-gray-800/50 dark:text-gray-300">
                       <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-gray-400 dark:text-gray-500" />
-                      <span className="line-clamp-3 min-w-0 break-all">
-                        {warningText}
-                      </span>
+                      <div className="min-w-0">
+                        <span className="line-clamp-3 break-words">
+                          {warningText}
+                        </span>
+                        {reference}
+                      </div>
                     </div>
                   );
                 }
                 return <MarkdownText />;
-              }
-              case "image": {
-                const imageUrl = (part as typeof part & { image?: string })
-                  .image;
-                return imageUrl ? (
-                  <GlobalSearchImage
-                    source={{
-                      type: "source",
-                      sourceType: "url",
-                      url: imageUrl,
-                      title: imageUrl,
-                    }}
-                  />
-                ) : null;
               }
               case "reasoning":
                 return <Reasoning {...part} />;
@@ -1607,10 +1946,7 @@ const AssistantMessage: FC<{
               case "indicator":
                 return <AssistantWorkingIndicator />;
               case "source":
-                if ((part as SourcePartLike).isImage) {
-                  return <GlobalSearchImage source={part as SourcePartLike} />;
-                }
-                return <Sources {...part} />;
+                return false;
               case "data":
                 if (
                   (part as typeof part & { name?: string }).name ===
@@ -1688,9 +2024,18 @@ const AssistantMessage: FC<{
             }
           }}
         </MessagePrimitive.GroupedParts>
-        {nl2a?.content.subtype === "requirement_clarification" ? (
+        <SearchResultsButton />
+        {resourceCard ?? (nl2a?.content.subtype === "prompt_generation" ? (
+          <PromptGenerationCard
+            key={nl2a.content.card_id}
+            payload={nl2a.content}
+            disabled={readOnly || !isLatestPromptCard}
+          />
+        ) : nl2a?.content.subtype === "requirement_clarification" ? (
           <RequirementClarificationCard
             payload={nl2a.content}
+            sourceMessageId={messageId}
+            submission={requirementSubmission}
             disabled={readOnly || !isLatestMessage}
           />
         ) : nl2a?.content.subtype === "local_mcp_recommendation" ? (
@@ -1698,20 +2043,16 @@ const AssistantMessage: FC<{
         ) : nl2a?.content.subtype === "agent_draft" ? (
           <AgentDraftCard draft={nl2a.content} disabled={readOnly} />
         ) : nl2a?.content.subtype === "suggested_resource_installation" ? (
-          <SuggestedResourceInstallationCard
-            payload={nl2a.content}
-            disabled={readOnly || !isLatestMessage}
-          />
+          <SuggestedResourceInstallationCard payload={nl2a.content} disabled />
         ) : nl2a?.content.subtype === "installed_resource_binding" ? (
-          <InstalledResourceBindingCard
-            payload={nl2a.content}
-            disabled={readOnly || !isLatestMessage}
-          />
-        ) : null}
+          <InstalledResourceBindingCard payload={nl2a.content} disabled />
+        ) : null)}
         {skillFileAttachments?.length ? (
           <AssistantMessageAttachments attachments={skillFileAttachments} />
         ) : null}
-        {typeof createdAgent?.agentId === "number" &&
+        {showAgentCreationResult &&
+        createdAgent?.completed === true &&
+        typeof createdAgent.agentId === "number" &&
         createdAgent.agentId > 0 ? (
           <AgentCreationResultCard
             agentId={createdAgent.agentId}
@@ -1726,13 +2067,15 @@ const AssistantMessage: FC<{
         className={cn("ml-2 flex items-center", ACTION_BAR_HEIGHT)}
       >
         {!readOnly && <BranchPicker />}
-        {!readOnly && <AssistantActionBar />}
+        {!readOnly && <AssistantActionBar conversationId={conversationId} />}
       </div>
     </MessagePrimitive.Root>
   );
 };
 
-const AssistantActionBar: FC = () => {
+const AssistantActionBar: FC<{ conversationId?: number }> = ({
+  conversationId,
+}) => {
   const { t } = useTranslation();
   const aui = useAui();
   const creationMode = useAuiState((s) => {
@@ -1751,19 +2094,19 @@ const AssistantActionBar: FC = () => {
     const runConfig = aui.thread.composer().getState().runConfig;
     const custom = runConfig.custom as
       { runtimeMode?: string; [key: string]: unknown } | undefined;
-    if (
-      custom?.runtimeMode !== "nl2skill" &&
-      custom?.runtimeMode !== "nl2agent"
-    ) {
+    if (custom?.runtimeMode === "agent-debug") {
       aui.message.reload();
       return;
     }
-    const target = getCreationRetryTarget(
+    const resolveTarget = creationMode
+      ? getCreationRetryTarget
+      : getConversationRetryTarget;
+    const target = resolveTarget(
       aui.thread.getState().messages,
       aui.message.getState().parentId
     );
     if (!target) {
-      message.error(t("chat.thread.refresh"));
+      message.error(t("chat.thread.retryTargetMissing"));
       return;
     }
     aui.message.reload({
@@ -1788,21 +2131,14 @@ const AssistantActionBar: FC = () => {
             </AuiIf>
           </TooltipIconButton>
         </ActionBarPrimitive.Copy>
-        {creationMode ? (
-          <TooltipIconButton
-            tooltip={t("chat.thread.refresh")}
-            onClick={reloadMessage}
-            disabled={creationRetryDisabled}
-          >
-            <RefreshCwIcon />
-          </TooltipIconButton>
-        ) : (
-          <ActionBarPrimitive.Reload asChild>
-            <TooltipIconButton tooltip={t("chat.thread.refresh")}>
-              <RefreshCwIcon />
-            </TooltipIconButton>
-          </ActionBarPrimitive.Reload>
-        )}
+        <ReadAloudButton />
+        <TooltipIconButton
+          tooltip={t("chat.thread.refresh")}
+          onClick={reloadMessage}
+          disabled={creationRetryDisabled}
+        >
+          <RefreshCwIcon />
+        </TooltipIconButton>
         <ActionBarMorePrimitive.Root>
           <ActionBarMorePrimitive.Trigger asChild>
             <TooltipIconButton
@@ -1818,18 +2154,20 @@ const AssistantActionBar: FC = () => {
             sideOffset={6}
             className="aui-action-bar-more-content bg-popover/95 text-popover-foreground data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:animate-out data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 min-w-[8rem] overflow-hidden rounded-xl border p-1.5 shadow-lg backdrop-blur-sm"
           >
+            <ConversationShareMenuItem />
+            <ConversationBranchMenuItem />
             <ActionBarPrimitive.ExportMarkdown asChild>
               <ActionBarMorePrimitive.Item className="aui-action-bar-more-item hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none select-none">
                 <DownloadIcon className="size-4" />
                 {t("chat.thread.exportMarkdown")}
               </ActionBarMorePrimitive.Item>
             </ActionBarPrimitive.ExportMarkdown>
+            <ConversationIdMenuItem conversationId={conversationId} />
           </ActionBarMorePrimitive.Content>
         </ActionBarMorePrimitive.Root>
       </div>
       <div className="flex items-center gap-1 ml-auto">
-        <MessageTiming />
-        <SingleTurnTokenUsage />
+        <TurnMetrics />
       </div>
     </ActionBarPrimitive.Root>
   );
@@ -1837,22 +2175,8 @@ const AssistantActionBar: FC = () => {
 
 const UserMessage: FC<{
   readOnly?: boolean;
-  shareMode?: boolean;
-  selectedShareMessageIds?: Set<number>;
-  backendMessageIdsByAuiId?: Map<string, number>;
-  onToggleShareMessage?: (messageId: number) => void;
   enableSkillDirectives?: boolean;
-}> = ({
-  readOnly = false,
-  shareMode = false,
-  selectedShareMessageIds,
-  backendMessageIdsByAuiId,
-  onToggleShareMessage,
-  enableSkillDirectives = false,
-}) => {
-  const { t } = useTranslation();
-  const auiMessageId = useAuiState((s) => String(s.message.id));
-  const backendMessageId = backendMessageIdsByAuiId?.get(auiMessageId);
+}> = ({ readOnly = false, enableSkillDirectives = false }) => {
   return (
     <MessagePrimitive.Root
       data-slot="aui_user-message-root"
@@ -1860,23 +2184,16 @@ const UserMessage: FC<{
       className="relative fade-in slide-in-from-bottom-1 animate-in mx-auto grid w-full max-w-(--thread-max-width) auto-rows-auto grid-cols-[minmax(72px,1fr)_auto] content-start gap-y-2 px-2 duration-150 [&:where(>*)]:col-start-2"
     >
       <MessageDateSeparator />
-      {shareMode && backendMessageId !== undefined && (
-        <label className="absolute left-2 top-1/2 z-10 flex -translate-y-1/2 cursor-pointer items-center justify-center">
-          <input
-            type="checkbox"
-            aria-label={t(
-              "chatInterface.selectShareMessages",
-              "请选择要分享的问答"
-            )}
-            checked={selectedShareMessageIds?.has(backendMessageId) ?? false}
-            onChange={() => onToggleShareMessage?.(backendMessageId)}
-          />
-        </label>
-      )}
       <div className="col-start-2 flex flex-col gap-2">
         <UserMessageAttachments />
 
-        <div className="aui-user-message-content-wrapper relative self-end inline-block min-w-0">
+        <div className="aui-user-message-content-wrapper group/user-message pointer-events-none flex min-w-0 max-w-full flex-col items-end self-end [&>.aui-user-message-content]:pointer-events-auto">
+          {/* Reply annotations ("add to chat") render as a compact badge
+              above the message text; data rides the structured metadata. */}
+          <MessageAnnotationCards className="pointer-events-auto mb-1.5" />
+          <div className="mb-4 flex empty:hidden">
+            <MessageTimestamp />
+          </div>
           <UserMessageBubble>
             <MessagePrimitive.Quote>
               {(quote) => <QuoteBlock {...quote} />}
@@ -1890,12 +2207,11 @@ const UserMessage: FC<{
             />
           </UserMessageBubble>
           {!readOnly && (
-            <div className="aui-user-action-bar-wrapper absolute top-1/2 left-0 -translate-x-full -translate-y-1/2 pr-2 peer-empty:hidden">
+            <div className="aui-user-action-bar-wrapper pointer-events-none flex w-full justify-end pt-1 opacity-0 group-hover/user-message:pointer-events-auto group-hover/user-message:opacity-100 group-focus-within/user-message:pointer-events-auto group-focus-within/user-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
               <UserActionBar />
             </div>
           )}
         </div>
-        <MessageTimestamp className="self-end" />
       </div>
 
       {!readOnly && (
@@ -1914,15 +2230,25 @@ const UserActionBar: FC = () => {
   return (
     <ActionBarPrimitive.Root
       hideWhenRunning
-      autohide="not-last"
-      className="aui-user-action-bar-root flex flex-col items-end"
+      autohide="never"
+      className="aui-user-action-bar-root flex items-center gap-1 text-muted-foreground"
     >
+      <ActionBarPrimitive.Copy asChild>
+        <TooltipIconButton tooltip={t("chat.thread.copy")}>
+          <AuiIf condition={(s) => s.message.isCopied}>
+            <CheckIcon className="size-3.5" />
+          </AuiIf>
+          <AuiIf condition={(s) => !s.message.isCopied}>
+            <CopyIcon className="size-3.5" />
+          </AuiIf>
+        </TooltipIconButton>
+      </ActionBarPrimitive.Copy>
       <ActionBarPrimitive.Edit asChild>
         <TooltipIconButton
           tooltip={t("chat.thread.edit")}
           className="aui-user-action-edit"
         >
-          <PencilIcon />
+          <PencilIcon className="size-3.5" />
         </TooltipIconButton>
       </ActionBarPrimitive.Edit>
     </ActionBarPrimitive.Root>
@@ -1934,7 +2260,7 @@ const UserActionBar: FC = () => {
  * detect the synthetic `isImage` flag on picture_web entries. The base shape
  * stays compatible with `@assistant-ui/react`'s `SourceMessagePartComponent`.
  */
-interface SourcePartLike {
+interface SourcePartLike extends SourceAttributes {
   type: "source";
   sourceType?: "url" | "document";
   url?: string;
@@ -1991,13 +2317,20 @@ const GlobalSearchImage: FC<{ source: SourcePartLike }> = ({ source }) => {
   );
 };
 
-/**
- * Trigger button rendered in place of the inline source chips. The actual
- * content is hidden until the user opens the side panel so a search run that
- * produced many sources doesn't push the assistant message around.
- */
-interface SourceGroupButtonProps {
-  indices: readonly number[];
+function getSearchThumbnailUrl(part: {
+  type: string;
+  image?: string;
+  name?: string;
+  data?: unknown;
+}): string | undefined {
+  if (part.type === "image") return part.image;
+  if (
+    part.type === "data" &&
+    part.name === INDEPENDENT_AIDP_THUMBNAIL_PART &&
+    typeof part.data === "string"
+  ) {
+    return part.data;
+  }
 }
 
 /**
@@ -2079,6 +2412,7 @@ const SubAgentGroupRenderer: FC<{
   const content = useAuiState((s) => s.message.content) as ReadonlyArray<{
     type?: string;
     metadata?: {
+      executionStatus?: "completed" | "failed" | "stopped";
       subagentId?: number | string;
       runId?: string;
       agentName?: string;
@@ -2141,6 +2475,9 @@ const SubAgentGroupRenderer: FC<{
 
   return (
     <SubAgentContainer
+      executionStatus={indices
+        .map((index) => content[index]?.metadata?.executionStatus)
+        .find((status) => status === "failed" || status === "stopped")}
       agentName={descriptor.agentName}
       depth={descriptor.depth}
       isRunning={descriptor.isRunning}
@@ -2153,60 +2490,13 @@ const SubAgentGroupRenderer: FC<{
   );
 };
 
-const SourceGroupButton: FC<SourceGroupButtonProps> = ({ indices }) => {
+const SearchResultsButton: FC = () => {
   const { t } = useTranslation();
-  // Subscribe to the current message so we can split the indices into image
-  // vs. regular sources — `useAuiState` re-runs the selector on every change,
-  // which keeps the counts accurate while a streaming run appends parts.
-  const content = useAuiState((s) => s.message.content) as ReadonlyArray<{
-    type?: string;
-    [key: string]: unknown;
-  }>;
-  const messageId = useAuiState((s) => s.message.id as string | undefined);
-
-  const { sources, images, total } = useMemo(() => {
-    const srcs: PanelSourceItem[] = [];
-    const imgs: PanelSourceItem[] = [];
-    const groupedSources = indices.flatMap((index) => {
-      const raw = content[index] as SourcePartLike | undefined;
-      return raw?.type === "source" ? [raw] : [];
-    });
-    const registryMessageId =
-      groupedSources.find((source) => source.messageId)?.messageId ?? messageId;
-    const registeredSources = registryMessageId
-      ? (searchSourcesRegistry.get(registryMessageId) ??
-        conversationSourcesRegistry.get(registryMessageId))
-      : undefined;
-    const displaySources: PanelSourceItem[] = registeredSources?.length
-      ? registeredSources.map((source) => ({
-          sourceType:
-            source.sourceType === "file" || source.sourceType === "document"
-              ? "document"
-              : "url",
-          url: source.url,
-          title: source.title,
-          text: source.text,
-          publishedDate: source.publishedDate,
-          filename: source.filename,
-          downloadUrl: source.downloadUrl,
-          objectName: source.objectName,
-          isImage: source.isImage,
-          citeIndex: source.citeIndex,
-          toolSign: source.toolSign,
-        }))
-      : groupedSources;
-    for (const item of displaySources) {
-      if (item.isImage) {
-        imgs.push(item);
-      } else {
-        srcs.push(item);
-      }
-    }
-    return { sources: srcs, images: imgs, total: srcs.length + imgs.length };
-  }, [content, indices, messageId]);
+  const { messageId, sources, images } = useMessageSources();
+  const total = sources.length + images.length;
 
   const { toggle, selection, isOpen } = useSourcesPanel();
-  const groupId = indices.length > 0 ? indices.join(",") : "default";
+  const groupId = "search-results";
   const isActive =
     isOpen &&
     selection !== null &&
@@ -2234,11 +2524,8 @@ const SourceGroupButton: FC<SourceGroupButtonProps> = ({ indices }) => {
         aria-pressed={isActive}
         className="aui-source-group-button inline-flex items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-accent/50"
       >
-        <span
-          aria-hidden
-          className="inline-flex items-center gap-1 text-muted-foreground"
-        >
-          <FileTextIcon className="size-3.5" />
+        <span className="inline-flex items-center gap-1 text-muted-foreground">
+          <FileTextIcon className="size-3.5" aria-hidden />
           {t("chat.thread.searchResults")}
         </span>
         <span className="text-foreground">

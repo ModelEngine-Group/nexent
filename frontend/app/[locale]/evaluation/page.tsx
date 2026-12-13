@@ -1,5 +1,15 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
-import { useState, useEffect, useRef, useCallback, type Key } from "react";
+import { hasRole } from "@/lib/roles";
+
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  type Key,
+  type ReactNode,
+} from "react";
 import {
   Tabs,
   Typography,
@@ -39,8 +49,14 @@ import {
 } from "lucide-react";
 import { API_ENDPOINTS } from "@/services/api";
 import { getAuthHeaders } from "@/lib/auth";
+import {
+  DEFAULT_EVALUATION_SET_FILE_SIZE_MB,
+  evaluationSetFileSizeToBytes,
+} from "@/const/agentEvaluation";
 import { useModelList } from "@/hooks/model/useModelList";
 import { useDeployment } from "@/components/providers/deploymentProvider";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { USER_ROLES } from "@/const/auth";
 import { getI18nErrorMessage } from "@/const/errorMessageI18n";
 import {
   buildEvaluationTaskQuery,
@@ -49,6 +65,65 @@ import {
 } from "@/lib/evaluationTaskFilters";
 import AnnotationLabels from "./components/AnnotationLabels";
 const { Text, Title } = Typography;
+
+// Roles allowed to delete ANY evaluation run. Mirrors the backend's
+// CAN_EDIT_ALL_USER_ROLES (backend/consts/const.py); all other roles can
+// only delete runs they created themselves.
+const EVALUATION_DELETE_ALL_ROLES = new Set<string>([
+  USER_ROLES.SU,
+  USER_ROLES.ADMIN,
+  USER_ROLES.ASSET_OWNER,
+]);
+
+/**
+ * A required `expected` input means the evaluator grades against a reference
+ * answer. Code evaluators may declare it without using it, so the input
+ * declaration is the only signal considered here.
+ */
+type EvaluatorInputField = {
+  name?: string;
+  required?: boolean;
+};
+
+function evaluatorRequiresExpectedAnswer(
+  evaluator: { input_fields?: EvaluatorInputField[] | null } | null | undefined
+): boolean {
+  const fields = evaluator?.input_fields;
+  return (
+    Array.isArray(fields) &&
+    fields.some((field) => field.name === "expected" && field.required === true)
+  );
+}
+
+/**
+ * Fire a body-less mutating request (DELETE / POST) and surface backend
+ * errors as a toast. Returns true only on success so callers can skip
+ * their success path (local row removal / list refresh).
+ */
+async function requestWithErrorToast(
+  url: string,
+  method: "DELETE" | "POST",
+  failKey: string,
+  t: (key: string) => string,
+  message: { error: (content: ReactNode) => void }
+): Promise<boolean> {
+  try {
+    const resp = await fetch(url, { method, headers: getAuthHeaders() });
+    if (!resp.ok) {
+      const d = await resp.json().catch(() => ({}));
+      message.error(
+        d.code
+          ? getI18nErrorMessage(d.code, t)
+          : d.detail || d.message || t(failKey)
+      );
+      return false;
+    }
+    return true;
+  } catch {
+    message.error(t(failKey));
+    return false;
+  }
+}
 
 function useList(url: string) {
   /**
@@ -88,7 +163,7 @@ function RunsTab() {
   const { t, i18n } = useTranslation("common");
   const { message } = App.useApp();
   const currentLang = (i18n.language || "zh").startsWith("zh") ? "zh" : "en";
-  const [agents] = useList("/api/agent/published_list");
+  const [agents] = useList(API_ENDPOINTS.agent.publishedList);
 
   // ── Top-level list state ──────────────────────────────────────────────
   // An empty selection represents all agents. A detail-page link may provide
@@ -100,6 +175,14 @@ function RunsTab() {
   const { availableLlmModels } = useModelList();
   const [evalSets, setEvalSets] = useState<any[]>([]);
   const [evaluators, setEvaluators] = useState<any[]>([]);
+
+  // The backend rejects DELETE for non-creators outside the admin-like
+  // roles (error 160208), so hide the delete button for those users
+  // instead of letting them hit the rejection.
+  const { user } = useAuthorizationContext();
+  const canDeleteRun = (r: any) =>
+    (user?.id != null && r?.created_by === user.id) ||
+    hasRole(user, ...EVALUATION_DELETE_ALL_ROLES);
 
   // ── Drawer (create-evaluation form) state ─────────────────────────────
   // Short variable names intentionally match the drawer inputs one-to-one:
@@ -152,7 +235,7 @@ function RunsTab() {
       .then((d) => setEvaluators(d.data || []));
   };
   const refreshEvalSets = () => {
-    fetch("/api/evaluation-sets", { headers: getAuthHeaders() })
+    fetch(API_ENDPOINTS.evaluationSets.list, { headers: getAuthHeaders() })
       .then((r) => r.json())
       .then((d) => setEvalSets(d.data || d.items || []));
   };
@@ -345,33 +428,57 @@ function RunsTab() {
               }
             />
           </Tooltip>
-          <Popconfirm
-            title={t("agentEvaluation.deleteConfirm")}
-            onConfirm={async () => {
-              await fetch(
-                API_ENDPOINTS.agentEvaluations.delete(r.agent_evaluation_id),
-                { method: "DELETE", headers: getAuthHeaders() }
-              );
-              setRuns((prev) =>
-                prev.filter(
-                  (x) => x.agent_evaluation_id !== r.agent_evaluation_id
-                )
-              );
-            }}
-          >
-            <Tooltip title={t("agentEvaluation.delete")}>
-              <Button
-                type="link"
-                size="small"
-                danger
-                icon={<Trash2 className="size-3.5" />}
-              />
-            </Tooltip>
-          </Popconfirm>
+          {canDeleteRun(r) && (
+            <Popconfirm
+              title={t("agentEvaluation.deleteConfirm")}
+              onConfirm={async () => {
+                const ok = await requestWithErrorToast(
+                  API_ENDPOINTS.agentEvaluations.delete(r.agent_evaluation_id),
+                  "DELETE",
+                  "agentEvaluation.message.deleteRunFailed",
+                  t,
+                  message
+                );
+                if (ok) {
+                  setRuns((prev) =>
+                    prev.filter(
+                      (x) => x.agent_evaluation_id !== r.agent_evaluation_id
+                    )
+                  );
+                }
+              }}
+            >
+              <Tooltip title={t("agentEvaluation.delete")}>
+                <Button
+                  type="link"
+                  size="small"
+                  danger
+                  icon={<Trash2 className="size-3.5" />}
+                />
+              </Tooltip>
+            </Popconfirm>
+          )}
         </Space>
       ),
     },
   ];
+
+  // no_set mode generates questions only, so evaluators that need a golden
+  // answer stay visible but disabled, after the selectable ones.
+  const publishedEvaluators = evaluators.filter(
+    (e) => e.status === "PUBLISHED"
+  );
+  const evaluatorOptions =
+    evalMode === "no_set"
+      ? [
+          ...publishedEvaluators.filter(
+            (e) => !evaluatorRequiresExpectedAnswer(e)
+          ),
+          ...publishedEvaluators.filter((e) =>
+            evaluatorRequiresExpectedAnswer(e)
+          ),
+        ]
+      : publishedEvaluators;
 
   return (
     <div>
@@ -480,6 +587,11 @@ function RunsTab() {
                   </Text>
                   <Select
                     showSearch
+                    filterOption={(input, option) =>
+                      String(option?.label || "")
+                        .toLowerCase()
+                        .includes(input.toLowerCase())
+                    }
                     status={errors.a ? "error" : undefined}
                     value={sA}
                     onChange={(v) => {
@@ -487,7 +599,7 @@ function RunsTab() {
                       setAVer(null);
                       setAgentVersions([]);
                       setErrors((e) => ({ ...e, a: false }));
-                      fetch(`/api/agent/${v}/versions`, {
+                      fetch(API_ENDPOINTS.agent.versions.list(Number(v)), {
                         headers: getAuthHeaders(),
                       })
                         .then((r) => r.json())
@@ -589,6 +701,11 @@ function RunsTab() {
               }
             >
               <Flex vertical gap={8}>
+                {evalMode === "no_set" && (
+                  <Text type="secondary" className="text-xs">
+                    {t("agentEvaluation.noSetEvaluatorHint")}
+                  </Text>
+                )}
                 <Select
                   mode="multiple"
                   maxCount={5}
@@ -614,9 +731,9 @@ function RunsTab() {
                     });
                     setMappings(newM);
                   }}
-                  options={evaluators
-                    .filter((e: any) => e.status === "PUBLISHED")
-                    .map((e: any) => ({
+                  options={evaluatorOptions.map((e) => {
+                    const needsExpected = evaluatorRequiresExpectedAnswer(e);
+                    return {
                       label:
                         currentLang === "en"
                           ? e.name_en || e.name
@@ -626,10 +743,34 @@ function RunsTab() {
                         currentLang === "en"
                           ? e.description_en || e.description || ""
                           : e.description || e.description_en || "",
-                    }))}
+                      needsExpected,
+                      disabled: evalMode === "no_set" && needsExpected,
+                    };
+                  })}
                   optionRender={(opt: any) => (
                     <Flex vertical gap={2}>
-                      <Text strong>{opt.label}</Text>
+                      <Flex align="center" gap={6} wrap>
+                        <Text
+                          strong
+                          type={opt.data.disabled ? "secondary" : undefined}
+                        >
+                          {opt.label}
+                        </Text>
+                        {evalMode === "no_set" && (
+                          <Tag
+                            color={
+                              opt.data.needsExpected ? "default" : "success"
+                            }
+                            style={{ margin: 0 }}
+                          >
+                            {opt.data.needsExpected
+                              ? t("agentEvaluation.evaluatorRequiresExpected")
+                              : t(
+                                  "agentEvaluation.evaluatorNoExpectedRequired"
+                                )}
+                          </Tag>
+                        )}
+                      </Flex>
                       {opt.data.desc && (
                         <Text
                           type="secondary"
@@ -678,7 +819,7 @@ function RunsTab() {
                     let q = trialQuery;
                     if (!q && sS) {
                       const r = await fetch(
-                        `/api/evaluation-sets/${sS}/cases?limit=1`,
+                        `${API_ENDPOINTS.evaluationSets.cases(sS)}?limit=1`,
                         { headers: getAuthHeaders() }
                       );
                       const d = await r.json();
@@ -705,7 +846,7 @@ function RunsTab() {
                         b.field_mappings = mappings;
                       }
                       const r = await fetch(
-                        "/api/agent-evaluations/trial-run",
+                        API_ENDPOINTS.agentEvaluations.trialRun,
                         {
                           method: "POST",
                           headers: {
@@ -716,8 +857,17 @@ function RunsTab() {
                         }
                       );
                       const d = await r.json();
+                      if (!r.ok) {
+                        message.error(
+                          d?.message ||
+                            d?.detail ||
+                            t("agentEvaluation.trialFailed")
+                        );
+                        return;
+                      }
                       setTrialResult(d.data || d);
                     } catch {
+                      message.error(t("agentEvaluation.trialFailed"));
                     } finally {
                       setTrialRunning(false);
                     }
@@ -848,6 +998,16 @@ function EvaluatorsTab() {
   const { message } = App.useApp();
   const currentLang = (i18n.language || "zh").startsWith("zh") ? "zh" : "en";
   const [evaluators, refreshEval] = useList(API_ENDPOINTS.evaluators.list);
+  // Shared by the table and card views; a failed delete keeps its row data
+  // out of the UI anyway because the refresh re-syncs from the server.
+  const deleteEvaluator = (evaluatorId: number) =>
+    requestWithErrorToast(
+      API_ENDPOINTS.evaluators.delete(evaluatorId),
+      "DELETE",
+      "agentEvaluation.deleteFailed",
+      t,
+      message
+    ).then(() => refreshEval());
   const { availableLlmModels } = useModelList();
   const [agents] = useList(API_ENDPOINTS.agent.list);
   const [drawer, setDrawer] = useState(false);
@@ -918,7 +1078,7 @@ function EvaluatorsTab() {
   const fetchVersions = async (evaluatorId: number) => {
     setVersionBusy(true);
     try {
-      const r = await fetch(`/api/evaluators/${evaluatorId}/versions`, {
+      const r = await fetch(API_ENDPOINTS.evaluators.versions(evaluatorId), {
         headers: getAuthHeaders(),
       });
       const d = await r.json();
@@ -931,7 +1091,10 @@ function EvaluatorsTab() {
     setVersionBusy(true);
     try {
       await fetch(
-        `/api/evaluators/${versionEval?.evaluator_id}/versions/${versionId}/restore`,
+        API_ENDPOINTS.evaluators.restoreVersion(
+          Number(versionEval?.evaluator_id),
+          versionId
+        ),
         { method: "POST", headers: getAuthHeaders() }
       );
       await fetchVersions(versionEval.evaluator_id);
@@ -946,7 +1109,10 @@ function EvaluatorsTab() {
     setVersionBusy(true);
     try {
       await fetch(
-        `/api/evaluators/${versionEval?.evaluator_id}/versions/${versionId}`,
+        API_ENDPOINTS.evaluators.version(
+          Number(versionEval?.evaluator_id),
+          versionId
+        ),
         { method: "DELETE", headers: getAuthHeaders() }
       );
       await fetchVersions(versionEval.evaluator_id);
@@ -1082,13 +1248,7 @@ function EvaluatorsTab() {
           )}
           <Popconfirm
             title={t("agentEvaluation.deleteConfirm")}
-            onConfirm={async () => {
-              await fetch(API_ENDPOINTS.evaluators.delete(e.evaluator_id), {
-                method: "DELETE",
-                headers: getAuthHeaders(),
-              });
-              refreshEval();
-            }}
+            onConfirm={() => deleteEvaluator(e.evaluator_id)}
           >
             <Tooltip title={t("agentEvaluation.delete")}>
               <Button
@@ -1147,8 +1307,7 @@ function EvaluatorsTab() {
       formData.append("file", file);
       const resp = await fetch(API_ENDPOINTS.evaluators.import, {
         method: "POST",
-        // 不设 Content-Type：multipart 需由浏览器自动生成 boundary；
-        // Authorization 已由 server.js 代理根据 cookie 自动注入。
+        // The browser sets the multipart boundary and sends its session cookie to Gateway.
         headers: { "User-Agent": "AgentFrontEnd/1.0" },
         body: formData,
       });
@@ -1331,13 +1490,7 @@ function EvaluatorsTab() {
                     />
                     <Popconfirm
                       title={t("agentEvaluation.deleteConfirm")}
-                      onConfirm={async () => {
-                        await fetch(
-                          API_ENDPOINTS.evaluators.delete(e.evaluator_id),
-                          { method: "DELETE", headers: getAuthHeaders() }
-                        );
-                        refreshEval();
-                      }}
+                      onConfirm={() => deleteEvaluator(e.evaluator_id)}
                     >
                       <Button
                         type="text"
@@ -1351,11 +1504,14 @@ function EvaluatorsTab() {
                         type="link"
                         size="small"
                         onClick={async () => {
-                          await fetch(
+                          const ok = await requestWithErrorToast(
                             API_ENDPOINTS.evaluators.publish(e.evaluator_id),
-                            { method: "POST", headers: getAuthHeaders() }
+                            "POST",
+                            "agentEvaluation.publishFailed",
+                            t,
+                            message
                           );
-                          refreshEval();
+                          if (ok) refreshEval();
                         }}
                       >
                         {t("agentEvaluation.publish")}
@@ -1431,47 +1587,61 @@ function EvaluatorsTab() {
                 </Flex>
               }
             >
-              <Flex vertical gap={8}>
+              <Flex vertical gap={4}>
                 <Text className="text-xs" type="secondary">
                   {t("agentEvaluation.evaluatorAiGenHint")}
                 </Text>
                 <Input.TextArea
                   rows={3}
                   maxLength={500}
-                  showCount
+                  aria-describedby="evaluator-generation-description-count"
                   value={genDesc}
                   onChange={(e) => setGenDesc(e.target.value)}
                   placeholder={t("agentEvaluation.evaluatorAiGenPlaceholder")}
                 />
-                <Flex gap={8} align="center" wrap>
-                  <Text className="text-xs" style={{ whiteSpace: "nowrap" }}>
-                    {t("agentEvaluation.aiGenModel")}
-                  </Text>
-                  <Select
-                    style={{ width: 200 }}
-                    value={genModel}
-                    onChange={setGenModel}
-                    options={availableLlmModels.map((m) => ({
-                      label: m.displayName || m.name,
-                      value: m.id,
-                    }))}
-                  />
-                  <Text className="text-xs" style={{ whiteSpace: "nowrap" }}>
-                    {t("agentEvaluation.aiGenAgent")}
-                  </Text>
-                  <Select
-                    style={{ width: 180 }}
-                    value={genAgent}
-                    onChange={setGenAgent}
-                    allowClear
-                    placeholder={t("agentEvaluation.genSelectAgent")}
-                    options={agents.map((a: any) => ({
-                      label: a.display_name || a.name,
-                      value: a.agent_id,
-                    }))}
-                  />
+                <Text
+                  id="evaluator-generation-description-count"
+                  className="block min-h-4 text-right text-xs leading-4"
+                  type="secondary"
+                >
+                  {genDesc.length} / 500
+                </Text>
+                <div className="-mt-1 flex flex-wrap items-end gap-2">
+                  <Flex align="center" gap={6} className="min-w-[180px] flex-1">
+                    <Text className="shrink-0 text-xs">
+                      {t("agentEvaluation.aiGenModel")}
+                    </Text>
+                    <Select
+                      style={{ minWidth: 0, flex: 1 }}
+                      aria-label={t("agentEvaluation.aiGenModel")}
+                      value={genModel}
+                      onChange={setGenModel}
+                      options={availableLlmModels.map((m) => ({
+                        label: m.displayName || m.name,
+                        value: m.id,
+                      }))}
+                    />
+                  </Flex>
+                  <Flex align="center" gap={6} className="min-w-[180px] flex-1">
+                    <Text className="shrink-0 text-xs">
+                      {t("agentEvaluation.aiGenAgent")}
+                    </Text>
+                    <Select
+                      style={{ minWidth: 0, flex: 1 }}
+                      aria-label={t("agentEvaluation.aiGenAgent")}
+                      value={genAgent}
+                      onChange={setGenAgent}
+                      allowClear
+                      placeholder={t("agentEvaluation.genSelectAgent")}
+                      options={agents.map((a: any) => ({
+                        label: a.display_name || a.name,
+                        value: a.agent_id,
+                      }))}
+                    />
+                  </Flex>
                   <Button
                     type="primary"
+                    className="shrink-0"
                     icon={<Zap className="size-4" />}
                     loading={busy}
                     onClick={async () => {
@@ -1524,7 +1694,7 @@ function EvaluatorsTab() {
                   >
                     {t("agentEvaluation.aiGenerate")}
                   </Button>
-                </Flex>
+                </div>
               </Flex>
             </Card>
             {/* Manual edit section */}
@@ -2000,7 +2170,12 @@ function SetsTab() {
   const [ulDesc, setUlDesc] = useState("");
   const [ulFile, setUlFile] = useState<File | null>(null);
   const [fileErr, setFileErr] = useState("");
+  const [evaluationFileSizeMb, setEvaluationFileSizeMb] = useState(
+    DEFAULT_EVALUATION_SET_FILE_SIZE_MB
+  );
   const fileRef = useRef<HTMLInputElement>(null);
+  const evaluationFileSizeBytes =
+    evaluationSetFileSizeToBytes(evaluationFileSizeMb);
 
   const validateFile = (file: File) => {
     const ext = file.name.split(".").pop()?.toLowerCase();
@@ -2008,8 +2183,12 @@ function SetsTab() {
       setFileErr(t("agentEvaluation.uploadFileInvalid"));
       return false;
     }
-    if (file.size > 20 * 1024 * 1024) {
-      setFileErr(t("agentEvaluation.uploadFileTooBig"));
+    if (file.size > evaluationFileSizeBytes) {
+      setFileErr(
+        t("agentEvaluation.uploadFileTooBig", {
+          limit: evaluationFileSizeMb,
+        })
+      );
       return false;
     }
     setFileErr("");
@@ -2030,7 +2209,7 @@ function SetsTab() {
   );
   const { availableLlmModels } = useModelList();
   const { enableAidpKnowledge } = useDeployment();
-  const [agentList] = useList("/api/agent/published_list");
+  const [agentList] = useList(API_ENDPOINTS.agent.publishedList);
   useEffect(() => {
     if (!genSetModel && availableLlmModels.length > 0)
       setGenSetModel(availableLlmModels[0].id);
@@ -2046,7 +2225,7 @@ function SetsTab() {
         let hasMore = true;
         while (hasMore && page <= 10) {
           const resp = await fetch(
-            `/api/aidp-mgmt/knowledge-bases?page=${page}&page_size=100`,
+            `${API_ENDPOINTS.aidpMgmt.knowledgeBases}?page=${page}&page_size=100`,
             { headers: getAuthHeaders() }
           );
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -2064,9 +2243,12 @@ function SetsTab() {
             }))
         );
       } else {
-        const resp = await fetch("/api/indices?include_stats=true", {
-          headers: getAuthHeaders(),
-        });
+        const resp = await fetch(
+          `${API_ENDPOINTS.knowledgeBase.indices}?include_stats=true`,
+          {
+            headers: getAuthHeaders(),
+          }
+        );
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
         const info = data.indices_info || [];
@@ -2097,11 +2279,29 @@ function SetsTab() {
   const SET_CASE_PAGE_SIZE = 10;
 
   const refreshSets = () =>
-    fetch("/api/evaluation-sets", { headers: getAuthHeaders() })
+    fetch(API_ENDPOINTS.evaluationSets.list, { headers: getAuthHeaders() })
       .then((r) => r.json())
       .then((d) => {
         setSets(d.data || d.items || []);
       });
+
+  useEffect(() => {
+    let active = true;
+    fetch(API_ENDPOINTS.evaluationSets.config, { headers: getAuthHeaders() })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload) => {
+        const configuredLimit = Number(payload?.data?.max_file_size_mb);
+        if (active && Number.isFinite(configuredLimit) && configuredLimit > 0) {
+          setEvaluationFileSizeMb(configuredLimit);
+        }
+      })
+      .catch(() => {
+        // Keep the backend default fallback when the config endpoint is unavailable.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     setLoading(true);
@@ -2119,7 +2319,7 @@ function SetsTab() {
   const loadSetCasesPage = async (setId: number, page: number, q?: string) => {
     const sq = q ?? setCaseQuery;
     const offset = (page - 1) * SET_CASE_PAGE_SIZE;
-    let url = `/api/evaluation-sets/${setId}/cases?limit=${SET_CASE_PAGE_SIZE}&offset=${offset}`;
+    let url = `${API_ENDPOINTS.evaluationSets.cases(setId)}?limit=${SET_CASE_PAGE_SIZE}&offset=${offset}`;
     if (sq) url += `&query=${encodeURIComponent(sq)}`;
     const r = await fetch(url, { headers: getAuthHeaders() });
     const d = await r.json();
@@ -2283,7 +2483,7 @@ function SetsTab() {
     if (!newQ.trim() || !newA.trim()) return;
     try {
       const r = await fetch(
-        `/api/evaluation-sets/${detailSet.evaluation_set_id}/cases`,
+        API_ENDPOINTS.evaluationSets.cases(detailSet.evaluation_set_id),
         {
           method: "POST",
           headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
@@ -2318,7 +2518,10 @@ function SetsTab() {
     const c = editingCase;
     try {
       const r = await fetch(
-        `/api/evaluation-sets/${detailSet.evaluation_set_id}/cases/${c.evaluation_set_case_id}`,
+        API_ENDPOINTS.evaluationSets.case(
+          detailSet.evaluation_set_id,
+          c.evaluation_set_case_id
+        ),
         {
           method: "PUT",
           headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
@@ -2616,7 +2819,10 @@ function SetsTab() {
               onConfirm={async () => {
                 try {
                   const resp = await fetch(
-                    `/api/evaluation-sets/${detailSet.evaluation_set_id}/cases/${r.evaluation_set_case_id}`,
+                    API_ENDPOINTS.evaluationSets.case(
+                      detailSet.evaluation_set_id,
+                      r.evaluation_set_case_id
+                    ),
                     { method: "DELETE", headers: getAuthHeaders() }
                   );
                   if (!resp.ok) {
@@ -2697,7 +2903,9 @@ function SetsTab() {
               {t("agentEvaluation.uploadSetFile")} <Text type="danger">*</Text>
             </Text>
             <Text className="text-xs" type="secondary">
-              {t("agentEvaluation.uploadSetHint")}
+              {t("agentEvaluation.uploadSetHint", {
+                maxSizeMb: evaluationFileSizeMb,
+              })}
             </Text>
             <div
               style={{
@@ -2801,6 +3009,14 @@ function SetsTab() {
                     refreshSets();
                   } else {
                     const d = await r.json();
+                    if (String(d?.code) === "000403") {
+                      setFileErr(
+                        t("agentEvaluation.uploadFileTooBig", {
+                          limit: d?.details?.limit_mb ?? evaluationFileSizeMb,
+                        })
+                      );
+                      return;
+                    }
                     const arrayDetail = Array.isArray(d?.detail)
                       ? d.detail
                           .map(
@@ -2809,7 +3025,9 @@ function SetsTab() {
                           .join("; ")
                       : t("agentEvaluation.uploadErrorFormat");
                     const msg =
-                      typeof d?.detail === "string" ? d.detail : arrayDetail;
+                      typeof d?.detail === "string"
+                        ? d.detail
+                        : d?.message || arrayDetail;
                     setFileErr(msg);
                   }
                 } catch {
@@ -2853,6 +3071,11 @@ function SetsTab() {
                   <Select
                     allowClear
                     showSearch
+                    filterOption={(input, option) =>
+                      String(option?.label || "")
+                        .toLowerCase()
+                        .includes(input.toLowerCase())
+                    }
                     placeholder={t("agentEvaluation.genSelectExistingSet")}
                     value={genTargetSetId}
                     onChange={(v) => {
@@ -3050,7 +3273,7 @@ function SetsTab() {
                       if (genSetDesc) body.set_description = genSetDesc;
                     }
                     const r = await fetch(
-                      "/api/evaluation-sets/generate-cases-async",
+                      API_ENDPOINTS.evaluationSets.generateCases,
                       {
                         method: "POST",
                         headers: {
@@ -3071,11 +3294,16 @@ function SetsTab() {
                       setGenTargetSetId(undefined);
                       refreshSets();
                     } else {
-                      // Backend errors carry {code, message, details}; read
-                      // the real reason instead of a generic fallback.
-                      message.error(
-                        d?.message || t("agentEvaluation.createFailedShort")
-                      );
+                      const errorMessage =
+                        String(d?.code) === "000403"
+                          ? t("agentEvaluation.uploadFileTooBig", {
+                              limit:
+                                d?.details?.limit_mb ?? evaluationFileSizeMb,
+                            })
+                          : d?.detail ||
+                            d?.message ||
+                            t("agentEvaluation.createFailedShort");
+                      message.error(errorMessage);
                     }
                   } catch {
                   } finally {
@@ -3113,7 +3341,9 @@ function SetsTab() {
                   setBatchDeleting(true);
                   try {
                     const resp = await fetch(
-                      `/api/evaluation-sets/${detailSet.evaluation_set_id}/cases/batch-delete`,
+                      API_ENDPOINTS.evaluationSets.casesBatchDelete(
+                        detailSet.evaluation_set_id
+                      ),
                       {
                         method: "POST",
                         headers: {

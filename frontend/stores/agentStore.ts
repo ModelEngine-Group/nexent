@@ -1,6 +1,9 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { create } from "zustand";
 
 import { safeStringify } from "@/lib/utils";
+import { queryClient } from "@/lib/queryClient";
 import {
   searchToolConfig,
   updateAgentInfo,
@@ -31,17 +34,14 @@ export type AgentDraft = Pick<
   | "provide_run_summary"
   | "allow_chat_metadata"
   | "enable_protocol_repair_retry"
+  | "enable_memory"
   | "enable_context_manager"
   | "is_a2a"
   | "verification_config"
   | "tools"
-  | "duty_prompt"
-  | "constraint_prompt"
-  | "few_shots_prompt"
+  | "prompt"
   | "business_logic_model_name"
   | "business_logic_model_id"
-  | "prompt_template_id"
-  | "prompt_template_name"
   | "sub_agent_id_list"
   | "sub_agent_relations"
   | "external_sub_agent_id_list"
@@ -58,6 +58,11 @@ export interface AgentSaveTask {
   patch: AgentDraftPatch;
   source?: "user" | "automatic-model-reconciliation";
   signature?: string;
+  collaborators?: {
+    expected: { agent_id: number; version_no: number | null }[];
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  };
 }
 
 export interface PersistedResourceBindings {
@@ -69,8 +74,10 @@ interface AgentStoreState {
   agentId: number | null;
   currentAgentId: number | null;
   isReadOnly: boolean;
+  promptsHidden: boolean;
   editedAgent: AgentDraft | null;
   savedAgent: AgentDraft | null;
+  lastSavedAt: number | null;
   serverSnapshotRevision: number;
   queue: AgentSaveTask[];
   isGenerating: boolean;
@@ -93,7 +100,12 @@ interface AgentStoreState {
   updateSubAgentRelations: (
     relations: AgentDraft["sub_agent_relations"]
   ) => void;
+  saveCollaborators: (
+    expected: NonNullable<AgentDraft["sub_agent_relations"]>,
+    relations: NonNullable<AgentDraft["sub_agent_relations"]>
+  ) => Promise<void>;
   updateExternalSubAgentIds: (ids: number[]) => void;
+  applyPersistedExternalSubAgentIds: (agentId: number, ids: number[]) => void;
   setDefaultLlmConfig: (
     config: { id: number | null; name: string; displayName: string } | null
   ) => void;
@@ -124,18 +136,15 @@ const toDraft = (agent: Agent): AgentDraft => ({
   provide_run_summary: agent.provide_run_summary,
   allow_chat_metadata: agent.allow_chat_metadata ?? false,
   enable_protocol_repair_retry: agent.enable_protocol_repair_retry ?? false,
+  enable_memory: agent.enable_memory ?? true,
   enable_context_manager: agent.enable_context_manager,
   is_a2a: agent.is_a2a,
   verification_config: agent.verification_config,
   tools: [...(agent.tools || [])],
   skills: [...(agent.skills || [])],
-  duty_prompt: agent.duty_prompt || "",
-  constraint_prompt: agent.constraint_prompt || "",
-  few_shots_prompt: agent.few_shots_prompt || "",
+  prompt: agent.prompt || "",
   business_logic_model_name: agent.business_logic_model_name || "",
   business_logic_model_id: agent.business_logic_model_id || 0,
-  prompt_template_id: agent.prompt_template_id ?? 0,
-  prompt_template_name: agent.prompt_template_name || "system_default",
   sub_agent_id_list: agent.sub_agent_id_list || [],
   sub_agent_relations: agent.sub_agent_relations || [],
   external_sub_agent_id_list: agent.external_sub_agent_id_list || [],
@@ -297,6 +306,9 @@ const toAgentPayload = (agentId: number, patch: AgentDraftPatch) => ({
   ...(patch.allow_chat_metadata !== undefined
     ? { allow_chat_metadata: patch.allow_chat_metadata }
     : {}),
+  ...(patch.enable_memory !== undefined
+    ? { enable_memory: patch.enable_memory }
+    : {}),
   ...(patch.enable_protocol_repair_retry !== undefined
     ? { enable_protocol_repair_retry: patch.enable_protocol_repair_retry }
     : {}),
@@ -313,21 +325,7 @@ const toAgentPayload = (agentId: number, patch: AgentDraftPatch) => ({
   ...(patch.business_logic_model_id !== undefined
     ? { business_logic_model_id: patch.business_logic_model_id }
     : {}),
-  ...(patch.prompt_template_id !== undefined
-    ? { prompt_template_id: patch.prompt_template_id }
-    : {}),
-  ...(patch.prompt_template_name !== undefined
-    ? { prompt_template_name: patch.prompt_template_name }
-    : {}),
-  ...(patch.duty_prompt !== undefined
-    ? { duty_prompt: patch.duty_prompt }
-    : {}),
-  ...(patch.constraint_prompt !== undefined
-    ? { constraint_prompt: patch.constraint_prompt }
-    : {}),
-  ...(patch.few_shots_prompt !== undefined
-    ? { few_shots_prompt: patch.few_shots_prompt }
-    : {}),
+  ...(patch.prompt !== undefined ? { prompt: patch.prompt } : {}),
   ...(patch.tools !== undefined
     ? {
         enabled_tool_ids: patch.tools
@@ -485,11 +483,20 @@ async function processSaveQueue(): Promise<void> {
 
       try {
         const result = await updateAgentInfo(
-          toAgentPayload(task.agentId, task.patch)
+          task.collaborators
+            ? {
+                agent_id: task.agentId,
+                related_agents: (task.patch.sub_agent_relations ?? []).map(
+                  ({ agent_id, version_no }) => ({ agent_id, version_no })
+                ),
+                expected_related_agents: task.collaborators.expected,
+              }
+            : toAgentPayload(task.agentId, task.patch)
         );
         if (!result.success) {
           throw result.error ?? new Error(result.message);
         }
+        void queryClient.invalidateQueries({ queryKey: ["agents"] });
 
         const savedAgent = useAgentStore.getState().savedAgent;
         if (task.patch.tools !== undefined) {
@@ -507,18 +514,28 @@ async function processSaveQueue(): Promise<void> {
 
         saveQueue = saveQueue.slice(1);
         useAgentStore.setState((state) => ({
+          ...(task.collaborators
+            ? { editedAgent: mergeDraft(state.editedAgent, task.patch) }
+            : {}),
           savedAgent: mergeDraft(state.savedAgent, task.patch),
+          lastSavedAt: Date.now(),
           lastSaveFailed:
             drainHadFailure || saveQueue.length > 0
               ? state.lastSaveFailed
               : false,
         }));
+        task.collaborators?.resolve();
       } catch (error) {
-        drainHadFailure = true;
         const currentState = useAgentStore.getState();
         if (currentState.agentId !== task.agentId || saveQueue[0] !== task) {
           return;
         }
+        if (task.collaborators) {
+          saveQueue = saveQueue.slice(1);
+          task.collaborators.reject(error);
+          continue;
+        }
+        drainHadFailure = true;
 
         if (
           task.source === "automatic-model-reconciliation" &&
@@ -530,14 +547,15 @@ async function processSaveQueue(): Promise<void> {
         saveQueue = saveQueue.slice(1);
         useAgentStore.setState((state) => ({
           editedAgent: mergeDraft(
-            applyQueuedPatches(state.savedAgent, saveQueue),
+            applyQueuedPatches(
+              state.savedAgent,
+              saveQueue.filter((entry) => !entry.collaborators)
+            ),
             pendingDraftPatch
           ),
           lastSaveFailed: true,
           saveError:
-            error instanceof Error
-              ? error
-              : "Failed to save agent changes",
+            error instanceof Error ? error : "Failed to save agent changes",
         }));
       }
     }
@@ -591,8 +609,10 @@ export const useAgentStore = create<AgentStoreState>((set) => {
     agentId: null,
     currentAgentId: null,
     isReadOnly: true,
+    promptsHidden: false,
     editedAgent: null,
     savedAgent: null,
+    lastSavedAt: null,
     serverSnapshotRevision: 0,
     queue: [],
     isGenerating: false,
@@ -602,6 +622,9 @@ export const useAgentStore = create<AgentStoreState>((set) => {
 
     initialize: (agent) => {
       clearPendingDraftSave();
+      saveQueue.forEach((task) =>
+        task.collaborators?.reject(new Error("Agent changed"))
+      );
       saveQueue = [];
       const agentId = Number(agent.id);
       const draft = toDraft(agent);
@@ -609,8 +632,10 @@ export const useAgentStore = create<AgentStoreState>((set) => {
         agentId,
         currentAgentId: agentId,
         isReadOnly: agent.permission === "READ_ONLY",
+        promptsHidden: agent.prompts_hidden === true,
         editedAgent: cloneDraft(draft),
         savedAgent: cloneDraft(draft),
+        lastSavedAt: null,
         serverSnapshotRevision: state.serverSnapshotRevision + 1,
         isGenerating: false,
         saveError: null,
@@ -682,8 +707,53 @@ export const useAgentStore = create<AgentStoreState>((set) => {
     updateSubAgentIds: (sub_agent_id_list) => enqueue({ sub_agent_id_list }),
     updateSubAgentRelations: (sub_agent_relations) =>
       enqueue({ sub_agent_relations }),
+    saveCollaborators: (expected, relations) => {
+      const state = useAgentStore.getState();
+      if (state.agentId === null || state.isReadOnly) {
+        return Promise.reject(new Error("Agent cannot be edited"));
+      }
+      state.flushDraft();
+      const agentId = state.agentId;
+      return new Promise((resolve, reject) => {
+        saveQueue = [
+          ...saveQueue,
+          {
+            agentId,
+            patch: {
+              sub_agent_id_list: relations.map((relation) => relation.agent_id),
+              sub_agent_relations: relations,
+            },
+            collaborators: {
+              expected: expected.map(({ agent_id, version_no }) => ({
+                agent_id,
+                version_no,
+              })),
+              resolve,
+              reject,
+            },
+          },
+        ];
+        void processSaveQueue();
+      });
+    },
     updateExternalSubAgentIds: (external_sub_agent_id_list) =>
       enqueue({ external_sub_agent_id_list }),
+    applyPersistedExternalSubAgentIds: (agentId, external_sub_agent_id_list) =>
+      set((state) => {
+        if (
+          state.agentId !== agentId ||
+          state.currentAgentId !== agentId ||
+          !state.editedAgent ||
+          !state.savedAgent
+        ) {
+          return state;
+        }
+        const patch = { external_sub_agent_id_list };
+        return {
+          editedAgent: mergeDraft(state.editedAgent, patch),
+          savedAgent: mergeDraft(state.savedAgent, patch),
+        };
+      }),
     setDefaultLlmConfig: (defaultLlmConfig) => set({ defaultLlmConfig }),
     setIsGenerating: (isGenerating) => set({ isGenerating }),
     applyPersistedResourceBindings: (agentId, resources) => {
@@ -710,6 +780,7 @@ export const useAgentStore = create<AgentStoreState>((set) => {
         replaced = true;
         return {
           isReadOnly: agent.permission === "READ_ONLY",
+          promptsHidden: agent.prompts_hidden === true,
           editedAgent: cloneDraft(draft),
           savedAgent: cloneDraft(draft),
           serverSnapshotRevision: state.serverSnapshotRevision + 1,
@@ -733,14 +804,19 @@ export const useAgentStore = create<AgentStoreState>((set) => {
     clearSaveError: () => set({ saveError: null }),
     reset: () => {
       clearPendingDraftSave();
+      saveQueue.forEach((task) =>
+        task.collaborators?.reject(new Error("Agent changed"))
+      );
       saveQueue = [];
       failedAutoReconciliationSignatures.clear();
       set((state) => ({
         agentId: null,
         currentAgentId: null,
         isReadOnly: true,
+        promptsHidden: false,
         editedAgent: null,
         savedAgent: null,
+        lastSavedAt: null,
         serverSnapshotRevision: state.serverSnapshotRevision + 1,
         isGenerating: false,
         saveError: null,

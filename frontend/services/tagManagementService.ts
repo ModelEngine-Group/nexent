@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 /**
  * Typed API client for the unified tag management service.
  *
@@ -6,7 +8,11 @@
  */
 
 import { getAuthHeaders } from "@/lib/auth";
-import { API_BASE_URL, fetchWithErrorHandling } from "@/services/api";
+import {
+  API_BASE_URL,
+  API_ENDPOINTS,
+  fetchWithErrorHandling,
+} from "@/services/api";
 import {
   clearCachedAssignmentsByResource,
   getCachedAssignmentPromise,
@@ -53,6 +59,32 @@ async function requestJson<T>(
 
 function jsonBody(body: unknown): { body: string } {
   return { body: JSON.stringify(body) };
+}
+
+function encodeResourcePath(resourceId: string): string {
+  return resourceId
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
+function assignmentEndpoint(
+  resourceType: string,
+  resourceId: string,
+  options: { provider?: string | null; knowledgeBaseId?: string | null }
+) {
+  const search = new URLSearchParams();
+  if (options.provider) search.set("provider", options.provider);
+  if (options.knowledgeBaseId)
+    search.set("knowledge_base_id", options.knowledgeBaseId);
+  const isDocument = resourceType === "knowledge_document";
+  if (isDocument) search.set("document_id", resourceId);
+
+  const path = isDocument
+    ? `${TAG_ENDPOINT}/documents/assignments`
+    : `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeURIComponent(resourceId)}`;
+  const query = search.toString();
+  return { url: query ? `${path}?${query}` : path, query };
 }
 
 export const tagManagementApi = {
@@ -168,23 +200,43 @@ export const tagManagementApi = {
       { method: "DELETE" }
     ),
 
+  getSkillAssignmentsBatch: (skillIds: string[]) =>
+    requestJson<TagAssignment[]>(API_ENDPOINTS.skillTagAssignmentsBatch, {
+      method: "POST",
+      ...jsonBody({ skill_ids: [...new Set(skillIds)] }),
+    }),
+
+  getKnowledgeAssignmentsBatch: (indexNames: string[]) =>
+    requestJson<TagAssignment[]>(API_ENDPOINTS.knowledgeTagAssignmentsBatch, {
+      method: "POST",
+      ...jsonBody({ index_names: [...new Set(indexNames)] }),
+    }),
+
+  getAgentAssignmentsBatch: (agentIds: string[]) =>
+    requestJson<TagAssignment[]>(API_ENDPOINTS.agentTagAssignmentsBatch, {
+      method: "POST",
+      ...jsonBody({ agent_ids: [...new Set(agentIds)] }),
+    }),
+
+  getToolAssignmentsBatch: (toolIds: string[]) =>
+    requestJson<TagAssignment[]>(API_ENDPOINTS.toolTagAssignmentsBatch, {
+      method: "POST",
+      ...jsonBody({ tool_ids: [...new Set(toolIds)] }),
+    }),
+
   getAssignments: (
     resourceType: string,
     resourceId: string,
     options: { provider?: string | null; knowledgeBaseId?: string | null } = {}
   ) => {
-    const search = new URLSearchParams();
-    if (options.provider) search.set("provider", options.provider);
-    if (options.knowledgeBaseId)
-      search.set("knowledge_base_id", options.knowledgeBaseId);
-    const query = search.toString();
+    const { url, query } = assignmentEndpoint(
+      resourceType,
+      resourceId,
+      options
+    );
     const cacheKey = mergeAssignmentCacheKey(resourceType, resourceId, query);
-    return getCachedAssignmentPromise(
-      cacheKey,
-      () =>
-        requestJson<TagAssignment>(
-          `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeURIComponent(resourceId)}${query ? `?${query}` : ""}`
-        )
+    return getCachedAssignmentPromise(cacheKey, () =>
+      requestJson<TagAssignment>(url)
     );
   },
 
@@ -194,14 +246,7 @@ export const tagManagementApi = {
     payload: TagAssignmentReplacePayload,
     options: { provider?: string | null; knowledgeBaseId?: string | null } = {}
   ) => {
-    const search = new URLSearchParams();
-    if (options.provider) search.set("provider", options.provider);
-    if (options.knowledgeBaseId)
-      search.set("knowledge_base_id", options.knowledgeBaseId);
-    const query = search.toString();
-    const url =
-      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeURIComponent(resourceId)}` +
-      (query ? `?${query}` : "");
+    const { url } = assignmentEndpoint(resourceType, resourceId, options);
     return requestJson<TagAssignment>(url, {
       method: "PUT",
       ...jsonBody(payload),
@@ -230,7 +275,7 @@ export const tagManagementApi = {
       knowledge_base_id: options.knowledgeBaseId,
     });
     return requestJson<TagProjectionStatusInfo>(
-      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeURIComponent(resourceId)}/projection-status?${search.toString()}`
+      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeResourcePath(resourceId)}/projection-status?${search.toString()}`
     );
   },
 
@@ -269,7 +314,7 @@ export const tagManagementApi = {
       search.set("knowledge_base_id", options.knowledgeBaseId);
     const query = search.toString();
     return requestJson<TagLegacyFlatTagsProjection>(
-      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeURIComponent(resourceId)}/compatibility/flat-tags${query ? `?${query}` : ""}`
+      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeResourcePath(resourceId)}/compatibility/flat-tags${query ? `?${query}` : ""}`
     );
   },
 

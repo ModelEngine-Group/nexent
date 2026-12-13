@@ -1,5 +1,7 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
-Unit tests for sdk.nexent.core.agents.a2a_agent_proxy module.
+Unit tests for nexent.core.agents.resources.a2a module.
 
 Tests cover:
 - A2AAgentInfo dataclass
@@ -7,19 +9,18 @@ Tests cover:
 - A2AAgentProxyTool class
 - ExternalA2AAgentWrapper class
 
-Uses direct module loading to bypass the sdk.nexent package __init__.py
-which has heavy dependencies (mem0, smolagents, etc.) not needed for testing
-this specific module.
+Loads a separate copy of the module under scoped dependency mocks.
 """
 import importlib.util
 import json
-import os
 import sys
+from pathlib import Path
 from threading import Event
 from types import ModuleType
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from nexent.core.agent_names import allocate_external_agent_names
 
 
 # ---------------------------------------------------------------------------
@@ -129,7 +130,7 @@ _mock_stream_response = MagicMock()
 
 
 # ---------------------------------------------------------------------------
-# Build minimal module mock hierarchy to satisfy sdk.nexent.core imports
+# Build minimal module mock hierarchy to satisfy nexent.core imports
 # ---------------------------------------------------------------------------
 
 def _create_mock_modules():
@@ -139,8 +140,8 @@ def _create_mock_modules():
     # Mock httpx
     mock_modules["httpx"] = _mock_httpx
 
-    # sdk.nexent.core.utils.observer
-    mock_observer = ModuleType("sdk.nexent.core.utils.observer")
+    # nexent.core.utils.observer
+    mock_observer = ModuleType("nexent.core.utils.observer")
 
     class ProcessType:
         STEP_COUNT = "STEP_COUNT"
@@ -169,7 +170,7 @@ def _create_mock_modules():
 
     setattr(mock_observer, "MessageObserver", MessageObserver)
     setattr(mock_observer, "ProcessType", ProcessType)
-    mock_modules["sdk.nexent.core.utils.observer"] = mock_observer
+    mock_modules["nexent.core.utils.observer"] = mock_observer
 
     # smolagents module
     mock_smolagents = ModuleType("smolagents")
@@ -192,34 +193,12 @@ _mock_modules = _create_mock_modules()
 # Register mocks in sys.modules and load target module directly
 # ---------------------------------------------------------------------------
 
-_original_modules = {}
-for name, module in _mock_modules.items():
-    if name in sys.modules:
-        _original_modules[name] = sys.modules[name]
-    sys.modules[name] = module
-
-
+@patch.dict(sys.modules, _mock_modules)
 def _load_a2a_agent_proxy_module():
-    """Load a2a_agent_proxy module directly from source file.
-
-    pytest rootdir is test/, so __file__ includes a test/ prefix.
-    Going up 5 levels from test/sdk/core/agents/test_foo.py lands at project root:
-      test/sdk/core/agents/test_foo.py
-    → test/sdk/core/agents
-    → test/sdk/core
-    → test/sdk
-    → test
-    → project_root (e.g. C:/xuyaqi/develop/nexent)
-    """
-    project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
-    module_path = os.path.join(project_root, "sdk", "nexent", "core", "agents", "a2a_agent_proxy.py")
-
-    # Set up package hierarchy so the module can find its siblings
-    sys.modules["sdk"] = ModuleType("sdk")
-    sys.modules["sdk.nexent"] = ModuleType("sdk.nexent")
-    sys.modules["sdk.nexent.core"] = ModuleType("sdk.nexent.core")
-    sys.modules["sdk.nexent.core.agents"] = ModuleType("sdk.nexent.core.agents")
-    concurrency_module = ModuleType("sdk.nexent.core.concurrency")
+    """Load the proxy while keeping its sibling modules importable."""
+    project_root = Path(__file__).resolve().parents[4]
+    module_path = project_root / "sdk/nexent/core/agents/resources/a2a.py"
+    concurrency_module = ModuleType("nexent.core.concurrency")
 
     class ManagedTaskSpec:
         def __init__(self, task_name, owner, close_hook=None):
@@ -238,17 +217,27 @@ def _load_a2a_agent_proxy_module():
     concurrency_module.ManagedTaskSpec = ManagedTaskSpec
     concurrency_module.RunCancellationScope = MagicMock
     concurrency_module.get_current_thread_manager = lambda: DirectTestManager()
-    sys.modules["sdk.nexent.core.concurrency"] = concurrency_module
+    sys.modules["nexent.core.concurrency"] = concurrency_module
 
-    spec = importlib.util.spec_from_file_location("sdk.nexent.core.agents.a2a_agent_proxy", module_path)
+    spec = importlib.util.spec_from_file_location("nexent.core.agents.resources.a2a", module_path)
     module = importlib.util.module_from_spec(spec)
-    module.__package__ = "sdk.nexent.core.agents"
-    sys.modules["sdk.nexent.core.agents.a2a_agent_proxy"] = module
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
 
 a2a_agent_proxy = _load_a2a_agent_proxy_module()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("preference", [{}, {"ssl_verify": True}, {"ssl_verify": False}])
+async def test_proxy_configures_certificate_verification(preference):
+    info = a2a_agent_proxy.A2AAgentInfo("id", "Peer", "https://peer", **preference)
+    client = MagicMock()
+    client.aclose = AsyncMock()
+    with patch.object(a2a_agent_proxy.httpx, "AsyncClient", return_value=client) as constructor:
+        async with a2a_agent_proxy.ExternalA2AAgentProxy(info):
+            assert constructor.call_args.kwargs["verify"] is preference.get("ssl_verify", True)
 
 # ---------------------------------------------------------------------------
 # Import symbols for convenience
@@ -284,7 +273,7 @@ class TestA2AAgentInfo:
         assert info.transport_type == "http-streaming"
         assert info.protocol_version == "1.0"
         assert info.protocol_type == PROTOCOL_JSONRPC
-        assert info.timeout == 300.0
+        assert info.timeout == 900.0
         assert info.raw_card is None
 
     def test_custom_values(self):
@@ -637,7 +626,7 @@ class TestExternalA2AAgentProxy:
         proxy = ExternalA2AAgentProxy(self._make_info(protocol_type=PROTOCOL_JSONRPC))
         body = proxy._build_request_body(PROTOCOL_JSONRPC, "test query")
         assert body["jsonrpc"] == "2.0"
-        assert body["method"] == "SendMessage"
+        assert body["method"] == "SendStreamingMessage"
         assert "params" in body
         assert body["params"]["message"]["parts"][0]["text"] == "test query"
 
@@ -1774,8 +1763,13 @@ class TestExternalA2AAgentWrapper:
         wrapper = ExternalA2AAgentWrapper(self._make_info())
         assert wrapper.name == "WrapperAgent"
         assert wrapper.description == "External A2A agent: WrapperAgent"
-        assert wrapper._proxy is None
         assert wrapper.get_runtime_metadata() == {}
+
+    def test_invalid_display_name_uses_shared_alias_without_changing_card(self):
+        info = self._make_info(agent_id="7", name="agent-one")
+        wrapper = ExternalA2AAgentWrapper(info)
+        assert wrapper.name == allocate_external_agent_names([("7", "agent-one")])["7"]
+        assert wrapper.display_name == info.name == "agent-one"
 
     def test_call_forwards_runtime_metadata_to_message_context(self):
         """The parent run snapshot is forwarded without model-supplied arguments."""

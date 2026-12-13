@@ -1,4 +1,11 @@
 {{- $monitoring := default dict .Values.global.monitoring -}}
+{{- $provider := default .Values.config.telemetry.provider $monitoring.provider -}}
+{{- if eq $provider "local_file" -}}
+{{- fail "Use global.monitoring.localFileEnabled for local trace capture" -}}
+{{- end -}}
+{{- $localCapture := ternary (get $monitoring "localFileEnabled") true (hasKey $monitoring "localFileEnabled") | toString | lower -}}
+{{- $webScheme := ternary "http" "https" (eq (default "disabled" .Values.global.webHttpsMode) "disabled") -}}
+{{- $webCallbackBase := printf "%s://localhost:30000%s" $webScheme (trimSuffix "/" (default "" .Values.global.webBasePath)) -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -7,6 +14,9 @@ metadata:
   annotations:
     "helm.sh/hook-weight": "-3"
 data:
+  GATEWAY_AUTH_ENABLED: "true"
+  GATEWAY_SERVICE_URL: {{ .Values.config.services.gatewayUrl | quote }}
+  TZ: {{ .Values.config.timezone | quote }}
   # Deployment version
   DEPLOYMENT_VERSION: {{ .Values.global.deploymentVersion | quote }}
 
@@ -24,7 +34,6 @@ data:
   NEXENT_MCP_SERVER: {{ .Values.config.services.mcpServer | quote }}
   MCP_MANAGEMENT_API: {{ .Values.config.services.mcpManagementServer | quote }}
   DATA_PROCESS_SERVICE: {{ .Values.config.services.dataProcessService | quote }}
-  NORTHBOUND_API_SERVER: {{ .Values.config.services.northboundServer | quote }}
 
   # Service URLs (external)
   NORTHBOUND_EXTERNAL_URL: {{ .Values.config.services.northboundExternalUrl | quote }}
@@ -58,13 +67,6 @@ data:
   # Model Engine Config
   MODEL_ENGINE_ENABLED: {{ .Values.config.modelEngine.enabled | quote }}
 
-  # Voice Service Config
-  APPID: {{ .Values.config.voiceService.appid | quote }}
-  TOKEN: {{ .Values.config.voiceService.token | quote }}
-  CLUSTER: {{ .Values.config.voiceService.cluster | quote }}
-  VOICE_TYPE: {{ .Values.config.voiceService.voiceType | quote }}
-  SPEED_RATIO: {{ .Values.config.voiceService.speedRatio | quote }}
-
   # Model Path Config
   CLIP_MODEL_PATH: {{ .Values.config.modelPath.clipModelPath | quote }}
   NLTK_DATA: {{ .Values.config.modelPath.nltkData | quote }}
@@ -74,43 +76,23 @@ data:
   # Terminal Tool SSH Config
   SSH_PRIVATE_KEY_PATH: {{ .Values.config.terminal.sshPrivateKeyPath | quote }}
 
-  # Supabase Config
-  DASHBOARD_USERNAME: {{ .Values.config.supabase.dashboardUsername | quote }}
-  DASHBOARD_PASSWORD: {{ .Values.config.supabase.dashboardPassword | quote }}
-  SITE_URL: {{ .Values.config.supabase.siteUrl | quote }}
-  SUPABASE_URL: {{ .Values.config.supabase.supabaseUrl | quote }}
-  API_EXTERNAL_URL: {{ .Values.config.supabase.apiExternalUrl | quote }}
-  DISABLE_SIGNUP: {{ .Values.config.supabase.disableSignup | quote }}
-  JWT_EXPIRY: {{ .Values.config.supabase.jwtExpiry | quote }}
-  DEBUG_JWT_EXPIRE_SECONDS: {{ .Values.config.supabase.debugJwtExpireSeconds | quote }}
-  ENABLE_EMAIL_SIGNUP: {{ .Values.config.supabase.enableEmailSignup | quote }}
-  ENABLE_EMAIL_AUTOCONFIRM: {{ .Values.config.supabase.enableEmailAutoconfirm | quote }}
-  ENABLE_ANONYMOUS_USERS: {{ .Values.config.supabase.enableAnonymousUsers | quote }}
-  ENABLE_PHONE_SIGNUP: {{ .Values.config.supabase.enablePhoneSignup | quote }}
-  ENABLE_PHONE_AUTOCONFIRM: {{ .Values.config.supabase.enablePhoneAutoconfirm | quote }}
-  INVITE_CODE: {{ .Values.config.supabase.inviteCode | quote }}
-  MAILER_URLPATHS_CONFIRMATION: {{ .Values.config.supabase.mailerUrlpathsConfirmation | quote }}
-  MAILER_URLPATHS_INVITE: {{ .Values.config.supabase.mailerUrlpathsInvite | quote }}
-  MAILER_URLPATHS_RECOVERY: {{ .Values.config.supabase.mailerUrlpathsRecovery | quote }}
-  MAILER_URLPATHS_EMAIL_CHANGE: {{ .Values.config.supabase.mailerUrlpathsEmailChange | quote }}
-  SUPABASE_POSTGRES_HOST: {{ .Values.config.supabase.postgresHost | quote }}
-  SUPABASE_POSTGRES_DB: {{ .Values.config.supabase.postgresDb | quote }}
-  SUPABASE_POSTGRES_PORT: {{ .Values.config.supabase.postgresPort | quote }}
-  ADDITIONAL_REDIRECT_URLS: {{ .Values.config.supabase.additionalRedirectUrls | quote }}
+  # Local authentication
+  JWT_ISSUER: {{ .Values.config.auth.jwtIssuer | quote }}
+  JWT_EXPIRY: {{ .Values.config.auth.jwtExpiry | quote }}
+  DEBUG_JWT_EXPIRE_SECONDS: {{ .Values.config.auth.debugJwtExpireSeconds | quote }}
+  INVITE_CODE: {{ .Values.config.auth.inviteCode | quote }}
 
   # Data Processing Service Configuration
   REDIS_PORT: {{ .Values.config.redis.port | quote }}
   FLOWER_PORT: {{ .Values.config.dataProcess.flowerPort | quote }}
-  RAY_DASHBOARD_PORT: {{ .Values.config.dataProcess.rayDashboardPort | quote }}
-  RAY_DASHBOARD_HOST: {{ .Values.config.dataProcess.rayDashboardHost | quote }}
-  RAY_ACTOR_NUM_CPUS: {{ .Values.config.dataProcess.rayActorNumCpus | quote }}
   DP_PART_PROCESSOR_COUNT: {{ .Values.config.dataProcess.partProcessorCount | quote }}
   DP_FILE_SPLIT_SIZE_MB: {{ .Values.config.dataProcess.fileSplitSizeMb | quote }}
-  RAY_NUM_CPUS: {{ default (mul (int .Values.config.dataProcess.partProcessorCount) (int .Values.config.dataProcess.rayActorNumCpus)) .Values.config.dataProcess.rayNumCpus | quote }}
-  RAY_OBJECT_STORE_MEMORY_GB: {{ .Values.config.dataProcess.rayObjectStoreMemoryGb | quote }}
-  RAY_TEMP_DIR: {{ .Values.config.dataProcess.rayTempDir | quote }}
-  RAY_LOG_LEVEL: {{ .Values.config.dataProcess.rayLogLevel | quote }}
-  DISABLE_RAY_DASHBOARD: {{ .Values.config.dataProcess.disableRayDashboard | quote }}
+  DP_PARSE_MAX_PROCESSES: {{ .Values.config.dataProcess.parseMaxProcesses | quote }}
+  DP_PARSE_MIN_PROCESSES: {{ .Values.config.dataProcess.parseMinProcesses | quote }}
+  DP_PARSE_THREADS_PER_PROCESS: {{ .Values.config.dataProcess.parseThreadsPerProcess | quote }}
+  DP_PARSE_MAX_TASKS_PER_CHILD: {{ .Values.config.dataProcess.parseMaxTasksPerChild | quote }}
+  DP_PRELOAD_MODELS: {{ .Values.config.dataProcess.preloadModels | quote }}
+  DP_PARSER_STARTUP_TIMEOUT_S: {{ .Values.config.dataProcess.parserStartupTimeout | quote }}
   DISABLE_CELERY_FLOWER: {{ .Values.config.dataProcess.disableCeleryFlower | quote }}
   DOCKER_ENVIRONMENT: {{ .Values.config.dataProcess.dockerEnvironment | quote }}
   ENABLE_UPLOAD_IMAGE: {{ .Values.config.dataProcess.enableUploadImage | quote }}
@@ -123,7 +105,10 @@ data:
 
   # Telemetry and Monitoring Configuration
   ENABLE_TELEMETRY: {{ ternary (get $monitoring "enabled") .Values.config.telemetry.enabled (hasKey $monitoring "enabled") | quote }}
-  MONITORING_PROVIDER: {{ default .Values.config.telemetry.provider $monitoring.provider | quote }}
+  MONITORING_PROVIDER: {{ $provider | quote }}
+  LOCAL_FILE_MONITORING_ENABLED: {{ $localCapture | quote }}
+  TRAJECTORY_ROOT_DIR: {{ default "/mnt/nexent-data/trajectory" $monitoring.trajectoryRootDir | quote }}
+  TRAJECTORY_READ_ENABLED: {{ ternary true (default false $monitoring.trajectoryReadEnabled) (eq $localCapture "true") | quote }}
   MONITORING_PROJECT_NAME: {{ default .Values.config.telemetry.projectName $monitoring.projectName | quote }}
   OTEL_SERVICE_NAME: {{ default .Values.config.telemetry.serviceName $monitoring.serviceName | quote }}
   OTEL_EXPORTER_OTLP_ENDPOINT: {{ default .Values.config.telemetry.otlpEndpoint $monitoring.otlpEndpoint | quote }}
@@ -154,6 +139,9 @@ data:
   SKILLS_PATH: {{ .Values.config.skillsPath | quote }}
   MEMORY_PROVIDER_PLUGINS_DIR: {{ .Values.config.memoryProviderPluginsDir | quote }}
   LOG_DIR: {{ .Values.config.logDir | quote }}
+  MAX_SKILLS_PER_TENANT: {{ .Values.config.skill.maxSkillsPerTenant | quote }}
+  MAX_SKILL_UPLOAD_SIZE_MB: {{ .Values.config.skill.maxUploadSizeMb | quote }}
+  MAX_EVALUATION_SET_FILE_SIZE_MB: {{ .Values.config.evaluationSet.maxFileSizeMb | quote }}
 
   # MCP Container Image
   NEXENT_MCP_DOCKER_IMAGE: {{ printf "%s:%s" .Values.images.mcp.repository .Values.images.mcp.tag | quote }}
@@ -178,17 +166,16 @@ data:
   ENABLE_WECHAT_OAUTH: {{ .Values.config.oauth.enableWechat | quote }}
   WECHAT_OAUTH_APP_ID: {{ .Values.config.oauth.wechatClientId | quote }}
   WECHAT_OAUTH_APP_SECRET: {{ .Values.config.oauth.wechatClientSecret | quote }}
-  # Base URL for OAuth callback (e.g., http://localhost:3000 for local dev)
   OAUTH_SSL_VERIFY: {{ .Values.config.oauth.sslVerify | quote }}
   OAUTH_CA_BUNDLE: {{ .Values.config.oauth.caBundle | quote }}
-  OAUTH_CALLBACK_BASE_URL: {{ .Values.config.oauth.callbackBaseUrl | quote }}
+  OAUTH_CALLBACK_BASE_URL: {{ default $webCallbackBase .Values.config.oauth.callbackBaseUrl | quote }}
   OAUTH_LOGIN_MODE: {{ .Values.config.oauth.loginMode | quote }}
 
   # ===== CAS SSO Configuration =====
   CAS_ENABLED: {{ .Values.config.cas.enabled | quote }}
   CAS_SERVER_URL: {{ .Values.config.cas.serverUrl | quote }}
   CAS_VALIDATE_PATH: {{ .Values.config.cas.validatePath | quote }}
-  CAS_CALLBACK_BASE_URL: {{ .Values.config.cas.callbackBaseUrl | quote }}
+  CAS_CALLBACK_BASE_URL: {{ default $webCallbackBase .Values.config.cas.callbackBaseUrl | quote }}
   CAS_LOGIN_MODE: {{ .Values.config.cas.loginMode | quote }}
   CAS_USER_ATTRIBUTE: {{ .Values.config.cas.userAttribute | quote }}
   CAS_EMAIL_ATTRIBUTE: {{ .Values.config.cas.emailAttribute | quote }}

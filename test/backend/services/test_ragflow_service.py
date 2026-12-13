@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """
 Unit tests for RAGFlow Service.
 """
@@ -13,24 +14,21 @@ import pytest
 _mock_nexent_utils = types.ModuleType("nexent.utils")
 _mock_nexent_utils_http = types.ModuleType("nexent.utils.http_client_manager")
 _mock_nexent_utils_http.http_client_manager = MagicMock()
-_mock_nexent = types.ModuleType("nexent")
-_mock_nexent.utils = _mock_nexent_utils
 
 _MODULE_STUBS = {
-    "nexent": _mock_nexent,
     "nexent.utils": _mock_nexent_utils,
     "nexent.utils.http_client_manager": _mock_nexent_utils_http,
 }
 for _k, _v in _MODULE_STUBS.items():
     sys.modules.setdefault(_k, _v)
 
-from backend.services.ragflow_service import (  # noqa: E402
+from management.services.knowledge_base.providers.ragflow import (  # noqa: E402
     _validate_ragflow_config,
     _format_dataset_item,
     fetch_ragflow_datasets_impl,
 )
-from consts.error_code import ErrorCode  # noqa: E402
-from consts.exceptions import AppException  # noqa: E402
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import AppException
 
 
 # ---------------------------------------------------------------------------

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import sys
 import types
@@ -6,6 +8,7 @@ from unittest.mock import ANY, MagicMock, patch
 
 import httpx
 import pytest
+from pydantic import Field
 
 # ---------------------------------------------------------------------------
 # Prepare mocks for external dependencies BEFORE any SDK imports.
@@ -37,6 +40,7 @@ _mock_sdk_nexent_core_tools = types.ModuleType("sdk.nexent.core.tools")
 _mock_sdk_nexent_core_utils = types.ModuleType("sdk.nexent.core.utils")
 _mock_sdk_nexent_utils = types.ModuleType("sdk.nexent.utils")
 _mock_nexent = types.ModuleType("nexent")
+_mock_nexent_core = types.ModuleType("nexent.core")
 _mock_nexent_utils = types.ModuleType("nexent.utils")
 
 # Set __path__ so Python treats these as namespace packages and can locate
@@ -48,6 +52,10 @@ _mock_sdk_nexent_core.__path__ = [str(SDK_SOURCE_ROOT / "nexent" / "core")]
 _mock_sdk_nexent_core_tools.__path__ = [str(SDK_SOURCE_ROOT / "nexent" / "core" / "tools")]
 _mock_sdk_nexent_core_utils.__path__ = [str(SDK_SOURCE_ROOT / "nexent" / "core" / "utils")]
 _mock_sdk_nexent_utils.__path__ = [str(SDK_SOURCE_ROOT / "nexent" / "utils")]
+# Observer imports real Agent identity contracts through the canonical namespace.
+_mock_nexent.__path__ = [str(SDK_SOURCE_ROOT / "nexent")]
+_mock_nexent_core.__path__ = [str(SDK_SOURCE_ROOT / "nexent" / "core")]
+_mock_nexent_utils.__path__ = [str(SDK_SOURCE_ROOT / "nexent" / "utils")]
 
 # -- http_client_manager stubs (both nexent.utils and sdk.nexent.utils) --------
 _mock_nexent_utils_http = types.ModuleType("nexent.utils.http_client_manager")
@@ -68,12 +76,14 @@ _MODULE_MOCKS = {
     "sdk.nexent.utils": _mock_sdk_nexent_utils,
     "sdk.nexent.utils.http_client_manager": _mock_sdk_nexent_utils_http,
     "nexent": _mock_nexent,
+    "nexent.core": _mock_nexent_core,
     "nexent.utils": _mock_nexent_utils,
     "nexent.utils.http_client_manager": _mock_nexent_utils_http,
 }
 # The tool module retains these imported dependencies after the context exits.
 # Restoring sys.modules prevents the collection-time stubs from affecting
 # unrelated tool tests.
+# Field is imported before the snapshot so the helper and test share its class.
 with patch.dict(sys.modules, _MODULE_MOCKS):
     from sdk.nexent.core.tools.ragflow_search_tool import RAGFlowSearchTool  # noqa: E402
     from sdk.nexent.core.utils.pydantic_utils import unwrap_field_info  # noqa: E402
@@ -162,7 +172,6 @@ class TestUnwrapFieldInfo:
         assert unwrap_field_info(True) is True
 
     def test_unwrap_field_info_returns_fieldinfo_default(self):
-        from pydantic import Field
         field_info = Field(default="my_default", description="test")
         assert unwrap_field_info(field_info) == "my_default"
 

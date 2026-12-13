@@ -1,0 +1,70 @@
+schema_version: '1.0'
+stage: D2
+module: AUTH-IDENTITY
+case:
+  case_id: AUTH-LOCAL-D2-001
+  feature_id: AUTH-LOCAL
+  business_rule_ids:
+  - AUTH-LOCAL-RULE-01
+  title: Local authentication HTTP contract
+  type: API-IT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Prove auth works without GoTrue
+  preconditions:
+  - Isolated PostgreSQL available via NEXENT_AUTH_TEST_DSN; real FastAPI router and
+    persistence.
+  test_data:
+    profile: local isolated synthetic users, no external credentials
+  steps:
+  - order: 1
+    action: Run successful credential/JWT request through actual router.
+    expected: Valid account is returned and protected requests succeed.
+  - order: 2
+    action: Exercise invalid/expired/disabled credentials and legacy refresh.
+    expected: Invalid authentication is rejected and refresh does not extend credentials.
+  - order: 3
+    action: Batch-create API-only identities through the real northbound HTTP route, authenticate their keys and reject password login; force a later batch write to fail.
+    expected: Accounts have no email/password and remain active; account/membership/group/key writes commit together or all roll back, and deleted or disabled identities are denied.
+  - order: 4
+    action: Apply the system-configuration migration to an empty database, then run the standalone bootstrap-su flow before any Web lifespan starts.
+    expected: The command loads the seeded configuration snapshot and creates the first SU; repeated bootstrap remains idempotent and another SU is rejected.
+  - order: 5
+    action: Refresh a local session concurrently, retry the same request, then revoke the session.
+    expected: One rotation commits, an exact retry returns that result, and expired or mismatched credentials are rejected.
+  expected_results:
+  - Successful identity behavior matches the preserved HTTP/data contract.
+  - Negative paths reject access or writes deterministically.
+  - API-only users retain valid keys with no password login and atomic batch persistence.
+  - Standalone first-SU creation works after migration without relying on a Web configuration lifespan.
+  - Local refresh rotates once and revokes only the selected session.
+  forbidden_side_effects:
+  - No plaintext password/hash/token/DSN in returned errors or logs; no writes to
+    unrelated users.
+  acceptance:
+  - id: AC-01
+    description: Success, negative and no-leak contracts hold.
+    steps:
+    - 1
+    - 2
+    - 3
+    - 4
+    expected_results:
+    - 1
+    - 2
+    - 3
+    - 4
+    forbidden_side_effects:
+    - 1
+  - id: AC-02
+    description: Local session rotation validates both credentials, handles concurrent retry and preserves other sessions.
+    steps: [5]
+    expected_results: [5]
+    forbidden_side_effects: [1]
+  contract:
+    protocol: HTTP API
+    request_expectations:
+    - Existing user routes and Authorization headers.
+    response_expectations:
+    - Stable envelopes; invalid auth is rejected.

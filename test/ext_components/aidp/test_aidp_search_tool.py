@@ -1,3 +1,6 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+
 import importlib.util
 import json
 import os
@@ -32,7 +35,7 @@ def aidp_module():
     register_module("sdk.nexent", nexent_pkg)
 
     core_pkg = ModuleType("sdk.nexent.core")
-    core_pkg.__path__ = []
+    core_pkg.__path__ = [os.path.join(PROJECT_ROOT, "sdk", "nexent", "core")]
     register_module("sdk.nexent.core", core_pkg)
 
     tools_pkg = ModuleType("sdk.nexent.core.tools")
@@ -116,6 +119,7 @@ def aidp_module():
 def mock_observer(aidp_module):
     observer = MagicMock(spec=aidp_module.MessageObserver)
     observer.lang = "en"
+    observer.reserve_citations.side_effect = aidp_module.MessageObserver(lang="en").reserve_citations
     return observer
 
 
@@ -135,6 +139,8 @@ def aidp_tool(aidp_module, mock_observer):
         related_search_enable=True,
         score_threshold=0.7,
         top_k=2,
+        hybrid_top_k=1,
+        graph_top_k=1,
         multi_modal=True,
         observer=mock_observer,
     )
@@ -184,8 +190,8 @@ class TestAidpSearchToolInit:
                 reranking_mode="high_accuracy",
                 rewrite_enable=True,
                 related_search_enable=True,
-                score_threshold=1.5,
-                top_k=200,
+                score_threshold=1.0,
+                top_k=100,
                 multi_modal=True,
                 observer=mock_observer,
             )
@@ -242,18 +248,17 @@ class TestAidpSearchToolInit:
 
         assert "kds_list must be a valid JSON array" in str(exc_info.value)
 
-    def test_init_invalid_modes_fall_back(self, aidp_module, mock_observer):
+    def test_init_reads_official_legacy_method(self, aidp_module, mock_observer):
         mock_client = MagicMock()
         aidp_module.http_client_manager.get_sync_client.return_value = mock_client
-
         tool = aidp_module.AidpSearchTool(
                 server_url="https://aidp.example.com",
                 api_key="jwt-token",
                 tenant_id="aidp",
                 kds_list='["kb1"]',
-                search_method="bad-method",
+                search_method="hybrid_search",
                 reranking_enable=True,
-                reranking_mode="bad-mode",
+                reranking_mode="performance",
                 rewrite_enable=False,
                 related_search_enable=False,
                 score_threshold=0.0,
@@ -262,7 +267,7 @@ class TestAidpSearchToolInit:
                 observer=mock_observer,
             )
 
-        assert tool.search_method == "hybrid_search"
+        assert tool.search_method == "vector_search|full_text_search|graph_search"
         assert tool.reranking_mode == "performance"
 
 
@@ -289,13 +294,16 @@ class TestAidpSearchToolForward:
             json={
                 "query": "find images",
                 "kds_list": ["kb1", "kb2"],
-                "search_method": "hybrid_search",
+                "search_method": "vector_search|full_text_search|graph_search",
                 "reranking_enable": True,
                 "rewrite_enable": True,
                 "related_search_enable": True,
                 "score_threshold": 0.7,
-                "top_k": 2,
-                "multi_modal": True,
+                "topk": 2,
+                "multi_modal_enable": True,
+                "query_expansion_enable": False,
+                "hybrid_search_config": {"hybrid_top_k": 1, "vector_candidates": 10, "full_text_candidates": 10, "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0},
+                "graph_search_config": {"graph_top_k": 1, "graph_score_threshold": 0.0, "graph_reranking_enable": True},
                 "reranking_mode": "high_accuracy",
             },
         )
@@ -387,7 +395,7 @@ class TestAidpSearchToolForward:
         with pytest.raises(Exception) as exc_info:
             aidp_tool.forward("query")
 
-        assert "AIDP HTTP error: boom" in str(exc_info.value)
+        assert "AIDP HTTP error: request failed (HTTPError" in str(exc_info.value)
 
     def test_forward_invalid_response_shape_raises_wrapped_exception(self, aidp_tool):
         mock_response = MagicMock()
@@ -398,7 +406,7 @@ class TestAidpSearchToolForward:
         with pytest.raises(Exception) as exc_info:
             aidp_tool.forward("query")
 
-        assert "AIDP search error: Invalid AIDP response" in str(exc_info.value)
+        assert "AIDP response field 'result' must be a list" in str(exc_info.value)
 
 
 class TestAidpBuildImageUrl:
@@ -507,6 +515,7 @@ class TestAidpBuildImageUrl:
         assert "aidp.example.com" not in model_results[0]["text"]
         assert ui_results[0]["text"] == "Description "
         assert ui_results[0]["image_key"] == "j1"
+        assert ui_results[0]["url"] == images_url[0]
         assert images_url == [
             "https://aidp.example.com/KnowledgeBase/Tenants/aidp/"
             "KnowledgeBases/75/ViewImage/image-id.png"
@@ -529,6 +538,90 @@ class TestAidpBuildImageUrl:
         assert model_results[0]["text"] == "Description "
         assert ui_results[0]["text"] == "Description "
         assert images_url == []
+
+
+class TestAidpFileIdentityAndNorthboundDownload:
+    """Original-file identity and the northbound-only model download link."""
+
+    FILE_UUID = "11111111-2222-4333-8444-555555555555"
+
+    @classmethod
+    def _records(cls):
+        identity = {"kds_id": "kb-42", "file_uuid": cls.FILE_UUID}
+        return [
+            {
+                "id": "chunk-1",
+                "chunk_type": "text",
+                "title": "Manual.pdf",
+                "text": "first chunk",
+                "file_url": "",
+                "metadata": dict(identity),
+            },
+            {
+                "id": "chunk-2",
+                "chunk_type": "text",
+                "title": "Manual.pdf",
+                "text": "second chunk of the same file",
+                "file_url": "",
+                "metadata": dict(identity),
+            },
+            {
+                "id": "chunk-3",
+                "chunk_type": "text",
+                "title": "No identity.pdf",
+                "text": "the metadata has no locator",
+                "file_url": "kb-42/data/picture.png",
+                "metadata": {"source": "doc"},
+            },
+        ]
+
+    def test_identity_is_projected_to_the_page_reference_only(self, aidp_tool):
+        aidp_tool.top_k = 3
+        ui_results, model_results, _ = aidp_tool._process_records(self._records())
+
+        assert ui_results[0]["score_details"]["kds_id"] == "kb-42"
+        assert ui_results[0]["score_details"]["file_uuid"] == self.FILE_UUID
+        assert "kds_id" not in ui_results[2]["score_details"]
+        assert "file_uuid" not in ui_results[2]["score_details"]
+        assert all("northbound_api_download_url" not in item for item in model_results)
+        assert all("northbound_api_download_url" not in item for item in ui_results)
+
+    def test_northbound_link_is_model_only_and_stable_per_file(self, aidp_tool):
+        aidp_tool.top_k = 3
+        aidp_tool.set_northbound_download("https://api.example.com/api/")
+        ui_results, model_results, _ = aidp_tool._process_records(self._records())
+
+        expected = (
+            "https://api.example.com/api/nb/v1/knowledge-bases/kb-42/files/"
+            f"{self.FILE_UUID}/download"
+        )
+        assert model_results[0]["northbound_api_download_url"] == expected
+        assert model_results[1]["northbound_api_download_url"] == expected
+        assert "northbound_api_download_url" not in model_results[2]
+        assert all("northbound_api_download_url" not in item for item in ui_results)
+
+    def test_invalid_northbound_base_degrades_to_no_link(self, aidp_tool):
+        aidp_tool.set_northbound_download("not-a-url")
+        _, model_results, _ = aidp_tool._process_records(self._records())
+
+        assert all("northbound_api_download_url" not in item for item in model_results)
+
+    def test_path_segments_are_encoded(self, aidp_tool):
+        aidp_tool.set_northbound_download("https://api.example.com")
+        _, model_results, _ = aidp_tool._process_records(
+            [
+                {
+                    "id": "chunk-1",
+                    "title": "x",
+                    "text": "x",
+                    "metadata": {"kds_id": "kb/42", "file_uuid": "uuid 1"},
+                }
+            ]
+        )
+
+        assert model_results[0]["northbound_api_download_url"].endswith(
+            "/knowledge-bases/kb%2F42/files/uuid%201/download"
+        )
 
 
 class TestAidpSearchToolWhitelist:
@@ -888,8 +981,8 @@ class TestExecuteRequestRetry:
         assert len(records) == 1
         assert aidp_tool._mock_http_client.post.call_count == 2
 
-    def test_retry_503_all_attempts_exhausted_raises_503_specific(self, aidp_tool, monkeypatch):
-        """All 3 attempts return 503. Should raise AidpSearchError with 503-specific message."""
+    def test_retry_503_all_attempts_exhausted_raises_shared_error(self, aidp_tool, monkeypatch):
+        """All three failures use the shared status and attempt-count error."""
         resp_503 = self._make_response(503)
         aidp_tool._mock_http_client.post.return_value = resp_503
 
@@ -898,7 +991,7 @@ class TestExecuteRequestRetry:
 
         with pytest.raises(Exception) as exc_info:
             aidp_tool._execute_request("query", ["kb1"])
-        assert "temporarily unavailable" in str(exc_info.value).lower() or "503" in str(exc_info.value)
+        assert "HTTP 503 after 3 attempts" in str(exc_info.value)
         assert aidp_tool._mock_http_client.post.call_count == 3
 
     def test_retry_502_all_attempts_exhausted_raises_generic(self, aidp_tool, monkeypatch):
@@ -914,12 +1007,12 @@ class TestExecuteRequestRetry:
         assert "502" in str(exc_info.value)
         assert aidp_tool._mock_http_client.post.call_count == 3
 
-    def test_no_retry_on_400(self, aidp_tool):
+    def test_no_retry_on_400(self, aidp_tool, aidp_module):
         """400 is not a retryable status. Should raise immediately after one call."""
         resp_400 = self._make_response(400)
         aidp_tool._mock_http_client.post.return_value = resp_400
 
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(aidp_module.AidpSearchError, match="HTTP 400 after 1 attempts"):
             aidp_tool._execute_request("query", ["kb1"])
         assert aidp_tool._mock_http_client.post.call_count == 1
 

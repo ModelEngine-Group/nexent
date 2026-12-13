@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """
 Unit tests for VoiceService.
 
@@ -12,11 +13,7 @@ from unittest.mock import Mock, AsyncMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../backend"))
 
-from consts.exceptions import (
-    VoiceServiceException,
-    STTConnectionException,
-    TTSConnectionException,
-)
+from contracts.errors.exceptions import VoiceServiceException, STTConnectionException, TTSConnectionException
 
 
 # ---------------------------------------------------------------------------
@@ -60,8 +57,8 @@ _shared_tts = None
 
 def _reset_singleton():
     """Reset the voice service singleton between tests."""
-    import services.voice_service
-    services.voice_service._voice_service_instance = None
+    import runtime.model.voice
+    runtime.model.voice._voice_service_instance = None
 
 
 def _mock_all_models(stt_success=True, tts_success=True, stt_exc=None, tts_exc=None):
@@ -84,10 +81,10 @@ def _mock_all_models(stt_success=True, tts_success=True, stt_exc=None, tts_exc=N
         _shared_tts.generate_speech = AsyncMock(side_effect=tts_exc)
 
     patches = [
-        patch("services.voice_service.VolcSTTModel", return_value=_shared_stt),
-        patch("services.voice_service.AliSTTModel", return_value=_shared_stt),
-        patch("services.voice_service.VolcTTSModel", return_value=_shared_tts),
-        patch("services.voice_service.AliTTSModel", return_value=_shared_tts),
+        patch("runtime.model.voice.VolcSTTModel", return_value=_shared_stt),
+        patch("runtime.model.voice.AliSTTModel", return_value=_shared_stt),
+        patch("runtime.model.voice.VolcTTSModel", return_value=_shared_tts),
+        patch("runtime.model.voice.AliTTSModel", return_value=_shared_tts),
     ]
     return patches, _shared_stt, _shared_tts
 
@@ -95,8 +92,45 @@ def _mock_all_models(stt_success=True, tts_success=True, stt_exc=None, tts_exc=N
 # ---------------------------------------------------------------------------
 # Import voice_service (before any patches)
 # ---------------------------------------------------------------------------
-import services.voice_service
-from services.voice_service import VoiceService, get_voice_service
+import runtime.model.voice
+from runtime.model.voice import VoiceService, get_voice_service
+from runtime.model.health import _perform_connectivity_check
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("model_name", "expected_resource"), [
+    ("speech_istreaming", "volc.bigasr.sauc.duration"),
+    ("legacy-custom-name", "volc.bigasr.sauc.duration"),
+    ("volc.seedasr.sauc.duration", "volc.seedasr.sauc.duration"),
+])
+async def test_volc_stt_probe_and_chat_use_the_same_resource(model_name, expected_resource):
+    """Both entry points route the submitted model name to the appropriate resource."""
+    ws_url = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel"
+    service = VoiceService()
+    websocket = AsyncMock()
+    with patch("runtime.model.health.get_voice_service", return_value=service), patch(
+        "runtime.model.voice.VolcSTTModel", return_value=MockSTTModel()
+    ) as model_class:
+        connected = await _perform_connectivity_check(
+            model_name=model_name, model_type="stt", model_base_url=ws_url,
+            model_api_key="", model_factory="volcengine",
+            model_appid="test_app", access_token="test_token",
+        )
+        assert connected is True
+        await service.start_stt_streaming_session(websocket, stt_config={
+            "model": model_name, "model_factory": "volcengine",
+            "model_appid": "test_app", "access_token": "test_token", "base_url": ws_url,
+        })
+
+    assert model_class.call_count == 2
+    expected_url = f"{ws_url}_async" if model_name == "volc.seedasr.sauc.duration" else ws_url
+    for call in model_class.call_args_list:
+        config = call.args[0]
+        assert config.resourceid == expected_resource
+        assert config.ws_url == expected_url
+        assert config.appid == "test_app"
+        assert config.access_token == "test_token"
+    model_class.return_value.start_streaming_session.assert_awaited_once_with(websocket)
 
 
 # ---------------------------------------------------------------------------
@@ -333,10 +367,10 @@ class TestStreamTTSToWebSocket:
         _shared_tts = DisconnectingTTS()
 
         patches = [
-            patch("services.voice_service.VolcSTTModel", return_value=_shared_stt),
-            patch("services.voice_service.AliSTTModel", return_value=_shared_stt),
-            patch("services.voice_service.VolcTTSModel", return_value=_shared_tts),
-            patch("services.voice_service.AliTTSModel", return_value=_shared_tts),
+            patch("runtime.model.voice.VolcSTTModel", return_value=_shared_stt),
+            patch("runtime.model.voice.AliSTTModel", return_value=_shared_stt),
+            patch("runtime.model.voice.VolcTTSModel", return_value=_shared_tts),
+            patch("runtime.model.voice.AliTTSModel", return_value=_shared_tts),
         ]
         for p in patches:
             p.start()
@@ -779,6 +813,29 @@ class TestCheckTTSConnectivity:
 
 class TestStartSTTStreamingSessionWithConfig:
     """Tests for start_stt_streaming_session with various config scenarios."""
+
+    @pytest.mark.asyncio
+    async def test_language_only_config_uses_tenant_credentials(self):
+        _reset_singleton()
+        patches, _, _ = _mock_all_models()
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+            model = Mock(start_streaming_session=AsyncMock())
+            websocket = Mock()
+            with patch.object(service, "_get_stt_model_from_tenant_config", return_value=model) as resolve, \
+                    patch.object(service, "_get_stt_model_from_config") as explicit:
+                await service.start_stt_streaming_session(
+                    websocket, stt_config={"language": "zh"}, tenant_id="tenant-fixture"
+                )
+                resolve.assert_called_once_with("tenant-fixture", "zh")
+                explicit.assert_not_called()
+                model.start_streaming_session.assert_awaited_once_with(websocket)
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
 
     @pytest.mark.asyncio
     async def test_with_explicit_config(self):

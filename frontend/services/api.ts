@@ -1,3 +1,7 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import i18n from "i18next";
+
 import { STATUS_CODES } from "@/const/auth";
 import { ErrorCode } from "@/const/errorCode";
 import { withBasePath } from "@/lib/basePath";
@@ -5,7 +9,6 @@ import { handleSessionExpired } from "@/lib/session";
 import log from "@/lib/logger";
 import type {
   AgentRepositoryListingListParams,
-  MyEditableAgentListParams,
 } from "@/types/agentRepository";
 import type {
   MyEditableSkillListParams,
@@ -17,6 +20,78 @@ import type { NotificationListParams } from "@/types/notification";
 export const API_BASE_URL = withBasePath("/api");
 
 export const API_ENDPOINTS = {
+  resourceReviews: {
+    list: (query: {
+      type: string;
+      status: string;
+      search: string;
+      page: number;
+      page_size: number;
+    }) => {
+      const params = new URLSearchParams({
+        type: query.type,
+        status: query.status,
+        search: query.search,
+        page: String(query.page),
+        page_size: String(query.page_size),
+      });
+      return `${API_BASE_URL}/reviews?${params.toString()}`;
+    },
+    submit: `${API_BASE_URL}/reviews`,
+    detail: (id: string) => `${API_BASE_URL}/reviews/${encodeURIComponent(id)}`,
+    legacyDetail: (type: string, id: string) =>
+      `${API_BASE_URL}/reviews/${encodeURIComponent(type)}/${encodeURIComponent(id)}`,
+    decision: (id: string) =>
+      `${API_BASE_URL}/reviews/${encodeURIComponent(id)}/decision`,
+  },
+  systemConfigurations: `${API_BASE_URL}/system_configurations`,
+  resourceDenylist: {
+    global: `${API_BASE_URL}/system_configurations/resource_denylist`,
+    tenant: `${API_BASE_URL}/tenant_config/resource_denylist`,
+  },
+  trajectory: {
+    records: `${API_BASE_URL}/trajectory/records`,
+    importArchive: `${API_BASE_URL}/trajectory/import`,
+    imports: `${API_BASE_URL}/trajectory/imports`,
+    savedImport: (id: string) =>
+      `${API_BASE_URL}/trajectory/imports/${encodeURIComponent(id)}`,
+    exportArchive: (id: string) =>
+      `${API_BASE_URL}/trajectory/conversations/${encodeURIComponent(id)}/export`,
+    conversation: (id: string) =>
+      `${API_BASE_URL}/trajectory/conversations/${encodeURIComponent(id)}`,
+    snapshot: (id: string) =>
+      `${API_BASE_URL}/trajectory/conversations/${encodeURIComponent(id)}/snapshot`,
+    content: (id: string, contentId: string) =>
+      `${API_BASE_URL}/trajectory/conversations/${encodeURIComponent(id)}/contents/${encodeURIComponent(contentId)}`,
+    cleanup: `${API_BASE_URL}/trajectory/cleanup`,
+    cleanupSchedule: `${API_BASE_URL}/trajectory/cleanup/schedule`,
+  },
+  operations: {
+    authorization: `${API_BASE_URL}/ops/authorization`,
+    scope: `${API_BASE_URL}/ops/scope`,
+    resources: `${API_BASE_URL}/ops/resources`,
+    agentMonitoringList: `${API_BASE_URL}/ops/v1/monitoring/agents`,
+    agentMonitoringSummary: `${API_BASE_URL}/ops/v1/monitoring/agents/summary`,
+    agentMonitoringTrends: `${API_BASE_URL}/ops/v1/monitoring/agents/trends`,
+    agentMonitoringRankings: `${API_BASE_URL}/ops/v1/monitoring/agents/rankings`,
+    modelMonitoringTrends: `${API_BASE_URL}/ops/v1/monitoring/models/trends`,
+    modelMonitoringList: `${API_BASE_URL}/ops/v1/monitoring/models`,
+    modelMonitoringSummary: `${API_BASE_URL}/ops/v1/monitoring/models/summary`,
+    skillMonitoringSummary: `${API_BASE_URL}/ops/v1/monitoring/skills/summary`,
+    skillMonitoringTrends: `${API_BASE_URL}/ops/v1/monitoring/skills/trends`,
+    skillMonitoringList: `${API_BASE_URL}/ops/v1/monitoring/skills`,
+    skillMonitoringRankings: `${API_BASE_URL}/ops/v1/monitoring/skills/rankings`,
+    mcpMonitoringCatalog: `${API_BASE_URL}/ops/v1/monitoring/mcp-tools/catalog`,
+    mcpMonitoringSummary: `${API_BASE_URL}/ops/v1/monitoring/mcp-tools/summary`,
+    mcpMonitoringTrends: `${API_BASE_URL}/ops/v1/monitoring/mcp-tools/trends`,
+    mcpMonitoringList: `${API_BASE_URL}/ops/v1/monitoring/mcp-tools`,
+    mcpMonitoringRankings: `${API_BASE_URL}/ops/v1/monitoring/mcp-tools/rankings`,
+    mcpMonitoringOverview: `${API_BASE_URL}/ops/v1/monitoring/mcp-tools/overview`,
+  },
+  skillTagAssignmentsBatch: `${API_BASE_URL}/tag-libraries/assignments/skill/batch_read`,
+  knowledgeTagAssignmentsBatch: `${API_BASE_URL}/tag-libraries/assignments/knowledge_base/batch_read`,
+  agentTagAssignmentsBatch: `${API_BASE_URL}/tag-libraries/assignments/agent/batch_read`,
+  toolTagAssignmentsBatch: `${API_BASE_URL}/tag-libraries/assignments/tool/batch_read`,
   user: {
     signup: `${API_BASE_URL}/user/signup`,
     signin: `${API_BASE_URL}/user/signin`,
@@ -48,11 +123,26 @@ export const API_ENDPOINTS = {
     renew: `${API_BASE_URL}/user/cas/renew`,
   },
   conversation: {
+    creatorHistories: `${API_BASE_URL}/conversation/creator_histories`,
+    modelSelection: (conversationId: number) =>
+      `${API_BASE_URL}/conversation/${conversationId}/model_preferences`,
+    modelPreferences: (conversationId: number, modelId: number) =>
+      `${API_BASE_URL}/conversation/${conversationId}/model_preferences/${modelId}`,
     list: `${API_BASE_URL}/conversation/list`,
+    agentGroups: `${API_BASE_URL}/conversation/agent_groups`,
+    agentGroupConversations: (groupKey: string) =>
+      `${API_BASE_URL}/conversation/agent_groups/${encodeURIComponent(groupKey)}/conversations`,
+    agentGroupConversationIds: (agentId: number) =>
+      `${API_BASE_URL}/conversation/agent_groups/${agentId}/conversation_ids`,
+    workbenchPins: `${API_BASE_URL}/conversation/workbench_pins`,
+    workbenchPin: (id: number) =>
+      `${API_BASE_URL}/conversation/${id}/workbench_pin`,
     create: `${API_BASE_URL}/conversation/create`,
     save: `${API_BASE_URL}/conversation/save`,
     rename: `${API_BASE_URL}/conversation/rename`,
+    branch: `${API_BASE_URL}/conversation/branch`,
     detail: (id: number) => `${API_BASE_URL}/conversation/${id}`,
+    target: (id: number) => `${API_BASE_URL}/conversation/${id}/target`,
     knowledgeScope: (id: number) =>
       `${API_BASE_URL}/conversation/${id}/knowledge-scope`,
     workbenchConfig: (id: number) =>
@@ -84,11 +174,19 @@ export const API_ENDPOINTS = {
   },
   agent: {
     run: `${API_BASE_URL}/agent/run`,
+    firstSubmission: `${API_BASE_URL}/agent/run/submission`,
     nl2agentRun: `${API_BASE_URL}/agent/nl2agent/run`,
+    nl2agentResourceInstallations: `${API_BASE_URL}/agent/nl2agent/resource_installations`,
+    nl2agentResourceInstallationAttempts: `${API_BASE_URL}/agent/nl2agent/resource_installation_attempts`,
+    nl2agentResourceLinks: `${API_BASE_URL}/agent/nl2agent/resource_links`,
+    nl2agentKnowledgeRecommendations: `${API_BASE_URL}/agent/nl2agent/knowledge_recommendations`,
     update: `${API_BASE_URL}/agent/update`,
     list: `${API_BASE_URL}/agent/list`,
     listPage: `${API_BASE_URL}/agent/list/page`,
     publishedList: `${API_BASE_URL}/agent/published_list`,
+    publishedDiscovery: `${API_BASE_URL}/agent/published_list/page`,
+    publishedDetail: (agentId: number) =>
+      `${API_BASE_URL}/agent/${agentId}/published`,
     delete: `${API_BASE_URL}/agent`,
     stop: (runId: string | number) =>
       `${API_BASE_URL}/agent/stop/${encodeURIComponent(String(runId))}`,
@@ -107,7 +205,6 @@ export const API_ENDPOINTS = {
     workbenchPreview: `${API_BASE_URL}/agent/workbench/capabilities/preview`,
     clearNew: (agentId: string | number) =>
       `${API_BASE_URL}/agent/clear_new/${agentId}`,
-    generateGuardrailRules: `${API_BASE_URL}/agent/generate_guardrail_rules`,
     publish: (agentId: number) => `${API_BASE_URL}/agent/${agentId}/publish`,
     icon: (agentId: number, revision?: string | null) =>
       `${API_BASE_URL}/agent/${agentId}/icon${revision ? `?v=${encodeURIComponent(revision)}` : ""}`,
@@ -169,25 +266,16 @@ export const API_ENDPOINTS = {
     labels: `${API_BASE_URL}/tool/labels`,
     updateLabels: `${API_BASE_URL}/tool/labels`,
   },
-  prompt: {
-    generate: `${API_BASE_URL}/prompt/generate`,
-    optimize: `${API_BASE_URL}/prompt/optimize`,
-    optimizeFromDebug: `${API_BASE_URL}/prompt/optimize/from_debug`,
-  },
-  promptTemplates: {
-    list: `${API_BASE_URL}/prompt_templates`,
-    detail: (templateId: number) =>
-      `${API_BASE_URL}/prompt_templates/${templateId}`,
-    create: `${API_BASE_URL}/prompt_templates`,
-    update: (templateId: number) =>
-      `${API_BASE_URL}/prompt_templates/${templateId}`,
-    delete: (templateId: number) =>
-      `${API_BASE_URL}/prompt_templates/${templateId}`,
-  },
   evaluationSets: {
     list: `${API_BASE_URL}/evaluation-sets`,
+    config: `${API_BASE_URL}/evaluation-sets/config`,
     detail: (id: number) => `${API_BASE_URL}/evaluation-sets/${id}`,
     cases: (id: number) => `${API_BASE_URL}/evaluation-sets/${id}/cases`,
+    case: (id: number, caseId: number) =>
+      `${API_BASE_URL}/evaluation-sets/${id}/cases/${caseId}`,
+    casesBatchDelete: (id: number) =>
+      `${API_BASE_URL}/evaluation-sets/${id}/cases/batch-delete`,
+    generateCases: `${API_BASE_URL}/evaluation-sets/generate-cases-async`,
     upload: `${API_BASE_URL}/evaluation-sets/upload`,
     template: `${API_BASE_URL}/evaluation-sets/template`,
     export: (id: number) => `${API_BASE_URL}/evaluation-sets/${id}/export`,
@@ -202,14 +290,36 @@ export const API_ENDPOINTS = {
     export: `${API_BASE_URL}/evaluators/export`,
     import: `${API_BASE_URL}/evaluators/import`,
     generate: `${API_BASE_URL}/evaluators/generate`,
+    versions: (id: number) => `${API_BASE_URL}/evaluators/${id}/versions`,
+    version: (id: number, versionId: number) =>
+      `${API_BASE_URL}/evaluators/${id}/versions/${versionId}`,
+    restoreVersion: (id: number, versionId: number) =>
+      `${API_BASE_URL}/evaluators/${id}/versions/${versionId}/restore`,
   },
   agentEvaluations: {
     create: `${API_BASE_URL}/agent-evaluations`,
     list: `${API_BASE_URL}/agent-evaluations`,
+    trialRun: `${API_BASE_URL}/agent-evaluations/trial-run`,
     detail: (id: number) => `${API_BASE_URL}/agent-evaluations/${id}`,
-    cases: (id: number) => `${API_BASE_URL}/agent-evaluations/${id}/cases`,
+    cases: (id: string | number) =>
+      `${API_BASE_URL}/agent-evaluations/${id}/cases`,
+    stats: (id: string | number) =>
+      `${API_BASE_URL}/agent-evaluations/${id}/stats`,
+    analyze: (id: string | number) =>
+      `${API_BASE_URL}/agent-evaluations/${id}/analyze`,
+    annotationSchemas: (id: string | number) =>
+      `${API_BASE_URL}/agent-evaluations/${id}/annotation-schemas`,
     report: (id: number) => `${API_BASE_URL}/agent-evaluations/${id}/report`,
     delete: (id: number) => `${API_BASE_URL}/agent-evaluations/${id}`,
+  },
+  evaluationAnnotations: {
+    schemas: `${API_BASE_URL}/evaluation-annotations/schemas`,
+    schema: (schemaId: number) =>
+      `${API_BASE_URL}/evaluation-annotations/schemas/${schemaId}`,
+    annotations: (id: string | number) =>
+      `${API_BASE_URL}/evaluation-annotations/${id}/annotations`,
+    annotationStats: (id: string | number) =>
+      `${API_BASE_URL}/evaluation-annotations/${id}/annotation-stats`,
   },
   stt: {
     ws: `${API_BASE_URL}/voice/stt/ws`,
@@ -269,6 +379,7 @@ export const API_ENDPOINTS = {
     customModelCreate: `${API_BASE_URL}/model/create`,
     customModelCreateProvider: `${API_BASE_URL}/model/provider/create`,
     customModelBatchCreate: `${API_BASE_URL}/model/provider/batch_create`,
+    customModelBackfillDefaults: `${API_BASE_URL}/model/backfill_defaults`,
     getProviderSelectedModalList: `${API_BASE_URL}/model/provider/list`,
     customModelDelete: (displayName: string) =>
       `${API_BASE_URL}/model/delete?display_name=${encodeURIComponent(
@@ -299,6 +410,36 @@ export const API_ENDPOINTS = {
     manageProviderModelCreate: `${API_BASE_URL}/model/manage/provider/create`,
     // Preset Model Catalog (预置模型目录)
     catalogAll: `${API_BASE_URL}/model/catalog/all`,
+    modelProfiles: (
+      params: {
+        query?: string;
+        family?: string;
+        page?: number;
+        page_size?: number;
+      } = {}
+    ) => {
+      const search = new URLSearchParams();
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== undefined) search.set(key, String(value));
+      });
+      return `${API_BASE_URL}/model/model_profiles?${search.toString()}`;
+    },
+    providerProfiles: (
+      params: { query?: string; page?: number; page_size?: number } = {}
+    ) => {
+      const search = new URLSearchParams();
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== undefined) search.set(key, String(value));
+      });
+      return `${API_BASE_URL}/model/provider_profiles?${search.toString()}`;
+    },
+    profileProtocols: `${API_BASE_URL}/model/profile_protocols`,
+    profilePreviews: `${API_BASE_URL}/model/profile_previews`,
+    outlets: `${API_BASE_URL}/model/outlets`,
+    outletMigrationReviews: (modelId: number) =>
+      `${API_BASE_URL}/model/outlets/${modelId}/migration_reviews`,
+    outletValidations: `${API_BASE_URL}/model/outlet_validations`,
+    outlet: (modelId: number) => `${API_BASE_URL}/model/outlets/${modelId}`,
     catalogProviders: `${API_BASE_URL}/model/catalog/providers`,
     catalogProviderModels: (provider: string, modelType?: string) => {
       const base = `${API_BASE_URL}/model/catalog/${encodeURIComponent(provider)}/models`;
@@ -317,6 +458,8 @@ export const API_ENDPOINTS = {
     summaryFrequencyOptions: `${API_BASE_URL}/indices/summary_frequency_options`,
     indices: `${API_BASE_URL}/indices`,
     checkName: `${API_BASE_URL}/indices/check_exist`,
+    boundAgents: (indexName: string) =>
+      `${API_BASE_URL}/indices/${encodeURIComponent(indexName)}/bound_agents`,
     listFiles: (indexName: string) =>
       `${API_BASE_URL}/indices/${indexName}/files`,
     indexDetail: (indexName: string) => `${API_BASE_URL}/indices/${indexName}`,
@@ -341,10 +484,11 @@ export const API_ENDPOINTS = {
     upload: `${API_BASE_URL}/file/upload`,
     process: `${API_BASE_URL}/file/process`,
     // Error info service
-    getErrorInfo: (indexName: string, pathOrUrl: string) =>
-      `${API_BASE_URL}/indices/${indexName}/documents/${encodeURIComponent(
-        pathOrUrl
-      )}/error-info`,
+    getErrorInfo: (indexName: string, pathOrUrl: string, fileId?: string) => {
+      const query = new URLSearchParams({ path_or_url: pathOrUrl });
+      if (fileId) query.set("file_id", fileId);
+      return `${API_BASE_URL}/indices/${encodeURIComponent(indexName)}/documents/error-info?${query}`;
+    },
     // Embedding model status and configuration
     embeddingModelStatus: (indexName: string) =>
       `${API_BASE_URL}/indices/${indexName}/embedding-model-status`,
@@ -379,19 +523,104 @@ export const API_ENDPOINTS = {
     knowledgeBases: `${API_BASE_URL}/ind-aidp/knowledge-bases/list`,
   },
   aidpMgmt: {
+    boundAgents: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/bound_agents`,
     knowledgeBases: `${API_BASE_URL}/aidp-mgmt/knowledge-bases`,
     kbCount: `${API_BASE_URL}/aidp-mgmt/knowledge-bases/count`,
+    kbBatchRead: `${API_BASE_URL}/aidp-mgmt/knowledge-bases/batch-read`,
     kbDetail: (id: string) => `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}`,
     kbDocuments: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/documents`,
+    kbFiles: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/files`,
+    /** One folder level: direct folders + server-paginated files. */
+    kbFolderTree: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/folders/tree`,
+    kbFolders: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/folders`,
+    kbFolderMove: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/folders/move`,
+    kbFileMove: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/files/move`,
+    kbUploadTasks: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/upload-tasks`,
+    retryKbUploadTasks: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/upload-tasks/retry`,
     removeKbDocuments: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/documents/remove`,
     downloadKbDocument: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/documents/download`,
+    /** GET endpoint that streams one AIDP document for preview. AIDP serves
+     *  the original bytes for docx/xlsx/pptx/pdf/txt and a PDF conversion for
+     *  every other format, and reports the served name in `X-File-Name`. */
+    previewKbDocument: (id: string, fileUuid: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/documents/${encodeURIComponent(fileUuid)}/preview`,
     models: `${API_BASE_URL}/aidp-mgmt/models`,
+    graphTemplate: `${API_BASE_URL}/aidp-mgmt/knowledge-bases/graph-template`,
     /** PATCH endpoint for the per-KB in-group permission. */
     kbPermission: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/aidp-permissions/${id}`,
+    /** Semantic chunks of one ingested file: list, add, read, edit, remove. */
+    kbChunks: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/chunks`,
+    /** FusionSearch-backed chunk content search scoped to one file. */
+    kbChunkSearch: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/chunks/search`,
+    kbChunkDetail: (id: string, chunkId: number | string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/chunks/${encodeURIComponent(String(chunkId))}`,
+    /** Image chunk's picture bytes via AIDP ViewImage (READ). */
+    kbChunkImage: (id: string, fileId: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/images/${encodeURIComponent(fileId)}`,
+    /** DELETE with a `chunk_ids` JSON body; AIDP answers 204 No Content. */
+    removeKbChunks: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/chunks`,
+    /** Batch user-metadata/tag edit; sync caps chunk_id_list at 300 ids. */
+    batchUpdateKbChunks: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/chunks/batch-metadata`,
+    /** One file's AIDP summary (READ). */
+    kbFileSummary: (id: string, fileUuid: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/documents/${encodeURIComponent(fileUuid)}/summary`,
+    ontology: {
+      domains: `${API_BASE_URL}/aidp-mgmt/ontology/domains`,
+      domain: (id: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(id)}`,
+      entities: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/entities`,
+      entity: (domainId: string, entityId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/entities/${encodeURIComponent(entityId)}`,
+      bindings: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/bindings`,
+      // AIDP has no BindingId: a row is addressed by (domain_id, kds_id).
+      unbind: (domainId: string, kdsId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/bindings/${encodeURIComponent(kdsId)}`,
+      tasks: `${API_BASE_URL}/aidp-mgmt/ontology/tasks`,
+      metadataFields: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/metadata-fields`,
+      metadataField: (domainId: string, fieldRef: string | number) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/metadata-fields/${encodeURIComponent(fieldRef)}`,
+      metadataBatchUnbindSync: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/metadata/batch-unbind-sync`,
+      chunkMetadataExport: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/chunks/metadata/export`,
+      chunkMetadataImport: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/chunks/metadata/import`,
+      tagSync: `${API_BASE_URL}/aidp-mgmt/ontology/tags/sync`,
+      rules: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/rules`,
+      ruleCount: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/rules/count`,
+      rule: (domainId: string, ruleId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/rules/${encodeURIComponent(ruleId)}`,
+      export: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/export`,
+      import: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/import`,
+    },
+    /** Shared AIDP sensitive word dictionary, fixed to the upstream `aidp` namespace. */
+    sensitiveWords: (kdsId: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(kdsId)}/sensitive-words`,
+    sensitiveWord: (kdsId: string, id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(kdsId)}/sensitive-words/${encodeURIComponent(id)}`,
   },
   config: {
     frontend: `${API_BASE_URL}/frontend-config`,
@@ -475,6 +704,7 @@ export const API_ENDPOINTS = {
     upload: `${API_BASE_URL}/skills/upload`,
     get: (skillName: string) => `${API_BASE_URL}/skills/${skillName}`,
     getById: (skillId: number) => `${API_BASE_URL}/skills/${skillId}`,
+    exportById: (skillId: number) => `${API_BASE_URL}/skills/${skillId}/export`,
     update: (skillName: string) => `${API_BASE_URL}/skills/${skillName}`,
     updateById: (skillId: number) => `${API_BASE_URL}/skills/${skillId}`,
     updateUpload: (skillName: string) =>
@@ -483,8 +713,10 @@ export const API_ENDPOINTS = {
     deleteFile: (skillName: string, filePath: string) =>
       `${API_BASE_URL}/skills/${skillName}/files/${filePath}`,
     files: (skillName: string) => `${API_BASE_URL}/skills/${skillName}/files`,
-    fileContent: (skillName: string, filePath: string) =>
-      `${API_BASE_URL}/skills/${skillName}/files/${filePath}`,
+    fileContent: (skillName: string, filePath: string) => {
+      const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+      return `${API_BASE_URL}/skills/${skillName}/files/${encodedPath}`;
+    },
     instanceList: `${API_BASE_URL}/skills/instance/list`,
     instanceUpdate: `${API_BASE_URL}/skills/instance/update`,
     scan: `${API_BASE_URL}/skills/scan_skill`,
@@ -498,10 +730,10 @@ export const API_ENDPOINTS = {
     communityPublish: `${API_BASE_URL}/mcp-tools/community/publish`,
     communityUpdate: `${API_BASE_URL}/mcp-tools/community/update`,
     communityDelete: `${API_BASE_URL}/mcp-tools/community/delete`,
+    batchDelete: `${API_BASE_URL}/mcp-tools/batch_delete`,
+    communityStatus: (id: number) =>
+      `${API_BASE_URL}/mcp-tools/community/${id}/status`,
     communityMine: `${API_BASE_URL}/mcp-tools/community/mine`,
-    communityReviewList: `${API_BASE_URL}/mcp-tools/community/review/list`,
-    communityReviewApprove: `${API_BASE_URL}/mcp-tools/community/review/approve`,
-    communityReviewReject: `${API_BASE_URL}/mcp-tools/community/review/reject`,
     communityTagsStats: `${API_BASE_URL}/mcp-tools/community/tags/stats`,
     communityDownload: (marketId: number) =>
       `${API_BASE_URL}/mcp-tools/community/${marketId}/download`,
@@ -511,6 +743,7 @@ export const API_ENDPOINTS = {
     config: {
       load: `${API_BASE_URL}/memory/config/load`,
       embeddingStatus: `${API_BASE_URL}/memory/config/embedding-status`,
+      tenantSwitch: `${API_BASE_URL}/memory/config/tenant-switch`,
       set: `${API_BASE_URL}/memory/config/set`,
       disableAgentAdd: `${API_BASE_URL}/memory/config/disable_agent`,
       disableAgentRemove: (agentId: string | number) =>
@@ -559,6 +792,7 @@ export const API_ENDPOINTS = {
   agentRepository: {
     listings: (params?: AgentRepositoryListingListParams) => {
       const queryParams = new URLSearchParams();
+      if (params?.ownership) queryParams.append("ownership", params.ownership);
       if (params?.status) queryParams.append("status", params.status);
       if (params?.agent_id != null) {
         queryParams.append("agent_id", String(params.agent_id));
@@ -585,43 +819,15 @@ export const API_ENDPOINTS = {
         );
       }
       if (params?.tag?.trim()) queryParams.append("tag", params.tag.trim());
+      if (params?.sort_by_published_time)
+        queryParams.append("sort_by_published_time", "true");
+      if (params?.sort_by_downloads)
+        queryParams.append("sort_by_downloads", "true");
+      if (params?.sort_by_update_time) {
+        queryParams.append("sort_by_update_time", "true");
+      }
       const queryString = queryParams.toString();
       return `${API_BASE_URL}/repository/agent${queryString ? `?${queryString}` : ""}`;
-    },
-    mineAgents: (params?: MyEditableAgentListParams) => {
-      const queryParams = new URLSearchParams();
-      if (params?.ownership) {
-        queryParams.append("ownership", params.ownership);
-      }
-      if (params?.page != null) {
-        queryParams.append("page", String(params.page));
-      }
-      if (params?.page_size != null) {
-        queryParams.append("page_size", String(params.page_size));
-      }
-      if (params?.search?.trim()) {
-        queryParams.append("search", params.search.trim());
-      }
-      if (params?.new_agent_padding) {
-        queryParams.append("new_agent_padding", "true");
-      }
-      if (params?.agent_id != null) {
-        queryParams.append("agent_id", String(params.agent_id));
-      }
-      if (params?.tag_predicates?.length) {
-        queryParams.append(
-          "tag_predicates",
-          JSON.stringify(params.tag_predicates)
-        );
-      }
-      if (params?.search_tag_predicates?.length) {
-        queryParams.append(
-          "search_tag_predicates",
-          JSON.stringify(params.search_tag_predicates)
-        );
-      }
-      const queryString = queryParams.toString();
-      return `${API_BASE_URL}/repository/agent/mine${queryString ? `?${queryString}` : ""}`;
     },
     detail: (agentRepositoryId: number) =>
       `${API_BASE_URL}/repository/agent/${agentRepositoryId}`,
@@ -643,8 +849,14 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/repository/agent/${agentId}/versions/${versionNo}/icon`,
   },
   skillRepository: {
+    deleteLocal: (skillId: number) =>
+      `${API_BASE_URL}/repository/skill/local/${skillId}`,
+    uninstallCopy: (repositoryId: number, skillId: number) =>
+      `${API_BASE_URL}/repository/skill/${repositoryId}/installations/${skillId}`,
+
     listings: (params?: SkillRepositoryListingListParams) => {
       const queryParams = new URLSearchParams();
+      if (params?.ownership) queryParams.append("ownership", params.ownership);
       if (params?.status) queryParams.append("status", params.status);
       if (params?.skill_id != null) {
         queryParams.append("skill_id", String(params.skill_id));
@@ -668,9 +880,13 @@ export const API_ENDPOINTS = {
         );
       }
       if (params?.tag?.trim()) queryParams.append("tag", params.tag.trim());
+      if (params?.sort_by_published_time)
+        queryParams.append("sort_by_published_time", "true");
       if (params?.sort_by_update_time) {
         queryParams.append("sort_by_update_time", "true");
       }
+      if (params?.include_installations)
+        queryParams.append("include_installations", "true");
       const queryString = queryParams.toString();
       return `${API_BASE_URL}/repository/skill${queryString ? `?${queryString}` : ""}`;
     },
@@ -720,7 +936,7 @@ export const API_ENDPOINTS = {
       if (params?.category) queryParams.append("category", params.category);
       if (params?.tag) queryParams.append("tag", params.tag);
       if (params?.search) queryParams.append("search", params.search);
-      if (params?.lang) queryParams.append("lang", (params as any).lang);
+      if (params?.lang) queryParams.append("lang", params.lang);
 
       const queryString = queryParams.toString();
       return `${API_BASE_URL}/market/agents${queryString ? `?${queryString}` : ""}`;
@@ -761,6 +977,8 @@ export const API_ENDPOINTS = {
     personalSelf: `${API_BASE_URL}/capacity/personal/me`,
   },
   users: {
+    assignableRoles: (userId: string) =>
+      `${API_BASE_URL}/users/${encodeURIComponent(userId)}/assignable_roles`,
     list: `${API_BASE_URL}/users/list`,
     detail: (userId: string) => `${API_BASE_URL}/users/${userId}`,
     update: (userId: string) => `${API_BASE_URL}/users/${userId}`,
@@ -796,7 +1014,6 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/invitations/${invitationCode}/check`,
   },
   monitoring: {
-    models: `${API_BASE_URL}/monitoring/models`,
     status: `${API_BASE_URL}/monitoring/status`,
   },
   notifications: {
@@ -846,7 +1063,11 @@ export const fetchWithErrorHandling = async (
   options: RequestInit = {}
 ) => {
   try {
-    const response = await fetch(url, options);
+    const headers = new Headers(options.headers);
+    if (!headers.has("Accept-Language")) {
+      headers.set("Accept-Language", i18n.language || "zh-CN");
+    }
+    const response = await fetch(url, { ...options, headers });
 
     // Handle HTTP errors
     if (!response.ok) {
@@ -867,7 +1088,11 @@ export const fetchWithErrorHandling = async (
         if (errorDetail?.code) {
           errorCode = errorDetail.code;
           errorMessage = errorDetail.message || errorMessage;
-          errorDetails = errorDetail.details;
+          errorDetails =
+            errorDetail.details ??
+            (typeof errorDetail.field === "string"
+              ? { field: errorDetail.field }
+              : undefined);
         } else if (Array.isArray(errorData?.detail)) {
           errorMessage = "Validation failed";
           errorDetails = {
@@ -935,9 +1160,11 @@ export const fetchWithErrorHandling = async (
             throw error;
           }
         }
+        // Preserve structured FILE_TOO_LARGE responses so upload callers can
+        // display the configured limit from details.limit_mb.
         throw new ApiError(
-          ErrorCode.FILE_TOO_LARGE,
-          "File size exceeds limit.",
+          errorCode,
+          errorMessage || "File size exceeds limit.",
           errorDetails
         );
       }

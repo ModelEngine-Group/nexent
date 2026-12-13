@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import { samplingComplete } from "@/lib/modelSamplingParameters";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -20,7 +23,7 @@ import {
   ModelChunkSizeSlider,
   DEFAULT_EXPECTED_CHUNK_SIZE,
   DEFAULT_MAXIMUM_CHUNK_SIZE,
-} from "./ModelChunkSizeSilder";
+} from "./ModelChunkSizeSlider";
 import {
   isValidMaxTokens,
   ModelMaxTokensInput,
@@ -352,6 +355,7 @@ export const ModelEditDialogV2 = ({
   ]);
 
   const isFormValid = () => {
+    if (supportsInferenceParams && !samplingComplete(advanced)) return false;
     if (
       supportsCapacityFields &&
       // context_window/max_output not required; only data-shape checks gate Save.
@@ -371,7 +375,10 @@ export const ModelEditDialogV2 = ({
         return false;
       }
       if (form.modelFactory === "volcengine") {
-        return form.modelAppid.trim() !== "" && form.accessToken.trim() !== "";
+        return (
+          form.modelAppid.trim() !== "" &&
+          Boolean(form.accessToken.trim() || model?.hasAccessToken)
+        );
       } else {
         // v2.6.0: TTS/STT non-volcengine no longer requires apiKey to
         // align with ModelAddDialogV2 custom-access behavior (voice
@@ -428,6 +435,7 @@ export const ModelEditDialogV2 = ({
       };
       const config: any = {
         modelName: form.name,
+        modelId: model?.id,
         modelType: connectivityModelType,
         baseUrl: form.url,
         apiKey: form.apiKey.trim() === "" ? "sk-no-api-key" : form.apiKey,
@@ -507,8 +515,10 @@ export const ModelEditDialogV2 = ({
       ? buildInferenceParamsPayload(advanced, reasoningCapability)
       : {};
     const inferenceUpdate = {
-      temperature: inferencePayload.temperature as number | undefined,
-      topP: inferencePayload.top_p as number | undefined,
+      temperature: inferencePayload.temperature ?? (Object.hasOwn(advanced, "temperature") ? null : undefined),
+      topP:
+        inferencePayload.top_p ??
+        (Object.hasOwn(advanced, "top_p") ? null : undefined),
       extraParams: inferencePayload.extra_params as
         | Record<string, unknown>
         | undefined,
@@ -532,7 +542,7 @@ export const ModelEditDialogV2 = ({
         ? {
             modelFactory: form.modelFactory,
             modelAppid: volc ? form.modelAppid : undefined,
-            accessToken: volc ? form.accessToken : undefined,
+            accessToken: volc && form.accessToken.trim() ? form.accessToken : undefined,
           }
         : {}),
       // Send timeout for non-embedding models
@@ -575,9 +585,8 @@ export const ModelEditDialogV2 = ({
         modelName: acceptedModelName,
         displayName: form.displayName || form.name,
         apiConfig: {
-          // Keep the existing local config key when the edit form is blank.
-          // The backend update already preserves the stored key in this case.
-          ...(form.apiKey.trim() ? { apiKey: form.apiKey } : {}),
+          apiKey: "",
+          hasApiKey: Boolean(form.apiKey.trim() || model?.hasApiKey),
           modelUrl: form.url,
         },
         ...(supportsCapacityFields ? buildCapacityPayload(form) : {}),
@@ -589,8 +598,10 @@ export const ModelEditDialogV2 = ({
               modelFactory: form.modelFactory,
               modelAppid:
                 form.modelFactory === "volcengine" ? form.modelAppid : "",
-              accessToken:
-                form.modelFactory === "volcengine" ? form.accessToken : "",
+              accessToken: "",
+              hasAccessToken:
+                form.modelFactory === "volcengine" &&
+                Boolean(form.accessToken.trim() || model?.hasAccessToken),
             }
           : {}),
       },
@@ -771,6 +782,7 @@ export const ModelEditDialogV2 = ({
               </label>
               <Input.Password
                 value={form.accessToken}
+                placeholder={model?.hasAccessToken ? "********" : undefined}
                 onChange={(e) =>
                   handleFormChange("accessToken", e.target.value)
                 }
@@ -791,7 +803,11 @@ export const ModelEditDialogV2 = ({
             <Input.Password
               value={form.apiKey}
               onChange={(e) => handleFormChange("apiKey", e.target.value)}
-              placeholder={t("model.dialog.placeholder.apiKeyKeepExisting")}
+              placeholder={
+                model?.hasApiKey
+                  ? "********"
+                  : t("model.dialog.placeholder.apiKeyKeepExisting")
+              }
               autoComplete="new-password"
               visibilityToggle={false}
             />

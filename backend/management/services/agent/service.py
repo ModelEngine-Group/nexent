@@ -1,154 +1,161 @@
-import asyncio
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+
+# Monitoring utilities: bind Agent metadata once at the request boundary.
+
+# Import monitoring utilities
+
+
+from management.services.agent.icon import read_icon_image, upload_icon_image, validate_icon_image
 import logging
 from collections import deque
 from typing import Optional
 from uuid import uuid4
 
-from fastapi import Header
-from nexent.core.concurrency import run_blocking
-from management.services.agent.naming import (
-    check_agent_value_duplicate,
-    generate_unique_agent_value,
-    regenerate_agent_value,
-)
-
-from consts.const import LANGUAGE, MODEL_CONFIG_MAPPING, CAN_EDIT_ALL_USER_ROLES
-from consts.exceptions import (
-    AppException,
-    ForbiddenError,
-    TenantResourceLimitError,
-)
-from consts.error_code import ErrorCode
-from consts.agent_unavailable_reasons import AgentUnavailableReason
-from consts.model import (
+from contracts.agent import (
     AgentInfoRequest,
     AgentNameBatchCheckRequest,
     AgentNameBatchRegenerateRequest,
-    SkillInstanceInfoRequest,
-    ToolInstanceInfoRequest,
+    AgentUnavailableReason,
 )
-from services.asset_owner_visibility import resolve_agent_list_permission
-from management.services.agent.read import (
-    apply_deleted_model_reason,
-    check_agent_availability,
-    project_agent_models,
-    tool_has_deleted_model,
+from contracts.authentication import AuthenticatedIdentity
+from contracts.constants.constants import (
+    CAN_EDIT_ALL_USER_ROLES,
+    LANGUAGE,
+    MODEL_CONFIG_MAPPING,
 )
-from database.agent_db import (
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import (
+    AgentNotFoundError,
+    AgentRelationConflict,
+    AgentRelationValidationError,
+    AppException,
+    ForbiddenError,
+    ResourceBindingError,
+    TenantResourceLimitError,
+)
+from contracts.roles import has_any_role, roles_from_record
+from contracts.skill import SkillInstanceInfoRequest
+from contracts.tool import ToolInstanceInfoRequest
+from management.db.a2a import repository as a2a_agent_db
+from management.db.a2a.repository import query_external_sub_agents
+from management.db.agent.repository import (
     batch_search_agent_display_names,
     create_agent,
     is_system_agent,
     query_all_agent_info_by_tenant_id,
     query_sub_agent_relations,
     query_sub_agents_id_list,
+    resolve_sub_agent_version_no,
     search_agent_info_by_agent_id,
     update_agent,
     update_agent_icon,
     update_related_agents,
 )
-from database import a2a_agent_db
-from database.model_management_db import (
-    get_model_by_model_id,
+from management.db.agent.version import (
+    batch_query_current_version_nos,
+    batch_search_version_names,
+    query_current_version_no,
 )
-from database.tool_db import (
+from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.model.repository import get_model_by_model_id
+from management.db.skill import repository as skill_db
+from management.db.tool.repository import (
     create_or_update_tool_by_tool_info,
     query_all_enabled_tool_instances,
-    query_tool_instances_by_id,  # noqa: F401 - compatibility patch point
     query_tool_instances_by_agent_id,
     query_tools_by_ids,
     search_tools_for_sub_agent,
 )
-from database import skill_db
-from management.services.agent.icon_storage import (
-    ICON_MAX_BYTES,
-    read_icon_image,
-    upload_icon_image,
-    validate_icon_image,
+from management.services.agent.naming import (
+    check_agent_value_duplicate,
+    generate_unique_agent_value,
+    regenerate_agent_value,
+)
+from management.services.agent.authorization import authorize_debug_version
+from management.services.agent.read import (
+    apply_deleted_model_reason,
+    check_agent_availability,
+    project_agent_models,
+    tool_has_deleted_model,
 )
 from management.services.skill.service import SkillService
-from database.agent_version_db import (
-    query_current_version_no,
-    batch_search_version_names,
-    batch_query_current_version_nos,
+from nexent.core.concurrency import run_blocking
+from management.services.agent.reasoning import (
+    snapshot_agent_reasoning_config as build_reasoning_snapshot,
 )
-from database.user_tenant_db import get_user_tenant_by_user_id
-from database.a2a_agent_db import query_external_sub_agents
-from services.prompt_template_service import (
-    SYSTEM_PROMPT_TEMPLATE_ID,
-    SYSTEM_PROMPT_TEMPLATE_NAME,
-    get_prompt_template_summary,
-)
-from utils.str_utils import convert_list_to_string, convert_string_to_list
-from services.conversation_management_service import (
+from management.services.permission.asset_owner import resolve_agent_list_permission
+from management.services.conversation.service import (
     generate_conversation_title_service,  # noqa: F401 - compatibility patch point
     save_message_unit,  # noqa: F401 - retained as a compatibility re-export
     update_unit_status,  # noqa: F401 - retained as a compatibility re-export
 )
-from utils.auth_utils import get_current_user_info
-from utils.config_utils import tenant_config_manager
-from services.agent_reasoning_service import (
-    snapshot_agent_reasoning_config as build_reasoning_snapshot,
-)
+from management.services.permission.identity.display import enrich_cas_usernames
+from contracts.authentication import AuthenticatedIdentity
+from management.services.configuration.tenant.settings import tenant_config_manager
+from management.utils.serialization import convert_list_to_string, convert_string_to_list
 
 # Monitoring utilities: bind Agent metadata once at the request boundary.
 
 # Import monitoring utilities
 
 logger = logging.getLogger(__name__)
-AGENT_ICON_MAX_BYTES = ICON_MAX_BYTES
-_channel_cleanup_tasks: set[asyncio.Task[None]] = set()
-_agent_stream_producer_tasks: set[asyncio.Task[None]] = set()
 
 
 from management.services.agent.management import (
-    _get_user_group_ids,
-    _resolve_model_ids_with_fallback,
-    delete_agent_impl,
-    _export_agent_dict_core,
-    export_agent_dict_impl,
-    export_agent_dict_for_repository_impl,
-    export_agent_impl,
-    _collect_skill_names_from_tree,
-    collect_skill_zip_entries,
-    export_agent_by_agent_id,
-    import_agent_impl,
-    import_agent_by_agent_id,
-    load_default_agents_json_file,
     clear_agent_new_mark_impl,
-    list_all_agent_info_impl,
-    list_agent_page_impl,
-    insert_related_agent_impl,
-    get_agent_id_by_name,
+    delete_agent_impl,
     get_agent_by_name_impl,
-    delete_related_agent_impl,
     get_agent_call_relationship_impl,
-    export_agent_with_skills_impl,
-    import_agent_with_skills_impl,
-    build_skill_import_conflicts,
-    check_skill_conflicts_impl,
+    list_agent_page_impl,
+    list_all_agent_info_impl,
+)
+from management.services.agent.naming import (
+    check_agent_value_duplicate,
+    generate_unique_agent_value,
+    regenerate_agent_value,
+)
+from management.services.agent.policy import (
     build_sandbox_policy,
     get_sandbox_minio_client,
 )
-
-from management.services.agent.run import (
-    _finalize_buffered_unit_fragments,
-    _cleanup_channel_later,
-    _consume_agent_stream_producer,
-    _poll_runtime_cancel_signal,
-    _cancel_task_on_runtime_signal,
-    _resolve_user_tenant_language,
-    _stream_agent_chunks,
-    _agent_run_identifier,
-    prepare_agent_run,
-    save_messages,
-    generate_stream,
-    _detect_resume_position,
-    run_agent_stream,
-    run_agent_background,
-    shutdown_agent_stream_tasks,
-    stop_agent_tasks,
-    is_agent_running,
+from management.services.agent.stream import (
+    finalize_buffered_unit_fragments as _finalize_buffered_unit_fragments,
 )
+from management.services.agent.transfer import (
+    _collect_skill_names_from_tree,
+    _export_agent_dict_core,
+    _get_user_group_ids,
+    _resolve_model_ids_with_fallback,
+    build_skill_import_conflicts,
+    check_skill_conflicts_impl,
+    collect_skill_zip_entries,
+    export_agent_by_agent_id,
+    export_agent_dict_for_repository_impl,
+    export_agent_dict_impl,
+    export_agent_impl,
+    export_agent_with_skills_impl,
+    import_agent_by_agent_id,
+    import_agent_impl,
+    import_agent_with_skills_impl,
+)
+from management.services.configuration.tenant.settings import tenant_config_manager
+from management.services.conversation.service import (
+    generate_conversation_title_service,  # noqa: F401 - compatibility patch point
+    save_message_unit,  # noqa: F401 - retained as a compatibility re-export
+    update_unit_status,  # noqa: F401 - retained as a compatibility re-export
+)
+from management.services.permission.asset_owner import resolve_agent_list_permission
+from management.services.permission.identity.display import enrich_cas_usernames
+from management.services.skill.service import SkillService
+from management.utils.serialization import (
+    convert_list_to_string,
+    convert_string_to_list,
+)
+from nexent.core.concurrency import run_blocking
+
+logger = logging.getLogger(__name__)
+
 
 __all__ = (
     "_get_user_group_ids",
@@ -163,14 +170,10 @@ __all__ = (
     "export_agent_by_agent_id",
     "import_agent_impl",
     "import_agent_by_agent_id",
-    "load_default_agents_json_file",
     "clear_agent_new_mark_impl",
     "list_all_agent_info_impl",
     "list_agent_page_impl",
-    "insert_related_agent_impl",
-    "get_agent_id_by_name",
     "get_agent_by_name_impl",
-    "delete_related_agent_impl",
     "get_agent_call_relationship_impl",
     "export_agent_with_skills_impl",
     "import_agent_with_skills_impl",
@@ -179,22 +182,6 @@ __all__ = (
     "build_sandbox_policy",
     "get_sandbox_minio_client",
     "_finalize_buffered_unit_fragments",
-    "_cleanup_channel_later",
-    "_consume_agent_stream_producer",
-    "_poll_runtime_cancel_signal",
-    "_cancel_task_on_runtime_signal",
-    "_resolve_user_tenant_language",
-    "_stream_agent_chunks",
-    "_agent_run_identifier",
-    "prepare_agent_run",
-    "save_messages",
-    "generate_stream",
-    "_detect_resume_position",
-    "run_agent_stream",
-    "run_agent_background",
-    "shutdown_agent_stream_tasks",
-    "stop_agent_tasks",
-    "is_agent_running",
 )
 
 
@@ -243,12 +230,12 @@ async def get_agent_icon_impl(
 
 
 async def check_agent_name_conflict_batch_impl(
-    request: AgentNameBatchCheckRequest, authorization: str
+    request: AgentNameBatchCheckRequest, identity: AuthenticatedIdentity
 ) -> list[dict]:
     """
     Batch check name/display_name duplication for multiple agents.
     """
-    _, tenant_id, _ = get_current_user_info(authorization)
+    tenant_id = identity.tenant_id
     agents_cache = query_all_agent_info_by_tenant_id(tenant_id)
 
     results: list[dict] = []
@@ -286,12 +273,12 @@ async def check_agent_name_conflict_batch_impl(
 
 
 async def regenerate_agent_name_batch_impl(
-    request: AgentNameBatchRegenerateRequest, authorization: str
+    request: AgentNameBatchRegenerateRequest, identity: AuthenticatedIdentity
 ) -> list[dict]:
     """
     Batch regenerate agent name/display_name with LLM (or suffix fallback).
     """
-    _, tenant_id, _ = get_current_user_info(authorization)
+    tenant_id = identity.tenant_id
     agents_cache = query_all_agent_info_by_tenant_id(tenant_id)
 
     existing_names = [agent.get("name") for agent in agents_cache if agent.get("name")]
@@ -327,11 +314,8 @@ async def regenerate_agent_name_batch_impl(
                 exclude_agent_id=item.agent_id,
             ):
                 try:
-                    values[field_key] = await run_blocking(
-                        "regenerate-agent-value",
-                        regenerate_agent_value,
-                        lane="model-tool-io",
-                        owner="config",
+                    values[field_key] = await regenerate_agent_value(
+                        user_id=identity.user_id,
                         field_key=field_key,
                         original_value=value,
                         existing_values=list(existing_by_field[field_key]),
@@ -382,7 +366,7 @@ async def get_agent_info_impl(
         record_tenant_id = agent_info.get("tenant_id")
         if record_tenant_id:
             tenant_id = record_tenant_id
-    except ForbiddenError:
+    except (AgentNotFoundError, ForbiddenError):
         raise
     except Exception as e:
         logger.error(f"Failed to get agent info: {str(e)}")
@@ -392,8 +376,8 @@ async def get_agent_info_impl(
     if user_id is not None:
         try:
             user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
-            user_role = str(user_tenant_record.get("user_role") or "").upper()
-            can_edit_all = user_role in CAN_EDIT_ALL_USER_ROLES
+            user_role = roles_from_record(user_tenant_record)
+            can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
 
             # Permission logic (same as agent list, including ASSET_OWNER read-only override)
             agent_info["permission"] = resolve_agent_list_permission(
@@ -432,8 +416,6 @@ async def get_agent_info_impl(
         all_agent_ids = set()
         lookup_agent_ids = set()
         lookup_version_nos = set()
-        # Track agents whose pinned version_no is null -> need to resolve latest published version
-        missing_version_agent_ids = set()
         for rel in relations:
             aid = rel.get("selected_agent_id")
             if aid:
@@ -442,15 +424,12 @@ async def get_agent_info_impl(
             if aid and vno is not None and vno != 0:
                 lookup_agent_ids.add(aid)
                 lookup_version_nos.add(vno)
-            elif aid:
-                # Historical data: pinned version_no is null or 0 (draft), resolve from child's current published version
-                missing_version_agent_ids.add(aid)
 
         # Batch query current published version_no for agents with missing pinned version
         resolved_version_no_map: dict = {}
-        if missing_version_agent_ids:
+        if all_agent_ids:
             resolved_version_no_map = batch_query_current_version_nos(
-                agent_ids=list(missing_version_agent_ids),
+                agent_ids=list(all_agent_ids),
                 tenant_id=tenant_id,
             )
             # Merge resolved version_nos into the version name lookup set
@@ -479,6 +458,7 @@ async def get_agent_info_impl(
         for rel in relations:
             selected_agent_id = rel.get("selected_agent_id")
             selected_version_no = rel.get("selected_agent_version_no")
+            bound_version_no = selected_version_no
             # Fallback to resolved latest published version_no when pinned version is null or 0 (draft)
             if (
                 selected_version_no is None or selected_version_no == 0
@@ -497,6 +477,13 @@ async def get_agent_info_impl(
                     else None,
                     "version_no": selected_version_no,
                     "version_name": version_name,
+                    "bound_version_no": bound_version_no,
+                    "bound_version_name": version_name_map.get((selected_agent_id, bound_version_no)),
+                    "bound_version_available": (selected_agent_id, bound_version_no) in version_name_map,
+                    "current_published_version_no": resolved_version_no_map.get(selected_agent_id),
+                    "current_published_version_name": version_name_map.get(
+                        (selected_agent_id, resolved_version_no_map.get(selected_agent_id))
+                    ),
                 }
             )
 
@@ -569,11 +556,6 @@ async def get_agent_info_impl(
     elif "business_logic_model_name" not in agent_info:
         agent_info["business_logic_model_name"] = None
 
-    if not agent_info.get("prompt_template_id"):
-        agent_info["prompt_template_id"] = SYSTEM_PROMPT_TEMPLATE_ID
-    if not agent_info.get("prompt_template_name"):
-        agent_info["prompt_template_name"] = SYSTEM_PROMPT_TEMPLATE_NAME
-
     if agent_info.get("group_ids") is not None:
         agent_info["group_ids"] = convert_string_to_list(agent_info.get("group_ids"))
 
@@ -598,60 +580,107 @@ async def get_agent_info_impl(
         draft_version_no = query_current_version_no(agent_id, tenant_id)
         agent_info["current_version_no"] = draft_version_no
 
+    enrich_cas_usernames(
+        [agent_info], {"author_cas_username": "created_by"},
+        email_fields={"author_cas_username": "author"},
+    )
     return agent_info
 
 
-def _validate_requested_output_tokens_for_agent(
-    request: AgentInfoRequest,
-    tenant_id: str,
-) -> None:
-    requested_output_tokens = request.requested_output_tokens
-    if requested_output_tokens is None:
-        return
+def _normalize_agent_output_reserve(request: AgentInfoRequest) -> None:
+    """Retire historical Agent reserves; output limits belong to saved outlets."""
+    request.requested_output_tokens = None
 
-    # Validate against every configured model — the user can switch models at
-    # chat time, so requested_output_tokens must not exceed any model's limit.
-    model_ids = list(request.model_ids or [])
-    if not model_ids and request.agent_id is not None:
-        try:
-            existing_agent = search_agent_info_by_agent_id(
-                agent_id=request.agent_id,
-                tenant_id=tenant_id,
-                version_no=request.version_no,
-            )
-            model_ids = list(existing_agent.get("model_ids") or [])
-        except Exception as exc:
-            logger.warning(
-                "Could not resolve existing agent models for requested_output_tokens validation: %s",
-                exc,
-            )
 
-    if not model_ids:
-        return
+def _validate_agent_relationships(
+    request: AgentInfoRequest, tenant_id: str, expected: dict[int, int | None] | None = None,
+    user_id: str | None = None,
+):
+    """Validate and normalize relationship selections before any update writes."""
+    if isinstance(request.related_agents, list):
+        relations = [
+            {"agent_id": relation.agent_id, "version_no": relation.version_no}
+            for relation in request.related_agents
+        ]
+        if request.related_agent_ids is not None and set(request.related_agent_ids) != {
+            relation["agent_id"] for relation in relations
+        }:
+            raise AgentRelationValidationError(
+                "related_agent_ids and related_agents must select the same Agents"
+            )
+    elif request.related_agent_ids is not None:
+        relations = [
+            {"agent_id": agent_id, "version_no": None}
+            for agent_id in request.related_agent_ids
+        ]
+    else:
+        return None
 
-    for model_id in model_ids:
-        model_info = get_model_by_model_id(model_id, tenant_id=tenant_id)
-        max_output_tokens = model_info.get("max_output_tokens") if model_info else None
-        if (
-            max_output_tokens is not None
-            and requested_output_tokens > max_output_tokens
-        ):
-            model_display = (
-                model_info.get("display_name") if model_info else f"model_id={model_id}"
+    selected_ids = [relation["agent_id"] for relation in relations]
+    if request.agent_id is not None and request.agent_id in selected_ids:
+        raise AgentRelationValidationError(
+            "Circular dependency detected: Agent cannot be related to itself"
+        )
+    if len(selected_ids) != len(set(selected_ids)) or (
+        request.related_agent_ids is not None
+        and len(request.related_agent_ids) != len(set(request.related_agent_ids))
+    ):
+        raise AgentRelationValidationError(
+            "Related Agent IDs must not contain duplicates"
+        )
+
+    changed = relations if expected is None else [
+        relation for relation in relations
+        if relation["agent_id"] not in expected or expected[relation["agent_id"]] != relation["version_no"]
+    ]
+    for relation in changed:
+        version_no = relation["version_no"] or 0
+        if user_id is not None:
+            if version_no <= 0:
+                raise AgentRelationValidationError("New collaborator bindings require a published version")
+            authorize_debug_version(relation["agent_id"], version_no, user_id, tenant_id)
+        else:
+            search_agent_info_by_agent_id(relation["agent_id"], tenant_id, version_no=version_no)
+
+    search_list = deque(
+        (relation["agent_id"], relation["version_no"] or 0) for relation in changed
+    )
+    visited = set()
+    while search_list:
+        current_id, version_no = search_list.popleft()
+        if request.agent_id is not None and current_id == request.agent_id:
+            raise AgentRelationValidationError(
+                "Circular dependency detected: Agent cannot create circular calls"
             )
-            raise AppException(
-                ErrorCode.COMMON_PARAMETER_INVALID,
-                (
-                    f"requested_output_tokens ({requested_output_tokens}) cannot exceed "
-                    f"max_output_tokens ({max_output_tokens}) of model '{model_display}'"
-                ),
+        if (current_id, version_no) in visited:
+            continue
+        visited.add((current_id, version_no))
+        if expected is None:
+            sub_ids = query_sub_agents_id_list(
+                main_agent_id=current_id, tenant_id=tenant_id, version_no=version_no
             )
+            search_list.extend((sub_id, 0) for sub_id in sub_ids)
+        else:
+            for child in query_sub_agent_relations(current_id, tenant_id, version_no):
+                sub_id = child["selected_agent_id"]
+                sub_version = resolve_sub_agent_version_no(
+                    sub_id, child.get("selected_agent_version_no"), tenant_id,
+                )
+                search_list.append((sub_id, sub_version))
+    return relations
 
 
 async def update_agent_info_impl(
-    request: AgentInfoRequest, authorization: str = Header(None)
+    request: AgentInfoRequest, identity: AuthenticatedIdentity
 ):
-    user_id, tenant_id, _ = get_current_user_info(authorization)
+    user_id, tenant_id = identity.user_id, identity.tenant_id
+    expected = getattr(request, "expected_related_agents", None)
+    if isinstance(expected, list) and (
+        request.agent_id is None
+        or request.related_agents is None
+        or request.model_fields_set - {"agent_id", "related_agents", "expected_related_agents"}
+    ):
+        raise AgentRelationValidationError("Conditional updates must only change local draft relationships")
 
     if (
         request.agent_id is not None
@@ -659,19 +688,55 @@ async def update_agent_info_impl(
     ):
         raise ForbiddenError("System Agent is managed by the platform")
 
+    # If agent_id is None, create a new agent; otherwise, update existing
+    agent_id: Optional[int] = request.agent_id
+    if agent_id is not None:
+        agent_record = search_agent_info_by_agent_id(agent_id, tenant_id)
+        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
+        user_role = roles_from_record(user_tenant_record)
+        permission = resolve_agent_list_permission(
+            user_role=user_role,
+            agent=agent_record,
+            user_id=user_id,
+            can_edit_all=has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES),
+        )
+        if permission != "EDIT":
+            raise ForbiddenError("You do not have permission to edit this agent")
+
+    if isinstance(expected, list):
+        previous = {relation.agent_id: relation.version_no for relation in expected}
+        if len(previous) != len(expected):
+            raise AgentRelationValidationError("Expected relationships must not contain duplicates")
+        try:
+            relations = _validate_agent_relationships(request, tenant_id, expected=previous, user_id=user_id)
+        except AgentNotFoundError as exc:
+            raise AgentRelationConflict("collaborator_version_changed") from exc
+        updated = update_related_agents(
+            parent_agent_id=agent_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            related_agents=relations,
+            expected_relations=previous,
+            require_current_targets=True,
+        )
+        if updated is not True:
+            raise AgentRelationConflict("collaborator_binding_changed")
+        return {"agent_id": agent_id}
+
+    related_agents_dicts = _validate_agent_relationships(request, tenant_id)
+
+    # Validate external selections before any Agent or relationship mutation.
+    for external_agent_id in getattr(request, "related_external_agent_ids", None) or []:
+        if a2a_agent_db.get_external_agent_by_id(external_agent_id, tenant_id) is None:
+            raise AgentNotFoundError("External agent not found")
+
     if request.example_questions is not None and len(request.example_questions) > 6:
         raise AppException(
             ErrorCode.COMMON_PARAMETER_INVALID,
             "example_questions cannot exceed 6 items",
         )
 
-    _validate_requested_output_tokens_for_agent(request, tenant_id)
-
-    prompt_template_id, prompt_template_name = get_prompt_template_summary(
-        template_id=request.prompt_template_id,
-        tenant_id=tenant_id,
-        user_id=user_id,
-    )
+    _normalize_agent_output_reserve(request)
 
     existing_agent = None
     if request.agent_id is not None:
@@ -698,23 +763,74 @@ async def update_agent_info_impl(
         tenant_id=tenant_id,
     )
 
-    # If agent_id is None, create a new agent; otherwise, update existing
-    agent_id: Optional[int] = request.agent_id
-    if agent_id is not None and isinstance(getattr(request, "enable_protocol_repair_retry", None), bool):
-        agent_record = search_agent_info_by_agent_id(agent_id, tenant_id)
-        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
-        user_role = str(user_tenant_record.get("user_role") or "").upper()
-        permission = resolve_agent_list_permission(
-            user_role=user_role,
-            agent=agent_record,
-            user_id=user_id,
-            can_edit_all=user_role in CAN_EDIT_ALL_USER_ROLES,
-        )
-        if permission != "EDIT":
-            raise ForbiddenError("You do not have permission to edit this agent")
+    existing_instances = []
+    enabled_set = set()
+    if request.enabled_tool_ids is not None:
+        from management.services.configuration.resource_denylist import load_tool_denylist
+
+        tools = query_tools_by_ids(list(set(request.enabled_tool_ids)))
+        enabled_set = {tool["tool_id"] for tool in tools if tool.get("is_available") is not False}
+        if agent_id is not None:
+            existing_instances = query_tool_instances_by_agent_id(agent_id, tenant_id)
+        existing_enabled = {item["tool_id"] for item in existing_instances if item.get("enabled")}
+        new_tool_ids = enabled_set - existing_enabled
+        if new_tool_ids:
+            denylist = load_tool_denylist(tenant_id)
+            if any(denylist.blocks(tool.get("name"), tool["tool_id"]) for tool in tools if tool["tool_id"] in new_tool_ids):
+                raise ResourceBindingError("resource_blocked")
+
+    existing_skill_instances = None
+    requested_skills = getattr(request, "skill_instances", None)
+    if isinstance(requested_skills, list) or request.enabled_skill_ids is not None:
+        from management.services.configuration.resource_denylist import load_tool_denylist
+
+        selected_skills = ({item.skill_id for item in requested_skills if item.enabled}
+                           if isinstance(requested_skills, list) else set(request.enabled_skill_ids or []))
+        if isinstance(requested_skills, list):
+            seen_skill_ids = set()
+            for item in requested_skills:
+                if item.skill_id in seen_skill_ids:
+                    raise ValueError(f"Duplicate skill_id in skill_instances: {item.skill_id}")
+                seen_skill_ids.add(item.skill_id)
+            valid_skills = skill_db.get_valid_skill_ids(tenant_id=tenant_id, skill_ids=list(selected_skills))
+            missing_skills = selected_skills - valid_skills
+            if missing_skills:
+                raise AppException(ErrorCode.COMMON_PARAMETER_INVALID,
+                                   "skill_instances contains invalid or unavailable "
+                                   f"skill IDs: {sorted(missing_skills)}")
+        raw_version = getattr(request, "version_no", 0)
+        skill_version = raw_version if isinstance(raw_version, int) else 0
+        existing_skills = (skill_db.query_skill_instances_by_agent_id(agent_id, tenant_id, version_no=skill_version)
+                           if agent_id is not None else [])
+        existing_skill_instances = existing_skills
+        new_skills = selected_skills - {item["skill_id"] for item in existing_skills if item.get("enabled")}
+        if new_skills:
+            policy = load_tool_denylist(tenant_id)
+            if any(policy.blocks_skill(None, skill_id) for skill_id in new_skills):
+                raise ResourceBindingError("resource_blocked")
+            if any(ref.startswith("skill:") for ref in policy.global_resources):
+                names = skill_db.query_skill_names_by_ids(tenant_id, sorted(new_skills))
+                if any(policy.blocks_skill(item["name"], item["skill_id"]) for item in names):
+                    raise ResourceBindingError("resource_blocked")
+
     try:
         if agent_id is None:
             # Create agent - automatically set group_ids to current user's groups
+            # Guard against duplicate name/display_name regardless of the caller
+            # (dev-page copy, direct API, ...) so new agents stay publishable.
+            agents_cache = query_all_agent_info_by_tenant_id(tenant_id)
+            for field_key in ("name", "display_name"):
+                value = getattr(request, field_key, None)
+                if value and check_agent_value_duplicate(
+                    field_key, value, tenant_id, agents_cache=agents_cache
+                ):
+                    setattr(
+                        request,
+                        field_key,
+                        generate_unique_agent_value(
+                            field_key, value, tenant_id, agents_cache=agents_cache
+                        ),
+                    )
             user_group_ids = _get_user_group_ids(user_id, tenant_id)
             created = create_agent(
                 agent_info={
@@ -726,17 +842,22 @@ async def update_agent_info_impl(
                     "model_ids": request.model_ids,
                     "business_logic_model_id": request.business_logic_model_id,
                     "business_logic_model_name": request.business_logic_model_name,
-                    "prompt_template_id": prompt_template_id,
-                    "prompt_template_name": prompt_template_name,
                     "max_steps": request.max_steps,
                     "requested_output_tokens": request.requested_output_tokens,
                     "is_main_agent": request.is_main_agent
                     if request.is_main_agent is not None
                     else True,
                     "provide_run_summary": request.provide_run_summary,
+                    "enable_context_manager": request.enable_context_manager
+                    if request.enable_context_manager is not None
+                    else True,
                     "allow_chat_metadata": request.allow_chat_metadata
                     if request.allow_chat_metadata is not None
                     else False,
+                    "allow_mcp_header_passthrough": request.allow_mcp_header_passthrough
+                    if request.allow_mcp_header_passthrough is not None
+                    else False,
+                    **({"enable_memory": request.enable_memory} if request.enable_memory is not None else {}),
                     "enable_protocol_repair_retry": request.enable_protocol_repair_retry
                     if request.enable_protocol_repair_retry is not None
                     else False,
@@ -744,9 +865,7 @@ async def update_agent_info_impl(
                     "verification_config": request.verification_config,
                     "context_policy": request.context_policy,
                     "model_params_override": model_params_override,
-                    "duty_prompt": request.duty_prompt,
-                    "constraint_prompt": request.constraint_prompt,
-                    "few_shots_prompt": request.few_shots_prompt,
+                    "prompt": request.prompt,
                     "greeting_message": request.greeting_message,
                     "example_questions": request.example_questions,
                     "icon_url": request.icon_url,
@@ -762,8 +881,6 @@ async def update_agent_info_impl(
             agent_id = created["agent_id"]
         else:
             # Update agent
-            request.prompt_template_id = prompt_template_id
-            request.prompt_template_name = prompt_template_name
             request.model_params_override = model_params_override
             update_agent(agent_id, request, user_id)
     except TenantResourceLimitError:
@@ -775,16 +892,6 @@ async def update_agent_info_impl(
     # Handle enabled tools saving when provided
     try:
         if request.enabled_tool_ids is not None and agent_id is not None:
-            requested_enabled_set = set(request.enabled_tool_ids)
-            available_tools = query_tools_by_ids(list(requested_enabled_set))
-            enabled_set = {
-                tool["tool_id"]
-                for tool in available_tools
-                if tool.get("is_available") is not False
-            }
-            # Query existing tool instances for this agent
-            existing_instances = query_tool_instances_by_agent_id(agent_id, tenant_id)
-
             # Handle unselected tool（already exist instance）→ enabled=False
             for instance in existing_instances:
                 inst_tool_id = instance.get("tool_id")
@@ -824,6 +931,8 @@ async def update_agent_info_impl(
                     tenant_id=tenant_id,
                     user_id=user_id,
                 )
+    except ResourceBindingError:
+        raise
     except Exception as e:
         logger.error(f"Failed to update agent tools: {str(e)}")
         raise ValueError(f"Failed to update agent tools: {str(e)}")
@@ -856,20 +965,9 @@ async def update_agent_info_impl(
             else:
                 enabled_set = set(request.enabled_skill_ids or [])
 
-            if has_structured_skill_instances:
-                valid_skill_ids = skill_db.get_valid_skill_ids(
-                    tenant_id=tenant_id,
-                    skill_ids=list(enabled_set),
-                )
-                missing_skill_ids = enabled_set - valid_skill_ids
-                if missing_skill_ids:
-                    raise ValueError(
-                        f"Invalid or unavailable skill IDs: {sorted(missing_skill_ids)}"
-                    )
-
             # Query existing skill instances for this agent
-            existing_instances = skill_db.query_skill_instances_by_agent_id(
-                agent_id, tenant_id, version_no=request_version_no
+            existing_instances = existing_skill_instances if existing_skill_instances is not None else (
+                skill_db.query_skill_instances_by_agent_id(agent_id, tenant_id, version_no=request_version_no)
             )
 
             # Handle unselected skill (already exist instance) -> enabled=False
@@ -915,44 +1013,15 @@ async def update_agent_info_impl(
                     user_id=user_id,
                     version_no=request_version_no,
                 )
+    except (AppException, ResourceBindingError):
+        raise
     except Exception as e:
         logger.error(f"Failed to update agent skills: {str(e)}")
         raise ValueError(f"Failed to update agent skills: {str(e)}")
 
     # Handle related agents saving when provided
     try:
-        if request.related_agent_ids is not None and agent_id is not None:
-            related_agent_ids = request.related_agent_ids
-            # Check for circular dependencies using BFS
-            search_list = deque(related_agent_ids)
-            agent_id_set = set()
-
-            while len(search_list):
-                left_ele = search_list.popleft()
-                if left_ele == agent_id:
-                    raise ValueError(
-                        "Circular dependency detected: Agent cannot be related to itself or create circular calls"
-                    )
-                if left_ele in agent_id_set:
-                    continue
-                else:
-                    agent_id_set.add(left_ele)
-                sub_ids = query_sub_agents_id_list(
-                    main_agent_id=left_ele, tenant_id=tenant_id
-                )
-                search_list.extend(sub_ids)
-
-            # Update related agents - use related_agents if provided, otherwise build from IDs
-            if request.related_agents:
-                related_agents_dicts = [
-                    {"agent_id": ra.agent_id, "version_no": ra.version_no}
-                    for ra in request.related_agents
-                ]
-            else:
-                related_agents_dicts = [
-                    {"agent_id": aid, "version_no": None} for aid in related_agent_ids
-                ]
-
+        if related_agents_dicts is not None and agent_id is not None:
             update_related_agents(
                 parent_agent_id=agent_id,
                 tenant_id=tenant_id,
@@ -960,7 +1029,7 @@ async def update_agent_info_impl(
                 related_agents=related_agents_dicts,
             )
     except ValueError:
-        # Re-raise ValueError (circular dependency) as-is
+        # Preserve explicitly classified persistence errors.
         raise
     except Exception as e:
         logger.error(f"Failed to update related agents: {str(e)}")
@@ -1003,9 +1072,13 @@ async def update_agent_info_impl(
                         tenant_id=tenant_id,
                         user_id=user_id,
                     )
+                except AgentNotFoundError:
+                    raise
                 except ValueError:
                     # Relation already exists, skip
                     pass
+    except AgentNotFoundError:
+        raise
     except Exception as e:
         logger.error(f"Failed to update related external agents: {str(e)}")
         raise ValueError(f"Failed to update related external agents: {str(e)}")

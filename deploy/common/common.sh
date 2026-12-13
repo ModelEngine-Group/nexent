@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 # Shared deployment configuration helpers for Docker and Kubernetes deploy scripts.
 # This file is intentionally dependency-light so it can be sourced from Bash-only
 # install environments.
 
 DEPLOYMENT_SCHEMA_VERSION="1"
-DEPLOYMENT_COMPONENTS_DEFAULT="infrastructure,application,data-process,supabase"
+DEPLOYMENT_COMPONENTS_DEFAULT="infrastructure,application,data-process"
 DEPLOYMENT_PORT_POLICY_DEFAULT="development"
 DEPLOYMENT_IMAGE_SOURCE_DEFAULT="general"
 DEPLOYMENT_SANDBOX_MODE_DEFAULT="lightweight"
@@ -33,12 +34,13 @@ DEPLOYMENT_DOCKER_PORTS=""
 DEPLOYMENT_ROOT_ENV=""
 DEPLOYMENT_LANGUAGE="${DEPLOYMENT_LANGUAGE:-}"
 
-deployment_component_list="infrastructure application data-process supabase terminal monitoring"
+deployment_component_list="infrastructure application data-process terminal monitoring"
+deployment_https_mode_list="disabled self-signed custom"
 deployment_port_policy_list="development production"
 deployment_image_source_list="general mainland local-latest"
 deployment_sandbox_mode_list="disabled lightweight full"
 deployment_registry_profile_list="general mainland"
-deployment_monitoring_provider_list="otlp phoenix langfuse langsmith grafana zipkin"
+deployment_monitoring_provider_list="otlp phoenix langfuse langsmith"
 
 deployment_locale_value_is_zh() {
   local value="$1"
@@ -125,14 +127,24 @@ deployment_i18n_format() {
       validation.unsupported_registry_profile) printf '%s' '不支持的 registry profile：%s' ;;
       validation.unsupported_image_registry_prefix) printf '%s' '不支持的镜像仓库前缀：%s。请使用 registry.example.com/project 格式，不要包含空格。' ;;
       validation.unsupported_monitoring_provider) printf '%s' '不支持的监控 provider：%s' ;;
+      validation.unsupported_https_mode) printf '%s' '不支持的 HTTPS 模式：%s。可用值：disabled、self-signed 或 custom。' ;;
+      validation.https_cert_missing) printf '%s' 'custom 模式下证书文件不存在或不可读：%s' ;;
+      validation.https_key_missing) printf '%s' 'custom 模式下私钥文件不存在或不可读：%s' ;;
+      validation.https_cert_invalid_pem) printf '%s' '证书文件不是合法的 PEM 格式：%s' ;;
+      validation.https_key_invalid_pem) printf '%s' '私钥文件不是合法的 PEM 格式：%s' ;;
+      validation.https_pair_mismatch) printf '%s' '证书与私钥不匹配（公钥不一致）。' ;;
+      validation.https_passphrase_wrong) printf '%s' '私钥密码错误，无法解密私钥。' ;;
+      validation.https_passphrase_required) printf '%s' '该私钥受密码保护，需要提供私钥密码（NEXENT_HTTPS_KEY_PASSPHRASE 或交互输入）。' ;;
+      validation.https_materialize_failed) printf '%s' '准备 Nginx 证书文件失败（目标目录：%s）。' ;;
+      validation.https_cert_expired) printf '%s' '证书已过期（到期时间：%s）。' ;;
+      validation.https_cert_expiring_soon) printf '%s' '⚠️ 证书将在 30 天内到期（到期时间：%s），建议尽快更换。' ;;
       tui.cancelled) printf '已取消部署配置。' ;;
       tui.components.title) printf '选择部署组件' ;;
       tui.components.subtitle) printf '选择要安装的服务组。infrastructure 为必选项，不能禁用。' ;;
       tui.components.help) printf '使用 Up/Down 或 j/k 移动，空格切换，Enter 确认，q 退出。' ;;
       tui.component.infrastructure) printf '必需核心依赖：Elasticsearch、PostgreSQL、Redis、MinIO' ;;
-      tui.component.application) printf 'Nexent 应用服务：config、runtime、MCP、northbound API、web UI' ;;
+      tui.component.application) printf 'Nexent 应用服务：config、runtime、MCP、Gateway、web UI' ;;
       tui.component.data_process) printf '后台文件解析、索引和知识处理 Worker' ;;
-      tui.component.supabase) printf '用户、租户、登录、邀请和权限服务' ;;
       tui.component.terminal) printf '终端工具使用的 OpenSSH 容器' ;;
       tui.component.monitoring) printf 'OpenTelemetry Collector 和可选链路追踪看板' ;;
       tui.monitoring.title) printf '选择监控 provider' ;;
@@ -143,8 +155,12 @@ deployment_i18n_format() {
       tui.monitoring.phoenix) printf '本地 Phoenix UI，用于查看 LLM traces 和 span' ;;
       tui.monitoring.langfuse) printf '本地自托管 Langfuse；生产环境请替换默认密钥' ;;
       tui.monitoring.langsmith) printf '转发 traces 到托管 LangSmith；需要 LANGSMITH_API_KEY' ;;
-      tui.monitoring.grafana) printf '本地 Grafana + Tempo traces 看板' ;;
-      tui.monitoring.zipkin) printf '本地 Zipkin trace 浏览 UI' ;;
+      tui.https.title) printf '选择 HTTPS 模式' ;;
+      tui.https.subtitle) printf '%s' 'Web 容器监听 3000，Kubernetes 节点端口为 30000。选择 HTTP 或由 Nginx 提供 HTTPS。切换协议时现有连接将关闭。' ;;
+      tui.https.description) printf '自签证书自动生成（SAN 自动探测，无需输入）；custom 模式使用你自己的证书与私钥。' ;;
+      tui.https.disabled) printf '不启用 HTTPS（默认，行为与现状一致）' ;;
+      tui.https.self_signed) printf '自动生成自签证书（99 年有效期，浏览器会显示告警）' ;;
+      tui.https.custom) printf '使用自定义证书与私钥（路径与密码可预填在 .env）' ;;
       tui.port.title) printf '选择端口策略' ;;
       tui.port.subtitle) printf '控制哪些服务端口暴露到主机或集群节点。' ;;
       tui.port.description) printf '本地调试选择 development；更小外部暴露面选择 production。' ;;
@@ -157,8 +173,7 @@ deployment_i18n_format() {
       tui.sandbox.disabled) printf '不启用 Docker 沙箱，使用本地执行模式' ;;
       tui.sandbox.lightweight) printf '启用默认轻量级 Docker 沙箱' ;;
       tui.sandbox.full) printf '启用包含 Anthropic 技能依赖的完整 Docker 沙箱' ;;
-      image_build.detail.main) printf '后端 API 服务' ;;
-      image_build.detail.web) printf 'Next.js 前端' ;;
+      image_build.detail.web) printf 'Vite / Nginx 前端' ;;
       image_build.detail.data_process) printf '文档解析和向量化 Worker' ;;
       image_build.detail.mcp) printf 'MCP 代理镜像' ;;
       image_build.detail.terminal) printf 'OpenSSH 终端工具镜像' ;;
@@ -175,6 +190,12 @@ deployment_i18n_format() {
       summary.sandbox_mode) printf '%s' '沙箱模式：%s' ;;
       summary.image_registry_prefix) printf '%s' '镜像仓库前缀：%s' ;;
       summary.monitoring_provider) printf '%s' '监控 provider：%s' ;;
+      summary.https_mode) printf '%s' 'HTTPS 模式：%s' ;;
+      summary.https_entry) printf '%s' 'HTTPS 入口：%s' ;;
+      summary.https_cert_subject) printf '%s' '证书主题：%s' ;;
+      summary.https_cert_expiry) printf '%s' '证书到期：%s' ;;
+      summary.https_self_signed_warning) printf '%s' '⚠️ 自签证书：浏览器会显示安全告警，可手动信任该证书后继续访问。' ;;
+      summary.https_san) printf '%s' '自签证书 SAN：%s' ;;
       summary.docker_services) printf '%s' 'Docker 服务：%s' ;;
       summary.docker_ports) printf '%s' 'Docker 暴露端口：%s' ;;
       summary.helm_charts) printf '%s' 'Helm charts：%s' ;;
@@ -197,14 +218,24 @@ deployment_i18n_format() {
       validation.unsupported_registry_profile) printf '%s' 'Unsupported registry profile: %s' ;;
       validation.unsupported_image_registry_prefix) printf '%s' 'Unsupported image registry prefix: %s. Use registry.example.com/project format without spaces.' ;;
       validation.unsupported_monitoring_provider) printf '%s' 'Unsupported monitoring provider: %s' ;;
+      validation.unsupported_https_mode) printf '%s' 'Unsupported HTTPS mode: %s. Available values: disabled, self-signed, custom.' ;;
+      validation.https_cert_missing) printf '%s' 'Certificate file does not exist or is not readable (custom HTTPS mode): %s' ;;
+      validation.https_key_missing) printf '%s' 'Private key file does not exist or is not readable (custom HTTPS mode): %s' ;;
+      validation.https_cert_invalid_pem) printf '%s' 'Certificate file is not valid PEM: %s' ;;
+      validation.https_key_invalid_pem) printf '%s' 'Private key file is not valid PEM: %s' ;;
+      validation.https_pair_mismatch) printf '%s' 'Certificate and private key do not match (public keys differ).' ;;
+      validation.https_passphrase_wrong) printf '%s' 'Wrong private key passphrase: decryption failed.' ;;
+      validation.https_passphrase_required) printf '%s' 'The private key is passphrase-protected; provide the passphrase (NEXENT_HTTPS_KEY_PASSPHRASE or interactive input).' ;;
+      validation.https_materialize_failed) printf '%s' 'Failed to prepare the Nginx certificate files (target directory: %s).' ;;
+      validation.https_cert_expired) printf '%s' 'Certificate has expired (notAfter: %s).' ;;
+      validation.https_cert_expiring_soon) printf '%s' '⚠️ Certificate expires within 30 days (notAfter: %s); consider replacing it soon.' ;;
       tui.cancelled) printf 'Deployment configuration cancelled.' ;;
       tui.components.title) printf 'Select deployment components' ;;
       tui.components.subtitle) printf 'Choose which service groups to install. infrastructure is required and cannot be disabled.' ;;
       tui.components.help) printf 'Use Up/Down or j/k to move, Space to toggle, Enter to confirm, q to quit.' ;;
       tui.component.infrastructure) printf 'required core dependencies: Elasticsearch, PostgreSQL, Redis, MinIO' ;;
-      tui.component.application) printf 'Nexent app services: config, runtime, MCP, northbound API, web UI' ;;
+      tui.component.application) printf 'Nexent app services: config, runtime, MCP, Gateway, web UI' ;;
       tui.component.data_process) printf 'background file parsing, indexing, and knowledge processing workers' ;;
-      tui.component.supabase) printf 'user, tenant, login, invitation, and permission services' ;;
       tui.component.terminal) printf 'OpenSSH container used by the terminal tool' ;;
       tui.component.monitoring) printf 'OpenTelemetry collector and optional tracing dashboard' ;;
       tui.monitoring.title) printf 'Select monitoring provider' ;;
@@ -215,8 +246,12 @@ deployment_i18n_format() {
       tui.monitoring.phoenix) printf 'local Phoenix UI for LLM traces and span inspection' ;;
       tui.monitoring.langfuse) printf 'local self-hosted Langfuse stack; replace default secrets for production' ;;
       tui.monitoring.langsmith) printf 'forward traces to hosted LangSmith; requires LANGSMITH_API_KEY' ;;
-      tui.monitoring.grafana) printf 'local Grafana + Tempo dashboard for traces' ;;
-      tui.monitoring.zipkin) printf 'local Zipkin UI for trace browsing' ;;
+      tui.https.title) printf 'Select HTTPS mode' ;;
+      tui.https.subtitle) printf '%s' 'Web listens on container port 3000 and uses node port 30000 on Kubernetes. Choose HTTP or HTTPS terminated by Nginx. Changing protocols closes existing connections.' ;;
+      tui.https.description) printf 'Self-signed certificates are generated automatically (SAN auto-detected, no input needed); custom mode uses your own certificate and key.' ;;
+      tui.https.disabled) printf 'Keep HTTP only (default, same as before)' ;;
+      tui.https.self_signed) printf 'Generate a self-signed certificate (99-year validity; browsers will warn)' ;;
+      tui.https.custom) printf 'Use a custom certificate and key (paths and passphrase can be preset in .env)' ;;
       tui.port.title) printf 'Select port policy' ;;
       tui.port.subtitle) printf 'This controls which service ports are exposed on the host or cluster node.' ;;
       tui.port.description) printf 'Choose development for local debugging; choose production for a smaller external surface.' ;;
@@ -229,8 +264,7 @@ deployment_i18n_format() {
       tui.sandbox.disabled) printf 'disable the Docker sandbox and use local execution mode' ;;
       tui.sandbox.lightweight) printf 'enable the default lightweight Docker sandbox' ;;
       tui.sandbox.full) printf 'enable the full Docker sandbox with Anthropic skill dependencies' ;;
-      image_build.detail.main) printf 'backend API service' ;;
-      image_build.detail.web) printf 'Next.js frontend' ;;
+      image_build.detail.web) printf 'Vite / Nginx frontend' ;;
       image_build.detail.data_process) printf 'document parsing and vectorization worker' ;;
       image_build.detail.mcp) printf 'MCP proxy image' ;;
       image_build.detail.terminal) printf 'OpenSSH terminal tool image' ;;
@@ -247,6 +281,12 @@ deployment_i18n_format() {
       summary.sandbox_mode) printf '%s' 'Sandbox mode: %s' ;;
       summary.image_registry_prefix) printf '%s' 'Image registry prefix: %s' ;;
       summary.monitoring_provider) printf '%s' 'Monitoring provider: %s' ;;
+      summary.https_mode) printf '%s' 'HTTPS mode: %s' ;;
+      summary.https_entry) printf '%s' 'HTTPS entry: %s' ;;
+      summary.https_cert_subject) printf '%s' 'Certificate subject: %s' ;;
+      summary.https_cert_expiry) printf '%s' 'Certificate expiry: %s' ;;
+      summary.https_self_signed_warning) printf '%s' '⚠️ Self-signed certificate: browsers will show a security warning; trust it manually to continue.' ;;
+      summary.https_san) printf '%s' 'Self-signed certificate SAN: %s' ;;
       summary.docker_services) printf '%s' 'Docker services: %s' ;;
       summary.docker_ports) printf '%s' 'Docker published ports: %s' ;;
       summary.helm_charts) printf '%s' 'Helm charts: %s' ;;
@@ -283,16 +323,102 @@ deployment_prompt() {
   printf "$format" "$@"
 }
 
+deployment_start_log() {
+  local log_dir="$1/logs/deploy" arg timestamp log_file
+  shift
+  for arg in "$@"; do
+    case "$arg" in --help|-h) return 0 ;; esac
+  done
+  if [ -z "${NEXENT_DEPLOY_LOG_FILE:-}" ]; then
+    mkdir -p "$log_dir" || return 1
+    timestamp=$(date +%Y%m%d-%H%M%S) || return 1
+    log_file="$log_dir/deploy-$timestamp.log"
+    (umask 077; : >> "$log_file") || return 1
+    NEXENT_DEPLOY_LOG_FILE="$log_file"
+    export NEXENT_DEPLOY_LOG_FILE
+    if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
+      deployment_log "部署日志：$NEXENT_DEPLOY_LOG_FILE"
+    else
+      deployment_log "Deployment log: $NEXENT_DEPLOY_LOG_FILE"
+    fi
+  fi
+  trap 'deployment_finish_log "$?"' EXIT
+}
+
+deployment_finish_log() {
+  local status="$1"
+  printf 'Deployment exit status: %s\n' "$status" >> "$NEXENT_DEPLOY_LOG_FILE" || true
+  if [ "$status" -ne 0 ]; then
+    if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
+      printf '部署失败（退出码 %s），请查看 %s\n' "$status" "$NEXENT_DEPLOY_LOG_FILE" >&2
+    else
+      printf 'Deployment failed (exit %s). See %s\n' "$status" "$NEXENT_DEPLOY_LOG_FILE" >&2
+    fi
+  fi
+}
+
+deployment_run_logged() {
+  if [ -n "${NEXENT_DEPLOY_LOG_FILE:-}" ]; then
+    # A wrapped script can send interactive prompts to the original stderr.
+    NEXENT_DEPLOY_PROMPT_FD=3 "$@" 3>&"${NEXENT_DEPLOY_PROMPT_FD:-2}" >> "$NEXENT_DEPLOY_LOG_FILE" 2>&1
+  else
+    "$@"
+  fi
+}
+
+deployment_run_visible() {
+  if [ -n "${NEXENT_DEPLOY_LOG_FILE:-}" ]; then
+    (
+      # Preserve command failures and keep interactive prompts on the original stderr.
+      set -o pipefail
+      NEXENT_DEPLOY_PROMPT_FD=3 "$@" 3>&"${NEXENT_DEPLOY_PROMPT_FD:-2}" 2>&1 |
+        tee -a -- "$NEXENT_DEPLOY_LOG_FILE"
+    )
+  else
+    "$@"
+  fi
+}
+
+deployment_run_compose() {
+  local -a compose_command
+  read -r -a compose_command <<< "$docker_compose_command"
+  if [ "$docker_compose_command" = "docker compose" ]; then
+    local -x COMPOSE_PROGRESS=plain COMPOSE_ANSI=never
+    if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
+      # Compose sees the logging pipe, so select its terminal renderer explicitly.
+      COMPOSE_PROGRESS=tty
+      COMPOSE_ANSI=always
+      if [ -n "${NEXENT_DEPLOY_LOG_FILE:-}" ]; then
+        (
+          set -o pipefail
+          "${compose_command[@]}" "$@" 2>&1 |
+            tee /dev/fd/3 |
+            tr '\r' '\n' |
+            LC_ALL=C awk '
+              { gsub(/\033\[[0-?]*[ -\/]*[@-~]/, "") }
+              NF { print; fflush() }
+            ' >> "$NEXENT_DEPLOY_LOG_FILE"
+        ) 3>&1
+        return
+      fi
+    fi
+  fi
+  deployment_run_visible "${compose_command[@]}" "$@"
+}
+
 deployment_log() {
   printf '%s\n' "$*"
+  if [ -n "${NEXENT_DEPLOY_LOG_FILE:-}" ] && [ -z "${NEXENT_DEPLOY_PROMPT_FD:-}" ]; then
+    printf '%s\n' "$*" >> "$NEXENT_DEPLOY_LOG_FILE"
+  fi
 }
 
 deployment_warn() {
-  printf '⚠️  %s\n' "$*" >&2
+  deployment_log "⚠️  $*" >&2
 }
 
 deployment_error() {
-  printf '❌ %s\n' "$*" >&2
+  deployment_log "❌ $*" >&2
 }
 
 deployment_csv_contains() {
@@ -335,6 +461,21 @@ deployment_password_validation_message() {
 
 deployment_super_admin_password() {
   printf '%s' "${NEXENT_SUPER_ADMIN_PASSWORD:-$DEPLOYMENT_SUPER_ADMIN_PASSWORD_DEFAULT}"
+}
+
+deployment_report_super_admin_creation() {
+  local result="$1"
+  local password="$2"
+  local display_password="${3:-true}"
+  deployment_run_logged printf '%s\n' "$result"
+  if [ -n "${NEXENT_DEPLOY_LOG_FILE:-}" ]; then
+    deployment_log "Super administrator initialized."
+  fi
+  # Only the process that created the account may disclose its initial password.
+  if [ "$display_password" = "true" ] && printf '%s' "$result" | grep -Eq '"created"[[:space:]]*:[[:space:]]*true'; then
+    printf 'Super administrator email: %s\n' 'suadmin@nexent.com'
+    printf 'Super administrator password: %s\n' "$password"
+  fi
 }
 
 deployment_should_prompt_super_admin_password() {
@@ -384,12 +525,21 @@ deployment_merge_env_from_example() {
       if (key != "") {
         existing[key] = 1
       }
+      # Preserve existing installations when adding the dedicated MCP key.
+      if (key == "TOKEN") {
+        legacy_mcp_token = $0
+        sub(/TOKEN[[:blank:]]*=/, "NEXENT_MCP_INTERNAL_TOKEN=", legacy_mcp_token)
+      }
       next
     }
     {
       key = assignment_key($0)
       if (key != "" && !(key in existing)) {
-        print $0
+        if (key == "NEXENT_MCP_INTERNAL_TOKEN" && legacy_mcp_token != "") {
+          print legacy_mcp_token
+        } else {
+          print $0
+        }
       }
     }
   ' "$env_file" "$example_file")" || {
@@ -460,6 +610,16 @@ deployment_source_root_env() {
   # shellcheck source=/dev/null
   source "$DEPLOYMENT_ROOT_ENV"
   set +a
+}
+
+deployment_upgrade_local_accounts() {
+  local mode="$1" namespace="${2:-nexent}" database="${3:-nexent-postgresql}"
+  local common_dir env_file config="${4:-nexent-config}"
+  common_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  env_file="${DEPLOYMENT_ROOT_ENV:-${ROOT_ENV_FILE:-$(deployment_env_dir)/.env}}"
+  NEXENT_IMAGE="$NEXENT_MANAGEMENT_IMAGE" bash "$common_dir/../sql/tools/supabase_to_postgres/migrate.sh" \
+    --deployment "$mode" --namespace "$namespace" --database-target "$database" --config-target "$config" \
+    --env-file "$env_file" --review-preflight --apply --wait-timeout 300
 }
 
 deployment_env_dir() {
@@ -663,16 +823,12 @@ deployment_monitoring_collector_config_file() {
     langsmith)
       config_name="otel-collector-langsmith-config.yml"
       ;;
-    grafana)
-      config_name="otel-collector-grafana-config.yml"
-      ;;
-    zipkin)
-      config_name="otel-collector-zipkin-config.yml"
-      ;;
     otlp|*)
       config_name="otel-collector-config.yml"
       ;;
   esac
+
+  [ -n "$config_name" ] || return 0
 
   case "$target" in
     docker)
@@ -693,6 +849,7 @@ deployment_prepare_monitoring_env() {
   local example_file
   local legacy_file
   local telemetry_enabled
+  local local_capture_enabled
   local dashboard_url
   local existing_dashboard_url
   local provider
@@ -706,6 +863,7 @@ deployment_prepare_monitoring_env() {
   env_file="$(deployment_monitoring_env_file)"
   example_file="$(deployment_monitoring_env_example_file)"
   legacy_file="$(deployment_legacy_monitoring_env_file)"
+  local_capture_enabled="$(deployment_local_file_monitoring_enabled)"
 
   if [ ! -f "$env_file" ] && [ -f "$legacy_file" ]; then
     mkdir -p "$(dirname "$env_file")"
@@ -716,11 +874,15 @@ deployment_prepare_monitoring_env() {
   deployment_sync_env_defaults "$example_file" "$env_file" || return 1
   deployment_source_env_file "$env_file"
 
+  provider="$(deployment_effective_monitoring_provider)"
   telemetry_enabled="$(deployment_monitoring_enabled)"
-  provider="$DEPLOYMENT_MONITORING_PROVIDER"
 
   deployment_update_monitoring_env_var "ENABLE_TELEMETRY" "$telemetry_enabled"
   deployment_update_monitoring_env_var "MONITORING_PROVIDER" "$provider"
+  deployment_update_monitoring_env_var "LOCAL_FILE_MONITORING_ENABLED" "$local_capture_enabled"
+  if [ "$local_capture_enabled" = "true" ]; then
+    deployment_update_monitoring_env_var "TRAJECTORY_READ_ENABLED" "true"
+  fi
 
   deployment_source_env_file "$env_file"
   existing_dashboard_url="$(deployment_get_env_var_file "$env_file" "MONITORING_DASHBOARD_URL" 2>/dev/null || true)"
@@ -760,7 +922,6 @@ deployment_prepare_monitoring_env() {
   fi
 
   deployment_source_env_file "$env_file"
-  DEPLOYMENT_MONITORING_PROVIDER="${MONITORING_PROVIDER:-$DEPLOYMENT_MONITORING_PROVIDER}"
   export DEPLOYMENT_MONITORING_PROVIDER
 }
 
@@ -808,6 +969,26 @@ deployment_default_local_config_path() {
   printf '%s/local-config.yaml' "$script_dir"
 }
 
+deployment_offline_defaults() {
+  [ "${NEXENT_DEPLOYMENT_OFFLINE:-false}" = true ] || return 0
+  local manifest="${PROJECT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}/manifest.yaml"
+  [ -f "$manifest" ] || return 0
+  local key value line
+  # This manifest is written by build_offline_package.sh using quoted scalar fields.
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^(version|components|imageSource|includeSandbox):[[:space:]]*\"([^\"]+)\"$ ]]; then
+      key="${BASH_REMATCH[1]}"
+      value="${BASH_REMATCH[2]}"
+      case "$key" in
+        version) DEPLOYMENT_APP_VERSION="$value" ;;
+        components) DEPLOYMENT_COMPONENTS="$value" ;;
+        imageSource) DEPLOYMENT_IMAGE_SOURCE="$value" ;;
+        includeSandbox) [ "$value" != false ] || DEPLOYMENT_SANDBOX_MODE=disabled ;;
+      esac
+    fi
+  done < "$manifest"
+}
+
 deployment_init_defaults() {
   DEPLOYMENT_COMPONENTS="$DEPLOYMENT_COMPONENTS_DEFAULT"
   DEPLOYMENT_PORT_POLICY="$DEPLOYMENT_PORT_POLICY_DEFAULT"
@@ -817,6 +998,14 @@ deployment_init_defaults() {
   DEPLOYMENT_IMAGE_REGISTRY_PREFIX="$DEPLOYMENT_IMAGE_REGISTRY_PREFIX_DEFAULT"
   DEPLOYMENT_APP_VERSION="${APP_VERSION:-latest}"
   DEPLOYMENT_MONITORING_PROVIDER="$DEPLOYMENT_MONITORING_PROVIDER_DEFAULT"
+  deployment_offline_defaults
+  # Seed from .env (sourced earlier) so pre-configured values are honored;
+  # CLI flags and saved deploy.options override these in deployment_prepare_config.
+  DEPLOYMENT_HTTPS_MODE="${NEXENT_HTTPS_MODE:-disabled}"
+  DEPLOYMENT_HTTPS_CERT_FILE="${NEXENT_HTTPS_CERT_FILE:-}"
+  DEPLOYMENT_HTTPS_KEY_FILE="${NEXENT_HTTPS_KEY_FILE:-}"
+  DEPLOYMENT_HTTPS_KEY_PASSPHRASE="${NEXENT_HTTPS_KEY_PASSPHRASE:-}"
+  DEPLOYMENT_HTTPS_SAN="${NEXENT_HTTPS_SAN:-}"
   DEPLOYMENT_USE_LOCAL_CONFIG="false"
   DEPLOYMENT_RECONFIGURE="false"
   DEPLOYMENT_ROTATE_SECRETS="false"
@@ -829,6 +1018,7 @@ deployment_init_defaults() {
   unset DEPLOYMENT_COMPONENTS_EXPLICIT DEPLOYMENT_PORT_POLICY_EXPLICIT DEPLOYMENT_REGISTRY_PROFILE_EXPLICIT
   unset DEPLOYMENT_IMAGE_REGISTRY_PREFIX_EXPLICIT
   unset DEPLOYMENT_MONITORING_PROVIDER_EXPLICIT DEPLOYMENT_IMAGE_SOURCE_EXPLICIT DEPLOYMENT_SANDBOX_MODE_EXPLICIT DEPLOYMENT_APP_VERSION_EXPLICIT
+  unset DEPLOYMENT_HTTPS_MODE_EXPLICIT DEPLOYMENT_HTTPS_CERT_FILE_EXPLICIT DEPLOYMENT_HTTPS_KEY_FILE_EXPLICIT DEPLOYMENT_HTTPS_KEY_PASSPHRASE_EXPLICIT DEPLOYMENT_HTTPS_SAN_EXPLICIT
 }
 
 deployment_parse_common_args() {
@@ -864,6 +1054,26 @@ deployment_parse_common_args() {
         ;;
       --monitoring-provider)
         DEPLOYMENT_MONITORING_PROVIDER="$2"
+        shift 2
+        ;;
+      --https-mode)
+        DEPLOYMENT_HTTPS_MODE="$2"
+        shift 2
+        ;;
+      --https-cert-file)
+        DEPLOYMENT_HTTPS_CERT_FILE="$2"
+        shift 2
+        ;;
+      --https-key-file)
+        DEPLOYMENT_HTTPS_KEY_FILE="$2"
+        shift 2
+        ;;
+      --https-key-passphrase)
+        DEPLOYMENT_HTTPS_KEY_PASSPHRASE="$2"
+        shift 2
+        ;;
+      --https-san)
+        DEPLOYMENT_HTTPS_SAN="$2"
         shift 2
         ;;
       --use-local-config)
@@ -969,9 +1179,37 @@ deployment_load_config_file() {
           DEPLOYMENT_MONITORING_PROVIDER="$value"
           loaded_config_value="true"
           ;;
+        httpsMode)
+          DEPLOYMENT_HTTPS_MODE="$value"
+          loaded_config_value="true"
+          ;;
+        httpsCertFile)
+          DEPLOYMENT_HTTPS_CERT_FILE="$value"
+          loaded_config_value="true"
+          ;;
+        httpsKeyFile)
+          DEPLOYMENT_HTTPS_KEY_FILE="$value"
+          loaded_config_value="true"
+          ;;
+        httpsSan)
+          DEPLOYMENT_HTTPS_SAN="$value"
+          loaded_config_value="true"
+          ;;
       esac
     fi
   done < "$config_file"
+
+  if [ "$DEPLOYMENT_MONITORING_PROVIDER" = "local_file" ]; then
+    # Older profiles selected monitoring to enable local capture alone.
+    DEPLOYMENT_MONITORING_PROVIDER="$DEPLOYMENT_MONITORING_PROVIDER_DEFAULT"
+    if deployment_csv_contains "$components" "monitoring"; then
+      components=",${components},"
+      components="${components/,monitoring,/,}"
+      components="${components#,}"
+      components="${components%,}"
+      components="${components:-infrastructure}"
+    fi
+  fi
 
   if [ -n "$components" ]; then
     DEPLOYMENT_COMPONENTS="$components"
@@ -990,10 +1228,15 @@ deployment_apply_legacy_inputs() {
         DEPLOYMENT_COMPONENTS="infrastructure,application"
         ;;
       full)
-        deployment_warn "DEPLOYMENT_VERSION=full is deprecated; use --components infrastructure,application,data-process,supabase."
-        DEPLOYMENT_COMPONENTS="infrastructure,application,data-process,supabase"
+        deployment_warn "DEPLOYMENT_VERSION=full is deprecated; use --components infrastructure,application,data-process."
+        DEPLOYMENT_COMPONENTS="infrastructure,application,data-process"
         ;;
     esac
+  fi
+
+  # Legacy component choices never disable authentication.
+  if [ "${DEPLOYMENT_VERSION:-}" = "speed" ]; then
+    DEPLOYMENT_VERSION="full"
   fi
 
   if [ "$DEPLOYMENT_CONFIG_VALUES_LOADED" != "true" ]; then
@@ -1089,6 +1332,12 @@ deployment_ensure_required_components() {
   local normalized=""
   local component
 
+  if deployment_csv_contains "$source_components" "supabase"; then
+    deployment_warn "The legacy supabase component now uses application PostgreSQL authentication."
+    source_components="$(deployment_join_csv "$source_components" "application")"
+    DEPLOYMENT_VERSION="full"
+  fi
+
   if ! deployment_csv_contains "$source_components" "infrastructure"; then
     deployment_warn "Component infrastructure is required and has been added."
     source_components="$(deployment_join_csv "$source_components" "infrastructure")"
@@ -1158,6 +1407,98 @@ deployment_validate() {
     deployment_error "$(deployment_i18n validation.unsupported_monitoring_provider "$DEPLOYMENT_MONITORING_PROVIDER")"
     return 1
   }
+  if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then deployment_validate_web_ports || return 1; fi
+  deployment_is_valid_value "$DEPLOYMENT_HTTPS_MODE" $deployment_https_mode_list || {
+    deployment_error "$(deployment_i18n validation.unsupported_https_mode "$DEPLOYMENT_HTTPS_MODE")"
+    return 1
+  }
+  if [ "$DEPLOYMENT_HTTPS_MODE" = "custom" ]; then
+    if [ ! -r "$DEPLOYMENT_HTTPS_CERT_FILE" ]; then
+      deployment_error "$(deployment_i18n validation.https_cert_missing "$DEPLOYMENT_HTTPS_CERT_FILE")"
+      return 1
+    fi
+    if [ ! -r "$DEPLOYMENT_HTTPS_KEY_FILE" ]; then
+      deployment_error "$(deployment_i18n validation.https_key_missing "$DEPLOYMENT_HTTPS_KEY_FILE")"
+      return 1
+    fi
+  fi
+}
+
+deployment_https_key_check() {
+  # Bash 3.2-safe key check for any key type (RSA, EC, Ed25519...): builds
+  # -passin args only when a passphrase exists. Uses -check when available
+  # (OpenSSL; validates the key itself) and falls back to plain parsing on
+  # LibreSSL, where -check is unsupported for non-RSA keys.
+  local key_file="$1"
+  local passphrase="$2"
+  if [ -n "$passphrase" ]; then
+    openssl pkey -in "$key_file" -check -noout -passin "pass:$passphrase" >/dev/null 2>&1 \
+      || openssl pkey -in "$key_file" -noout -passin "pass:$passphrase" >/dev/null 2>&1
+  else
+    openssl pkey -in "$key_file" -check -noout >/dev/null 2>&1 \
+      || openssl pkey -in "$key_file" -noout >/dev/null 2>&1
+  fi
+}
+
+deployment_https_key_pubkey() {
+  local key_file="$1"
+  local passphrase="$2"
+  if [ -n "$passphrase" ]; then
+    openssl pkey -in "$key_file" -pubout -passin "pass:$passphrase" 2>/dev/null
+  else
+    openssl pkey -in "$key_file" -pubout 2>/dev/null
+  fi
+}
+
+deployment_https_validate_cert_pair() {
+  # Validate a certificate/private-key pair before deployment.
+  # Uses DEPLOYMENT_HTTPS_CERT_FILE / DEPLOYMENT_HTTPS_KEY_FILE /
+  # DEPLOYMENT_HTTPS_KEY_PASSPHRASE. Returns non-zero on failure.
+  local cert_file="$DEPLOYMENT_HTTPS_CERT_FILE"
+  local key_file="$DEPLOYMENT_HTTPS_KEY_FILE"
+  local passphrase="${DEPLOYMENT_HTTPS_KEY_PASSPHRASE:-}"
+
+  if ! openssl x509 -in "$cert_file" -noout >/dev/null 2>&1; then
+    deployment_error "$(deployment_i18n validation.https_cert_invalid_pem "$cert_file")"
+    return 1
+  fi
+
+  if ! deployment_https_key_check "$key_file" "$passphrase"; then
+    if [ -n "$passphrase" ]; then
+      deployment_error "$(deployment_i18n validation.https_passphrase_wrong)"
+    else
+      # A key that fails without a passphrase may be passphrase-protected.
+      if deployment_https_key_check "$key_file" "" >/dev/null 2>&1; then
+        deployment_error "$(deployment_i18n validation.https_passphrase_required)"
+      else
+        deployment_error "$(deployment_i18n validation.https_key_invalid_pem "$key_file")"
+      fi
+    fi
+    return 1
+  fi
+
+  local cert_pubkey key_pubkey
+  cert_pubkey="$(openssl x509 -in "$cert_file" -pubkey -noout 2>/dev/null | openssl sha256 2>/dev/null || true)"
+  key_pubkey="$(deployment_https_key_pubkey "$key_file" "$passphrase" | openssl sha256 2>/dev/null || true)"
+  if [ -z "$cert_pubkey" ] || [ -z "$key_pubkey" ] || [ "$cert_pubkey" != "$key_pubkey" ]; then
+    deployment_error "$(deployment_i18n validation.https_pair_mismatch)"
+    return 1
+  fi
+
+  local end_date epoch_now epoch_end
+  end_date="$(openssl x509 -in "$cert_file" -noout -enddate 2>/dev/null | cut -d= -f2)"
+  epoch_end="$(date -j -f '%b %e %H:%M:%S %Y GMT' "$end_date" +%s 2>/dev/null || date -d "$end_date" +%s 2>/dev/null || true)"
+  if [ -n "$epoch_end" ]; then
+    epoch_now="$(date +%s)"
+    if [ "$epoch_end" -le "$epoch_now" ]; then
+      deployment_error "$(deployment_i18n validation.https_cert_expired "$end_date")"
+      return 1
+    fi
+    if [ $((epoch_end - epoch_now)) -lt $((30 * 24 * 3600)) ]; then
+      deployment_warn "$(deployment_i18n validation.https_cert_expiring_soon "$end_date")"
+    fi
+  fi
+  return 0
 }
 
 deployment_tui_cancel() {
@@ -1187,12 +1528,11 @@ deployment_tui_multiselect_components() {
   [ -n "${DEPLOYMENT_COMPONENTS_EXPLICIT:-}" ] && return 0
   [ "$DEPLOYMENT_CONFIG_FILE_LOADED" = "true" ] && return 0
 
-  local components=(infrastructure application data-process supabase terminal monitoring)
+  local components=(infrastructure application data-process terminal monitoring)
   local details=(
     "$(deployment_i18n tui.component.infrastructure)"
     "$(deployment_i18n tui.component.application)"
     "$(deployment_i18n tui.component.data_process)"
-    "$(deployment_i18n tui.component.supabase)"
     "$(deployment_i18n tui.component.terminal)"
     "$(deployment_i18n tui.component.monitoring)"
   )
@@ -1240,7 +1580,7 @@ deployment_tui_multiselect_components() {
     fi
 
     if [ "$key" = $'\033' ]; then
-      IFS= read -rsn2 -t 0.1 key_tail || key_tail=""
+      IFS= read -rsn2 -t 1 key_tail || key_tail=""
       key="${key}${key_tail}"
     fi
 
@@ -1283,14 +1623,12 @@ deployment_tui_select_monitoring_provider() {
   [ -n "${DEPLOYMENT_MONITORING_PROVIDER_EXPLICIT:-}" ] && return 0
   [ "$DEPLOYMENT_CONFIG_FILE_LOADED" = "true" ] && return 0
 
-  local providers=(otlp phoenix langfuse langsmith grafana zipkin)
+  local providers=($deployment_monitoring_provider_list)
   local details=(
     "$(deployment_i18n tui.monitoring.otlp)"
     "$(deployment_i18n tui.monitoring.phoenix)"
     "$(deployment_i18n tui.monitoring.langfuse)"
     "$(deployment_i18n tui.monitoring.langsmith)"
-    "$(deployment_i18n tui.monitoring.grafana)"
-    "$(deployment_i18n tui.monitoring.zipkin)"
   )
   local cursor=0
   local i key key_tail
@@ -1328,7 +1666,7 @@ deployment_tui_select_monitoring_provider() {
     fi
 
     if [ "$key" = $'\033' ]; then
-      IFS= read -rsn2 -t 0.1 key_tail || key_tail=""
+      IFS= read -rsn2 -t 1 key_tail || key_tail=""
       key="${key}${key_tail}"
     fi
 
@@ -1340,6 +1678,80 @@ deployment_tui_select_monitoring_provider() {
       $'\033[B'|j|J)
         cursor=$((cursor + 1))
         [ "$cursor" -ge "${#providers[@]}" ] && cursor=0
+        ;;
+      q|Q)
+        deployment_tui_cancel
+        return $?
+        ;;
+      *)
+        if deployment_tui_is_back_key "$key"; then
+          deployment_tui_back
+          return $?
+        fi
+        ;;
+    esac
+  done
+  printf '\033[?25h'
+  printf '\033[2J\033[H'
+}
+
+deployment_tui_select_https_mode() {
+  [ -t 0 ] || return 0
+  [ -n "${DEPLOYMENT_HTTPS_MODE_EXPLICIT:-}" ] && return 0
+  [ "$DEPLOYMENT_CONFIG_FILE_LOADED" = "true" ] && return 0
+
+  local modes=(disabled self-signed custom)
+  local details=(
+    "$(deployment_i18n tui.https.disabled)"
+    "$(deployment_i18n tui.https.self_signed)"
+    "$(deployment_i18n tui.https.custom)"
+  )
+  local cursor=0
+  local i key key_tail
+  for i in "${!modes[@]}"; do
+    if [ "${modes[$i]}" = "$DEPLOYMENT_HTTPS_MODE" ]; then
+      cursor="$i"
+    fi
+  done
+
+  deployment_tui_render_https_mode() {
+    printf '\033[2J\033[H'
+    printf '%s\n' "$(deployment_i18n tui.https.title)"
+    printf '%s\n' "$(deployment_i18n tui.https.subtitle)"
+    printf '%s\n' "$(deployment_i18n tui.https.description)"
+    printf '%s\n\n' "$(deployment_i18n tui.radio.help)"
+    local row marker radio
+    for row in "${!modes[@]}"; do
+      marker=" "
+      [ "$row" -eq "$cursor" ] && marker=">"
+      radio=" "
+      [ "$row" -eq "$cursor" ] && radio="*"
+      printf '%s (%s) %s - %s\n' "$marker" "$radio" "${modes[$row]}" "${details[$row]}"
+    done
+  }
+
+  printf '\033[?25l'
+  while true; do
+    deployment_tui_render_https_mode
+    IFS= read -rsn1 key || key=""
+    if [ -z "$key" ]; then
+      DEPLOYMENT_HTTPS_MODE="${modes[$cursor]}"
+      break
+    fi
+
+    if [ "$key" = $'\033' ]; then
+      IFS= read -rsn2 -t 1 key_tail || key_tail=""
+      key="${key}${key_tail}"
+    fi
+
+    case "$key" in
+      $'\033[A'|k|K)
+        cursor=$((cursor - 1))
+        [ "$cursor" -lt 0 ] && cursor=$((${#modes[@]} - 1))
+        ;;
+      $'\033[B'|j|J)
+        cursor=$((cursor + 1))
+        [ "$cursor" -ge "${#modes[@]}" ] && cursor=0
         ;;
       q|Q)
         deployment_tui_cancel
@@ -1403,7 +1815,7 @@ deployment_tui_select_port_policy() {
     fi
 
     if [ "$key" = $'\033' ]; then
-      IFS= read -rsn2 -t 0.1 key_tail || key_tail=""
+      IFS= read -rsn2 -t 1 key_tail || key_tail=""
       key="${key}${key_tail}"
     fi
 
@@ -1495,7 +1907,7 @@ deployment_tui_select_image_source() {
     fi
 
     if [ "$key" = $'\033' ]; then
-      IFS= read -rsn2 -t 0.1 key_tail || key_tail=""
+      IFS= read -rsn2 -t 1 key_tail || key_tail=""
       key="${key}${key_tail}"
     fi
 
@@ -1571,7 +1983,7 @@ deployment_tui_select_sandbox_mode() {
     fi
 
     if [ "$key" = $'\033' ]; then
-      IFS= read -rsn2 -t 0.1 key_tail || key_tail=""
+      IFS= read -rsn2 -t 1 key_tail || key_tail=""
       key="${key}${key_tail}"
     fi
 
@@ -1622,6 +2034,9 @@ deployment_tui_step_should_run() {
     4)
       deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "monitoring" && [ -z "${DEPLOYMENT_MONITORING_PROVIDER_EXPLICIT:-}" ] && [ "$DEPLOYMENT_CONFIG_FILE_LOADED" != "true" ]
       ;;
+    5)
+      [ -z "${DEPLOYMENT_HTTPS_MODE_EXPLICIT:-}" ] && [ "$DEPLOYMENT_CONFIG_FILE_LOADED" != "true" ]
+      ;;
     *)
       return 1
       ;;
@@ -1631,14 +2046,14 @@ deployment_tui_step_should_run() {
 deployment_tui_next_step() {
   local step="$1"
   step=$((step + 1))
-  while [ "$step" -lt 5 ]; do
+  while [ "$step" -lt 6 ]; do
     if deployment_tui_step_should_run "$step"; then
       printf '%s' "$step"
       return 0
     fi
     step=$((step + 1))
   done
-  printf '5'
+  printf '6'
 }
 
 deployment_tui_previous_step() {
@@ -1672,7 +2087,7 @@ deployment_run_tui_configuration() {
     step="$(deployment_tui_next_step "$step")"
   fi
 
-  while [ "$step" -lt 5 ]; do
+  while [ "$step" -lt 6 ]; do
     case "$step" in
       0)
         deployment_ensure_required_components
@@ -1694,6 +2109,10 @@ deployment_run_tui_configuration() {
         ;;
       4)
         deployment_tui_select_monitoring_provider
+        result=$?
+        ;;
+      5)
+        deployment_tui_select_https_mode
         result=$?
         ;;
       *)
@@ -1739,7 +2158,13 @@ deployment_maybe_select_local_config() {
     deployment_load_config_file "$DEPLOYMENT_LOCAL_CONFIG_PATH" defaults || return 1
     return 0
   fi
-  [ -t 0 ] || return 0
+  if [ ! -t 0 ]; then
+    # Non-interactive callers cannot answer the prompt; apply the saved
+    # config so a re-run keeps previous choices instead of silently
+    # resetting them back to defaults.
+    deployment_load_config_file "$DEPLOYMENT_LOCAL_CONFIG_PATH" || return 1
+    return 0
+  fi
 
   deployment_log "$(deployment_i18n local_config.found "$DEPLOYMENT_LOCAL_CONFIG_PATH")"
   deployment_log "$(deployment_i18n local_config.choose)"
@@ -1765,16 +2190,12 @@ deployment_compute_selection() {
     helm_charts+=(nexent-elasticsearch nexent-postgresql nexent-redis nexent-minio)
   fi
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
-    docker_services+=(nexent-config nexent-runtime nexent-mcp nexent-northbound nexent-web)
-    helm_charts+=(nexent-config nexent-runtime nexent-mcp nexent-northbound nexent-web)
+    docker_services+=(nexent-config nexent-runtime nexent-mcp nexent-gateway nexent-web nexent-ops)
+    helm_charts+=(nexent-config nexent-runtime nexent-mcp nexent-gateway nexent-web nexent-ops)
   fi
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "data-process"; then
     docker_services+=(nexent-data-process)
     helm_charts+=(nexent-data-process)
-  fi
-  if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "supabase"; then
-    docker_services+=(kong auth db)
-    helm_charts+=(nexent-supabase-kong nexent-supabase-auth nexent-supabase-db)
   fi
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "terminal"; then
     docker_services+=(nexent-openssh-server)
@@ -1794,7 +2215,7 @@ deployment_compute_docker_ports() {
   local ports=()
 
   if [ "$DEPLOYMENT_PORT_POLICY" = "production" ]; then
-    deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application" && ports+=(3000 5013)
+    deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application" && ports+=(3000 5013 "${OPS_PORT:-5016}")
     deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "terminal" && ports+=(2222)
     printf '%s\n' "${ports[*]}"
     return 0
@@ -1804,13 +2225,10 @@ deployment_compute_docker_ports() {
     ports+=(9210 9310 5434 6379 9010 9011)
   fi
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
-    ports+=(5010 5014 5011 5015 5013 3000)
+    ports+=(5010 5014 5011 5015 5013 3000 "${OPS_PORT:-5016}")
   fi
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "data-process"; then
-    ports+=(5012 5555 8265)
-  fi
-  if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "supabase"; then
-    ports+=(8000 8443 "${SUPABASE_POSTGRES_PORT:-5436}")
+    ports+=(5012 5555)
   fi
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "terminal"; then
     ports+=(2222)
@@ -1818,8 +2236,6 @@ deployment_compute_docker_ports() {
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "monitoring"; then
     case "$DEPLOYMENT_MONITORING_PROVIDER" in
       phoenix) ports+=(6006) ;;
-      grafana) ports+=(30006) ;;
-      zipkin) ports+=(9411) ;;
       langfuse) ports+=(30011) ;;
       otlp|langsmith|*) ports+=(4318) ;;
     esac
@@ -1857,7 +2273,11 @@ deployment_image_rollout_checksum() {
 }
 
 deployment_render_image_rollout_checksums() {
+  printf '    gatewayImage: "%s"\n' "$(deployment_image_rollout_checksum "$NEXENT_GATEWAY_IMAGE")"
   printf '    backendImage: "%s"\n' "$(deployment_image_rollout_checksum "$NEXENT_IMAGE")"
+  printf '    managementImage: "%s"\n' "$(deployment_image_rollout_checksum "$NEXENT_MANAGEMENT_IMAGE")"
+  printf '    runtimeImage: "%s"\n' "$(deployment_image_rollout_checksum "$NEXENT_RUNTIME_IMAGE")"
+  printf '    opsImage: "%s"\n' "$(deployment_image_rollout_checksum "$NEXENT_OPS_IMAGE")"
   printf '    webImage: "%s"\n' "$(deployment_image_rollout_checksum "$NEXENT_WEB_IMAGE")"
   printf '    dataProcessImage: "%s"\n' "$(deployment_image_rollout_checksum "$NEXENT_DATA_PROCESS_IMAGE")"
   printf '    sshImage: "%s"\n' "$(deployment_image_rollout_checksum "$OPENSSH_SERVER_IMAGE")"
@@ -1868,7 +2288,11 @@ deployment_apply_image_source() {
   local image_var
 
   if [ "$DEPLOYMENT_IMAGE_SOURCE" = "local-latest" ]; then
+    export NEXENT_GATEWAY_IMAGE="nexent/nexent-gateway:latest"
     export NEXENT_IMAGE="nexent/nexent:latest"
+    export NEXENT_MANAGEMENT_IMAGE="nexent/nexent-management:latest"
+    export NEXENT_RUNTIME_IMAGE="nexent/nexent-runtime:latest"
+    export NEXENT_OPS_IMAGE="nexent/nexent-ops:latest"
     export NEXENT_WEB_IMAGE="nexent/nexent-web:latest"
     export NEXENT_DATA_PROCESS_IMAGE="nexent/nexent-data-process:latest"
     export NEXENT_MCP_DOCKER_IMAGE="nexent/nexent-mcp:latest"
@@ -1876,7 +2300,11 @@ deployment_apply_image_source() {
     export OPENSSH_SERVER_IMAGE="nexent/nexent-ubuntu-terminal:latest"
   fi
 
+  export NEXENT_GATEWAY_IMAGE="${NEXENT_GATEWAY_IMAGE:-nexent/nexent-gateway:$version}"
   export NEXENT_IMAGE="${NEXENT_IMAGE:-nexent/nexent:$version}"
+  export NEXENT_MANAGEMENT_IMAGE="${NEXENT_MANAGEMENT_IMAGE:-nexent/nexent-management:$version}"
+  export NEXENT_RUNTIME_IMAGE="${NEXENT_RUNTIME_IMAGE:-nexent/nexent-runtime:$version}"
+  export NEXENT_OPS_IMAGE="${NEXENT_OPS_IMAGE:-nexent/nexent-ops:$version}"
   export NEXENT_WEB_IMAGE="${NEXENT_WEB_IMAGE:-nexent/nexent-web:$version}"
   export NEXENT_DATA_PROCESS_IMAGE="${NEXENT_DATA_PROCESS_IMAGE:-nexent/nexent-data-process:$version}"
   export NEXENT_MCP_DOCKER_IMAGE="${NEXENT_MCP_DOCKER_IMAGE:-nexent/nexent-mcp:$version}"
@@ -1907,27 +2335,24 @@ deployment_apply_image_source() {
   export ELASTICSEARCH_IMAGE="${ELASTICSEARCH_IMAGE:-docker.elastic.co/elasticsearch/elasticsearch:8.17.4}"
   export POSTGRESQL_IMAGE="${POSTGRESQL_IMAGE:-postgres:15-alpine}"
   export REDIS_IMAGE="${REDIS_IMAGE:-redis:alpine}"
-  export MINIO_IMAGE="${MINIO_IMAGE:-quay.io/minio/minio:RELEASE.2023-12-20T01-00-02Z}"
+  export MINIO_IMAGE="${MINIO_IMAGE:-nexent/minio:RELEASE.2023-12-20T01-00-02Z}"
   export OPENSSH_SERVER_IMAGE="${OPENSSH_SERVER_IMAGE:-nexent/nexent-ubuntu-terminal:$version}"
-  export SUPABASE_KONG="${SUPABASE_KONG:-kong:2.8.1}"
-  export SUPABASE_GOTRUE="${SUPABASE_GOTRUE:-supabase/gotrue:v2.170.0}"
-  export SUPABASE_DB="${SUPABASE_DB:-supabase/postgres:15.8.1.060}"
 
   export OTEL_COLLECTOR_IMAGE="${OTEL_COLLECTOR_IMAGE:-otel/opentelemetry-collector-contrib:0.151.0}"
   export PHOENIX_IMAGE="${PHOENIX_IMAGE:-arizephoenix/phoenix:15}"
-  export TEMPO_IMAGE="${TEMPO_IMAGE:-grafana/tempo:2.10.5}"
-  export GRAFANA_IMAGE="${GRAFANA_IMAGE:-grafana/grafana:12.4}"
-  export ZIPKIN_IMAGE="${ZIPKIN_IMAGE:-openzipkin/zipkin:latest}"
   export LANGFUSE_WORKER_IMAGE="${LANGFUSE_WORKER_IMAGE:-docker.io/langfuse/langfuse-worker:3}"
   export LANGFUSE_WEB_IMAGE="${LANGFUSE_WEB_IMAGE:-docker.io/langfuse/langfuse:3}"
   export CLICKHOUSE_IMAGE="${CLICKHOUSE_IMAGE:-docker.io/clickhouse/clickhouse-server:26.3-alpine}"
-  export LANGFUSE_MINIO_IMAGE="${LANGFUSE_MINIO_IMAGE:-quay.io/minio/minio:RELEASE.2023-12-20T01-00-02Z}"
   export LANGFUSE_REDIS_IMAGE="${LANGFUSE_REDIS_IMAGE:-docker.io/redis:alpine}"
   export LANGFUSE_POSTGRES_IMAGE="${LANGFUSE_POSTGRES_IMAGE:-docker.io/postgres:15-alpine}"
 
   if [ -n "$DEPLOYMENT_IMAGE_REGISTRY_PREFIX" ]; then
     for image_var in \
+      NEXENT_GATEWAY_IMAGE \
       NEXENT_IMAGE \
+      NEXENT_MANAGEMENT_IMAGE \
+      NEXENT_RUNTIME_IMAGE \
+      NEXENT_OPS_IMAGE \
       NEXENT_WEB_IMAGE \
       NEXENT_DATA_PROCESS_IMAGE \
       NEXENT_MCP_DOCKER_IMAGE \
@@ -1937,18 +2362,11 @@ deployment_apply_image_source() {
       REDIS_IMAGE \
       MINIO_IMAGE \
       OPENSSH_SERVER_IMAGE \
-      SUPABASE_KONG \
-      SUPABASE_GOTRUE \
-      SUPABASE_DB \
       OTEL_COLLECTOR_IMAGE \
       PHOENIX_IMAGE \
-      TEMPO_IMAGE \
-      GRAFANA_IMAGE \
-      ZIPKIN_IMAGE \
       LANGFUSE_WORKER_IMAGE \
       LANGFUSE_WEB_IMAGE \
       CLICKHOUSE_IMAGE \
-      LANGFUSE_MINIO_IMAGE \
       LANGFUSE_REDIS_IMAGE \
       LANGFUSE_POSTGRES_IMAGE; do
       export "$image_var=$(deployment_add_image_registry_prefix "${!image_var}")"
@@ -1958,6 +2376,24 @@ deployment_apply_image_source() {
 
 deployment_monitoring_enabled() {
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "monitoring"; then
+    printf 'true'
+  else
+    printf 'false'
+  fi
+}
+
+deployment_effective_monitoring_provider() {
+  if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "monitoring"; then
+    printf '%s' "$DEPLOYMENT_MONITORING_PROVIDER"
+  else
+    printf '%s' "$DEPLOYMENT_MONITORING_PROVIDER_DEFAULT"
+  fi
+}
+
+deployment_local_file_monitoring_enabled() {
+  local enabled
+  enabled="$(deployment_trim "${LOCAL_FILE_MONITORING_ENABLED:-true}" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+  if [ "$enabled" = "true" ]; then
     printf 'true'
   else
     printf 'false'
@@ -1979,23 +2415,11 @@ deployment_monitoring_dashboard_url() {
     docker:langfuse)
       printf 'http://localhost:%s' "${LANGFUSE_PORT:-3001}"
       ;;
-    docker:grafana)
-      printf 'http://localhost:%s/d/nexent-llm-agent/nexent-agent-trace-monitoring?orgId=1' "${GRAFANA_PORT:-3002}"
-      ;;
-    docker:zipkin)
-      printf 'http://localhost:%s' "${ZIPKIN_PORT:-9411}"
-      ;;
     k8s:phoenix|helm:phoenix)
       printf 'http://localhost:%s' "${K8S_PHOENIX_NODE_PORT:-30006}"
       ;;
     k8s:langfuse|helm:langfuse)
       printf 'http://localhost:%s' "${K8S_LANGFUSE_NODE_PORT:-30001}"
-      ;;
-    k8s:grafana|helm:grafana)
-      printf 'http://localhost:%s/d/nexent-llm-agent/nexent-agent-trace-monitoring?orgId=1' "${K8S_GRAFANA_NODE_PORT:-30002}"
-      ;;
-    k8s:zipkin|helm:zipkin)
-      printf 'http://localhost:%s' "${K8S_ZIPKIN_NODE_PORT:-30011}"
       ;;
     *:langsmith)
       printf 'https://smith.langchain.com/'
@@ -2014,7 +2438,11 @@ deployment_render_docker_env() {
   {
     printf 'DEPLOYMENT_IMAGE_REGISTRY_PREFIX="%s"\n' "$DEPLOYMENT_IMAGE_REGISTRY_PREFIX"
     printf 'NEXENT_IMAGE_REGISTRY_PREFIX="%s"\n' "$compose_image_registry_prefix"
+    printf 'NEXENT_GATEWAY_IMAGE="%s"\n' "$NEXENT_GATEWAY_IMAGE"
     printf 'NEXENT_IMAGE="%s"\n' "$NEXENT_IMAGE"
+    printf 'NEXENT_MANAGEMENT_IMAGE="%s"\n' "$NEXENT_MANAGEMENT_IMAGE"
+    printf 'NEXENT_RUNTIME_IMAGE="%s"\n' "$NEXENT_RUNTIME_IMAGE"
+    printf 'NEXENT_OPS_IMAGE="%s"\n' "$NEXENT_OPS_IMAGE"
     printf 'NEXENT_WEB_IMAGE="%s"\n' "$NEXENT_WEB_IMAGE"
     printf 'NEXENT_DATA_PROCESS_IMAGE="%s"\n' "$NEXENT_DATA_PROCESS_IMAGE"
     printf 'NEXENT_MCP_DOCKER_IMAGE="%s"\n' "$NEXENT_MCP_DOCKER_IMAGE"
@@ -2025,21 +2453,17 @@ deployment_render_docker_env() {
     printf 'REDIS_IMAGE="%s"\n' "$REDIS_IMAGE"
     printf 'MINIO_IMAGE="%s"\n' "$MINIO_IMAGE"
     printf 'OPENSSH_SERVER_IMAGE="%s"\n' "$OPENSSH_SERVER_IMAGE"
-    printf 'SUPABASE_KONG="%s"\n' "$SUPABASE_KONG"
-    printf 'SUPABASE_GOTRUE="%s"\n' "$SUPABASE_GOTRUE"
-    printf 'SUPABASE_DB="%s"\n' "$SUPABASE_DB"
     printf 'OTEL_COLLECTOR_IMAGE="%s"\n' "$OTEL_COLLECTOR_IMAGE"
     printf 'PHOENIX_IMAGE="%s"\n' "$PHOENIX_IMAGE"
-    printf 'TEMPO_IMAGE="%s"\n' "$TEMPO_IMAGE"
-    printf 'GRAFANA_IMAGE="%s"\n' "$GRAFANA_IMAGE"
-    printf 'ZIPKIN_IMAGE="%s"\n' "$ZIPKIN_IMAGE"
     printf 'LANGFUSE_WORKER_IMAGE="%s"\n' "$LANGFUSE_WORKER_IMAGE"
     printf 'LANGFUSE_WEB_IMAGE="%s"\n' "$LANGFUSE_WEB_IMAGE"
     printf 'CLICKHOUSE_IMAGE="%s"\n' "$CLICKHOUSE_IMAGE"
-    printf 'LANGFUSE_MINIO_IMAGE="%s"\n' "$LANGFUSE_MINIO_IMAGE"
     printf 'LANGFUSE_REDIS_IMAGE="%s"\n' "$LANGFUSE_REDIS_IMAGE"
     printf 'LANGFUSE_POSTGRES_IMAGE="%s"\n' "$LANGFUSE_POSTGRES_IMAGE"
   } > "$output_file"
+  # Generated values may embed TLS private keys and other secrets; restrict
+  # permissions so the default umask does not leave them world-readable.
+  chmod 600 "$output_file"
 }
 
 deployment_render_component_values() {
@@ -2055,16 +2479,20 @@ deployment_render_component_values() {
 
 deployment_render_image_values() {
   local local_pull_policy="IfNotPresent"
-  [ "$DEPLOYMENT_IMAGE_SOURCE" = "local-latest" ] && [ -z "$DEPLOYMENT_IMAGE_REGISTRY_PREFIX" ] && local_pull_policy="Never"
+  if [ -z "$DEPLOYMENT_IMAGE_REGISTRY_PREFIX" ] && { [ "$DEPLOYMENT_IMAGE_SOURCE" = local-latest ] || [ "${NEXENT_DEPLOYMENT_OFFLINE:-false}" = true ]; }; then
+    local_pull_policy=Never
+  fi
 
   printf 'nexent-config:\n'
-  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_IMAGE")" "$(deployment_image_tag "$NEXENT_IMAGE")" "$local_pull_policy"
+  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_MANAGEMENT_IMAGE")" "$(deployment_image_tag "$NEXENT_MANAGEMENT_IMAGE")" "$local_pull_policy"
   printf 'nexent-runtime:\n'
-  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_IMAGE")" "$(deployment_image_tag "$NEXENT_IMAGE")" "$local_pull_policy"
+  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_RUNTIME_IMAGE")" "$(deployment_image_tag "$NEXENT_RUNTIME_IMAGE")" "$local_pull_policy"
   printf 'nexent-mcp:\n'
-  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_IMAGE")" "$(deployment_image_tag "$NEXENT_IMAGE")" "$local_pull_policy"
-  printf 'nexent-northbound:\n'
-  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_IMAGE")" "$(deployment_image_tag "$NEXENT_IMAGE")" "$local_pull_policy"
+  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_MANAGEMENT_IMAGE")" "$(deployment_image_tag "$NEXENT_MANAGEMENT_IMAGE")" "$local_pull_policy"
+  printf 'nexent-gateway:\n'
+  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_GATEWAY_IMAGE")" "$(deployment_image_tag "$NEXENT_GATEWAY_IMAGE")" "$local_pull_policy"
+  printf 'nexent-ops:\n'
+  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_OPS_IMAGE")" "$(deployment_image_tag "$NEXENT_OPS_IMAGE")" "$local_pull_policy"
   printf 'nexent-web:\n'
   printf '  images:\n    web:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_WEB_IMAGE")" "$(deployment_image_tag "$NEXENT_WEB_IMAGE")" "$local_pull_policy"
   printf 'nexent-data-process:\n'
@@ -2079,15 +2507,19 @@ deployment_render_image_values() {
   printf '  image:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "IfNotPresent"\n' "$(deployment_image_repo "$MINIO_IMAGE")" "$(deployment_image_tag "$MINIO_IMAGE")"
   printf 'nexent-openssh:\n'
   printf '  images:\n    openssh:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$OPENSSH_SERVER_IMAGE")" "$(deployment_image_tag "$OPENSSH_SERVER_IMAGE")" "$local_pull_policy"
-  printf 'nexent-supabase-kong:\n'
-  printf '  image:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "IfNotPresent"\n' "$(deployment_image_repo "$SUPABASE_KONG")" "$(deployment_image_tag "$SUPABASE_KONG")"
-  printf 'nexent-supabase-auth:\n'
-  printf '  image:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "IfNotPresent"\n' "$(deployment_image_repo "$SUPABASE_GOTRUE")" "$(deployment_image_tag "$SUPABASE_GOTRUE")"
-  printf 'nexent-supabase-db:\n'
-  printf '  image:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "IfNotPresent"\n' "$(deployment_image_repo "$SUPABASE_DB")" "$(deployment_image_tag "$SUPABASE_DB")"
   printf 'nexent-common:\n'
   printf '  images:\n    mcp:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_MCP_DOCKER_IMAGE")" "$(deployment_image_tag "$NEXENT_MCP_DOCKER_IMAGE")" "$local_pull_policy"
   printf '    sandbox:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_SANDBOX_IMAGE")" "$(deployment_image_tag "$NEXENT_SANDBOX_IMAGE")" "$local_pull_policy"
+}
+
+deployment_validate_web_ports() {
+  local value
+  for value in "${NEXENT_WEB_PORT:-3000}" "${NEXENT_HTTPS_PORT:-3000}"; do
+    if [ "$value" != 3000 ]; then
+      deployment_error "Web uses port 3000. Remove the unsupported Web port override ($value) before deploying."
+      return 1
+    fi
+  done
 }
 
 deployment_render_k8s_port_values() {
@@ -2097,10 +2529,12 @@ deployment_render_k8s_port_values() {
     internal_type="NodePort"
   fi
 
-  printf 'nexent-web:\n'
-  printf '  services:\n    web:\n      type: "NodePort"\n      nodePort: 30000\n'
-  printf 'nexent-northbound:\n'
+  deployment_validate_web_ports || return 1
+  printf 'nexent-web:\n  services:\n    web:\n      type: "NodePort"\n'
+  printf 'nexent-gateway:\n'
   printf '  services:\n    northbound:\n      type: "%s"\n      nodePort: 30013\n' "$northbound_type"
+  printf 'nexent-ops:\n'
+  printf '  service:\n    type: "NodePort"\n    port: %s\n    nodePort: 30016\n' "${OPS_PORT:-5016}"
   printf 'nexent-config:\n'
   printf '  service:\n    type: "%s"\n    nodePort: 30010\n' "$internal_type"
   printf 'nexent-runtime:\n'
@@ -2108,7 +2542,7 @@ deployment_render_k8s_port_values() {
   printf 'nexent-mcp:\n'
   printf '  service:\n    type: "%s"\n    nodePorts:\n      http: 30011\n      httpAlt: 30015\n' "$internal_type"
   printf 'nexent-data-process:\n'
-  printf '  service:\n    type: "%s"\n    nodePorts:\n      http: 30012\n      flower: 30555\n      rayDashboard: 30265\n' "$internal_type"
+  printf '  service:\n    type: "%s"\n    nodePorts:\n      http: 30012\n      flower: 30555\n' "$internal_type"
   printf 'nexent-elasticsearch:\n'
   printf '  service:\n    type: "%s"\n    nodePorts:\n      http: 30920\n      transport: 30930\n' "$internal_type"
   printf 'nexent-postgresql:\n'
@@ -2117,12 +2551,6 @@ deployment_render_k8s_port_values() {
   printf '  service:\n    type: "%s"\n    nodePort: 30379\n' "$internal_type"
   printf 'nexent-minio:\n'
   printf '  service:\n    type: "%s"\n    nodePorts:\n      api: 30090\n      console: 30091\n' "$internal_type"
-  printf 'nexent-supabase-kong:\n'
-  printf '  service:\n    type: "%s"\n    nodePorts:\n      proxy: 30080\n      proxySsl: 30443\n' "$internal_type"
-  printf 'nexent-supabase-auth:\n'
-  printf '  service:\n    type: "%s"\n    nodePort: 30999\n' "$internal_type"
-  printf 'nexent-supabase-db:\n'
-  printf '  service:\n    type: "%s"\n    nodePort: 30436\n' "$internal_type"
 }
 
 deployment_chart_enabled() {
@@ -2138,67 +2566,67 @@ deployment_render_helm_chart_values() {
   local local_pull_policy="IfNotPresent"
   local northbound_type="NodePort"
   local internal_type="ClusterIP"
-  [ "$DEPLOYMENT_IMAGE_SOURCE" = "local-latest" ] && [ -z "$DEPLOYMENT_IMAGE_REGISTRY_PREFIX" ] && local_pull_policy="Never"
+  if [ -z "$DEPLOYMENT_IMAGE_REGISTRY_PREFIX" ] && { [ "$DEPLOYMENT_IMAGE_SOURCE" = local-latest ] || [ "${NEXENT_DEPLOYMENT_OFFLINE:-false}" = true ]; }; then
+    local_pull_policy=Never
+  fi
   if [ "$DEPLOYMENT_PORT_POLICY" = "development" ]; then
     internal_type="NodePort"
   fi
 
   printf 'nexent-config:\n'
   printf '  enabled: %s\n' "$(deployment_chart_enabled application)"
-  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_IMAGE")" "$(deployment_image_tag "$NEXENT_IMAGE")" "$local_pull_policy"
+  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_MANAGEMENT_IMAGE")" "$(deployment_image_tag "$NEXENT_MANAGEMENT_IMAGE")" "$local_pull_policy"
   printf '  service:\n    type: "%s"\n    nodePort: 30010\n' "$internal_type"
   printf 'nexent-runtime:\n'
   printf '  enabled: %s\n' "$(deployment_chart_enabled application)"
-  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_IMAGE")" "$(deployment_image_tag "$NEXENT_IMAGE")" "$local_pull_policy"
+  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_RUNTIME_IMAGE")" "$(deployment_image_tag "$NEXENT_RUNTIME_IMAGE")" "$local_pull_policy"
   printf '  service:\n    type: "%s"\n    nodePort: 30014\n' "$internal_type"
   printf 'nexent-mcp:\n'
   printf '  enabled: %s\n' "$(deployment_chart_enabled application)"
-  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_IMAGE")" "$(deployment_image_tag "$NEXENT_IMAGE")" "$local_pull_policy"
+  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_MANAGEMENT_IMAGE")" "$(deployment_image_tag "$NEXENT_MANAGEMENT_IMAGE")" "$local_pull_policy"
   printf '  service:\n    type: "%s"\n    nodePorts:\n      http: 30011\n      httpAlt: 30015\n' "$internal_type"
-  printf 'nexent-northbound:\n'
+  printf 'nexent-gateway:\n'
   printf '  enabled: %s\n' "$(deployment_chart_enabled application)"
-  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_IMAGE")" "$(deployment_image_tag "$NEXENT_IMAGE")" "$local_pull_policy"
+  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_GATEWAY_IMAGE")" "$(deployment_image_tag "$NEXENT_GATEWAY_IMAGE")" "$local_pull_policy"
   printf '  services:\n    northbound:\n      type: "%s"\n      nodePort: 30013\n' "$northbound_type"
+  printf '  opsUrl: "http://nexent-ops:%s"\n' "${OPS_PORT:-5016}"
+  printf 'nexent-ops:\n'
+  printf '  enabled: %s\n' "$(deployment_chart_enabled application)"
+  printf '  images:\n    backend:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_OPS_IMAGE")" "$(deployment_image_tag "$NEXENT_OPS_IMAGE")" "$local_pull_policy"
+  printf '  service:\n    type: "NodePort"\n    port: %s\n    nodePort: 30016\n' "${OPS_PORT:-5016}"
   printf 'nexent-web:\n'
   printf '  enabled: %s\n' "$(deployment_chart_enabled application)"
   printf '  images:\n    web:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_WEB_IMAGE")" "$(deployment_image_tag "$NEXENT_WEB_IMAGE")" "$local_pull_policy"
-  printf '  services:\n    web:\n      type: "NodePort"\n      nodePort: 30000\n'
+  printf '  services:\n    web:\n      type: "NodePort"\n'
+  if [ "$DEPLOYMENT_HTTPS_MODE" != "disabled" ] && [ -r "${DEPLOYMENT_HTTPS_CERT_PATH:-}" ] && [ -r "${DEPLOYMENT_HTTPS_KEY_PATH:-}" ]; then
+    printf '  tls:\n    cert: |\n'
+    sed 's/^/      /' "$DEPLOYMENT_HTTPS_CERT_PATH"
+    printf '    key: |\n'
+    sed 's/^/      /' "$DEPLOYMENT_HTTPS_KEY_PATH"
+  fi
   printf 'nexent-data-process:\n'
   printf '  enabled: %s\n' "$(deployment_chart_enabled data-process)"
   printf '  images:\n    dataProcess:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_DATA_PROCESS_IMAGE")" "$(deployment_image_tag "$NEXENT_DATA_PROCESS_IMAGE")" "$local_pull_policy"
-  printf '  service:\n    type: "%s"\n    nodePorts:\n      http: 30012\n      flower: 30555\n      rayDashboard: 30265\n' "$internal_type"
+  printf '  service:\n    type: "%s"\n    nodePorts:\n      http: 30012\n      flower: 30555\n' "$internal_type"
   printf 'nexent-elasticsearch:\n'
   printf '  enabled: %s\n' "$(deployment_chart_enabled infrastructure)"
-  printf '  image:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "IfNotPresent"\n' "$(deployment_image_repo "$ELASTICSEARCH_IMAGE")" "$(deployment_image_tag "$ELASTICSEARCH_IMAGE")"
+  printf '  image:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "%s"\n' "$(deployment_image_repo "$ELASTICSEARCH_IMAGE")" "$(deployment_image_tag "$ELASTICSEARCH_IMAGE")" "$local_pull_policy"
   printf '  service:\n    type: "%s"\n    nodePorts:\n      http: 30920\n      transport: 30930\n' "$internal_type"
   printf 'nexent-postgresql:\n'
   printf '  enabled: %s\n' "$(deployment_chart_enabled infrastructure)"
-  printf '  image:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "IfNotPresent"\n' "$(deployment_image_repo "$POSTGRESQL_IMAGE")" "$(deployment_image_tag "$POSTGRESQL_IMAGE")"
+  printf '  image:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "%s"\n' "$(deployment_image_repo "$POSTGRESQL_IMAGE")" "$(deployment_image_tag "$POSTGRESQL_IMAGE")" "$local_pull_policy"
   printf '  service:\n    type: "%s"\n    nodePort: 30432\n' "$internal_type"
   printf 'nexent-redis:\n'
   printf '  enabled: %s\n' "$(deployment_chart_enabled infrastructure)"
-  printf '  image:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "IfNotPresent"\n' "$(deployment_image_repo "$REDIS_IMAGE")" "$(deployment_image_tag "$REDIS_IMAGE")"
+  printf '  image:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "%s"\n' "$(deployment_image_repo "$REDIS_IMAGE")" "$(deployment_image_tag "$REDIS_IMAGE")" "$local_pull_policy"
   printf '  service:\n    type: "%s"\n    nodePort: 30379\n' "$internal_type"
   printf 'nexent-minio:\n'
   printf '  enabled: %s\n' "$(deployment_chart_enabled infrastructure)"
-  printf '  image:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "IfNotPresent"\n' "$(deployment_image_repo "$MINIO_IMAGE")" "$(deployment_image_tag "$MINIO_IMAGE")"
+  printf '  image:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "%s"\n' "$(deployment_image_repo "$MINIO_IMAGE")" "$(deployment_image_tag "$MINIO_IMAGE")" "$local_pull_policy"
   printf '  service:\n    type: "%s"\n    nodePorts:\n      api: 30090\n      console: 30091\n' "$internal_type"
   printf 'nexent-openssh:\n'
   printf '  enabled: %s\n' "$(deployment_chart_enabled terminal)"
   printf '  images:\n    openssh:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$OPENSSH_SERVER_IMAGE")" "$(deployment_image_tag "$OPENSSH_SERVER_IMAGE")" "$local_pull_policy"
-  printf 'nexent-supabase-kong:\n'
-  printf '  enabled: %s\n' "$(deployment_chart_enabled supabase)"
-  printf '  image:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "IfNotPresent"\n' "$(deployment_image_repo "$SUPABASE_KONG")" "$(deployment_image_tag "$SUPABASE_KONG")"
-  printf '  service:\n    type: "%s"\n    nodePorts:\n      proxy: 30080\n      proxySsl: 30443\n' "$internal_type"
-  printf 'nexent-supabase-auth:\n'
-  printf '  enabled: %s\n' "$(deployment_chart_enabled supabase)"
-  printf '  image:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "IfNotPresent"\n' "$(deployment_image_repo "$SUPABASE_GOTRUE")" "$(deployment_image_tag "$SUPABASE_GOTRUE")"
-  printf '  initImage:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "IfNotPresent"\n' "$(deployment_image_repo "$POSTGRESQL_IMAGE")" "$(deployment_image_tag "$POSTGRESQL_IMAGE")"
-  printf '  service:\n    type: "%s"\n    nodePort: 30999\n' "$internal_type"
-  printf 'nexent-supabase-db:\n'
-  printf '  enabled: %s\n' "$(deployment_chart_enabled supabase)"
-  printf '  image:\n    repository: "%s"\n    tag: "%s"\n    pullPolicy: "IfNotPresent"\n' "$(deployment_image_repo "$SUPABASE_DB")" "$(deployment_image_tag "$SUPABASE_DB")"
-  printf '  service:\n    type: "%s"\n    nodePort: 30436\n' "$internal_type"
   printf 'nexent-common:\n'
   printf '  images:\n    mcp:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_MCP_DOCKER_IMAGE")" "$(deployment_image_tag "$NEXENT_MCP_DOCKER_IMAGE")" "$local_pull_policy"
   printf '    sandbox:\n      repository: "%s"\n      tag: "%s"\n      pullPolicy: "%s"\n' "$(deployment_image_repo "$NEXENT_SANDBOX_IMAGE")" "$(deployment_image_tag "$NEXENT_SANDBOX_IMAGE")" "$local_pull_policy"
@@ -2212,12 +2640,15 @@ deployment_yaml_quote() {
 }
 
 deployment_render_helm_monitoring_global_values() {
-  local enabled
-  enabled="$(deployment_monitoring_enabled)"
+  local provider
+  local local_capture_enabled
+  provider="$(deployment_monitoring_env_value MONITORING_PROVIDER "$(deployment_effective_monitoring_provider)")"
+  local_capture_enabled="$(deployment_monitoring_env_value LOCAL_FILE_MONITORING_ENABLED "$(deployment_local_file_monitoring_enabled)")"
 
   printf '  monitoring:\n'
-  printf '    enabled: %s\n' "$enabled"
-  printf '    provider: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value MONITORING_PROVIDER "$DEPLOYMENT_MONITORING_PROVIDER")")"
+  printf '    enabled: %s\n' "$(deployment_monitoring_enabled)"
+  printf '    localFileEnabled: %s\n' "$local_capture_enabled"
+  printf '    provider: %s\n' "$(deployment_yaml_quote "$provider")"
   printf '    dashboardUrl: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value MONITORING_DASHBOARD_URL "$(deployment_monitoring_dashboard_url k8s)")")"
   printf '    dashboardAllowedRoles: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value MONITORING_DASHBOARD_ALLOWED_ROLES "SU,SPEED")")"
   printf '    projectName: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value MONITORING_PROJECT_NAME "nexent")")"
@@ -2242,14 +2673,14 @@ deployment_render_helm_monitoring_global_values() {
   printf '    traceContentMode: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value MONITORING_TRACE_CONTENT_MODE "full")")"
   printf '    traceMaxChars: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value MONITORING_TRACE_MAX_CHARS "4000")")"
   printf '    traceMaxItems: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value MONITORING_TRACE_MAX_ITEMS "20")")"
+  printf '    trajectoryRootDir: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value TRAJECTORY_ROOT_DIR "/mnt/nexent-data/trajectory")")"
+  printf '    trajectoryReadEnabled: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value TRAJECTORY_READ_ENABLED "false")")"
 }
 
 deployment_render_monitoring_image_value() {
   local key="$1"
-  local repository="$2"
-  local tag="$3"
   local image
-  image="$(deployment_add_image_registry_prefix "${repository}:${tag}")"
+  image="$(deployment_add_image_registry_prefix "$2")"
 
   printf '    %s:\n' "$key"
   printf '      repository: %s\n' "$(deployment_yaml_quote "$(deployment_image_repo "$image")")"
@@ -2261,24 +2692,16 @@ deployment_render_helm_monitoring_chart_values() {
   local langfuse_nextauth_url
   local otel_collector_tag
   local phoenix_tag
-  local tempo_tag
-  local grafana_tag
-  local zipkin_tag
   local langfuse_tag
   local clickhouse_tag
-  local minio_tag
   local redis_tag
   local postgres_tag
   enabled="$(deployment_monitoring_enabled)"
   langfuse_nextauth_url="$(deployment_monitoring_env_value K8S_LANGFUSE_NEXTAUTH_URL "http://localhost:${K8S_LANGFUSE_NODE_PORT:-30001}")"
   otel_collector_tag="$(deployment_monitoring_env_value OTEL_COLLECTOR_VERSION "0.151.0")"
   phoenix_tag="$(deployment_monitoring_env_value PHOENIX_VERSION "15")"
-  tempo_tag="$(deployment_monitoring_env_value TEMPO_VERSION "2.10.5")"
-  grafana_tag="$(deployment_monitoring_env_value GRAFANA_VERSION "12.4")"
-  zipkin_tag="$(deployment_monitoring_env_value ZIPKIN_VERSION "latest")"
   langfuse_tag="$(deployment_monitoring_env_value LANGFUSE_VERSION "3")"
   clickhouse_tag="$(deployment_monitoring_env_value LANGFUSE_CLICKHOUSE_VERSION "26.3-alpine")"
-  minio_tag="$(deployment_monitoring_env_value LANGFUSE_MINIO_VERSION "RELEASE.2023-12-20T01-00-02Z")"
   redis_tag="$(deployment_monitoring_env_value LANGFUSE_REDIS_VERSION "alpine")"
   postgres_tag="$(deployment_monitoring_env_value LANGFUSE_POSTGRES_VERSION "15-alpine")"
 
@@ -2286,17 +2709,14 @@ deployment_render_helm_monitoring_chart_values() {
   printf '  enabled: %s\n' "$enabled"
   printf '  provider: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value MONITORING_PROVIDER "$DEPLOYMENT_MONITORING_PROVIDER")")"
   printf '  images:\n'
-  deployment_render_monitoring_image_value otelCollector otel/opentelemetry-collector-contrib "$otel_collector_tag"
-  deployment_render_monitoring_image_value phoenix arizephoenix/phoenix "$phoenix_tag"
-  deployment_render_monitoring_image_value tempo grafana/tempo "$tempo_tag"
-  deployment_render_monitoring_image_value grafana grafana/grafana "$grafana_tag"
-  deployment_render_monitoring_image_value zipkin openzipkin/zipkin "$zipkin_tag"
-  deployment_render_monitoring_image_value langfuseWeb docker.io/langfuse/langfuse "$langfuse_tag"
-  deployment_render_monitoring_image_value langfuseWorker docker.io/langfuse/langfuse-worker "$langfuse_tag"
-  deployment_render_monitoring_image_value clickhouse docker.io/clickhouse/clickhouse-server "$clickhouse_tag"
-  deployment_render_monitoring_image_value minio quay.io/minio/minio "$minio_tag"
-  deployment_render_monitoring_image_value redis docker.io/redis "$redis_tag"
-  deployment_render_monitoring_image_value postgres docker.io/postgres "$postgres_tag"
+  deployment_render_monitoring_image_value otelCollector "otel/opentelemetry-collector-contrib:$otel_collector_tag"
+  deployment_render_monitoring_image_value phoenix "arizephoenix/phoenix:$phoenix_tag"
+  deployment_render_monitoring_image_value langfuseWeb "docker.io/langfuse/langfuse:$langfuse_tag"
+  deployment_render_monitoring_image_value langfuseWorker "docker.io/langfuse/langfuse-worker:$langfuse_tag"
+  deployment_render_monitoring_image_value clickhouse "docker.io/clickhouse/clickhouse-server:$clickhouse_tag"
+  deployment_render_monitoring_image_value minio "$MINIO_IMAGE"
+  deployment_render_monitoring_image_value redis "docker.io/redis:$redis_tag"
+  deployment_render_monitoring_image_value postgres "docker.io/postgres:$postgres_tag"
   printf '  collector:\n'
   printf '    configFile: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value OTEL_COLLECTOR_CONFIG_FILE "$(deployment_monitoring_collector_config_file k8s "$DEPLOYMENT_MONITORING_PROVIDER")")")"
   printf '    service:\n'
@@ -2311,20 +2731,6 @@ deployment_render_helm_monitoring_chart_values() {
   printf '    service:\n'
   printf '      port: %s\n' "$(deployment_monitoring_env_value PHOENIX_PORT "6006")"
   printf '      nodePort: %s\n' "$(deployment_monitoring_env_value K8S_PHOENIX_NODE_PORT "30006")"
-  printf '  grafana:\n'
-  printf '    adminUser: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value GRAFANA_ADMIN_USER "admin")")"
-  printf '    adminPassword: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value GRAFANA_ADMIN_PASSWORD "nexent@4321")")"
-  printf '    defaultLanguage: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value GRAFANA_DEFAULT_LANGUAGE "zh-Hans")")"
-  printf '    service:\n'
-  printf '      port: %s\n' "$(deployment_monitoring_env_value GRAFANA_PORT "3002")"
-  printf '      nodePort: %s\n' "$(deployment_monitoring_env_value K8S_GRAFANA_NODE_PORT "30002")"
-  printf '  tempo:\n'
-  printf '    service:\n'
-  printf '      port: %s\n' "$(deployment_monitoring_env_value TEMPO_PORT "3200")"
-  printf '  zipkin:\n'
-  printf '    service:\n'
-  printf '      port: %s\n' "$(deployment_monitoring_env_value ZIPKIN_PORT "9411")"
-  printf '      nodePort: %s\n' "$(deployment_monitoring_env_value K8S_ZIPKIN_NODE_PORT "30011")"
   printf '  langfuse:\n'
   printf '    nextauthUrl: %s\n' "$(deployment_yaml_quote "$langfuse_nextauth_url")"
   printf '    nextauthSecret: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value LANGFUSE_NEXTAUTH_SECRET "nexent-langfuse-secret")")"
@@ -2364,14 +2770,13 @@ deployment_render_helm_values() {
   mkdir -p "$(dirname "$output_file")"
   {
     printf 'global:\n'
+    printf '  webHttpsMode: %s\n' "$(deployment_yaml_quote "${DEPLOYMENT_HTTPS_MODE:-disabled}")"
+    printf '  webBasePath: %s\n' "$(deployment_yaml_quote "${NEXT_PUBLIC_BASE_PATH:-}")"
+    printf '  webPublicOrigin: %s\n' "$(deployment_yaml_quote "${NEXENT_WEB_PUBLIC_ORIGIN:-}")"
     printf '  deploymentSchemaVersion: "%s"\n' "$DEPLOYMENT_SCHEMA_VERSION"
     printf '  deploymentComponents:\n'
     deployment_render_component_values
-    if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "supabase"; then
-      printf '  deploymentVersion: "full"\n'
-    else
-      printf '  deploymentVersion: "speed"\n'
-    fi
+    printf '  deploymentVersion: "%s"\n' "${DEPLOYMENT_VERSION:-full}"
     printf '  portPolicy: "%s"\n' "$DEPLOYMENT_PORT_POLICY"
     printf '  imageSource: "%s"\n' "$DEPLOYMENT_IMAGE_SOURCE"
     printf '  sandboxMode: "%s"\n' "$DEPLOYMENT_SANDBOX_MODE"
@@ -2401,6 +2806,14 @@ deployment_persist_local_config() {
     printf 'sandboxMode: "%s"\n' "$DEPLOYMENT_SANDBOX_MODE"
     printf 'imageRegistryPrefix: "%s"\n' "$DEPLOYMENT_IMAGE_REGISTRY_PREFIX"
     printf 'monitoringProvider: "%s"\n' "$DEPLOYMENT_MONITORING_PROVIDER"
+    printf 'httpsMode: "%s"\n' "$DEPLOYMENT_HTTPS_MODE"
+    if [ "$DEPLOYMENT_HTTPS_MODE" = "custom" ]; then
+      printf 'httpsCertFile: "%s"\n' "$DEPLOYMENT_HTTPS_CERT_FILE"
+      printf 'httpsKeyFile: "%s"\n' "$DEPLOYMENT_HTTPS_KEY_FILE"
+    fi
+    if [ "$DEPLOYMENT_HTTPS_MODE" = "self-signed" ] && [ -n "$DEPLOYMENT_HTTPS_SAN" ]; then
+      printf 'httpsSan: "%s"\n' "$DEPLOYMENT_HTTPS_SAN"
+    fi
   } > "$output_file"
 }
 
@@ -2416,6 +2829,29 @@ deployment_print_summary() {
   fi
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "monitoring"; then
     deployment_log "$(deployment_i18n summary.monitoring_provider "$DEPLOYMENT_MONITORING_PROVIDER")"
+  fi
+  if [ "$DEPLOYMENT_HTTPS_MODE" != "disabled" ]; then
+    deployment_log "$(deployment_i18n summary.https_mode "$DEPLOYMENT_HTTPS_MODE")"
+    local https_cert_file="${DEPLOYMENT_HTTPS_CERT_FILE:-}"
+    if [ "$DEPLOYMENT_HTTPS_MODE" = "self-signed" ] && [ -n "${DEPLOYMENT_HTTPS_CERT_PATH:-}" ]; then
+      https_cert_file="$DEPLOYMENT_HTTPS_CERT_PATH"
+    fi
+    if [ -n "$https_cert_file" ] && [ -r "$https_cert_file" ]; then
+      local cert_subject cert_end
+      cert_subject="$(openssl x509 -in "$https_cert_file" -noout -subject 2>/dev/null | sed 's/^subject=//')"
+      cert_end="$(openssl x509 -in "$https_cert_file" -noout -enddate 2>/dev/null | cut -d= -f2)"
+      [ -n "$cert_subject" ] && deployment_log "$(deployment_i18n summary.https_cert_subject "$cert_subject")"
+      [ -n "$cert_end" ] && deployment_log "$(deployment_i18n summary.https_cert_expiry "$cert_end")"
+    fi
+    if [ "$DEPLOYMENT_HTTPS_MODE" = "self-signed" ]; then
+      [ -n "${DEPLOYMENT_HTTPS_SAN_RESOLVED:-}" ] && deployment_log "$(deployment_i18n summary.https_san "$DEPLOYMENT_HTTPS_SAN_RESOLVED")"
+      deployment_log "$(deployment_i18n summary.https_self_signed_warning)"
+    fi
+    local web_entry="https://<host>:3000"
+    if [[ "$target" == k8s || "$target" == helm ]]; then
+      web_entry="https://<node-ip>:30000"
+    fi
+    deployment_log "$(deployment_i18n summary.https_entry "$web_entry")"
   fi
   case "$target" in
     docker)
@@ -2450,6 +2886,11 @@ deployment_prepare_config() {
       --image-registry-prefix|--registry-prefix|--image-registry) DEPLOYMENT_IMAGE_REGISTRY_PREFIX_EXPLICIT="true" ;;
       --app-version|--version) DEPLOYMENT_APP_VERSION_EXPLICIT="true" ;;
       --monitoring-provider) DEPLOYMENT_MONITORING_PROVIDER_EXPLICIT="true" ;;
+      --https-mode) DEPLOYMENT_HTTPS_MODE_EXPLICIT="true" ;;
+      --https-cert-file) DEPLOYMENT_HTTPS_CERT_FILE_EXPLICIT="true" ;;
+      --https-key-file) DEPLOYMENT_HTTPS_KEY_FILE_EXPLICIT="true" ;;
+      --https-key-passphrase) DEPLOYMENT_HTTPS_KEY_PASSPHRASE_EXPLICIT="true" ;;
+      --https-san) DEPLOYMENT_HTTPS_SAN_EXPLICIT="true" ;;
       --config) DEPLOYMENT_RECONFIGURE="true" ;;
       --reconfigure) DEPLOYMENT_RECONFIGURE="true" ;;
       --defaults) DEPLOYMENT_RECONFIGURE="false" ;;
@@ -2475,5 +2916,218 @@ deployment_prepare_config() {
   deployment_normalize_image_source || return 1
   deployment_normalize_image_registry_prefix
   deployment_validate || return 1
+  if [ "$DEPLOYMENT_HTTPS_MODE" = "custom" ]; then
+    deployment_https_validate_cert_pair || return 1
+  fi
   deployment_compute_selection
+}
+deployment_https_is_ipv4() {
+  local value="$1"
+  [[ "$value" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+}
+
+deployment_https_detect_san_addresses() {
+  # Auto-detect host NIC addresses (filter lo / docker0 / veth* / br-*) and hostname.
+  local addresses=""
+  local interface address
+  if command -v ip >/dev/null 2>&1; then
+    # Prefer the Linux-standard "ip" tool: one line per address, stable format.
+    while IFS=' ' read -r interface address; do
+      [ -z "$interface" ] && continue
+      case "$interface" in
+        lo|docker0|veth*|br-*|virbr*) continue ;;
+      esac
+      [ -n "$address" ] && addresses="$(deployment_join_csv "$addresses" "$address")"
+    done < <(ip -o -4 addr show 2>/dev/null | awk '{print $2, $4}' | sed 's|/.*||')
+  else
+    # ifconfig fallback; strip the optional "addr:" prefix (net-tools legacy
+    # format) so both "inet 1.2.3.4" and "inet addr:1.2.3.4" yield the address.
+    while IFS=' ' read -r interface address; do
+      [ -z "$interface" ] && continue
+      case "$interface" in
+        lo|docker0|veth*|br-*) continue ;;
+      esac
+      [ -n "$address" ] && addresses="$(deployment_join_csv "$addresses" "$address")"
+    done < <(ifconfig -a 2>/dev/null | awk '/^[a-zA-Z0-9_-]+: /{iface=$1} /inet /{sub(/addr:/,"",$2); print iface" "$2}' | sed 's|/.*||')
+  fi
+  local hostname_addr
+  hostname_addr="$(hostname 2>/dev/null || true)"
+  [ -n "$hostname_addr" ] && addresses="$(deployment_join_csv "$addresses" "$hostname_addr")"
+  printf '%s' "$addresses"
+}
+
+deployment_https_build_san_entries() {
+  # Convert a comma-separated address list to openssl SAN entries (IP:/DNS: prefixes).
+  local input="$1"
+  local san_list="" cn="" item
+  local old_ifs="$IFS"
+  IFS=','
+  for item in $input; do
+    IFS="$old_ifs"
+    item="$(deployment_trim "$item")"
+    [ -z "$item" ] && continue
+    [ -z "$cn" ] && cn="$item"
+    if deployment_https_is_ipv4 "$item"; then
+      san_list="${san_list}IP:${item},"
+    else
+      san_list="${san_list}DNS:${item},"
+    fi
+    IFS=','
+  done
+  IFS="$old_ifs"
+  san_list="${san_list%,}"
+  printf '%s|%s' "$cn" "$san_list"
+}
+
+deployment_https_ensure_self_signed_cert() {
+  # Generate or reuse a self-signed cert under ROOT_DIR/nginx/ssl/.
+  local ssl_dir="$1"
+  local cert_file="$ssl_dir/server.pem"
+  local key_file="$ssl_dir/server.key"
+  local san_input="${DEPLOYMENT_HTTPS_SAN:-}"
+
+  if [ -z "$san_input" ]; then
+    san_input="$(deployment_https_detect_san_addresses)"
+  fi
+  if [ -z "$san_input" ]; then
+    san_input="localhost"
+  fi
+  DEPLOYMENT_HTTPS_SAN_RESOLVED="$san_input"
+
+  if [ -r "$cert_file" ] && [ -r "$key_file" ]; then
+    # pkey supports RSA/EC keys; -check is unavailable on LibreSSL, so only
+    # verify the key parses successfully.
+    if openssl x509 -in "$cert_file" -noout >/dev/null 2>&1 && openssl pkey -in "$key_file" -noout >/dev/null 2>&1; then
+      local reused_cert_pubkey reused_key_pubkey reused_end_date reused_epoch_end
+      reused_cert_pubkey="$(openssl x509 -in "$cert_file" -pubkey -noout 2>/dev/null | openssl sha256 2>/dev/null || true)"
+      reused_key_pubkey="$(openssl pkey -in "$key_file" -pubout 2>/dev/null | openssl sha256 2>/dev/null || true)"
+      if [ -n "$reused_cert_pubkey" ] && [ "$reused_cert_pubkey" = "$reused_key_pubkey" ]; then
+        reused_end_date="$(openssl x509 -in "$cert_file" -noout -enddate 2>/dev/null | cut -d= -f2)"
+        reused_epoch_end="$(date -j -f '%b %e %H:%M:%S %Y GMT' "$reused_end_date" +%s 2>/dev/null || date -d "$reused_end_date" +%s 2>/dev/null || true)"
+        if [ -z "$reused_epoch_end" ] || [ "$reused_epoch_end" -gt "$(date +%s)" ]; then
+          DEPLOYMENT_HTTPS_CERT_PATH="$cert_file"
+          DEPLOYMENT_HTTPS_KEY_PATH="$key_file"
+          return 0
+        fi
+      fi
+    fi
+  fi
+
+  local parsed cn san_list
+  parsed="$(deployment_https_build_san_entries "$san_input")"
+  cn="${parsed%%|*}"
+  san_list="${parsed#*|}"
+  [ -z "$san_list" ] && san_list="DNS:localhost"
+
+  mkdir -p "$ssl_dir"
+  local tmp_dir
+  tmp_dir="$(mktemp -d)"
+  cat > "$tmp_dir/openssl.cnf" <<EOF
+[req]
+distinguished_name = req_distinguished_name
+x509_extensions    = v3_req
+prompt             = no
+
+[req_distinguished_name]
+CN = $cn
+
+[v3_req]
+keyUsage         = digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName   = $san_list
+EOF
+  if ! openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 36159 \
+      -keyout "$key_file" -out "$cert_file" \
+      -config "$tmp_dir/openssl.cnf" -extensions v3_req >/dev/null 2>&1; then
+    rm -rf "$tmp_dir"
+    deployment_error "Failed to generate the self-signed certificate."
+    return 1
+  fi
+  rm -rf "$tmp_dir"
+  chmod 600 "$key_file" "$cert_file"
+  # Verify the generated SAN (works on both OpenSSL and LibreSSL: -ext is unsupported on LibreSSL).
+  if ! openssl x509 -in "$cert_file" -noout -text 2>/dev/null | grep -q "Subject Alternative Name"; then
+    deployment_error "Generated certificate is missing the Subject Alternative Name extension."
+    return 1
+  fi
+  DEPLOYMENT_HTTPS_CERT_PATH="$cert_file"
+  DEPLOYMENT_HTTPS_KEY_PATH="$key_file"
+  return 0
+}
+
+deployment_https_materialize_custom_cert() {
+  # Copy the custom cert/key into ROOT_DIR/nginx/ssl/, decrypting an
+  # encrypted private key in the process. Official nginx images do not ship
+  # the Red Hat ssl_pass_phrase_dialog patch, so nginx must receive an
+  # unencrypted key; the user's original key file is never modified.
+  local ssl_dir="$1"
+  local cert_src="$DEPLOYMENT_HTTPS_CERT_PATH"
+  local key_src="$DEPLOYMENT_HTTPS_KEY_PATH"
+  local passphrase="${DEPLOYMENT_HTTPS_KEY_PASSPHRASE:-}"
+  local cert_dst="$ssl_dir/server.pem"
+  local key_dst="$ssl_dir/server.key"
+
+  if ! mkdir -p "$ssl_dir"; then
+    deployment_error "$(deployment_i18n validation.https_materialize_failed "$ssl_dir")"
+    return 1
+  fi
+
+  if ! cp "$cert_src" "$cert_dst"; then
+    deployment_error "$(deployment_i18n validation.https_materialize_failed "$ssl_dir")"
+    return 1
+  fi
+
+  if [ -n "$passphrase" ]; then
+    # Decrypt the key copy; the source file stays untouched.
+    if ! openssl pkey -in "$key_src" -out "$key_dst" -passin "pass:$passphrase" 2>/dev/null; then
+      rm -f "$cert_dst"
+      deployment_error "$(deployment_i18n validation.https_passphrase_wrong)"
+      return 1
+    fi
+  else
+    if ! cp "$key_src" "$key_dst"; then
+      rm -f "$cert_dst"
+      deployment_error "$(deployment_i18n validation.https_materialize_failed "$ssl_dir")"
+      return 1
+    fi
+  fi
+  chmod 600 "$cert_dst" "$key_dst"
+
+  DEPLOYMENT_HTTPS_CERT_PATH="$cert_dst"
+  DEPLOYMENT_HTTPS_KEY_PATH="$key_dst"
+  return 0
+}
+
+deployment_https_prepare() {
+  local target="${1:-docker}"
+  case "$DEPLOYMENT_HTTPS_MODE" in
+    disabled)
+      deployment_update_env_var_file "$(deployment_env_dir)/.env" "NEXENT_HTTPS_MODE" disabled
+      if [ "$target" = docker ]; then
+        deployment_update_env_var_file "$(deployment_env_dir)/.env" "NEXENT_AUTH_COOKIE_SECURE" false
+      fi
+      return 0
+      ;;
+    self-signed)
+      local ssl_dir="${ROOT_DIR:-$HOME/nexent}/nginx/ssl"
+      deployment_https_ensure_self_signed_cert "$ssl_dir" || return 1
+      ;;
+    custom)
+      DEPLOYMENT_HTTPS_CERT_PATH="$(cd "$(dirname "$DEPLOYMENT_HTTPS_CERT_FILE")" && pwd)/$(basename "$DEPLOYMENT_HTTPS_CERT_FILE")"
+      DEPLOYMENT_HTTPS_KEY_PATH="$(cd "$(dirname "$DEPLOYMENT_HTTPS_KEY_FILE")" && pwd)/$(basename "$DEPLOYMENT_HTTPS_KEY_FILE")"
+      deployment_https_materialize_custom_cert "${ROOT_DIR:-$HOME/nexent}/nginx/ssl" || return 1
+      ;;
+  esac
+  if [ "$DEPLOYMENT_HTTPS_MODE" != "disabled" ]; then
+    deployment_update_env_var_file "$(deployment_env_dir)/.env" "NEXENT_HTTPS_MODE" "$DEPLOYMENT_HTTPS_MODE"
+    if [ "$target" = docker ]; then
+      deployment_update_env_var_file "$(deployment_env_dir)/.env" "NEXENT_AUTH_COOKIE_SECURE" true
+    fi
+    [ -n "${DEPLOYMENT_HTTPS_SAN_RESOLVED:-}" ] && deployment_update_env_var_file "$(deployment_env_dir)/.env" "NEXENT_HTTPS_SAN" "$DEPLOYMENT_HTTPS_SAN_RESOLVED"
+    # Persist the passphrase so subsequent non-interactive runs can decrypt
+    # the same custom key without prompting again.
+    [ "$DEPLOYMENT_HTTPS_MODE" = "custom" ] && [ -n "${DEPLOYMENT_HTTPS_KEY_PASSPHRASE:-}" ] \
+      && deployment_update_env_var_file "$(deployment_env_dir)/.env" "NEXENT_HTTPS_KEY_PASSPHRASE" "$DEPLOYMENT_HTTPS_KEY_PASSPHRASE"
+  fi
+  return 0
 }

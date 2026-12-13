@@ -1,3 +1,8 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+from test.common.contract_stubs import install_shared_contract_stub
+from test.common.contract_stubs import install_business_contract_stubs
+import asyncio
 import pytest
 import sys
 import types
@@ -5,14 +10,33 @@ import importlib.util
 from pathlib import Path
 from contextlib import ExitStack
 from unittest.mock import AsyncMock, MagicMock, patch, Mock, PropertyMock, ANY
+import nexent.core.agent_names  # noqa: F401 - Load before dependency namespace stubs.
+from nexent.memory import models as runtime_memory_models
+
+# Load the real compatibility helpers before this fixture replaces SDK model packages.
+import nexent.core.model_service.compatibility.legacy_config
+import infrastructure.agent_tool_config
+import infrastructure.model_adapter
+from infrastructure import mcp_execution
+from nexent.core.agents.contracts.config import ModelConfig as RuntimeModelConfig
+import contracts.agentos
+from contracts.errors.exceptions import ValidationError as SkillValidationError
+from infrastructure.workspace_paths import create_run_workspace
+from management.services.agent.preparation import evaluation_snapshot
+from test.backend.configuration.helpers import system_config_snapshot
 
 from test.common.test_mocks import bootstrap_test_env
 
 env_state = bootstrap_test_env()
 consts_const = env_state["mock_const"]
 consts_const.RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS = 120
+consts_const.MEMORY_QUERY_TIMEOUT_SECONDS = 9.0
+consts_const.NEXENT_TOOL_FASTPATH_ENABLED = False
+consts_const.NEXENT_TOOL_FASTPATH_ALLOWED_TOOLS = (
+    "KnowledgeBaseSearchTool", "ReadSkillMdTool", "ReadSkillConfigTool", "AidpSearchTool",
+)
 
-# Mock consts.model module with HistoryItem class
+# Mock contracts.agent module with HistoryItem class
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel
 
@@ -56,7 +80,7 @@ class ToolExecutionException(Exception):
     pass
 
 
-consts_model_module = types.ModuleType("consts.model")
+consts_model_module = types.ModuleType("contracts.agent")
 consts_model_module.HistoryItem = HistoryItem
 
 
@@ -73,22 +97,27 @@ class MockToolParamsRequest(BaseModel):
 consts_model_module.HistoryItem = HistoryItem
 consts_model_module.AgentToolParamsRequest = MockAgentToolParamsRequest
 consts_model_module.ToolParamsRequest = MockToolParamsRequest
-sys.modules["consts.model"] = consts_model_module
-sys.modules["consts.capability_profiles"] = types.ModuleType(
-    "consts.capability_profiles"
-)
-sys.modules["consts.capability_profiles"].CATALOG = {}
+install_business_contract_stubs(consts_model_module)
+_catalog_stub = types.ModuleType("contracts.constants.constants")
+_catalog_stub.CATALOG = {}
+install_shared_contract_stub(_catalog_stub, 'model_catalog')
 
-# Mock consts.exceptions module with ValidationError
-consts_exceptions_module = types.ModuleType("consts.exceptions")
+# Mock contracts.errors.exceptions module with ValidationError
+consts_exceptions_module = types.ModuleType("contracts.errors.exceptions")
 consts_exceptions_module.ValidationError = ValidationError
 consts_exceptions_module.WorkbenchError = WorkbenchError
+class RunModelControlsError(ValueError):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
+
+consts_exceptions_module.RunModelControlsError = RunModelControlsError
 consts_exceptions_module.MCPConnectionError = MCPConnectionError
 consts_exceptions_module.NotFoundException = NotFoundException
 consts_exceptions_module.ToolExecutionException = ToolExecutionException
-sys.modules["consts.exceptions"] = consts_exceptions_module
+install_shared_contract_stub(consts_exceptions_module, 'exceptions')
 
-consts_tool_labels_module = types.ModuleType("consts.tool_labels")
+consts_tool_labels_module = types.ModuleType("contracts.constants.constants")
 consts_tool_labels_module.SYSTEM_MANAGED_TOOL_NAMES = frozenset({
     "store_memory",
     "search_memory",
@@ -96,7 +125,7 @@ consts_tool_labels_module.SYSTEM_MANAGED_TOOL_NAMES = frozenset({
     "upload_to_s3",
     "parallel_executor",
 })
-sys.modules["consts.tool_labels"] = consts_tool_labels_module
+install_shared_contract_stub(consts_tool_labels_module, 'tool_labels')
 
 # Also add model and exceptions to consts module attributes
 consts_module = sys.modules.get("consts")
@@ -107,7 +136,7 @@ if consts_module:
     setattr(
         consts_module,
         "capability_profiles",
-        sys.modules["consts.capability_profiles"],
+        sys.modules["contracts.constants.constants"],
     )
 
 # Also add model to consts module attributes (with AgentToolParamsRequest and ToolParamsRequest)
@@ -144,9 +173,11 @@ consts_const.POSTGRES_DB = "test_db"
 consts_const.POSTGRES_PORT = 5432
 consts_const.DEFAULT_TENANT_ID = "default_tenant"
 consts_const.LOCAL_MCP_SERVER = "http://localhost:5011"
+consts_const.MCP_REQUEST_TIMEOUT_SECONDS = 10
 consts_const.MODEL_CONFIG_MAPPING = {"llm": "llm_config"}
 consts_const.LANGUAGE = {"ZH": "zh"}
 consts_const.DATA_PROCESS_SERVICE = "https://example.com/data-process"
+consts_const.NEXENT_SANDBOX_DEFAULT_LEVEL = "local"
 
 # Mock utils module
 utils_mock = MagicMock()
@@ -157,8 +188,8 @@ utils_mock.context_utils.build_context_inputs = MagicMock(return_value=[])
 
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
-sys.modules['utils.auth_utils'] = utils_mock.auth_utils
-sys.modules['utils.context_utils'] = utils_mock.context_utils
+sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
+sys.modules['management.services.agent.context'] = utils_mock.context_utils
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
 # if the testing environment does not have it available.
@@ -175,26 +206,33 @@ client_mock.get_db_session = MagicMock()
 client_mock.as_dict = MagicMock()
 
 # Add the mocked client module to sys.modules
-sys.modules['backend.database.client'] = client_mock
-sys.modules['database.client'] = _create_stub_module(
-    "database.client",
+sys.modules['infrastructure.rdb.client'] = client_mock
+sys.modules["infrastructure.object_storage.client"] = sys.modules["infrastructure.rdb.client"]
+from test.common.database_stubs import install_serialization_stub
+install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+sys.modules['infrastructure.rdb.client'] = _create_stub_module(
+    "infrastructure.rdb.client",
     minio_client=MagicMock(),
     postgres_client=MagicMock(),
     db_client=MagicMock(),
     get_db_session=MagicMock(),
     as_dict=MagicMock(),
 )
+from test.common.database_stubs import install_serialization_stub
+install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+from test.common.database_stubs import install_serialization_stub
+install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 
 # Mock external dependencies before imports
 mock_message_observer = MagicMock()
 class MockAgentVerificationConfig:
     @classmethod
     def model_validate(cls, value):
-        return value or {}
+        return types.SimpleNamespace(enabled=bool((value or {}).get("enabled", False)))
 
 sys.modules['nexent.core.utils.observer'] = MagicMock(MessageObserver=mock_message_observer)
-sys.modules['nexent.core.agents.agent_model'] = _create_stub_module(
-    "nexent.core.agents.agent_model",
+sys.modules['nexent.core.agents.contracts.config'] = _create_stub_module(
+    "nexent.core.agents.contracts.config",
     AgentHistory=AgentHistory,
     ModelConfig=MagicMock(),
     AgentConfig=MagicMock(),
@@ -204,8 +242,11 @@ sys.modules['nexent.core.agents.agent_model'] = _create_stub_module(
     AgentVerificationConfig=MockAgentVerificationConfig,
     MessageObserver=MagicMock(),
 )
-sys.modules['nexent.core.agents.agent_context'] = _create_stub_module(
-    "nexent.core.agents.agent_context",
+sys.modules['nexent.core.agents.contracts.run'] = _create_stub_module(
+    "nexent.core.agents.contracts.run", AgentHistory=AgentHistory, AgentRunInfo=MagicMock(),
+)
+sys.modules['nexent.core.agents.context'] = _create_stub_module(
+    "nexent.core.agents.context",
     ContextManager=MagicMock(),
     ContextManagerConfig=MagicMock(),
 )
@@ -222,8 +263,32 @@ sys.modules['nexent.core.agents.context'] = _create_stub_module(
         processing_mode=(layers.get("request") or {}).get("processing_mode", "passthrough")
     ),
 )
-sys.modules['nexent.core.agents.summary_config'] = _create_stub_module(
-    "nexent.core.agents.summary_config",
+sys.modules['nexent.core.agents.context'].__path__ = [
+    str(Path(__file__).parents[3] / "sdk" / "nexent" / "core" / "agents" / "context")
+]
+sys.modules['nexent.core'].__path__ = [
+    str(Path(__file__).parents[3] / "sdk" / "nexent" / "core")
+]
+_agents_package = _create_stub_module("nexent.core.agents")
+_agents_package.__path__ = [
+    str(Path(__file__).parents[3] / "sdk" / "nexent" / "core" / "agents")
+]
+_composer_module = importlib.import_module("nexent.core.agents.prompt")
+
+_prompt_loader_stub = types.ModuleType("management.services.agent.prompt")
+
+def _load_stub_prompt_bundle(*, is_manager, language, **kwargs):
+    role = "manager" if is_manager else "managed"
+    module = f"{role}_agent"
+    return _composer_module.AgentPromptComposer.from_compatibility_templates(
+        {module: {"task": "{{task}}", "report": "{{final_answer}}"},
+         "final_answer": {"pre_messages": "", "post_messages": "{{task}}"}},
+    ).bundle
+
+_prompt_loader_stub.load_agent_prompt_bundle = _load_stub_prompt_bundle
+sys.modules[_prompt_loader_stub.__name__] = _prompt_loader_stub
+sys.modules['nexent.core.agents.context.config'] = _create_stub_module(
+    "nexent.core.agents.context.config",
     ContextManagerConfig=MagicMock(),
 )
 sys.modules['nexent.core.models.prompt_cache'] = _create_stub_module(
@@ -235,25 +300,25 @@ sys.modules['nexent.core.models.prompt_cache'] = _create_stub_module(
 )
 sys.modules['smolagents.agents'] = MagicMock()
 sys.modules['smolagents.utils'] = MagicMock()
-sys.modules['services.remote_mcp_service'] = MagicMock()
+sys.modules['management.services.mcp.service'] = MagicMock()
 database_module = _create_stub_module("database")
 sys.modules['database'] = database_module
 skill_db_stub = MagicMock()
-sys.modules['database.skill_db'] = skill_db_stub
+sys.modules['management.db.skill.repository'] = skill_db_stub
 database_module.skill_db = skill_db_stub
-sys.modules['database.agent_db'] = MagicMock()
-sys.modules['database.tool_db'] = MagicMock()
-sys.modules['database.model_management_db'] = MagicMock()
-sys.modules['database.agent_version_db'] = MagicMock()
+sys.modules['management.db.agent.repository'] = MagicMock()
+sys.modules['management.db.tool.repository'] = MagicMock()
+sys.modules['management.db.model.repository'] = MagicMock()
+sys.modules['management.db.agent.version'] = MagicMock()
 a2a_agent_db_stub = _create_stub_module(
-    "database.a2a_agent_db",
+    "management.db.a2a.repository",
     PROTOCOL_JSONRPC="JSONRPC",
     query_external_sub_agents=MagicMock(return_value=[]),
 )
-sys.modules['database.a2a_agent_db'] = a2a_agent_db_stub
+sys.modules['management.db.a2a.repository'] = a2a_agent_db_stub
 database_module.a2a_agent_db = a2a_agent_db_stub
-sys.modules['database.knowledge_db'] = MagicMock()
-sys.modules['database.knowledge_db'].get_knowledge_name_map_by_index_names = MagicMock()
+sys.modules['management.db.knowledge_base.repository'] = MagicMock()
+sys.modules['management.db.knowledge_base.repository'].get_knowledge_name_map_by_index_names = MagicMock()
 sys.modules['management.services.knowledge_base.service'] = MagicMock()
 sys.modules['management.services.model.resolver'] = MagicMock()
 # Configure ElasticSearchService.filter_accessible_indices as a pass-through so that
@@ -261,42 +326,43 @@ sys.modules['management.services.model.resolver'] = MagicMock()
 sys.modules['management.services.knowledge_base.service'].ElasticSearchService.filter_accessible_indices.side_effect = \
     lambda index_names, **kwargs: list(index_names)
 sys.modules['services.tenant_config_service'] = MagicMock()
-sys.modules['utils.prompt_template_utils'] = MagicMock()
-sys.modules['utils.config_utils'] = MagicMock()
-sys.modules['utils.http_client_utils'] = MagicMock()
-sys.modules['utils.langchain_utils'] = MagicMock()
-sys.modules['utils.model_name_utils'] = MagicMock()
+sys.modules['management.services.agent.prompt'] = MagicMock()
+sys.modules['management.services.configuration.tenant.settings'] = MagicMock()
+sys.modules['backend.http.client'] = MagicMock()
+sys.modules['management.services.tool.langchain'] = MagicMock()
+sys.modules['management.services.model.names'] = MagicMock()
 sys.modules['langchain_core.tools'] = MagicMock()
 # Build services module hierarchy with minimal functionality
 services_module = _create_stub_module("services")
 sys.modules['services'] = services_module
-sys.modules['services.image_service'] = _create_stub_module(
-    "services.image_service",
+sys.modules['management.services.file.image_proxy'] = _create_stub_module(
+    "management.services.file.image_proxy",
     get_vlm_model=MagicMock(return_value="stub_vlm"),
     get_video_understanding_model=MagicMock(return_value="stub_video_vlm"),
 )
-sys.modules['services.ind_aidp_service'] = _create_stub_module(
-    "services.ind_aidp_service",
+sys.modules['management.services.knowledge_base.providers.aidp'] = _create_stub_module(
+    "management.services.knowledge_base.providers.aidp",
     create_ind_aidp_image_url_builder=MagicMock(),
 )
-sys.modules['services.model_gateway_service'] = _create_stub_module(
-    "services.model_gateway_service",
+sys.modules['management.services.model.adapter'] = _create_stub_module(
+    "management.services.model.adapter",
     get_llm_adapter=MagicMock(return_value="stub_llm_adapter"),
     get_vlm_adapter=MagicMock(return_value="stub_vlm_adapter"),
+    restore_model_snapshot=MagicMock(return_value=None),
 )
-sys.modules['services.memory_config_service'] = MagicMock()
-sys.modules['services.memory_external_provider_service'] = _create_stub_module(
-    "services.memory_external_provider_service",
+sys.modules['management.services.configuration.user.memory'] = MagicMock()
+sys.modules['management.services.memory.providers.service'] = _create_stub_module(
+    "management.services.memory.providers.service",
     get_memory_external_provider_service=MagicMock(return_value=None),
 )
 # Extend services hierarchy with additional stubs
-sys.modules['services.file_management_service'] = _create_stub_module(
-    "services.file_management_service",
+sys.modules['management.services.file.service'] = _create_stub_module(
+    "management.services.file.service",
     get_llm_model=MagicMock(return_value="stub_llm_model"),
     validate_urls_access=MagicMock(),
 )
-sys.modules['services.tool_configuration_service'] = _create_stub_module(
-    "services.tool_configuration_service",
+sys.modules['management.services.tool.configuration'] = _create_stub_module(
+    "management.services.tool.configuration",
     initialize_tools_on_startup=AsyncMock(),
 )
 sys.modules['management.services.agent.service'] = _create_stub_module(
@@ -308,13 +374,19 @@ sys.modules['nexent.memory.memory_service'] = MagicMock()
 
 # Build top-level nexent module to avoid importing the real package
 nexent_module = _create_stub_module("nexent", MessageObserver=mock_message_observer)
+nexent_module.__path__ = [str(Path(__file__).resolve().parents[3] / "sdk" / "nexent")]
 sys.modules['nexent'] = nexent_module
 sys.modules['nexent.memory'] = _create_stub_module("nexent.memory")
-sys.modules['nexent.memory.models'] = _create_stub_module("nexent.memory.models")
-sys.modules['nexent.memory'].models = sys.modules['nexent.memory.models']
+sys.modules['nexent.memory.models'] = runtime_memory_models
+sys.modules['nexent.memory'].models = runtime_memory_models
 
 # Create nested modules for nexent.core to satisfy imports safely
 sys.modules['nexent.core'] = _create_stub_module("nexent.core")
+# Keep the real package path so submodules added after this stub (for example
+# the AIDP retrieval policy) can still be imported.
+sys.modules['nexent.core'].__path__ = [
+    str(Path(__file__).parents[3] / "sdk" / "nexent" / "core")
+]
 _concurrency_mod = _create_stub_module("nexent.core.concurrency")
 
 
@@ -324,11 +396,27 @@ async def _run_blocking(_task_name, fn, *args, **kwargs):
     return fn(*args, **kwargs)
 
 
+_concurrency_mod.ManagedTaskSpec = types.SimpleNamespace
 _concurrency_mod.run_blocking = _run_blocking
 sys.modules['nexent.core.concurrency'] = _concurrency_mod
+
+
+async def _run_memory_task(_lane, _spec, fn, *args, **kwargs):
+    return await asyncio.to_thread(fn, *args, **kwargs)
+
+
+sys.modules['runtime.thread_management'] = _create_stub_module(
+    "runtime.thread_management",
+    runtime_thread_manager=types.SimpleNamespace(run=_run_memory_task, submit=MagicMock()),
+)
+_concurrency_mod.get_current_thread_manager = lambda: None
+_concurrency_mod.get_default_thread_manager = lambda: types.SimpleNamespace(run=_run_memory_task, submit=MagicMock())
 nexent_agents_module = _create_stub_module("nexent.core.agents")
-nexent_agents_module.__path__ = []
-sys.modules['nexent.core.utils'] = _create_stub_module("nexent.core.utils")
+nexent_agents_module.__path__ = [str(Path(__file__).resolve().parents[3] / "sdk" / "nexent" / "core" / "agents")]
+sys.modules['nexent.core.utils'] = _create_stub_module(
+    "nexent.core.utils",
+    __path__=[str(Path(__file__).resolve().parents[3] / "sdk/nexent/core/utils")],
+)
 sys.modules['nexent.core.models'] = _create_stub_module("nexent.core.models")
 
 
@@ -344,13 +432,13 @@ class MockSandboxConfig:
 
 
 sandbox_module = _create_stub_module(
-    "nexent.core.agents.sandbox",
+    "nexent.core.agents.sandbox.config",
     SandboxConfig=MockSandboxConfig,
 )
 nexent_agents_module.sandbox = sandbox_module
 
 nexent_agent_module = _create_stub_module(
-    "nexent.core.agents.nexent_agent",
+    "nexent.core.agents.cores.smolagents.agent",
     get_local_python_authorized_imports=MagicMock(
         return_value=["sdk_default_import"]
     ),
@@ -451,11 +539,11 @@ mock_model_config = MagicMock()
 mock_tool_config = MagicMock()
 mock_agent_run_info = MagicMock()
 
-sys.modules['nexent.core.agents.agent_model'].AgentConfig = mock_agent_config
-sys.modules['nexent.core.agents.agent_model'].ModelConfig = mock_model_config
-sys.modules['nexent.core.agents.agent_model'].ToolConfig = mock_tool_config
-sys.modules['nexent.core.agents.agent_model'].AgentRunInfo = mock_agent_run_info
-sys.modules['nexent.core.agents.agent_model'].AgentVerificationConfig = MockAgentVerificationConfig
+sys.modules['nexent.core.agents.contracts.config'].AgentConfig = mock_agent_config
+sys.modules['nexent.core.agents.contracts.config'].ModelConfig = mock_model_config
+sys.modules['nexent.core.agents.contracts.config'].ToolConfig = mock_tool_config
+sys.modules['nexent.core.agents.contracts.run'].AgentRunInfo = mock_agent_run_info
+sys.modules['nexent.core.agents.contracts.config'].AgentVerificationConfig = MockAgentVerificationConfig
 sys.modules['nexent.core.utils.observer'].MessageObserver = mock_message_observer
 
 # Stub parallel_executor so that create_agent_info can import ParallelExecutorTool
@@ -463,6 +551,7 @@ _mock_parallel_executor_tool_cls = MagicMock()
 _mock_parallel_executor_tool_cls.__name__ = "ParallelExecutorTool"
 _mock_parallel_executor_tool_cls.name = "parallel_executor"
 _mock_parallel_executor_tool_cls.description = "Execute multiple independent calls in parallel."
+_mock_parallel_executor_tool_cls.description_zh = "并行执行多个互不依赖的工具或助手调用。"
 _mock_parallel_executor_tool_cls.inputs = {"tasks": {"type": "array"}}
 _mock_parallel_executor_tool_cls.inputs_for_timeout = lambda timeout: {
     "tasks": {"type": "array"}, "timeout": {"type": "integer", "default": timeout}
@@ -490,123 +579,144 @@ _utils_pkg.__path__ = [str((TEST_ROOT.parent) / "backend" / "utils")]
 sys.modules["utils"] = _utils_pkg
 
 # Mock all utils submodules that create_agent_info.py imports
-_redis_utils_mod = _create_stub_module("utils.redis_utils")
+_redis_utils_mod = _create_stub_module("infrastructure.redis.client")
 _redis_utils_mod.get_redis_client = MagicMock(return_value=MagicMock())
-sys.modules["utils.redis_utils"] = _redis_utils_mod
+sys.modules["infrastructure.redis.client"] = _redis_utils_mod
 setattr(_utils_pkg, "redis_utils", _redis_utils_mod)
 
-_model_name_utils_mod = _create_stub_module("utils.model_name_utils")
+_model_name_utils_mod = _create_stub_module("management.services.model.names")
 _model_name_utils_mod.add_repo_to_name = lambda name, repo=None, **kwargs: name
-sys.modules["utils.model_name_utils"] = _model_name_utils_mod
+sys.modules["management.services.model.names"] = _model_name_utils_mod
 setattr(_utils_pkg, "model_name_utils", _model_name_utils_mod)
 
-_prompt_template_utils_mod = _create_stub_module("utils.prompt_template_utils")
+_prompt_template_utils_mod = _create_stub_module("management.services.agent.prompt")
 _prompt_template_utils_mod.get_agent_prompt_template = MagicMock(return_value="")
-sys.modules["utils.prompt_template_utils"] = _prompt_template_utils_mod
+_prompt_loader_stub.__dict__.update(_prompt_template_utils_mod.__dict__)
+_prompt_loader_stub.should_enable_memory_tool_policy = lambda names: "store_memory" in set(names)
+_prompt_loader_stub.should_enable_automation_tool_policy = (
+    lambda names: "create_scheduled_task_proposal" in set(names)
+)
+sys.modules["management.services.agent.prompt"] = _prompt_loader_stub
 setattr(_utils_pkg, "prompt_template_utils", _prompt_template_utils_mod)
 
-_config_utils_mod = _create_stub_module("utils.config_utils")
+_config_utils_mod = _create_stub_module("management.services.configuration.tenant.settings")
 _config_utils_mod.tenant_config_manager = MagicMock()
-_config_utils_mod.get_model_name_from_config = MagicMock(return_value="default")
-sys.modules["utils.config_utils"] = _config_utils_mod
+_model_name_utils_mod.get_model_name_from_config = MagicMock(return_value="default")
+sys.modules["management.services.configuration.tenant.settings"] = _config_utils_mod
 setattr(_utils_pkg, "config_utils", _config_utils_mod)
 
-_context_utils_mod = _create_stub_module("utils.context_utils")
+_context_utils_mod = _create_stub_module("management.services.agent.context")
 _context_utils_mod.build_context_inputs = MagicMock(return_value=[])
-sys.modules["utils.context_utils"] = _context_utils_mod
+sys.modules["management.services.agent.context"] = _context_utils_mod
 setattr(_utils_pkg, "context_utils", _context_utils_mod)
 
-_langchain_utils_mod = _create_stub_module("utils.langchain_utils")
+_langchain_utils_mod = _create_stub_module("management.services.tool.langchain")
 _langchain_utils_mod.discover_langchain_modules = MagicMock(return_value=[])
-sys.modules["utils.langchain_utils"] = _langchain_utils_mod
+sys.modules["management.services.tool.langchain"] = _langchain_utils_mod
 setattr(_utils_pkg, "langchain_utils", _langchain_utils_mod)
 
-# Ensure real backend.agents.create_agent_info is available and uses our stubs
-backend_pkg = sys.modules.get("backend")
-if backend_pkg is None:
-    backend_pkg = types.ModuleType("backend")
-    backend_pkg.__path__ = [str((TEST_ROOT.parent) / "backend")]
-    sys.modules["backend"] = backend_pkg
+# Import the canonical preparation owners using the isolated collaborators above.
+import management.services.agent.preparation.compiler as preparation_compiler
+import management.services.agent.preparation.resources as resource_preparation
+import management.services.agent.preparation.run as run_preparation
+import management.services.agent.preparation.tools as tool_preparation
+from infrastructure import agent_run_budget as model_budget
+import management.services.model.run_bindings as model_bindings
+from infrastructure import agent_model_catalog, model_capacity_catalog
 
-agents_pkg = sys.modules.get("backend.agents")
-if agents_pkg is None:
-    agents_pkg = types.ModuleType("backend.agents")
-    agents_pkg.__path__ = [str((TEST_ROOT.parent) / "backend" / "agents")]
-    sys.modules["backend.agents"] = agents_pkg
-    setattr(backend_pkg, "agents", agents_pkg)
-
-create_agent_info_path = (TEST_ROOT.parent / "backend" / "agents" / "create_agent_info.py")
-spec = importlib.util.spec_from_file_location(
-    "backend.agents.create_agent_info", create_agent_info_path
-)
-create_agent_info_module = importlib.util.module_from_spec(spec)
-sys.modules["backend.agents.create_agent_info"] = create_agent_info_module
-assert spec.loader is not None
-spec.loader.exec_module(create_agent_info_module)
-setattr(agents_pkg, "create_agent_info", create_agent_info_module)
+preparation_compiler.get_agent_prompt_template = MagicMock()
+run_preparation.urljoin = MagicMock()
 
 # Now import the symbols under test
-from backend.agents.create_agent_info import (
-    discover_langchain_tools,
-    create_tool_config_list,
-    create_agent_config,
-    create_model_config_list,
-    filter_mcp_servers_and_tools,
-    create_agent_run_info,
-    join_minio_file_description_to_query,
-    prepare_prompt_templates,
-    _get_skills_for_template,
-    _get_skill_script_tools,
-    _extract_url_from_card,
-    _build_external_agent_config,
-    _build_security_headers,
-    _resolve_scheme_field,
-    _build_auth_header_for_scheme,
-    _get_external_a2a_agents,
-    _build_internal_s3_url,
-    _format_minio_files_for_content,
-    _convert_history_with_minio_files,
-    _normalize_tool_params_request,
-    _get_agent_tool_overrides,
-    _merge_tool_params,
-    _resolve_runtime_tool_records,
-    _resolve_input_budget,
-    _resolve_context_budget,
-    _get_external_provider_service_for_search,
-)
+from management.services.agent.preparation.tools import discover_langchain_tools
+from management.services.agent.preparation.tools import create_tool_config_list
+from management.services.agent.preparation.compiler import create_agent_config
+from management.services.model.run_bindings import create_model_config_list
+from management.services.agent.preparation.tools import filter_mcp_servers_and_tools
+from management.services.agent.preparation.inputs import join_minio_file_description_to_query
+from management.services.agent.preparation.inputs import prepare_prompt_templates
+from management.services.agent.resource_resolver import _get_skills_for_template
+from management.services.agent.preparation.tools import _get_skill_script_tools
+from management.services.agent.preparation.resources import _extract_url_from_card
+from management.services.agent.preparation.resources import _build_external_agent_config
+from management.services.agent.preparation.resources import _build_security_headers
+from management.services.agent.preparation.resources import _resolve_scheme_field
+from management.services.agent.preparation.resources import _build_auth_header_for_scheme
+from management.services.agent.preparation.resources import _get_external_a2a_agents
+from management.services.agent.preparation.inputs import _build_internal_s3_url
+from management.services.agent.preparation.inputs import _format_minio_files_for_content
+
+from management.services.agent.preparation.inputs import _convert_history_with_minio_files
+from management.services.agent.preparation.tools import _normalize_tool_params_request
+from management.services.agent.preparation.tools import _get_agent_tool_overrides
+from management.services.agent.preparation.tools import _merge_tool_params
+from management.services.agent.resource_resolver import _resolve_runtime_tool_records
+from management.services.model.run_budget import _resolve_input_budget
+from management.services.model.run_budget import _resolve_context_budget
+from management.services.agent.preparation.compiler import _get_external_provider_service_for_search
+from management.services.agent.preparation.run import create_agent_run_info
+
+
+@pytest.fixture(autouse=True)
+def _default_system_configuration(monkeypatch):
+    monkeypatch.setitem(model_capacity_catalog.__dict__, "CATALOG", {})
+    monkeypatch.setattr(model_budget, "read_tenant_capacity_reserve_policy", lambda tenant_id: None)
+    monkeypatch.setattr(preparation_compiler, "read_tenant_context_policy",
+                        lambda tenant_id: preparation_compiler.tenant_config_manager.get_context_policy(tenant_id))
+    for module in (preparation_compiler, agent_model_catalog):
+        monkeypatch.setattr(
+            module,
+            "get_config_snapshot",
+            lambda: system_config_snapshot(),
+        )
 
 
 def test_ac_ext_001_external_search_always_resolves_provider_service(monkeypatch):
     service = object()
     factory = MagicMock(return_value=service)
-    monkeypatch.setattr(create_agent_info_module, "get_memory_external_provider_service", factory)
+    monkeypatch.setattr(preparation_compiler, "get_memory_external_provider_service", factory)
 
     assert _get_external_provider_service_for_search() is service
     factory.assert_called_once_with()
 
 
-def test_build_run_workspace_uses_user_and_run_only(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        create_agent_info_module,
-        "AGENT_WORKSPACE_ROOT",
-        str(tmp_path),
-    )
-
-    workspace = create_agent_info_module._build_run_workspace("user-1", "run-1")
+def test_build_run_workspace_uses_user_and_run_only(tmp_path):
+    workspace = create_run_workspace("user-1", "run-1", workspace_root=tmp_path)
 
     assert Path(workspace) == tmp_path.resolve() / "user-1" / "run-1"
 
-# Import HistoryItem for testing (from mocked consts.model)
-HistoryItem = sys.modules["consts.model"].HistoryItem
 
-# Import ValidationError for testing (from mocked consts.exceptions)
-ValidationError = sys.modules["consts.exceptions"].ValidationError
+@pytest.mark.parametrize(
+    ("sandbox_level", "verification_enabled", "expected_local"),
+    [("local", False, True), ("docker", True, False)],
+)
+def test_ut_be_dpr_007_prompt_runtime_flags_follow_backend_configuration(
+    monkeypatch, sandbox_level, verification_enabled, expected_local,
+):
+    """UT-BE-DPR-007: Backend resolves sandbox and verification prompt gates."""
+    monkeypatch.setattr(
+        preparation_compiler,
+        "NEXENT_SANDBOX_DEFAULT_LEVEL",
+        sandbox_level,
+    )
+
+    verification, is_local = preparation_compiler._resolve_prompt_runtime_flags(
+        {"verification_config": {"enabled": verification_enabled}}
+    )
+
+    assert verification.enabled is verification_enabled
+    assert is_local is expected_local
+
+# Import HistoryItem for testing (from mocked contracts.agent)
+HistoryItem = sys.modules["contracts.conversation"].HistoryItem
+
+# Import ValidationError for testing (from mocked contracts.errors.exceptions)
+ValidationError = sys.modules["contracts.errors.exceptions"].ValidationError
 
 # Import ToolParamsRequest for testing
-ToolParamsRequest = sys.modules["consts.model"].ToolParamsRequest
+ToolParamsRequest = sys.modules["contracts.tool"].ToolParamsRequest
 
 # Import constants for testing
-from consts.const import MODEL_CONFIG_MAPPING
 
 
 class TestResolveInputBudget:
@@ -712,7 +822,7 @@ class TestGetSkillsForTemplate:
             mock_skill_service = sys.modules['management.services.skill.service'].SkillService
             mock_skill_service.side_effect = Exception("Service unavailable")
 
-            with patch('backend.agents.create_agent_info.logger') as mock_logger:
+            with patch('management.services.agent.resource_resolver.logger') as mock_logger:
                 result = _get_skills_for_template(
                     agent_id=1,
                     tenant_id="tenant_1",
@@ -750,18 +860,86 @@ class TestGetSkillsForTemplate:
 class TestGetSkillScriptTools:
     """Tests for the _get_skill_script_tools function"""
 
+    @pytest.fixture(autouse=True)
+    def _enabled_skill_service(self):
+        module = types.ModuleType("management.services.skill.service")
+        module.SkillService = MagicMock(
+            return_value=MagicMock(
+                get_enabled_skills_for_agent=MagicMock(
+                    return_value=[{"name": "test_skill", "config_values": {}}]
+                )
+            )
+        )
+        with patch.dict(sys.modules, {module.__name__: module}):
+            yield
+
+    def test_ut_be_dpr_006_omits_skill_tools_without_enabled_skills(self):
+        """UT-BE-DPR-006: a skill-free Agent receives only fixed file tools."""
+        mock_tool_config.reset_mock()
+        skill_service_module = types.ModuleType("management.services.skill.service")
+        skill_service_module.SkillService = MagicMock(
+            return_value=MagicMock(get_enabled_skills_for_agent=MagicMock(return_value=[]))
+        )
+
+        with patch.dict(sys.modules, {skill_service_module.__name__: skill_service_module}):
+            _get_skill_script_tools(agent_id=1, tenant_id="tenant_1")
+
+        names = [call.kwargs["name"] for call in mock_tool_config.call_args_list]
+        assert names == ["download_from_s3", "upload_to_s3"]
+        assert "write_skill_file" not in names
+
+    def test_ut_be_fps_010_injects_skill_tools_per_agent_without_write_tool(self):
+        """UT-BE-FPS-010: only enabled skills add their SDK-described tools."""
+        mock_tool_config.reset_mock()
+        service = MagicMock()
+        service.get_enabled_skills_for_agent.side_effect = lambda *, agent_id, **_: (
+            [{"name": "analysis", "config_values": {"format": "csv"}}]
+            if agent_id == 2 else []
+        )
+        skill_service_module = types.ModuleType("management.services.skill.service")
+        skill_service_module.SkillService = MagicMock(return_value=service)
+
+        with patch.dict(sys.modules, {skill_service_module.__name__: skill_service_module}):
+            parent_tools = _get_skill_script_tools(agent_id=1, tenant_id="tenant_1")
+            parent_names = [call.kwargs["name"] for call in mock_tool_config.call_args_list]
+            mock_tool_config.reset_mock()
+            child_tools = _get_skill_script_tools(agent_id=2, tenant_id="tenant_1")
+            child_names = [call.kwargs["name"] for call in mock_tool_config.call_args_list]
+
+        assert len(parent_tools) == 2
+        assert parent_names == ["download_from_s3", "upload_to_s3"]
+        assert len(child_tools) == 5
+        assert child_names == [
+            "run_skill_script",
+            "read_skill_md",
+            "read_skill_config",
+            "download_from_s3",
+            "upload_to_s3",
+        ]
+        assert "write_skill_file" not in child_names
+        run_skill_call = mock_tool_config.call_args_list[0]
+        assert run_skill_call.kwargs["params"]["authorized_skill_names"] == ["analysis"]
+        for call in mock_tool_config.call_args_list[:3]:
+            assert call.kwargs["params"]["authorized_skill_names"] == ["analysis"]
+            assert call.kwargs["metadata"] == {"agent_id": 2, "tenant_id": "tenant_1", "version_no": 0}
+        from nexent.core.prompts import load_prompt
+
+        assert run_skill_call.kwargs["description"] == load_prompt(
+            "en", "agent/context_sections"
+        )["builtin_tools"]["run_skill_script"]
+
     def test_get_skill_script_tools_success(self):
         """UT-BE-WMA-019: standard runtime injects upload/download helpers."""
         mock_tool_config.reset_mock()
-        with patch('consts.const.CONTAINER_SKILLS_PATH', "/container/skills"):
+        with patch('contracts.constants.environment.CONTAINER_SKILLS_PATH', "/container/skills"):
             result = _get_skill_script_tools(
                 agent_id=1,
                 tenant_id="tenant_1",
                 version_no=0
             )
 
-            assert len(result) == 6
-            assert mock_tool_config.call_count == 6
+            assert len(result) == 5
+            assert mock_tool_config.call_count == 5
 
             # Verify the calls made to ToolConfig
             calls = mock_tool_config.call_args_list
@@ -780,41 +958,37 @@ class TestGetSkillScriptTools:
             assert calls[2][1]['class_name'] == "ReadSkillConfigTool"
             assert calls[2][1]['name'] == "read_skill_config"
 
-            # Fourth call: WriteSkillFileTool
-            assert calls[3][1]['class_name'] == "WriteSkillFileTool"
-            assert calls[3][1]['name'] == "write_skill_file"
-
-            assert calls[4][1]['class_name'] == "DownloadFromS3Tool"
-            assert calls[4][1]['name'] == "download_from_s3"
-            assert calls[5][1]['class_name'] == "UploadToS3Tool"
-            assert calls[5][1]['name'] == "upload_to_s3"
+            assert calls[3][1]['class_name'] == "DownloadFromS3Tool"
+            assert calls[3][1]['name'] == "download_from_s3"
+            assert calls[4][1]['class_name'] == "UploadToS3Tool"
+            assert calls[4][1]['name'] == "upload_to_s3"
 
     def test_get_skill_script_tools_metadata_context(self):
         """Test that skill context metadata is correctly set for all tools"""
         mock_tool_config.reset_mock()
-        with patch('consts.const.CONTAINER_SKILLS_PATH', "/skills"):
+        with patch('contracts.constants.environment.CONTAINER_SKILLS_PATH', "/skills"):
             result = _get_skill_script_tools(
                 agent_id=123,
                 tenant_id="test_tenant",
                 version_no=7
             )
 
-            assert len(result) == 6
+            assert len(result) == 5
             # Skill tools retain skill context; file tools use run-scoped metadata.
             calls = mock_tool_config.call_args_list
-            for call in calls[:4]:
+            for call in calls[:3]:
                 assert call[1]['metadata'] == {
                     "agent_id": 123,
                     "tenant_id": "test_tenant",
                     "version_no": 7
                 }
-            for call in calls[4:]:
+            for call in calls[3:]:
                 assert call[1]['metadata'] == {}
 
     def test_get_skill_script_tools_input_schemas(self):
         """Test that input schemas are correctly defined for all tools"""
         mock_tool_config.reset_mock()
-        with patch('consts.const.CONTAINER_SKILLS_PATH', "/skills"):
+        with patch('contracts.constants.environment.CONTAINER_SKILLS_PATH', "/skills"):
             result = _get_skill_script_tools(
                 agent_id=1,
                 tenant_id="tenant_1",
@@ -835,15 +1009,10 @@ class TestGetSkillScriptTools:
             # ReadSkillConfigTool
             assert '"skill_name": "str"' in calls[2][1]['inputs']
 
-            # WriteSkillFileTool
-            assert '"skill_name": "str"' in calls[3][1]['inputs']
-            assert '"file_path": "str"' in calls[3][1]['inputs']
-            assert '"content": "str"' in calls[3][1]['inputs']
-
     def test_get_skill_script_tools_output_types(self):
         """Test that output types are correctly set for all tools"""
         mock_tool_config.reset_mock()
-        with patch('consts.const.CONTAINER_SKILLS_PATH', "/skills"):
+        with patch('contracts.constants.environment.CONTAINER_SKILLS_PATH', "/skills"):
             result = _get_skill_script_tools(
                 agent_id=1,
                 tenant_id="tenant_1",
@@ -857,7 +1026,7 @@ class TestGetSkillScriptTools:
     def test_get_skill_script_tools_source_and_usage(self):
         """Test that source and usage are correctly set for all tools"""
         mock_tool_config.reset_mock()
-        with patch('consts.const.CONTAINER_SKILLS_PATH', "/skills"):
+        with patch('contracts.constants.environment.CONTAINER_SKILLS_PATH', "/skills"):
             result = _get_skill_script_tools(
                 agent_id=1,
                 tenant_id="tenant_1",
@@ -872,7 +1041,7 @@ class TestGetSkillScriptTools:
     def test_get_skill_script_tools_tool_descriptions(self):
         """Test that tool descriptions are meaningful"""
         mock_tool_config.reset_mock()
-        with patch('consts.const.CONTAINER_SKILLS_PATH', "/skills"):
+        with patch('contracts.constants.environment.CONTAINER_SKILLS_PATH', "/skills"):
             result = _get_skill_script_tools(
                 agent_id=1,
                 tenant_id="tenant_1",
@@ -885,6 +1054,8 @@ class TestGetSkillScriptTools:
                 desc = call[1]['description']
                 assert len(desc) > 0
                 assert isinstance(desc, str)
+                assert isinstance(call[1]["description_zh"], str)
+                assert call[1]["description_zh"]
 
     def test_get_skill_script_tools_injects_runtime_file_context(self):
         mock_tool_config.reset_mock()
@@ -900,9 +1071,27 @@ class TestGetSkillScriptTools:
 
         calls = mock_tool_config.call_args_list
         assert calls[0][1]["params"]["workspace_path"] == file_context["workspace_path"]
-        for call in calls[4:]:
+        for call in calls[3:]:
             assert call[1]["metadata"] == file_context
             assert call[1]["params"]["workspace_path"] == file_context["workspace_path"]
+
+    @pytest.mark.parametrize("snapshot", [None, [{"name": "test_skill", "config_values": {}}]])
+    def test_all_skill_tools_receive_detached_authorization_with_empty_configuration(self, snapshot):
+        mock_tool_config.reset_mock()
+        _get_skill_script_tools(42, "tenant", version_no=13, runtime_skill_snapshot=snapshot)
+        calls = mock_tool_config.call_args_list[:3]
+        for call in calls:
+            assert call.kwargs["params"]["authorized_skill_names"] == ["test_skill"]
+            assert call.kwargs["metadata"] == {"agent_id": 42, "tenant_id": "tenant", "version_no": 13}
+        calls[0].kwargs["params"]["authorized_skill_names"].append("not_authorized")
+        assert calls[1].kwargs["params"]["authorized_skill_names"] == ["test_skill"]
+        assert calls[2].kwargs["params"]["authorized_skill_names"] == ["test_skill"]
+
+    def test_explicit_empty_snapshot_does_not_use_saved_skill_bindings(self):
+        mock_tool_config.reset_mock()
+        _get_skill_script_tools(42, "tenant", runtime_skill_snapshot=[])
+        assert [call.kwargs["name"] for call in mock_tool_config.call_args_list] == [
+            "download_from_s3", "upload_to_s3"]
 
 
 class TestDiscoverLangchainTools:
@@ -924,10 +1113,10 @@ class TestDiscoverLangchainTools:
             (mock_tool2, "tool2.py")
         ])
 
-        with patch('backend.agents.create_agent_info.logger') as mock_logger:
+        with patch('management.services.agent.preparation.tools.logger') as mock_logger:
             # Mock the import by patching the globals within the function scope
             with patch.dict('sys.modules', {
-                'utils.langchain_utils': Mock(discover_langchain_modules=mock_discover_func)
+                'management.services.tool.langchain': Mock(discover_langchain_modules=mock_discover_func)
             }):
                 # Execute the test
                 result = await discover_langchain_tools()
@@ -951,7 +1140,7 @@ class TestDiscoverLangchainTools:
         mock_discover_func = Mock(return_value=[])
 
         with patch.dict('sys.modules', {
-            'utils.langchain_utils': Mock(discover_langchain_modules=mock_discover_func)
+            'management.services.tool.langchain': Mock(discover_langchain_modules=mock_discover_func)
         }):
             result = await discover_langchain_tools()
 
@@ -964,9 +1153,9 @@ class TestDiscoverLangchainTools:
         """Test case for when discover_langchain_modules throws an exception"""
         mock_discover_func = Mock(side_effect=Exception("模块发现错误"))
 
-        with patch('backend.agents.create_agent_info.logger') as mock_logger:
+        with patch('management.services.agent.preparation.tools.logger') as mock_logger:
             with patch.dict('sys.modules', {
-                'utils.langchain_utils': Mock(discover_langchain_modules=mock_discover_func)
+                'management.services.tool.langchain': Mock(discover_langchain_modules=mock_discover_func)
             }):
                 result = await discover_langchain_tools()
 
@@ -991,9 +1180,9 @@ class TestDiscoverLangchainTools:
             (mock_error_tool, "error_tool.py")
         ])
 
-        with patch('backend.agents.create_agent_info.logger') as mock_logger:
+        with patch('management.services.agent.preparation.tools.logger') as mock_logger:
             with patch.dict('sys.modules', {
-                'utils.langchain_utils': Mock(discover_langchain_modules=mock_discover_func)
+                'management.services.tool.langchain': Mock(discover_langchain_modules=mock_discover_func)
             }):
                 result = await discover_langchain_tools()
 
@@ -1013,20 +1202,20 @@ class TestCreateToolConfigList:
     @pytest.fixture(autouse=True)
     def mock_filter_accessible_indices(self):
         """Pass-through mock for filter_accessible_indices for all tests in this class."""
-        with patch('backend.agents.create_agent_info.ElasticSearchService.filter_accessible_indices',
+        with patch('management.services.agent.preparation.tools.ElasticSearchService.filter_accessible_indices',
                    side_effect=lambda index_names, **kwargs: index_names):
             yield
 
     def test_resolve_runtime_tools_adds_skill_dependencies_with_saved_config(self):
         """An enabled skill makes its declared tool available without explicit selection."""
         with patch(
-            "backend.agents.create_agent_info.search_tools_for_sub_agent",
+            'management.services.agent.resource_resolver.search_tools_for_sub_agent',
             return_value=[],
         ), patch(
-            "backend.agents.create_agent_info.skill_db.search_skills_for_agent",
+            'management.services.agent.resource_resolver.skill_db.search_skills_for_agent',
             return_value=[{"skill_id": 10, "config_values": {"api_key": "saved-key"}}],
         ), patch(
-            "backend.agents.create_agent_info.skill_db.get_skill_by_id",
+            'management.services.agent.resource_resolver.skill_db.get_skill_by_id',
             return_value={
                 "skill_id": 10,
                 "name": "search-web-linkup",
@@ -1034,7 +1223,7 @@ class TestCreateToolConfigList:
                 "config_values": {"depth": "standard"},
             },
         ), patch(
-            "backend.agents.create_agent_info.query_tools_by_ids",
+            'management.services.agent.resource_resolver.query_tools_by_ids',
             return_value=[{
                 "tool_id": 20,
                 "name": "linkup_search",
@@ -1057,15 +1246,15 @@ class TestCreateToolConfigList:
         """Explicit tool configuration remains authoritative for a skill dependency."""
         explicit_tool = {"tool_id": 20, "name": "linkup_search", "params": []}
         with patch(
-            "backend.agents.create_agent_info.search_tools_for_sub_agent",
+            'management.services.agent.resource_resolver.search_tools_for_sub_agent',
             return_value=[explicit_tool],
         ), patch(
-            "backend.agents.create_agent_info.skill_db.search_skills_for_agent",
+            'management.services.agent.resource_resolver.skill_db.search_skills_for_agent',
             return_value=[{"skill_id": 10, "config_values": {"api_key": "skill-key"}}],
         ), patch(
-            "backend.agents.create_agent_info.skill_db.get_skill_by_id",
+            'management.services.agent.resource_resolver.skill_db.get_skill_by_id',
             return_value={"skill_id": 10, "name": "search-web-linkup", "tool_ids": [20]},
-        ), patch("backend.agents.create_agent_info.query_tools_by_ids") as mock_query:
+        ), patch('management.services.agent.resource_resolver.query_tools_by_ids') as mock_query:
             result = _resolve_runtime_tool_records(1, "tenant-1")
 
         assert result == [explicit_tool]
@@ -1082,24 +1271,24 @@ class TestCreateToolConfigList:
             11: {"skill_id": 11, "name": "second-skill", "tool_ids": [20]},
         }
         with patch(
-            "backend.agents.create_agent_info.search_tools_for_sub_agent",
+            'management.services.agent.resource_resolver.search_tools_for_sub_agent',
             return_value=[],
         ), patch(
-            "backend.agents.create_agent_info.skill_db.search_skills_for_agent",
+            'management.services.agent.resource_resolver.skill_db.search_skills_for_agent',
             return_value=skill_instances,
         ), patch(
-            "backend.agents.create_agent_info.skill_db.get_skill_by_id",
+            'management.services.agent.resource_resolver.skill_db.get_skill_by_id',
             side_effect=lambda skill_id, tenant_id: skills[skill_id],
         ):
-            with pytest.raises(ValidationError, match="different values"):
+            with pytest.raises(SkillValidationError, match="different values"):
                 _resolve_runtime_tool_records(1, "tenant-1")
 
     @pytest.mark.asyncio
     async def test_create_tool_config_list_basic(self):
         """Test case for basic tool configuration list creation"""
-        with patch('backend.agents.create_agent_info.discover_langchain_tools') as mock_discover, \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config:
+        with patch('management.services.agent.preparation.tools.discover_langchain_tools') as mock_discover, \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config:
 
             # Set mock return values
             mock_discover.return_value = []
@@ -1124,32 +1313,35 @@ class TestCreateToolConfigList:
                 class_name="TestTool",
                 name="test_tool",
                 description="A test tool",
+                description_zh=None,
                 inputs="string",
                 output_type="string",
                 params={"param1": "value1"},
                 source="local",
-                usage=None
+                usage=None,
+                # Raw wire name for lazy MCP invocation; absent for local tools.
+                origin_name=None
             )
 
     @pytest.mark.asyncio
     async def test_create_tool_config_list_ignores_legacy_system_managed_bindings(self):
         """Legacy S3 bindings are replaced by the run-scoped built-in tools."""
         with patch(
-            "backend.agents.create_agent_info.discover_langchain_tools",
+            'management.services.agent.preparation.tools.discover_langchain_tools',
             return_value=[],
         ), patch(
-            "backend.agents.create_agent_info.search_tools_for_sub_agent",
+            'management.services.agent.resource_resolver.search_tools_for_sub_agent',
             return_value=[
                 {"tool_id": 1, "class_name": "DownloadFromS3Tool", "name": "download_from_s3"},
                 {"tool_id": 2, "class_name": "UploadToS3Tool", "name": "upload_to_s3"},
             ],
         ), patch(
-            "backend.agents.create_agent_info.skill_db.search_skills_for_agent",
+            'management.services.agent.resource_resolver.skill_db.search_skills_for_agent',
             return_value=[],
         ), patch(
-            "backend.agents.create_agent_info.search_agent_info_by_agent_id",
+            'management.services.agent.preparation.tools.search_agent_info_by_agent_id',
             return_value={"name": "legacy-agent"},
-        ), patch("backend.agents.create_agent_info.ToolConfig") as mock_tool_config:
+        ), patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config:
             result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
 
         assert result == []
@@ -1158,12 +1350,12 @@ class TestCreateToolConfigList:
     @pytest.mark.asyncio
     async def test_create_tool_config_list_with_knowledge_base_tool(self):
         """Test case including the knowledge base search tool"""
-        with patch('backend.agents.create_agent_info.discover_langchain_tools') as mock_discover, \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank:
+        with patch('management.services.agent.preparation.tools.discover_langchain_tools') as mock_discover, \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
 
             mock_discover.return_value = []
             mock_search_tools.return_value = [
@@ -1206,13 +1398,13 @@ class TestCreateToolConfigList:
             "rerank": False,
         }
 
-        with patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_embedding_by_index, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank, \
-                patch('backend.agents.create_agent_info.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
-                patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config:
+        with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding_by_index, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
+                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
+                patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -1250,10 +1442,10 @@ class TestCreateToolConfigList:
         mock_tool_instance.class_name = "AnalyzeImageTool"
         mock_tool_config.return_value = mock_tool_instance
 
-        with patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vlm_adapter') as mock_get_vlm_model, \
-                patch('backend.agents.create_agent_info.minio_client', new_callable=MagicMock) as mock_minio_client:
+        with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vlm_adapter') as mock_get_vlm_model, \
+                patch('management.services.agent.preparation.tools.minio_client', new_callable=MagicMock) as mock_minio_client:
 
             mock_search_tools.return_value = [
                 {
@@ -1294,10 +1486,10 @@ class TestCreateToolConfigList:
         mock_tool_instance.class_name = class_name
         mock_tool_config.return_value = mock_tool_instance
 
-        with patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vlm_adapter') as mock_get_video_model, \
-                patch('backend.agents.create_agent_info.minio_client', new_callable=MagicMock):
+        with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vlm_adapter') as mock_get_video_model, \
+                patch('management.services.agent.preparation.tools.minio_client', new_callable=MagicMock):
 
             mock_search_tools.return_value = [
                 {
@@ -1330,10 +1522,10 @@ class TestCreateToolConfigList:
         mock_tool_instance.class_name = "AnalyzeTextFileTool"
         mock_tool_config.return_value = mock_tool_instance
 
-        with patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_llm_adapter') as mock_get_llm_model, \
-                patch('backend.agents.create_agent_info.minio_client', new_callable=MagicMock) as mock_minio_client:
+        with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_llm_adapter') as mock_get_llm_model, \
+                patch('management.services.agent.preparation.tools.minio_client', new_callable=MagicMock) as mock_minio_client:
 
             mock_search_tools.return_value = [
                 {
@@ -1375,13 +1567,13 @@ class TestCreateToolConfigList:
             "rerank_model_name": "gte-rerank-v2",
         }
 
-        with patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank, \
-                patch('backend.agents.create_agent_info.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
-                patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config:
+        with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
+                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
+                patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -1448,12 +1640,12 @@ class TestCreateToolConfigList:
         mock_tool_other = MagicMock()
         mock_tool_other.class_name = "OtherTool"
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
 
             mock_tool_config.side_effect = [mock_tool_kb, mock_tool_other]
 
@@ -1511,12 +1703,12 @@ class TestCreateToolConfigList:
         mock_tool_instance = MagicMock()
         mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -1557,9 +1749,9 @@ class TestCreateToolConfigList:
         mock_tool_instance = MagicMock()
         mock_tool_instance.class_name = "DataMateTool"
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -1589,8 +1781,8 @@ class TestCreateToolConfigList:
         """
         Test that an empty tools list returns an empty result.
         """
-        with patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools:
+        with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools:
 
             mock_search_tools.return_value = []
 
@@ -1610,9 +1802,9 @@ class TestCreateToolConfigList:
         mock_tool_instance = MagicMock()
         mock_tool_instance.class_name = "LangChainTool"
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools') as mock_discover, \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools') as mock_discover, \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools:
 
             mock_tool_config.return_value = mock_tool_instance
             mock_discover.return_value = [mock_langchain_tool]
@@ -1649,11 +1841,11 @@ class TestCreateToolConfigList:
 
         mock_tool_config.side_effect = [mock_tool_1, mock_tool_2]
 
-        with patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank:
+        with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
 
             mock_search_tools.return_value = [
                 {
@@ -1718,14 +1910,14 @@ class TestCreateToolConfigList:
             "prompt": "override prompt",
         }
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank, \
-                patch('backend.agents.create_agent_info.get_knowledge_name_map_by_index_names', return_value={"idx_override": "Override KB"}), \
-                patch('backend.agents.create_agent_info.get_llm_adapter', return_value='llm-model'):
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
+                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names', return_value={"idx_override": "Override KB"}), \
+                patch('management.services.agent.preparation.tools.get_llm_adapter', return_value='llm-model'):
             mock_tool_config.side_effect = [kb_tool, analyze_tool]
             mock_get_vector_db_core.return_value = 'vdb-core'
             mock_embedding.return_value = ('embedding-model', 1, {'status': 'ok'})
@@ -1801,10 +1993,10 @@ class TestCreateToolConfigList:
             "prompt": "override prompt",
         }
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_llm_adapter', return_value='llm-model'):
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_llm_adapter', return_value='llm-model'):
             mock_tool_config.return_value = mock_tool_instance
 
             mock_search_tools.return_value = [
@@ -1852,10 +2044,10 @@ class TestCreateToolConfigList:
             "rerank_model_name": "gte-rerank-v2",
         }
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
 
             mock_tool_config.return_value = mock_tool_instance
             mock_rerank.return_value = "mock_rerank_model"
@@ -1897,10 +2089,10 @@ class TestCreateToolConfigList:
             "rerank_model_name": "",
         }
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -1939,10 +2131,10 @@ class TestCreateToolConfigList:
             "rerank_model_name": "",
         }
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -1980,12 +2172,12 @@ class TestCreateToolConfigList:
         mock_tool_instance = MagicMock()
         mock_tool_instance.class_name = "AnalyzeImageTool"
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vlm_adapter') as mock_get_vlm_model, \
-                patch('backend.agents.create_agent_info.minio_client', new_callable=MagicMock), \
-                patch('backend.agents.create_agent_info.validate_urls_access') as mock_validate:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vlm_adapter') as mock_get_vlm_model, \
+                patch('management.services.agent.preparation.tools.minio_client', new_callable=MagicMock), \
+                patch('management.services.agent.preparation.tools.validate_urls_access') as mock_validate:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -2024,12 +2216,12 @@ class TestCreateToolConfigList:
         mock_tool_instance = MagicMock()
         mock_tool_instance.class_name = "AnalyzeTextFileTool"
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_llm_adapter') as mock_get_llm_model, \
-                patch('backend.agents.create_agent_info.minio_client', new_callable=MagicMock), \
-                patch('backend.agents.create_agent_info.validate_urls_access') as mock_validate:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_llm_adapter') as mock_get_llm_model, \
+                patch('management.services.agent.preparation.tools.minio_client', new_callable=MagicMock), \
+                patch('management.services.agent.preparation.tools.validate_urls_access') as mock_validate:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -2063,6 +2255,10 @@ class TestCreateToolConfigList:
 class TestCreateAgentConfig:
     """Tests for the create_agent_config function"""
 
+    @pytest.fixture(autouse=True)
+    def stub_context_materialization(self, mocker):
+        mocker.patch.object(preparation_compiler, "build_context_inputs", return_value=[])
+
     async def _run_context_manager_case(
         self,
         *,
@@ -2071,48 +2267,51 @@ class TestCreateAgentConfig:
         components: Optional[List[Mock]] = None,
         memory_switch: bool = False,
         fixed_search_result: str = "No relevant memories found.",
+        real_memory_preparation: bool = False,
+        context_error=None,
     ):
-        with patch('backend.agents.create_agent_info.search_agent_info_by_agent_id') as mock_search_agent, \
-                patch('backend.agents.create_agent_info.query_sub_agent_relations', return_value=[]), \
-                patch('backend.agents.create_agent_info.create_tool_config_list', return_value=[]), \
-                patch('backend.agents.create_agent_info.get_agent_prompt_template') as mock_get_template, \
-                patch('backend.agents.create_agent_info.tenant_config_manager') as mock_tenant_config, \
-                patch('backend.agents.create_agent_info.build_memory_context') as mock_build_memory, \
-                patch('backend.agents.create_agent_info.prepare_prompt_templates', new_callable=AsyncMock) as mock_prepare_templates, \
-                patch('backend.agents.create_agent_info.get_model_by_model_id') as mock_get_model_by_id, \
-                patch('backend.agents.create_agent_info.build_context_inputs') as mock_build_components, \
-                patch('backend.agents.create_agent_info.AgentConfig') as mock_agent_config, \
-                patch('backend.agents.create_agent_info._create_fixed_search_memory_tool') as mock_search_tool, \
-                patch('backend.agents.create_agent_info._get_skills_for_template', return_value=[]), \
+        prepare_memory = preparation_compiler._prepare_runtime_memory if real_memory_preparation else None
+        with patch('management.services.agent.preparation.compiler.search_agent_info_by_agent_id') as mock_search_agent, \
+                patch('management.services.agent.preparation.compiler.query_sub_agent_relations', return_value=[]), \
+                patch('management.services.agent.preparation.compiler.create_tool_config_list', return_value=[]), \
+                patch('management.services.agent.preparation.compiler.get_agent_prompt_template') as mock_get_template, \
+                patch('management.services.agent.preparation.compiler.tenant_config_manager') as mock_tenant_config, \
+                patch('management.services.agent.preparation.compiler.build_memory_context') as mock_build_memory, \
+                patch('management.services.agent.preparation.inputs.prepare_prompt_templates', new_callable=AsyncMock) as mock_prepare_templates, \
+                patch('management.services.agent.preparation.compiler.get_model_by_model_id') as mock_get_model_by_id, \
+                patch('management.services.agent.preparation.compiler.build_context_inputs') as mock_build_components, \
+                patch('management.services.agent.preparation.compiler.AgentConfig') as mock_agent_config, \
+                patch('management.services.agent.preparation.compiler._prepare_runtime_memory',
+                      side_effect=prepare_memory, return_value=([], fixed_search_result)) as mock_search_tool, \
+                patch('management.services.agent.preparation.compiler._get_skills_for_template', return_value=[]), \
                 patch.dict(sys.modules, {
-                    'services.memory_record_service': MagicMock(
+                    'management.services.memory.records': MagicMock(
                         _resolve_tenant_embedding_model_info=MagicMock(return_value=None),
                     ),
-                    'services.memory_context_service': MagicMock(
+                    'management.services.memory.context': MagicMock(
                         get_memory_context_service=MagicMock(
                             return_value=MagicMock(
-                                build_context=AsyncMock(return_value=types.SimpleNamespace(
+                                build_context=AsyncMock(side_effect=context_error, return_value=types.SimpleNamespace(
                                     tenant_long_term=(),
                                     user_long_term=(),
                                 ))
                             )
                         ),
                     ),
-                    'services.memory_backend_adapter': MagicMock(
+                    'management.services.memory.provider': MagicMock(
                         build_memory_service_for_agent=MagicMock(return_value=None),
                     ),
+                    'management.services.memory.runtime_embedding': MagicMock(compute_runtime_embedding=AsyncMock()),
                 }), \
                 patch(
-                    'backend.agents.create_agent_info.ContextManagerConfig',
+                    'infrastructure.agent_run_budget.ContextManagerConfig',
                     side_effect=lambda **kwargs: Mock(**kwargs),
                 ):
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "display_name": "知识助手",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": [123],
                 "provide_run_summary": False,
@@ -2123,6 +2322,7 @@ class TestCreateAgentConfig:
             mock_build_memory.return_value = Mock(
                 user_config=Mock(
                     memory_switch=memory_switch,
+                    external_provider_top_k=5,
                     agent_share_option="always",
                     disable_agent_ids=[],
                     disable_user_agent_ids=[],
@@ -2132,7 +2332,6 @@ class TestCreateAgentConfig:
                 user_id="user_1",
                 agent_id="agent_1",
             )
-            mock_search_tool.return_value.forward.return_value = fixed_search_result
             mock_prepare_templates.return_value = {"system_prompt": prepared_prompt}
             mock_get_model_by_id.return_value = {"display_name": "test_model", "max_tokens": 1000}
             mock_build_components.return_value = components or []
@@ -2152,15 +2351,21 @@ class TestCreateAgentConfig:
         mock_tool_config.reset_mock()
         mock_tool_config.side_effect = None
         components = [Mock(component_type="system_prompt")]
-        mocks = await self._run_context_manager_case(
-            enable_context_manager=True,
-            prepared_prompt="",
-            components=components,
-        )
+        with patch.object(preparation_compiler, "load_agent_prompt_bundle", wraps=_load_stub_prompt_bundle) as loader:
+            mocks = await self._run_context_manager_case(
+                enable_context_manager=True,
+                prepared_prompt="",
+                components=components,
+            )
 
+        loader.assert_called_once_with(is_manager=False, language="zh", portable=True)
         mocks["build_components"].assert_called_once()
-        mocks["prepare_templates"].assert_awaited_once()
+        assert mocks["build_components"].call_args.kwargs["prompt"] == "test duty"
+        assert "constraint" not in mocks["build_components"].call_args.kwargs
+        assert "few_shots" not in mocks["build_components"].call_args.kwargs
+        mocks["prepare_templates"].assert_not_awaited()
         assert mocks["agent_config"].call_args.kwargs["context_items"] is components
+        assert set(mocks["agent_config"].call_args.kwargs["prompt_templates"]) == {"managed_agent"}
         # UT-BE-TRACE-021: preserve the UI name separately from the variable name.
         assert mocks["agent_config"].call_args.kwargs["name"] == "test_agent"
         assert mocks["agent_config"].call_args.kwargs["display_name"] == "知识助手"
@@ -2174,7 +2379,7 @@ class TestCreateAgentConfig:
             types.SimpleNamespace(name="store_memory"),
         ]
         with patch(
-            "backend.agents.create_agent_info._get_skill_script_tools",
+            'management.services.agent.preparation.compiler._get_skill_script_tools',
             return_value=memory_tools,
         ):
             mocks = await self._run_context_manager_case(
@@ -2183,10 +2388,8 @@ class TestCreateAgentConfig:
             )
 
         context_kwargs = mocks["build_components"].call_args.kwargs
-        policy = context_kwargs["memory_tool_policy"]
-        assert "### Memory Tool Policy" in policy
-        assert "search_memory" not in policy
-        assert "store_memory" in policy
+        assert context_kwargs["enable_memory_tool_policy"] is True
+        assert "memory_tool_policy" not in context_kwargs
         assert "instructions" not in mocks["agent_config"].call_args.kwargs
 
     @pytest.mark.asyncio
@@ -2197,10 +2400,10 @@ class TestCreateAgentConfig:
     ):
         sdk_authorized_imports = ["sdk_default_import", "sdk_extra_import"]
         with patch(
-            "backend.agents.create_agent_info.os.getenv",
-            return_value=sandbox_default_level,
+            'management.services.agent.preparation.compiler.NEXENT_SANDBOX_DEFAULT_LEVEL',
+            sandbox_default_level,
         ), patch(
-            "backend.agents.create_agent_info.get_local_python_authorized_imports",
+            'management.services.agent.preparation.compiler.get_local_python_authorized_imports',
             return_value=sdk_authorized_imports,
         ) as get_authorized_imports:
             mocks = await self._run_context_manager_case(
@@ -2217,6 +2420,9 @@ class TestCreateAgentConfig:
             ]
             == expected_authorized_imports
         )
+        assert mocks["build_components"].call_args.kwargs[
+            "sandbox_workspace_enabled"
+        ] is (sandbox_default_level != "local")
         if sandbox_default_level == "local":
             get_authorized_imports.assert_called_once_with()
         else:
@@ -2232,8 +2438,8 @@ class TestCreateAgentConfig:
             fixed_search_result=result_text,
         )
 
-        search_instance = mocks["search_tool"].return_value
-        search_instance.forward.assert_called_once_with("test query", 5)
+        mocks["search_tool"].assert_awaited_once()
+        assert mocks["search_tool"].await_args.kwargs["query"] == "test query"
 
         context_kwargs = mocks["build_components"].call_args.kwargs
         assert context_kwargs["memory_list"] == [{
@@ -2241,7 +2447,7 @@ class TestCreateAgentConfig:
             "memory_level": "agent",
         }]
         assert "search_memory" not in context_kwargs["tools"]
-        assert "search_memory" not in context_kwargs["memory_tool_policy"]
+        assert "memory_tool_policy" not in context_kwargs
         assert all(
             tool.name != "search_memory"
             for tool in mocks["agent_config"].call_args.kwargs["tools"]
@@ -2263,16 +2469,100 @@ class TestCreateAgentConfig:
         ]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("enabled,fail", [(False, False), (True, False), (True, True)])
+    async def test_memory_phase_boundaries_keep_original_calls_and_fallback(self, enabled, fail):
+        from contextlib import contextmanager
+
+        events = []
+
+        @contextmanager
+        def phase(name, **kwargs):
+            event = {"name": name, "attributes": kwargs.get("attributes"), "input": kwargs.get("input_value"), "output": None, "error": None}
+            events.append(event)
+            try:
+                yield types.SimpleNamespace(set_output=lambda value: event.update(output=value))
+            except BaseException as error:
+                event["error"] = type(error).__name__
+                raise
+
+        with patch('management.services.agent.preparation.compiler.trace_phase', phase), patch(
+            'management.services.agent.preparation.compiler._get_external_provider_service_for_search',
+            return_value=None,
+        ):
+            mocks = await self._run_context_manager_case(
+                enable_context_manager=True, prepared_prompt="", memory_switch=enabled,
+                real_memory_preparation=True, context_error=RuntimeError("private") if fail else None,
+            )
+        if not enabled:
+            assert events == []
+            mocks["search_tool"].assert_not_called()
+            return
+        mocks["search_tool"].assert_awaited_once()
+        assert all(event["attributes"]["agent.name"] == "test_agent" for event in events)
+        assert all(event["attributes"]["agent.display_name"] == "知识助手" for event in events)
+        assert [event["name"] for event in events] == [
+            "memory.presearch", "memory.initialize", "memory.load_context", "memory.initialize",
+        ]
+        assert events[3]["error"] == "RuntimeError"
+        assert events[1]["output"] == {"service": "context", "ready": True}
+        assert events[2]["error"] == ("RuntimeError" if fail else None)
+        assert events[2]["output"] == (None if fail else [])
+        assert events[0]["input"] == {"query": "test query", "top_k": 5}
+        assert events[0]["error"] is None
+        assert events[0]["output"] == "Vector memory unavailable. Continuing with other available context."
+        mocks["agent_config"].assert_called_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("fail", [False, True])
+    async def test_external_memory_phase_keeps_request_and_recoverable_error(self, fail):
+        from contextlib import contextmanager
+
+        events = []
+
+        @contextmanager
+        def phase(name, **kwargs):
+            event = {"name": name, "input": kwargs.get("input_value"), "output": None, "error": None}
+            events.append(event)
+            try:
+                yield types.SimpleNamespace(set_output=lambda value: event.update(output=value))
+            except BaseException as error:
+                event["error"] = type(error).__name__
+                raise
+
+        provider = types.SimpleNamespace(search_all_enabled=AsyncMock(
+            side_effect=RuntimeError("private") if fail else None, return_value=[],
+        ))
+        with patch('management.services.agent.preparation.compiler.trace_phase', phase), patch(
+            'management.services.agent.preparation.compiler._get_external_provider_service_for_search',
+            return_value=provider,
+        ):
+            mocks = await self._run_context_manager_case(
+                enable_context_manager=True, prepared_prompt="", memory_switch=True, real_memory_preparation=True,
+            )
+        provider.search_all_enabled.assert_awaited_once()
+        event = next(e for e in events if e["name"] == "memory.external_search")
+        assert event["input"] == {"query": "test query", "top_k": 5}
+        assert event["error"] == ("RuntimeError" if fail else None)
+        assert event["output"] == (None if fail else [])
+        call = provider.search_all_enabled.await_args.kwargs
+        assert call["tenant_id"] == "tenant_1" and call["limit"] == 5
+        assert call["request"].query == "test query" and call["request"].top_k == 5
+        assert call["deadline"] > 0
+        mocks["search_tool"].assert_awaited_once()
+        mocks["agent_config"].assert_called_once()
+
+    @pytest.mark.asyncio
     async def test_create_agent_config_managed_path_includes_builtin_tools_in_context(self):
         """Managed path should describe the same builtin tools that AgentConfig exposes."""
         builtin_tools = [
             types.SimpleNamespace(name="run_skill_script"),
             types.SimpleNamespace(name="read_skill_md"),
             types.SimpleNamespace(name="read_skill_config"),
-            types.SimpleNamespace(name="write_skill_file"),
+            types.SimpleNamespace(name="download_from_s3"),
+            types.SimpleNamespace(name="upload_to_s3"),
         ]
         with patch(
-            'backend.agents.create_agent_info._get_skill_script_tools',
+            'management.services.agent.preparation.compiler._get_skill_script_tools',
             return_value=builtin_tools,
         ):
             mocks = await self._run_context_manager_case(
@@ -2287,7 +2577,7 @@ class TestCreateAgentConfig:
         assert "run_skill_script" in context_tools
         assert "read_skill_md" in context_tools
         assert "read_skill_config" in context_tools
-        assert "write_skill_file" in context_tools
+        assert "write_skill_file" not in context_tools
         assert set(context_tools) == {tool.name for tool in agent_tools}
 
     @pytest.mark.asyncio
@@ -2299,10 +2589,11 @@ class TestCreateAgentConfig:
             types.SimpleNamespace(name="run_skill_script"),
             types.SimpleNamespace(name="read_skill_md"),
             types.SimpleNamespace(name="read_skill_config"),
-            types.SimpleNamespace(name="write_skill_file"),
+            types.SimpleNamespace(name="download_from_s3"),
+            types.SimpleNamespace(name="upload_to_s3"),
         ]
         with patch(
-            'backend.agents.create_agent_info._get_skill_script_tools',
+            'management.services.agent.preparation.compiler._get_skill_script_tools',
             return_value=builtin_tools,
         ):
             mocks = await self._run_context_manager_case(
@@ -2316,7 +2607,7 @@ class TestCreateAgentConfig:
         assert "run_skill_script" in context_tools
         assert "read_skill_md" in context_tools
         assert "read_skill_config" in context_tools
-        assert "write_skill_file" in context_tools
+        assert "write_skill_file" not in context_tools
         assert set(context_tools) == {tool.name for tool in agent_tools}
 
     @pytest.mark.asyncio
@@ -2332,42 +2623,47 @@ class TestCreateAgentConfig:
         )
 
         mocks["build_components"].assert_called_once()
-        assert "system_prompt" not in mocks["prepare_templates"].call_args.kwargs
+        assert mocks["build_components"].call_args.kwargs["prompt"] == "test duty"
+        assert "constraint" not in mocks["build_components"].call_args.kwargs
+        assert "few_shots" not in mocks["build_components"].call_args.kwargs
+        mocks["prepare_templates"].assert_not_called()
         assert mocks["agent_config"].call_args.kwargs["context_items"] is components
         config = mocks["agent_config"].call_args.kwargs["context_manager_config"]
         assert config.policy_layers["platform"]["processing_mode"] == "passthrough"
 
     @pytest.mark.asyncio
-    async def test_create_agent_config_basic(self):
-        """Test case for basic agent configuration creation"""
+    @pytest.mark.parametrize("protocol_repair", [False, True])
+    @pytest.mark.parametrize("parallel_timeout", [240, 0.25])
+    async def test_create_agent_config_basic(self, protocol_repair, parallel_timeout):
+        """UT-BE-DPR-010: basic agent keeps parallel tool's bilingual metadata."""
         # Reset module-level mock - parallel_executor appends an extra
         # ToolConfig call after create_tool_config_list returns.  Both
         # call history and side_effect must be cleared because prior
         # tests may have left an exhausted iterator on the shared mock.
         mock_tool_config.reset_mock()
         mock_tool_config.side_effect = None
-        with patch('backend.agents.create_agent_info.search_agent_info_by_agent_id') as mock_search_agent, \
-                patch('backend.agents.create_agent_info.query_sub_agent_relations') as mock_query_sub, \
-                patch('backend.agents.create_agent_info.create_tool_config_list') as mock_create_tools, \
-                patch('backend.agents.create_agent_info.get_agent_prompt_template') as mock_get_template, \
-                patch('backend.agents.create_agent_info.tenant_config_manager') as mock_tenant_config, \
-                patch('backend.agents.create_agent_info.build_memory_context') as mock_build_memory, \
-                patch('backend.agents.create_agent_info.AgentConfig') as mock_agent_config, \
-                patch('backend.agents.create_agent_info.prepare_prompt_templates') as mock_prepare_templates, \
-                patch('backend.agents.create_agent_info.get_model_by_model_id') as mock_get_model_by_id, \
-                patch('backend.agents.create_agent_info.RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS', 240):
+        with patch('management.services.agent.preparation.compiler.search_agent_info_by_agent_id') as mock_search_agent, \
+                patch('management.services.agent.preparation.compiler.query_sub_agent_relations') as mock_query_sub, \
+                patch('management.services.agent.preparation.compiler.create_tool_config_list') as mock_create_tools, \
+                patch('management.services.agent.preparation.compiler.get_agent_prompt_template') as mock_get_template, \
+                patch('management.services.agent.preparation.compiler.tenant_config_manager') as mock_tenant_config, \
+                patch('management.services.agent.preparation.compiler.build_memory_context') as mock_build_memory, \
+                patch('management.services.agent.preparation.compiler.AgentConfig') as mock_agent_config, \
+                patch('management.services.agent.preparation.inputs.prepare_prompt_templates') as mock_prepare_templates, \
+                patch('management.services.agent.preparation.compiler.get_model_by_model_id') as mock_get_model_by_id, \
+                patch('management.services.agent.preparation.compiler.get_config_snapshot', return_value=system_config_snapshot(RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS=parallel_timeout)):
 
             # Set mock return values
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": [123],
                 "provide_run_summary": True,
-                "enable_protocol_repair_retry": False,
+                "enable_protocol_repair_retry": protocol_repair,
+                "requested_output_tokens": 99,
+                "model_params_override": {"123": {"context_window_tokens": 256, "max_output_tokens": 99}},
             }
             mock_query_sub.return_value = []
             mock_create_tools.return_value = []
@@ -2393,55 +2689,51 @@ class TestCreateAgentConfig:
                 name="test_agent",
                 display_name=None,
                 description="test description",
-                prompt_templates={"system_prompt": "populated_system_prompt"},
+                prompt_templates=ANY,
                 tools=ANY,
                 max_steps=5,
                 requested_output_tokens=None,
                 model_name="test_model",
                 provide_run_summary=True,
                 allow_chat_metadata=False,
-                enable_protocol_repair_retry=False,
-                managed_agents=[],
+                worker_agents=[],
+                enable_protocol_repair_retry=protocol_repair,
                 external_a2a_agents=[],
                 context_manager_config=ANY,
                 context_items=ANY,
+                prompt_tool_policy_snapshot=ANY,
                 pre_run_tool_events=ANY,
+                automatic_memory_enabled=False,
                 capacity_snapshot=ANY,
                 context_budget_snapshot=ANY,
                 verification_config=ANY,
                 enable_planning=ANY
             )
-            # Verify parallel_executor ToolConfig call was made
-            pe_calls = [
-                c for c in mock_tool_config.call_args_list
-                if c[1].get("class_name") == "ParallelExecutorTool"
-            ]
-            assert len(pe_calls) == 1
-            assert pe_calls[0][1]["name"] == "parallel_executor"
-            assert pe_calls[0][1]["source"] == "local"
-            assert pe_calls[0][1]["params"] == {"default_timeout_seconds": 240}
-            assert '"default": 240' in pe_calls[0][1]["inputs"]
+            tools = mock_agent_config.call_args.kwargs["tools"]
+            parallel, = [tool for tool in tools if tool.class_name == "ParallelExecutorTool"]
+            assert parallel.name == "parallel_executor"
+            assert parallel.source == "local"
+            assert parallel.params == {"default_timeout_seconds": parallel_timeout}
+            assert f'"default": {parallel_timeout}' in parallel.inputs
 
     @pytest.mark.asyncio
     async def test_create_agent_config_with_sub_agents(self):
         """Test case for creating agent configuration with sub-agents"""
-        with patch('backend.agents.create_agent_info.search_agent_info_by_agent_id') as mock_search_agent, \
-                patch('backend.agents.create_agent_info.query_sub_agent_relations') as mock_query_sub, \
-                patch('backend.agents.create_agent_info.create_tool_config_list') as mock_create_tools, \
-                patch('backend.agents.create_agent_info.get_agent_prompt_template') as mock_get_template, \
-                patch('backend.agents.create_agent_info.tenant_config_manager') as mock_tenant_config, \
-                patch('backend.agents.create_agent_info.build_memory_context') as mock_build_memory, \
-                patch('backend.agents.create_agent_info.AgentConfig') as mock_agent_config, \
-                patch('backend.agents.create_agent_info.prepare_prompt_templates') as mock_prepare_templates, \
-                patch('backend.agents.create_agent_info.get_model_by_model_id') as mock_get_model_by_id:
+        with patch('management.services.agent.preparation.compiler.search_agent_info_by_agent_id') as mock_search_agent, \
+                patch('management.services.agent.preparation.compiler.query_sub_agent_relations') as mock_query_sub, \
+                patch('management.services.agent.preparation.compiler.create_tool_config_list') as mock_create_tools, \
+                patch('management.services.agent.preparation.compiler.get_agent_prompt_template') as mock_get_template, \
+                patch('management.services.agent.preparation.compiler.tenant_config_manager') as mock_tenant_config, \
+                patch('management.services.agent.preparation.compiler.build_memory_context') as mock_build_memory, \
+                patch('management.services.agent.preparation.compiler.AgentConfig') as mock_agent_config, \
+                patch('management.services.agent.preparation.inputs.prepare_prompt_templates') as mock_prepare_templates, \
+                patch('management.services.agent.preparation.compiler.get_model_by_model_id') as mock_get_model_by_id:
 
             # Set mock return values
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": [123],
                 "provide_run_summary": True
@@ -2470,7 +2762,7 @@ class TestCreateAgentConfig:
             mock_sub_agent_config.name = "sub_agent"
 
             # Return sub-agent config on recursive call to create_agent_config
-            with patch('backend.agents.create_agent_info.create_agent_config', return_value=mock_sub_agent_config):
+            with patch('management.services.agent.preparation.compiler.create_agent_config', return_value=mock_sub_agent_config):
                 # Reset mock state, as previous tests might have called AgentConfig
                 mock_agent_config.reset_mock()
 
@@ -2478,23 +2770,24 @@ class TestCreateAgentConfig:
 
                 # Verify that AgentConfig was called correctly, including sub-agents
                 mock_agent_config.assert_called_once_with(
-                    name="test_agent",
+                        name="test_agent",
                     display_name=None,
                     description="test description",
-                    prompt_templates={
-                        "system_prompt": "populated_system_prompt"},
+                    prompt_templates=ANY,
                     tools=ANY,
                     max_steps=5,
                     requested_output_tokens=None,
                     model_name="test_model",
                     provide_run_summary=True,
                     allow_chat_metadata=False,
+                    worker_agents=[mock_sub_agent_config],
                     enable_protocol_repair_retry=False,
-                    managed_agents=[mock_sub_agent_config],
                     external_a2a_agents=[],
                     context_manager_config=ANY,
                     context_items=ANY,
+                    prompt_tool_policy_snapshot=ANY,
                     pre_run_tool_events=ANY,
+                    automatic_memory_enabled=False,
                     capacity_snapshot=ANY,
                     context_budget_snapshot=ANY,
                     verification_config=ANY,
@@ -2504,14 +2797,14 @@ class TestCreateAgentConfig:
     @pytest.mark.asyncio
     async def test_create_agent_config_mounts_runtime_sub_agents_without_relation_write(self):
         """Workbench children are pinned request inputs, not persisted relations."""
-        with patch('backend.agents.create_agent_info.search_agent_info_by_agent_id') as mock_search_agent, \
-                patch('backend.agents.create_agent_info.query_sub_agent_relations', return_value=[]) as mock_query_sub, \
-                patch('backend.agents.create_agent_info.create_tool_config_list', new_callable=AsyncMock, return_value=[]), \
-                patch('backend.agents.create_agent_info.tenant_config_manager') as mock_tenant_config, \
-                patch('backend.agents.create_agent_info.build_memory_context') as mock_build_memory, \
-                patch('backend.agents.create_agent_info.AgentConfig') as mock_agent_config, \
-                patch('backend.agents.create_agent_info.prepare_prompt_templates', new_callable=AsyncMock, return_value={"system_prompt": "manager"}), \
-                patch('backend.agents.create_agent_info.get_model_by_model_id', return_value={"display_name": "test_model"}):
+        with patch('management.services.agent.preparation.compiler.search_agent_info_by_agent_id') as mock_search_agent, \
+                patch('management.services.agent.preparation.compiler.query_sub_agent_relations', return_value=[]) as mock_query_sub, \
+                patch('management.services.agent.preparation.compiler.create_tool_config_list', new_callable=AsyncMock, return_value=[]), \
+                patch('management.services.agent.preparation.compiler.tenant_config_manager') as mock_tenant_config, \
+                patch('management.services.agent.preparation.compiler.build_memory_context') as mock_build_memory, \
+                patch('management.services.agent.preparation.compiler.AgentConfig') as mock_agent_config, \
+                patch('management.services.agent.preparation.inputs.prepare_prompt_templates', new_callable=AsyncMock, return_value={"system_prompt": "manager"}), \
+                patch('management.services.agent.preparation.compiler.get_model_by_model_id', return_value={"display_name": "test_model"}):
 
             mock_search_agent.return_value = {
                 "name": "workbench_main",
@@ -2533,7 +2826,7 @@ class TestCreateAgentConfig:
             child.display_name = "Published name"
 
             with patch(
-                'backend.agents.create_agent_info.create_agent_config',
+                'management.services.agent.preparation.compiler.create_agent_config',
                 new_callable=AsyncMock,
                 return_value=child,
             ) as recursive_create:
@@ -2558,7 +2851,7 @@ class TestCreateAgentConfig:
             assert child.name == "agent_7_v3"
             assert child.runtime_ref == "agent:7:v3"
             assert child.display_name == "Research"
-            assert mock_agent_config.call_args.kwargs["managed_agents"] == [child]
+            assert mock_agent_config.call_args.kwargs["worker_agents"] == [child]
             mock_query_sub.assert_called_once_with(
                 main_agent_id=99, tenant_id="tenant_1", version_no=0
             )
@@ -2566,23 +2859,21 @@ class TestCreateAgentConfig:
     @pytest.mark.asyncio
     async def test_create_agent_config_with_pinned_sub_agent_version(self):
         """Test sub-agent config uses pinned selected_agent_version_no from relation"""
-        with patch('backend.agents.create_agent_info.search_agent_info_by_agent_id') as mock_search_agent, \
-                patch('backend.agents.create_agent_info.query_sub_agent_relations') as mock_query_sub, \
-                patch('backend.agents.create_agent_info.resolve_sub_agent_version_no', return_value=3) as mock_resolve, \
-                patch('backend.agents.create_agent_info.create_tool_config_list', new_callable=AsyncMock) as mock_create_tools, \
-                patch('backend.agents.create_agent_info.get_agent_prompt_template') as mock_get_template, \
-                patch('backend.agents.create_agent_info.tenant_config_manager') as mock_tenant_config, \
-                patch('backend.agents.create_agent_info.build_memory_context') as mock_build_memory, \
-                patch('backend.agents.create_agent_info.AgentConfig') as mock_agent_config, \
-                patch('backend.agents.create_agent_info.prepare_prompt_templates') as mock_prepare_templates, \
-                patch('backend.agents.create_agent_info.get_model_by_model_id') as mock_get_model_by_id:
+        with patch('management.services.agent.preparation.compiler.search_agent_info_by_agent_id') as mock_search_agent, \
+                patch('management.services.agent.preparation.compiler.query_sub_agent_relations') as mock_query_sub, \
+                patch('management.services.agent.preparation.compiler.resolve_sub_agent_version_no', return_value=3) as mock_resolve, \
+                patch('management.services.agent.preparation.compiler.create_tool_config_list', new_callable=AsyncMock) as mock_create_tools, \
+                patch('management.services.agent.preparation.compiler.get_agent_prompt_template') as mock_get_template, \
+                patch('management.services.agent.preparation.compiler.tenant_config_manager') as mock_tenant_config, \
+                patch('management.services.agent.preparation.compiler.build_memory_context') as mock_build_memory, \
+                patch('management.services.agent.preparation.compiler.AgentConfig') as mock_agent_config, \
+                patch('management.services.agent.preparation.inputs.prepare_prompt_templates') as mock_prepare_templates, \
+                patch('management.services.agent.preparation.compiler.get_model_by_model_id') as mock_get_model_by_id:
 
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": [123],
                 "provide_run_summary": True,
@@ -2607,7 +2898,7 @@ class TestCreateAgentConfig:
             mock_sub_agent_config.name = "sub_agent"
 
             with patch(
-                'backend.agents.create_agent_info.create_agent_config',
+                'management.services.agent.preparation.compiler.create_agent_config',
                 new_callable=AsyncMock,
                 return_value=mock_sub_agent_config,
             ) as mock_recursive_create:
@@ -2626,20 +2917,21 @@ class TestCreateAgentConfig:
     @pytest.mark.asyncio
     async def test_create_agent_config_with_memory(self):
         """UT-BE-WMA-018: standard Agent configuration preserves memory."""
-        with patch('backend.agents.create_agent_info.search_agent_info_by_agent_id') as mock_search_agent, \
-                patch('backend.agents.create_agent_info.query_sub_agent_relations') as mock_query_sub, \
-                patch('backend.agents.create_agent_info.create_tool_config_list') as mock_create_tools, \
-                patch('backend.agents.create_agent_info.get_agent_prompt_template') as mock_get_template, \
-                patch('backend.agents.create_agent_info.tenant_config_manager') as mock_tenant_config, \
-                patch('backend.agents.create_agent_info.build_memory_context') as mock_build_memory, \
-                patch('backend.agents.create_agent_info._create_fixed_search_memory_tool') as mock_search_tool, \
-                patch('backend.agents.create_agent_info.prepare_prompt_templates') as mock_prepare_templates, \
-                patch('backend.agents.create_agent_info.get_model_by_model_id') as mock_get_model_by_id, \
+        with patch('management.services.agent.preparation.compiler.search_agent_info_by_agent_id') as mock_search_agent, \
+                patch('management.services.agent.preparation.compiler.query_sub_agent_relations') as mock_query_sub, \
+                patch('management.services.agent.preparation.compiler.create_tool_config_list') as mock_create_tools, \
+                patch('management.services.agent.preparation.compiler.get_agent_prompt_template') as mock_get_template, \
+                patch('management.services.agent.preparation.compiler.tenant_config_manager') as mock_tenant_config, \
+                patch('management.services.agent.preparation.compiler.build_memory_context') as mock_build_memory, \
+                patch('management.services.agent.preparation.compiler._prepare_runtime_memory',
+                      return_value=([], 'No relevant memories found.')) as mock_search_tool, \
+                patch('management.services.agent.preparation.inputs.prepare_prompt_templates') as mock_prepare_templates, \
+                patch('management.services.agent.preparation.compiler.get_model_by_model_id') as mock_get_model_by_id, \
                 patch.dict(sys.modules, {
-                    'services.memory_record_service': MagicMock(
+                    'management.services.memory.records': MagicMock(
                         _resolve_tenant_embedding_model_info=MagicMock(return_value=None),
                     ),
-                    'services.memory_context_service': MagicMock(
+                    'management.services.memory.context': MagicMock(
                         get_memory_context_service=MagicMock(
                             return_value=MagicMock(
                                 build_context=AsyncMock(return_value=types.SimpleNamespace(
@@ -2649,7 +2941,7 @@ class TestCreateAgentConfig:
                             )
                         ),
                     ),
-                    'services.memory_backend_adapter': MagicMock(
+                    'management.services.memory.provider': MagicMock(
                         build_memory_service_for_agent=MagicMock(return_value=None),
                     ),
                 }):
@@ -2658,9 +2950,7 @@ class TestCreateAgentConfig:
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": [123],
                 "provide_run_summary": True
@@ -2686,9 +2976,6 @@ class TestCreateAgentConfig:
                 user_id="user_1",
                 agent_id="agent_1"
             )
-            mock_search_tool.return_value.forward = MagicMock(
-                return_value="Found 1 result"
-            )
             mock_prepare_templates.return_value = {
                 "system_prompt": "populated_system_prompt"}
             mock_get_model_by_id.return_value = {"display_name": "test_model"}
@@ -2701,45 +2988,42 @@ class TestCreateAgentConfig:
                 "test query",
             )
 
-            # Verify that fixed search memory tool's forward was called
-            search_instance = mock_search_tool.return_value
-            search_instance.forward.assert_called_once_with("test query", 5)
+            mock_search_tool.assert_awaited_once()
+            assert mock_search_tool.await_args.kwargs["query"] == "test query"
 
     @pytest.mark.asyncio
     async def test_create_agent_config_memory_disabled_no_search(self):
         with patch(
-            "backend.agents.create_agent_info.search_agent_info_by_agent_id"
+            'management.services.agent.preparation.compiler.search_agent_info_by_agent_id'
         ) as mock_search_agent, \
             patch(
-                "backend.agents.create_agent_info.query_sub_agent_relations"
+                'management.services.agent.preparation.compiler.query_sub_agent_relations'
             ) as mock_query_sub, \
             patch(
-                "backend.agents.create_agent_info.create_tool_config_list"
+                'management.services.agent.preparation.compiler.create_tool_config_list'
             ) as mock_create_tools, \
             patch(
-                "backend.agents.create_agent_info.get_agent_prompt_template"
+                'management.services.agent.preparation.compiler.get_agent_prompt_template'
             ) as mock_get_template, \
             patch(
-                "backend.agents.create_agent_info.tenant_config_manager"
+                'management.services.agent.preparation.compiler.tenant_config_manager'
             ) as mock_tenant_config, \
             patch(
-                "backend.agents.create_agent_info.build_memory_context"
+                'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory, \
             patch(
-                "backend.agents.create_agent_info.get_model_by_model_id"
+                'management.services.agent.preparation.compiler.get_model_by_model_id'
             ) as mock_get_model_by_id, \
             patch(
-                "backend.agents.create_agent_info._create_fixed_search_memory_tool"
+                'management.services.agent.preparation.compiler._create_fixed_search_memory_tool'
             ) as mock_search_tool, \
             patch(
-                "backend.agents.create_agent_info.prepare_prompt_templates"
+                'management.services.agent.preparation.inputs.prepare_prompt_templates'
             ) as mock_prepare_templates:
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": [123],
                 "provide_run_summary": True,
@@ -2789,23 +3073,21 @@ class TestCreateAgentConfig:
     @pytest.mark.asyncio
     async def test_create_agent_config_model_id_none(self):
         """Test case for creating agent configuration when model_id is None"""
-        with patch('backend.agents.create_agent_info.search_agent_info_by_agent_id') as mock_search_agent, \
-                patch('backend.agents.create_agent_info.query_sub_agent_relations') as mock_query_sub, \
-                patch('backend.agents.create_agent_info.create_tool_config_list') as mock_create_tools, \
-                patch('backend.agents.create_agent_info.get_agent_prompt_template') as mock_get_template, \
-                patch('backend.agents.create_agent_info.tenant_config_manager') as mock_tenant_config, \
-                patch('backend.agents.create_agent_info.build_memory_context') as mock_build_memory, \
-                patch('backend.agents.create_agent_info.AgentConfig') as mock_agent_config, \
-                patch('backend.agents.create_agent_info.prepare_prompt_templates') as mock_prepare_templates, \
-                patch('backend.agents.create_agent_info.get_model_by_model_id') as mock_get_model_by_id:
+        with patch('management.services.agent.preparation.compiler.search_agent_info_by_agent_id') as mock_search_agent, \
+                patch('management.services.agent.preparation.compiler.query_sub_agent_relations') as mock_query_sub, \
+                patch('management.services.agent.preparation.compiler.create_tool_config_list') as mock_create_tools, \
+                patch('management.services.agent.preparation.compiler.get_agent_prompt_template') as mock_get_template, \
+                patch('management.services.agent.preparation.compiler.tenant_config_manager') as mock_tenant_config, \
+                patch('management.services.agent.preparation.compiler.build_memory_context') as mock_build_memory, \
+                patch('management.services.agent.preparation.compiler.AgentConfig') as mock_agent_config, \
+                patch('management.services.agent.preparation.inputs.prepare_prompt_templates') as mock_prepare_templates, \
+                patch('management.services.agent.preparation.compiler.get_model_by_model_id') as mock_get_model_by_id:
 
             # Set mock return values
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": None,  # Test None case
                 "provide_run_summary": True
@@ -2814,6 +3096,8 @@ class TestCreateAgentConfig:
             mock_create_tools.return_value = []
             mock_get_template.return_value = {
                 "system_prompt": "{{duty}} {{constraint}} {{few_shots}}"}
+            mock_tenant_config.get_model_config.return_value = {
+                "model_name": "default", "model_factory": "openai", "context_window_tokens": 32768}
             mock_tenant_config.get_app_config.side_effect = [
                 "TestApp", "Test Description"]
             mock_build_memory.return_value = Mock(
@@ -2833,21 +3117,23 @@ class TestCreateAgentConfig:
                 name="test_agent",
                 display_name=None,
                 description="test description",
-                prompt_templates={"system_prompt": "populated_system_prompt"},
+                prompt_templates=ANY,
                 tools=ANY,
                 max_steps=5,
                 requested_output_tokens=None,
                 model_name="main_model",
                 provide_run_summary=True,
                 allow_chat_metadata=False,
+                worker_agents=[],
                 enable_protocol_repair_retry=False,
-                managed_agents=[],
                 external_a2a_agents=[],
                 context_manager_config=ANY,
                 context_items=ANY,
+                prompt_tool_policy_snapshot=ANY,
                 pre_run_tool_events=ANY,
-                capacity_snapshot=None,
-                context_budget_snapshot=None,
+                automatic_memory_enabled=False,
+                capacity_snapshot=ANY,
+                context_budget_snapshot=ANY,
                 verification_config=ANY,
                 enable_planning=ANY
             )
@@ -2870,40 +3156,42 @@ class TestCreateAgentConfig:
         )
 
         with (
+            patch('management.services.agent.preparation.compiler.get_model_by_model_id', return_value={
+                "model_name": "selected", "display_name": "selected", "model_factory": "openai", "context_window_tokens": 32768}),
             patch(
-                "backend.agents.create_agent_info.search_agent_info_by_agent_id"
+                'management.services.agent.preparation.compiler.search_agent_info_by_agent_id'
             ) as mock_search_agent,
             patch(
-                "backend.agents.create_agent_info.query_sub_agent_relations"
+                'management.services.agent.preparation.compiler.query_sub_agent_relations'
             ) as mock_query_sub,
             patch(
-                "backend.agents.create_agent_info.create_tool_config_list"
+                'management.services.agent.preparation.compiler.create_tool_config_list'
             ) as mock_create_tools,
             patch(
-                "backend.agents.create_agent_info.get_agent_prompt_template"
+                'management.services.agent.preparation.compiler.get_agent_prompt_template'
             ) as mock_get_template,
             patch(
-                "backend.agents.create_agent_info.tenant_config_manager"
+                'management.services.agent.preparation.compiler.tenant_config_manager'
             ) as mock_tenant_config,
             patch(
-                "backend.agents.create_agent_info.build_memory_context"
+                'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                "backend.agents.create_agent_info._create_fixed_search_memory_tool"
+                'management.services.agent.preparation.compiler._create_fixed_search_memory_tool'
             ) as mock_search_tool,
             patch(
-                "backend.agents.create_agent_info.prepare_prompt_templates"
+                'management.services.agent.preparation.inputs.prepare_prompt_templates'
             ) as mock_prepare_templates,
             patch(
-                "backend.agents.create_agent_info.logger"
+                'management.services.agent.preparation.compiler.logger'
             ) as mock_logger,
             patch.dict(sys.modules, {
                 'services': services_pkg,
                 'management.services.skill.service': skill_service_mod,
-                'services.memory_record_service': MagicMock(
+                'management.services.memory.records': MagicMock(
                     _resolve_tenant_embedding_model_info=MagicMock(return_value=None),
                 ),
-                'services.memory_context_service': MagicMock(
+                'management.services.memory.context': MagicMock(
                     get_memory_context_service=MagicMock(
                         return_value=MagicMock(
                             build_context=AsyncMock(return_value=types.SimpleNamespace(
@@ -2913,7 +3201,7 @@ class TestCreateAgentConfig:
                         )
                     ),
                 ),
-                'services.memory_backend_adapter': MagicMock(
+                'management.services.memory.provider': MagicMock(
                     build_memory_service_for_agent=MagicMock(return_value=None),
                 ),
             }),
@@ -2921,9 +3209,7 @@ class TestCreateAgentConfig:
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": [123],
                 "provide_run_summary": True,
@@ -2933,6 +3219,8 @@ class TestCreateAgentConfig:
             mock_get_template.return_value = {
                 "system_prompt": "{{duty}} {{constraint}} {{few_shots}}"
             }
+            mock_tenant_config.get_model_config.return_value = {
+                "model_name": "default", "model_factory": "openai", "context_window_tokens": 32768}
             mock_tenant_config.get_app_config.side_effect = [
                 "TestApp",
                 "Test Description",
@@ -2951,7 +3239,7 @@ class TestCreateAgentConfig:
                 agent_id="agent_1",
             )
 
-            mock_search_tool.return_value.forward.side_effect = Exception("boom")
+            mock_build_memory.side_effect = RuntimeError("policy unavailable")
             mock_prepare_templates.return_value = {
                 "system_prompt": "populated_system_prompt"
             }
@@ -2966,59 +3254,52 @@ class TestCreateAgentConfig:
                 allow_memory_search=True,
             )
 
-            mock_logger.error.assert_called_once()
-            error_message = mock_logger.error.call_args[0][0]
-            assert "Failed to load memory tools" in error_message
+            mock_search_tool.assert_not_called()
+            mock_build_memory.assert_called_once_with("user_1", "tenant_1", "agent_1")
 
     @pytest.mark.asyncio
     async def test_create_agent_config_memory_levels_agent_share_never(self):
-        """Verify that with ``agent_share_option='never'`` the agent-level
-        memory search is still executed via the fixed search tool.
-
-        The legacy ``search_memory_in_levels`` multi-level fan-out has been
-        removed; the new code path always uses a single
-        ``_create_fixed_search_memory_tool`` instance whose ``forward`` is
-        invoked once during agent preparation.
-        """
+        """Private sharing retains the user's automatic retrieval."""
         with (
             patch(
-                "backend.agents.create_agent_info.search_agent_info_by_agent_id"
+                'management.services.agent.preparation.compiler.search_agent_info_by_agent_id'
             ) as mock_search_agent,
             patch(
-                "backend.agents.create_agent_info.query_sub_agent_relations"
+                'management.services.agent.preparation.compiler.query_sub_agent_relations'
             ) as mock_query_sub,
             patch(
-                "backend.agents.create_agent_info.create_tool_config_list"
+                'management.services.agent.preparation.compiler.create_tool_config_list'
             ) as mock_create_tools,
             patch(
-                "backend.agents.create_agent_info.get_agent_prompt_template"
+                'management.services.agent.preparation.compiler.get_agent_prompt_template'
             ) as mock_get_template,
             patch(
-                "backend.agents.create_agent_info.tenant_config_manager"
+                'management.services.agent.preparation.compiler.tenant_config_manager'
             ) as mock_tenant_config,
             patch(
-                "backend.agents.create_agent_info.build_memory_context"
+                'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                "backend.agents.create_agent_info._create_fixed_search_memory_tool"
+                'management.services.agent.preparation.compiler._prepare_runtime_memory',
+                return_value=([], 'No relevant memories found.')
             ) as mock_search_tool,
             patch(
-                "backend.agents.create_agent_info.prepare_prompt_templates"
+                'management.services.agent.preparation.inputs.prepare_prompt_templates'
             ) as mock_prepare_templates,
             patch(
-                "backend.agents.create_agent_info.get_model_by_model_id"
+                'management.services.agent.preparation.compiler.get_model_by_model_id'
             ) as mock_get_model_by_id,
             patch(
-                "backend.agents.create_agent_info._get_skills_for_template"
+                'management.services.agent.preparation.compiler._get_skills_for_template'
             ) as mock_get_skills,
             patch(
-                "backend.agents.create_agent_info._get_skill_script_tools"
+                'management.services.agent.preparation.compiler._get_skill_script_tools'
             ) as mock_get_skill_tools,
             patch.dict(sys.modules, {
-                'services.memory_record_service': MagicMock(
+                'management.services.memory.records': MagicMock(
                     _resolve_tenant_embedding_model_info=MagicMock(return_value=None),
                 ),
-                'services.memory_context_service': MagicMock(
+                'management.services.memory.context': MagicMock(
                     get_memory_context_service=MagicMock(
                         return_value=MagicMock(
                             build_context=AsyncMock(return_value=types.SimpleNamespace(
@@ -3028,7 +3309,7 @@ class TestCreateAgentConfig:
                         )
                     ),
                 ),
-                'services.memory_backend_adapter': MagicMock(
+                'management.services.memory.provider': MagicMock(
                     build_memory_service_for_agent=MagicMock(return_value=None),
                 ),
             }),
@@ -3036,9 +3317,7 @@ class TestCreateAgentConfig:
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": [123],
                 "provide_run_summary": True,
@@ -3064,7 +3343,6 @@ class TestCreateAgentConfig:
                 user_id="user_1",
                 agent_id="agent_1",
             )
-            mock_search_tool.return_value.forward = MagicMock(return_value="")
             mock_prepare_templates.return_value = {
                 "system_prompt": "populated_system_prompt"
             }
@@ -3081,56 +3359,52 @@ class TestCreateAgentConfig:
                 allow_memory_search=True,
             )
 
-            # Fixed search memory tool should have been invoked exactly once.
-            mock_search_tool.assert_called_once()
-            search_instance = mock_search_tool.return_value
-            search_instance.forward.assert_called_once_with("test query", 5)
+            mock_search_tool.assert_awaited_once()
+            assert mock_search_tool.await_args.kwargs["query"] == "test query"
 
     @pytest.mark.asyncio
     async def test_create_agent_config_memory_levels_disable_agent(self):
-        """Verify that with ``disable_agent_ids`` containing the agent id the
-        fixed search memory tool is still invoked (its level filtering is
-        now performed inside the service).
-        """
+        """The personal Agent deny list prevents automatic retrieval."""
         with (
             patch(
-                "backend.agents.create_agent_info.search_agent_info_by_agent_id"
+                'management.services.agent.preparation.compiler.search_agent_info_by_agent_id'
             ) as mock_search_agent,
             patch(
-                "backend.agents.create_agent_info.query_sub_agent_relations"
+                'management.services.agent.preparation.compiler.query_sub_agent_relations'
             ) as mock_query_sub,
             patch(
-                "backend.agents.create_agent_info.create_tool_config_list"
+                'management.services.agent.preparation.compiler.create_tool_config_list'
             ) as mock_create_tools,
             patch(
-                "backend.agents.create_agent_info.get_agent_prompt_template"
+                'management.services.agent.preparation.compiler.get_agent_prompt_template'
             ) as mock_get_template,
             patch(
-                "backend.agents.create_agent_info.tenant_config_manager"
+                'management.services.agent.preparation.compiler.tenant_config_manager'
             ) as mock_tenant_config,
             patch(
-                "backend.agents.create_agent_info.build_memory_context"
+                'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                "backend.agents.create_agent_info._create_fixed_search_memory_tool"
+                'management.services.agent.preparation.compiler._prepare_runtime_memory',
+                return_value=([], 'No relevant memories found.')
             ) as mock_search_tool,
             patch(
-                "backend.agents.create_agent_info.prepare_prompt_templates"
+                'management.services.agent.preparation.inputs.prepare_prompt_templates'
             ) as mock_prepare_templates,
             patch(
-                "backend.agents.create_agent_info.get_model_by_model_id"
+                'management.services.agent.preparation.compiler.get_model_by_model_id'
             ) as mock_get_model_by_id,
             patch(
-                "backend.agents.create_agent_info._get_skills_for_template"
+                'management.services.agent.preparation.compiler._get_skills_for_template'
             ) as mock_get_skills,
             patch(
-                "backend.agents.create_agent_info._get_skill_script_tools"
+                'management.services.agent.preparation.compiler._get_skill_script_tools'
             ) as mock_get_skill_tools,
             patch.dict(sys.modules, {
-                'services.memory_record_service': MagicMock(
+                'management.services.memory.records': MagicMock(
                     _resolve_tenant_embedding_model_info=MagicMock(return_value=None),
                 ),
-                'services.memory_context_service': MagicMock(
+                'management.services.memory.context': MagicMock(
                     get_memory_context_service=MagicMock(
                         return_value=MagicMock(
                             build_context=AsyncMock(return_value=types.SimpleNamespace(
@@ -3140,7 +3414,7 @@ class TestCreateAgentConfig:
                         )
                     ),
                 ),
-                'services.memory_backend_adapter': MagicMock(
+                'management.services.memory.provider': MagicMock(
                     build_memory_service_for_agent=MagicMock(return_value=None),
                 ),
             }),
@@ -3148,9 +3422,7 @@ class TestCreateAgentConfig:
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": [123],
                 "provide_run_summary": True,
@@ -3176,7 +3448,6 @@ class TestCreateAgentConfig:
                 user_id="user_1",
                 agent_id="agent_1",
             )
-            mock_search_tool.return_value.forward = MagicMock(return_value="")
             mock_prepare_templates.return_value = {
                 "system_prompt": "populated_system_prompt"
             }
@@ -3193,55 +3464,51 @@ class TestCreateAgentConfig:
                 allow_memory_search=True,
             )
 
-            mock_search_tool.assert_called_once()
-            search_instance = mock_search_tool.return_value
-            search_instance.forward.assert_called_once_with("test query", 5)
+            mock_search_tool.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_create_agent_config_memory_levels_disable_user_agent(self):
-        """Verify that with ``disable_user_agent_ids`` containing the agent id
-        the fixed search memory tool is still invoked (per-level disable
-        checks are now performed inside the service).
-        """
+        """The personal Agent deny list prevents automatic retrieval."""
         with (
             patch(
-                "backend.agents.create_agent_info.search_agent_info_by_agent_id"
+                'management.services.agent.preparation.compiler.search_agent_info_by_agent_id'
             ) as mock_search_agent,
             patch(
-                "backend.agents.create_agent_info.query_sub_agent_relations"
+                'management.services.agent.preparation.compiler.query_sub_agent_relations'
             ) as mock_query_sub,
             patch(
-                "backend.agents.create_agent_info.create_tool_config_list"
+                'management.services.agent.preparation.compiler.create_tool_config_list'
             ) as mock_create_tools,
             patch(
-                "backend.agents.create_agent_info.get_agent_prompt_template"
+                'management.services.agent.preparation.compiler.get_agent_prompt_template'
             ) as mock_get_template,
             patch(
-                "backend.agents.create_agent_info.tenant_config_manager"
+                'management.services.agent.preparation.compiler.tenant_config_manager'
             ) as mock_tenant_config,
             patch(
-                "backend.agents.create_agent_info.build_memory_context"
+                'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                "backend.agents.create_agent_info._create_fixed_search_memory_tool"
+                'management.services.agent.preparation.compiler._prepare_runtime_memory',
+                return_value=([], 'No relevant memories found.')
             ) as mock_search_tool,
             patch(
-                "backend.agents.create_agent_info.prepare_prompt_templates"
+                'management.services.agent.preparation.inputs.prepare_prompt_templates'
             ) as mock_prepare_templates,
             patch(
-                "backend.agents.create_agent_info.get_model_by_model_id"
+                'management.services.agent.preparation.compiler.get_model_by_model_id'
             ) as mock_get_model_by_id,
             patch(
-                "backend.agents.create_agent_info._get_skills_for_template"
+                'management.services.agent.preparation.compiler._get_skills_for_template'
             ) as mock_get_skills,
             patch(
-                "backend.agents.create_agent_info._get_skill_script_tools"
+                'management.services.agent.preparation.compiler._get_skill_script_tools'
             ) as mock_get_skill_tools,
             patch.dict(sys.modules, {
-                'services.memory_record_service': MagicMock(
+                'management.services.memory.records': MagicMock(
                     _resolve_tenant_embedding_model_info=MagicMock(return_value=None),
                 ),
-                'services.memory_context_service': MagicMock(
+                'management.services.memory.context': MagicMock(
                     get_memory_context_service=MagicMock(
                         return_value=MagicMock(
                             build_context=AsyncMock(return_value=types.SimpleNamespace(
@@ -3251,7 +3518,7 @@ class TestCreateAgentConfig:
                         )
                     ),
                 ),
-                'services.memory_backend_adapter': MagicMock(
+                'management.services.memory.provider': MagicMock(
                     build_memory_service_for_agent=MagicMock(return_value=None),
                 ),
             }),
@@ -3259,9 +3526,7 @@ class TestCreateAgentConfig:
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": [123],
                 "provide_run_summary": True,
@@ -3287,7 +3552,6 @@ class TestCreateAgentConfig:
                 user_id="user_1",
                 agent_id="agent_1",
             )
-            mock_search_tool.return_value.forward = MagicMock(return_value="")
             mock_prepare_templates.return_value = {
                 "system_prompt": "populated_system_prompt"
             }
@@ -3304,59 +3568,55 @@ class TestCreateAgentConfig:
                 allow_memory_search=True,
             )
 
-            mock_search_tool.assert_called_once()
-            search_instance = mock_search_tool.return_value
-            search_instance.forward.assert_called_once_with("test query", 5)
+            mock_search_tool.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_create_agent_config_with_knowledge_base_summary_filtering(self):
         with (
             patch(
-                "backend.agents.create_agent_info.search_agent_info_by_agent_id"
+                'management.services.agent.preparation.compiler.search_agent_info_by_agent_id'
             ) as mock_search_agent,
             patch(
-                "backend.agents.create_agent_info.query_sub_agent_relations"
+                'management.services.agent.preparation.compiler.query_sub_agent_relations'
             ) as mock_query_sub,
             patch(
-                "backend.agents.create_agent_info.create_tool_config_list"
+                'management.services.agent.preparation.compiler.create_tool_config_list'
             ) as mock_create_tools,
             patch(
-                "backend.agents.create_agent_info.get_agent_prompt_template"
+                'management.services.agent.preparation.compiler.get_agent_prompt_template'
             ) as mock_get_template,
             patch(
-                "backend.agents.create_agent_info.tenant_config_manager"
+                'management.services.agent.preparation.compiler.tenant_config_manager'
             ) as mock_tenant_config,
             patch(
-                "backend.agents.create_agent_info.build_memory_context"
+                'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                "backend.agents.create_agent_info.ElasticSearchService"
+                'management.services.agent.preparation.resources.ElasticSearchService'
             ) as mock_es_service,
             patch(
-                "backend.agents.create_agent_info.logger"
+                'management.services.agent.preparation.resources.logger'
             ) as mock_logger,
             patch(
-                "backend.agents.create_agent_info.prepare_prompt_templates"
+                'management.services.agent.preparation.inputs.prepare_prompt_templates'
             ) as mock_prepare_templates,
             patch(
-                "backend.agents.create_agent_info.get_model_by_model_id"
+                'management.services.agent.preparation.compiler.get_model_by_model_id'
             ) as mock_get_model_by_id,
             patch(
-                "backend.agents.create_agent_info._get_skills_for_template"
+                'management.services.agent.preparation.compiler._get_skills_for_template'
             ) as mock_get_skills,
             patch(
-                "backend.agents.create_agent_info._get_skill_script_tools"
+                'management.services.agent.preparation.compiler._get_skill_script_tools'
             ) as mock_get_skill_tools,
             patch(
-                "backend.agents.create_agent_info.get_knowledge_name_map_by_index_names"
+                'management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names'
             ) as mock_get_knowledge_name_map,
         ):
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": [123],
                 "provide_run_summary": True,
@@ -3417,8 +3677,9 @@ class TestCreateAgentConfig:
                 "zh",
                 "test query",
                 runtime_knowledge_context={
-                    "policy": "scope policy",
-                    "resources": "selected resources",
+                    "scope": {"local_capable": True, "aidp_capable": False,
+                              "local_disabled": False, "aidp_disabled": False,
+                              "local_display_names": ["selected resources"], "aidp_display_names": []},
                 },
             )
 
@@ -3429,16 +3690,13 @@ class TestCreateAgentConfig:
             mock_logger.warning.assert_called_once()
             assert "idx_b" in mock_logger.warning.call_args[0][0]
 
-            mock_prepare_templates.assert_called_once()
-            assert create_agent_info_module.build_context_inputs.call_args.kwargs[
-                "knowledge_base_summary"
-            ] == "**idx_a**: AAA\n\n"
-            assert create_agent_info_module.build_context_inputs.call_args.kwargs[
-                "knowledge_scope_policy"
-            ] == "scope policy"
-            assert create_agent_info_module.build_context_inputs.call_args.kwargs[
-                "knowledge_scope_resources"
-            ] == "selected resources"
+            mock_prepare_templates.assert_not_called()
+            assert preparation_compiler.build_context_inputs.call_args.kwargs[
+                "knowledge_base_summaries"
+            ] == [{"index_name": "idx_a", "display_name": "idx_a", "summary": "AAA"}]
+            assert preparation_compiler.build_context_inputs.call_args.kwargs[
+                "knowledge_scope"
+            ]["local_display_names"] == ["selected resources"]
 
             # Ensure only the first KnowledgeBaseSearchTool is processed.
             assert "idx_c" not in str(mock_es_instance.get_summary.call_args_list)
@@ -3457,23 +3715,21 @@ class TestCreateAgentConfig:
         )
 
         with patch(
-            "backend.agents.create_agent_info.ElasticSearchService"
+            'management.services.agent.preparation.resources.ElasticSearchService'
         ) as mock_es_service:
             mock_es_service.return_value.get_summary.return_value = {
                 "summary": "Selected summary"
             }
-            summary, kb_ids = (
-                create_agent_info_module._build_effective_knowledge_base_summary(
+            summaries, no_indexes = (
+                resource_preparation._build_effective_knowledge_base_summary(
                     [kb_tool],
-                    "en",
                     include_empty_message=False,
                 )
             )
 
-        assert summary == (
-            "**Selected Knowledge Base**: Selected summary\n\n"
-        )
-        assert kb_ids == ["selected-index"]
+        assert summaries == [{"index_name": "selected-index", "display_name": "Selected Knowledge Base",
+                              "summary": "Selected summary"}]
+        assert no_indexes is False
         mock_es_service.return_value.get_summary.assert_called_once_with(
             index_name="selected-index"
         )
@@ -3493,21 +3749,21 @@ class TestCreateAgentConfig:
         )
 
         with patch(
-            "backend.agents.create_agent_info.ElasticSearchService"
+            'management.services.agent.preparation.resources.ElasticSearchService'
         ) as mock_es_service:
             mock_es_service.return_value.get_summary.return_value = {
                 "summary": "Allowed summary"
             }
-            summary, kb_ids = (
-                create_agent_info_module._build_effective_knowledge_base_summary(
+            summaries, no_indexes = (
+                resource_preparation._build_effective_knowledge_base_summary(
                     [kb_tool],
-                    "en",
                     include_empty_message=False,
                 )
             )
 
-        assert summary == "**Allowed Knowledge Base**: Allowed summary\n\n"
-        assert kb_ids == ["allowed-index"]
+        assert summaries == [{"index_name": "allowed-index", "display_name": "Allowed Knowledge Base",
+                              "summary": "Allowed summary"}]
+        assert no_indexes is False
         mock_es_service.return_value.get_summary.assert_called_once_with(
             index_name="allowed-index"
         )
@@ -3521,18 +3777,17 @@ class TestCreateAgentConfig:
         )
 
         with patch(
-            "backend.agents.create_agent_info.ElasticSearchService"
+            'management.services.agent.preparation.resources.ElasticSearchService'
         ) as mock_es_service:
-            summary, kb_ids = (
-                create_agent_info_module._build_effective_knowledge_base_summary(
+            summaries, no_indexes = (
+                resource_preparation._build_effective_knowledge_base_summary(
                     [kb_tool],
-                    "en",
                     include_empty_message=False,
                 )
             )
 
-        assert summary == ""
-        assert kb_ids == []
+        assert summaries == []
+        assert no_indexes is False
         mock_es_service.assert_not_called()
 
     @pytest.mark.asyncio
@@ -3545,48 +3800,46 @@ class TestCreateAgentConfig:
         """
         with (
             patch(
-                "backend.agents.create_agent_info.search_agent_info_by_agent_id"
+                'management.services.agent.preparation.compiler.search_agent_info_by_agent_id'
             ) as mock_search_agent,
             patch(
-                "backend.agents.create_agent_info.query_sub_agent_relations"
+                'management.services.agent.preparation.compiler.query_sub_agent_relations'
             ) as mock_query_sub,
             patch(
-                "backend.agents.create_agent_info.create_tool_config_list"
+                'management.services.agent.preparation.compiler.create_tool_config_list'
             ) as mock_create_tools,
             patch(
-                "backend.agents.create_agent_info.get_agent_prompt_template"
+                'management.services.agent.preparation.compiler.get_agent_prompt_template'
             ) as mock_get_template,
             patch(
-                "backend.agents.create_agent_info.tenant_config_manager"
+                'management.services.agent.preparation.compiler.tenant_config_manager'
             ) as mock_tenant_config,
             patch(
-                "backend.agents.create_agent_info.build_memory_context"
+                'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                "backend.agents.create_agent_info.ElasticSearchService"
+                'management.services.agent.preparation.resources.ElasticSearchService'
             ) as mock_es_service,
             patch(
-                "backend.agents.create_agent_info.prepare_prompt_templates"
+                'management.services.agent.preparation.inputs.prepare_prompt_templates'
             ) as mock_prepare_templates,
             patch(
-                "backend.agents.create_agent_info.get_model_by_model_id"
+                'management.services.agent.preparation.compiler.get_model_by_model_id'
             ) as mock_get_model_by_id,
             patch(
-                "backend.agents.create_agent_info._get_skills_for_template"
+                'management.services.agent.preparation.compiler._get_skills_for_template'
             ) as mock_get_skills,
             patch(
-                "backend.agents.create_agent_info._get_skill_script_tools"
+                'management.services.agent.preparation.compiler._get_skill_script_tools'
             ) as mock_get_skill_tools,
             patch(
-                "backend.agents.create_agent_info.get_knowledge_name_map_by_index_names"
+                'management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names'
             ) as mock_get_knowledge_name_map,
         ):
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": [123],
                 "provide_run_summary": True,
@@ -3641,14 +3894,12 @@ class TestCreateAgentConfig:
             mock_get_knowledge_name_map.assert_not_called()
 
             # Verify the SDK context component uses display names from metadata.
-            mock_prepare_templates.assert_called_once()
-            knowledge_summary = create_agent_info_module.build_context_inputs.call_args.kwargs[
-                "knowledge_base_summary"
+            mock_prepare_templates.assert_not_called()
+            knowledge_summary = preparation_compiler.build_context_inputs.call_args.kwargs[
+                "knowledge_base_summaries"
             ]
-            assert "**Custom Name 1**" in knowledge_summary
-            assert "**Custom Name 2**" in knowledge_summary
-            assert "idx1" not in knowledge_summary
-            assert "idx2" not in knowledge_summary
+            assert [item["display_name"] for item in knowledge_summary] == ["Custom Name 1", "Custom Name 2"]
+            assert [item["index_name"] for item in knowledge_summary] == ["idx1", "idx2"]
 
     @pytest.mark.asyncio
     async def test_create_agent_config_metadata_without_index_name_to_display_map(self):
@@ -3659,48 +3910,46 @@ class TestCreateAgentConfig:
         """
         with (
             patch(
-                "backend.agents.create_agent_info.search_agent_info_by_agent_id"
+                'management.services.agent.preparation.compiler.search_agent_info_by_agent_id'
             ) as mock_search_agent,
             patch(
-                "backend.agents.create_agent_info.query_sub_agent_relations"
+                'management.services.agent.preparation.compiler.query_sub_agent_relations'
             ) as mock_query_sub,
             patch(
-                "backend.agents.create_agent_info.create_tool_config_list"
+                'management.services.agent.preparation.compiler.create_tool_config_list'
             ) as mock_create_tools,
             patch(
-                "backend.agents.create_agent_info.get_agent_prompt_template"
+                'management.services.agent.preparation.compiler.get_agent_prompt_template'
             ) as mock_get_template,
             patch(
-                "backend.agents.create_agent_info.tenant_config_manager"
+                'management.services.agent.preparation.compiler.tenant_config_manager'
             ) as mock_tenant_config,
             patch(
-                "backend.agents.create_agent_info.build_memory_context"
+                'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                "backend.agents.create_agent_info.ElasticSearchService"
+                'management.services.agent.preparation.resources.ElasticSearchService'
             ) as mock_es_service,
             patch(
-                "backend.agents.create_agent_info.prepare_prompt_templates"
+                'management.services.agent.preparation.inputs.prepare_prompt_templates'
             ) as mock_prepare_templates,
             patch(
-                "backend.agents.create_agent_info.get_model_by_model_id"
+                'management.services.agent.preparation.compiler.get_model_by_model_id'
             ) as mock_get_model_by_id,
             patch(
-                "backend.agents.create_agent_info._get_skills_for_template"
+                'management.services.agent.preparation.compiler._get_skills_for_template'
             ) as mock_get_skills,
             patch(
-                "backend.agents.create_agent_info._get_skill_script_tools"
+                'management.services.agent.preparation.compiler._get_skill_script_tools'
             ) as mock_get_skill_tools,
             patch(
-                "backend.agents.create_agent_info.get_knowledge_name_map_by_index_names"
+                'management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names'
             ) as mock_get_knowledge_name_map,
         ):
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": [123],
                 "provide_run_summary": True,
@@ -3741,59 +3990,50 @@ class TestCreateAgentConfig:
 
             # When metadata is empty, it should fall back to using index_name
             # as the display_name (no mapping available)
-            mock_prepare_templates.assert_called_once()
-            knowledge_summary = create_agent_info_module.build_context_inputs.call_args.kwargs[
-                "knowledge_base_summary"
+            mock_prepare_templates.assert_not_called()
+            knowledge_summary = preparation_compiler.build_context_inputs.call_args.kwargs[
+                "knowledge_base_summaries"
             ]
-            assert "**idx1**" in knowledge_summary
-            assert "**idx2**" in knowledge_summary
+            assert [item["display_name"] for item in knowledge_summary] == ["idx1", "idx2"]
 
-    @pytest.mark.parametrize(
-        "language,expected_message",
-        [
-            ("zh", "当前没有可用的知识库索引。\n"),
-            ("en", "No knowledge base indexes are currently available.\n"),
-        ],
-    )
+    @pytest.mark.parametrize("language", ["zh", "en"])
     @pytest.mark.asyncio
     async def test_create_agent_config_knowledge_base_summary_no_indexes_message(
-        self, language, expected_message
+        self, language
     ):
         with (
             patch(
-                "backend.agents.create_agent_info.search_agent_info_by_agent_id"
+                'management.services.agent.preparation.compiler.search_agent_info_by_agent_id'
             ) as mock_search_agent,
             patch(
-                "backend.agents.create_agent_info.query_sub_agent_relations"
+                'management.services.agent.preparation.compiler.query_sub_agent_relations'
             ) as mock_query_sub,
             patch(
-                "backend.agents.create_agent_info.create_tool_config_list"
+                'management.services.agent.preparation.compiler.create_tool_config_list'
             ) as mock_create_tools,
             patch(
-                "backend.agents.create_agent_info.get_agent_prompt_template"
+                'management.services.agent.preparation.compiler.get_agent_prompt_template'
             ) as mock_get_template,
             patch(
-                "backend.agents.create_agent_info.tenant_config_manager"
+                'management.services.agent.preparation.compiler.tenant_config_manager'
             ) as mock_tenant_config,
             patch(
-                "backend.agents.create_agent_info.build_memory_context"
+                'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                "backend.agents.create_agent_info.ElasticSearchService"
+                'management.services.agent.preparation.resources.ElasticSearchService'
             ) as mock_es_service,
             patch(
-                "backend.agents.create_agent_info.prepare_prompt_templates"
+                'management.services.agent.preparation.inputs.prepare_prompt_templates'
             ) as mock_prepare_templates,
             patch(
-                "backend.agents.create_agent_info.get_model_by_model_id"
+                'management.services.agent.preparation.compiler.get_model_by_model_id'
             ) as mock_get_model_by_id,
         ):
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": [123],
                 "provide_run_summary": True,
@@ -3823,31 +4063,29 @@ class TestCreateAgentConfig:
             )
 
             mock_es_service.assert_not_called()
-            assert create_agent_info_module.build_context_inputs.call_args.kwargs[
-                "knowledge_base_summary"
-            ] == expected_message
+            context_kwargs = preparation_compiler.build_context_inputs.call_args.kwargs
+            assert context_kwargs["knowledge_base_summaries"] == []
+            assert context_kwargs["knowledge_base_no_indexes"] is True
 
     @pytest.mark.asyncio
     async def test_create_agent_config_knowledge_base_summary_error(self):
         """Test case for error handling during knowledge base summary build"""
-        with patch('backend.agents.create_agent_info.search_agent_info_by_agent_id') as mock_search_agent, \
-                patch('backend.agents.create_agent_info.query_sub_agent_relations') as mock_query_sub, \
-                patch('backend.agents.create_agent_info.create_tool_config_list') as mock_create_tools, \
-                patch('backend.agents.create_agent_info.get_agent_prompt_template') as mock_get_template, \
-                patch('backend.agents.create_agent_info.tenant_config_manager') as mock_tenant_config, \
-                patch('backend.agents.create_agent_info.build_memory_context') as mock_build_memory, \
-                patch('backend.agents.create_agent_info.AgentConfig') as mock_agent_config, \
-                patch('backend.agents.create_agent_info.prepare_prompt_templates') as mock_prepare_templates, \
-                patch('backend.agents.create_agent_info.get_model_by_model_id') as mock_get_model_by_id, \
-                patch('backend.agents.create_agent_info.logger') as mock_logger:
+        with patch('management.services.agent.preparation.compiler.search_agent_info_by_agent_id') as mock_search_agent, \
+                patch('management.services.agent.preparation.compiler.query_sub_agent_relations') as mock_query_sub, \
+                patch('management.services.agent.preparation.compiler.create_tool_config_list') as mock_create_tools, \
+                patch('management.services.agent.preparation.compiler.get_agent_prompt_template') as mock_get_template, \
+                patch('management.services.agent.preparation.compiler.tenant_config_manager') as mock_tenant_config, \
+                patch('management.services.agent.preparation.compiler.build_memory_context') as mock_build_memory, \
+                patch('management.services.agent.preparation.compiler.AgentConfig') as mock_agent_config, \
+                patch('management.services.agent.preparation.inputs.prepare_prompt_templates') as mock_prepare_templates, \
+                patch('management.services.agent.preparation.compiler.get_model_by_model_id') as mock_get_model_by_id, \
+                patch('management.services.agent.preparation.resources.logger') as mock_logger:
 
             # Set mock return values
             mock_search_agent.return_value = {
                 "name": "test_agent",
                 "description": "test description",
-                "duty_prompt": "test duty",
-                "constraint_prompt": "test constraint",
-                "few_shots_prompt": "test few shots",
+                "prompt": "test duty",
                 "max_steps": 5,
                 "model_ids": [123],
                 "provide_run_summary": True
@@ -3856,7 +4094,7 @@ class TestCreateAgentConfig:
 
             # Create a tool that raises exception when accessing class_name
             mock_tool = MagicMock()
-            type(mock_tool).class_name = PropertyMock(side_effect=Exception("Test Error"))
+            type(mock_tool).class_name = PropertyMock(side_effect=["KnowledgeBaseSearchTool", Exception("Test Error")])
             mock_create_tools.return_value = [mock_tool]
 
             mock_get_template.return_value = {
@@ -3882,20 +4120,19 @@ class TestCreateAgentConfig:
         @pytest.mark.asyncio
         async def test_create_agent_config_includes_parallel_executor(self):
             """parallel_executor is always included as a system-managed tool."""
-            with patch('backend.agents.create_agent_info.search_agent_info_by_agent_id') as mock_search, \
-                    patch('backend.agents.create_agent_info.query_sub_agent_relations', return_value=[]), \
-                    patch('backend.agents.create_agent_info.create_tool_config_list', return_value=[]), \
-                    patch('backend.agents.create_agent_info.get_agent_prompt_template') as mock_get_template, \
-                    patch('backend.agents.create_agent_info.tenant_config_manager') as mock_tenant_config, \
-                    patch('backend.agents.create_agent_info.build_memory_context') as mock_build_memory, \
-                    patch('backend.agents.create_agent_info.AgentConfig') as mock_agent_config, \
-                    patch('backend.agents.create_agent_info.prepare_prompt_templates') as mock_prepare_templates, \
-                    patch('backend.agents.create_agent_info.get_model_by_model_id') as mock_get_model_by_id, \
-                    patch('backend.agents.create_agent_info._get_skills_for_template', return_value=[]):
+            with patch('management.services.agent.preparation.compiler.search_agent_info_by_agent_id') as mock_search, \
+                    patch('management.services.agent.preparation.compiler.query_sub_agent_relations', return_value=[]), \
+                    patch('management.services.agent.preparation.compiler.create_tool_config_list', return_value=[]), \
+                    patch('management.services.agent.preparation.compiler.get_agent_prompt_template') as mock_get_template, \
+                    patch('management.services.agent.preparation.compiler.tenant_config_manager') as mock_tenant_config, \
+                    patch('management.services.agent.preparation.compiler.build_memory_context') as mock_build_memory, \
+                    patch('management.services.agent.preparation.compiler.AgentConfig') as mock_agent_config, \
+                    patch('management.services.agent.preparation.inputs.prepare_prompt_templates') as mock_prepare_templates, \
+                    patch('management.services.agent.preparation.compiler.get_model_by_model_id') as mock_get_model_by_id, \
+                    patch('management.services.agent.preparation.compiler._get_skills_for_template', return_value=[]):
                 mock_search.return_value = {
                     "name": "test_agent", "description": "desc",
-                    "duty_prompt": "d", "constraint_prompt": "c",
-                    "few_shots_prompt": "f", "max_steps": 5,
+                    "prompt": "d", "max_steps": 5,
                     "model_ids": [123], "provide_run_summary": False,
                 }
                 mock_get_template.return_value = {"system_prompt": "{{duty}}"}
@@ -3916,19 +4153,18 @@ class TestCreateAgentConfig:
                 assert last_tool.class_name == "ParallelExecutorTool"
                 assert last_tool.source == "local"
 
-
 class TestCreateModelConfigList:
     """Tests for the create_model_config_list function"""
 
     def test_reasoning_helpers_filter_model_fields_and_resolve_effort(self):
-        module = create_agent_info_module
+        from nexent.core.model_service.compatibility import legacy_config as module
 
-        assert module._is_thinking_enabled(None) is False
-        assert module._is_thinking_enabled({"enable_thinking": True}) is True
-        assert module._is_thinking_enabled({"enable_thinking": False}) is False
-        assert module._is_thinking_enabled({"reasoning_effort": "high"}) is True
+        assert module.legacy_thinking_enabled(None) is False
+        assert module.legacy_thinking_enabled({"enable_thinking": True}) is True
+        assert module.legacy_thinking_enabled({"enable_thinking": False}) is False
+        assert module.legacy_thinking_enabled({"reasoning_effort": "high"}) is True
 
-        assert module._build_extra_body({
+        assert module.legacy_extra_body({
             "enable_thinking": True,
             "reasoning_effort": "high",
             "temperature": 0.2,
@@ -3936,26 +4172,26 @@ class TestCreateModelConfigList:
         }) == {"enable_thinking": True, "temperature": 0.2, "top_k": 4}
 
         supported = {"status": "supported", "levels": ["low", "high"], "default": "high"}
-        assert module._resolve_model_reasoning_effort(
+        assert module.legacy_reasoning_effort(
             {"enable_thinking": True, "reasoning_effort": "low"}, supported
         ) == "low"
-        assert module._resolve_model_reasoning_effort(
+        assert module.legacy_reasoning_effort(
             {"enable_thinking": True, "reasoning_effort": "medium"}, supported
         ) == "high"
-        assert module._resolve_model_reasoning_effort(
+        assert module.legacy_reasoning_effort(
             {"enable_thinking": True}, {"status": "supported", "levels": [], "default": None}
         ) is None
-        assert module._resolve_model_reasoning_effort(
+        assert module.legacy_reasoning_effort(
             {"enable_thinking": True}, {"status": "unsupported"}
         ) is None
-        assert module._resolve_model_reasoning_effort(
+        assert module.legacy_reasoning_effort(
             {"enable_thinking": True, "reasoning_effort": "high"},
             {"status": "unsupported"},
         ) == "high"
-        assert module._resolve_model_reasoning_effort(
+        assert module.legacy_reasoning_effort(
             {"enable_thinking": True, "reasoning_effort": "auto"}, supported
         ) is None
-        assert module._resolve_model_reasoning_effort(
+        assert module.legacy_reasoning_effort(
             {"enable_thinking": False, "reasoning_effort": "high"}, supported
         ) is None
 
@@ -3963,26 +4199,26 @@ class TestCreateModelConfigList:
             "status": "supported",
             "controls": [{"type": "budget_tokens", "min": 128, "max": 32768}],
         }
-        assert module._resolve_model_reasoning_budget(
+        assert module.legacy_reasoning_budget(
             {"enable_thinking": True, "reasoning_budget_tokens": 64},
             budget_capability,
         ) == 128
-        assert module._resolve_model_reasoning_budget(
+        assert module.legacy_reasoning_budget(
             {"enable_thinking": True, "reasoning_budget_tokens": 65536},
             budget_capability,
         ) == 32768
-        assert module._resolve_model_reasoning_budget(
+        assert module.legacy_reasoning_budget(
             {"enable_thinking": True, "reasoning_budget_tokens": 4096},
             {"status": "supported", "controls": []},
         ) == 4096
         for value in (True, 0, -1, "4096"):
-            assert module._resolve_model_reasoning_budget(
+            assert module.legacy_reasoning_budget(
                 {"enable_thinking": True, "reasoning_budget_tokens": value},
                 budget_capability,
             ) is None
 
     def test_reasoning_capability_resolver_delegates_to_catalog(self):
-        module = create_agent_info_module
+        module = model_bindings
         capability = {"status": "supported", "levels": ["low"], "default": "low"}
         loader = types.ModuleType("configs.model_catalog_loader")
         resolver = MagicMock(return_value=capability)
@@ -4003,15 +4239,16 @@ class TestCreateModelConfigList:
         )
 
     @pytest.mark.asyncio
-    async def test_create_model_config_list(self):
+    async def test_create_model_config_list(self, monkeypatch):
         """Test case for model configuration list creation"""
         # Reset mock call count before test
         mock_model_config.reset_mock()
+        monkeypatch.setattr("infrastructure.agent_model_config.ModelConfig", mock_model_config)
 
-        with patch('backend.agents.create_agent_info.get_model_records') as mock_get_records, \
-                patch('backend.agents.create_agent_info.tenant_config_manager') as mock_manager, \
-                patch('backend.agents.create_agent_info.get_model_name_from_config') as mock_get_model_name, \
-                patch('backend.agents.create_agent_info.add_repo_to_name') as mock_add_repo:
+        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
+                patch('infrastructure.agent_model_catalog.get_model_name_from_config') as mock_get_model_name, \
+                patch('infrastructure.agent_model_config.add_repo_to_name') as mock_add_repo:
 
             # Mock database records
             mock_get_records.return_value = [
@@ -4032,7 +4269,7 @@ class TestCreateModelConfigList:
             ]
 
             # Mock tenant config for main_model and sub_model
-            mock_manager.get_model_config.return_value = {
+            mock_manager.return_value = {
                 "api_key": "main_key",
                 "model_name": "main_model",
                 "base_url": "http://main.url"
@@ -4051,8 +4288,7 @@ class TestCreateModelConfigList:
             mock_get_records.assert_called_once_with({"model_type": "llm"}, "tenant_1")
 
             # Verify tenant_config_manager was called for default models
-            mock_manager.get_model_config.assert_called_once_with(
-                key=MODEL_CONFIG_MAPPING["llm"], tenant_id="tenant_1")
+            mock_manager.assert_called_once_with("tenant_1", "llm")
 
             # Verify ModelConfig was called 4 times
             assert mock_model_config.call_count == 4
@@ -4086,14 +4322,15 @@ class TestCreateModelConfigList:
             assert calls[3][1]['url'] == "http://main.url"
 
     @pytest.mark.asyncio
-    async def test_create_model_config_list_includes_reasoning_metadata(self):
+    async def test_create_model_config_list_includes_reasoning_metadata(self, monkeypatch):
         mock_model_config.reset_mock()
+        monkeypatch.setattr("infrastructure.agent_model_config.ModelConfig", mock_model_config)
         capability = {"status": "supported", "levels": ["low", "high"], "default": "high"}
-        with patch("backend.agents.create_agent_info.get_model_records") as records, \
-                patch("backend.agents.create_agent_info.tenant_config_manager") as manager, \
-                patch("backend.agents.create_agent_info.get_model_name_from_config", return_value="default"), \
-                patch("backend.agents.create_agent_info.add_repo_to_name", return_value="openai/o3"), \
-                patch("backend.agents.create_agent_info._resolve_reasoning_capability", return_value=capability):
+        with patch('infrastructure.agent_model_catalog.get_model_records') as records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as manager, \
+                patch('infrastructure.agent_model_config.get_model_name_from_config', return_value="default"), \
+                patch('infrastructure.agent_model_config.add_repo_to_name', return_value="openai/o3"), \
+                patch('infrastructure.agent_model_config._resolve_reasoning_capability', return_value=capability):
             records.return_value = [{
                 "display_name": "O3",
                 "api_key": "key",
@@ -4103,7 +4340,7 @@ class TestCreateModelConfigList:
                 "model_factory": "openai",
                 "extra_params": {"enable_thinking": True, "reasoning_effort": "low"},
             }]
-            manager.get_model_config.return_value = {
+            manager.return_value = {
                 "api_key": "key",
                 "model_name": "default",
                 "base_url": "https://api.openai.com/v1",
@@ -4122,15 +4359,15 @@ class TestCreateModelConfigList:
         # Reset mock call count before test
         mock_model_config.reset_mock()
 
-        with patch('backend.agents.create_agent_info.get_model_records') as mock_get_records, \
-                patch('backend.agents.create_agent_info.tenant_config_manager') as mock_manager, \
-                patch('backend.agents.create_agent_info.get_model_name_from_config') as mock_get_model_name:
+        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
+                patch('infrastructure.agent_model_config.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records
             mock_get_records.return_value = []
 
             # Mock tenant config for main_model and sub_model
-            mock_manager.get_model_config.return_value = {
+            mock_manager.return_value = {
                 "api_key": "main_key",
                 "model_name": "main_model",
                 "base_url": "http://main.url"
@@ -4157,15 +4394,15 @@ class TestCreateModelConfigList:
         # Reset mock call count before test
         mock_model_config.reset_mock()
 
-        with patch('backend.agents.create_agent_info.get_model_records') as mock_get_records, \
-                patch('backend.agents.create_agent_info.tenant_config_manager') as mock_manager, \
-                patch('backend.agents.create_agent_info.get_model_name_from_config') as mock_get_model_name:
+        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
+                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
+                patch('infrastructure.agent_model_config.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records
             mock_get_records.return_value = []
 
             # Mock tenant config without model_name
-            mock_manager.get_model_config.return_value = {
+            mock_manager.return_value = {
                 "api_key": "main_key",
                 "base_url": "http://main.url"
                 # No model_name field
@@ -4198,7 +4435,7 @@ class TestFilterMcpServersAndTools:
 
         mock_agent_config = Mock()
         mock_agent_config.tools = [mock_tool]
-        mock_agent_config.managed_agents = []
+        mock_agent_config.worker_agents = []
 
         mcp_info_dict = {
             "test_server": {
@@ -4219,7 +4456,7 @@ class TestFilterMcpServersAndTools:
 
         mock_agent_config = Mock()
         mock_agent_config.tools = [mock_tool]
-        mock_agent_config.managed_agents = []
+        mock_agent_config.worker_agents = []
 
         mcp_info_dict = {}
 
@@ -4237,7 +4474,7 @@ class TestFilterMcpServersAndTools:
 
         mock_sub_agent = Mock()
         mock_sub_agent.tools = [mock_sub_tool]
-        mock_sub_agent.managed_agents = []
+        mock_sub_agent.worker_agents = []
 
         # Create mock tool for the main agent
         mock_main_tool = Mock()
@@ -4246,7 +4483,7 @@ class TestFilterMcpServersAndTools:
 
         mock_agent_config = Mock()
         mock_agent_config.tools = [mock_main_tool]
-        mock_agent_config.managed_agents = [mock_sub_agent]
+        mock_agent_config.worker_agents = [mock_sub_agent]
 
         mcp_info_dict = {
             "main_server": {
@@ -4261,8 +4498,7 @@ class TestFilterMcpServersAndTools:
 
         # Should contain the URLs of both servers
         assert len(result) == 2
-        assert "http://main.server" in result
-        assert "http://sub.server" in result
+        assert set(result) == {"http://main.server", "http://sub.server"}
 
     def test_filter_mcp_servers_unknown_server(self):
         """Test case for an unknown MCP server"""
@@ -4272,7 +4508,7 @@ class TestFilterMcpServersAndTools:
 
         mock_agent_config = Mock()
         mock_agent_config.tools = [mock_tool]
-        mock_agent_config.managed_agents = []
+        mock_agent_config.worker_agents = []
 
         mcp_info_dict = {
             "different_server": {
@@ -4287,1217 +4523,191 @@ class TestFilterMcpServersAndTools:
 
 
 class TestCreateAgentRunInfo:
-    """Tests for the create_agent_run_info function"""
+    @pytest.fixture
+    def compiler(self, monkeypatch):
+        from management.services.agent.preparation import evaluation_snapshot
 
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_applies_reasoning_overrides(self):
-        selected = types.SimpleNamespace(
-            cite_name="selected",
-            enable_thinking=True,
-            reasoning_effort="high",
-            reasoning_capability={"status": "supported", "levels": ["low", "high"]},
-            extra_body={"keep": True, "remove": True},
-        )
-        with patch(
-            "backend.agents.create_agent_info.join_minio_file_description_to_query",
-            new_callable=AsyncMock,
-            return_value="processed_query",
-        ), patch(
-            "backend.agents.create_agent_info.create_model_config_list",
-            new_callable=AsyncMock,
-            return_value=[selected],
-        ), patch(
-            "backend.agents.create_agent_info.create_agent_config",
-            new_callable=AsyncMock,
-            return_value=types.SimpleNamespace(model_name="selected", sandbox_policy=None),
-        ), patch(
-            "backend.agents.create_agent_info.search_agent_info_by_agent_id",
-            return_value={
-                "model_params_override": {
-                    "7": {
-                        "extra_params": {
-                            "enable_thinking": False,
-                            "reasoning_effort": "high",
-                            "__custom__": {"remove": None, "added": "yes"},
-                        },
-                        "reasoning_effort": "low",
-                    }
-                }
-            },
-        ), patch(
-            "backend.agents.create_agent_info.get_model_by_model_id",
-            return_value={"display_name": "selected"},
-        ), patch(
-            "backend.agents.create_agent_info.get_remote_mcp_server_list",
-            new_callable=AsyncMock,
-            return_value=[],
-        ), patch(
-            "backend.agents.create_agent_info.filter_mcp_servers_and_tools",
-            return_value=[],
-        ), patch(
-            "backend.agents.create_agent_info.urljoin",
-            return_value="http://nexent.mcp/sse",
-        ), patch(
-            "backend.agents.create_agent_info.threading"
-        ) as threading_mock:
-            threading_mock.Event.return_value = "stop_event"
-            await create_agent_run_info(
-                agent_id="agent-1",
-                minio_files=[],
-                query="query",
-                history=[],
-                user_id="user-1",
-                tenant_id="tenant-1",
-                language="zh",
-                is_debug=True,
-            )
-
-        assert selected.enable_thinking is False
-        assert selected.reasoning_effort == "low"
-        assert selected.extra_body == {"keep": True, "added": "yes"}
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_applies_budget_override(self):
-        selected = types.SimpleNamespace(
-            cite_name="selected",
-            enable_thinking=True,
-            reasoning_effort="auto",
-            reasoning_budget_tokens=None,
-            reasoning_capability={
-                "status": "supported",
-                "levels": [],
-                "controls": [{"type": "budget_tokens", "min": 128, "max": 32768}],
-            },
-            extra_body=None,
-        )
-        with patch(
-            "backend.agents.create_agent_info.join_minio_file_description_to_query",
-            new_callable=AsyncMock,
-            return_value="processed_query",
-        ), patch(
-            "backend.agents.create_agent_info.create_model_config_list",
-            new_callable=AsyncMock,
-            return_value=[selected],
-        ), patch(
-            "backend.agents.create_agent_info.create_agent_config",
-            new_callable=AsyncMock,
-            return_value=types.SimpleNamespace(model_name="selected", sandbox_policy=None),
-        ), patch(
-            "backend.agents.create_agent_info.search_agent_info_by_agent_id",
-            return_value={
-                "model_params_override": {
-                    "7": {"extra_params": {"enable_thinking": True, "reasoning_budget_tokens": 4096}}
-                }
-            },
-        ), patch(
-            "backend.agents.create_agent_info.get_model_by_model_id",
-            return_value={"display_name": "selected"},
-        ), patch(
-            "backend.agents.create_agent_info.get_remote_mcp_server_list",
-            new_callable=AsyncMock,
-            return_value=[],
-        ), patch(
-            "backend.agents.create_agent_info.filter_mcp_servers_and_tools",
-            return_value=[],
-        ), patch(
-            "backend.agents.create_agent_info.urljoin",
-            return_value="http://nexent.mcp/sse",
-        ), patch("backend.agents.create_agent_info.threading") as threading_mock:
-            threading_mock.Event.return_value = "stop_event"
-            await create_agent_run_info(
-                agent_id="agent-1",
-                minio_files=[],
-                query="query",
-                history=[],
-                user_id="user-1",
-                tenant_id="tenant-1",
-                language="zh",
-                is_debug=True,
-            )
-
-        assert selected.reasoning_budget_tokens == 4096
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_validates_request_budget(self):
-        selected = types.SimpleNamespace(
-            cite_name="selected",
-            enable_thinking=True,
-            reasoning_effort=None,
-            reasoning_budget_tokens=None,
-            reasoning_capability={
-                "status": "supported",
-                "levels": [],
-                "controls": [{"type": "budget_tokens", "min": 128, "max": 32768}],
-            },
-            extra_body=None,
-        )
-        common_patches = [
-            patch(
-                "backend.agents.create_agent_info.join_minio_file_description_to_query",
-                new_callable=AsyncMock,
-                return_value="processed_query",
-            ),
-            patch(
-                "backend.agents.create_agent_info.create_model_config_list",
-                new_callable=AsyncMock,
-                return_value=[selected],
-            ),
-            patch(
-                "backend.agents.create_agent_info.create_agent_config",
-                new_callable=AsyncMock,
-                return_value=types.SimpleNamespace(model_name="selected", sandbox_policy=None),
-            ),
-            patch("backend.agents.create_agent_info.search_agent_info_by_agent_id", return_value={}),
-            patch(
-                "backend.agents.create_agent_info.get_remote_mcp_server_list",
-                new_callable=AsyncMock,
-                return_value=[],
-            ),
-            patch("backend.agents.create_agent_info.filter_mcp_servers_and_tools", return_value=[]),
-            patch("backend.agents.create_agent_info.urljoin", return_value="http://nexent.mcp/sse"),
-            patch("backend.agents.create_agent_info.threading"),
-        ]
-        with ExitStack() as stack:
-            for item in common_patches:
-                stack.enter_context(item)
-            await create_agent_run_info(
-                agent_id="agent-1",
-                minio_files=[],
-                query="query",
-                history=[],
-                user_id="user-1",
-                tenant_id="tenant-1",
-                language="zh",
-                is_debug=True,
-                reasoning_budget_tokens=4096,
-            )
-
-        assert selected.reasoning_budget_tokens == 4096
+        config = types.SimpleNamespace(model_name="llm", agent_core="smolagents", worker_agents=[])
+        compile_agent = AsyncMock(return_value=config)
+        catalog = AsyncMock(return_value=[])
+        read_version = Mock(return_value=3)
+        export = Mock()
+        monkeypatch.setattr(run_preparation, "create_agent_config", compile_agent)
+        monkeypatch.setattr(run_preparation, "create_model_config_list", catalog)
+        monkeypatch.setattr(run_preparation, "_ensure_agent_reasoning_snapshot", Mock())
+        monkeypatch.setattr(run_preparation, "query_current_version_no", read_version)
+        monkeypatch.setattr(run_preparation, "search_agent_info_by_agent_id", Mock(return_value={}))
+        monkeypatch.setattr(evaluation_snapshot, "compile_snapshot", export)
+        return types.SimpleNamespace(config=config, compile_agent=compile_agent, catalog=catalog,
+                                     read_version=read_version, export=export)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("enable_thinking", "extra_effort", "override_effort", "expected_enabled", "expected_effort"),
+        "debug,published,allow_memory,conversation,automation",
         [
-            (True, "medium", None, True, "medium"),
-            (False, "high", None, False, "high"),
-            ("invalid", 123, None, True, "high"),
-            (True, 123, "low", True, "low"),
+            (False, 3, True, None, False),
+            (False, 7, False, 42, True),
+            (False, None, False, None, False),
+            (True, 3, False, None, False),
+            (True, 3, False, 42, False),
         ],
     )
-    async def test_create_agent_run_info_covers_reasoning_override_boundaries(
-        self, enable_thinking, extra_effort, override_effort, expected_enabled, expected_effort
+    async def test_create_agent_run_info_pins_version_and_compiles_portable_inputs(
+        self, compiler, debug, published, allow_memory, conversation, automation,
     ):
-        selected = types.SimpleNamespace(
-            cite_name="selected",
-            enable_thinking=True,
-            reasoning_effort="high",
-            reasoning_capability={"status": "supported", "levels": ["low", "medium", "high"]},
-            extra_body={"keep": True},
+        compiler.read_version.return_value = published
+        result = await create_agent_run_info(
+            agent_id=7, minio_files=[], query="test query", history=[],
+            user_id="user-a", tenant_id="tenant-a", language="en", is_debug=debug,
+            allow_memory_search=allow_memory, conversation_id=conversation,
         )
-        with patch(
-            "backend.agents.create_agent_info.join_minio_file_description_to_query",
-            new_callable=AsyncMock,
-            return_value="processed_query",
-        ), patch(
-            "backend.agents.create_agent_info.create_model_config_list",
-            new_callable=AsyncMock,
-            return_value=[selected],
-        ), patch(
-            "backend.agents.create_agent_info.create_agent_config",
-            new_callable=AsyncMock,
-            return_value=types.SimpleNamespace(model_name="selected", sandbox_policy=None),
-        ), patch(
-            "backend.agents.create_agent_info.search_agent_info_by_agent_id",
-            return_value={
-                "model_params_override": {
-                    "7": {
-                        "extra_params": {
-                            "enable_thinking": enable_thinking,
-                            "reasoning_effort": extra_effort,
-                        },
-                        "reasoning_effort": override_effort,
-                    }
-                }
-            },
-        ), patch(
-            "backend.agents.create_agent_info.get_model_by_model_id",
-            return_value={"display_name": "selected"},
-        ), patch(
-            "backend.agents.create_agent_info.get_remote_mcp_server_list",
-            new_callable=AsyncMock,
-            return_value=[],
-        ), patch(
-            "backend.agents.create_agent_info.filter_mcp_servers_and_tools",
-            return_value=[],
-        ), patch(
-            "backend.agents.create_agent_info.urljoin",
-            return_value="http://nexent.mcp/sse",
-        ), patch(
-            "backend.agents.create_agent_info.threading"
-        ) as threading_mock:
-            threading_mock.Event.return_value = "stop_event"
-            await create_agent_run_info(
-                agent_id="agent-1",
-                minio_files=[],
-                query="query",
-                history=[],
-                user_id="user-1",
-                tenant_id="tenant-1",
-                language="zh",
-                is_debug=True,
-            )
 
-        assert selected.enable_thinking is expected_enabled
-        assert selected.reasoning_effort == expected_effort
+        assert result is compiler.export.return_value
+        assert compiler.compile_agent.await_args.kwargs["version_no"] == (0 if debug else published or 0)
+        assert compiler.compile_agent.await_args.kwargs["allow_memory_search"] is allow_memory
+        assert compiler.compile_agent.await_args.kwargs["portable_evaluation"] is True
+        assert compiler.compile_agent.await_args.kwargs.get("include_automation_tool", False) is automation
+        if automation:
+            assert compiler.compile_agent.await_args.kwargs["automation_user_message"] == "test query"
+        assert compiler.export.call_args.kwargs["run_input"].query == "test query"
+        assert compiler.export.call_args.kwargs["language"] == "en"
+        assert compiler.export.call_args.args[0] is compiler.config
+        if debug:
+            compiler.read_version.assert_not_called()
+        else:
+            compiler.read_version.assert_called_once_with(agent_id=7, tenant_id="tenant-a")
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "model_config",
-        [
-            None,
-            types.SimpleNamespace(
-                cite_name="selected",
-                enable_thinking=False,
-                reasoning_capability={"status": "supported", "levels": ["low", "high"]},
-            ),
-            types.SimpleNamespace(
-                cite_name="selected",
-                enable_thinking=True,
-                reasoning_capability={"status": "supported", "levels": ["low"]},
-            ),
-        ],
-    )
-    async def test_create_agent_run_info_rejects_invalid_reasoning_effort(self, model_config):
-        with patch(
-            "backend.agents.create_agent_info.join_minio_file_description_to_query",
-            new_callable=AsyncMock,
-            return_value="processed_query",
-        ), patch(
-            "backend.agents.create_agent_info.create_model_config_list",
-            new_callable=AsyncMock,
-            return_value=[] if model_config is None else [model_config],
-        ), patch(
-            "backend.agents.create_agent_info.create_agent_config",
-            new_callable=AsyncMock,
-            return_value=types.SimpleNamespace(model_name="selected"),
-        ), patch(
-            "backend.agents.create_agent_info.search_agent_info_by_agent_id",
-            return_value={},
-        ):
-            with pytest.raises(ValidationError, match="does not support"):
-                await create_agent_run_info(
-                    agent_id="agent-1",
-                    minio_files=[],
-                    query="query",
-                    history=[],
-                    user_id="user-1",
-                    tenant_id="tenant-1",
-                    language="zh",
-                    is_debug=True,
-                    reasoning_effort="high",
-                )
+    async def test_create_agent_run_info_forwards_northbound_run(self, compiler):
+        """The request-scoped marker reaches the snapshot, not the tool config."""
+        result = await create_agent_run_info(
+            agent_id=7, minio_files=[], query="test query", history=[],
+            user_id="user-a", tenant_id="tenant-a", language="en", is_debug=False,
+            northbound_run=True,
+        )
+
+        assert result is compiler.export.return_value
+        assert compiler.export.call_args.kwargs["northbound_run"] is True
+        assert "northbound_run" not in compiler.compile_agent.await_args.kwargs
+
+        await create_agent_run_info(
+            agent_id=7, minio_files=[], query="test query", history=[],
+            user_id="user-a", tenant_id="tenant-a", language="en", is_debug=False,
+        )
+        assert compiler.export.call_args.kwargs["northbound_run"] is False
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "reasoning_effort, expected_effort, capability",
-        [
-            (
-                "high",
-                "high",
-                {"status": "supported", "levels": ["low", "high"]},
-            ),
-            (
-                "auto",
-                None,
-                {"status": "supported", "levels": ["low", "high"]},
-            ),
-            ("high", "high", None),
-        ],
-    )
-    async def test_create_agent_run_info_accepts_valid_reasoning_effort(
-        self, reasoning_effort, expected_effort, capability
+    @pytest.mark.parametrize("settings,effort,budget,expected", [
+        ({"temperature": 0.4}, "high", None, (0.4, "high", None)),
+        ({"temperature": 0}, "low", None, (0, "low", None)),
+        (None, None, 4096, (0.7, None, 4096)),
+        (None, "auto", None, (0.7, "low", None)),
+    ])
+    async def test_prepared_root_reasoning_does_not_change_shared_model(
+        self, compiler, settings, effort, budget, expected,
     ):
-        selected = types.SimpleNamespace(
-            cite_name="selected",
-            enable_thinking=True,
-            reasoning_effort=None,
-            reasoning_capability=capability,
-            extra_body=None,
+        from contracts.agentos import TurnModelGeneration
+        from infrastructure.agent_model_overrides import apply_turn_model_generation
+
+        control = ({"type": "budget_tokens", "min": 100, "max": 8192} if budget else
+                   {"type": "effort", "values": ["low", "high"]})
+        base = RuntimeModelConfig(
+            cite_name="llm", model_name="llm", api_key="", url="https://fixture.invalid",
+            temperature=0.7, enable_thinking=True, reasoning_effort=None if budget else "low",
+            reasoning_capability={"status": "supported", "controls": [control]},
         )
-        with patch(
-            "backend.agents.create_agent_info.join_minio_file_description_to_query",
-            new_callable=AsyncMock,
-            return_value="processed_query",
-        ), patch(
-            "backend.agents.create_agent_info.create_model_config_list",
-            new_callable=AsyncMock,
-            return_value=[selected],
-        ), patch(
-            "backend.agents.create_agent_info.create_agent_config",
-            new_callable=AsyncMock,
-            return_value=types.SimpleNamespace(model_name="selected", sandbox_policy=None),
-        ), patch(
-            "backend.agents.create_agent_info.search_agent_info_by_agent_id",
-            return_value={},
-        ), patch(
-            "backend.agents.create_agent_info.get_remote_mcp_server_list",
-            new_callable=AsyncMock,
-            return_value=[],
-        ), patch(
-            "backend.agents.create_agent_info.filter_mcp_servers_and_tools",
-            return_value=[],
-        ), patch(
-            "backend.agents.create_agent_info.urljoin",
-            return_value="http://nexent.mcp/sse",
-        ), patch(
-            "backend.agents.create_agent_info.threading"
-        ) as threading_mock:
-            threading_mock.Event.return_value = "stop_event"
-            await create_agent_run_info(
-                agent_id="agent-1",
-                minio_files=[],
-                query="query",
-                history=[],
-                user_id="user-1",
-                tenant_id="tenant-1",
-                language="zh",
-                is_debug=True,
-                reasoning_effort=reasoning_effort,
-            )
-
-        assert selected.reasoning_effort == expected_effort
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_success(self):
-        """Test case for successfully creating agent run info with dict format mcp_host"""
-        mock_agent_run_info.reset_mock()
-        with patch('backend.agents.create_agent_info.join_minio_file_description_to_query') as mock_join_query, \
-                patch('backend.agents.create_agent_info.create_model_config_list') as mock_create_models, \
-                patch('backend.agents.create_agent_info.get_remote_mcp_server_list', new_callable=AsyncMock) as mock_get_mcp, \
-                patch('backend.agents.create_agent_info.create_agent_config') as mock_create_agent, \
-                patch('backend.agents.create_agent_info.filter_mcp_servers_and_tools') as mock_filter, \
-                patch('backend.agents.create_agent_info.get_tenant_local_mcp_server', return_value='http://nexent.mcp/sse'), \
-                patch('backend.agents.create_agent_info.urljoin') as mock_urljoin, \
-                patch('backend.agents.create_agent_info.threading') as mock_threading, \
-                patch('backend.agents.create_agent_info.query_current_version_no') as mock_version_no:
-
-            # Set mock return values
-            mock_join_query.return_value = "processed_query"
-            mock_create_models.return_value = ["model_config"]
-            mock_get_mcp.return_value = [
-                {
-                    "remote_mcp_server_name": "test_server",
-                    "remote_mcp_server": "http://test.server",
-                    "status": True,
-                    "authorization_token": None
-                }
-            ]
-            mock_create_agent.return_value = "agent_config"
-            mock_urljoin.return_value = "http://nexent.mcp/sse"
-            mock_filter.return_value = ["http://test.server"]
-            mock_threading.Event.return_value = "stop_event"
-            mock_version_no.return_value = 1  # Mock published version
-
-            result = await create_agent_run_info(
-                agent_id="agent_1",
-                minio_files=[],
-                query="test query",
-                history=[],
-                user_id="user_1",
-                tenant_id="tenant_1",
-                language="zh"
-            )
-
-            # Verify that AgentRunInfo was called correctly with dict format mcp_host
-            assert mock_agent_run_info.call_count == 1
-            mock_agent_run_info.assert_called_with(
-                query="processed_query",
-                model_config_list=["model_config"],
-                observer=mock_message_observer.return_value,
-                agent_config="agent_config",
-                mcp_host=[{
-                    "url": "http://test.server",
-                    "transport": "streamable-http"
-                }],
-                history=[],
-                stop_event="stop_event",
-                mcp_tool_timeout_seconds=ANY,
-                mcp_close_timeout_seconds=ANY,
-                capacity_snapshot=None,
-                context_budget_snapshot=None,
-                redis_client=ANY,
-                sandbox_config=None,
-                minio_client=None,
-                workspace_path=ANY,
-                workspace_run_id=ANY,
-                tenant_id="tenant_1",
-                minio_files=[],
-                user_context=None,
-            )
-
-            # Verify that other functions were called correctly
-            mock_join_query.assert_called_once_with(
-                minio_files=[], query="test query", history=[])
-            mock_create_models.assert_called_once_with("tenant_1")
-            mock_create_agent.assert_called_once_with(
-                agent_id="agent_1",
-                tenant_id="tenant_1",
-                user_id="user_1",
-                language="zh",
-                last_user_query="processed_query",
-                allow_memory_search=True,
-                version_no=1,
-                tool_params=None,
-                conversation_id=None,
-                enable_planning=ANY,
-                runtime_file_context=ANY,
-            )
-            mock_get_mcp.assert_called_once_with(tenant_id="tenant_1", is_need_auth=True)
-            mock_filter.assert_called_once_with("agent_config", {
-                "test_server": {
-                    "remote_mcp_server_name": "test_server",
-                    "remote_mcp_server": "http://test.server",
-                    "status": True,
-                    "authorization_token": None
-                },
-                "outer-apis": {
-                    "remote_mcp_server_name": "outer-apis",
-                    "remote_mcp_server": "http://nexent.mcp/sse",
-                    "status": True,
-                    "authorization_token": None
-                }
-            })
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_enables_automation_tool_for_conversation(self):
-        mock_agent_run_info.reset_mock()
-        with patch(
-            'backend.agents.create_agent_info.join_minio_file_description_to_query',
-            new_callable=AsyncMock,
-            return_value="processed_query",
-        ), patch(
-            'backend.agents.create_agent_info.create_model_config_list',
-            new_callable=AsyncMock,
-            return_value=["model_config"],
-        ), patch(
-            'backend.agents.create_agent_info.get_remote_mcp_server_list',
-            new_callable=AsyncMock,
-            return_value=[],
-        ), patch(
-            'backend.agents.create_agent_info.create_agent_config',
-            new_callable=AsyncMock,
-            return_value="agent_config",
-        ) as mock_create_agent, patch(
-            'backend.agents.create_agent_info.filter_mcp_servers_and_tools',
-            return_value=[],
-        ), patch(
-            'backend.agents.create_agent_info.urljoin',
-            return_value="http://nexent.mcp/sse",
-        ), patch(
-            'backend.agents.create_agent_info.threading'
-        ) as mock_threading, patch(
-            'backend.agents.create_agent_info.query_current_version_no',
-            return_value=1,
-        ):
-            mock_threading.Event.return_value = "stop_event"
-
-            await create_agent_run_info(
-                agent_id="agent_1",
-                minio_files=[{"name": "report.csv"}],
-                query="每天九点分析报表",
-                history=[],
-                user_id="user_1",
-                tenant_id="tenant_1",
-                language="zh",
-                conversation_id=123,
-                override_model_id=9,
-            )
-
-        create_kwargs = mock_create_agent.await_args.kwargs
-        assert create_kwargs["include_automation_tool"] is True
-        assert create_kwargs["automation_user_message"] == "每天九点分析报表"
-        assert create_kwargs["automation_model_id"] == 9
-        assert create_kwargs["automation_has_attachments"] is True
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_with_authorization_token(self):
-        """Test case for mcp_host with authorization token"""
-        mock_agent_run_info.reset_mock()
-        with patch('backend.agents.create_agent_info.join_minio_file_description_to_query') as mock_join_query, \
-                patch('backend.agents.create_agent_info.create_model_config_list') as mock_create_models, \
-                patch('backend.agents.create_agent_info.get_remote_mcp_server_list', new_callable=AsyncMock) as mock_get_mcp, \
-                patch('backend.agents.create_agent_info.create_agent_config') as mock_create_agent, \
-                patch('backend.agents.create_agent_info.filter_mcp_servers_and_tools') as mock_filter, \
-                patch('backend.agents.create_agent_info.get_tenant_local_mcp_server', return_value='http://nexent.mcp/sse'), \
-                patch('backend.agents.create_agent_info.urljoin') as mock_urljoin, \
-                patch('backend.agents.create_agent_info.threading') as mock_threading, \
-                patch('backend.agents.create_agent_info.query_current_version_no') as mock_version_no:
-
-            mock_join_query.return_value = "processed_query"
-            mock_create_models.return_value = ["model_config"]
-            mock_get_mcp.return_value = [
-                {
-                    "remote_mcp_server_name": "test_server",
-                    "remote_mcp_server": "http://test.server",
-                    "status": True,
-                    "authorization_token": "bearer_token_123"
-                }
-            ]
-            mock_create_agent.return_value = "agent_config"
-            mock_urljoin.return_value = "http://nexent.mcp/sse"
-            mock_filter.return_value = ["http://test.server"]
-            mock_threading.Event.return_value = "stop_event"
-            mock_version_no.return_value = 1
-
-            await create_agent_run_info(
-                agent_id="agent_1",
-                minio_files=[],
-                query="test query",
-                history=[],
-                user_id="user_1",
-                tenant_id="tenant_1",
-                language="zh"
-            )
-
-            # Verify mcp_host includes authorization token
-            assert mock_agent_run_info.call_count == 1
-            call_args = mock_agent_run_info.call_args
-            mcp_host = call_args[1]["mcp_host"]
-            assert len(mcp_host) == 1
-            assert mcp_host[0] == {
-                "url": "http://test.server",
-                "transport": "streamable-http",
-                "headers": {"Authorization": "bearer_token_123"}
-            }
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_with_custom_headers_only(self):
-        """Test case for mcp_host with only custom_headers (no authorization_token)"""
-        mock_agent_run_info.reset_mock()
-        with patch('backend.agents.create_agent_info.join_minio_file_description_to_query') as mock_join_query, \
-                patch('backend.agents.create_agent_info.create_model_config_list') as mock_create_models, \
-                patch('backend.agents.create_agent_info.get_remote_mcp_server_list', new_callable=AsyncMock) as mock_get_mcp, \
-                patch('backend.agents.create_agent_info.create_agent_config') as mock_create_agent, \
-                patch('backend.agents.create_agent_info.filter_mcp_servers_and_tools') as mock_filter, \
-                patch('backend.agents.create_agent_info.urljoin') as mock_urljoin, \
-                patch('backend.agents.create_agent_info.threading') as mock_threading, \
-                patch('backend.agents.create_agent_info.query_current_version_no') as mock_version_no:
-
-            mock_join_query.return_value = "processed_query"
-            mock_create_models.return_value = ["model_config"]
-            mock_get_mcp.return_value = [
-                {
-                    "remote_mcp_server_name": "custom_header_server",
-                    "remote_mcp_server": "http://custom-header.server",
-                    "status": True,
-                    "authorization_token": None,
-                    "custom_headers": {"X-Custom-Header": "custom-value", "X-Another-Header": "another-value"}
-                }
-            ]
-            mock_create_agent.return_value = "agent_config"
-            mock_urljoin.return_value = "http://nexent.mcp/sse"
-            mock_filter.return_value = ["http://custom-header.server"]
-            mock_threading.Event.return_value = "stop_event"
-            mock_version_no.return_value = 1
-
-            await create_agent_run_info(
-                agent_id="agent_1",
-                minio_files=[],
-                query="test query",
-                history=[],
-                user_id="user_1",
-                tenant_id="tenant_1",
-                language="zh"
-            )
-
-            # Verify mcp_host includes custom headers
-            assert mock_agent_run_info.call_count == 1
-            call_args = mock_agent_run_info.call_args
-            mcp_host = call_args[1]["mcp_host"]
-            assert len(mcp_host) == 1
-            assert mcp_host[0] == {
-                "url": "http://custom-header.server",
-                "transport": "streamable-http",
-                "headers": {"X-Custom-Header": "custom-value", "X-Another-Header": "another-value"}
-            }
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_with_authorization_and_custom_headers(self):
-        """Test case for mcp_host with both authorization_token and custom_headers"""
-        mock_agent_run_info.reset_mock()
-        with patch('backend.agents.create_agent_info.join_minio_file_description_to_query') as mock_join_query, \
-                patch('backend.agents.create_agent_info.create_model_config_list') as mock_create_models, \
-                patch('backend.agents.create_agent_info.get_remote_mcp_server_list', new_callable=AsyncMock) as mock_get_mcp, \
-                patch('backend.agents.create_agent_info.create_agent_config') as mock_create_agent, \
-                patch('backend.agents.create_agent_info.filter_mcp_servers_and_tools') as mock_filter, \
-                patch('backend.agents.create_agent_info.urljoin') as mock_urljoin, \
-                patch('backend.agents.create_agent_info.threading') as mock_threading, \
-                patch('backend.agents.create_agent_info.query_current_version_no') as mock_version_no:
-
-            mock_join_query.return_value = "processed_query"
-            mock_create_models.return_value = ["model_config"]
-            mock_get_mcp.return_value = [
-                {
-                    "remote_mcp_server_name": "both_headers_server",
-                    "remote_mcp_server": "http://both-headers.server",
-                    "status": True,
-                    "authorization_token": "bearer_token_456",
-                    "custom_headers": {"X-Custom-Header": "custom-value", "X-Request-ID": "req-123"}
-                }
-            ]
-            mock_create_agent.return_value = "agent_config"
-            mock_urljoin.return_value = "http://nexent.mcp/sse"
-            mock_filter.return_value = ["http://both-headers.server"]
-            mock_threading.Event.return_value = "stop_event"
-            mock_version_no.return_value = 1
-
-            await create_agent_run_info(
-                agent_id="agent_1",
-                minio_files=[],
-                query="test query",
-                history=[],
-                user_id="user_1",
-                tenant_id="tenant_1",
-                language="zh"
-            )
-
-            # Verify mcp_host includes both authorization and custom headers
-            assert mock_agent_run_info.call_count == 1
-            call_args = mock_agent_run_info.call_args
-            mcp_host = call_args[1]["mcp_host"]
-            assert len(mcp_host) == 1
-            # Authorization header should override any custom X-Authorization header
-            assert mcp_host[0]["url"] == "http://both-headers.server"
-            assert mcp_host[0]["transport"] == "streamable-http"
-            assert mcp_host[0]["headers"]["Authorization"] == "bearer_token_456"
-            assert mcp_host[0]["headers"]["X-Custom-Header"] == "custom-value"
-            assert mcp_host[0]["headers"]["X-Request-ID"] == "req-123"
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_with_custom_headers_null(self):
-        """Test case for mcp_host with custom_headers=None (should not add headers)"""
-        mock_agent_run_info.reset_mock()
-        with patch('backend.agents.create_agent_info.join_minio_file_description_to_query') as mock_join_query, \
-                patch('backend.agents.create_agent_info.create_model_config_list') as mock_create_models, \
-                patch('backend.agents.create_agent_info.get_remote_mcp_server_list', new_callable=AsyncMock) as mock_get_mcp, \
-                patch('backend.agents.create_agent_info.create_agent_config') as mock_create_agent, \
-                patch('backend.agents.create_agent_info.filter_mcp_servers_and_tools') as mock_filter, \
-                patch('backend.agents.create_agent_info.urljoin') as mock_urljoin, \
-                patch('backend.agents.create_agent_info.threading') as mock_threading, \
-                patch('backend.agents.create_agent_info.query_current_version_no') as mock_version_no:
-
-            mock_join_query.return_value = "processed_query"
-            mock_create_models.return_value = ["model_config"]
-            mock_get_mcp.return_value = [
-                {
-                    "remote_mcp_server_name": "null_headers_server",
-                    "remote_mcp_server": "http://null-headers.server",
-                    "status": True,
-                    "authorization_token": None,
-                    "custom_headers": None
-                }
-            ]
-            mock_create_agent.return_value = "agent_config"
-            mock_urljoin.return_value = "http://nexent.mcp/sse"
-            mock_filter.return_value = ["http://null-headers.server"]
-            mock_threading.Event.return_value = "stop_event"
-            mock_version_no.return_value = 1
-
-            await create_agent_run_info(
-                agent_id="agent_1",
-                minio_files=[],
-                query="test query",
-                history=[],
-                user_id="user_1",
-                tenant_id="tenant_1",
-                language="zh"
-            )
-
-            # Verify mcp_host has no headers key when both auth_token and custom_headers are null
-            assert mock_agent_run_info.call_count == 1
-            call_args = mock_agent_run_info.call_args
-            mcp_host = call_args[1]["mcp_host"]
-            assert len(mcp_host) == 1
-            assert mcp_host[0] == {
-                "url": "http://null-headers.server",
-                "transport": "streamable-http"
-            }
-            assert "headers" not in mcp_host[0]
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_with_custom_headers_string_not_dict(self):
-        """Test case for mcp_host with custom_headers as string (not dict) - should be ignored"""
-        mock_agent_run_info.reset_mock()
-        with patch('backend.agents.create_agent_info.join_minio_file_description_to_query') as mock_join_query, \
-                patch('backend.agents.create_agent_info.create_model_config_list') as mock_create_models, \
-                patch('backend.agents.create_agent_info.get_remote_mcp_server_list', new_callable=AsyncMock) as mock_get_mcp, \
-                patch('backend.agents.create_agent_info.create_agent_config') as mock_create_agent, \
-                patch('backend.agents.create_agent_info.filter_mcp_servers_and_tools') as mock_filter, \
-                patch('backend.agents.create_agent_info.urljoin') as mock_urljoin, \
-                patch('backend.agents.create_agent_info.threading') as mock_threading, \
-                patch('backend.agents.create_agent_info.query_current_version_no') as mock_version_no:
-
-            mock_join_query.return_value = "processed_query"
-            mock_create_models.return_value = ["model_config"]
-            mock_get_mcp.return_value = [
-                {
-                    "remote_mcp_server_name": "string_headers_server",
-                    "remote_mcp_server": "http://string-headers.server",
-                    "status": True,
-                    "authorization_token": "bearer_token_789",
-                    "custom_headers": "not-a-dict-string"
-                }
-            ]
-            mock_create_agent.return_value = "agent_config"
-            mock_urljoin.return_value = "http://nexent.mcp/sse"
-            mock_filter.return_value = ["http://string-headers.server"]
-            mock_threading.Event.return_value = "stop_event"
-            mock_version_no.return_value = 1
-
-            await create_agent_run_info(
-                agent_id="agent_1",
-                minio_files=[],
-                query="test query",
-                history=[],
-                user_id="user_1",
-                tenant_id="tenant_1",
-                language="zh"
-            )
-
-            # Verify mcp_host only has authorization header, custom_headers string is ignored
-            assert mock_agent_run_info.call_count == 1
-            call_args = mock_agent_run_info.call_args
-            mcp_host = call_args[1]["mcp_host"]
-            assert len(mcp_host) == 1
-            assert mcp_host[0] == {
-                "url": "http://string-headers.server",
-                "transport": "streamable-http",
-                "headers": {"Authorization": "bearer_token_789"}
-            }
-            assert mcp_host[0]["headers"]["Authorization"] == "bearer_token_789"
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_with_sse_transport(self):
-        """Test case for mcp_host with SSE transport (URL ends with /sse)"""
-        mock_agent_run_info.reset_mock()
-        with patch('backend.agents.create_agent_info.join_minio_file_description_to_query') as mock_join_query, \
-                patch('backend.agents.create_agent_info.create_model_config_list') as mock_create_models, \
-                patch('backend.agents.create_agent_info.get_remote_mcp_server_list', new_callable=AsyncMock) as mock_get_mcp, \
-                patch('backend.agents.create_agent_info.create_agent_config') as mock_create_agent, \
-                patch('backend.agents.create_agent_info.filter_mcp_servers_and_tools') as mock_filter, \
-                patch('backend.agents.create_agent_info.get_tenant_local_mcp_server', return_value='http://nexent.mcp/sse'), \
-                patch('backend.agents.create_agent_info.urljoin') as mock_urljoin, \
-                patch('backend.agents.create_agent_info.threading') as mock_threading, \
-                patch('backend.agents.create_agent_info.query_current_version_no') as mock_version_no:
-
-            mock_join_query.return_value = "processed_query"
-            mock_create_models.return_value = ["model_config"]
-            mock_get_mcp.return_value = []
-            mock_create_agent.return_value = "agent_config"
-            mock_urljoin.return_value = "http://nexent.mcp/sse"
-            mock_filter.return_value = ["http://nexent.mcp/sse"]
-            mock_threading.Event.return_value = "stop_event"
-            mock_version_no.return_value = 1
-
-            await create_agent_run_info(
-                agent_id="agent_1",
-                minio_files=[],
-                query="test query",
-                history=[],
-                user_id="user_1",
-                tenant_id="tenant_1",
-                language="zh"
-            )
-
-            # Verify mcp_host uses SSE transport
-            assert mock_agent_run_info.call_count == 1
-            call_args = mock_agent_run_info.call_args
-            mcp_host = call_args[1]["mcp_host"]
-            assert len(mcp_host) == 1
-            assert mcp_host[0] == {
-                "url": "http://nexent.mcp/sse",
-                "transport": "sse",
-                "httpx_client_factory": create_agent_info_module.create_httpx_client,
-                "headers": {
-                    "X-Tenant-ID": "tenant_1",
-                    "X-Nexent-Internal-Token": create_agent_info_module.TOKEN,
-                },
-            }
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_fallback_to_string_format(self):
-        """Test case for fallback to string format when MCP record not found"""
-        mock_agent_run_info.reset_mock()
-        with patch('backend.agents.create_agent_info.join_minio_file_description_to_query') as mock_join_query, \
-                patch('backend.agents.create_agent_info.create_model_config_list') as mock_create_models, \
-                patch('backend.agents.create_agent_info.get_remote_mcp_server_list', new_callable=AsyncMock) as mock_get_mcp, \
-                patch('backend.agents.create_agent_info.create_agent_config') as mock_create_agent, \
-                patch('backend.agents.create_agent_info.filter_mcp_servers_and_tools') as mock_filter, \
-                patch('backend.agents.create_agent_info.urljoin') as mock_urljoin, \
-                patch('backend.agents.create_agent_info.threading') as mock_threading, \
-                patch('backend.agents.create_agent_info.query_current_version_no') as mock_version_no:
-
-            mock_join_query.return_value = "processed_query"
-            mock_create_models.return_value = ["model_config"]
-            # Return empty list so the URL from filter won't be found in remote_mcp_list
-            mock_get_mcp.return_value = []
-            mock_create_agent.return_value = "agent_config"
-            mock_urljoin.return_value = "http://nexent.mcp/sse"
-            # Filter returns a URL that doesn't exist in remote_mcp_list
-            mock_filter.return_value = ["http://unknown.server"]
-            mock_threading.Event.return_value = "stop_event"
-            mock_version_no.return_value = 1
-
-            await create_agent_run_info(
-                agent_id="agent_1",
-                minio_files=[],
-                query="test query",
-                history=[],
-                user_id="user_1",
-                tenant_id="tenant_1",
-                language="zh"
-            )
-
-            # Verify mcp_host falls back to string format
-            assert mock_agent_run_info.call_count == 1
-            call_args = mock_agent_run_info.call_args
-            mcp_host = call_args[1]["mcp_host"]
-            assert len(mcp_host) == 1
-            assert mcp_host[0] == "http://unknown.server"
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_mixed_scenarios(self):
-        """Test case for mixed scenarios: multiple servers with different configurations"""
-        mock_agent_run_info.reset_mock()
-        with patch('backend.agents.create_agent_info.join_minio_file_description_to_query') as mock_join_query, \
-                patch('backend.agents.create_agent_info.create_model_config_list') as mock_create_models, \
-                patch('backend.agents.create_agent_info.get_remote_mcp_server_list', new_callable=AsyncMock) as mock_get_mcp, \
-                patch('backend.agents.create_agent_info.create_agent_config') as mock_create_agent, \
-                patch('backend.agents.create_agent_info.filter_mcp_servers_and_tools') as mock_filter, \
-                patch('backend.agents.create_agent_info.urljoin') as mock_urljoin, \
-                patch('backend.agents.create_agent_info.threading') as mock_threading, \
-                patch('backend.agents.create_agent_info.query_current_version_no') as mock_version_no:
-
-            mock_join_query.return_value = "processed_query"
-            mock_create_models.return_value = ["model_config"]
-            mock_get_mcp.return_value = [
-                {
-                    "remote_mcp_server_name": "server1",
-                    "remote_mcp_server": "http://server1.com",
-                    "status": True,
-                    "authorization_token": "token1"
-                },
-                {
-                    "remote_mcp_server_name": "server2",
-                    "remote_mcp_server": "http://server2.com/sse",
-                    "status": True,
-                    "authorization_token": None
-                },
-                {
-                    "remote_mcp_server_name": "server3",
-                    "remote_mcp_server": "http://server3.com",
-                    "status": True,
-                    "authorization_token": "token3"
-                }
-            ]
-            mock_create_agent.return_value = "agent_config"
-            mock_urljoin.return_value = "http://nexent.mcp/sse"
-            # Filter returns URLs: one with token, one SSE without token, one unknown
-            mock_filter.return_value = [
-                "http://server1.com",
-                "http://server2.com/sse",
-                "http://unknown.server"
-            ]
-            mock_threading.Event.return_value = "stop_event"
-            mock_version_no.return_value = 1
-
-            await create_agent_run_info(
-                agent_id="agent_1",
-                minio_files=[],
-                query="test query",
-                history=[],
-                user_id="user_1",
-                tenant_id="tenant_1",
-                language="zh"
-            )
-
-            # Verify mcp_host contains mixed formats
-            assert mock_agent_run_info.call_count == 1
-            call_args = mock_agent_run_info.call_args
-            mcp_host = call_args[1]["mcp_host"]
-            assert len(mcp_host) == 3
-            # First: dict with authorization and streamable-http
-            assert mcp_host[0] == {
-                "url": "http://server1.com",
-                "transport": "streamable-http",
-                "headers": {"Authorization": "token1"}
-            }
-            # Second: dict with SSE transport, no authorization
-            assert mcp_host[1] == {
-                "url": "http://server2.com/sse",
-                "transport": "sse"
-            }
-            # Third: string format (fallback for unknown server)
-            assert mcp_host[2] == "http://unknown.server"
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_with_status_false(self):
-        """Test case for MCP record with status=False (should not be matched)"""
-        mock_agent_run_info.reset_mock()
-        with patch('backend.agents.create_agent_info.join_minio_file_description_to_query') as mock_join_query, \
-                patch('backend.agents.create_agent_info.create_model_config_list') as mock_create_models, \
-                patch('backend.agents.create_agent_info.get_remote_mcp_server_list', new_callable=AsyncMock) as mock_get_mcp, \
-                patch('backend.agents.create_agent_info.create_agent_config') as mock_create_agent, \
-                patch('backend.agents.create_agent_info.filter_mcp_servers_and_tools') as mock_filter, \
-                patch('backend.agents.create_agent_info.urljoin') as mock_urljoin, \
-                patch('backend.agents.create_agent_info.threading') as mock_threading, \
-                patch('backend.agents.create_agent_info.query_current_version_no') as mock_version_no:
-
-            mock_join_query.return_value = "processed_query"
-            mock_create_models.return_value = ["model_config"]
-            mock_get_mcp.return_value = [
-                {
-                    "remote_mcp_server_name": "disabled_server",
-                    "remote_mcp_server": "http://disabled.server",
-                    "status": False,  # Status is False
-                    "authorization_token": "token"
-                }
-            ]
-            mock_create_agent.return_value = "agent_config"
-            mock_urljoin.return_value = "http://nexent.mcp/sse"
-            # Filter returns URL that exists but has status=False
-            mock_filter.return_value = ["http://disabled.server"]
-            mock_threading.Event.return_value = "stop_event"
-            mock_version_no.return_value = 1
-
-            await create_agent_run_info(
-                agent_id="agent_1",
-                minio_files=[],
-                query="test query",
-                history=[],
-                user_id="user_1",
-                tenant_id="tenant_1",
-                language="zh"
-            )
-
-            # Verify mcp_host falls back to string format because status=False
-            assert mock_agent_run_info.call_count == 1
-            call_args = mock_agent_run_info.call_args
-            mcp_host = call_args[1]["mcp_host"]
-            assert len(mcp_host) == 1
-            assert mcp_host[0] == "http://disabled.server"
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_forwards_allow_memory_false(self):
-        with (
-            patch(
-                "backend.agents.create_agent_info.join_minio_file_description_to_query"
-            ) as mock_join_query,
-            patch(
-                "backend.agents.create_agent_info.create_model_config_list"
-            ) as mock_create_models,
-            patch(
-                "backend.agents.create_agent_info.get_remote_mcp_server_list",
-                new_callable=AsyncMock,
-            ) as mock_get_mcp,
-            patch(
-                "backend.agents.create_agent_info.create_agent_config"
-            ) as mock_create_agent,
-            patch(
-                "backend.agents.create_agent_info.filter_mcp_servers_and_tools"
-            ) as mock_filter,
-            patch("backend.agents.create_agent_info.urljoin") as mock_urljoin,
-            patch("backend.agents.create_agent_info.threading") as mock_threading,
-            patch("backend.agents.create_agent_info.query_current_version_no") as mock_version_no,
-        ):
-            mock_join_query.return_value = "processed_query"
-            mock_create_models.return_value = ["model_config"]
-            mock_get_mcp.return_value = []
-            mock_create_agent.return_value = "agent_config"
-            mock_urljoin.return_value = "http://nexent.mcp/sse"
-            mock_filter.return_value = []
-            mock_threading.Event.return_value = "stop_event"
-            mock_version_no.return_value = 1
-
-            await create_agent_run_info(
-                agent_id="agent_1",
-                minio_files=[],
-                query="test query",
-                history=[],
-                tenant_id="tenant_1",
-                user_id="user_1",
-                language="zh",
-                allow_memory_search=False,
-            )
-
-            mock_create_agent.assert_called_once_with(
-                agent_id="agent_1",
-                tenant_id="tenant_1",
-                user_id="user_1",
-                language="zh",
-                last_user_query="processed_query",
-                allow_memory_search=False,
-                version_no=1,
-                conversation_id=None,
-                enable_planning=False,
-                runtime_file_context=ANY,
-                tool_params=None,
-            )
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_is_debug_true(self):
-        """Test case for is_debug=True uses version_no=0 without calling query_current_version_no"""
-        mock_agent_run_info.reset_mock()
-        with patch('backend.agents.create_agent_info.join_minio_file_description_to_query') as mock_join_query, \
-                patch('backend.agents.create_agent_info.create_model_config_list') as mock_create_models, \
-                patch('backend.agents.create_agent_info.get_remote_mcp_server_list', new_callable=AsyncMock) as mock_get_mcp, \
-                patch('backend.agents.create_agent_info.create_agent_config') as mock_create_agent, \
-                patch('backend.agents.create_agent_info.filter_mcp_servers_and_tools') as mock_filter, \
-                patch('backend.agents.create_agent_info.urljoin') as mock_urljoin, \
-                patch('backend.agents.create_agent_info.threading') as mock_threading, \
-                patch('backend.agents.create_agent_info.query_current_version_no') as mock_version_no:
-
-            mock_join_query.return_value = "processed_query"
-            mock_create_models.return_value = ["model_config"]
-            mock_get_mcp.return_value = []
-            mock_create_agent.return_value = "agent_config"
-            mock_urljoin.return_value = "http://nexent.mcp/sse"
-            mock_filter.return_value = []
-            mock_threading.Event.return_value = "stop_event"
-
-            await create_agent_run_info(
-                agent_id="agent_1",
-                minio_files=[],
-                query="test query",
-                history=[],
-                user_id="user_1",
-                tenant_id="tenant_1",
-                language="zh",
-                is_debug=True,  # Enable debug mode
-            )
-
-            # Verify that query_current_version_no was NOT called (because is_debug=True)
-            mock_version_no.assert_not_called()
-
-            # Verify that create_agent_config was called with version_no=0 (draft version)
-            mock_create_agent.assert_called_once_with(
-                agent_id="agent_1",
-                tenant_id="tenant_1",
-                user_id="user_1",
-                language="zh",
-                last_user_query="processed_query",
-                allow_memory_search=True,
-                version_no=0,  # Debug mode uses draft version 0
-                conversation_id=None,
-                enable_planning=False,
-                runtime_file_context=ANY,
-                tool_params=None,
-            )
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_no_published_version_fallback(self):
-        """Test case when query_current_version_no returns None, should fallback to version_no=0"""
-        mock_agent_run_info.reset_mock()
-        with patch('backend.agents.create_agent_info.join_minio_file_description_to_query') as mock_join_query, \
-                patch('backend.agents.create_agent_info.create_model_config_list') as mock_create_models, \
-                patch('backend.agents.create_agent_info.get_remote_mcp_server_list', new_callable=AsyncMock) as mock_get_mcp, \
-                patch('backend.agents.create_agent_info.create_agent_config') as mock_create_agent, \
-                patch('backend.agents.create_agent_info.filter_mcp_servers_and_tools') as mock_filter, \
-                patch('backend.agents.create_agent_info.urljoin') as mock_urljoin, \
-                patch('backend.agents.create_agent_info.threading') as mock_threading, \
-                patch('backend.agents.create_agent_info.query_current_version_no') as mock_version_no, \
-                patch('backend.agents.create_agent_info.logger') as mock_logger:
-
-            mock_join_query.return_value = "processed_query"
-            mock_create_models.return_value = ["model_config"]
-            mock_get_mcp.return_value = []
-            mock_create_agent.return_value = "agent_config"
-            mock_urljoin.return_value = "http://nexent.mcp/sse"
-            mock_filter.return_value = []
-            mock_threading.Event.return_value = "stop_event"
-            # Simulate no published version exists
-            mock_version_no.return_value = None
-
-            await create_agent_run_info(
-                agent_id="agent_1",
-                minio_files=[],
-                query="test query",
-                history=[],
-                user_id="user_1",
-                tenant_id="tenant_1",
-                language="zh",
-                is_debug=False,
-            )
-
-            # Verify that query_current_version_no was called
-            mock_version_no.assert_called_once_with(agent_id="agent_1", tenant_id="tenant_1")
-
-            # Verify that logger.info was called with fallback message
-            mock_logger.info.assert_called_once_with("Agent agent_1 has no published version, using draft version 0")
-
-            # Verify that create_agent_config was called with version_no=0 (fallback)
-            mock_create_agent.assert_called_once_with(
-                agent_id="agent_1",
-                tenant_id="tenant_1",
-                user_id="user_1",
-                language="zh",
-                last_user_query="processed_query",
-                allow_memory_search=True,
-                version_no=0,  # Fallback to draft version 0
-                conversation_id=None,
-                enable_planning=False,
-                runtime_file_context=ANY,
-                tool_params=None,
-            )
-            # Verify that get_remote_mcp_server_list was called with is_need_auth=True
-            mock_get_mcp.assert_called_once_with(tenant_id="tenant_1", is_need_auth=True)
-
-    @pytest.mark.asyncio
-    async def test_create_agent_run_info_is_need_auth_true_includes_token(self):
-        """Test that get_remote_mcp_server_list is called with is_need_auth=True and returns authorization_token"""
-        mock_agent_run_info.reset_mock()
-        with patch('backend.agents.create_agent_info.join_minio_file_description_to_query') as mock_join_query, \
-                patch('backend.agents.create_agent_info.create_model_config_list') as mock_create_models, \
-                patch('backend.agents.create_agent_info.get_remote_mcp_server_list', new_callable=AsyncMock) as mock_get_mcp, \
-                patch('backend.agents.create_agent_info.create_agent_config') as mock_create_agent, \
-                patch('backend.agents.create_agent_info.filter_mcp_servers_and_tools') as mock_filter, \
-                patch('backend.agents.create_agent_info.urljoin') as mock_urljoin, \
-                patch('backend.agents.create_agent_info.threading') as mock_threading, \
-                patch('backend.agents.create_agent_info.query_current_version_no') as mock_version_no:
-
-            mock_join_query.return_value = "processed_query"
-            mock_create_models.return_value = ["model_config"]
-            # Mock return value with authorization_token (when is_need_auth=True)
-            mock_get_mcp.return_value = [
-                {
-                    "remote_mcp_server_name": "test_server",
-                    "remote_mcp_server": "http://test.server",
-                    "status": True,
-                    "authorization_token": "secret_token_123",
-                    "mcp_id": 1
-                }
-            ]
-            mock_create_agent.return_value = "agent_config"
-            mock_urljoin.return_value = "http://nexent.mcp/sse"
-            mock_filter.return_value = ["http://test.server"]
-            mock_threading.Event.return_value = "stop_event"
-            mock_version_no.return_value = 1
-
-            await create_agent_run_info(
-                agent_id="agent_1",
-                minio_files=[],
-                query="test query",
-                history=[],
-                user_id="user_1",
-                tenant_id="tenant_1",
-                language="zh"
-            )
-
-            # Verify that get_remote_mcp_server_list was called with is_need_auth=True
-            mock_get_mcp.assert_called_once_with(tenant_id="tenant_1", is_need_auth=True)
-
-            # Verify that the returned data includes authorization_token (used in mcp_host construction)
-            assert mock_get_mcp.return_value[0]["authorization_token"] == "secret_token_123"
+        compiler.catalog.return_value = [base]
+        generation = TurnModelGeneration.model_validate(
+            {"settings": settings, "reasoning_effort": effort, "reasoning_budget_tokens": budget},
+        )
+
+        await create_agent_run_info(
+            agent_id=7, minio_files=[], query="test", history=[], user_id="user-a", tenant_id="tenant-a",
+            conversation_id=42, turn_generation=generation,
+        )
+
+        assert compiler.export.call_args.kwargs["turn_generation"] == generation
+        root = compiler.export.call_args.args[1][-1]
+        assert root == apply_turn_model_generation(base, generation, root.cite_name)
+        assert (root.temperature, root.reasoning_effort, root.reasoning_budget_tokens) == expected
+        assert base.temperature == 0.7 and base.cite_name == "llm"
+        assert compiler.export.call_args.kwargs["source_model_alias"] == base.cite_name
+
+
+@pytest.mark.parametrize(("suffix", "token", "custom", "headers"), [
+    ("/mcp", None, None, {}),
+    ("/mcp", "Bearer fixture", None, {"Authorization": "Bearer fixture"}),
+    ("/mcp", None, {"X-Example": "value"}, {"X-Example": "value"}),
+    ("/mcp", "Bearer fixture", {"X-Example": "value"}, {"Authorization": "Bearer fixture", "X-Example": "value"}),
+    ("/mcp", None, "unused", {}),
+    ("/sse", None, None, {}),
+])
+def test_runtime_mcp_endpoint_materializes_static_headers_from_its_record(suffix, token, custom, headers):
+    records = [{
+        "mcp_id": 7, "mcp_name": "fixture", "mcp_server": "https://fixture.invalid" + suffix,
+        "enabled": True, "authorization_token": token, "custom_headers": custom,
+    }]
+
+    server_id, host = mcp_execution.select_mcp_server(records, "fixture", "tenant-a")
+
+    assert server_id == 7
+    assert host["url"] == "https://fixture.invalid" + suffix
+    assert host["transport"] == ("sse" if suffix == "/sse" else "streamable-http")
+    assert host.get("headers", {}) == headers
+
+
+@pytest.mark.parametrize("records", [[], [{
+    "mcp_id": 7, "mcp_name": "fixture", "mcp_server": "https://fixture.invalid/mcp",
+    "enabled": False, "authorization_token": None, "custom_headers": None,
+}]])
+def test_runtime_rejects_unavailable_bound_mcp_server(records):
+    with pytest.raises(LookupError, match="MCP server is not available"):
+        mcp_execution.select_mcp_server(records, "fixture", "tenant-a")
+
+
+@pytest.mark.parametrize(("records", "usage", "match"), [
+    (
+        [
+            {"mcp_id": 7, "mcp_name": "fixture", "mcp_server": "https://fixture.invalid/mcp",
+             "enabled": True, "authorization_token": None, "custom_headers": None},
+            {"mcp_id": 9, "mcp_name": "fixture-clone", "mcp_server": "https://fixture.invalid/mcp",
+             "enabled": True, "authorization_token": None, "custom_headers": None},
+        ],
+        "fixture",
+        r"'fixture-clone' \(id 9\)",
+    ),
+    (
+        [
+            {"mcp_id": 7, "mcp_name": "fixture", "mcp_server": "",
+             "enabled": True, "authorization_token": None, "custom_headers": None},
+        ],
+        "fixture",
+        "without a server URL",
+    ),
+])
+def test_runtime_reports_self_describing_mcp_endpoint_ambiguity(records, usage, match):
+    # Regression: the ambiguity guard used to raise a bare "Ambiguous MCP
+    # endpoint" ValueError; each failure mode now names the offending
+    # registration so operators can locate and delete the duplicate record.
+    with pytest.raises(ValueError, match=match) as excinfo:
+        mcp_execution.select_mcp_server(records, usage, "tenant-a")
+    # The guard re-runs when the Runtime re-resolves prepared runs, so the
+    # message lands verbatim in run-failure logs: it must not carry server
+    # URLs, whose query parameters may embed credentials.
+    assert "fixture.invalid" not in str(excinfo.value)
+
+
+def test_runtime_rejects_third_party_registration_pointing_at_local_endpoint(monkeypatch):
+    monkeypatch.setattr(mcp_execution.environment, "LOCAL_MCP_SERVER", "http://local-mcp.invalid")
+    records = [{
+        "mcp_id": 7, "mcp_name": "fixture",
+        "mcp_server": mcp_execution.get_tenant_local_mcp_server("tenant-a"),
+        "enabled": True, "authorization_token": None, "custom_headers": None,
+    }]
+
+    with pytest.raises(ValueError, match="points at the local MCP endpoint") as excinfo:
+        mcp_execution.select_mcp_server(records, "fixture", "tenant-a")
+    assert "local-mcp.invalid" not in str(excinfo.value)
 
 
 class TestJoinMinioFileDescriptionToQuery:
@@ -5658,29 +4868,31 @@ class TestJoinMinioFileDescriptionToQuery:
             assert f"file_{i}.pdf" not in result
 
     @pytest.mark.asyncio
-    async def test_join_minio_file_description_to_query_max_chars(self):
-        """Test that file descriptions are truncated when exceeding max_chars limit"""
-        # Each file description is roughly 72 chars
-        # With prefix (~56) and suffix (~100), fixed overhead is ~156 chars
-        # Setting max_chars=100 should prevent ANY file from being included
-        # (since even one file needs ~72 + 156 = 228 chars)
+    @pytest.mark.parametrize("query", ["Describe the images.", "q" * 11000], ids=["short-query", "long-query"])
+    async def test_join_minio_file_description_to_query_preserves_long_input(self, query):
+        names = [f"image-{index}.png" for index in range(16)] + ["image-9070.png"]
         minio_files = [
-            {"url": f"/nexent/file_{i}.pdf", "name": f"file_{i}.pdf"}
-            for i in range(10)
+            {"name": name, "object_name": f"attachments/actor/{name}",
+             "presigned_url": f"https://gateway.invalid/nb/v1/file/fetch?file={name}&signature={'x' * 800}"}
+            for name in names
         ]
-        query = "test query"
 
-        # Very small limit - should result in no files being included
-        result = await join_minio_file_description_to_query(minio_files, query, max_chars=100)
-        assert result == "test query"
+        result = await join_minio_file_description_to_query(minio_files, query)
 
-        # Reasonable limit - should include some files
-        # With 500 chars, we can fit: 500 - 156 = 344 available chars
-        # Each file is ~72 chars, so we can fit ~4 files
-        result = await join_minio_file_description_to_query(minio_files, query, max_chars=500)
-        # Should include at least some files but not all 10
-        assert "file_0.pdf" in result
-        assert result.count("File name:") < 10
+        assert result.endswith(query)
+        assert result.count("File name:") == 17
+        assert all(f"File name: {file['name']}" in result and file["presigned_url"] in result for file in minio_files)
+
+    @pytest.mark.asyncio
+    async def test_join_minio_file_description_to_query_keeps_default_file_limit(self):
+        minio_files = [
+            {"name": f"image-{index:03}.png", "object_name": f"attachments/actor/{index:03}.png"}
+            for index in range(51)
+        ]
+        result = await join_minio_file_description_to_query(minio_files, "Describe the images.")
+        assert result.count("File name:") == 50
+        assert "File name: image-049.png" in result
+        assert "File name: image-050.png" not in result
 
     @pytest.mark.asyncio
     async def test_join_minio_file_description_to_query_current_files_priority(self):
@@ -5749,45 +4961,35 @@ class TestPreparePromptTemplates:
 
     @pytest.mark.asyncio
     async def test_prepare_prompt_templates_manager_zh(self):
-        """Test case for manager mode Chinese prompt templates"""
-        with patch('backend.agents.create_agent_info.get_agent_prompt_template') as mock_get_template:
-
-            mock_get_template.return_value = {"test": "template"}
-
+        """Manager templates are loaded once through the bundle boundary."""
+        with patch('management.services.agent.preparation.inputs.load_agent_prompt_bundle', wraps=_load_stub_prompt_bundle) as mock_loader:
             result = await prepare_prompt_templates(True, "zh")
-
-            mock_get_template.assert_called_once_with(True, "zh")
+            mock_loader.assert_called_once_with(is_manager=True, language="zh")
             assert result["system_prompt"] == ""
-            assert result["test"] == "template"
+            assert "manager_agent" in result
 
     @pytest.mark.asyncio
     async def test_prepare_prompt_templates_worker_en(self):
-        """Test case for worker mode English prompt templates"""
-        with patch('backend.agents.create_agent_info.get_agent_prompt_template') as mock_get_template:
-
-            mock_get_template.return_value = {"test": "template"}
-
+        """Worker templates are loaded once through the bundle boundary."""
+        with patch('management.services.agent.preparation.inputs.load_agent_prompt_bundle', wraps=_load_stub_prompt_bundle) as mock_loader:
             result = await prepare_prompt_templates(False, "en")
-
-            mock_get_template.assert_called_once_with(False, "en")
+            mock_loader.assert_called_once_with(is_manager=False, language="en")
             assert result["system_prompt"] == ""
-            assert result["test"] == "template"
+            assert "managed_agent" in result
 
     @pytest.mark.asyncio
     async def test_prepare_prompt_templates_clears_existing_system_prompt(self):
         """Template files cannot introduce a second stable-context source."""
-        with patch('backend.agents.create_agent_info.get_agent_prompt_template') as mock_get_template:
-            mock_get_template.return_value = {
-                "system_prompt": "stale prompt",
-                "user_prompt": "keep me",
-            }
-
+        stale_bundle = _composer_module.AgentPromptComposer.from_compatibility_templates(
+            {
+                "managed_agent": {"task": "{{task}}", "report": "{{final_answer}}"},
+                "system_prompt": "stale prompt", "user_prompt": "keep me",
+            },
+        ).bundle
+        with patch('management.services.agent.preparation.inputs.load_agent_prompt_bundle', return_value=stale_bundle):
             result = await prepare_prompt_templates(False, "en")
-
-            assert result == {
-                "system_prompt": "",
-                "user_prompt": "keep me",
-            }
+            assert result["system_prompt"] == ""
+            assert result["user_prompt"] == "keep me"
 
 
 class TestAdditionalAgentInfoCoverage:
@@ -5796,7 +4998,7 @@ class TestAdditionalAgentInfoCoverage:
             tenant_long_term=[{"content": "tenant preference", "metadata": {"version_id": 7}, "source": "manual"}],
             user_long_term=[types.SimpleNamespace(content="## Preferences\n\n- concise", metadata={"version_id": 8}, source="dreaming")],
         )
-        result = create_agent_info_module._build_long_term_memory_items(context)
+        result = preparation_compiler._build_long_term_memory_items(context)
         assert [item["scope"] for item in result] == ["tenant", "user"]
         assert [item["version_id"] for item in result] == [7, 8]
         assert result[1]["source"] == "dreaming"
@@ -5805,33 +5007,30 @@ class TestAdditionalAgentInfoCoverage:
         with pytest.raises(ValidationError, match="must be an object"):
             _normalize_tool_params_request("not-an-object")
 
-    def test_resolve_input_budget_uses_legacy_fallback_for_unknown_capacity(self):
-        create_agent_info_module._CAPACITY_WARNING_EMITTED.clear()
-        with patch(
-            "backend.agents.create_agent_info.resolve_capacity",
-            side_effect=MockProviderCapabilityUnknown("unknown provider"),
-        ), patch("backend.agents.create_agent_info.logger") as mock_logger:
-            result = _resolve_input_budget({"model_id": 7, "model_name": "unknown"})
-
-        assert result == (32768, None, None)
+    def test_resolve_input_budget_rejects_unknown_capacity_without_fixed_fallback(self):
+        model_budget._CAPACITY_WARNING_EMITTED.clear()
+        with patch('infrastructure.agent_run_budget.resolve_capacity',
+                   side_effect=MockProviderCapabilityUnknown("unknown provider")), \
+                patch('infrastructure.agent_run_budget.logger') as mock_logger:
+            with pytest.raises(MockProviderCapabilityUnknown):
+                _resolve_input_budget({"model_id": 7, "model_name": "unknown"})
         mock_logger.warning.assert_called_once()
 
-    def test_resolve_context_budget_returns_none_for_uncertain_basis(self):
+    def test_resolve_context_budget_propagates_capacity_errors(self):
         capacity = MockModelCapacitySnapshot(model_name="legacy-model")
         calculator = MagicMock()
         calculator.calculate_context_budget.side_effect = MockUncertaintyReserveBasisUnknown("missing context")
         with patch(
-            "backend.agents.create_agent_info.ContextBudgetCalculator",
+            'infrastructure.agent_run_budget.ContextBudgetCalculator',
             return_value=calculator,
         ):
-            result = _resolve_context_budget(
-                capacity_snapshot=capacity,
-                tenant_id="tenant-1",
-                agent_requested_output_tokens=None,
-                request_requested_output_tokens=512,
-            )
-
-        assert result is None
+            with pytest.raises(MockUncertaintyReserveBasisUnknown, match="missing context"):
+                _resolve_context_budget(
+                    capacity_snapshot=capacity,
+                    tenant_id="tenant-1",
+                    agent_requested_output_tokens=None,
+                    request_requested_output_tokens=512,
+                )
 
     def test_inject_plan_tools_adds_tools_once(self):
         tools = []
@@ -5843,37 +5042,60 @@ class TestAdditionalAgentInfoCoverage:
         mock_tool_config.side_effect = [first_tool, second_tool]
 
         try:
-            create_agent_info_module._inject_plan_tools(tools, True)
-            create_agent_info_module._inject_plan_tools(tools, True)
+            with patch("infrastructure.agent_tool_config.ToolConfig", mock_tool_config):
+                tool_preparation._inject_plan_tools(tools, True)
+                tool_preparation._inject_plan_tools(tools, True)
         finally:
             mock_tool_config.side_effect = None
 
         assert len(tools) == 2
         assert mock_tool_config.call_count == 2
 
+    def test_ut_be_dpr_006_plan_tools_follow_planning_mode(self):
+        """UT-BE-DPR-006: execution mode omits plan tools; planning mode adds both."""
+        tools = []
+        mock_tool_config.reset_mock()
+        first_tool = MagicMock(name="create_plan")
+        first_tool.name = "create_plan"
+        second_tool = MagicMock(name="update_plan_step")
+        second_tool.name = "update_plan_step"
+        mock_tool_config.side_effect = [first_tool, second_tool]
+
+        try:
+            with patch("infrastructure.agent_tool_config.ToolConfig", mock_tool_config):
+                tool_preparation._inject_plan_tools(tools, False)
+                assert tools == []
+                assert mock_tool_config.call_count == 0
+
+                tool_preparation._inject_plan_tools(tools, True)
+        finally:
+            mock_tool_config.side_effect = None
+
+        assert [tool.name for tool in tools] == ["create_plan", "update_plan_step"]
+
     def test_resolve_runtime_tool_records_rejects_missing_or_unavailable_dependency(self):
         common_patches = (
             patch(
-                "backend.agents.create_agent_info.search_tools_for_sub_agent",
+                'management.services.agent.resource_resolver.search_tools_for_sub_agent',
                 return_value=[],
             ),
             patch(
-                "backend.agents.create_agent_info.skill_db.search_skills_for_agent",
+                'management.services.agent.resource_resolver.skill_db.search_skills_for_agent',
                 return_value=[{"skill_id": 1, "config_values": {}}],
             ),
             patch(
-                "backend.agents.create_agent_info.skill_db.get_skill_by_id",
+                'management.services.agent.resource_resolver.skill_db.get_skill_by_id',
                 return_value={"name": "skill", "tool_ids": [5]},
             ),
         )
         with common_patches[0], common_patches[1], common_patches[2], patch(
-            "backend.agents.create_agent_info.query_tools_by_ids", return_value=[]
+            'management.services.agent.resource_resolver.query_tools_by_ids', return_value=[]
         ):
             with pytest.raises(ValidationError, match="missing tools"):
                 _resolve_runtime_tool_records(1, "tenant-1")
 
         with common_patches[0], common_patches[1], common_patches[2], patch(
-            "backend.agents.create_agent_info.query_tools_by_ids",
+            'management.services.agent.resource_resolver.query_tools_by_ids',
             return_value=[{"tool_id": 5, "name": "required", "is_available": False}],
         ):
             with pytest.raises(ValidationError, match="unavailable tool"):
@@ -6014,7 +5236,7 @@ class TestBuildExternalAgentConfig:
         }
         agent_url = "http://external.com/a2a"
 
-        with patch('backend.agents.create_agent_info.ExternalA2AAgentConfig') as MockConfig:
+        with patch('infrastructure.a2a_execution.ExternalA2AAgentConfig') as MockConfig:
             result = _build_external_agent_config(agent, agent_url)
 
             MockConfig.assert_called_once_with(
@@ -6027,6 +5249,7 @@ class TestBuildExternalAgentConfig:
                 protocol_version="1.0",
                 protocol_type="JSONRPC",
                 timeout=300.0,
+                ssl_verify=True,
                 raw_card=None,
                 custom_headers=None,
             )
@@ -6039,7 +5262,7 @@ class TestBuildExternalAgentConfig:
         }
         agent_url = "http://default.com/agent"
 
-        with patch('backend.agents.create_agent_info.ExternalA2AAgentConfig') as MockConfig:
+        with patch('infrastructure.a2a_execution.ExternalA2AAgentConfig') as MockConfig:
             result = _build_external_agent_config(agent, agent_url)
 
             MockConfig.assert_called_once_with(
@@ -6052,6 +5275,7 @@ class TestBuildExternalAgentConfig:
                 protocol_version="1.0",
                 protocol_type="JSONRPC",
                 timeout=300.0,
+                ssl_verify=True,
                 raw_card=None,
                 custom_headers=None,
             )
@@ -6067,13 +5291,20 @@ class TestBuildExternalAgentConfig:
         }
         agent_url = "http://raw.com"
 
-        with patch('backend.agents.create_agent_info.ExternalA2AAgentConfig') as MockConfig:
+        with patch('infrastructure.a2a_execution.ExternalA2AAgentConfig') as MockConfig:
             result = _build_external_agent_config(agent, agent_url)
 
             call_kwargs = MockConfig.call_args[1]
             assert call_kwargs["agent_id"] == "ext_789"
             assert call_kwargs["raw_card"] == {"name": "raw_card_agent", "url": "http://raw.com"}
             assert result == MockConfig.return_value
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_build_external_config_preserves_ssl_preference(value):
+    with patch('infrastructure.a2a_execution.ExternalA2AAgentConfig') as config:
+        _build_external_agent_config({"external_agent_id": 1, "ssl_verify": value}, "https://peer")
+        assert config.call_args.kwargs["ssl_verify"] is value
 
 
 class TestGetExternalA2AAgents:
@@ -6096,12 +5327,12 @@ class TestGetExternalA2AAgents:
             },
         ]
 
-        with patch('database.a2a_agent_db.query_external_sub_agents', return_value=mock_query_result):
-            with patch('backend.agents.create_agent_info._build_external_agent_config') as mock_build:
+        with patch('management.db.a2a.repository.query_external_sub_agents', return_value=mock_query_result):
+            with patch('management.services.agent.preparation.resources._build_external_agent_config') as mock_build:
                 result = _get_external_a2a_agents(agent_id=1, tenant_id="tenant_1", version_no=1)
 
                 assert len(result) == 2
-                from database.a2a_agent_db import query_external_sub_agents
+                from management.db.a2a.repository import query_external_sub_agents
                 query_external_sub_agents.assert_called_once_with(
                     local_agent_id=1, tenant_id="tenant_1", version_no=1
                 )
@@ -6124,8 +5355,8 @@ class TestGetExternalA2AAgents:
             },
         ]
 
-        with patch('database.a2a_agent_db.query_external_sub_agents', return_value=mock_query_result):
-            with patch('backend.agents.create_agent_info._build_external_agent_config') as mock_build:
+        with patch('management.db.a2a.repository.query_external_sub_agents', return_value=mock_query_result):
+            with patch('management.services.agent.preparation.resources._build_external_agent_config') as mock_build:
                 result = _get_external_a2a_agents(agent_id=1, tenant_id="tenant_1")
 
                 assert len(result) == 1
@@ -6133,8 +5364,8 @@ class TestGetExternalA2AAgents:
 
     def test_get_external_a2a_agents_empty_db_response(self):
         """Test case for empty database response"""
-        with patch('database.a2a_agent_db.query_external_sub_agents', return_value=[]):
-            with patch('backend.agents.create_agent_info._build_external_agent_config') as mock_build:
+        with patch('management.db.a2a.repository.query_external_sub_agents', return_value=[]):
+            with patch('management.services.agent.preparation.resources._build_external_agent_config') as mock_build:
                 result = _get_external_a2a_agents(agent_id=1, tenant_id="tenant_1")
 
                 assert result == []
@@ -6151,9 +5382,9 @@ class TestGetExternalA2AAgents:
             },
         ]
 
-        with patch('database.a2a_agent_db.query_external_sub_agents', return_value=mock_query_result):
-            with patch('backend.agents.create_agent_info._extract_url_from_card') as mock_extract:
-                with patch('backend.agents.create_agent_info._build_external_agent_config') as mock_build:
+        with patch('management.db.a2a.repository.query_external_sub_agents', return_value=mock_query_result):
+            with patch('management.services.agent.preparation.resources._extract_url_from_card') as mock_extract:
+                with patch('management.services.agent.preparation.resources._build_external_agent_config') as mock_build:
                     result = _get_external_a2a_agents(agent_id=1, tenant_id="tenant_1")
 
                     assert len(result) == 1
@@ -6175,9 +5406,9 @@ class TestGetExternalA2AAgents:
             },
         ]
 
-        with patch('database.a2a_agent_db.query_external_sub_agents', return_value=mock_query_result):
-            with patch('backend.agents.create_agent_info._extract_url_from_card', return_value="http://card-jsonrpc.com") as mock_extract:
-                with patch('backend.agents.create_agent_info._build_external_agent_config') as mock_build:
+        with patch('management.db.a2a.repository.query_external_sub_agents', return_value=mock_query_result):
+            with patch('management.services.agent.preparation.resources._extract_url_from_card', return_value="http://card-jsonrpc.com") as mock_extract:
+                with patch('management.services.agent.preparation.resources._build_external_agent_config') as mock_build:
                     result = _get_external_a2a_agents(agent_id=1, tenant_id="tenant_1")
 
                     assert len(result) == 1
@@ -6186,8 +5417,8 @@ class TestGetExternalA2AAgents:
 
     def test_get_external_a2a_agents_exception_handling(self):
         """Test case for exception handling"""
-        with patch('database.a2a_agent_db.query_external_sub_agents', side_effect=Exception("Database error")):
-            with patch('backend.agents.create_agent_info.logger') as mock_logger:
+        with patch('management.db.a2a.repository.query_external_sub_agents', side_effect=Exception("Database error")):
+            with patch('management.services.agent.preparation.resources.logger') as mock_logger:
                 result = _get_external_a2a_agents(agent_id=1, tenant_id="tenant_1")
 
                 assert result == []
@@ -6202,7 +5433,7 @@ class TestCreateToolConfigListWithDisplayNameMap:
     @pytest.fixture(autouse=True)
     def mock_filter_accessible_indices(self):
         """Pass-through mock for filter_accessible_indices for all tests in this class."""
-        with patch('backend.agents.create_agent_info.ElasticSearchService.filter_accessible_indices',
+        with patch('management.services.agent.preparation.tools.ElasticSearchService.filter_accessible_indices',
                    side_effect=lambda index_names, **kwargs: index_names):
             yield
 
@@ -6216,13 +5447,13 @@ class TestCreateToolConfigListWithDisplayNameMap:
             "rerank": False,
         }
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank, \
-                patch('backend.agents.create_agent_info.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
+                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -6270,13 +5501,13 @@ class TestCreateToolConfigListWithDisplayNameMap:
         mock_tool_instance = MagicMock()
         mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank, \
-                patch('backend.agents.create_agent_info.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
+                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -6308,53 +5539,7 @@ class TestCreateToolConfigListWithDisplayNameMap:
             # display_name_to_index_map should only contain the found mappings
             # Unfound indices will use index_name as fallback (which is not in get_knowledge_name_map result)
             assert "Knowledge Base 1" in result[0].metadata["display_name_to_index_map"]
-            assert "Knowledge Base 2" in result[0].metadata["display_name_to_index_map"]
             assert "idx3" not in result[0].metadata["display_name_to_index_map"]
-
-    @pytest.mark.asyncio
-    async def test_knowledge_base_with_partial_name_mapping(self):
-        """Test that KnowledgeBaseSearchTool handles partial name mapping correctly"""
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
-
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank, \
-                patch('backend.agents.create_agent_info.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "knowledge_search",
-                    "description": "Knowledge search tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["idx1", "idx2", "idx3"]},
-                        {"name": "rerank", "default": False},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_vector_db_core.return_value = "vdb_core_instance"
-            mock_embedding.return_value = ("embedding_instance", 123, {"status": "ok"})
-            mock_rerank.return_value = None
-            # Only idx1 is found in database, idx2 and idx3 are not found
-            mock_get_knowledge_map.return_value = {
-                "idx1": "Knowledge Base 1"
-            }
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            # display_name_to_index_map should only contain the found mappings
-            # Unfound indices will use index_name as fallback (which is not in get_knowledge_name_map result)
-            assert "Knowledge Base 1" in result[0].metadata["display_name_to_index_map"]
 
     @pytest.mark.asyncio
     async def test_knowledge_base_with_index_name_to_display_map(self):
@@ -6366,13 +5551,13 @@ class TestCreateToolConfigListWithDisplayNameMap:
         mock_tool_instance = MagicMock()
         mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank, \
-                patch('backend.agents.create_agent_info.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
+                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -6427,13 +5612,13 @@ class TestCreateToolConfigListWithDisplayNameMap:
         mock_tool_instance = MagicMock()
         mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank, \
-                patch('backend.agents.create_agent_info.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
+                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -6491,13 +5676,13 @@ class TestCreateToolConfigListWithDisplayNameMap:
             "rerank": False,
         }
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_get_emb, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank, \
-                patch('backend.agents.create_agent_info.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_get_emb, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
+                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -6539,13 +5724,13 @@ class TestCreateToolConfigListWithDisplayNameMap:
             "rerank": False,
         }
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank, \
-                patch('backend.agents.create_agent_info.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_get_emb_by_index:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
+                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_get_emb_by_index:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -6589,13 +5774,13 @@ class TestCreateToolConfigListWithDisplayNameMap:
             "rerank_model_name": "gte-rerank-v2",
         }
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank, \
-                patch('backend.agents.create_agent_info.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_get_emb_by_index:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
+                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_get_emb_by_index:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -6664,13 +5849,13 @@ class TestCreateToolConfigListWithDisplayNameMap:
             "rerank": False,
         }
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank, \
-                patch('backend.agents.create_agent_info.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_get_emb_by_index:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
+                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_get_emb_by_index:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -6724,13 +5909,13 @@ class TestCreateToolConfigListWithDisplayNameMap:
         mock_tool_instance = MagicMock()
         mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
 
-        with patch('backend.agents.create_agent_info.ToolConfig') as mock_tool_config, \
-                patch('backend.agents.create_agent_info.discover_langchain_tools', return_value=[]), \
-                patch('backend.agents.create_agent_info.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('backend.agents.create_agent_info.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('backend.agents.create_agent_info.get_rerank_model') as mock_rerank, \
-                patch('backend.agents.create_agent_info.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
-                patch('backend.agents.create_agent_info.get_embedding_model_by_index_name') as mock_get_emb_by_index:
+        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
+                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
+                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
+                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
+                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_get_emb_by_index:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -6787,11 +5972,11 @@ class TestFilterMcpServersAndTools:
 
         mock_sub_agent = MagicMock()
         mock_sub_agent.tools = []
-        mock_sub_agent.managed_agents = []
+        mock_sub_agent.worker_agents = []
 
         mock_agent_config = MagicMock()
         mock_agent_config.tools = [mock_tool1, mock_tool2, mock_tool3]
-        mock_agent_config.managed_agents = [mock_sub_agent]
+        mock_agent_config.worker_agents = [mock_sub_agent]
 
         mcp_info_dict = {
             "server1": {"remote_mcp_server": "http://server1.example.com"},
@@ -6812,15 +5997,15 @@ class TestFilterMcpServersAndTools:
 
         mock_sub_sub_agent = MagicMock()
         mock_sub_sub_agent.tools = [mock_tool1]
-        mock_sub_sub_agent.managed_agents = []
+        mock_sub_sub_agent.worker_agents = []
 
         mock_sub_agent = MagicMock()
         mock_sub_agent.tools = []
-        mock_sub_agent.managed_agents = [mock_sub_sub_agent]
+        mock_sub_agent.worker_agents = [mock_sub_sub_agent]
 
         mock_agent_config = MagicMock()
         mock_agent_config.tools = []
-        mock_agent_config.managed_agents = [mock_sub_agent]
+        mock_agent_config.worker_agents = [mock_sub_agent]
 
         mcp_info_dict = {
             "nested_server": {"remote_mcp_server": "http://nested.example.com"},
@@ -6843,7 +6028,7 @@ class TestFilterMcpServersAndTools:
 
         mock_agent_config = MagicMock()
         mock_agent_config.tools = [mock_tool1, mock_tool2]
-        mock_agent_config.managed_agents = []
+        mock_agent_config.worker_agents = []
 
         mcp_info_dict = {
             "enabled_server": {"remote_mcp_server": "http://enabled.example.com"},
@@ -6859,7 +6044,7 @@ class TestFilterMcpServersAndTools:
         """Test filtering with no tools returns empty list"""
         mock_agent_config = MagicMock()
         mock_agent_config.tools = []
-        mock_agent_config.managed_agents = []
+        mock_agent_config.worker_agents = []
 
         mcp_info_dict = {
             "server1": {"remote_mcp_server": "http://server1.example.com"},
@@ -7358,15 +6543,15 @@ class TestDispatchProfileHitMetric:
             capability_profile_version="openai/gpt-4o@1",
         )
         with patch.object(
-            create_agent_info_module,
+            model_budget,
             "_capacity_dispatch_profile_hit_total",
             counter,
         ), patch.object(
-            create_agent_info_module,
+            model_budget,
             "resolve_capacity",
             return_value=snapshot,
         ):
-            create_agent_info_module._resolve_input_budget(
+            model_budget._resolve_input_budget(
                 {"model_factory": "openai", "model_name": "gpt-4o"}
             )
 
@@ -7383,15 +6568,15 @@ class TestDispatchProfileHitMetric:
             capability_profile_version=None,
         )
         with patch.object(
-            create_agent_info_module,
+            model_budget,
             "_capacity_dispatch_profile_hit_total",
             counter,
         ), patch.object(
-            create_agent_info_module,
+            model_budget,
             "resolve_capacity",
             return_value=snapshot,
         ):
-            create_agent_info_module._resolve_input_budget(
+            model_budget._resolve_input_budget(
                 {"model_factory": "custom", "model_name": "custom-local"}
             )
 
@@ -7402,11 +6587,11 @@ class TestDispatchProfileHitMetric:
         is None so agent dispatch works in deployments without OpenTelemetry.
         """
         with patch.object(
-            create_agent_info_module,
+            model_budget,
             "_capacity_dispatch_profile_hit_total",
             None,
         ):
-            create_agent_info_module._record_dispatch_profile_hit("openai")
+            model_budget._record_dispatch_profile_hit("openai")
 
 
 # ============================================================================
@@ -7425,7 +6610,7 @@ async def test_runtime_knowledge_records_reach_tool_constructor_without_mutation
                 "params": [{"name": "top_k", "default": 8},
                            {"name": "index_names", "default": ["old"]}]}]
     before = deepcopy(runtime)
-    prefix = "backend.agents.create_agent_info."
+    prefix = 'management.services.agent.preparation.tools.'
     mocker.patch(prefix + "_resolve_runtime_tool_records", return_value=original)
     mocker.patch(prefix + "discover_langchain_tools", new_callable=AsyncMock, return_value=[])
     mocker.patch(prefix + "search_agent_info_by_agent_id", return_value={"name": "root"})
@@ -7434,7 +6619,7 @@ async def test_runtime_knowledge_records_reach_tool_constructor_without_mutation
     mocker.patch(prefix + "get_knowledge_name_map_by_index_names", return_value={"new": "Selected"})
     mocker.patch(prefix + "ElasticSearchService.filter_accessible_indices", return_value=["new"])
     mocker.patch(prefix + "ToolConfig", side_effect=lambda **kwargs: SimpleNamespace(metadata=None, **kwargs))
-    configs = await create_agent_info_module.create_tool_config_list(
+    configs = await tool_preparation.create_tool_config_list(
         1, "tenant", "user", runtime_knowledge_tools=runtime,
         tool_params={"agents": {"root": {"tools": {"knowledge_base_search": {"index_names": ["new"]}}}}},
     )
@@ -7455,13 +6640,13 @@ class TestKBPermissionFilteringInCreateToolConfigList:
         When user lacks read permission on some knowledge bases, those indices are filtered out
         from the KnowledgeBaseSearchTool's index_names.
         """
-        with patch("backend.agents.create_agent_info.search_tools_for_sub_agent") as mock_tools, \
-             patch("backend.agents.create_agent_info.search_agent_info_by_agent_id", return_value={"name": "test_agent"}), \
-             patch("backend.agents.create_agent_info.get_knowledge_name_map_by_index_names") as mock_kb_map, \
-             patch("backend.agents.create_agent_info.get_vector_db_core") as mock_vdb, \
-             patch("backend.agents.create_agent_info.get_embedding_model_by_index_name") as mock_get_embedding, \
-             patch("backend.agents.create_agent_info.ElasticSearchService") as mock_es_service, \
-             patch("backend.agents.create_agent_info.ToolConfig") as mock_tool_config:
+        with patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+             patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id', return_value={"name": "test_agent"}), \
+             patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_kb_map, \
+             patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_vdb, \
+             patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_get_embedding, \
+             patch('management.services.agent.preparation.tools.ElasticSearchService') as mock_es_service, \
+             patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config:
 
             # Mock tool list with KnowledgeBaseSearchTool
             # params must be a list of dicts with "name" and "default" keys
@@ -7504,7 +6689,7 @@ class TestKBPermissionFilteringInCreateToolConfigList:
                 return mock_tc_instance
             mock_tool_config.side_effect = capture_and_return
 
-            result = await create_agent_info_module.create_tool_config_list(
+            result = await tool_preparation.create_tool_config_list(
                 agent_id="agent_123",
                 tenant_id="tenant_456",
                 user_id="user_789",
@@ -7531,10 +6716,10 @@ class TestKBPermissionFilteringInCreateToolConfigList:
         clear "no accessible knowledge base" message, allowing the LLM to explain the
         situation to the user instead of entering a retry loop against a non-existent tool.
         """
-        with patch("backend.agents.create_agent_info.search_tools_for_sub_agent") as mock_tools, \
-             patch("backend.agents.create_agent_info.search_agent_info_by_agent_id", return_value={"name": "test_agent"}), \
-             patch("backend.agents.create_agent_info.ElasticSearchService") as mock_es_service, \
-             patch("backend.agents.create_agent_info.ToolConfig") as mock_tool_config:
+        with patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+             patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id', return_value={"name": "test_agent"}), \
+             patch('management.services.agent.preparation.tools.ElasticSearchService') as mock_es_service, \
+             patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config:
 
             mock_tools.return_value = [{
                 "class_name": "KnowledgeBaseSearchTool",
@@ -7569,7 +6754,7 @@ class TestKBPermissionFilteringInCreateToolConfigList:
                 return mock_tc_instance
             mock_tool_config.side_effect = capture_and_return
 
-            result = await create_agent_info_module.create_tool_config_list(
+            result = await tool_preparation.create_tool_config_list(
                 agent_id="agent_123",
                 tenant_id="tenant_456",
                 user_id="user_789",
@@ -7586,21 +6771,21 @@ class TestKBPermissionFilteringInCreateToolConfigList:
         """A persisted null index_names value behaves like an empty KB selection."""
         with (
             patch(
-                "backend.agents.create_agent_info.search_tools_for_sub_agent"
+                'management.services.agent.resource_resolver.search_tools_for_sub_agent'
             ) as mock_tools,
             patch(
-                "backend.agents.create_agent_info.search_agent_info_by_agent_id",
+                'management.services.agent.preparation.tools.search_agent_info_by_agent_id',
                 return_value={"name": "workbench_main"},
             ),
             patch(
-                "backend.agents.create_agent_info.get_vector_db_core",
+                'management.services.agent.preparation.tools.get_vector_db_core',
                 return_value=MagicMock(),
             ),
             patch(
-                "backend.agents.create_agent_info.get_embedding_model_by_index_name"
+                'management.services.agent.preparation.tools.get_embedding_model_by_index_name'
             ) as mock_get_embedding,
             patch(
-                "backend.agents.create_agent_info.ToolConfig"
+                'management.services.agent.preparation.tools.ToolConfig'
             ) as mock_tool_config,
         ):
             mock_tools.return_value = [{
@@ -7629,7 +6814,7 @@ class TestKBPermissionFilteringInCreateToolConfigList:
 
             mock_tool_config.side_effect = capture_and_return
 
-            result = await create_agent_info_module.create_tool_config_list(
+            result = await tool_preparation.create_tool_config_list(
                 agent_id="agent_123",
                 tenant_id="tenant_456",
                 user_id="user_789",
@@ -7645,13 +6830,13 @@ class TestKBPermissionFilteringInCreateToolConfigList:
         """
         After filtering, the order of accessible knowledge bases is preserved.
         """
-        with patch("backend.agents.create_agent_info.search_tools_for_sub_agent") as mock_tools, \
-             patch("backend.agents.create_agent_info.search_agent_info_by_agent_id", return_value={"name": "test_agent"}), \
-             patch("backend.agents.create_agent_info.get_knowledge_name_map_by_index_names") as mock_kb_map, \
-             patch("backend.agents.create_agent_info.get_vector_db_core") as mock_vdb, \
-             patch("backend.agents.create_agent_info.get_embedding_model_by_index_name") as mock_get_embedding, \
-             patch("backend.agents.create_agent_info.ElasticSearchService") as mock_es_service, \
-             patch("backend.agents.create_agent_info.ToolConfig") as mock_tool_config:
+        with patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+             patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id', return_value={"name": "test_agent"}), \
+             patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_kb_map, \
+             patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_vdb, \
+             patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_get_embedding, \
+             patch('management.services.agent.preparation.tools.ElasticSearchService') as mock_es_service, \
+             patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config:
 
             mock_tools.return_value = [{
                 "class_name": "KnowledgeBaseSearchTool",
@@ -7692,7 +6877,7 @@ class TestKBPermissionFilteringInCreateToolConfigList:
                 return mock_tc_instance
             mock_tool_config.side_effect = capture_and_return
 
-            result = await create_agent_info_module.create_tool_config_list(
+            result = await tool_preparation.create_tool_config_list(
                 agent_id="agent_123",
                 tenant_id="tenant_456",
                 user_id="user_789",
@@ -7718,27 +6903,27 @@ class TestCreateAgentConfigMemoryBuildFailure:
     @pytest.mark.asyncio
     async def test_memory_service_build_failure_skips_store_tool(self):
         """Storage failure is isolated while pipeline pre-search continues."""
-        with patch("backend.agents.create_agent_info.search_agent_info_by_agent_id") as mock_search_agent, \
-             patch("backend.agents.create_agent_info.query_sub_agent_relations", return_value=[]), \
-             patch("backend.agents.create_agent_info._get_external_a2a_agents", return_value=[]), \
-             patch("backend.agents.create_agent_info.create_tool_config_list",
+        with patch('management.services.agent.preparation.compiler.search_agent_info_by_agent_id') as mock_search_agent, \
+             patch('management.services.agent.preparation.compiler.query_sub_agent_relations', return_value=[]), \
+             patch('management.services.agent.preparation.compiler._get_external_a2a_agents', return_value=[]), \
+             patch('management.services.agent.preparation.compiler.create_tool_config_list',
                    new_callable=AsyncMock, return_value=[]), \
-             patch("backend.agents.create_agent_info.get_agent_prompt_template", return_value={}), \
-             patch("backend.agents.create_agent_info.tenant_config_manager") as mock_tenant_config, \
-             patch("backend.agents.create_agent_info.build_memory_context") as mock_build_memory, \
-             patch("backend.agents.create_agent_info._create_fixed_search_memory_tool") as mock_search_tool, \
-             patch("backend.agents.create_agent_info.prepare_prompt_templates",
+             patch('management.services.agent.preparation.compiler.get_agent_prompt_template', return_value={}), \
+             patch('management.services.agent.preparation.compiler.tenant_config_manager') as mock_tenant_config, \
+             patch('management.services.agent.preparation.compiler.build_memory_context') as mock_build_memory, \
+             patch('management.services.agent.preparation.compiler._create_fixed_search_memory_tool') as mock_search_tool, \
+             patch('management.services.agent.preparation.inputs.prepare_prompt_templates',
                    new_callable=AsyncMock, return_value={"system_prompt": "sp"}), \
-             patch("backend.agents.create_agent_info.get_model_by_model_id",
+             patch('management.services.agent.preparation.compiler.get_model_by_model_id',
                    return_value={"display_name": "model", "max_tokens": 1000}), \
-             patch("backend.agents.create_agent_info.build_context_inputs", return_value=[]), \
-             patch("backend.agents.create_agent_info.AgentConfig") as mock_agent_config, \
-             patch("backend.agents.create_agent_info._get_skills_for_template", return_value=[]), \
+             patch('management.services.agent.preparation.compiler.build_context_inputs', return_value=[]), \
+             patch('management.services.agent.preparation.compiler.AgentConfig') as mock_agent_config, \
+             patch('management.services.agent.preparation.compiler._get_skills_for_template', return_value=[]), \
              patch.dict(sys.modules, {
-                 "services.memory_record_service": MagicMock(
+                 "management.services.memory.records": MagicMock(
                      _resolve_tenant_embedding_model_info=MagicMock(return_value=None),
                  ),
-                 "services.memory_context_service": MagicMock(
+                 "management.services.memory.context": MagicMock(
                      get_memory_context_service=MagicMock(
                          return_value=MagicMock(
                              build_context=AsyncMock(
@@ -7747,7 +6932,7 @@ class TestCreateAgentConfigMemoryBuildFailure:
                          )
                      ),
                  ),
-                 "services.memory_backend_adapter": MagicMock(
+                 "management.services.memory.provider": MagicMock(
                      build_memory_service_for_agent=MagicMock(
                          side_effect=RuntimeError("DB connection lost")
                      ),
@@ -7755,8 +6940,7 @@ class TestCreateAgentConfigMemoryBuildFailure:
              }):
             mock_search_agent.return_value = {
                 "name": "test_agent", "description": "desc",
-                "duty_prompt": "", "constraint_prompt": "",
-                "few_shots_prompt": "", "max_steps": 5,
+                "prompt": "", "max_steps": 5,
                 "model_ids": [1], "provide_run_summary": False,
                 "enable_context_manager": False,
             }
@@ -7779,7 +6963,10 @@ class TestCreateAgentConfigMemoryBuildFailure:
                 tool.name for tool in mock_agent_config.call_args.kwargs["tools"]
             ]
             assert "store_memory" not in tool_names
-            mock_search_tool.return_value.forward.assert_called_once_with("query", 5)
+            assert any(
+                "Vector memory unavailable" in event["content"]
+                for event in mock_agent_config.call_args.kwargs["pre_run_tool_events"]
+            )
 
 
 class TestCreateAgentConfigMemoryContextServiceFailure:
@@ -7788,39 +6975,38 @@ class TestCreateAgentConfigMemoryContextServiceFailure:
     @pytest.mark.asyncio
     async def test_memory_context_service_failure_skips_presearch(self):
         """Missing pipeline degrades to no memory without direct retrieval."""
-        with patch("backend.agents.create_agent_info.search_agent_info_by_agent_id") as mock_search_agent, \
-             patch("backend.agents.create_agent_info.query_sub_agent_relations", return_value=[]), \
-             patch("backend.agents.create_agent_info._get_external_a2a_agents", return_value=[]), \
-             patch("backend.agents.create_agent_info.create_tool_config_list",
+        with patch('management.services.agent.preparation.compiler.search_agent_info_by_agent_id') as mock_search_agent, \
+             patch('management.services.agent.preparation.compiler.query_sub_agent_relations', return_value=[]), \
+             patch('management.services.agent.preparation.compiler._get_external_a2a_agents', return_value=[]), \
+             patch('management.services.agent.preparation.compiler.create_tool_config_list',
                    new_callable=AsyncMock, return_value=[]), \
-             patch("backend.agents.create_agent_info.get_agent_prompt_template", return_value={}), \
-             patch("backend.agents.create_agent_info.tenant_config_manager") as mock_tenant_config, \
-             patch("backend.agents.create_agent_info.build_memory_context") as mock_build_memory, \
-             patch("backend.agents.create_agent_info._create_fixed_search_memory_tool") as mock_search_tool, \
-             patch("backend.agents.create_agent_info.prepare_prompt_templates",
+             patch('management.services.agent.preparation.compiler.get_agent_prompt_template', return_value={}), \
+             patch('management.services.agent.preparation.compiler.tenant_config_manager') as mock_tenant_config, \
+             patch('management.services.agent.preparation.compiler.build_memory_context') as mock_build_memory, \
+             patch('management.services.agent.preparation.compiler._create_fixed_search_memory_tool') as mock_search_tool, \
+             patch('management.services.agent.preparation.inputs.prepare_prompt_templates',
                    new_callable=AsyncMock, return_value={"system_prompt": "sp"}), \
-             patch("backend.agents.create_agent_info.get_model_by_model_id",
+             patch('management.services.agent.preparation.compiler.get_model_by_model_id',
                    return_value={"display_name": "model", "max_tokens": 1000}), \
-             patch("backend.agents.create_agent_info.build_context_inputs", return_value=[]), \
-             patch("backend.agents.create_agent_info.AgentConfig") as mock_agent_config, \
-             patch("backend.agents.create_agent_info._get_skills_for_template", return_value=[]), \
+             patch('management.services.agent.preparation.compiler.build_context_inputs', return_value=[]), \
+             patch('management.services.agent.preparation.compiler.AgentConfig') as mock_agent_config, \
+             patch('management.services.agent.preparation.compiler._get_skills_for_template', return_value=[]), \
              patch.dict(sys.modules, {
-                 "services.memory_record_service": MagicMock(
+                 "management.services.memory.records": MagicMock(
                      _resolve_tenant_embedding_model_info=MagicMock(return_value=None),
                  ),
-                 "services.memory_context_service": MagicMock(
+                 "management.services.memory.context": MagicMock(
                      get_memory_context_service=MagicMock(
                          side_effect=RuntimeError("config missing")
                      ),
                  ),
-                 "services.memory_backend_adapter": MagicMock(
+                 "management.services.memory.provider": MagicMock(
                      build_memory_service_for_agent=MagicMock(return_value=None),
                  ),
              }):
             mock_search_agent.return_value = {
                 "name": "test_agent", "description": "desc",
-                "duty_prompt": "", "constraint_prompt": "",
-                "few_shots_prompt": "", "max_steps": 5,
+                "prompt": "", "max_steps": 5,
                 "model_ids": [1], "provide_run_summary": False,
                 "enable_context_manager": False,
             }
@@ -7865,39 +7051,39 @@ class TestCreateAgentConfigMemoryProviderResults:
                 )
             )
         )
-        memory_record_service_mod = types.ModuleType("services.memory_record_service")
+        memory_record_service_mod = types.ModuleType("management.services.memory.records")
         memory_record_service_mod._resolve_tenant_embedding_model_info = MagicMock(return_value=None)
-        memory_context_service_mod = types.ModuleType("services.memory_context_service")
+        memory_context_service_mod = types.ModuleType("management.services.memory.context")
         memory_context_service_mod.get_memory_context_service = MagicMock(
             return_value=memory_context_service
         )
-        memory_backend_adapter_mod = types.ModuleType("services.memory_backend_adapter")
+        memory_backend_adapter_mod = types.ModuleType("management.services.memory.provider")
         memory_backend_adapter_mod.build_memory_service_for_agent = MagicMock(
             return_value=memory_service
         )
 
-        with patch("backend.agents.create_agent_info.search_agent_info_by_agent_id") as mock_search_agent, \
-             patch("backend.agents.create_agent_info.query_sub_agent_relations", return_value=[]), \
-             patch("backend.agents.create_agent_info._get_external_a2a_agents", return_value=[]), \
-             patch("backend.agents.create_agent_info.create_tool_config_list", new_callable=AsyncMock, return_value=[]), \
-             patch("backend.agents.create_agent_info.get_agent_prompt_template", return_value={}), \
-             patch("backend.agents.create_agent_info.tenant_config_manager") as mock_tenant_config, \
-             patch("backend.agents.create_agent_info.build_memory_context") as mock_build_memory, \
-             patch("backend.agents.create_agent_info._create_fixed_search_memory_tool") as mock_search_tool, \
-             patch("backend.agents.create_agent_info.prepare_prompt_templates", new_callable=AsyncMock, return_value={"system_prompt": "sp"}), \
-             patch("backend.agents.create_agent_info.get_model_by_model_id", return_value={"display_name": "model", "max_tokens": 1000}), \
-             patch("backend.agents.create_agent_info.build_context_inputs", return_value=[]), \
-             patch("backend.agents.create_agent_info.ToolConfig", side_effect=lambda **kwargs: types.SimpleNamespace(**kwargs)), \
-             patch("backend.agents.create_agent_info.AgentConfig") as mock_agent_config, \
-             patch("backend.agents.create_agent_info._get_skills_for_template", return_value=[]), \
+        with patch('management.services.agent.preparation.compiler.search_agent_info_by_agent_id') as mock_search_agent, \
+             patch('management.services.agent.preparation.compiler.query_sub_agent_relations', return_value=[]), \
+             patch('management.services.agent.preparation.compiler._get_external_a2a_agents', return_value=[]), \
+             patch('management.services.agent.preparation.compiler.create_tool_config_list', new_callable=AsyncMock, return_value=[]), \
+             patch('management.services.agent.preparation.compiler.get_agent_prompt_template', return_value={}), \
+             patch('management.services.agent.preparation.compiler.tenant_config_manager') as mock_tenant_config, \
+             patch('management.services.agent.preparation.compiler.build_memory_context') as mock_build_memory, \
+             patch('management.services.agent.preparation.compiler._create_fixed_search_memory_tool') as mock_search_tool, \
+             patch('management.services.agent.preparation.inputs.prepare_prompt_templates', new_callable=AsyncMock, return_value={"system_prompt": "sp"}), \
+             patch('management.services.agent.preparation.compiler.get_model_by_model_id', return_value={"display_name": "model", "max_tokens": 1000}), \
+             patch('management.services.agent.preparation.compiler.build_context_inputs', return_value=[]), \
+             patch('management.services.agent.preparation.compiler.ToolConfig', side_effect=lambda **kwargs: types.SimpleNamespace(**kwargs)), \
+             patch('management.services.agent.preparation.compiler.AgentConfig') as mock_agent_config, \
+             patch('management.services.agent.preparation.compiler._get_skills_for_template', return_value=[]), \
              patch.dict(sys.modules, {
-                 "services.memory_record_service": memory_record_service_mod,
-                 "services.memory_context_service": memory_context_service_mod,
-                 "services.memory_backend_adapter": memory_backend_adapter_mod,
+                 "management.services.memory.records": memory_record_service_mod,
+                 "management.services.memory.context": memory_context_service_mod,
+                 "management.services.memory.provider": memory_backend_adapter_mod,
              }):
             mock_search_agent.return_value = {
-                "name": "test_agent", "description": "desc", "duty_prompt": "",
-                "constraint_prompt": "", "few_shots_prompt": "", "max_steps": 5,
+                "name": "test_agent", "description": "desc", "prompt": "",
+                "max_steps": 5,
                 "model_ids": [1], "provide_run_summary": False,
                 "enable_context_manager": False,
             }
@@ -7916,40 +7102,41 @@ class TestCreateAgentConfigMemoryProviderResults:
             tools = mock_agent_config.call_args.kwargs["tools"]
             store_tool = next(tool for tool in tools if tool.name == "store_memory")
             assert store_tool.metadata["memory_service"] is memory_service
-            mock_search_tool.return_value.forward.assert_called_once_with("query", 5)
+            memory_context_service.build_context.assert_awaited_once()
+            assert memory_context_service.build_context.await_args.kwargs["layers"] == ["tenant", "user"]
 
     @pytest.mark.asyncio
     async def test_none_memory_providers_skip_store_and_presearch(self):
         """Provider None results are isolated as unavailable memory dependencies."""
-        memory_record_service_mod = types.ModuleType("services.memory_record_service")
+        memory_record_service_mod = types.ModuleType("management.services.memory.records")
         memory_record_service_mod._resolve_tenant_embedding_model_info = MagicMock(return_value=None)
-        memory_context_service_mod = types.ModuleType("services.memory_context_service")
+        memory_context_service_mod = types.ModuleType("management.services.memory.context")
         memory_context_service_mod.get_memory_context_service = MagicMock(return_value=None)
-        memory_backend_adapter_mod = types.ModuleType("services.memory_backend_adapter")
+        memory_backend_adapter_mod = types.ModuleType("management.services.memory.provider")
         memory_backend_adapter_mod.build_memory_service_for_agent = MagicMock(return_value=None)
 
-        with patch("backend.agents.create_agent_info.search_agent_info_by_agent_id") as mock_search_agent, \
-             patch("backend.agents.create_agent_info.query_sub_agent_relations", return_value=[]), \
-             patch("backend.agents.create_agent_info._get_external_a2a_agents", return_value=[]), \
-             patch("backend.agents.create_agent_info.create_tool_config_list", new_callable=AsyncMock, return_value=[]), \
-             patch("backend.agents.create_agent_info.get_agent_prompt_template", return_value={}), \
-             patch("backend.agents.create_agent_info.tenant_config_manager") as mock_tenant_config, \
-             patch("backend.agents.create_agent_info.build_memory_context") as mock_build_memory, \
-             patch("backend.agents.create_agent_info._create_fixed_search_memory_tool") as mock_search_tool, \
-             patch("backend.agents.create_agent_info.prepare_prompt_templates", new_callable=AsyncMock, return_value={"system_prompt": "sp"}), \
-             patch("backend.agents.create_agent_info.get_model_by_model_id", return_value={"display_name": "model", "max_tokens": 1000}), \
-             patch("backend.agents.create_agent_info.build_context_inputs", return_value=[]), \
-             patch("backend.agents.create_agent_info.ToolConfig", side_effect=lambda **kwargs: types.SimpleNamespace(**kwargs)), \
-             patch("backend.agents.create_agent_info.AgentConfig") as mock_agent_config, \
-             patch("backend.agents.create_agent_info._get_skills_for_template", return_value=[]), \
+        with patch('management.services.agent.preparation.compiler.search_agent_info_by_agent_id') as mock_search_agent, \
+             patch('management.services.agent.preparation.compiler.query_sub_agent_relations', return_value=[]), \
+             patch('management.services.agent.preparation.compiler._get_external_a2a_agents', return_value=[]), \
+             patch('management.services.agent.preparation.compiler.create_tool_config_list', new_callable=AsyncMock, return_value=[]), \
+             patch('management.services.agent.preparation.compiler.get_agent_prompt_template', return_value={}), \
+             patch('management.services.agent.preparation.compiler.tenant_config_manager') as mock_tenant_config, \
+             patch('management.services.agent.preparation.compiler.build_memory_context') as mock_build_memory, \
+             patch('management.services.agent.preparation.compiler._create_fixed_search_memory_tool') as mock_search_tool, \
+             patch('management.services.agent.preparation.inputs.prepare_prompt_templates', new_callable=AsyncMock, return_value={"system_prompt": "sp"}), \
+             patch('management.services.agent.preparation.compiler.get_model_by_model_id', return_value={"display_name": "model", "max_tokens": 1000}), \
+             patch('management.services.agent.preparation.compiler.build_context_inputs', return_value=[]), \
+             patch('management.services.agent.preparation.compiler.ToolConfig', side_effect=lambda **kwargs: types.SimpleNamespace(**kwargs)), \
+             patch('management.services.agent.preparation.compiler.AgentConfig') as mock_agent_config, \
+             patch('management.services.agent.preparation.compiler._get_skills_for_template', return_value=[]), \
              patch.dict(sys.modules, {
-                 "services.memory_record_service": memory_record_service_mod,
-                 "services.memory_context_service": memory_context_service_mod,
-                 "services.memory_backend_adapter": memory_backend_adapter_mod,
+                 "management.services.memory.records": memory_record_service_mod,
+                 "management.services.memory.context": memory_context_service_mod,
+                 "management.services.memory.provider": memory_backend_adapter_mod,
              }):
             mock_search_agent.return_value = {
-                "name": "test_agent", "description": "desc", "duty_prompt": "",
-                "constraint_prompt": "", "few_shots_prompt": "", "max_steps": 5,
+                "name": "test_agent", "description": "desc", "prompt": "",
+                "max_steps": 5,
                 "model_ids": [1], "provide_run_summary": False,
                 "enable_context_manager": False,
             }
@@ -7984,22 +7171,22 @@ class TestCreateToolConfigListAidpSearch:
     @pytest.fixture(autouse=True)
     def mock_filter_accessible_indices(self):
         """Pass-through mock for filter_accessible_indices for all tests in this class."""
-        with patch("backend.agents.create_agent_info.ElasticSearchService.filter_accessible_indices",
+        with patch("management.services.agent.preparation.tools.ElasticSearchService.filter_accessible_indices",
                    side_effect=lambda index_names, **kwargs: index_names):
             yield
 
     @pytest.mark.asyncio
     async def test_aidp_search_injects_credentials_from_env(self):
         """AidpSearchTool must pop stale creds and inject AIDP_SERVER_URL, AIDP_API_KEY, AIDP_TENANT_ID."""
-        with patch("backend.agents.create_agent_info.discover_langchain_tools",
+        with patch('management.services.agent.preparation.tools.discover_langchain_tools',
                    new_callable=AsyncMock, return_value=[]), \
-             patch("backend.agents.create_agent_info.search_tools_for_sub_agent") as mock_tools, \
-             patch("backend.agents.create_agent_info.search_agent_info_by_agent_id",
+             patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+             patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id',
                    return_value={"name": "test_agent"}), \
-             patch("backend.agents.create_agent_info.ToolConfig") as mock_tool_config, \
-             patch("backend.agents.create_agent_info.AIDP_SERVER_URL", "https://aidp.test"), \
-             patch("backend.agents.create_agent_info.AIDP_API_KEY", "key-123"), \
-             patch("backend.agents.create_agent_info.AIDP_TENANT_ID", "aidp-tenant"), \
+             patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+             patch('management.services.agent.preparation.tools.AIDP_SERVER_URL', "https://aidp.test"), \
+             patch('management.services.agent.preparation.tools.AIDP_API_KEY', "key-123"), \
+             patch('management.services.agent.preparation.tools.AIDP_TENANT_ID', "aidp-tenant"), \
              patch.dict(sys.modules, {
                  "ext_components.aidp.services": MagicMock(
                      aidp_permission_service=MagicMock(
@@ -8035,7 +7222,7 @@ class TestCreateToolConfigListAidpSearch:
 
             mock_tool_config.side_effect = capture_and_return
 
-            result = await create_agent_info_module.create_tool_config_list(
+            result = await tool_preparation.create_tool_config_list(
                 agent_id="agent_1", tenant_id="tenant_1", user_id="user_1",
             )
 
@@ -8062,15 +7249,15 @@ class TestCreateToolConfigListAidpSearch:
                 "Denied configured": "kb_not_accessible",
             },
         )
-        with patch("backend.agents.create_agent_info.discover_langchain_tools",
+        with patch('management.services.agent.preparation.tools.discover_langchain_tools',
                    new_callable=AsyncMock, return_value=[]), \
-             patch("backend.agents.create_agent_info.search_tools_for_sub_agent") as mock_tools, \
-             patch("backend.agents.create_agent_info.search_agent_info_by_agent_id",
+             patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+             patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id',
                    return_value={"name": "test_agent"}), \
-             patch("backend.agents.create_agent_info.ToolConfig") as mock_tool_config, \
-             patch("backend.agents.create_agent_info.AIDP_SERVER_URL", "https://aidp.test"), \
-             patch("backend.agents.create_agent_info.AIDP_API_KEY", "key"), \
-             patch("backend.agents.create_agent_info.AIDP_TENANT_ID", "tenant"), \
+             patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+             patch('management.services.agent.preparation.tools.AIDP_SERVER_URL', "https://aidp.test"), \
+             patch('management.services.agent.preparation.tools.AIDP_API_KEY', "key"), \
+             patch('management.services.agent.preparation.tools.AIDP_TENANT_ID', "tenant"), \
              patch.dict(sys.modules, {
                  "ext_components.aidp.services.aidp_access_service": access_module,
              }):
@@ -8100,7 +7287,7 @@ class TestCreateToolConfigListAidpSearch:
 
             mock_tool_config.side_effect = capture_and_return
 
-            result = await create_agent_info_module.create_tool_config_list(
+            result = await tool_preparation.create_tool_config_list(
                 agent_id="agent_1", tenant_id="tenant_1", user_id="user_1",
             )
 
@@ -8122,15 +7309,15 @@ class TestCreateToolConfigListAidpSearch:
         """Snapshot failure keeps configured scope but leaves execution denied."""
         access_module = MagicMock()
         access_module.resolve_current_aidp_access.side_effect = Exception("AIDP down")
-        with patch("backend.agents.create_agent_info.discover_langchain_tools",
+        with patch('management.services.agent.preparation.tools.discover_langchain_tools',
                    new_callable=AsyncMock, return_value=[]), \
-             patch("backend.agents.create_agent_info.search_tools_for_sub_agent") as mock_tools, \
-             patch("backend.agents.create_agent_info.search_agent_info_by_agent_id",
+             patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+             patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id',
                    return_value={"name": "test_agent"}), \
-             patch("backend.agents.create_agent_info.ToolConfig") as mock_tool_config, \
-             patch("backend.agents.create_agent_info.AIDP_SERVER_URL", "https://aidp.test"), \
-             patch("backend.agents.create_agent_info.AIDP_API_KEY", "key"), \
-             patch("backend.agents.create_agent_info.AIDP_TENANT_ID", "tenant"), \
+             patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+             patch('management.services.agent.preparation.tools.AIDP_SERVER_URL', "https://aidp.test"), \
+             patch('management.services.agent.preparation.tools.AIDP_API_KEY', "key"), \
+             patch('management.services.agent.preparation.tools.AIDP_TENANT_ID', "tenant"), \
              patch.dict(sys.modules, {
                  "ext_components.aidp.services.aidp_access_service": access_module,
              }):
@@ -8157,7 +7344,7 @@ class TestCreateToolConfigListAidpSearch:
 
             mock_tool_config.side_effect = capture_and_return
 
-            result = await create_agent_info_module.create_tool_config_list(
+            result = await tool_preparation.create_tool_config_list(
                 agent_id="agent_1", tenant_id="tenant_1", user_id="user_1",
             )
 
@@ -8174,15 +7361,15 @@ class TestCreateToolConfigListAidpSearch:
         matching_langchain_tool = Mock()
         matching_langchain_tool.name = "AidpSearchTool"
 
-        with patch("backend.agents.create_agent_info.discover_langchain_tools",
+        with patch('management.services.agent.preparation.tools.discover_langchain_tools',
                    new_callable=AsyncMock, return_value=[matching_langchain_tool]), \
-             patch("backend.agents.create_agent_info.search_tools_for_sub_agent") as mock_tools, \
-             patch("backend.agents.create_agent_info.search_agent_info_by_agent_id",
+             patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+             patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id',
                    return_value={"name": "test_agent"}), \
-             patch("backend.agents.create_agent_info.ToolConfig") as mock_tool_config, \
-             patch("backend.agents.create_agent_info.AIDP_SERVER_URL", "https://aidp.test"), \
-             patch("backend.agents.create_agent_info.AIDP_API_KEY", "key"), \
-             patch("backend.agents.create_agent_info.AIDP_TENANT_ID", "tenant"), \
+             patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
+             patch('management.services.agent.preparation.tools.AIDP_SERVER_URL', "https://aidp.test"), \
+             patch('management.services.agent.preparation.tools.AIDP_API_KEY', "key"), \
+             patch('management.services.agent.preparation.tools.AIDP_TENANT_ID', "tenant"), \
              patch.dict(sys.modules, {
                  "ext_components.aidp.services": MagicMock(
                      aidp_permission_service=MagicMock(
@@ -8213,7 +7400,7 @@ class TestCreateToolConfigListAidpSearch:
 
             mock_tool_config.side_effect = capture_and_return
 
-            result = await create_agent_info_module.create_tool_config_list(
+            result = await tool_preparation.create_tool_config_list(
                 agent_id="agent_1", tenant_id="tenant_1", user_id="user_1",
             )
 
@@ -8312,26 +7499,26 @@ class TestBuildSecurityHeaders:
             "security_requirements": [{"schemes": {"k": {}}}],
             "security_credentials": {"k": "secret-token"},
         }
-        with patch('backend.agents.create_agent_info.ExternalA2AAgentConfig') as MockConfig:
+        with patch('infrastructure.a2a_execution.ExternalA2AAgentConfig') as MockConfig:
             _build_external_agent_config(agent, "http://test/a2a")
             call_kwargs = MockConfig.call_args[1]
             assert call_kwargs["custom_headers"] == {"X-Token": "secret-token"}
 
     def test_resolve_scheme_field_empty_scheme_string(self):
         """scheme['scheme'] is empty string -> None."""
-        from backend.agents.create_agent_info import _resolve_scheme_field
+        from management.services.agent.preparation.resources import _resolve_scheme_field
         scheme = {"scheme": ""}
         assert _resolve_scheme_field(scheme, "httpAuthSecurityScheme") is None
 
     def test_build_auth_header_empty_auth_scheme(self):
         """httpAuth with empty scheme -> None."""
-        from backend.agents.create_agent_info import _build_auth_header_for_scheme
+        from management.services.agent.preparation.resources import _build_auth_header_for_scheme
         scheme = {"httpAuthSecurityScheme": {"scheme": ""}}
         assert _build_auth_header_for_scheme(scheme, "cred") is None
 
     def test_collect_auth_headers_non_dict_req(self):
         """Requirement is not a dict -> skipped."""
-        from backend.agents.create_agent_info import _build_security_headers
+        from management.services.agent.preparation.resources import _build_security_headers
         agent = {
             "security_schemes": {"k": {"apiKeySecurityScheme": {"name": "X", "location": "header"}}},
             "security_requirements": ["not_a_dict"],
@@ -8341,7 +7528,7 @@ class TestBuildSecurityHeaders:
 
     def test_build_security_headers_missing_credential(self):
         """scheme_id in requirements but not in credentials -> skipped."""
-        from backend.agents.create_agent_info import _build_security_headers
+        from management.services.agent.preparation.resources import _build_security_headers
         agent = {
             "security_schemes": {"k": {"apiKeySecurityScheme": {"name": "X", "location": "header"}}},
             "security_requirements": [{"schemes": {"k": {}, "missing": {}}}],
@@ -8352,7 +7539,7 @@ class TestBuildSecurityHeaders:
 
     def test_build_security_headers_scheme_builds_none(self):
         """Credential present but header build returns None (e.g. query location) -> skipped."""
-        from backend.agents.create_agent_info import _build_security_headers
+        from management.services.agent.preparation.resources import _build_security_headers
         agent = {
             "security_schemes": {"k": {"apiKeySecurityScheme": {"name": "key", "location": "query"}}},
             "security_requirements": [{"schemes": {"k": {}}}],
@@ -8362,17 +7549,183 @@ class TestBuildSecurityHeaders:
 
     def test_select_agent_model_id_prefers_first_available_model(self):
         """Runtime model selection skips unavailable configured models."""
-        from backend.agents.create_agent_info import _select_agent_model_id
+        from management.services.agent.preparation.compiler import _select_agent_model_id
         records = {
             7: {"connect_status": "unavailable"},
             8: {"connect_status": "available"},
         }
         with patch(
-            "backend.agents.create_agent_info.get_model_by_model_id",
+            'management.services.agent.preparation.compiler.get_model_by_model_id',
             side_effect=lambda model_id, **kwargs: records[model_id],
         ), patch(
-            "backend.agents.create_agent_info.is_model_available",
+            'management.services.agent.preparation.compiler.is_model_available',
             side_effect=lambda record: bool(record) and record.get("connect_status") == "available",
         ):
             assert _select_agent_model_id([7, 8], None, "tenant") == 8
             assert _select_agent_model_id([7, 8], 9, "tenant") == 9
+
+
+def test_saved_outlet_window_and_request_default_control_capacity_without_agent_override():
+    """SCB-03: capacity comes exclusively from the saved model outlet."""
+    model = {"model_id": 42, "model_name": "model", "model_factory": "custom",
+             "profile_schema_version": 1, "context_window_tokens": 200000,
+             "max_input_tokens": 180000, "max_output_tokens": 32000,
+             "default_max_output_tokens": 2048}
+    snapshot = MockModelCapacitySnapshot(context_window_tokens=200000, provider_input_limit_tokens=200000)
+    with patch("infrastructure.agent_run_budget.resolve_capacity", return_value=snapshot) as resolver:
+        budget, monitoring, actual = _resolve_input_budget(model)
+    assert actual is snapshot and budget == 200000
+    assert resolver.call_args.kwargs["operator_overrides"] == {
+        "context_window_tokens": 200000, "max_output_tokens": 32000}
+    assert model["context_window_tokens"] == 200000
+    assert monitoring["context_window_tokens"] == 200000
+
+
+class TestDeepSeekRuntimeLanguage:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("language", ["zh", "en"])
+    async def test_runtime_language_overrides_instance_language(self, language):
+        from management.services.agent.preparation import tools as module
+
+        records = [{"tool_id": 7, "name": "deepseek_search", "class_name": "DeepSeekSearchTool",
+                    "source": "local", "output_type": "string", "inputs": "{}"}]
+        params = {"language": "zh", "deepseek_api_key": "synthetic", "only_high_quality": True,
+                  "localization": "::1", "max_content_chars": 200}
+        with patch.object(module, "discover_langchain_tools", new_callable=AsyncMock, return_value=[]), patch.object(
+            module, "_resolve_runtime_tool_records", return_value=records
+        ), patch.object(module, "search_agent_info_by_agent_id", return_value={"name": "Agent"}), patch.object(
+            module, "_merge_tool_params", return_value=dict(params)
+        ), patch.object(module, "ToolConfig") as config:
+            await module.create_tool_config_list(1, "tenant", "user", language=language)
+            actual = config.call_args.kwargs["params"]
+            assert actual["language"] == language
+            assert "localization" not in actual
+            assert "max_content_chars" not in actual
+            assert actual["only_high_quality"] is True
+            assert params["language"] == "zh"
+
+
+@pytest.fixture
+def recursive_memory_compiler(monkeypatch):
+    compiler = preparation_compiler
+    real_create = compiler.create_agent_config
+    monkeypatch.setattr(compiler, 'search_agent_info_by_agent_id', lambda **kw: {
+        'name': str(kw['agent_id']), 'description': '', 'prompt': '', 'model_ids': [],
+    })
+    monkeypatch.setattr(compiler, 'query_sub_agent_relations', lambda **kw: (
+        [{'selected_agent_id': 2, 'selected_agent_version_no': 0}] if kw['main_agent_id'] == 1 else []
+    ))
+    monkeypatch.setattr(compiler, 'resolve_sub_agent_version_no', lambda **kw: 0)
+    monkeypatch.setattr(compiler, '_get_external_a2a_agents', lambda *_: [])
+    monkeypatch.setattr(compiler, 'create_tool_config_list', AsyncMock(return_value=[]))
+    monkeypatch.setattr(compiler, '_get_skills_for_template', lambda *_, **kw: [])
+    monkeypatch.setattr(compiler, '_get_skill_script_tools', lambda *_, **kw: [])
+    monkeypatch.setattr(compiler, '_select_agent_model_id', lambda *_: None)
+    monkeypatch.setattr(compiler, '_resolve_context_budget', lambda **kw: None)
+    monkeypatch.setattr(compiler, '_resolve_input_budget', lambda *_: (2000, None, None))
+    monkeypatch.setattr(compiler, '_build_effective_knowledge_base_summary', lambda *_, **kw: ([], []))
+    monkeypatch.setattr(compiler, 'build_context_inputs', lambda **kw: [])
+    monkeypatch.setattr(compiler, 'build_agent_context_policy', Mock())
+    monkeypatch.setattr(compiler, 'resolve_policy', Mock())
+    monkeypatch.setattr(compiler, 'build_context_manager_config', Mock())
+    monkeypatch.setattr(compiler, 'AgentConfig', lambda **kw: types.SimpleNamespace(**kw))
+    monkeypatch.setattr(compiler, '_build_runtime_store_tool', lambda *_, **kw: types.SimpleNamespace(name='store_memory'))
+    async def policy(_label, callback, *args, **kw):
+        return callback(*args)
+    monkeypatch.setattr(compiler, 'optional_memory_io', policy)
+    return compiler, real_create
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mounted', [False, True])
+@pytest.mark.parametrize('disabled,call_enabled', [([1], True), ([2], True), ([], False), ([1, 2], True), (None, True)])
+async def test_recursive_agent_memory_switch_is_local(recursive_memory_compiler, monkeypatch, disabled, call_enabled, mounted):
+    compiler, create = recursive_memory_compiler
+    personal_enabled = disabled is not None
+    disabled = disabled or []
+    context = Mock(user_config=Mock(memory_switch=personal_enabled, external_provider_top_k=5,
+                                   disable_agent_ids=[str(x) for x in disabled], disable_user_agent_ids=[]))
+    monkeypatch.setattr(compiler, 'build_memory_context', lambda *_: context)
+    prepare = AsyncMock(return_value=([], 'No relevant memories found.'))
+    monkeypatch.setattr(compiler, '_prepare_runtime_memory', prepare)
+    kwargs = {}
+    if mounted:
+        monkeypatch.setattr(compiler, 'query_sub_agent_relations', lambda **kw: [])
+        kwargs['runtime_sub_agent_mounts'] = [{'agent_id': 2, 'version_no': 0}]
+    root = await create(1, 't', 'u', 'en', 'query', allow_memory_search=call_enabled, **kwargs)
+    for agent_id, agent in zip([1, 2], [root, *root.worker_agents]):
+        enabled = call_enabled and personal_enabled and agent_id not in disabled
+        assert any(t.name == 'store_memory' for t in agent.tools) is enabled
+    assert {int(c.kwargs['agent_id']) for c in prepare.await_args_list} == (
+        {1, 2} - set(disabled) if call_enabled and personal_enabled else set()
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure', [None, 'error', 'cancel'])
+async def test_parent_memory_starts_before_child_and_is_cleaned_up(recursive_memory_compiler, monkeypatch, failure):
+    compiler, create = recursive_memory_compiler
+    root_started, root_finished = asyncio.Event(), asyncio.Event()
+    context = Mock(user_config=Mock(memory_switch=True, external_provider_top_k=5,
+                                   disable_agent_ids=[], disable_user_agent_ids=[]))
+    monkeypatch.setattr(compiler, 'build_memory_context', lambda *_: context)
+    async def prepare(**kw):
+        if kw['agent_id'] == '1':
+            root_started.set()
+            try:
+                if failure:
+                    await asyncio.Future()
+                return [{'memory': 'healthy parent fact', 'memory_level': 'user'}], None
+            finally:
+                root_finished.set()
+        await asyncio.wait_for(root_started.wait(), .15)
+        if failure == 'error':
+            raise ValueError('child compile failed')
+        if failure == 'cancel':
+            raise asyncio.CancelledError()
+        return [], None
+    monkeypatch.setattr(compiler, '_prepare_runtime_memory', prepare)
+    contexts = Mock(return_value=[])
+    monkeypatch.setattr(compiler, 'build_context_inputs', contexts)
+    if failure:
+        with pytest.raises(ValueError if failure == 'error' else asyncio.CancelledError):
+            await create(1, 't', 'u', 'en', 'query')
+        assert root_finished.is_set()
+    else:
+        await create(1, 't', 'u', 'en', 'query')
+        assert contexts.call_args.kwargs['long_term_memory_items'][0]['memory'] == 'healthy parent fact'
+
+
+@pytest.fixture(autouse=True)
+def default_tenant_memory_policy(monkeypatch):
+    monkeypatch.setattr(preparation_compiler, "tenant_memory_enabled", lambda _tenant_id: True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('tenant,personal,parent,child', [
+    (True, True, True, True), (False, True, True, True),
+    (True, False, True, True), (True, True, False, True),
+    (True, True, True, False), (True, True, False, False),
+])
+async def test_saved_agent_memory_switch_is_independent_for_children(
+    recursive_memory_compiler, monkeypatch, tenant, personal, parent, child,
+):
+    compiler, create = recursive_memory_compiler
+    monkeypatch.setattr(compiler, 'search_agent_info_by_agent_id', lambda **kw: {
+        'name': str(kw['agent_id']), 'description': '', 'prompt': '', 'model_ids': [],
+        'enable_memory': parent if kw['agent_id'] == 1 else child,
+    })
+    monkeypatch.setattr(compiler, 'tenant_memory_enabled', lambda _: tenant)
+    context = Mock(user_config=Mock(memory_switch=personal, external_provider_top_k=5,
+                                   disable_agent_ids=[], disable_user_agent_ids=[]))
+    monkeypatch.setattr(compiler, 'build_memory_context', lambda *_: context)
+    prepare = AsyncMock(return_value=([], 'No relevant memories found.'))
+    monkeypatch.setattr(compiler, '_prepare_runtime_memory', prepare)
+    root = await create(1, 't', 'u', 'en', 'query')
+    for agent, setting in zip([root, *root.worker_agents], [parent, child]):
+        enabled = tenant and personal and setting
+        assert agent.automatic_memory_enabled is enabled
+        assert any(tool.name == 'store_memory' for tool in agent.tools) is enabled
+    assert {int(call.kwargs['agent_id']) for call in prepare.await_args_list} == {
+        agent_id for agent_id, setting in [(1, parent), (2, child)] if tenant and personal and setting
+    }

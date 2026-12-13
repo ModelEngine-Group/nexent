@@ -1,0 +1,60 @@
+schema_version: '1.0'
+stage: D5
+module: V5-BASELINE
+case:
+  case_id: DEPLOY-APP-LOG-PERSISTENCE-D5-001
+  feature_id: F-173
+  business_rule_ids: [F-173-RULE-07]
+  requirement_ids: [DOCKER-APP-LOG-PERSISTENCE]
+  title: Docker Compose binds the Gateway and Web log directories to host storage
+  type: DEPLOYMENT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify that both Compose variants mount persistent Gateway and Web log directories and pass each container its file rotation settings.
+  preconditions:
+  - Docker Compose v2 or later is installed and can render both configuration files without a Docker daemon.
+  test_data:
+    variants: [docker-compose.yml, docker-compose.prod.yml]
+    environment: Checked-in example settings and an isolated host data root.
+    file_rotation: Run each variant with rotation entries omitted and with a separate set of explicit .env values.
+  steps:
+  - order: 1
+    action: Render both main-stack Compose files using the isolated host data root, synthetic settings, and an unavailable Docker endpoint.
+    expected: Both renders succeed and include the Gateway and Web services.
+  - order: 2
+    action: Inspect the bind paths, the Gateway log-directory setting, and the Docker logging policies.
+    expected: Each service mounts the host logs directory read-write at /mnt/nexent-data/logs. GATEWAY_LOG_DIR selects the gateway subdirectory. The Web bind covers the image's fixed web/nexent_web.log path with no WEB_LOG_DIR override. Both retain json-file with max-size 10m and max-file 3.
+  - order: 3
+    action: Inspect the default and overridden rotation variables passed to each container.
+    expected: Gateway and Web each receive LOG_ROTATION_INTERVAL, LOG_MAX_BYTES, and LOG_BACKUP_COUNT. Their defaults are 1 day, 52428800 bytes, and 30 backups.
+  expected_results:
+  - Both Compose variants resolve identical Gateway and Web log locations under the host data root and retain bounded console logging.
+  - Both Compose variants pass the same configured interval, size threshold, and backup count to Gateway and Web.
+  forbidden_side_effects:
+  - Start or change Docker containers, modify an existing deployment directory, or leave the Case-owned temporary directory behind.
+  acceptance:
+  - id: AC-01
+    description: Both Compose variants render persistent and separate application log locations while retaining the existing console policy.
+    steps: [1, 2]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Gateway and Web both receive the default and overridden interval, size threshold, and backup count in each Compose variant.
+    steps: [3]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  source:
+    primary_domain: deployment
+    preparation_plan: Copy the actual Compose inputs into a temporary directory with synthetic environment files and an unused Docker endpoint.
+    cleanup_plan: Verify that the temporary directory is removed. Compose config creates no Docker resources.
+  risk_type: DEPLOYMENT
+  risk: Recreating Gateway or Web removes access to application logs if their log directory is not persisted to host storage.
+  condition:
+  - The Gateway and Web services are deployed through either main-stack Docker Compose variant.
+  metrics:
+  - Compose render status, resolved log paths, per-service rotation environment, and Docker logging options.
+  thresholds:
+  - Both renders succeed. Both services have a read-write host bind at the same container log root and distinct log directories beneath it. Both keep the 10m and three-file console policy. Both receive the expected interval, size threshold, and backup count.
+  recovery_expectations:
+  - The resolved configuration keeps application log files in the existing host log tree across container replacement. The test removes its temporary directory.

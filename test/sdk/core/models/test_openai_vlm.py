@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import asyncio
 import sys
 import pytest
@@ -113,17 +115,21 @@ async def test_check_connectivity_success(vl_model_instance):
 
 
 @pytest.mark.asyncio
-async def test_check_connectivity_failure(vl_model_instance):
+async def test_check_connectivity_failure(vl_model_instance, caplog):
     """check_connectivity should return False when an exception is raised inside to_thread."""
+    vl_model_instance.client.api_key = "synthetic-provider-key"
 
     with patch.object(
         openai_vlm_module,
         "run_blocking",
         new_callable=AsyncMock,
-        side_effect=Exception("connection error"),
+        side_effect=ConnectionError("Connection error for synthetic-provider-key"),
     ):
         result = await vl_model_instance.check_connectivity()
         assert result is False
+    assert "ConnectionError" in caplog.text
+    assert "synthetic-provider-key" not in caplog.text
+    assert "Connection error for [redacted]" in caplog.text
 
 
 @pytest.mark.asyncio

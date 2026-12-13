@@ -1,4 +1,8 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
+import { hasRole } from "@/lib/roles";
+
+import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,9 +27,9 @@ import {
 } from "antd";
 import { Search, Settings2 } from "lucide-react";
 import { ColumnsType, TableProps } from "antd/es/table";
-import { useAuthorization } from "@/hooks/auth/useAuthorization";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useTenantList } from "@/hooks/tenant/useTenantList";
-import { USER_ROLES } from "@/const/auth";
+
 import { ErrorCode } from "@/const/errorCode";
 import quotaService from "@/services/quotaService";
 import { ApiError } from "@/services/api";
@@ -463,10 +467,10 @@ export default function PersonalKnowledgeBaseCapacity({
   tenantId: string | null;
 }) {
   const { t } = useTranslation("common");
-  const { user, hasPermission } = useAuthorization();
+  const { user, hasPermission } = useAuthorizationContext();
+  const displayName = useUserDisplayName();
   const userRole = user?.role ?? "";
-  const isSuperAdmin =
-    userRole === USER_ROLES.SU || userRole === USER_ROLES.SPEED;
+  const isSuperAdmin = hasRole(userRole, "SU") || false;
   const canRead = hasPermission("kb.capacity:read");
   const canManage = hasPermission("kb.capacity:manage");
 
@@ -789,9 +793,17 @@ export default function PersonalKnowledgeBaseCapacity({
       ),
       render: (_: unknown, record: PersonalCapacityUser) => (
         <div className="min-w-0">
-          <Tooltip title={record.user_name || record.user_id}>
+          <Tooltip
+            title={displayName(
+              record.cas_username,
+              record.user_name || record.user_id
+            )}
+          >
             <div className="font-medium truncate max-w-[160px]">
-              {record.user_name || record.user_id}
+              {displayName(
+                record.cas_username,
+                record.user_name || record.user_id
+              )}
             </div>
           </Tooltip>
           {record.email && (

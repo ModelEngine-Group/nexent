@@ -1,103 +1,55 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
 AIDP Service Layer
 Handles API calls to AIDP for paginated knowledge base listing.
 """
+import json
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, NoReturn
+from typing import Annotated, Any, Dict, List, Literal
 from urllib.parse import quote, urljoin
 
 import httpx
 from nexent.utils.http_client_manager import http_client_manager
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StringConstraints,
+    ValidationError,
+    model_validator,
+)
 
-from consts.const import AIDP_TENANT_ID
-from consts.error_code import ErrorCode
-from consts.exceptions import AppException
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import AppException
+from ext_components.aidp.services.aidp_client import (
+    _AIDP_DOWNLOAD_TIMEOUT_SECONDS,
+    _AIDP_READ_TIMEOUT_SECONDS,
+    _aidp_headers,
+    _build_list_query,
+    _extract_upstream_error,
+    _get_channels_path,
+    _get_doc_history_path,
+    _get_knowledge_files_path,
+    _get_list_path,
+    _get_ocr_annotate_path,
+    _get_retrieval_path,
+    _normalize_upstream_error,
+    _raise_aidp_http_error,
+    _request_with_retry,
+    _resolve_aidp_folder_id,
+    _resolve_tenant_id,
+    _validate_params,
+)
 
 
 logger = logging.getLogger("aidp_service")
 
-_MAX_UPSTREAM_ERROR_REASON_LENGTH = 1000
-_UPSTREAM_ERROR_KEYS = (
-    "reason_zh",
-    "reason_en",
-    "details",
-    "message",
-    "detail",
-    "error",
-)
 
-
-def _normalize_upstream_error(value: Any) -> str | None:
-    """Extract a concise human-readable reason from an upstream error value."""
-    if isinstance(value, str):
-        normalized = " ".join(value.split())
-        return normalized or None
-    if isinstance(value, dict):
-        for key in _UPSTREAM_ERROR_KEYS:
-            reason = _normalize_upstream_error(value.get(key))
-            if reason:
-                return reason
-    if isinstance(value, list):
-        reasons = [
-            reason
-            for item in value
-            if (reason := _normalize_upstream_error(item))
-        ]
-        if reasons:
-            return "; ".join(reasons)
-    return None
-
-
-def _extract_upstream_error(response: httpx.Response) -> str | None:
-    """Read a bounded error reason from an AIDP HTTP response."""
-    try:
-        reason = _normalize_upstream_error(response.json())
-    except (TypeError, ValueError):
-        reason = None
-
-    if not reason:
-        content_type = response.headers.get("content-type", "").lower()
-        if "text/plain" in content_type:
-            reason = _normalize_upstream_error(response.text)
-
-    if not reason:
-        return None
-    return reason[:_MAX_UPSTREAM_ERROR_REASON_LENGTH]
-
-
-def _raise_aidp_http_error(error: httpx.HTTPStatusError, operation: str) -> NoReturn:
-    """Map an AIDP HTTP error to the common application exception format."""
-    response = error.response
-    upstream_reason = _extract_upstream_error(response)
-    logger.exception(
-        "AIDP %s HTTP error: status_code=%s upstream_reason=%s",
-        operation,
-        response.status_code,
-        upstream_reason or "unavailable",
-    )
-    details = {
-        "upstream_status": response.status_code,
-        "upstream_reason": upstream_reason,
-    }
-    error_code = {
-        401: ErrorCode.AIDP_AUTH_ERROR,
-        403: ErrorCode.AIDP_AUTH_ERROR,
-        429: ErrorCode.AIDP_RATE_LIMIT,
-    }.get(response.status_code, ErrorCode.AIDP_SERVICE_ERROR)
-    fallback_message = {
-        ErrorCode.AIDP_AUTH_ERROR: f"AIDP authentication failed: {str(error)}",
-        ErrorCode.AIDP_RATE_LIMIT: f"AIDP rate limit exceeded: {str(error)}",
-    }.get(
-        error_code,
-        f"AIDP API HTTP error {response.status_code}: {str(error)}",
-    )
-    raise AppException(
-        error_code,
-        upstream_reason or fallback_message,
-        details=details,
-    )
 
 
 def _extract_upload_failures(response: httpx.Response) -> List[Dict[str, str]]:
@@ -135,58 +87,28 @@ def _extract_upload_failures(response: httpx.Response) -> List[Dict[str, str]]:
         )
     return failures
 
-def _resolve_tenant_id(tenant_id: Any = None) -> str:
-    """Resolve a valid AIDP tenant identifier from explicit or configured input."""
-    configured_tenant = AIDP_TENANT_ID if isinstance(AIDP_TENANT_ID, str) else "aidp"
-    resolved_tenant = tenant_id if isinstance(tenant_id, str) else configured_tenant
-    return resolved_tenant.strip() or "aidp"
 
 
-def _get_list_path(tenant_id: str | None = None) -> str:
-    """Build the tenant-scoped knowledge-base API path."""
-    return f"/KnowledgeBase/Tenants/{_resolve_tenant_id(tenant_id)}/KnowledgeBases"
 
 
-def _get_channels_path(kds_id: str, tenant_id: str | None = None) -> str:
-    """Build the knowledge-base scoped ingestion-pipeline (channel) API path.
-
-    AIDP exposes the channel catalog per knowledge base
-    (``.../KnowledgeBases/{kds_id}/Channels``), mirroring the knowledge-file
-    endpoints. The channel carries the ``fs_id`` + source directory the history
-    request is addressed with, which is why the KB id is part of the path.
-    """
-    return (
-        f"/KnowledgeBase/Tenants/{_resolve_tenant_id(tenant_id)}"
-        f"/KnowledgeBases/{kds_id}/Channels"
-    )
 
 
-def _get_doc_history_path(kds_id: str, tenant_id: str | None = None) -> str:
-    """Build the knowledge-base scoped knowledge-file history API path.
-
-    Like the channel catalog, the history endpoint belongs to one knowledge base
-    (``.../KnowledgeBases/{kds_id}/KnowledgeFiles/History``); the body addresses
-    the request to a channel directory inside that knowledge base.
-    """
-    return (
-        f"/KnowledgeBase/Tenants/{_resolve_tenant_id(tenant_id)}"
-        f"/KnowledgeBases/{kds_id}/KnowledgeFiles/History"
-    )
 
 
-def _build_list_query(page: int, page_size: int, keyword: str | None = None) -> str:
-    """Build the query string for a knowledge-base list request.
 
-    AIDP applies ``keyword`` server-side (matching on the KB name), so the
-    value is forwarded verbatim. The parameter is omitted entirely when no
-    keyword is supplied, which keeps plain listing requests byte-identical to
-    the pre-search behaviour (same URL, so upstream caches still hit).
-    """
-    query = f"?page={page}&page_size={page_size}"
-    normalized_keyword = (keyword or "").strip()
-    if normalized_keyword:
-        query += f"&keyword={quote(normalized_keyword, safe='')}"
-    return query
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 def _timestamp_to_iso(value: Any) -> str | None:
@@ -303,18 +225,38 @@ def _normalize_aidp_doc(raw: Dict[str, Any]) -> Dict[str, Any]:
     out = dict(raw)
     out["created_at"] = _timestamp_or_iso(_first_reported(raw, _CREATED_AT_KEYS))
     out["updated_at"] = _timestamp_or_iso(_first_reported(raw, _UPDATED_AT_KEYS))
+    # AIDP may list ``file_name`` without the extension and report the
+    # extension in ``file_type``; retrieval filters on the extension-bearing
+    # ``original_file_name``. Keep the upstream field when present, and do not
+    # append a second suffix when ``file_name`` already carries one.
+    if not out.get("original_file_name"):
+        name = str(out.get("file_name") or "").strip()
+        file_type = str(out.get("file_type") or "").strip()
+        if name:
+            has_suffix = "." in name.rsplit("/", 1)[-1]
+            out["original_file_name"] = (
+                name if has_suffix or not file_type else f"{name}.{file_type}"
+            )
     return out
+
+
 
 
 def _normalize_doc_status(value: Any) -> str | None:
     """Normalize an AIDP file status to its canonical upper-case token.
 
-    AIDP reports ``COMPLETED`` / ``PROCESSING`` / ``FAILED``; normalizing here
-    means the frontend can compare against one form regardless of upstream
-    capitalization. ``None`` is returned for missing/blank values so callers can
-    tell "no status reported" apart from a real status. Non-string values (for
-    example a numeric ``state``) are ignored instead of being stringified.
+    AIDP's string status is the authority; numeric ``1``-``6`` values are kept
+    as a fallback for deployments that still return the previous contract.
+    Normalizing strings here means the frontend can compare against one form
+    regardless of upstream spelling. ``None`` is returned for missing/blank
+    values so callers can tell "no status reported" apart from a real status.
+    Plain integers map to their decimal string so a numeric status is kept
+    instead of being dropped; other non-string values are ignored.
     """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return str(value)
     if isinstance(value, str) and value.strip():
         return value.strip().upper()
     return None
@@ -386,103 +328,26 @@ def _warn_when_history_status_unreadable(items: List[Any], fs_id: str) -> None:
     )
 
 
-def _validate_params(server_url: str, api_key: str) -> str:
-    """Validate parameters and return normalized base URL."""
-    if not server_url or not isinstance(server_url, str):
-        raise AppException(
-            ErrorCode.AIDP_CONFIG_INVALID,
-            "AIDP server_url is required and must be a non-empty string",
-        )
-    if not server_url.startswith(("http://", "https://")):
-        raise AppException(
-            ErrorCode.AIDP_CONFIG_INVALID,
-            "AIDP server_url must start with http:// or https://",
-        )
-    if not api_key or not isinstance(api_key, str):
-        raise AppException(
-            ErrorCode.AIDP_CONFIG_INVALID,
-            "AIDP api_key is required and must be a non-empty string",
-        )
-    return server_url.rstrip("/")
 
 
-# ==================== Retry helpers ====================
-_AIDP_RETRY_MAX_ATTEMPTS = 3
-# Exponential backoff: 0.5s, 1s, 2s
-_AIDP_RETRY_BACKOFF_FACTOR = 0.5
-_AIDP_RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
-_AIDP_READ_TIMEOUT_SECONDS = 30.0
-_AIDP_DOWNLOAD_TIMEOUT_SECONDS = 120.0
 
 
-def _request_with_retry(
-    request_fn: Callable[[], httpx.Response],
-    context: str,
-    max_attempts: int = _AIDP_RETRY_MAX_ATTEMPTS,
-) -> httpx.Response:
-    """Execute a sync httpx request with retries for transient failures.
-
-    Retries on:
-        * HTTP 408, 429, 500, 502, 503, and 504
-        * httpx.RequestError (connection refused, timeouts, DNS, etc.)
-
-    Exponential backoff: 0.5s, 1s, 2s. Respects Retry-After header on 429.
-
-    The last response (successful or final failure) is returned to the
-    caller so `response.raise_for_status()` can raise the existing AppException
-    flow. On a final RequestError, the exception propagates directly.
-    """
-    last_exception: Exception | None = None
-
-    for attempt in range(max_attempts):
-        try:
-            response = request_fn()
-            if 200 <= response.status_code < 300:
-                return response
-            if response.status_code not in _AIDP_RETRYABLE_STATUS_CODES:
-                return response
-            if attempt < max_attempts - 1:
-                wait_time = _compute_retry_wait(response, attempt)
-                logger.warning(
-                    "HTTP %d for %s, retrying in %ss (attempt %d/%d)",
-                    response.status_code, context, wait_time,
-                    attempt + 1, max_attempts,
-                )
-                time.sleep(wait_time)
-                continue
-            # Last attempt — return so callers can raise_for_status()
-            return response
-        except httpx.RequestError as e:
-            last_exception = e
-            if attempt < max_attempts - 1:
-                wait_time = _AIDP_RETRY_BACKOFF_FACTOR * (2 ** attempt)
-                logger.warning(
-                    "AIDP request error for %s: [%s] %s, retrying in %ss (%d/%d)",
-                    context, type(e).__name__, e, wait_time,
-                    attempt + 1, max_attempts,
-                )
-                time.sleep(wait_time)
-            else:
-                break
-
-    # All retries exhausted on RequestError — let caller translate to AppException.
-    assert last_exception is not None
-    raise last_exception
 
 
-def _compute_retry_wait(response: httpx.Response, attempt: int) -> float:
-    """Determine backoff wait time for a retryable response.
 
-    Honors the standard ``Retry-After`` header (seconds) when present.
-    Falls back to exponential backoff: ``backoff_factor * 2^attempt``.
-    """
-    retry_after = response.headers.get("Retry-After")
-    if retry_after:
-        try:
-            return max(0.0, float(retry_after))
-        except (TypeError, ValueError):
-            pass
-    return _AIDP_RETRY_BACKOFF_FACTOR * (2 ** attempt)
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 def fetch_aidp_knowledge_bases_impl(
@@ -498,10 +363,7 @@ def fetch_aidp_knowledge_bases_impl(
     """
     normalized_url = _validate_params(server_url, api_key)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _aidp_headers(api_key)
 
     list_path = f"{_get_list_path()}{_build_list_query(page, page_size, keyword)}"
     list_url = urljoin(f"{normalized_url}/", list_path)
@@ -640,10 +502,7 @@ def fetch_all_aidp_knowledge_bases_impl(
             f"AIDP knowledge base pagination exceeded {max_pages} pages",
         )
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _aidp_headers(api_key)
 
     try:
         client = http_client_manager.get_sync_client(
@@ -788,10 +647,7 @@ def count_aidp_kbs_impl(server_url: str, api_key: str) -> int:
     """
     normalized_url = _validate_params(server_url, api_key)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _aidp_headers(api_key)
 
     count_path = f"{_get_list_path()}/0/Count"
     count_url = urljoin(f"{normalized_url}/", count_path)
@@ -849,67 +705,127 @@ def count_aidp_kbs_impl(server_url: str, api_key: str) -> int:
         )
 
 
-# Default values for AIDP create KB payload, aligned with
-# sdk/nexent/core/knowledge_base/config.py (build_create_payload).
-# Used as defense-in-depth: any client calling create_aidp_kb_impl
-# without these fields will get them filled in automatically.
-_AIDP_CREATE_DEFAULTS: Dict[str, Any] = {
-    "chunk_token_num": 1024,
-    "chunk_overlap_num": 128,
-    "embedding_model": "default",
-    # AIDP expects the VLM model identifier exactly as registered in its system.
-    "vlm_model": "Qwen3-VL-8B-Instruct",
-    "is_personal": 0,
-    "topk": 10,
-    "similarity": 0.0,
-    "smartsplit": 1,
-    # caption_enable: int 0/1, not string or bool.
-    "caption_enable": 0,
-}
+_GRAPH_PROMPT_MAX_CHARS = 4096
+
+_GraphToggle = Literal["是", "否"]
 
 
-def _apply_create_defaults(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Fill missing AIDP create-KB fields with reference defaults.
+class AidpGraphConfig(BaseModel):
+    """Creation-time graph configuration in AIDP's string wire format."""
 
-    Defensive layer: if the client omits any of these fields, the backend
-    injects them before forwarding to AIDP. Matches the frontend
-    AIDP_CREATE_DEFAULTS and the SDK build_create_payload defaults exactly.
+    model_config = ConfigDict(extra="forbid")
 
-    Special rules:
-      * if payload.is_multimodal is truthy, caption_enable defaults to ``1``
-        (matching SDK mapper logic).
-      * when caption_enable is disabled (``0`` or ``"0"``), clear ``vlm_model``
-        so AIDP never receives a stale model identifier for a non-multimodal KB.
-      * ``description`` is normalized: AIDP rejects empty strings (the spec
-        declares length 1-255). Any None/empty/whitespace-only description is
-        replaced with the KB name, falling back to ``"Nexent knowledge base"``
-        if name is also empty. This converts an AIDP 500 into a successful
-        create, because the server-side 500 we observed was traced to an
-        empty description in the UI payload.
+    domain: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    retrieve_subgraph_hop: Literal["1", "2", "3"]
+    no_think_mode: _GraphToggle
+    prompt_language: Literal["中文", "英文"]
+    prompt_text: str = Field(..., min_length=1, max_length=_GRAPH_PROMPT_MAX_CHARS)
+    synonym_merge_enable: _GraphToggle
+    disambiguation_enable: _GraphToggle
+    llm_model_name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1)
+    ]
+
+
+class AidpGraphConfigUpdate(BaseModel):
+    """Partial graph edit with native JSON types; only edited fields are set."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    llm_model_name: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None
+    ) = None
+    retrieve_subgraph_hop: Annotated[StrictInt, Field(ge=1, le=3)] | None = None
+    no_think_mode: StrictBool | None = None
+    synonym_merge_enable: StrictBool | None = None
+    disambiguation_enable: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def reject_explicit_nulls(self):
+        nulls = sorted(
+            name for name in self.model_fields_set if getattr(self, name) is None
+        )
+        if nulls:
+            raise ValueError(f"graph parameters must not be null: {', '.join(nulls)}")
+        return self
+
+
+def _graph_validation_error(error: ValidationError) -> AppException:
+    return AppException(
+        ErrorCode.COMMON_PARAMETER_INVALID,
+        "Invalid graph configuration",
+        details={
+            "errors": [
+                {
+                    "loc": list(item.get("loc") or ()),
+                    "msg": item.get("msg", ""),
+                    "type": item.get("type", ""),
+                }
+                for item in error.errors()
+            ]
+        },
+    )
+
+
+def _serialize_graph_config(config: Dict[str, Any]) -> str:
+    """Validate a structured graph configuration and serialize it for AIDP.
+
+    Domain validity is deliberately NOT enforced here: the frontend sources
+    domain choices from the live AIDP graph template, so a fixed backend
+    whitelist would reject newly added AIDP domains. AIDP remains the
+    authority on whether a domain is supported. The result is the JSON string
+    AIDP expects in ``graph_config``; the frontend never builds that string
+    itself.
     """
+    try:
+        validated = AidpGraphConfig.model_validate(config)
+    except ValidationError as error:
+        raise _graph_validation_error(error) from error
+    return validated.model_dump_json()
+
+
+def merge_graph_config_update(current: Dict[str, Any], updates: Dict[str, Any]) -> str:
+    """Serialize a partial graph-config edit for the AIDP PATCH endpoint.
+
+    ``updates`` carries native-typed values for the five editable fields
+    (bool toggles, int hop count, str model name). Only the **edited** fields
+    are converted to AIDP string format ("是"/"否" toggles, string hop) and
+    placed in the returned JSON string - AIDP's PATCH performs a partial
+    merge on ``graph_config``, so sending only the changed field(s) is the
+    correct and safe approach. Sending unedited fields (even modifiable ones)
+    can cause AIDP to reject the update with HTTP 500. The ``current``
+    parameter is accepted for signature compatibility but intentionally not
+    merged into the result.
+    """
+    try:
+        validated = AidpGraphConfigUpdate.model_validate(updates)
+    except ValidationError as error:
+        raise _graph_validation_error(error) from error
+
+    edited = validated.model_dump(exclude_unset=True)
+    result: Dict[str, str] = {}
+    if "llm_model_name" in edited:
+        result["llm_model_name"] = edited["llm_model_name"]
+    if "retrieve_subgraph_hop" in edited:
+        result["retrieve_subgraph_hop"] = str(edited["retrieve_subgraph_hop"])
+    for key in ("no_think_mode", "synonym_merge_enable", "disambiguation_enable"):
+        if key in edited:
+            result[key] = "是" if edited[key] else "否"
+    return json.dumps(result, ensure_ascii=False)
+
+
+def _prepare_create_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Convert validated creation settings into the AIDP request format."""
     result = dict(payload)
-    for key, default in _AIDP_CREATE_DEFAULTS.items():
-        if key not in result:
-            result[key] = default
-
-    # Normalize description: AIDP spec declares length 1-255, but some
-    # backend implementations return HTTP 500 (instead of 400) when a
-    # required string field arrives as an empty string. This defensive
-    # rewrite guarantees the field is never forwarded empty.
-    desc = result.get("description")
-    if not isinstance(desc, str) or not desc.strip():
-        fallback_name = result.get("name")
-        if isinstance(fallback_name, str) and fallback_name.strip():
-            result["description"] = fallback_name.strip()
-        else:
-            result["description"] = "Nexent knowledge base"
-
-    if result.get("is_multimodal") and "caption_enable" not in payload:
-        result["caption_enable"] = 1
-
-    caption = result.get("caption_enable")
-    if caption in (0, "0", False):
+    if not result["caption_enable"]:
         result["vlm_model"] = ""
+    if result["is_exist_graph"]:
+        graph_config = result.get("graph_config")
+        if not isinstance(graph_config, dict):
+            raise AppException(ErrorCode.COMMON_PARAMETER_INVALID, "Graph configuration is required")
+        result["graph_config"] = _serialize_graph_config(graph_config)
+    else:
+        result.pop("graph_config", None)
     return result
 
 
@@ -921,13 +837,10 @@ def create_aidp_kb_impl(
     """Create a new knowledge base via AIDP API."""
     normalized_url = _validate_params(server_url, api_key)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _aidp_headers(api_key)
 
-    # Fill missing fields with SDK-aligned defaults before forwarding.
-    full_payload = _apply_create_defaults(payload)
+    # Convert the validated request into the upstream representation.
+    full_payload = _prepare_create_payload(payload)
 
     create_url = urljoin(f"{normalized_url}/", _get_list_path())
     logger.info("Creating AIDP knowledge base at %s with payload=%s", create_url, full_payload)
@@ -969,27 +882,9 @@ def create_aidp_kb_impl(
             f"AIDP API request failed: {str(e)}",
         )
     except httpx.HTTPStatusError as e:
-        # Body is already logged above before raise_for_status, so we
-        # only re-log the status for correlation with existing searches.
-        logger.exception(
-            "AIDP API HTTP error: %s, status_code: %s",
-            e,
-            e.response.status_code,
-        )
-        if e.response.status_code in (401, 403):
-            raise AppException(
-                ErrorCode.AIDP_AUTH_ERROR,
-                f"AIDP authentication failed: {str(e)}",
-            )
-        if e.response.status_code == 429:
-            raise AppException(
-                ErrorCode.AIDP_RATE_LIMIT,
-                f"AIDP rate limit exceeded: {str(e)}",
-            )
-        raise AppException(
-            ErrorCode.AIDP_SERVICE_ERROR,
-            f"AIDP API HTTP error {e.response.status_code}: {str(e)}",
-        )
+        # Preserve AIDP's business code (e.g. 1022 for a duplicate name) so
+        # the UI can distinguish a rejected request from an outage.
+        _raise_aidp_http_error(e, "create KB")
     except ValueError as e:
         logger.exception("Failed to parse AIDP API response: %s", e)
         raise AppException(
@@ -1006,10 +901,7 @@ def get_aidp_kb_impl(
     """Get details of a specific knowledge base."""
     normalized_url = _validate_params(server_url, api_key)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _aidp_headers(api_key)
 
     get_path = f"{_get_list_path()}/{kds_id}"
     get_url = urljoin(f"{normalized_url}/", get_path)
@@ -1086,10 +978,7 @@ def update_aidp_kb_impl(
     """Update a knowledge base via AIDP API."""
     normalized_url = _validate_params(server_url, api_key)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _aidp_headers(api_key)
 
     update_path = f"{_get_list_path()}/{kds_id}"
     update_url = urljoin(f"{normalized_url}/", update_path)
@@ -1149,13 +1038,15 @@ def delete_aidp_kb_impl(
     api_key: str,
     kds_id: str,
 ) -> bool:
-    """Delete a knowledge base via AIDP API."""
+    """Delete a knowledge base via AIDP API.
+
+    A 404 response means the KB is already gone upstream (orphan cleanup),
+    which satisfies the delete intent: report success so the caller proceeds
+    with local permission cleanup instead of failing the whole operation.
+    """
     normalized_url = _validate_params(server_url, api_key)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _aidp_headers(api_key)
 
     delete_path = f"{_get_list_path()}/{kds_id}"
     delete_url = urljoin(f"{normalized_url}/", delete_path)
@@ -1169,7 +1060,6 @@ def delete_aidp_kb_impl(
         )
         response = client.delete(delete_url, headers=headers)
         response.raise_for_status()
-        return True
     except httpx.RequestError as e:
         logger.exception("AIDP request failed: %s", e)
         raise AppException(
@@ -1192,10 +1082,19 @@ def delete_aidp_kb_impl(
                 ErrorCode.AIDP_RATE_LIMIT,
                 f"AIDP rate limit exceeded: {str(e)}",
             )
-        raise AppException(
-            ErrorCode.AIDP_SERVICE_ERROR,
-            f"AIDP API HTTP error {e.response.status_code}: {str(e)}",
-        )
+        if e.response.status_code == 404:
+            logger.warning(
+                "AIDP knowledge base %s already absent upstream (404); "
+                "treating delete as success",
+                kds_id,
+            )
+        else:
+            raise AppException(
+                ErrorCode.AIDP_SERVICE_ERROR,
+                f"AIDP API HTTP error {e.response.status_code}: {str(e)}",
+            )
+
+    return True
 
 
 def upload_aidp_docs_impl(
@@ -1203,17 +1102,37 @@ def upload_aidp_docs_impl(
     api_key: str,
     kds_id: str,
     files: List[Any],
+    target_folder: str | None = None,
+    relative_paths: List[str] | None = None,
 ) -> Dict[str, Any]:
-    """Upload documents to a knowledge base via AIDP API."""
+    """Upload documents to a knowledge base via AIDP API.
+
+    ``target_folder`` is the public Nexent path. The new AIDP contract names
+    the multipart field ``target_folder_path`` and also accepts
+    ``target_folder_id``. ``relative_paths`` entries are directories, not file
+    paths; the proxy route converts the frontend's file-relative paths before
+    calling this function. Omitting relative_paths keeps the upload flat in the
+    target folder.
+    """
     normalized_url = _validate_params(server_url, api_key)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-    }
+    headers = _aidp_headers(api_key, content_type=False)
 
-    upload_path = f"{_get_list_path()}/{kds_id}/KnowledgeFiles/Upload"
+    upload_path = f"{_get_knowledge_files_path(kds_id)}/Upload"
     upload_url = urljoin(f"{normalized_url}/", upload_path)
     logger.info("Uploading documents to AIDP knowledge base at %s", upload_url)
+
+    form_data = None
+    if target_folder is not None:
+        target_folder_id = _resolve_aidp_folder_id(
+            server_url, api_key, kds_id, target_folder
+        )
+        form_data = {
+            "target_folder_path": target_folder,
+            "target_folder_id": target_folder_id,
+        }
+        if relative_paths:
+            form_data["relative_paths"] = relative_paths
 
     try:
         client = http_client_manager.get_sync_client(
@@ -1228,7 +1147,12 @@ def upload_aidp_docs_impl(
             ("files", (f.filename, f.file, f.content_type or "application/octet-stream"))
             for f in files
         ]
-        response = client.post(upload_url, headers=headers, files=file_tuples)
+        response = client.post(
+            upload_url,
+            headers=headers,
+            files=file_tuples,
+            data=form_data,
+        )
         response.raise_for_status()
         result = response.json()
         if not isinstance(result, dict):
@@ -1262,6 +1186,17 @@ def upload_aidp_docs_impl(
             }
 
         upstream_reason = _extract_upstream_error(e.response)
+        if upstream_reason is None:
+            # Upload keeps AIDP's bilingual `detail.reason_zh/reason_en`
+            # contract instead of the generic `error` envelope.
+            try:
+                upload_error = e.response.json()
+            except (TypeError, ValueError):
+                upload_error = None
+            if isinstance(upload_error, dict):
+                upstream_reason = _normalize_upstream_error(
+                    upload_error.get("detail")
+                )
         logger.exception(
             "AIDP API HTTP error: %s, status_code: %s, upstream_reason=%s",
             e,
@@ -1306,10 +1241,7 @@ def remove_aidp_docs_impl(
     """Remove one or more documents from an AIDP knowledge base."""
     normalized_url = _validate_params(server_url, api_key)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _aidp_headers(api_key)
     remove_path = f"{_get_list_path()}/{kds_id}/KnowledgeFiles/Remove"
     remove_url = urljoin(f"{normalized_url}/", remove_path)
     logger.info("Removing %d AIDP documents from %s", len(file_uuids), remove_url)
@@ -1347,6 +1279,57 @@ def remove_aidp_docs_impl(
         )
 
 
+def retry_aidp_docs_impl(
+    server_url: str,
+    api_key: str,
+    kds_id: str,
+    retry_file_info: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Retry one or more failed AIDP knowledge files using the documented array body."""
+    normalized_url = _validate_params(server_url, api_key)
+    headers = _aidp_headers(api_key)
+    retry_path = f"{_get_list_path()}/{kds_id}/KnowledgeFiles/Retry"
+    retry_url = urljoin(f"{normalized_url}/", retry_path)
+    logger.info("Retrying %d AIDP documents for KB %s", len(retry_file_info), kds_id)
+
+    try:
+        client = http_client_manager.get_sync_client(
+            base_url=normalized_url,
+            timeout=_AIDP_READ_TIMEOUT_SECONDS,
+            verify_ssl=False,
+        )
+        response = _request_with_retry(
+            lambda: client.post(
+                retry_url,
+                headers=headers,
+                json={"retry_file_info": retry_file_info},
+            ),
+            context=f"retry-docs:{kds_id}",
+        )
+        response.raise_for_status()
+        result = response.json()
+        if not isinstance(result, dict):
+            raise AppException(
+                ErrorCode.AIDP_RESPONSE_ERROR,
+                "Unexpected AIDP document retry response format",
+            )
+        return result
+    except httpx.RequestError as e:
+        logger.exception("AIDP document retry request failed: %s", e)
+        raise AppException(
+            ErrorCode.AIDP_CONNECTION_ERROR,
+            f"AIDP API request failed: {str(e)}",
+        )
+    except httpx.HTTPStatusError as e:
+        _raise_aidp_http_error(e, "document retry")
+    except ValueError as e:
+        logger.exception("Failed to parse AIDP document retry response: %s", e)
+        raise AppException(
+            ErrorCode.AIDP_RESPONSE_ERROR,
+            f"Failed to parse AIDP API response: {str(e)}",
+        )
+
+
 async def stream_aidp_doc_impl(
     server_url: str,
     api_key: str,
@@ -1356,10 +1339,7 @@ async def stream_aidp_doc_impl(
     """Open a streaming response for one AIDP document."""
     normalized_url = _validate_params(server_url, api_key)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _aidp_headers(api_key)
     download_path = f"{_get_list_path()}/{kds_id}/KnowledgeFiles/Download"
     download_url = urljoin(f"{normalized_url}/", download_path)
     logger.info("Downloading AIDP document %s from %s", file_uuid, download_url)
@@ -1398,6 +1378,57 @@ async def stream_aidp_doc_impl(
         _raise_aidp_http_error(e, "document download")
 
 
+async def stream_aidp_preview_impl(
+    server_url: str,
+    api_key: str,
+    kds_id: str,
+    file_uuid: str,
+) -> httpx.Response:
+    """Open the AIDP preview stream for one document.
+
+    AIDP answers this endpoint with the original bytes for the formats it can
+    render itself (docx/xlsx/pptx/pdf/txt) and with a PDF conversion for every
+    other format. The served name therefore does not always match the uploaded
+    one, and the caller reads it from the ``X-File-Name`` response header to
+    pick a renderer.
+    """
+    normalized_url = _validate_params(server_url, api_key)
+
+    headers = _aidp_headers(api_key, content_type=False)
+    preview_path = _get_ocr_annotate_path(kds_id, file_uuid)
+    preview_url = urljoin(f"{normalized_url}/", preview_path)
+    logger.info("Previewing AIDP document %s from %s", file_uuid, preview_url)
+
+    response: httpx.Response | None = None
+    try:
+        client = http_client_manager.get_async_client(
+            base_url=normalized_url,
+            timeout=_AIDP_DOWNLOAD_TIMEOUT_SECONDS,
+            verify_ssl=False,
+        )
+        response = await client.send(
+            client.build_request("GET", preview_url, headers=headers),
+            stream=True,
+        )
+        if response.status_code >= 400:
+            await response.aread()
+        response.raise_for_status()
+        return response
+    except httpx.RequestError as e:
+        if response is not None:
+            await response.aclose()
+        # ``logger.exception`` already records the traceback.
+        logger.exception("AIDP document preview request failed")
+        raise AppException(
+            ErrorCode.AIDP_CONNECTION_ERROR,
+            f"AIDP API request failed: {e!s}",
+        )
+    except httpx.HTTPStatusError as e:
+        if response is not None:
+            await response.aclose()
+        _raise_aidp_http_error(e, "document preview")
+
+
 def count_aidp_docs_impl(server_url: str, api_key: str, kds_id: str) -> int:
     """Get total document count in a KB via AIDP POST .../Count endpoint.
 
@@ -1412,10 +1443,7 @@ def count_aidp_docs_impl(server_url: str, api_key: str, kds_id: str) -> int:
     """
     normalized_url = _validate_params(server_url, api_key)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _aidp_headers(api_key)
 
     count_path = f"{_get_list_path()}/{kds_id}/KnowledgeFiles/Count"
     count_url = urljoin(f"{normalized_url}/", count_path)
@@ -1440,7 +1468,13 @@ def count_aidp_docs_impl(server_url: str, api_key: str, kds_id: str) -> int:
                 ErrorCode.AIDP_RESPONSE_ERROR,
                 "Unexpected AIDP doc count response format",
             )
-        return int(result.get("count") or 0)
+        count = result.get("count")
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise AppException(
+                ErrorCode.AIDP_RESPONSE_ERROR,
+                "AIDP doc Count API response must contain a non-negative integer count",
+            )
+        return count
     except httpx.RequestError as e:
         logger.exception("AIDP request failed: %s", e)
         raise AppException(
@@ -1458,10 +1492,6 @@ def count_aidp_docs_impl(server_url: str, api_key: str, kds_id: str) -> int:
                 ErrorCode.AIDP_AUTH_ERROR,
                 f"AIDP authentication failed: {str(e)}",
             )
-        if e.response.status_code == 404:
-            # KB does not exist or Count endpoint is not supported
-            logger.warning("AIDP doc Count API returned 404 for KB %s", kds_id)
-            return 0
         if e.response.status_code == 429:
             raise AppException(
                 ErrorCode.AIDP_RATE_LIMIT,
@@ -1485,16 +1515,16 @@ def list_aidp_docs_impl(
     kds_id: str,
     page: int = 1,
     page_size: int = 10,
+    keyword: str | None = None,
 ) -> Dict[str, Any]:
     """List documents in a knowledge base via AIDP API."""
     normalized_url = _validate_params(server_url, api_key)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _aidp_headers(api_key)
 
     list_path = f"{_get_list_path()}/{kds_id}/KnowledgeFiles?page={page}&page_size={page_size}"
+    if keyword:
+        list_path += f"&keyword={quote(keyword, safe='')}"
     list_url = urljoin(f"{normalized_url}/", list_path)
     logger.info("Listing AIDP documents from %s", list_url)
 
@@ -1556,6 +1586,7 @@ def list_aidp_docs_impl(
             ErrorCode.AIDP_RESPONSE_ERROR,
             f"Failed to parse AIDP API response: {str(e)}",
         )
+
 
 
 # ==================== Knowledge-file history (all-status listing) ====================
@@ -1707,10 +1738,7 @@ def list_aidp_channels_impl(
             "AIDP channel listing requires a non-empty knowledge base id",
         )
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _aidp_headers(api_key)
 
     channels_path = _get_channels_path(kds_id, tenant_id)
     channels_url = urljoin(f"{normalized_url}/", channels_path)
@@ -1781,6 +1809,9 @@ def list_aidp_doc_history_impl(
     kds_id: str,
     tenant_id: str | None = None,
     page: int = 1,
+    page_size: int | None = None,
+    status: int | None = None,
+    keyword: str | None = None,
 ) -> Dict[str, Any]:
     """List a page of a channel directory regardless of processing status.
 
@@ -1792,10 +1823,9 @@ def list_aidp_doc_history_impl(
     chunked/embedded (``PROCESSING``) or that failed (``FAILED``), which is what
     lets the UI show an upload immediately instead of only after ingestion.
 
-    The endpoint is paginated (``page`` is one-based) and sorts files that are
-    still being processed to the front, so a burst of simultaneous uploads can
-    spill past the first page: callers must walk the pages instead of reading
-    only the first one.
+    The endpoint is paginated (``page`` is one-based) and supports filtering by
+    status and file-name keyword, allowing callers to request only the page the
+    user is viewing.
     """
     normalized_url = _validate_params(server_url, api_key)
     normalized_page = page if isinstance(page, int) and page > 0 else 1
@@ -1813,10 +1843,7 @@ def list_aidp_doc_history_impl(
             "AIDP file history requires a non-empty fs_id and dir_path",
         )
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _aidp_headers(api_key)
 
     history_path = _get_doc_history_path(kds_id, tenant_id)
     history_url = urljoin(f"{normalized_url}/", history_path)
@@ -1841,6 +1868,9 @@ def list_aidp_doc_history_impl(
                     "fs_id": normalized_fs_id,
                     "dir_path": normalized_dir_path,
                     "page": normalized_page,
+                    **({"page_size": page_size} if isinstance(page_size, int) and page_size > 0 else {}),
+                    **({"status": status} if isinstance(status, int) and not isinstance(status, bool) else {}),
+                    **({"keyword": keyword.strip()} if isinstance(keyword, str) and keyword.strip() else {}),
                 },
             ),
             context=f"list-doc-history:{normalized_fs_id}",
@@ -1944,12 +1974,11 @@ def list_aidp_models_impl(
     """
     normalized_url = _validate_params(server_url, api_key)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _aidp_headers(api_key)
 
-    models_path = f"{_get_models_path()}?service={service}&app={app}"
+    models_path = f"{_get_models_path()}?app={quote(app, safe='')}"
+    if service:
+        models_path += f"&service={quote(service, safe='')}"
     models_url = urljoin(f"{normalized_url}/", models_path.lstrip("/"))
     logger.info("Fetching AIDP models from %s", models_url)
 
@@ -1970,7 +1999,7 @@ def list_aidp_models_impl(
                 ErrorCode.AIDP_RESPONSE_ERROR,
                 "Unexpected AIDP models response format",
             )
-        raw_models = result.get("models") or []
+        raw_models = result.get("models")
         if not isinstance(raw_models, list):
             raise AppException(
                 ErrorCode.AIDP_RESPONSE_ERROR,
@@ -2020,9 +2049,35 @@ def list_aidp_models_impl(
         )
 
 
-def _get_retrieval_path(tenant_id: str | None = None) -> str:
-    """Build the tenant-scoped retrieval (FusionSearch) API path."""
-    return f"/KnowledgeBase/Tenants/{_resolve_tenant_id(tenant_id)}/Retrieval/FusionSearch"
+def get_aidp_graph_template_impl(
+    server_url: str, api_key: str, language: str = "chinese",
+) -> Dict[str, Any]:
+    """Read the live graph parameter defaults, constraints and domain templates."""
+    normalized_url = _validate_params(server_url, api_key)
+    url = urljoin(f"{normalized_url}/", f"{_get_list_path()}/GraphConfigTemplate?language={language}")
+    logger.info("Fetching AIDP graph template from %s", url)
+    headers = _aidp_headers(api_key, content_type=False)
+    try:
+        client = http_client_manager.get_sync_client(
+            base_url=normalized_url, timeout=_AIDP_READ_TIMEOUT_SECONDS, verify_ssl=False,
+        )
+        response = _request_with_retry(
+            lambda: client.get(url, headers=headers),
+            context="graph-template",
+        )
+        response.raise_for_status()
+        result = response.json()
+        if not isinstance(result, dict) or not isinstance(result.get("value"), list):
+            raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "Unexpected AIDP graph template response")
+        return result
+    except httpx.RequestError as exc:
+        logger.exception("AIDP graph template request failed")
+        raise AppException(ErrorCode.AIDP_CONNECTION_ERROR, "AIDP graph template request failed") from exc
+    except httpx.HTTPStatusError as exc:
+        _raise_aidp_http_error(exc, "graph template")
+    except ValueError as exc:
+        logger.exception("Failed to parse AIDP graph template response")
+        raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "Invalid AIDP graph template JSON") from exc
 
 
 def fusion_search_impl(
@@ -2047,10 +2102,7 @@ def fusion_search_impl(
     """
     normalized_url = _validate_params(server_url, api_key)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _aidp_headers(api_key)
     payload = {
         "query": query,
         "kds_list": [str(kds_id) for kds_id in kds_list],

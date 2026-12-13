@@ -1,0 +1,127 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+from xml.etree import ElementTree
+
+import coverage
+import pytest
+
+from test import run_all_test
+
+
+@pytest.fixture
+def miniature_project(tmp_path, monkeypatch):
+    files = {
+        "backend/decision.py": (
+            "def choose(enabled, fallback):\n"
+            "    if enabled:\n"
+            "        return 'enabled'\n"
+            "    if fallback:\n"
+            "        return 'fallback'\n"
+            "    return 'disabled'\n"
+        ),
+        "backend/unused.py": "VALUE = 42\n",
+        "backend/.venv/pyvenv.cfg": "include-system-site-packages = false\n",
+        "backend/.venv/lib/python3.11/site-packages/dependency/__init__.py": "VALUE = 1\n",
+        "sdk/package/__init__.py": "",
+        "sdk/package/unused.py": "VALUE = 42\n",
+        "sdk/nonpackage/not_discovered.py": "VALUE = 42\n",
+    }
+    for branch, args in (("enabled", "True, False"), ("disabled", "False, False")):
+        files[f"test/backend/test_{branch}.py"] = (
+            "import os\n"
+            "import runpy\n"
+            "from pathlib import Path\n"
+            "def test_decision():\n"
+            "    assert os.environ.get('COVERAGE_PROCESS_START') == os.environ.get('UT_EXPECTED_COVERAGE_START')\n"
+            "    root = Path(__file__).resolve().parents[2]\n"
+            "    namespace = runpy.run_path(str(root / 'backend' / 'decision.py'))\n"
+            f"    assert namespace['choose']({args}) == {branch!r}\n"
+        )
+    for path, source in files.items():
+        destination = tmp_path / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(source, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    for variable in ("COVERAGE_RCFILE", "COVERAGE_PROCESS_START", "PYTEST_ADDOPTS", "UT_EXPECTED_COVERAGE_START"):
+        monkeypatch.delenv(variable, raising=False)
+    return tmp_path
+
+
+def _run_miniature_suite(project, output, *, config=None, unexecuted_files=None):
+    output.mkdir(exist_ok=True)
+    for index, path in enumerate(sorted((project / "test" / "backend").glob("test_*.py"))):
+        result = run_all_test._run_test_file(
+            index=index, test_file=path, project_root=project, backend_source=project / "backend",
+            sdk_source=project / "sdk", coverage_dir=output, timeout_seconds=15, coverage_config=config,
+        )
+        assert result["returncode"] == 0, result["stdout"] + result["stderr"]
+
+    assert run_all_test._combine_coverage(output, project)
+    assert run_all_test._report_coverage(output, unexecuted_files=unexecuted_files)
+
+    data = coverage.CoverageData(basename=str(output / ".coverage"))
+    data.read()
+    assert data.has_arcs()
+    report = ElementTree.parse(output / "coverage.xml").getroot()
+    report.attrib.pop("timestamp", None)
+    return data, report
+
+
+def test_coverage_census_preserves_legacy_branches_and_zero_hit_files(miniature_project):
+    project = miniature_project
+    prepared = project / "prepared"
+    prepared.mkdir()
+    config, unexecuted_files = run_all_test._prepare_coverage(project, prepared)
+
+    assert config is not None
+    assert str(project / "backend" / "unused.py") in unexecuted_files
+    assert str(project / "sdk" / "package" / "unused.py") in unexecuted_files
+    assert not any(".venv" in path or "nonpackage" in path for path in unexecuted_files)
+
+    baseline_data, baseline_report = _run_miniature_suite(project, project / "baseline")
+    prepared_data, prepared_report = _run_miniature_suite(
+        project, prepared, config=config, unexecuted_files=unexecuted_files,
+    )
+
+    measured_branch = str(project / "backend" / "decision.py")
+    assert set(prepared_data.arcs(measured_branch)) == set(baseline_data.arcs(measured_branch))
+    assert {(2, 3), (2, 4), (4, 6)} <= set(prepared_data.arcs(measured_branch))
+    assert ElementTree.tostring(prepared_report) == ElementTree.tostring(baseline_report)
+    hit_rates = {node.get("filename"): node.get("line-rate") for node in prepared_report.iter("class")}
+    assert hit_rates["backend/unused.py"] == "0"
+    assert hit_rates["sdk/package/unused.py"] == "0"
+
+
+def test_coverage_census_defers_to_project_config(monkeypatch, miniature_project):
+    project = miniature_project
+    custom_config = project / "test" / ".coveragerc"
+    custom_config.write_text("[run]\nomit = */backend/unused.py\n", encoding="utf-8")
+    monkeypatch.setenv("UT_EXPECTED_COVERAGE_START", str(custom_config))
+
+    prepared = project / "prepared"
+    prepared.mkdir()
+    config, unexecuted_files = run_all_test._prepare_coverage(project, prepared)
+
+    assert config is None
+    assert not unexecuted_files
+    _, report = _run_miniature_suite(project, project / "test", config=config, unexecuted_files=unexecuted_files)
+    filenames = {node.get("filename") for node in report.iter("class")}
+    assert "backend/unused.py" not in filenames
+    assert "sdk/package/unused.py" in filenames
+
+
+def test_coverage_census_handles_a_suite_with_no_source_hits(miniature_project):
+    project = miniature_project
+    for path in (project / "test" / "backend").glob("test_*.py"):
+        path.write_text("def test_without_importing_source():\n    assert True\n", encoding="utf-8")
+
+    prepared = project / "prepared"
+    prepared.mkdir()
+    config, unexecuted_files = run_all_test._prepare_coverage(project, prepared)
+    assert config is not None
+    _, report = _run_miniature_suite(project, prepared, config=config, unexecuted_files=unexecuted_files)
+
+    assert report.get("lines-covered") == "0"
+    assert int(report.get("lines-valid")) > 0
+    assert report.get("branches-covered") == "0"
+    assert int(report.get("branches-valid")) > 0

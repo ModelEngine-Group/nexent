@@ -1,9 +1,6 @@
-export function buildAgentUsageGuidePath(
-  locale: string,
-  agentId: number
-): string {
-  return `/${locale}/agent-space?tab=mine&agent_id=${agentId}&onboarding=usage-menu`;
-}
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import { BASE_PATH } from "../base-path.mjs";
 
 export function getAgentPublishCompletion({
   success,
@@ -14,91 +11,17 @@ export function getAgentPublishCompletion({
   return success ? "complete" : "stay";
 }
 
-export function clearAgentUsageGuidePath(
-  locale: string,
-  agentId: number
-): string {
-  return `/${locale}/agent-space?tab=mine&agent_id=${agentId}`;
-}
-
-export function parseAgentUsageGuideParams(
-  searchParams: Pick<URLSearchParams, "get">
-): { agentId: number } | null {
-  if (searchParams.get("onboarding") !== "usage-menu") {
-    return null;
-  }
-
-  return parseAgentUsageGuideTargetParams(searchParams);
-}
-
-export function parseAgentUsageGuideTargetParams(
-  searchParams: Pick<URLSearchParams, "get">
-): { agentId: number } | null {
-  const agentId = Number(searchParams.get("agent_id"));
-  return Number.isSafeInteger(agentId) && agentId > 0 ? { agentId } : null;
-}
-
-export type AgentUsageGuideTargetState<T> =
-  | { state: "loading" }
-  | { state: "missing" }
-  | { state: "found"; agent: T };
-
-export function resolveAgentUsageGuideTarget<T>({
-  agentId,
-  agents,
-  fallbackAgent,
-  isListLoading,
-  isFallbackLoading,
-  isActive,
-  getAgentId,
+export function getAgentUsageGuideAccess({
+  currentVersionNo,
+  permission,
 }: {
-  agentId: number;
-  agents: readonly T[];
-  fallbackAgent: T | null;
-  isListLoading: boolean;
-  isFallbackLoading: boolean;
-  isActive?: boolean;
-  getAgentId: (agent: T) => number | null;
-}): AgentUsageGuideTargetState<T> {
-  if (isActive === false) {
-    return { state: "loading" };
-  }
-  const agentFromList = agents.find((agent) => getAgentId(agent) === agentId);
-  if (agentFromList) {
-    return { state: "found", agent: agentFromList };
-  }
-  if (fallbackAgent && getAgentId(fallbackAgent) === agentId) {
-    return { state: "found", agent: fallbackAgent };
-  }
-  if (isListLoading || isFallbackLoading) {
-    return { state: "loading" };
-  }
-  return { state: "missing" };
-}
-
-export function getAgentUsageGuideOpenAction<T>({
-  agentId,
-  consumedAgentId,
-  target,
-}: {
-  agentId: number;
-  consumedAgentId: number | null;
-  target: AgentUsageGuideTargetState<T>;
-}):
-  | { action: "ignore" }
-  | { action: "wait" }
-  | { action: "missing" }
-  | { action: "open"; agent: T } {
-  if (consumedAgentId === agentId) {
-    return { action: "ignore" };
-  }
-  if (target.state === "loading") {
-    return { action: "wait" };
-  }
-  if (target.state === "missing") {
-    return { action: "missing" };
-  }
-  return { action: "open", agent: target.agent };
+  currentVersionNo?: number | null;
+  permission?: string | null;
+}): { canOpen: boolean; canManageShare: boolean } {
+  return {
+    canOpen: (currentVersionNo ?? 0) > 0,
+    canManageShare: permission !== "READ_ONLY",
+  };
 }
 
 export type AgentDeepLinkAction<T> =
@@ -130,35 +53,15 @@ export function resolveAgentDeepLinkAction<T>({
   return agent ? { action: "select", agent } : { action: "dismiss" };
 }
 
-export function getAgentUsageGuideAccess({
-  currentVersionNo,
-  permission,
-}: {
-  currentVersionNo?: number | null;
-  permission?: string | null;
-}): { canOpen: boolean; canManageShare: boolean } {
-  return {
-    canOpen: (currentVersionNo ?? 0) > 0,
-    canManageShare: permission !== "READ_ONLY",
-  };
-}
-
-export function reduceAgentShareGuideState<T>(
-  currentShare: T | null,
-  event: { type: "saved"; share: T } | { type: "revoked" }
-): T | null {
-  if (event.type === "saved") {
-    return event.share;
-  }
-  return null;
-}
-
 export function buildAgentShareUrl(
   origin: string,
   locale: string,
-  agentId: number
+  agentId: number,
+  basePath: string = BASE_PATH
 ): string {
-  return `${origin.replace(/\/+$/, "")}/${locale}/newchat?agent_id=${encodeURIComponent(agentId)}`;
+  const path = `/${locale}/newchat`;
+  const prefixedPath = basePath ? `${basePath}${path}` : path;
+  return `${origin.replace(/\/+$/, "")}${prefixedPath}?agent_id=${encodeURIComponent(agentId)}`;
 }
 
 export function buildDefaultAgentVersionName(
@@ -195,12 +98,30 @@ export function isAnonymousConversationSharePath(pathname: string): boolean {
   return pathname.startsWith("/share/");
 }
 
+function webNorthboundBase(origin: string, basePath: string): string {
+  return `${origin}${basePath}/nb`;
+}
+
 export function buildNorthboundRunUrl(
-  northboundBaseUrl?: string,
-  siteOrigin?: string
+  origin: string,
+  basePath = BASE_PATH
 ): string {
-  const baseUrl = (northboundBaseUrl || siteOrigin)?.trim().replace(/\/+$/, "");
-  return `${baseUrl || "<NEXENT_BASE_URL>"}/nb/v1/chat/run`;
+  return `${webNorthboundBase(origin, basePath)}/v1/chat/run`;
+}
+
+export function buildA2AUrls(
+  origin: string,
+  endpointId: string,
+  basePath = BASE_PATH
+) {
+  const agent = `${webNorthboundBase(origin, basePath)}/a2a/${encodeURIComponent(endpointId)}`;
+  return {
+    agentCard: `${agent}/.well-known/agent-card.json`,
+    send: `${agent}/message:send`,
+    stream: `${agent}/message:stream`,
+    task: `${agent}/tasks/{task_id}`,
+    rpc: `${agent}/v1`,
+  };
 }
 
 export function buildUserApiKeyPath(locale: string): string {

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Acceptance regressions for the shared core-service implementations."""
 
 import importlib.util
@@ -34,11 +36,13 @@ def dependency(monkeypatch, name, **attributes):
     ("hello", None, "hello"),
     ("hello", "invalid/zone", "hello"),
     ("", "UTC", ""),
-    ("[Current time: existing] hello", "UTC", "[Current time: existing] hello"),
-    ("hello", "Asia/Shanghai", "[Current time: 2026-08-31 08:00:00]\n\nhello"),
+    ("hello", "Asia/Shanghai", "hello\n\n[Current time: 2026-08-31 08:00:00]"),
+    ("hello\n\n[Current time: existing]", "UTC", "hello\n\n[Current time: existing]"),
+    ("hello\n\nRun workspace: /run/1", "UTC",
+     "hello\n\n[Current time: 2026-08-31 00:00:00]\n\nRun workspace: /run/1"),
 ])
-def test_ac002_prepend_time_compatibility(monkeypatch, query, zone, expected):
-    module = load_source(monkeypatch, "backend/utils/time_context_utils.py", "slimming_time")
+def test_ac002_append_runtime_time(monkeypatch, query, zone, expected):
+    module = load_source(monkeypatch, "backend/management/services/agent/context.py", "slimming_time")
     assert module.prepend_current_time(
         query, zone, now=datetime(2026, 8, 31, tzinfo=timezone.utc)
     ) == expected
@@ -46,11 +50,11 @@ def test_ac002_prepend_time_compatibility(monkeypatch, query, zone, expected):
 
 @pytest.mark.parametrize("query,expected", [
     (None, None), ("", ""), ("  hello  ", "  hello  "),
-    ("[Current time: incomplete", "[Current time: incomplete"),
-    ("[Current time: now]\n\n hello  ", "hello"),
+    ("hello\n\n[Current time: now]", "hello"),
+    ("hello\n\n[当前时间: now]\n\nRun workspace: /run/1", "hello\n\nRun workspace: /run/1"),
 ])
-def test_ac002_strip_time_compatibility(monkeypatch, query, expected):
-    module = load_source(monkeypatch, "backend/utils/time_context_utils.py", "slimming_time")
+def test_ac002_strip_runtime_time(monkeypatch, query, expected):
+    module = load_source(monkeypatch, "backend/management/services/agent/context.py", "slimming_time")
     assert module.strip_current_time_prefix(query) == expected
 
 
@@ -67,26 +71,14 @@ def _project_python_files(root):
                 yield Path(directory) / filename
 
 
-def test_ac002_preview_key_matches_existing_contract(monkeypatch):
-    import hashlib
-
-    module = load_source(monkeypatch, "backend/utils/storage_key_utils.py", "slimming_keys")
-    for name in ("a.docx", "folder/中文.pptx", "without-extension", "a.b.c"):
-        stem = name.rsplit(".", 1)[0] if "." in name else name
-        digest = hashlib.md5(name.encode()).hexdigest()[:8]
-        assert module.build_preview_pdf_object_key(name) == f"preview/converted/{stem}_{digest}.pdf"
-        assert module.build_preview_pdf_object_key(name, temporary=True) == f"preview/converting/{stem}_{digest}.pdf.tmp"
-
-
 @pytest.fixture
 def naming(monkeypatch):
-    dependency(monkeypatch, "consts.const", LANGUAGE={"ZH": "zh", "EN": "en"})
-    dependency(monkeypatch, "database.agent_db", query_all_agent_info_by_tenant_id=lambda tenant: [])
-    dependency(monkeypatch, "utils.llm_utils", call_llm_for_system_prompt=lambda **kw: "fresh")
+    dependency(monkeypatch, "contracts.constants.environment", LANGUAGE={"ZH": "zh", "EN": "en"})
+    dependency(monkeypatch, "management.db.agent.repository", query_all_agent_info_by_tenant_id=lambda tenant: [])
+    dependency(monkeypatch, "management.clients.model", invoke_chat_prompt=lambda **kw: "fresh")
     dependency(
-        monkeypatch, "utils.prompt_template_utils",
-        get_prompt_generate_prompt_template=lambda language: {},
-        normalize_prompt_generate_template_content=lambda value: value,
+        monkeypatch, "management.services.agent.prompt",
+        load_default_generation_prompt=lambda language: {},
     )
     return load_source(monkeypatch, "backend/management/services/agent/naming.py", "slimming_naming")
 
@@ -104,41 +96,46 @@ def test_ac003_duplicate_scope_and_suffix(naming, field):
 
 @pytest.mark.parametrize("field", ["name", "display_name"])
 @pytest.mark.parametrize("failure", ["exception", "duplicate", "empty"])
-def test_ac003_five_attempts_then_suffix(naming, monkeypatch, field, failure):
+@pytest.mark.asyncio
+async def test_ac003_five_attempts_then_suffix(naming, monkeypatch, field, failure):
     calls = []
 
-    def generate(**kwargs):
+    async def generate(**kwargs):
         calls.append(kwargs)
         if failure == "exception":
             raise RuntimeError("unavailable")
         return "same" if failure == "duplicate" else ""
 
-    monkeypatch.setattr(naming, "call_llm_for_system_prompt", generate)
-    assert naming.regenerate_agent_value(
-        field, "same", ["same"], "task", 12, "tenant", agents_cache=[]
+    monkeypatch.setattr(naming, "invoke_chat_prompt", generate)
+    assert await naming.regenerate_agent_value(
+        field, "same", ["same"], "task", 12, "tenant", agents_cache=[], user_id="actor"
     ) == "same_1"
     assert len(calls) == 5
     assert all(call["model_id"] == 12 and call["tenant_id"] == "tenant" for call in calls)
 
 
-def test_ac003_template_resolution_and_output_normalization(naming, monkeypatch):
+@pytest.mark.asyncio
+async def test_ac003_default_prompt_and_output_normalization(naming, monkeypatch):
     observed = {}
 
-    def resolve(**kwargs):
-        observed.update(kwargs)
+    def resolve(language):
+        observed["language"] = language
         return {
             "agent_name_regenerate_system_prompt": "old={{ original_value }}",
             "agent_name_regenerate_user_prompt": "{{ task_description }} {{ existing_values }}",
         }
 
-    dependency(monkeypatch, "services.prompt_template_service", resolve_prompt_generate_template=resolve)
+    monkeypatch.setattr(naming, "load_default_generation_prompt", resolve)
     calls = []
-    monkeypatch.setattr(naming, "call_llm_for_system_prompt", lambda **kw: calls.append(kw) or " fresh \nignored")
-    assert naming.regenerate_agent_value(
-        "name", "old", ["z", "a"], "task", 12, "tenant", user_id="user", prompt_template_id=7
+    async def generate(**kwargs):
+        calls.append(kwargs)
+        return " fresh \nignored"
+
+    monkeypatch.setattr(naming, "invoke_chat_prompt", generate)
+    assert await naming.regenerate_agent_value(
+        "name", "old", ["z", "a"], "task", 12, "tenant", language="en", user_id="actor"
     ) == "fresh"
-    assert observed["prompt_template_id"] == 7
-    assert observed["user_id"] == "user"
+    assert observed == {"language": "en"}
     assert calls[0]["system_prompt"] == "old=old"
     assert calls[0]["user_prompt"] == "task a, z"
 
@@ -192,48 +189,45 @@ def test_ac005_upload_normalization(monkeypatch, value):
     assert module.normalize_skill_upload(b"PKdata", "md") == (b"PKdata", "md")
 
 
-@pytest.mark.parametrize("enabled,debug", [(False, False), (True, False), (False, True), (True, True)])
-def test_ac008_shared_run_preparation(monkeypatch, enabled, debug):
+@pytest.mark.parametrize("debug", [False, True])
+def test_ac008_shared_run_preparation(monkeypatch, debug):
     calls = []
     dependency(monkeypatch, "nexent.monitor", AgentRunMetadata=types.SimpleNamespace)
 
     def memory(*args, **kwargs):
         calls.append((args, kwargs))
-        return types.SimpleNamespace(user_config=types.SimpleNamespace(memory_switch=enabled, agent_share_option="private"))
+        raise AssertionError("Monitoring setup must defer memory policy reads to the compiler")
 
-    dependency(monkeypatch, "services.memory_config_service", build_memory_context=memory)
-    dependency(monkeypatch, "utils.monitoring", monitoring_manager=types.SimpleNamespace(bind_agent_context=lambda value: value))
-    dependency(monkeypatch, "utils.monitoring_identity", resolve_monitoring_user_email=lambda user, tenant: "person@example.com")
-    module = load_source(monkeypatch, "backend/management/services/agent/run_context.py", "slimming_run_context")
+    dependency(monkeypatch, "management.services.configuration.user.memory", build_memory_context=memory)
+    dependency(monkeypatch, "infrastructure.trace.bootstrap", monitoring_manager=types.SimpleNamespace(bind_agent_context=lambda value: value))
+    dependency(monkeypatch, "management.services.monitor.identity", resolve_monitoring_user_email=lambda user, tenant: "person@example.com")
+    module = load_source(monkeypatch, "backend/management/services/agent/context.py", "slimming_run_context")
     request = types.SimpleNamespace(
         agent_id=3, conversation_id=4, query="hello", is_debug=debug, history=[1, 2], minio_files=[]
     )
     context = module.build_agent_run_context(request, "user", "tenant", "en", extra_metadata={"background": True})
-    assert context.enable_memory is (enabled and not debug)
-    assert calls == [(("user", "tenant", 3), {"skip_query": debug})]
-    assert context.metadata.memory_enabled is enabled
+    assert context.enable_memory is (not debug)
+    assert not calls
+    assert context.metadata.memory_enabled is (False if debug else None)
     assert context.metadata.user_id == "user"
     assert context.metadata.user_email == "person@example.com"
     assert context.metadata.history_count == 2
     assert context.metadata.minio_files_count == 0
-    assert context.metadata.extra_metadata == {"agent_share_option": "private", "background": True}
+    assert context.metadata.extra_metadata == {"background": True}
 
 
 @pytest.fixture
 def model_resolver(monkeypatch):
-    status = types.SimpleNamespace(
-        AVAILABLE=types.SimpleNamespace(value="available"), get_value=lambda value: value or "not_detected"
-    )
-    dependency(monkeypatch, "consts.model", ModelConnectStatusEnum=status)
     dependency(
-        monkeypatch, "database.model_management_db",
+        monkeypatch, "management.db.model.repository",
         get_model_by_model_id=lambda *args: None, get_model_records=lambda *args: [],
+        get_model_records_by_ids=lambda ids: {},
         get_model_by_model_id_ignore_delete=lambda *args: None,
         get_valid_model_ids=lambda ids, tenant: [mid for mid in ids if mid != 9],
     )
-    dependency(monkeypatch, "services.model_gateway_service", build_adapter_fresh=lambda *args: args)
+    dependency(monkeypatch, "management.services.model.adapter", build_adapter_fresh=lambda *args: args)
     dependency(
-        monkeypatch, "utils.config_utils",
+        monkeypatch, "management.services.configuration.tenant.settings",
         tenant_config_manager=types.SimpleNamespace(get_model_config=lambda **kwargs: {}),
     )
     return load_source(monkeypatch, "backend/management/services/model/resolver.py", "management.services.model.resolver")
@@ -284,12 +278,13 @@ def test_ac006_catalog_failure_and_capability_single_lookup(model_resolver, monk
 
 @pytest.fixture
 def agent_reader(monkeypatch, model_resolver):
-    dependency(monkeypatch, "database.agent_db", search_agent_info_by_agent_id=lambda *args: None)
+    dependency(monkeypatch, "management.db.agent.repository", search_agent_info_by_agent_id=lambda *args: None)
     dependency(
-        monkeypatch, "database.tool_db", search_tools_for_sub_agent=lambda **kwargs: [],
+        monkeypatch, "management.db.tool.repository", search_tools_for_sub_agent=lambda **kwargs: [],
         check_tool_is_available=lambda ids: [True] * len(ids),
+        query_agent_tools_for_list=lambda agent_ids, tenant_id: ([], {}),
     )
-    load_source(monkeypatch, "backend/consts/agent_unavailable_reasons.py", "consts.agent_unavailable_reasons")
+    load_source(monkeypatch, "backend/contracts/constants/constants.py", "contracts.constants.constants")
     return load_source(monkeypatch, "backend/management/services/agent/read.py", "slimming_agent_reader")
 
 
@@ -309,9 +304,9 @@ def test_ac007_projection_keeps_distinct_legacy_name_rules(agent_reader, monkeyp
     assert listed.deleted_model_ids == detail.deleted_model_ids == frozenset({9})
 
 
-def test_ac007_projection_filters_unavailable_models(agent_reader, monkeypatch, model_resolver):
+def test_ac007_projection_filters_deleted_models(agent_reader, monkeypatch, model_resolver):
     records = {
-        7: {"display_name": "Unavailable", "connect_status": "unavailable"},
+        7: {"display_name": "Unavailable", "connect_status": "unavailable", "delete_flag": "Y"},
         8: {"display_name": "Available", "connect_status": "available"},
     }
     monkeypatch.setattr(model_resolver, "get_model_by_model_id", lambda mid, *args: records[mid])
@@ -340,7 +335,7 @@ def test_ac010_deleted_model_reason_is_added_once(agent_reader):
 
 
 def test_ac012_knowledge_list_merge_uses_one_compatible_executor(monkeypatch):
-    dependency(monkeypatch, "consts.const", PERMISSION_READ="READ_ONLY")
+    dependency(monkeypatch, "contracts.constants.environment", PERMISSION_READ="READ_ONLY")
     module = load_source(
         monkeypatch,
         "backend/management/services/knowledge_base/listing.py",
@@ -373,16 +368,17 @@ def test_ac012_knowledge_list_merge_uses_one_compatible_executor(monkeypatch):
 def test_ac012_permission_requirements_share_resolver(monkeypatch):
     dependency(
         monkeypatch,
-        "consts.const",
+        "contracts.constants.environment",
         ASSET_OWNER_TENANT_ID="asset",
         IS_SPEED_MODE=False,
         PERMISSION_EDIT="EDIT",
     )
-    dependency(monkeypatch, "database.knowledge_db", get_knowledge_record=lambda query: {})
-    dependency(monkeypatch, "database.group_db", query_group_ids_by_user=lambda user_id: [])
-    dependency(monkeypatch, "database.user_tenant_db", get_user_tenant_by_user_id=lambda user_id: {})
+    dependency(monkeypatch, "management.db.knowledge_base.repository", get_knowledge_record=lambda query: {})
+    dependency(monkeypatch, "management.db.identity.group", query_group_ids_by_user=lambda user_id: [])
+    dependency(monkeypatch, "management.db.identity.user_tenant", get_user_tenant_by_user_id=lambda user_id: {})
     dependency(monkeypatch, "permissions.models", Resource=object)
-    dependency(monkeypatch, "permissions.dac", ResourceAccessControl=object)
+    dependency(monkeypatch, "permissions.dac", ResourceAccessControl=object,
+               resolve_knowledge_permissions=lambda *args, **kwargs: {})
     module = load_source(
         monkeypatch,
         "backend/management/services/knowledge_base/permission.py",
@@ -399,7 +395,8 @@ def test_ac012_permission_requirements_share_resolver(monkeypatch):
 @pytest.mark.parametrize("configured,available", [(False, False), (True, False), (True, True)])
 def test_ac007_availability_uses_real_shared_model_predicate(agent_reader, model_resolver, monkeypatch, configured, available):
     monkeypatch.setattr(model_resolver, "get_model_by_model_id", lambda *args: {
-        "connect_status": "available" if available else "unavailable"
+        "connect_status": "available" if available else "unavailable",
+        "delete_flag": "N" if available else "Y",
     })
     ok, reasons = agent_reader.check_agent_availability(
         1, "tenant", {"agent_id": 1, "model_ids": [7] if configured else []}
@@ -449,8 +446,9 @@ def test_ac016_management_services_are_grouped_by_business_package():
         if path.is_dir() and not path.name.startswith("__")
     )
 
-    assert root_modules == ["__init__.py"]
-    assert business_packages == ["agent", "knowledge_base", "model", "skill"]
+    # Northbound remains a Management ingress facade after its image is retired.
+    assert root_modules == ["__init__.py", "northbound.py"]
+    assert business_packages == ['agent', 'automation', 'configuration', 'conversation', 'evaluation', 'file', 'knowledge_base', 'mcp', 'memory', 'model', 'monitor', 'notification', 'permission', 'repository', 'skill', 'tag', 'tool']
     assert all((services_root / package / "__init__.py").is_file() for package in business_packages)
 
 
@@ -492,3 +490,13 @@ def test_ac017_repository_has_no_flat_management_service_references():
                     stale_references.append(f"{path.relative_to(ROOT)}: {stale_prefix}")
 
     assert stale_references == []
+
+
+@pytest.mark.parametrize("status", ["available", "unavailable", "unknown", None])
+def test_agent_configured_model_remains_selectable_independently_of_probe(agent_reader, model_resolver, monkeypatch, status):
+    monkeypatch.setattr(model_resolver, "get_model_by_model_id", lambda *_args: {
+        "display_name": "Configured", "connect_status": status, "delete_flag": "N", "model_type": "llm",
+    })
+    projected = agent_reader.project_agent_models({"model_ids": [7]}, "tenant", {})
+    assert projected.fields["model_ids"] == [7]
+    assert agent_reader.check_agent_availability(1, "tenant", {"agent_id": 1, "model_ids": [7]}) == (True, [])

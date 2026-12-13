@@ -1,8 +1,11 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import type { KnowledgeBaseDeletionPreview } from "@/types/knowledgeBase";
 // Unified encapsulation of knowledge base related API calls
 
 import i18n from "i18next";
 
-import { API_ENDPOINTS, ApiError } from "./api";
+import { API_ENDPOINTS, ApiError, fetchWithErrorHandling } from "./api";
 
 import { NAME_CHECK_STATUS } from "@/const/agentConfig";
 import { ErrorCode } from "@/const/errorCode";
@@ -26,6 +29,7 @@ import type {
 } from "@/types/agentConfig";
 import type { QuotaStatusResponse } from "@/types/quota";
 import { getAuthHeaders, fetchWithAuth } from "@/lib/auth";
+import { unwrapKnowledgeBaseSummary } from "@/lib/knowledgeBaseSummary";
 import { emitQuotaUsageChanged } from "@/lib/quotaEvents";
 import log from "@/lib/logger";
 
@@ -48,6 +52,26 @@ const resolveIsMultimodal = (indexInfo: any, stats: any): boolean =>
 
 // Knowledge base service class
 class KnowledgeBaseService {
+  async previewBoundAgents(
+    indexName: string,
+    tenantId?: string | null
+  ): Promise<KnowledgeBaseDeletionPreview | null> {
+    try {
+      const endpoint = API_ENDPOINTS.knowledgeBase.boundAgents(indexName);
+      const query = tenantId
+        ? `?${new URLSearchParams({ tenant_id: tenantId })}`
+        : "";
+      const response = await fetchWithErrorHandling(`${endpoint}${query}`, {
+        method: "GET",
+        headers: getAuthHeaders(),
+      });
+      return await response.json();
+    } catch (error) {
+      log.warn("Knowledge base deletion preview unavailable:", error);
+      return null;
+    }
+  }
+
   // Check Elasticsearch health (force refresh, no caching for setup page)
   async checkHealth(): Promise<boolean> {
     try {
@@ -342,10 +366,10 @@ class KnowledgeBaseService {
             name: indexInfo.display_name || indexInfo.name,
             display_name: indexInfo.display_name || indexInfo.name,
             description: "iData knowledge base",
-            documentCount: stats.doc_count || 0,
+            documentCount: stats.doc_count ?? 0,
             chunkCount: stats.chunk_count || 0,
-            createdAt: stats.creation_date || null,
-            updatedAt: stats.update_date || stats.creation_date || null,
+            createdAt: stats.creation_date ?? null,
+            updatedAt: stats.update_date ?? stats.creation_date ?? null,
             embeddingModel: stats.embedding_model || "unknown",
             knowledge_sources: "idata",
             ingroup_permission: "",
@@ -844,6 +868,9 @@ class KnowledgeBaseService {
           if (query?.keyword?.trim()) {
             url.searchParams.set("keyword", query.keyword.trim());
           }
+          if (query?.pattern) {
+            url.searchParams.set("pattern", query.pattern);
+          }
           query?.sources?.forEach((source) =>
             url.searchParams.append(
               "sources",
@@ -887,8 +914,6 @@ class KnowledgeBaseService {
             estimatedItemHeights: data.estimated_item_heights,
           };
 
-          log.log("Elasticsearch indices response:", data);
-
           if (data.indices && data.indices_info) {
             log.log(
               "Processing indices_info:",
@@ -912,7 +937,12 @@ class KnowledgeBaseService {
                 name: kbName,
                 index_name: kbId, // Internal index_name for API calls
                 display_name: indexInfo.display_name || indexInfo.name,
-                description: "Elasticsearch index",
+                description:
+                  typeof indexInfo.description === "string"
+                    ? unwrapKnowledgeBaseSummary(
+                        indexInfo.description
+                      ).trim() || null
+                    : null,
                 documentCount: stats.doc_count || 0,
                 chunkCount: stats.chunk_count || 0,
                 createdAt: stats.creation_date || null,
@@ -949,7 +979,6 @@ class KnowledgeBaseService {
                 preserve_source_file: indexInfo.preserve_source_file ?? true,
               };
             });
-            log.log("Converted knowledge bases:", esKnowledgeBases);
             knowledgeBases.push(...esKnowledgeBases);
           } else {
             log.log(
@@ -1037,6 +1066,33 @@ class KnowledgeBaseService {
       log.error("Failed to get knowledge base list:", error);
       throw error;
     }
+  }
+
+  /**
+   * Read one knowledge base by its id (the index name).
+   *
+   * The catalog endpoint accepts an index pattern and keeps the caller's
+   * permission checks, so a deleted or invisible knowledge base yields no
+   * match instead of an error. DataMate records are synced as well because
+   * they are not part of the local catalog.
+   *
+   * @param id Knowledge base id
+   * @param datamateUrl Configured DataMate endpoint, if any
+   * @returns The knowledge base, or null when it is not visible
+   */
+  async getKnowledgeBase(
+    id: string,
+    datamateUrl: string | null = null
+  ): Promise<KnowledgeBase | null> {
+    const result = await this.getKnowledgeBasesInfo(
+      true,
+      true,
+      null,
+      datamateUrl,
+      { pattern: id },
+      { strict: true }
+    );
+    return result.knowledgeBases.find((kb) => kb.id === id) ?? null;
   }
 
   async getKnowledgeBases(skipHealthCheck = false): Promise<string[]> {
@@ -1189,6 +1245,10 @@ class KnowledgeBaseService {
         permission: "",
         tokenNum: 0,
         source: params.source || "elasticsearch",
+        ingroup_permission: result.ingroup_permission ?? params.ingroup_permission,
+        group_ids: result.group_ids ??
+          (params.ingroup_permission === "PRIVATE" ? [] : params.group_ids),
+        preserve_source_file: result.preserve_source_file ?? params.preserve_source_file,
       };
     } catch (error) {
       log.error("Failed to create knowledge base:", error);
@@ -1200,7 +1260,7 @@ class KnowledgeBaseService {
   async deleteKnowledgeBase(id: string): Promise<void> {
     try {
       // Use REST-style DELETE request to delete index
-      const response = await fetch(
+      const response = await fetchWithErrorHandling(
         API_ENDPOINTS.knowledgeBase.indexDetail(id),
         {
           method: "DELETE",
@@ -1210,7 +1270,11 @@ class KnowledgeBaseService {
 
       const result = await response.json();
       if (result.status !== "success") {
-        throw new Error(result.message || "Failed to delete knowledge base");
+        throw new ApiError(
+          result.code ?? "request_failed",
+          result.message || "Failed to delete knowledge base",
+          result.details
+        );
       }
       emitQuotaUsageChanged();
     } catch (error) {
@@ -1222,6 +1286,7 @@ class KnowledgeBaseService {
   // Get all files from a knowledge base, regardless of the existence of index
   async getAllFiles(kbId: string, kbSource?: string): Promise<Document[]> {
     try {
+      const signal = AbortSignal.timeout(30_000);
       let response: Response;
       let result: any;
 
@@ -1230,12 +1295,14 @@ class KnowledgeBaseService {
         // Call DataMate files API
         response = await fetch(API_ENDPOINTS.datamate.files(kbId), {
           headers: getAuthHeaders(),
+          signal,
         });
         result = await response.json();
       } else {
         // Call Elasticsearch files API (default behavior)
         response = await fetch(API_ENDPOINTS.knowledgeBase.listFiles(kbId), {
           headers: getAuthHeaders(),
+          signal,
         });
         result = await response.json();
       }
@@ -1275,6 +1342,7 @@ class KnowledgeBaseService {
           typeof file.total_chunk_num === "number"
             ? file.total_chunk_num
             : null,
+        tags: Array.isArray(file.tags) ? file.tags : [],
       }));
     } catch (error) {
       log.error("Failed to get all files:", error);
@@ -1479,62 +1547,56 @@ class KnowledgeBaseService {
         throw new Error("Response body is null");
       }
 
-      // Handle streaming response
       const reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8");
+      let buffer = "";
       let summary = "";
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
 
-        // Decode binary data to text
-        const chunk = decoder.decode(value, { stream: true });
+          buffer += decoder.decode(value, { stream: true });
+          const events = buffer.split(/\r?\n\r?\n/);
+          buffer = events.pop() ?? "";
+          for (const event of events) {
+            const data = event
+              .split(/\r?\n/)
+              .filter((line) => line.startsWith("data:"))
+              .map((line) => line.slice(5).trimStart())
+              .join("\n");
+            if (!data) continue;
 
-        // Handle SSE format data
-        const lines = chunk.split("\n\n");
-        for (const line of lines) {
-          if (line.trim().startsWith("data:")) {
-            try {
-              // Extract JSON data
-              const jsonStr = line.substring(line.indexOf("{"));
-              const data = JSON.parse(jsonStr);
-
-              if (data.status === "success") {
-                // Accumulate message part to summary
-                summary += data.message;
-
-                // If progress callback is provided, call it
-                if (onProgress) {
-                  onProgress(data.message);
-                }
-              } else if (data.status === "completed") {
-                // On completed, check if the accumulated summary is empty
-                if (!summary || summary.trim() === "") {
-                  // No summary was generated, throw internationalized error
-                  const errorMessage = i18n.t(
-                    "knowledgeBase.summary.notGenerated"
-                  );
-                  throw new Error(errorMessage);
-                }
-                // If there is a final message, append it
-                if (data.message && data.message.trim() !== "") {
-                  summary += data.message;
-                  if (onProgress) {
-                    onProgress(data.message);
-                  }
-                }
-              } else if (data.status === "error") {
-                throw new Error(data.message);
+            const frame: { status?: string; message?: unknown } =
+              JSON.parse(data);
+            if (frame.status === "error") {
+              throw new Error(
+                typeof frame.message === "string"
+                  ? frame.message
+                  : i18n.t("document.summary.error")
+              );
+            }
+            if (frame.status === "success" || frame.status === "completed") {
+              if (typeof frame.message === "string") {
+                summary += frame.message;
+                onProgress?.(frame.message);
+              } else if (frame.status === "success") {
+                throw new Error(i18n.t("document.summary.error"));
               }
-            } catch (e) {
-              log.error("Failed to parse SSE data:", e, line);
+            }
+            if (frame.status === "completed") {
+              if (!summary.trim())
+                throw new Error(i18n.t("knowledgeBase.summary.notGenerated"));
+              return summary;
             }
           }
         }
+        throw new Error(i18n.t("document.summary.error"));
+      } finally {
+        void reader.cancel().catch(() => undefined);
+        reader.releaseLock();
       }
-
-      return summary;
     } catch (error) {
       log.error("Error summarizing index:", error);
       throw error;
@@ -1920,6 +1982,7 @@ class KnowledgeBaseService {
       knowledge_name?: string;
       ingroup_permission?: string;
       group_ids?: number[];
+      preserve_source_file?: boolean;
     }
   ): Promise<void> {
     try {
@@ -1964,9 +2027,7 @@ class KnowledgeBaseService {
   }> {
     try {
       const response = await fetch(
-        `${API_ENDPOINTS.knowledgeBase.getErrorInfo(kbId, docId)}${
-          fileId ? `?file_id=${encodeURIComponent(fileId)}` : ""
-        }`,
+        API_ENDPOINTS.knowledgeBase.getErrorInfo(kbId, docId, fileId),
         {
           headers: getAuthHeaders(),
         }

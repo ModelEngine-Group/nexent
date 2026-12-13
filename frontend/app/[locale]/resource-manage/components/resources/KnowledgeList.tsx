@@ -1,4 +1,7 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
+import { hasRole } from "@/lib/roles";
 
 import React, { useMemo, useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,7 +29,7 @@ import {
 import { MarkdownRenderer } from "@/components/common/markdownRenderer";
 import { useKnowledgeList } from "@/hooks/knowledge/useKnowledgeList";
 import { useGroupList } from "@/hooks/group/useGroupList";
-import { useAuthorization } from "@/hooks/auth/useAuthorization";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import quotaService from "@/services/quotaService";
@@ -38,6 +41,7 @@ import { QuotaSettingsModal } from "./QuotaSettingsModal";
 import { SuQuotaModal } from "./SuQuotaModal";
 import { formatDateTime as formatDateTimeUtil } from "@/lib/date";
 import { formatKnowledgeBaseDeleteError } from "@/lib/knowledgeBaseDeleteError";
+import KnowledgeBaseDeleteNotice from "@/components/knowledge-base/KnowledgeBaseDeleteNotice";
 
 // Color constants for progress bars
 const STROKE_COLORS = {
@@ -60,8 +64,10 @@ function getProgressColor(
 
 export default function KnowledgeList({
   tenantId,
+  readOnly = false,
 }: {
   tenantId: string | null;
+  readOnly?: boolean;
 }) {
   const { confirm } = useConfirmModal();
   const { t } = useTranslation("common");
@@ -70,14 +76,17 @@ export default function KnowledgeList({
   const knowledgeBases = data || [];
   const [keyword, setKeyword] = useState("");
   const [groupFilters, setGroupFilters] = useState<number[]>([]);
+  const [previewingKnowledgeId, setPreviewingKnowledgeId] = useState<
+    string | null
+  >(null);
 
   // Get actual user role from auth context
-  const { user } = useAuthorization();
-  const userRole = user?.role ?? "";
+  const { user } = useAuthorizationContext();
+  const userRole = user?.roles ?? user?.role;
   // Only ADMIN can edit per-KB soft quotas
-  const isAdmin = userRole === "ADMIN";
+  const isAdmin = hasRole(userRole, "ADMIN");
   // SU and ADMIN can both manage tenant hard limit
-  const canManageQuota = userRole === "ADMIN" || userRole === "SU";
+  const canManageQuota = hasRole(userRole, "ADMIN") || hasRole(userRole, "SU");
 
   // Fetch groups for group selection
   const { data: groupData } = useGroupList(tenantId);
@@ -531,14 +540,16 @@ export default function KnowledgeList({
         }
         return (
           <div className="flex items-center space-x-2">
-            <Tooltip title={t("common.edit")}>
-              <Button
-                type="text"
-                icon={<Edit className="h-4 w-4" />}
-                onClick={() => openEdit(record)}
-                size="small"
-              />
-            </Tooltip>
+            {!readOnly && (
+              <Tooltip title={t("common.edit")}>
+                <Button
+                  type="text"
+                  icon={<Edit className="h-4 w-4" />}
+                  onClick={() => openEdit(record)}
+                  size="small"
+                />
+              </Tooltip>
+            )}
             <Tooltip title={t("tenantResources.knowledgeBase.viewSummary")}>
               <Button
                 type="text"
@@ -547,23 +558,48 @@ export default function KnowledgeList({
                 size="small"
               />
             </Tooltip>
-            <Tooltip title={t("common.delete")}>
-              <Button
-                type="text"
-                danger
-                icon={<Trash2 className="h-4 w-4" />}
-                size="small"
-                onClick={() =>
-                  confirm({
-                    title: t("knowledgeBase.modal.deleteConfirm.title"),
-                    content: t("common.cannotBeUndone"),
-                    okText: t("common.confirm"),
-                    cancelText: t("common.cancel"),
-                    onOk: () => handleDelete(record.id),
-                  })
-                }
-              />
-            </Tooltip>
+            {!readOnly && (
+              <Tooltip title={t("common.delete")}>
+                <Button
+                  type="text"
+                  danger
+                  icon={<Trash2 className="h-4 w-4" />}
+                  size="small"
+                  loading={previewingKnowledgeId === record.id}
+                  disabled={previewingKnowledgeId !== null}
+                  onClick={async () => {
+                    // Deletion cascades: the dialog lists the agents that lose
+                    // their binding, plus a fixed notice for conversations.
+                    setPreviewingKnowledgeId(record.id);
+                    try {
+                      const preview =
+                        await knowledgeBaseService.previewBoundAgents(
+                          record.id,
+                          tenantId
+                        );
+                      confirm({
+                        title: t("knowledgeBase.modal.deleteConfirm.title", {
+                          name: record.name,
+                        }),
+                        content: (
+                          <div>
+                            <div>
+                              {t("knowledgeBase.modal.deleteConfirm.content")}
+                            </div>
+                            <KnowledgeBaseDeleteNotice preview={preview} />
+                          </div>
+                        ),
+                        okText: t("knowledgeBase.modal.deleteConfirm.confirm"),
+                        cancelText: t("common.cancel"),
+                        onOk: () => handleDelete(record.id),
+                      });
+                    } finally {
+                      setPreviewingKnowledgeId(null);
+                    }
+                  }}
+                />
+              </Tooltip>
+            )}
           </div>
         );
       },
@@ -670,7 +706,7 @@ export default function KnowledgeList({
                 icon={<SettingOutlined className="h-4 w-4" />}
                 onClick={() => setQuotaModalVisible(true)}
               >
-                {userRole === "SU"
+                {hasRole(userRole, "SU")
                   ? t("quota.allocateStorage", "Allocate Storage")
                   : t("quota.quotaManagement", "Quota Management")}
               </Button>
@@ -697,7 +733,7 @@ export default function KnowledgeList({
           />
 
           {/* Quota modal: SU gets simple tenant allocation; ADMIN gets full quota management */}
-          {userRole === "SU" && (
+          {hasRole(userRole, "SU") && (
             <SuQuotaModal
               open={quotaModalVisible}
               tenantId={tenantId}
@@ -709,7 +745,7 @@ export default function KnowledgeList({
               onUsageChange={handleQuotaUsageChange}
             />
           )}
-          {userRole === "ADMIN" && (
+          {hasRole(userRole, "ADMIN") && (
             <QuotaSettingsModal
               open={quotaModalVisible}
               tenantId={tenantId}

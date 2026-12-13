@@ -1,0 +1,46 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-CONTEXT-RECOVERY-20261207
+  change_type: requirement
+  requirement_id: CHAT-CONTEXT-RECOVERY-20261207
+  title: Recover rejected Agent requests with bounded summaries
+  description: Rebuild one explicitly rejected Agent step, split oversized summaries within a shared budget, and show adopted summaries at their timeline locations.
+  affected_features:
+    existing: [F-171, JIUWEN-CONTEXT]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [JIUWEN-CONTEXT-D3-001, JIUWEN-CONTEXT-D5-001]
+    added: []
+    modified: [CONTEXT-POST-RESPONSE-D3-001, JIUWEN-CONTEXT-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: Isolate request partitioning and persistence rules, then exercise both Core model adapters and the shared error boundary.
+    behaviors:
+    - Split only confirmed input rejection, preserve source order, and stop at the shared call limit.
+    - Preserve the current user task on retry and continue eligible truncated text without tools.
+    - Keep original tool history values and persist only accepted summary cards.
+    - Default to a 90 percent maintenance trigger through 128 Ki tokens. Keep configured policies and the post-compaction target.
+    - Finish the answer before proactive compaction and summarize only prior turns on the next request.
+    - Save an adopted recovery summary at the completed history boundary and reuse it on follow-up.
+    - Show the compressed context card before the retry emits output. Persist only accepted cards.
+    - Classify an explicit streaming context-limit completion before rejecting empty output.
+    - Retain an addressable native tool result once in Jiuwen follow-up requests.
+    - Keep paired native tool calls and results in Jiuwen summary requests and reject any new tool call response.
+    test_selectors:
+    - test/sdk/core/models/test_capacity_budget.py
+    - test/sdk/core/models/test_two_capacity_policy.py
+    - test/backend/agents/test_context_budget_v2_pipeline.py
+    - test/sdk/core/agents/test_bounded_context_summary.py
+    - test/sdk/core/agents/test_legacy_history_encoding.py
+    - test/sdk/core/agents/test_run_local_completion.py
+    - test/sdk/core/model_service/test_errors_registry.py
+    - test/backend/services/test_agentos_conversation_projection.py
+    - test/backend/database/test_conversation_history_stopped.py
+    - test/backend/services/test_conversation_management_service.py
+    - test/backend/database/test_completed_turn_checkpoint_persistence.py
+    - test/backend/services/test_agentos_public_events.py
+    - test/sdk/core/model_service/test_context_recovery.py
+    - test/sdk/core/agents/test_context_message_format.py

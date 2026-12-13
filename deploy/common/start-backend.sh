@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 set -euo pipefail
 
@@ -10,6 +11,7 @@ fi
 umask "$requested_umask"
 
 SQL_STARTUP_MODE="${NEXENT_SQL_STARTUP_MODE:-off}"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 if [ -z "${NEXENT_SQL_STARTUP_MODE+x}" ] && [ -n "${NEXENT_RUN_SQL_MIGRATIONS:-}" ]; then
   if [ "$NEXENT_RUN_SQL_MIGRATIONS" = "true" ]; then
@@ -21,10 +23,15 @@ fi
 
 case "$SQL_STARTUP_MODE" in
   migrate)
-    /opt/nexent/scripts/run-sql-migrations.sh --migrate
+    # The import writes the environment values before the SQL seed applies its
+    # defaults, so the seed finds the rows already present and leaves them alone.
+    # It never blocks startup: a failure leaves the SQL defaults in charge.
+    python -m backend.management.cli.import_env_system_config || \
+      printf '[start-backend] WARNING: system configuration environment import failed; retrying on the next start\n' >&2
+    bash "$script_dir/run-sql-migrations.sh" --migrate
     ;;
   wait)
-    /opt/nexent/scripts/run-sql-migrations.sh --wait
+    bash "$script_dir/run-sql-migrations.sh" --wait
     ;;
   off|"")
     ;;

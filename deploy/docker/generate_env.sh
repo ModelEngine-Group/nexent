@@ -1,4 +1,5 @@
 #!/bin/bash
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 # Exit immediately if a command exits with a non-zero status
 set -e
@@ -94,7 +95,6 @@ update_env_file() {
   update_env_var "ELASTICSEARCH_SERVICE" "http://localhost:5010/api"
   update_env_var "NEXENT_MCP_SERVER" "http://localhost:5011"
   update_env_var "DATA_PROCESS_SERVICE" "http://localhost:5012/api"
-  update_env_var "NORTHBOUND_API_SERVER" "http://localhost:5013/api"
   update_env_var "MCP_MANAGEMENT_API" "http://localhost:5015"
   update_env_var "MINIO_ENDPOINT" "http://localhost:9010"
   update_env_var "REDIS_URL" "redis://localhost:6379/0"
@@ -102,20 +102,6 @@ update_env_file() {
   update_env_var "POSTGRES_HOST" "localhost"
   update_env_var "POSTGRES_PORT" "5434"
 
-  # Supabase Configuration (Only for full version)
-  if [ "$DEPLOYMENT_VERSION" = "full" ]; then
-    if [ -n "$SUPABASE_KEY" ]; then
-      update_env_var "SUPABASE_KEY" "$SUPABASE_KEY"
-    fi
-
-    if [ -n "$SERVICE_ROLE_KEY" ]; then
-      update_env_var "SERVICE_ROLE_KEY" "$SERVICE_ROLE_KEY"
-    fi
-
-    update_env_var "SUPABASE_URL" "http://localhost:8000"
-    update_env_var "API_EXTERNAL_URL" "http://localhost:8000"
-    update_env_var "SITE_URL" "http://localhost:3011"
-  fi
 
   echo "   ✅ deploy/env/.env updated successfully with localhost development URLs"
 }
@@ -123,6 +109,11 @@ update_env_file() {
 # Function to show summary
 show_summary() {
   echo "🎉 Environment generation completed!"
+
+  if [ -n "${NEXENT_DEPLOY_LOG_FILE:-}" ]; then
+    echo "Generated credentials were saved to deploy/env/.env."
+    return
+  fi
 
   echo ""
   echo "--------------------------------"
@@ -135,12 +126,6 @@ show_summary() {
     echo "  🔑 ELASTICSEARCH_API_KEY: $ELASTICSEARCH_API_KEY"
   else
     echo "  ⚠️  ELASTICSEARCH_API_KEY: Not generated (Elasticsearch not available)"
-  fi
-  if [ -n "$SUPABASE_KEY" ]; then
-    echo "  🔑 SUPABASE_KEY: $SUPABASE_KEY"
-  fi
-  if [ -n "$SERVICE_ROLE_KEY" ]; then
-    echo "  🔑 SERVICE_ROLE_KEY: $SERVICE_ROLE_KEY"
   fi
   if [ -n "$SSH_USERNAME" ]; then
     echo "  👤 SSH_USERNAME: $SSH_USERNAME"

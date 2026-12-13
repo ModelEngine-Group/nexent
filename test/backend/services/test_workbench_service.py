@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Unit tests for request-scoped Workbench root resolution."""
 
 from copy import deepcopy
@@ -5,11 +6,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from consts.exceptions import ValidationError, WorkbenchConfigVersionConflict
-from consts.model import WorkbenchSessionConfig
-from services import workbench_service
-from nexent.core.agents.agent_model import AgentConfig
-from nexent.core.agents.agent_model import ToolConfig
+from contracts.errors.exceptions import ValidationError, WorkbenchConfigVersionConflict
+from contracts.agent import SystemAgentRef, WorkbenchSessionConfig
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from management.services.agent import workbench as workbench_service
+from nexent.core.agents.contracts.config import AgentConfig
+from nexent.core.agents.contracts.config import ToolConfig
 from threading import local
 from types import SimpleNamespace
 
@@ -18,13 +20,13 @@ def test_runtime_copy_preserves_live_clients_and_isolates_nested_configuration()
     client = local()
     source = AgentConfig(name="root", model_name="test", description="", tools=[
         ToolConfig(class_name="KnowledgeBaseSearchTool", name="search", params={"client": client, "index_names": ["a", "b"]}),
-    ], managed_agents=[AgentConfig(name="child", model_name="test", description="", tools=[])])
+    ], worker_agents=[AgentConfig(name="child", model_name="test", description="", tools=[])])
     identity = workbench_service.RuntimeAgentIdentity("system:root", None, None, "root", "Root", "SYSTEM")
     overlay = workbench_service.RootRuntimeOverlay(None, None, (), None)
     result = workbench_service.RuntimeMountService().resolve_root(workbench_service.RuntimeRootDescriptor(identity, source), overlay).root.agent_config
     assert result.tools[0].params["client"] is client
     assert result.tools[0] is not source.tools[0]
-    assert result.managed_agents[0] is not source.managed_agents[0]
+    assert result.worker_agents[0] is not source.worker_agents[0]
     result.tools[0].params["index_names"].append("c")
     assert source.tools[0].params["index_names"] == ["a", "b"]
 
@@ -34,7 +36,7 @@ def published_instances(mocker):
     mocker.patch.object(
         workbench_service.system_agent_provider,
         "get_workbench_main_ref",
-        return_value=SimpleNamespace(agent_id=99, version_no=4),
+        return_value=SystemAgentRef(ASSET_OWNER_TENANT_ID, "workbench_main", 99, 4),
     )
     mocker.patch.object(
         workbench_service,
@@ -131,7 +133,7 @@ def test_workbench_main_profile_exposes_published_default_skills(mocker):
     mocker.patch.object(
         workbench_service.system_agent_provider,
         "get_workbench_main_ref",
-        return_value=SimpleNamespace(agent_id=99, version_no=4),
+        return_value=SystemAgentRef(ASSET_OWNER_TENANT_ID, "workbench_main", 99, 4),
     )
     skill_service = mocker.patch.object(
         workbench_service.SkillService,
@@ -161,7 +163,7 @@ def test_workbench_main_profile_exposes_published_default_skills(mocker):
     }
     skill_service.assert_called_once_with(
         agent_id=99,
-        tenant_id="tenant",
+        tenant_id=ASSET_OWNER_TENANT_ID,
         version_no=4,
     )
 
@@ -199,9 +201,9 @@ def test_runtime_composer_mounts_request_scoped_children_without_mutating_root()
     result = workbench_service.RuntimeAgentTreeComposer().compose(root, [child])
 
     assert result is not root
-    assert result.managed_agents[0] is not child
-    assert result.managed_agents[0].name == "child"
-    assert root.managed_agents == []
+    assert result.worker_agents[0] is not child
+    assert result.worker_agents[0].name == "child"
+    assert root.worker_agents == []
 
 
 @pytest.mark.parametrize("origin,agent_id,runtime_ref", [("PERSISTED", 7, "agent:7:v3"), ("SYSTEM", None, "system:assistant")])
@@ -231,13 +233,13 @@ def test_ut_be_wb_001_persisted_plan_compiles_the_effective_root_only(mocker):
     mocker.patch.object(workbench_service, "search_agent_info_by_agent_id", return_value={"name": "Root"})
     _, plan = workbench_service.resolve_workbench_config(_config(3), tenant_id="tenant")
     child = AgentConfig(name="Child", description="", tools=[], model_name="child-model")
-    root = AgentConfig(name="Root", description="", tools=[], model_name="root-model", managed_agents=[child])
+    root = AgentConfig(name="Root", description="", tools=[], model_name="root-model", worker_agents=[child])
     tree = workbench_service.compile_runtime_mount_plan(plan, root)
     assert tree.root.agent_config is not root
     assert tree.root.agent_config.runtime_ref == "agent:99:v4"
     assert [child.runtime_ref for child in plan.child_mounts] == ["agent:7:v3"]
-    assert tree.root.agent_config.managed_agents[0].model_name == "child-model"
-    assert tree.root.agent_config.managed_agents[0] is not child
+    assert tree.root.agent_config.worker_agents[0].model_name == "child-model"
+    assert tree.root.agent_config.worker_agents[0] is not child
     assert root.runtime_ref is None
 
 
@@ -294,7 +296,7 @@ def test_ut_be_wb_007_concurrent_mounts_are_request_isolated():
 
 def test_system_root_knowledge_mount_uses_the_executable_contract(mocker):
     """UT-BE-WB-023: external callers resolve knowledge without persisted Agent IDs."""
-    from nexent.core.agents.agent_model import ToolConfig
+    from nexent.core.agents.contracts.config import ToolConfig
 
     identity = workbench_service.RuntimeAgentIdentity("system:root", None, None, "system_root", "Root", "SYSTEM")
     config = AgentConfig(name="root", description="test", model_name="model", tools=[
@@ -354,7 +356,7 @@ def test_skill_config_rejects_missing_invalid_and_undeclared_values(runtime):
 
 def test_ut_be_wb_004_locked_version_does_not_query_latest(mocker):
     """UT-BE-WB-004: a pinned conversation never queries the latest version."""
-    latest = mocker.patch("services.knowledge_scope_service.query_current_version_no", return_value=4)
+    latest = mocker.patch("management.services.knowledge_base.scope.query_current_version_no", return_value=4)
     lookup = mocker.patch.object(workbench_service, "search_agent_info_by_agent_id", return_value={"name": "Root"})
     canonical, _ = workbench_service.resolve_workbench_config(_config(3), tenant_id="tenant")
     latest.assert_not_called()
@@ -365,7 +367,7 @@ def test_ut_be_wb_004_locked_version_does_not_query_latest(mocker):
 
 def test_ut_be_wb_005_missing_pinned_version_has_no_fallback(mocker):
     """UT-BE-WB-005: an unavailable pinned version has no fallback."""
-    latest = mocker.patch("services.knowledge_scope_service.query_current_version_no", return_value=4)
+    latest = mocker.patch("management.services.knowledge_base.scope.query_current_version_no", return_value=4)
     mocker.patch.object(workbench_service, "search_agent_info_by_agent_id", side_effect=ValueError("private details"))
     skills = mocker.patch.object(workbench_service.skill_db, "get_skill_by_id")
     with pytest.raises(workbench_service.WorkbenchError) as error:
@@ -418,7 +420,7 @@ def test_generic_chat_resolves_tenant_system_agent_as_root(mocker):
     mocker.patch.object(
         workbench_service.system_agent_provider,
         "get_workbench_main_ref",
-        return_value=SimpleNamespace(agent_id=99, version_no=4),
+        return_value=SystemAgentRef(ASSET_OWNER_TENANT_ID, "workbench_main", 99, 4),
     )
     lookup = mocker.patch.object(
         workbench_service,
@@ -442,7 +444,7 @@ def test_multi_agent_chat_mounts_locked_agents_under_system_root(mocker):
     mocker.patch.object(
         workbench_service.system_agent_provider,
         "get_workbench_main_ref",
-        return_value=SimpleNamespace(agent_id=99, version_no=4),
+        return_value=SystemAgentRef(ASSET_OWNER_TENANT_ID, "workbench_main", 99, 4),
     )
     mocker.patch.object(
         workbench_service,
@@ -491,22 +493,21 @@ def test_single_agent_uses_tenant_model_on_workbench_root(mocker):
         },
     )
 
-    get_model = mocker.patch.object(workbench_service, "get_model_by_model_id", return_value={"model_id": 13})
-    mocker.patch.object(workbench_service, "is_model_available", return_value=True)
+    get_model = mocker.patch("management.db.model.repository.get_model_by_model_id", return_value={"model_id": 13})
+    mocker.patch("management.services.model.resolver.is_model_available", return_value=True)
     canonical, plan = workbench_service.resolve_workbench_config(
         WorkbenchSessionConfig(
             mode="single_agent_chat",
-            model_id=13,
             agent_mounts=[{"agent_id": 7, "version_no": 3}],
         ),
         tenant_id="tenant",
     )
 
-    assert canonical.model_id == 13
+    assert "model_id" not in canonical.model_dump()
     assert plan.root.identity.agent_id == 99
     assert [child.agent_id for child in plan.child_mounts] == [7]
-    assert plan.overlay.model_id == 13
-    get_model.assert_called_once_with(13, tenant_id="tenant")
+    assert plan.overlay.model_id is None
+    get_model.assert_not_called()
 
 
 @pytest.mark.parametrize("definitions", [[], [{"tool_id": 4, "author": "tenant", "is_available": False}], [{"tool_id": 4, "author": "other", "is_available": True}]])
@@ -524,7 +525,7 @@ def test_ut_be_wb_015_dependency_unavailability_fails_before_snapshot(mocker, de
 def test_ut_be_wb_012_shared_tool_parameter_conflicts_fail_before_snapshot(mocker):
     """UT-BE-WB-012: conflicting Tool parameters fail without a partial result."""
     mocker.patch.object(workbench_service, "search_agent_info_by_agent_id", return_value={"name": "Root"})
-    mocker.patch.object(workbench_service.skill_db, "get_skill_by_id", return_value={"name": "Skill", "tool_ids": [4], "config_schemas": [{"name": "region", "type": "string"}]})
+    mocker.patch.object(workbench_service.skill_db, "get_skill_by_id", side_effect=lambda skill_id, _tenant: {"name": f"Skill {skill_id}", "tool_ids": [4], "config_schemas": [{"name": "region", "type": "string"}]})
     mocker.patch.object(workbench_service, "query_tools_by_ids", return_value=[{"tool_id": 4, "author": "tenant", "is_available": True, "params": [{"name": "region"}]}])
     with pytest.raises(workbench_service.WorkbenchError) as error:
         workbench_service.resolve_workbench_config(_config(3, [{"skill_id": 11, "config_values": {"region": "CN"}}, {"skill_id": 12, "config_values": {"region": "US"}}]), tenant_id="tenant")

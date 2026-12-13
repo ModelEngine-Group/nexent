@@ -1,17 +1,29 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Tooltip } from "antd";
+import { Button, Tooltip } from "antd";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useToolList } from "@/hooks/agent/useToolList";
+import { useConfirmModal } from "@/hooks/useConfirmModal";
+import { useMcpServerList } from "@/hooks/mcp/useMcpServerList";
 import { useAgentStore } from "@/stores/agentStore";
+import { useAgentReadOnly } from "@/hooks/agent/useAgentReadOnly";
 import { usePrefetchKnowledgeBases } from "@/hooks/useKnowledgeBaseSelector";
 import { useConfig } from "@/hooks/useConfig";
-import { ChevronRight, Settings, X, AlertTriangle } from "lucide-react";
+import { ChevronRight, Settings, Trash2, X, AlertTriangle } from "lucide-react";
 import type { Tool, ToolParam } from "@/types/agentConfig";
 import { TOOL_SOURCE_TYPES } from "@/const/agentConfig";
 import { isManagedKnowledgeTool } from "@/lib/managedKnowledgeTools";
+import {
+  SelectedResourceRow,
+  SelectedResourceTag,
+} from "@/components/common/SelectedResourceRow";
 import ToolConfigModal from "../../../components/capability/tool/ToolConfigModal";
+import { SelectedMcpToolGroup } from "./tool/SelectedMcpToolGroup";
+import { SelectedToolIcon } from "./tool/SelectedToolIcon";
 import { useMergedToolParams } from "./tool/useMergedToolParams";
 import {
   TOOLS_REQUIRING_EMBEDDING,
@@ -24,6 +36,12 @@ import {
 } from "../../../components/capability/tool/utils";
 
 // --- Local tool helpers (not in utils) ---
+
+const EMPTY_TOOLS: Tool[] = [];
+
+function getMcpService(tool: Tool) {
+  return tool.source === TOOL_SOURCE_TYPES.MCP ? tool.usage?.trim() : undefined;
+}
 
 function isToolDisabledDueToVlm(
   name: string,
@@ -69,13 +87,22 @@ const SOURCE_META: Record<
 
 interface ToolManagementProps {
   currentAgentId?: number;
+  hideEmpty?: boolean;
+  highFidelity?: boolean;
+  addEntry?: ReactNode;
 }
 
-/** Display selected tools as grouped, collapsible cards (demo layout). */
+/** Display selected tools while retaining their existing configuration controller. */
 export default function ToolManagement({
   currentAgentId,
+  hideEmpty = false,
+  highFidelity = false,
+  addEntry,
 }: ToolManagementProps) {
   const { t } = useTranslation("common");
+  const { confirm } = useConfirmModal();
+  const { user } = useAuthorizationContext();
+  const isReadOnly = useAgentReadOnly();
   const { prefetchKnowledgeBases } = usePrefetchKnowledgeBases();
   const {
     isImageUnderstandingAvailable,
@@ -85,7 +112,7 @@ export default function ToolManagement({
   } = useConfig();
 
   const selectedTools = useAgentStore(
-    (state) => state.editedAgent?.tools ?? []
+    (state) => state.editedAgent?.tools ?? EMPTY_TOOLS
   );
   const updateTools = useAgentStore((state) => state.updateTools);
 
@@ -99,7 +126,7 @@ export default function ToolManagement({
   // Canonical tool list (with `inputs`) — used to backfill any missing
   // fields on the stored tool object so the tool test panel always
   // operates in parsed mode and shows the manual-input toggle.
-  const { availableTools } = useToolList({
+  const { availableTools, selectableTools } = useToolList({
     enabled: true,
   });
 
@@ -119,13 +146,64 @@ export default function ToolManagement({
     });
   }, [availableTools, selectedTools]);
 
+  const selectedRows = useMemo(
+    () =>
+      visibleSelectedTools.map((tool) => {
+        const canonical = mergeCanonicalTool(tool, availableTools);
+        return {
+          ...canonical,
+          source: canonical.source ?? tool.source,
+          usage: canonical.usage?.trim() ? canonical.usage : tool.usage,
+        };
+      }),
+    [availableTools, visibleSelectedTools]
+  );
+  const selectedServices = useMemo(() => {
+    const services = new Map<string, Tool[]>();
+    for (const tool of selectedRows) {
+      const service = getMcpService(tool);
+      if (!service) continue;
+      const tools = services.get(service) ?? [];
+      tools.push(tool);
+      services.set(service, tools);
+    }
+    return services;
+  }, [selectedRows]);
+  const { serverList } = useMcpServerList({
+    enabled: highFidelity && selectedServices.size > 0,
+    tenantId: user?.tenantId || null,
+  });
+  const serviceCatalog = useMemo(() => {
+    const catalog = new Map<string, Tool[]>();
+    const restricted = new Set(
+      serverList
+        .filter(
+          (server) =>
+            server.permission &&
+            server.permission !== "EDIT" &&
+            server.permission !== "READ_ONLY" &&
+            !server.group_ids
+        )
+        .map((server) => server.service_name)
+    );
+    for (const tool of selectableTools as Tool[]) {
+      const service = getMcpService(tool);
+      if (!service || !selectedServices.has(service) || restricted.has(service))
+        continue;
+      const tools = catalog.get(service) ?? [];
+      tools.push(tool);
+      catalog.set(service, tools);
+    }
+    return catalog;
+  }, [selectableTools, selectedServices, serverList]);
+
   // --- Group by source → category ---
-  const grouped = groupToolsBySource(visibleSelectedTools);
+  const grouped = groupToolsBySource(selectedRows);
 
   const mergeParams = useMergedToolParams(currentAgentId);
 
   const openConfig = useCallback(
-    async (tool: Tool) => {
+    async (tool: Tool, preparedParams?: ToolParam[]) => {
       const kbType = getToolKbType(tool.name);
       if (kbType) prefetchKnowledgeBases(kbType);
       const current = useAgentStore.getState().editedAgent?.tools ?? [];
@@ -136,27 +214,226 @@ export default function ToolManagement({
         ? { ...tool, ...configured, initParams: configured.initParams }
         : tool;
       const toolToUse = mergeCanonicalTool(configuredTool, availableTools);
-      const merged = await mergeParams(toolToUse);
-      if (!merged) return;
+      const merged = preparedParams ?? (await mergeParams(toolToUse));
+      if (
+        !merged ||
+        useAgentStore.getState().agentId !== (currentAgentId ?? null)
+      )
+        return;
       setConfigTool(toolToUse);
       setConfigParams(merged);
       setModalOpen(true);
     },
-    [mergeParams, prefetchKnowledgeBases, availableTools]
+    [mergeParams, prefetchKnowledgeBases, availableTools, currentAgentId]
   );
 
   const removeTool = useCallback(
     (toolId: string) => {
-      const current = useAgentStore.getState().editedAgent?.tools ?? [];
-      updateTools(current.filter((t) => t.id !== toolId));
+      const agentId = useAgentStore.getState().agentId;
+      const remove = () => {
+        const state = useAgentStore.getState();
+        if (state.agentId !== agentId || state.isReadOnly) return;
+        updateTools(
+          (state.editedAgent?.tools ?? []).filter((tool) => tool.id !== toolId)
+        );
+      };
+      const tool = selectedRows.find((item) => item.id === toolId);
+      if (tool?.blocked_by_denylist) {
+        confirm({
+          title: t("toolPool.remove"),
+          content: t("resourceDenylist.removeWarning"),
+          onOk: remove,
+        });
+      } else remove();
     },
-    [updateTools]
+    [confirm, selectedRows, t, updateTools]
   );
 
   const toggleCat = (cat: string) =>
     setCollapsedCats((p) => ({ ...p, [cat]: !p[cat] }));
 
+  const configModal = modalOpen ? (
+    <ToolConfigModal
+      isOpen={modalOpen}
+      onCancel={() => {
+        setModalOpen(false);
+        setConfigTool(null);
+        setConfigParams([]);
+      }}
+      tool={configTool!}
+      initialParams={configParams}
+      selectedTool={configTool}
+      currentAgentId={currentAgentId}
+    />
+  ) : null;
+
+  if (highFidelity) {
+    const renderedServices = new Set<string>();
+    const getUnavailableReason = (tool: Tool) => {
+      if (tool.blocked_by_denylist) return "resourceDenylist.existingBinding";
+      if (tool.unavailable_reasons?.includes("mcp_model_unavailable")) {
+        return "toolPool.mcpModelUnavailableTooltip";
+      }
+      if (
+        isToolDisabledDueToVlm(
+          tool.name,
+          isImageUnderstandingAvailable,
+          true,
+          true
+        )
+      ) {
+        return "toolPool.imageUnderstandingDisabledTooltip";
+      }
+      if (
+        isToolDisabledDueToVlm(
+          tool.name,
+          true,
+          isVideoUnderstandingAvailable,
+          true
+        )
+      ) {
+        return "toolPool.videoUnderstandingDisabledTooltip";
+      }
+      if (
+        isToolDisabledDueToVlm(
+          tool.name,
+          true,
+          true,
+          isAudioUnderstandingAvailable
+        )
+      ) {
+        return "toolPool.audioUnderstandingDisabledTooltip";
+      }
+      if (isToolDisabledDueToEmbedding(tool.name, isEmbeddingAvailable)) {
+        return "toolPool.embeddingDisabledTooltip";
+      }
+    };
+
+    return (
+      <>
+        <div
+          data-testid="agent-selected-tool-grid"
+          className="grid grid-cols-1 gap-4 @min-[640px]/agent-config:grid-cols-2"
+        >
+          {selectedRows.map((tool) => {
+            const service = getMcpService(tool);
+            if (service) {
+              if (renderedServices.has(service)) return null;
+              renderedServices.add(service);
+              const catalog = serviceCatalog.get(service) ?? [];
+              const tools = new Map(
+                catalog.map((item) => [String(item.id), item])
+              );
+              for (const selected of selectedServices.get(service) ?? []) {
+                tools.set(String(selected.id), selected);
+              }
+              return (
+                <SelectedMcpToolGroup
+                  key={`mcp-${currentAgentId}-${service}`}
+                  name={service}
+                  tools={Array.from(tools.values()).sort((a, b) =>
+                    a.name.localeCompare(b.name)
+                  )}
+                  catalogIds={new Set(catalog.map((item) => String(item.id)))}
+                  selectedTools={selectedTools}
+                  agentId={currentAgentId}
+                  isReadOnly={isReadOnly}
+                  getUnavailableReason={getUnavailableReason}
+                  onConfigure={openConfig}
+                />
+              );
+            }
+            const labels = getToolLabels(tool);
+            const isModelUnavailable = tool.unavailable_reasons?.includes(
+              "mcp_model_unavailable"
+            );
+            const isCapabilityUnavailable =
+              isToolDisabledDueToVlm(
+                tool.name,
+                isImageUnderstandingAvailable,
+                isVideoUnderstandingAvailable,
+                isAudioUnderstandingAvailable
+              ) ||
+              isToolDisabledDueToEmbedding(tool.name, isEmbeddingAvailable);
+
+            return (
+              <SelectedResourceRow
+                key={tool.id}
+                data-testid={`agent-selected-tool-${tool.id}`}
+                name={tool.name}
+                className="shadow-none"
+                icon={<SelectedToolIcon />}
+                metadata={
+                  <>
+                    {tool.blocked_by_denylist && (
+                      <SelectedResourceTag>
+                        {t("resourceDenylist.existingBinding")}
+                      </SelectedResourceTag>
+                    )}
+                    {labels.slice(0, 2).map((label) => (
+                      <SelectedResourceTag key={label} title={label}>
+                        {label}
+                      </SelectedResourceTag>
+                    ))}
+                    {labels.length > 2 && (
+                      <SelectedResourceTag title={labels.slice(2).join(", ")}>
+                        +{labels.length - 2}
+                      </SelectedResourceTag>
+                    )}
+                  </>
+                }
+                actions={
+                  <>
+                    {isModelUnavailable ? (
+                      <Tooltip title={t("toolPool.mcpModelUnavailableTooltip")}>
+                        <AlertTriangle
+                          size={14}
+                          aria-label={t("toolPool.mcpModelUnavailableTooltip")}
+                          className="mr-2 shrink-0 text-orange-400"
+                        />
+                      </Tooltip>
+                    ) : isCapabilityUnavailable ? (
+                      <AlertTriangle
+                        size={14}
+                        className="mr-2 shrink-0 text-orange-400"
+                      />
+                    ) : null}
+                    <Tooltip title={t("toolPool.configure")}>
+                      <Button
+                        type="text"
+                        size="small"
+                        icon={<Settings size={14} />}
+                        aria-label={`${t("toolPool.configure")} ${tool.name}`}
+                        disabled={isReadOnly}
+                        onClick={() => openConfig(tool)}
+                        className="!size-6 !shrink-0 !p-0 !text-[#777777]"
+                      />
+                    </Tooltip>
+                    <Tooltip title={t("toolPool.remove")}>
+                      <Button
+                        type="text"
+                        size="small"
+                        icon={<Trash2 size={14} />}
+                        aria-label={`${t("toolPool.remove")} ${tool.name}`}
+                        disabled={isReadOnly}
+                        onClick={() => removeTool(tool.id)}
+                        className="!size-6 !shrink-0 !p-0 !text-[#777777] hover:!text-red-500"
+                      />
+                    </Tooltip>
+                  </>
+                }
+              />
+            );
+          })}
+          {addEntry}
+        </div>
+        {configModal}
+      </>
+    );
+  }
+
   if (grouped.length === 0) {
+    if (hideEmpty) return null;
     return (
       <div className="flex items-center justify-center rounded-lg border border-dashed border-gray-200 py-10 text-sm text-gray-400">
         {t("toolPool.noToolsSelected")}
@@ -250,6 +527,11 @@ export default function ToolManagement({
                                   >
                                     {tool.name}
                                   </span>
+                                  {tool.blocked_by_denylist && (
+                                    <SelectedResourceTag>
+                                      {t("resourceDenylist.existingBinding")}
+                                    </SelectedResourceTag>
+                                  )}
                                   {labels.slice(0, 2).map((l) => (
                                     <span
                                       key={l}
@@ -287,6 +569,8 @@ export default function ToolManagement({
                               </div>
 
                               <button
+                                type="button"
+                                disabled={isReadOnly}
                                 onClick={() => openConfig(tool)}
                                 className="flex size-7 shrink-0 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600"
                                 title={t("toolPool.configure")}
@@ -295,6 +579,8 @@ export default function ToolManagement({
                               </button>
 
                               <button
+                                type="button"
+                                disabled={isReadOnly}
                                 onClick={() => removeTool(tool.id)}
                                 className="flex size-7 shrink-0 items-center justify-center rounded-md text-transparent transition-colors hover:bg-red-50 hover:text-red-500 group-hover:text-gray-400"
                                 title={t("toolPool.remove")}
@@ -314,20 +600,7 @@ export default function ToolManagement({
         ))}
       </div>
 
-      {modalOpen && (
-        <ToolConfigModal
-          isOpen={modalOpen}
-          onCancel={() => {
-            setModalOpen(false);
-            setConfigTool(null);
-            setConfigParams([]);
-          }}
-          tool={configTool!}
-          initialParams={configParams}
-          selectedTool={configTool}
-          currentAgentId={currentAgentId}
-        />
-      )}
+      {configModal}
     </div>
   );
 }

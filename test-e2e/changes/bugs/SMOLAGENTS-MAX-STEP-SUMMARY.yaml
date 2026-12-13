@@ -1,0 +1,39 @@
+schema_version: '1.0'
+change:
+  change_id: SMOLAGENTS-MAX-STEP-SUMMARY
+  change_type: bugfix
+  bug_id: SMOLAGENTS-MAX-STEP-SUMMARY
+  title: Preserve usable smolagents summaries at the step limit
+  description: Publish a read-only completion summary after the action budget is exhausted.
+  observed_behavior: A step succeeds, but the post-limit summarizer omits the envelope and receives a synthesized protocol failure as its final answer.
+  expected_behavior: Retain completed results and the step-limit event. Use the envelope body or visible summary text without dispatching more actions. Empty or failed synthesis is an error with no synthetic final answer.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: Existing final-answer cases cover ordinary actions, streamed envelopes and invocation ownership. The budget-expiry summary exception was not represented.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [FAF-001]
+    retired: []
+  affected_cases:
+    existing: [FAF-D1-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Accept enclosed, plain and incompletely enclosed visible summaries without calling the executor.
+    - Omit framework records and private reasoning from the answer and from later message history.
+    - Route empty responses and call failures through model error events rather than final output.
+    - Preserve the explicitly strict creator envelope and existing typed model failure path.
+    reason: Controlled SDK model responses distinguish summary parsing, history and error behavior. A real browser and trace run verifies the budget boundary and the persisted answer.
+    test_selectors:
+    - test/sdk/core/agents/test_core_agent.py
+    - test/sdk/core/agents/test_output_protocol.py
+  notes: >-
+    Reuses the final-answer display feature and the CodeAgent final-tag protocol SPEC. FAF-D1-001 remains
+    ordinary output regression. A focused browser proof uses an isolated published one-step Agent and
+    real model in Nexent-Test. No duplicate unit cases are added to the formal suite.

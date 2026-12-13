@@ -1,0 +1,22 @@
+schema_version: '1.0'
+case_id: AIDP-RET-CONFIG-API-D2-001
+required_mock_services:
+- knowledge-provider
+implementations:
+- framework: pytest
+  file: test.py
+  selector: AIDP-RET-CONFIG-API-D2-001
+notes: >-
+  Owns the authenticated configuration contract: fixed values persist including
+  explicit false/zero, invalid active policy is rejected before provider HTTP,
+  independent instances stay isolated, a run-scoped override reaches the
+  provider for that run only, and a legacy conversation retrieval_config is
+  inert. The controlled AIDP provider is the suite-owned ext mock.
+acceptance_bindings:
+  AC-01:
+  - test_aidp_retrieval_config_persistence_isolation_and_run_scope
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []

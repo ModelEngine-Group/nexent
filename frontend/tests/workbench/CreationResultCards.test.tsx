@@ -1,5 +1,8 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { beforeEach, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
+import { renderWithRouter as render } from "../renderWithRouter";
 import userEvent from "@testing-library/user-event";
 import {
   AgentCreationResultCard,
@@ -24,16 +27,14 @@ it("shows the completed Agent's summary and links to its development page", () =
       agentId={42}
       name="Invoice Agent"
       description="Processes invoices"
+      completed
     />
   );
   expect(screen.getByText("Processes invoices")).toBeInTheDocument();
   const card = screen.getByRole("link", { name: /进入智能体开发/ });
   expect(card).toHaveClass("w-full");
   expect(card).not.toHaveClass("max-w-xl");
-  expect(card).toHaveAttribute(
-    "href",
-    "/agents?agent_id=42"
-  );
+  expect(card).toHaveAttribute("href", "/zh/agents/42");
 });
 
 it("loads the generated Agent details when restored from a message", async () => {
@@ -45,25 +46,24 @@ it("loads the generated Agent details when restored from a message", async () =>
       description: "回答售前与售后问题",
     },
   });
-  render(<AgentCreationResultCard agentId={42} />);
+  render(<AgentCreationResultCard agentId={42} completed />);
   expect(await screen.findByText("智能客服助手")).toBeInTheDocument();
   expect(screen.getByText("回答售前与售后问题")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /进入智能体开发/ })).toHaveAttribute(
     "href",
-    "/agents?agent_id=42"
+    "/zh/agents/42"
   );
 });
 
 it("does not claim completion when only an Agent draft was saved", () => {
   render(
-    <AgentCreationResultCard
-      agentId={42}
-      name="客服助手"
-      completed={false}
-    />
+    <AgentCreationResultCard agentId={42} name="客服助手" completed={false} />
   );
-  expect(screen.getByText("草稿已保存")).toBeInTheDocument();
+  expect(screen.queryByText("草稿已保存")).not.toBeInTheDocument();
   expect(screen.queryByText("草稿已生成")).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("link", { name: /进入智能体开发/ })
+  ).not.toBeInTheDocument();
 });
 
 it("saves the generated Skill only when the user confirms", async () => {
@@ -109,7 +109,7 @@ it("restores a saved Skill card from the user's Skills after reopening history",
   );
   expect(
     await screen.findByRole("link", { name: "查看我的 Skills" })
-  ).toHaveAttribute("href", "/skill-space?tab=mine");
+  ).toHaveAttribute("href", "/zh/resource-space?tab=skill&view=mine");
   expect(screen.queryByRole("button", { name: "保存 Skill" })).toBeNull();
   expect(onSave).not.toHaveBeenCalled();
   expect(fetchMyEditableSkills).toHaveBeenCalledWith(

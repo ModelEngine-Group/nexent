@@ -1,10 +1,15 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 
 import pytest
-from utils.time_context_utils import strip_current_time_prefix
+from management.services.agent.context import (
+    strip_current_time_prefix,
+)
 
-from services.agent_automation import tool_adapter as adapter_module
-from services.agent_automation.tool_adapter import (
+from management.services.automation import proposal as adapter_module
+from contracts.errors.exceptions import AgentAutomationError, AutomationConversationAlreadyBoundError, AutomationScheduleInvalidError
+from management.services.automation.proposal import (
     AgentLoopAutomationToolAdapter,
     AutomationToolRuntimeContext,
     link_persisted_proposal_card,
@@ -13,7 +18,7 @@ from services.agent_automation.tool_adapter import (
 
 def test_build_tool_config_registers_scheduled_task_as_builtin(monkeypatch):
     monkeypatch.setattr(
-        "services.conversation_management_service.get_current_run_user_message_id",
+        "management.services.conversation.service.get_current_run_user_message_id",
         lambda conversation_id, user_id: 101,
     )
 
@@ -41,17 +46,17 @@ def test_build_tool_config_registers_scheduled_task_as_builtin(monkeypatch):
     ("message", "expected"),
     [
         (
-            "[Current time: 2026-08-26 09:20:28]\n\n每天早上9点查一下八字信息",
+            "每天早上9点查一下八字信息\n\n[当前时间: 2026-08-26 09:20:28]",
             "每天早上9点查一下八字信息",
         ),
         (
-            "[Current time: 2026-08-26 09:20:28]\n\nEvery day at 9 AM, check the report",
+            "Every day at 9 AM, check the report\n\n[Current time: 2026-08-26 09:20:28]",
             "Every day at 9 AM, check the report",
         ),
         ("每天九点生成日报", "每天九点生成日报"),
     ],
 )
-def test_strip_runtime_time_prefix_keeps_only_the_original_request(message, expected):
+def test_strip_runtime_time_marker_keeps_only_the_original_request(message, expected):
     assert strip_current_time_prefix(message) == expected
 
 
@@ -94,7 +99,8 @@ async def test_build_callback_runs_coroutine_while_event_loop_is_active(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_agent_loop_adapter_uses_trusted_message_and_east_eight_timezone(monkeypatch):
+@pytest.mark.parametrize("executable", [True, False])
+async def test_agent_loop_adapter_uses_trusted_message_and_east_eight_timezone(monkeypatch, executable):
     captured = {}
 
     async def fake_create_proposal(request, tenant_id, user_id, **kwargs):
@@ -107,6 +113,7 @@ async def test_agent_loop_adapter_uses_trusted_message_and_east_eight_timezone(m
         return {
             "proposal_id": 8,
             "conversation_id": request.conversation_id,
+            "executable": executable,
             "task": {"title": "生成日报"},
         }
 
@@ -120,7 +127,7 @@ async def test_agent_loop_adapter_uses_trusted_message_and_east_eight_timezone(m
         user_id="user-1",
         conversation_id=20,
         agent_id=7,
-        user_message="[Current time: 2026-08-26 09:20:28]\n\n每天九点生成日报",
+        user_message="每天九点生成日报\n\n[当前时间: 2026-08-26 09:20:28]",
         source_message_id=101,
         model_id=3,
     )
@@ -131,6 +138,7 @@ async def test_agent_loop_adapter_uses_trusted_message_and_east_eight_timezone(m
     )
 
     assert result["status"] == "proposal_ready"
+    assert ("要创建这个定时任务吗？" in result["user_message"]) is executable
     assert captured["request"].message == "每天九点生成日报"
     assert captured["request"].timezone == "Asia/Shanghai"
     assert captured["request"].agent_id == 7
@@ -188,7 +196,7 @@ async def test_agent_loop_adapter_requires_persisted_source_message(monkeypatch)
 @pytest.mark.asyncio
 async def test_agent_loop_adapter_returns_schedule_clarification(monkeypatch):
     async def raise_schedule_error(*args, **kwargs):
-        raise adapter_module.AutomationScheduleInvalidError(
+        raise AutomationScheduleInvalidError(
             "缺少执行时间",
             details={
                 "missing_fields": ["schedule"],
@@ -222,7 +230,7 @@ async def test_agent_loop_adapter_returns_schedule_clarification(monkeypatch):
 @pytest.mark.asyncio
 async def test_agent_loop_adapter_returns_conversation_conflict(monkeypatch):
     async def raise_conflict(*args, **kwargs):
-        raise adapter_module.AutomationConversationAlreadyBoundError("already bound")
+        raise AutomationConversationAlreadyBoundError("already bound")
 
     monkeypatch.setattr(
         adapter_module.agent_automation_facade,
@@ -247,7 +255,7 @@ async def test_agent_loop_adapter_returns_conversation_conflict(monkeypatch):
 @pytest.mark.asyncio
 async def test_agent_loop_adapter_maps_domain_error(monkeypatch):
     async def raise_domain_error(*args, **kwargs):
-        raise adapter_module.AgentAutomationError("创建失败", details={"reason": "test"})
+        raise AgentAutomationError("创建失败", details={"reason": "test"})
 
     monkeypatch.setattr(
         adapter_module.agent_automation_facade,

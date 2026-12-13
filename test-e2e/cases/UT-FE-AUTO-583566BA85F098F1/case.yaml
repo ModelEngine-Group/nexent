@@ -1,0 +1,61 @@
+schema_version: '1.0'
+stage: D1
+module: V5-BASELINE
+case:
+  case_id: UT-FE-AUTO-583566BA85F098F1
+  feature_id: F-054
+  business_rule_ids:
+  - F-054-RULE-01
+  - F-054-RULE-02
+  title: 切换 Agent 期间 shouldFetchVersionDetail=false 跳过旧版本详情加载、切换完成后按当前版本加载｜核心流程
+  type: FE-COMP
+  priority: P2
+  status: active
+  automation: automated
+  objective: 切换 Agent 期间 shouldFetchVersionDetail=false 跳过旧版本详情加载、切换完成后按当前版本加载｜核心流程
+  preconditions:
+  - 本地前端组件测试环境可运行；不要求外部模型服务在线。
+  - 设置 NEXENT_TEST_HOME，目录不位于 Nexent Git 仓库内。
+  - 测试基线固定为 develop 当前批次锁定的产品提交；执行时另记录实际被测commit。
+  - 组件测试加载 Agent 配置页，注入 agentStore、useAgentInfo 和 useAgentVersionDetail。
+  test_data:
+    legacy_asset_declaration: 无本地资产依赖；注入 Agent A、Agent B 的当前发布版本及版本详情。
+  steps:
+  - order: 1
+    action: 在路由已切换至 Agent B、store 仍保留 Agent A 的状态下加载配置页。
+    expected: 版本详情查询禁用，页面隐藏旧 Agent 内容和版本标签。
+  - order: 2
+    action: 模拟 Agent B 加载完成并提供其当前发布版本号和版本名称。
+    expected: 版本详情查询使用 Agent B 的当前发布版本号，标题容器右侧显示独立版本标签。
+  - order: 3
+    action: 在缺少版本详情时加载已发布 Agent，再改为未发布的 Agent 状态。
+    expected: 已发布时回退为版本号，未发布时禁用查询并隐藏版本标签。
+  expected_results:
+  - 切换期间禁用旧 Agent 的版本详情查询并隐藏旧版本。
+  - 已发布 Agent 的版本详情按当前版本号加载，名称显示在标题容器右侧的独立标签中。
+  - 缺少名称时回退为版本号，未发布时隐藏标签。
+  forbidden_side_effects: []
+  acceptance:
+  - id: AC-01
+    description: 切换期间隐藏旧版本并禁止其详情请求。
+    steps: [1]
+    expected_results: [1]
+  - id: AC-02
+    description: 按当前发布版本号加载详情并在标题旁显示版本名称。
+    steps: [2]
+    expected_results: [2]
+  - id: AC-03
+    description: 已发布但名称不可用时显示版本号，未发布时隐藏标签。
+    steps: [3]
+    expected_results: [3]
+  source:
+    legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
+    legacy_sheet: 02_测试用例基线
+    legacy_row: 433
+  unit_boundary: 配置前端
+  inputs:
+  - Agent A、Agent B、当前发布版本号及版本详情。
+  assertions:
+  - 旧 Agent 的详情请求被禁用，旧标签不显示。
+  - 当前版本名称位于标题右侧。
+  - 缺少名称时显示版本号，未发布时无版本标签。

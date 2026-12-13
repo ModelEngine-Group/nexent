@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: MODEL-SINGLE-SYSTEM-20261202
+  change_type: bugfix
+  bug_id: MODEL-SINGLE-SYSTEM-20261202
+  title: Send a single leading system message in OpenAI Chat requests
+  description: Restore the system_only_v1 instruction contract at the HTTP adapter boundary.
+  observed_behavior: Jiuwen adds a protocol or correction instruction as a separate system message, which strict Qwen3.5 chat templates reject.
+  expected_behavior: OpenAI Chat combines system instructions in order in one leading system message and preserves the remaining messages and tool data.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The existing HTTP capture exercises resource conversion with just one system instruction.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SDK-MODEL-TRANSPORT]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [MODEL-SERVICE-TRANSPORT-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Multiple system instructions become one leading message without changing the relative order of conversation messages.
+    - Jiuwen text-mode and native-mode requests preserve instructions on initial requests and correction attempts.
+    reason: Adapter tests inspect serialized bodies and existing Jiuwen fixtures exercise real message assembly without contacting a provider.
+    test_selectors:
+    - test/sdk/core/model_service/test_openai_chat_adapter.py::test_system_instructions_are_combined_before_conversation_messages
+    - test/sdk/core/model_service/test_resource_conversion.py::test_native_conversion_preserves_every_resource_and_tool_association
+    - test/sdk/core/agents/test_jiuwen_model_service.py::test_text_mode_has_one_system_message_and_no_provider_tools
+    - test/sdk/core/agents/test_jiuwen_model_service.py::test_logical_recovery_preserves_request_and_separates_counters
+  notes: Reuses AC-07 in model-access-native-agent/SPEC.md and the existing model-owned loopback D3 case. Its subprocess and journal are test-owned, with no shared resource preparation. Hosted inference is separate from the loopback proof.

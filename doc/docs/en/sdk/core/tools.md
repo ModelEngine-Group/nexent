@@ -10,6 +10,7 @@ The current SDK includes the following tool types:
 - **ExaSearchTool**: Web search tool based on EXA API
 - **TavilySearchTool**: Web search tool based on Tavily API  
 - **LinkupSearchTool**: Search tool based on Linkup API
+- **DeepSeekSearchTool**: Web search tool based on the DeepSeek API
 - **KnowledgeBaseSearchTool**: Local knowledge base search tool
 - **RAGFlowSearchTool**: RAGFlow knowledge retrieval
 - **HaotianSearchTool / IndependentAidpSearchTool / AidpSearchTool / DifySearchTool / DataMateSearchTool / IdataSearchTool**: Enterprise-grade retrieval source integrations
@@ -51,8 +52,8 @@ The current SDK includes the following tool types:
 ### Skill and Task Tools (system-managed internally)
 - **ReadSkillConfigTool / ReadSkillMdTool**: Read config.yaml and SKILL.md under the skill directory
 - **RunSkillScriptTool**: Execute skill scripts
-- **WriteSkillFileTool**: Write files into the tenant-isolated skill directory
 - **CreateScheduledTaskProposalTool**: Create scheduled task proposals pending user confirmation (only saves the proposal, does not execute business tasks)
+- **ReadExecutionOutputTool**: Reads a step's execution output from the execution history; auto-injected into every agent by `CoreAgent` and not user-registered
 
 > Note: The tools above are managed internally by the system and are not exported uniformly in the `__init__.py` of `nexent.core.tools`.
 
@@ -127,6 +128,8 @@ class ToolExample(Tool):
   - `e`: DataMate search (DATAMATE_SEARCH)
   - `f`: File operations (FILE_OPERATION)
   - `g` / `h` / `i` / `j` / `k` / `l`: Dify / iData / Haotian / AIDP / RAGFlow / IndependentAIDP search
+  - `o`: DeepSeek search (DEEPSEEK_SEARCH, DeepSeekSearchTool)
+  - `q`: MCP search (MCP_SEARCH)
   - `m` / `n` / `p` / `s` / `t` / `z`: Multimodal / memory / planning / skills / terminal / database operations
 
 ## 🏗️ Code Structure Templates
@@ -394,4 +397,4 @@ class SearchTool(Tool):
 4. **Configuration Management**: All configuration is passed in through constructor parameters (the SDK does not read environment variables directly; environment variables are read by the service layer and passed in)
 5. **Error Recovery**: Provide error recovery mechanisms when possible
 
-By following these guidelines, you can ensure that newly developed tools maintain consistency with existing tools and have good maintainability and extensibility. 
+By following these guidelines, you can ensure that newly developed tools maintain consistency with existing tools and have good maintainability and extensibility.

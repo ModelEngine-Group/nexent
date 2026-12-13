@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """SDK-UT-013: sandbox warm-up duration, identity and parentage."""
 
 import threading
@@ -8,9 +9,9 @@ import pytest
 from opentelemetry import trace
 from opentelemetry.trace import StatusCode
 
-from nexent.core.agents.agent_model import AgentConfig
-from nexent.core.agents.nexent_agent import NexentAgent
-from nexent.core.agents.sandbox import SandboxConfig, SandboxLevel, SandboxScope
+from nexent.core.agents.contracts.config import AgentConfig
+from nexent.core.agents.cores.smolagents.agent import NexentAgent
+from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel, SandboxScope
 from nexent.core.concurrency import ManagedTaskSpec
 from nexent.core.utils.observer import MessageObserver
 from nexent.monitor import AgentRunMetadata, get_agent_monitoring_context
@@ -21,19 +22,29 @@ from .conftest import assert_child, by_name
 def config(name="root", display_name="主智能体", children=()):
     return AgentConfig(
         name=name, display_name=display_name, description="Warm-up test", model_name="test-model",
-        tools=[], managed_agents=list(children),
+        tools=[], worker_agents=list(children),
     )
 
 
 @pytest.fixture
 def factory(mocker):
+    class WarmupAgent(SimpleNamespace):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.state = {}
+
+        def __call__(self, task):
+            return task
+
     runtime = NexentAgent(
         observer=MessageObserver(), model_config_list=[], stop_event=threading.Event(),
         sandbox_config=SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM),
+        tool_fastpath_enabled=False,
     )
-    mocker.patch.object(runtime, "create_model", return_value=mocker.Mock())
-    mocker.patch("nexent.core.agents.nexent_agent.CoreAgent", side_effect=lambda **kwargs: SimpleNamespace(**kwargs))
-    mocker.patch("nexent.core.agents.sandbox.SandboxSkillScriptRunner")
+    mocker.patch.object(NexentAgent, "create_model", side_effect=lambda *_args: mocker.Mock())
+    mocker.patch("nexent.core.agents.cores.smolagents.agent.CoreAgent", new=WarmupAgent)
+    mocker.patch("nexent.core.agents.sandbox.execution.SandboxSkillScriptRunner")
+    mocker.patch("nexent.core.agents.sandbox.execution.release_python_executor")
     return runtime
 
 
@@ -41,7 +52,7 @@ def warmups(spans):
     return [s for s in spans.exporter.get_finished_spans() if s.name == "agent.sandbox.warmup"]
 
 
-def test_sdk_ut_013_01_agent_tree_warmups_are_timed_children_of_run(spans, mocker, factory):
+def test_sdk_ut_013_01_lazy_agent_warmups_are_timed_children_of_invocation(spans, mocker, factory):
     intervals = []
 
     def execute(code):
@@ -52,7 +63,7 @@ def test_sdk_ut_013_01_agent_tree_warmups_are_timed_children_of_run(spans, mocke
         intervals.append((start, time.time_ns()))
 
     executors = [mocker.Mock(_nexent_backend="docker", side_effect=execute) for _ in range(2)]
-    mocker.patch("nexent.core.agents.sandbox.build_python_executor", side_effect=executors)
+    build = mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor", side_effect=executors)
     child = config("child", "子智能体")
     child._sub_agent_id = 23
     metadata = AgentRunMetadata(
@@ -61,7 +72,13 @@ def test_sdk_ut_013_01_agent_tree_warmups_are_timed_children_of_run(spans, mocke
     )
     with spans.tracer.start_as_current_span("request"), spans.manager.start_agent_run(metadata):
         parent = trace.get_current_span()
-        factory.create_single_agent(config(children=[child]))
+        agent = factory.create_single_agent(config(children=[child]))
+        assert build.call_count == 1
+        assert len(warmups(spans)) == 1
+        assert trace.get_current_span() is parent
+        assert get_agent_monitoring_context() is metadata
+        assert agent.managed_agents[0](task="warm up child") == "warm up child"
+        assert build.call_count == 2
         assert trace.get_current_span() is parent
         assert get_agent_monitoring_context() is metadata
 
@@ -71,11 +88,14 @@ def test_sdk_ut_013_01_agent_tree_warmups_are_timed_children_of_run(spans, mocke
     assert_child(tree["agent.run"], tree["request"])
     assert tree["agent.run"].attributes["langfuse.trace.name"] == "主智能体"
     assert sum(s.name == "agent.run" for s in spans.exporter.get_finished_spans()) == 1
-    assert not any(s.name.startswith("agent.subagent.") for s in spans.exporter.get_finished_spans())
-    for span, interval, executor, name, display, agent_id in zip(
-        observations, intervals, executors, ("child", "root"), ("子智能体", "主智能体"), (23, 7), strict=True,
+    child_call = tree["agent.subagent.子智能体"]
+    assert_child(child_call, tree["agent.run"])
+    assert sum(s.name.startswith("agent.subagent.") for s in spans.exporter.get_finished_spans()) == 1
+    for span, interval, executor, name, display, agent_id, parent_span in zip(
+        observations, intervals, executors, ("root", "child"), ("主智能体", "子智能体"), (7, 23),
+        (tree["agent.run"], child_call), strict=True,
     ):
-        assert_child(span, tree["agent.run"])
+        assert_child(span, parent_span)
         assert span.start_time <= interval[0] <= interval[1] <= span.end_time
         assert span.attributes["openinference.span.kind"] == "CHAIN"
         assert span.attributes["agent.step.type"] == "sandbox_warmup"
@@ -84,7 +104,7 @@ def test_sdk_ut_013_01_agent_tree_warmups_are_timed_children_of_run(spans, mocke
         assert span.attributes["agent.id"] == agent_id
         assert span.attributes["user.id"] == "warmup@example.test"
         assert span.attributes["session.id"] == "42"
-        assert "langfuse.trace.name" not in span.attributes
+        assert span.attributes["langfuse.trace.name"] == "主智能体"
         assert "input.value" not in span.attributes
         executor.assert_called_once_with("[0, None]")
     probes = [s for s in spans.exporter.get_finished_spans() if s.name == "warmup-probe"]
@@ -98,7 +118,7 @@ def test_sdk_ut_013_01_agent_tree_warmups_are_timed_children_of_run(spans, mocke
 def test_sdk_ut_013_02_backend_and_fallback(spans, mocker, factory, level, backend):
     factory.sandbox_config.level = level
     executor = mocker.Mock(_nexent_backend=backend)
-    mocker.patch("nexent.core.agents.sandbox.build_python_executor", return_value=executor)
+    mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor", return_value=executor)
     with spans.manager.start_agent_run():
         factory.create_single_agent(config())
     span, = warmups(spans)
@@ -111,7 +131,7 @@ def test_sdk_ut_013_02_backend_and_fallback(spans, mocker, factory, level, backe
 
 def test_sdk_ut_013_03_failure_is_recorded_without_changing_continue_behavior(spans, mocker, factory, caplog):
     executor = mocker.Mock(_nexent_backend="docker", side_effect=RuntimeError("warm-up unavailable"))
-    mocker.patch("nexent.core.agents.sandbox.build_python_executor", return_value=executor)
+    mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor", return_value=executor)
     with spans.manager.start_agent_run():
         parent = trace.get_current_span()
         result = factory.create_single_agent(config())
@@ -140,7 +160,7 @@ def test_sdk_ut_013_04_no_spurious_warmups(spans, mocker, factory, mode):
     else:
         spans.manager._config.enable_telemetry = False
     executor = mocker.Mock(_nexent_backend="docker")
-    build = mocker.patch("nexent.core.agents.sandbox.build_python_executor", return_value=executor)
+    build = mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor", return_value=executor)
     factory.create_single_agent(config())
     assert not warmups(spans)
     if mode == "disabled":
@@ -159,7 +179,7 @@ def test_sdk_ut_013_05_concurrent_runs_keep_warmup_contexts_isolated(spans, thre
             pass
 
     mocker.patch(
-        "nexent.core.agents.sandbox.build_python_executor",
+        "nexent.core.agents.sandbox.execution.build_python_executor",
         side_effect=lambda **kwargs: mocker.Mock(_nexent_backend="docker", side_effect=execute),
     )
 

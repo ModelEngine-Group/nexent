@@ -8,8 +8,8 @@ title: 环境准备
 
 ## 🧱 通用要求
 
-- Python 3.11+
-- Node.js 18.18+ 与 pnpm
+- Python 3.11（>=3.11，<3.12）
+- Node.js 20+ 与 npm
 - Docker 与 Docker Compose
 - uv（Python 包和虚拟环境管理器）
 - Git Bash、WSL 或其他可以执行 Bash 脚本的终端
@@ -32,6 +32,8 @@ bash deploy.sh docker --components infrastructure --port-policy development
 基础设施模式会在项目根目录生成 `.env`，其中包含本地开发所需的服务地址和密钥。不要提交该文件，也不要把其中的敏感值复制到文档、日志或聊天 Metadata 中。
 :::
 
+部署输出会同时显示在终端，并写入 `logs/deploy/deploy-<timestamp>.log`，便于排查问题。
+
 系统级运行沙箱默认启用。若需要调试会执行脚本的工具或 Skill，请保持 Docker 服务可用。
 
 ### 🐍 后端依赖
@@ -39,10 +41,33 @@ bash deploy.sh docker --components infrastructure --port-policy development
 ```bash
 cd backend
 uv sync --extra data-process --extra test
-uv pip install -e "../sdk[dev]"
 ```
 
 以上命令会创建或更新 `backend/.venv`，安装后端依赖，并以可编辑模式安装本地 SDK。修改 `sdk/nexent/` 后无需重复复制包文件。
+
+`data-process` extra（以及 SDK `dev`）默认安装 CPU 版 PyTorch 和 Torchvision。请使用与 CI、镜像构建一致的 uv 0.13.6。Python 保持 3.11，CI 仍固定为 3.11.15。backend 的 test extra 安装完整的本地 `nexent[dev]`；文档处理安装 SDK 的解析及监控 extras。Torch/Torchvision 保持为传递依赖，不在项目中新增直接声明。SDK 包名和 Python 导入名均保持为 `nexent`。
+
+CPU 和 NVIDIA 共用依赖列表，仅通过预置 index 区分：
+
+```bash
+# 在 backend/ 中执行：默认 CPU
+uv sync --extra data-process --extra test
+# 显式选择 CPU
+uv sync --extra data-process --extra test --index pytorch-cpu --upgrade-package torch --upgrade-package torchvision
+# NVIDIA CUDA 13.0
+uv sync --extra data-process --extra test --index pytorch-nvidia --upgrade-package torch --upgrade-package torchvision
+```
+
+项目启用了 uv 的 `index-by-name` 预览功能。默认优先使用 CPU index；`--index` 将选中的预置源提升至最高优先级。NVIDIA index 设为 explicit，仅在显式选择后参与解析。启用的源参与`unsafe-first-match` 解析，包括 Torch 以外的依赖：优先选择首个包含兼容版本的源，遇到不满足约束的旧版通用依赖时继续查找下一源。`--default-index` 仅设置后备镜像源，不会覆盖所选 PyTorch index。未选择文档处理 extra 的基础安装不引入 PyTorch。已有锁文件可能保留之前的 Torch 构建，即使 index 优先级已改变。上面的显式命令通过 `--upgrade-package` 重新解析 Torch 和 Torchvision；不要使用 `--frozen` 切换配置；`uv sync` 会移除不再需要的依赖。安装 CUDA 依赖不代表已验证 GPU 硬件或驱动兼容性。
+
+独立开发 SDK 时，在 `sdk/` 下执行 `uv sync --python 3.11 --extra dev` 使用 CPU，添加 `--index pytorch-nvidia --upgrade-package torch --upgrade-package torchvision` 使用 NVIDIA。切回 CPU 时使用 `--index pytorch-cpu` 并保留这两个 upgrade 参数。不再提供单独的 `nvidia` extra。
+
+从包仓库安装 SDK 时，wheel 元数据不包含本地项目的 uv index 配置，需要显式指定后端：
+
+```bash
+uv pip install "nexent[data-process]" --torch-backend cpu
+uv pip install "nexent[data-process]" --torch-backend cu130
+```
 
 #### 可选：镜像加速
 
@@ -50,16 +75,13 @@ uv pip install -e "../sdk[dev]"
 
 ```bash
 # 清华源
-uv sync --all-extras --default-index https://pypi.tuna.tsinghua.edu.cn/simple
-uv pip install -e "../sdk[dev]" --default-index https://pypi.tuna.tsinghua.edu.cn/simple
+uv sync --extra data-process --extra test --default-index https://pypi.tuna.tsinghua.edu.cn/simple
 
 # 阿里云
-uv sync --all-extras --default-index https://mirrors.aliyun.com/pypi/simple/
-uv pip install -e "../sdk[dev]" --default-index https://mirrors.aliyun.com/pypi/simple/
+uv sync --extra data-process --extra test --default-index https://mirrors.aliyun.com/pypi/simple/
 
 # 多源（推荐）
-uv sync --all-extras --index https://pypi.tuna.tsinghua.edu.cn/simple --index https://mirrors.aliyun.com/pypi/simple/
-uv pip install -e "../sdk[dev]" --index https://pypi.tuna.tsinghua.edu.cn/simple --index https://mirrors.aliyun.com/pypi/simple/
+uv sync --extra data-process --extra test --index pytorch-cpu --index https://pypi.tuna.tsinghua.edu.cn/simple --index https://mirrors.aliyun.com/pypi/simple/ --upgrade-package torch --upgrade-package torchvision
 ```
 
 :::: info 镜像参考
@@ -74,8 +96,8 @@ uv pip install -e "../sdk[dev]" --index https://pypi.tuna.tsinghua.edu.cn/simple
 
 ```bash
 cd frontend
-pnpm install
-pnpm dev
+npm install
+npm run dev
 ```
 
 开发服务器默认监听项目配置的端口。终端显示访问地址后，用浏览器打开该地址即可查看页面；修改前端代码后会自动刷新。
@@ -103,11 +125,13 @@ source backend/.venv/Scripts/activate
 随后在项目根目录启动需要调试的服务。服务会通过 `python-dotenv` 读取项目根目录的 `.env`；若终端中已经设置同名环境变量，则保留终端中的值。
 
 ```bash
-python backend/mcp_service.py
-python backend/data_process_service.py
-python backend/config_service.py
-python backend/runtime_service.py
-python backend/northbound_service.py
+export PYTHONPATH="$PWD/backend"
+python -m backend.http.mcp_service
+python -m backend.http.data_process_service
+python -m backend.http.config_service
+python -m backend.http.runtime_service
+python -m backend.http.gateway_service
+python -m backend.http.ops_service
 ```
 
 | 服务 | 主要职责 |
@@ -116,9 +140,43 @@ python backend/northbound_service.py
 | `data_process_service.py` | 文档解析、分片和向量化任务 |
 | `config_service.py` | 模型、智能体、知识库和资源配置接口 |
 | `runtime_service.py` | 智能体运行与流式问答 |
-| `northbound_service.py` | 面向外部系统的北向 API |
+| `gateway_service.py` | 面向外部系统的北向 API |
+| `ops_service.py` | 运维接口：健康检查、系统配置、访问控制和监控（默认端口 5016） |
 
-只调试某一模块时，可以仅启动它依赖的服务；需要完整体验平台功能时，应启动全部核心服务。
+```mermaid
+flowchart LR
+    subgraph S["后端服务（backend/http/）"]
+        GW["gateway_service"]
+        CFG["config_service"]
+        RT["runtime_service"]
+        MCP["mcp_service"]
+        DP["data_process_service"]
+        OPS["ops_service"]
+    end
+    subgraph I["基础设施（deploy.sh docker --components infrastructure）"]
+        PG[("PostgreSQL")]
+        RD[("Redis")]
+        ES[("Elasticsearch")]
+        MO[("MinIO")]
+    end
+
+    GW -.->|"代理"| CFG
+    GW -.->|"代理"| RT
+    CFG --> PG
+    CFG --> ES
+    CFG --> MO
+    RT --> RD
+    RT --> ES
+    RT --> MO
+    DP --> RD
+    DP --> ES
+    DP --> MO
+    OPS --> PG
+    OPS --> ES
+    OPS --> RD
+```
+
+图中展示各服务直接依赖的基础设施组件；`mcp_service` 与 `gateway_service` 不直接连接数据存储。只调试某一模块时，可以仅启动它依赖的服务；需要完整体验平台功能时，应启动全部核心服务。
 
 完成修改后，可在项目根目录运行后端与 SDK 测试：
 
@@ -131,7 +189,7 @@ python test/run_all_test.py
 
 ```bash
 cd frontend
-pnpm run check-all
+npm run check-all
 ```
 
 ## 🧰 仅使用 SDK

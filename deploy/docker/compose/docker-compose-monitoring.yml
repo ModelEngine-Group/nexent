@@ -1,5 +1,11 @@
 name: monitor
 
+x-container-logging: &container-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   otel-collector:
     image: ${NEXENT_IMAGE_REGISTRY_PREFIX:-}otel/opentelemetry-collector-contrib:${OTEL_COLLECTOR_VERSION:-0.151.0}
@@ -18,6 +24,7 @@ services:
     networks:
       - nexent
     restart: unless-stopped
+    logging: *container-logging
 
   phoenix:
     image: ${NEXENT_IMAGE_REGISTRY_PREFIX:-}arizephoenix/phoenix:${PHOENIX_VERSION:-15}
@@ -33,58 +40,14 @@ services:
     networks:
       - nexent
     restart: unless-stopped
-
-  tempo:
-    image: ${NEXENT_IMAGE_REGISTRY_PREFIX:-}grafana/tempo:${TEMPO_VERSION:-2.10.5}
-    container_name: nexent-tempo
-    profiles: ["grafana"]
-    command: ["--config.file=/etc/tempo.yml"]
-    volumes:
-      - ../assets/monitoring/tempo.yml:/etc/tempo.yml:ro
-      - tempo-data:/var/tempo
-    ports:
-      - "${TEMPO_PORT:-3200}:3200"
-    networks:
-      - nexent
-    restart: unless-stopped
-
-  grafana:
-    image: ${NEXENT_IMAGE_REGISTRY_PREFIX:-}grafana/grafana:${GRAFANA_VERSION:-12.4}
-    container_name: nexent-grafana
-    profiles: ["grafana"]
-    environment:
-      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-nexent@4321}
-      GF_USERS_ALLOW_SIGN_UP: "false"
-      GF_USERS_DEFAULT_LANGUAGE: ${GRAFANA_DEFAULT_LANGUAGE:-zh-Hans}
-      GF_PLUGINS_PREINSTALL_AUTO_UPDATE: "false"
-    volumes:
-      - grafana-data:/var/lib/grafana
-      - ../assets/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ../assets/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
-    ports:
-      - "${GRAFANA_PORT:-3002}:3000"
-    depends_on:
-      - tempo
-    networks:
-      - nexent
-    restart: unless-stopped
-
-  zipkin:
-    image: ${NEXENT_IMAGE_REGISTRY_PREFIX:-}openzipkin/zipkin:${ZIPKIN_VERSION:-latest}
-    container_name: nexent-zipkin
-    profiles: ["zipkin"]
-    ports:
-      - "${ZIPKIN_PORT:-9411}:9411"
-    networks:
-      - nexent
-    restart: unless-stopped
+    logging: *container-logging
 
   langfuse-worker:
     image: ${NEXENT_IMAGE_REGISTRY_PREFIX:-}docker.io/langfuse/langfuse-worker:${LANGFUSE_VERSION:-3}
     container_name: nexent-langfuse-worker
     profiles: ["langfuse"]
     restart: unless-stopped
+    logging: *container-logging
     depends_on: &langfuse-depends-on
       langfuse-postgres:
         condition: service_healthy
@@ -143,6 +106,7 @@ services:
     container_name: nexent-langfuse-web
     profiles: ["langfuse"]
     restart: unless-stopped
+    logging: *container-logging
     depends_on: *langfuse-depends-on
     environment:
       <<: *langfuse-env
@@ -165,6 +129,7 @@ services:
     container_name: nexent-langfuse-clickhouse
     profiles: ["langfuse"]
     restart: unless-stopped
+    logging: *container-logging
     user: "101:101"
     environment:
       CLICKHOUSE_DB: default
@@ -186,10 +151,11 @@ services:
       - nexent
 
   langfuse-minio:
-    image: ${NEXENT_IMAGE_REGISTRY_PREFIX:-}quay.io/minio/minio:${LANGFUSE_MINIO_VERSION:-RELEASE.2023-12-20T01-00-02Z}
+    image: ${MINIO_IMAGE}
     container_name: nexent-langfuse-minio
     profiles: ["langfuse"]
     restart: unless-stopped
+    logging: *container-logging
     entrypoint: sh
     command: -c 'mkdir -p /data/${LANGFUSE_S3_BUCKET:-langfuse} && minio server --address ":9000" --console-address ":9001" /data'
     environment:
@@ -214,6 +180,7 @@ services:
     container_name: nexent-langfuse-redis
     profiles: ["langfuse"]
     restart: unless-stopped
+    logging: *container-logging
     command: >
       --requirepass ${LANGFUSE_REDIS_AUTH:-myredissecret}
       --maxmemory-policy noeviction
@@ -234,6 +201,7 @@ services:
     container_name: nexent-langfuse-postgres
     profiles: ["langfuse"]
     restart: unless-stopped
+    logging: *container-logging
     environment:
       POSTGRES_USER: ${LANGFUSE_POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${LANGFUSE_POSTGRES_PASSWORD:-nexent@4321}
@@ -264,5 +232,3 @@ volumes:
   langfuse-clickhouse-logs:
   langfuse-minio-data:
   langfuse-redis-data:
-  grafana-data:
-  tempo-data:

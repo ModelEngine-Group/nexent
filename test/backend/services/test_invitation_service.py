@@ -1,96 +1,13 @@
-import sys
-import types
-import pytest
-import importlib.machinery
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Invitation presentation/status contracts; transactions are covered separately."""
 from unittest.mock import patch, MagicMock
-
-# Ensure repository root is importable so the `backend.*` namespace resolves.
-from pathlib import Path
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
-
-# Mock external dependencies before importing
-sys.modules['psycopg2'] = MagicMock()
-boto3_module = types.ModuleType("boto3")
-boto3_module.client = MagicMock()
-boto3_module.resource = MagicMock()
-boto3_module.__spec__ = importlib.machinery.ModuleSpec("boto3", loader=None)
-sys.modules['boto3'] = boto3_module
-
-# Stub nexent.storage modules to avoid importing the real SDK package (which has optional deps).
-nexent_module = types.ModuleType("nexent")
-setattr(nexent_module, "__path__", [])
-nexent_storage_module = types.ModuleType("nexent.storage")
-setattr(nexent_storage_module, "__path__", [])
-nexent_storage_factory_module = types.ModuleType("nexent.storage.storage_client_factory")
-nexent_storage_factory_module.create_storage_client_from_config = MagicMock(return_value=MagicMock())
-nexent_minio_config_module = types.ModuleType("nexent.storage.minio_config")
-
-
-class _MockMinIOStorageConfig:
-    def validate(self):
-        return None
-
-
-nexent_minio_config_module.MinIOStorageConfig = _MockMinIOStorageConfig
-sys.modules["nexent"] = nexent_module
-sys.modules["nexent.storage"] = nexent_storage_module
-sys.modules["nexent.storage.storage_client_factory"] = nexent_storage_factory_module
-sys.modules["nexent.storage.minio_config"] = nexent_minio_config_module
-
-# Make parent/child attributes resolvable for patch() dotted lookups.
-setattr(nexent_module, "storage", nexent_storage_module)
-setattr(nexent_storage_module, "storage_client_factory", nexent_storage_factory_module)
-setattr(nexent_storage_module, "minio_config", nexent_minio_config_module)
-
-# The legacy mem0 stub block has been removed because the SDK no longer
-# imports mem0 at module load time.
-
-# Stub database modules used by invitation_service to avoid loading real SQLAlchemy client
-_db_client_stub = types.ModuleType("database.client")
-_db_client_stub.get_db_session = MagicMock()
-_db_client_stub.as_dict = MagicMock()
-_db_client_stub.MinioClient = MagicMock()
-sys.modules["database.client"] = _db_client_stub
-sys.modules["database.invitation_db"] = MagicMock()
-sys.modules["database.user_tenant_db"] = MagicMock()
-sys.modules["database.group_db"] = MagicMock()
-sys.modules["database.role_permission_db"] = MagicMock()
-
-# Patch storage factory and MinIO config validation to avoid errors during initialization
-# These patches must be started before any imports that use MinioClient
-storage_client_mock = MagicMock()
-minio_client_mock = MagicMock()
-nexent_storage_factory_module.create_storage_client_from_config.return_value = storage_client_mock
-_db_client_stub.MinioClient.return_value = minio_client_mock
-
-_services_pkg = types.ModuleType("services")
-_services_pkg.__path__ = []
-sys.modules["services"] = _services_pkg
-sys.modules["services.group_service"] = MagicMock()
-_asset_owner_visibility_stub = types.ModuleType("services.asset_owner_visibility")
-_asset_owner_visibility_stub.require_asset_owner_enabled = lambda: None
-sys.modules["services.asset_owner_visibility"] = _asset_owner_visibility_stub
-setattr(_services_pkg, "asset_owner_visibility", _asset_owner_visibility_stub)
-setattr(_services_pkg, "group_service", sys.modules["services.group_service"])
-
-from consts.const import ASSET_OWNER_INVITE_CODE_TYPE, ASSET_OWNER_TENANT_ID
-from consts.exceptions import NotFoundException, UnauthorizedError, DuplicateError
-from backend.services.invitation_service import (
-    create_invitation_code,
-    update_invitation_code,
-    use_invitation_code,
-    update_invitation_code_status,
-    get_invitations_list,
-    delete_invitation_code,
-    _generate_unique_invitation_code,
-    _normalize_invitation_data,
-    get_invitation_by_code,
-    check_invitation_available
+import pytest
+from contracts.constants.constants import ASSET_OWNER_INVITE_CODE_TYPE, ASSET_OWNER_TENANT_ID
+from contracts.errors.exceptions import NotFoundException, UnauthorizedError, DuplicateError
+from management.services.permission.identity.invitations import (
+    _generate_unique_invitation_code, _normalize_invitation_data, get_invitation_by_code,
+    check_invitation_available, update_invitation_code_status, get_invitations_list,
 )
-
-
 @pytest.fixture
 def mock_user_info():
     """Mock user tenant information"""
@@ -115,333 +32,6 @@ def mock_invitation_info():
         "expiry_date": "2024-12-31T23:59:59",
         "status": "IN_USE"
     }
-
-
-@patch('backend.services.invitation_service.get_tenant_default_group_id')
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-@patch('backend.services.invitation_service._generate_unique_invitation_code')
-@patch('backend.services.invitation_service.add_invitation')
-@patch('backend.services.invitation_service.query_invitation_by_id')
-@patch('backend.services.invitation_service.update_invitation_code_status')
-@patch('backend.services.invitation_service.query_invitation_by_code')
-def test_create_invitation_code_admin_invite(
-    mock_query_invitation_by_code,
-    mock_update_status,
-    mock_query_invitation,
-    mock_add_invitation,
-    mock_generate_code,
-    mock_get_user_info,
-    mock_get_tenant_default_group_id,
-    mock_user_info
-):
-    """Test creating ADMIN_INVITE invitation code"""
-    # Setup mocks
-    mock_user_info["user_role"] = "SU"
-    mock_get_user_info.return_value = mock_user_info
-    mock_get_tenant_default_group_id.return_value = None
-    mock_generate_code.return_value = "ABC123"
-    mock_add_invitation.return_value = 123
-    mock_update_status.return_value = None
-    mock_query_invitation.return_value = {"status": "IN_USE"}
-    # Mock that the generated code doesn't exist yet
-    mock_query_invitation_by_code.return_value = None
-
-    result = create_invitation_code(
-        tenant_id="test_tenant",
-        code_type="ADMIN_INVITE",
-        user_id="test_user"
-    )
-
-    assert result["invitation_id"] == 123
-    assert result["code_type"] == "ADMIN_INVITE"
-    assert result["group_ids"] == []
-    mock_add_invitation.assert_called_once_with(
-        tenant_id="test_tenant",
-        invitation_code="ABC123",
-        code_type="ADMIN_INVITE",
-        group_ids=[],
-        capacity=1,
-        expiry_date=None,
-        status="IN_USE",
-        created_by="test_user"
-    )
-
-
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-@patch('backend.services.invitation_service.query_group_ids_by_user')
-@patch('backend.services.invitation_service._generate_unique_invitation_code')
-@patch('backend.services.invitation_service.add_invitation')
-@patch('backend.services.invitation_service.query_invitation_by_id')
-@patch('backend.services.invitation_service.update_invitation_code_status')
-@patch('backend.services.invitation_service.query_invitation_by_code')
-def test_create_invitation_code_dev_invite_admin_role(
-    mock_query_invitation_by_code,
-    mock_update_status,
-    mock_query_invitation,
-    mock_add_invitation,
-    mock_generate_code,
-    mock_query_group_ids_by_user,
-    mock_get_user_info,
-    mock_user_info
-):
-    """Test creating DEV_INVITE invitation code with ADMIN role"""
-    # Setup mocks
-    mock_user_info["user_role"] = "ADMIN"
-    mock_get_user_info.return_value = mock_user_info
-    mock_query_group_ids_by_user.return_value = [1, 2, 3]
-    mock_generate_code.return_value = "DEF456"
-    mock_add_invitation.return_value = 123
-    mock_update_status.return_value = None
-    mock_query_invitation.return_value = {"status": "IN_USE"}
-    # Mock that the generated code doesn't exist yet
-    mock_query_invitation_by_code.return_value = None
-
-    result = create_invitation_code(
-        tenant_id="test_tenant",
-        code_type="DEV_INVITE",
-        user_id="test_user"
-    )
-
-    assert result["invitation_id"] == 123
-    assert result["code_type"] == "DEV_INVITE"
-    assert result["group_ids"] == [1, 2, 3]
-    mock_add_invitation.assert_called_once_with(
-        tenant_id="test_tenant",
-        invitation_code="DEF456",
-        code_type="DEV_INVITE",
-        group_ids=[1, 2, 3],
-        capacity=1,
-        expiry_date=None,
-        status="IN_USE",
-        created_by="test_user"
-    )
-
-
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-def test_create_invitation_code_invalid_code_type(mock_get_user_info, mock_user_info):
-    """Test creating invitation code with invalid code_type"""
-    # Setup mocks
-    mock_user_info["user_role"] = "SU"
-    mock_get_user_info.return_value = mock_user_info
-
-    with pytest.raises(ValueError, match="Invalid code_type"):
-            create_invitation_code(
-                tenant_id="test_tenant",
-                code_type="INVALID_TYPE",
-                user_id="test_user"
-            )
-
-
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-def test_create_invitation_code_unauthorized_admin_invite(mock_get_user_info, mock_user_info):
-    """Test creating ADMIN_INVITE code with insufficient permissions"""
-    # Setup mocks
-    mock_user_info["user_role"] = "ADMIN"
-    mock_get_user_info.return_value = mock_user_info
-
-    with pytest.raises(UnauthorizedError, match="not authorized to create ADMIN_INVITE codes"):
-            create_invitation_code(
-                tenant_id="test_tenant",
-                code_type="ADMIN_INVITE",
-                user_id="test_user"
-            )
-
-
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-def test_create_invitation_code_unauthorized_dev_invite(mock_get_user_info, mock_user_info):
-    """Test creating DEV_INVITE code with insufficient permissions"""
-    # Setup mocks
-    mock_user_info["user_role"] = "USER"
-    mock_get_user_info.return_value = mock_user_info
-
-    with pytest.raises(UnauthorizedError, match="not authorized to create DEV_INVITE codes"):
-            create_invitation_code(
-                tenant_id="test_tenant",
-                code_type="DEV_INVITE",
-                user_id="test_user"
-            )
-
-
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-def test_create_invitation_code_user_not_found(mock_get_user_info):
-    """Test creating invitation code when user is not found"""
-    # Setup mocks
-    mock_get_user_info.return_value = None
-
-    with pytest.raises(NotFoundException, match="User test_user not found"):
-        create_invitation_code(
-            tenant_id="test_tenant",
-            code_type="ADMIN_INVITE",
-            user_id="test_user"
-        )
-
-
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-@patch('backend.services.invitation_service.query_invitation_by_code')
-def test_create_invitation_code_duplicate(mock_query_invitation_by_code, mock_get_user_info, mock_user_info):
-    """Test creating invitation code with duplicate code raises DuplicateError"""
-    # Setup mocks
-    mock_user_info["user_role"] = "SU"
-    mock_get_user_info.return_value = mock_user_info
-    # Simulate that the invitation code already exists
-    mock_query_invitation_by_code.return_value = {
-        "invitation_id": 1,
-        "invitation_code": "EXISTING",
-        "status": "IN_USE"
-    }
-
-    with pytest.raises(DuplicateError, match="Invitation code 'EXISTING' already exists"):
-        create_invitation_code(
-            tenant_id="test_tenant",
-            code_type="ADMIN_INVITE",
-            invitation_code="existing",  # lowercase, will be converted to uppercase
-            user_id="test_user"
-        )
-
-    # Verify that query_invitation_by_code was called with the uppercase code
-    mock_query_invitation_by_code.assert_called_once_with("EXISTING")
-
-
-@patch('backend.services.invitation_service.get_tenant_default_group_id')
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-@patch('backend.services.invitation_service._generate_unique_invitation_code')
-@patch('backend.services.invitation_service.add_invitation')
-@patch('backend.services.invitation_service.query_invitation_by_id')
-@patch('backend.services.invitation_service.update_invitation_code_status')
-@patch('backend.services.invitation_service.query_invitation_by_code')
-def test_create_invitation_code_default_empty_group_ids(
-    mock_query_invitation_by_code,
-    mock_update_status,
-    mock_query_invitation,
-    mock_add_invitation,
-    mock_generate_code,
-    mock_get_user_info,
-    mock_get_tenant_default_group_id,
-    mock_user_info
-):
-    """Test creating invitation code with default empty group_ids when no default group found"""
-    # Setup mocks
-    mock_user_info["user_role"] = "SU"
-    mock_get_user_info.return_value = mock_user_info
-    mock_get_tenant_default_group_id.return_value = None  # No default group found
-    mock_generate_code.return_value = "ABC123"
-    mock_add_invitation.return_value = 123
-    mock_update_status.return_value = None
-    mock_query_invitation.return_value = {"status": "IN_USE"}
-    # Mock that the generated code doesn't exist yet
-    mock_query_invitation_by_code.return_value = None
-
-    # Test ADMIN_INVITE with no default group - should result in empty group_ids
-    result = create_invitation_code(
-        tenant_id="test_tenant",
-        code_type="ADMIN_INVITE",
-        user_id="test_user"
-    )
-
-    assert result["invitation_id"] == 123
-    assert result["code_type"] == "ADMIN_INVITE"
-    assert result["group_ids"] == []  # Should be empty list when default group is None
-    mock_add_invitation.assert_called_once()
-    call_args = mock_add_invitation.call_args[1]
-    assert call_args["group_ids"] == []
-
-
-@patch('backend.services.invitation_service.get_tenant_default_group_id')
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-@patch('backend.services.invitation_service.add_invitation')
-@patch('backend.services.invitation_service.query_invitation_by_id')
-@patch('backend.services.invitation_service.update_invitation_code_status')
-@patch('backend.services.invitation_service.query_invitation_by_code')
-def test_create_invitation_code_provided_code_uppercase_conversion(
-    mock_query_invitation_by_code,
-    mock_update_status,
-    mock_query_invitation,
-    mock_add_invitation,
-    mock_get_user_info,
-    mock_get_tenant_default_group_id,
-    mock_user_info
-):
-    """Test creating invitation code with provided code converted to uppercase (line 93)"""
-    # Setup mocks
-    mock_user_info["user_role"] = "SU"
-    mock_get_user_info.return_value = mock_user_info
-    mock_get_tenant_default_group_id.return_value = None
-    mock_add_invitation.return_value = 123
-    mock_update_status.return_value = None
-    mock_query_invitation.return_value = {"status": "IN_USE"}
-    # Mock that the provided code doesn't exist yet
-    mock_query_invitation_by_code.return_value = None
-
-    result = create_invitation_code(
-        tenant_id="test_tenant",
-        code_type="ADMIN_INVITE",
-        invitation_code="abc123",  # lowercase code
-        user_id="test_user"
-    )
-
-    assert result["invitation_code"] == "ABC123"  # Should be converted to uppercase
-    mock_add_invitation.assert_called_once_with(
-        tenant_id="test_tenant",
-        invitation_code="ABC123",  # Should be uppercase in the call
-        code_type="ADMIN_INVITE",
-        group_ids=[],
-        capacity=1,
-        expiry_date=None,
-        status="IN_USE",
-        created_by="test_user"
-    )
-
-
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-@patch('backend.services.invitation_service.modify_invitation')
-@patch('backend.services.invitation_service.update_invitation_code_status')
-def test_update_invitation_code_success(mock_update_status, mock_modify_invitation, mock_get_user_info, mock_user_info):
-    """Test updating invitation code successfully"""
-    mock_get_user_info.return_value = mock_user_info
-    mock_modify_invitation.return_value = True
-    mock_update_status.return_value = None
-
-    result = update_invitation_code(
-        invitation_id=123,
-        updates={"status": "DISABLE"},
-        user_id="test_user"
-    )
-
-    assert result is True
-    mock_modify_invitation.assert_called_once_with(
-        invitation_id=123,
-        updates={"status": "DISABLE"},
-        updated_by="test_user"
-    )
-
-
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-def test_update_invitation_code_user_not_found(mock_get_user_info):
-    """Test updating invitation code when user is not found"""
-    # Setup mocks
-    mock_get_user_info.return_value = None
-
-    with pytest.raises(UnauthorizedError, match="User test_user not found"):
-        update_invitation_code(
-            invitation_id=123,
-            updates={"status": "DISABLE"},
-            user_id="test_user"
-        )
-
-
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-def test_update_invitation_code_unauthorized_user_role(mock_get_user_info, mock_user_info):
-    """Test updating invitation code with unauthorized user role"""
-    # Setup mocks
-    mock_user_info["user_role"] = "USER"  # Not SU or ADMIN
-    mock_get_user_info.return_value = mock_user_info
-
-    with pytest.raises(UnauthorizedError, match="not authorized to update invitation codes"):
-        update_invitation_code(
-            invitation_id=123,
-            updates={"status": "DISABLE"},
-            user_id="test_user"
-        )
 
 
 def test_normalize_invitation_data_empty_input():
@@ -506,8 +96,8 @@ def test_normalize_invitation_data_group_ids_conversion():
     assert result["group_ids"] == [4, 5, 6]
 
 
-@patch('backend.services.invitation_service.count_invitation_usage')
-@patch('backend.services.invitation_service.query_invitation_by_code')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.query_invitation_by_code')
 def test_get_invitation_by_code_success(mock_query_invitation_by_code, mock_count_usage):
     """Test get_invitation_by_code function success case (lines 217-218)"""
     mock_data = {
@@ -532,7 +122,7 @@ def test_get_invitation_by_code_success(mock_query_invitation_by_code, mock_coun
     mock_count_usage.assert_called_once_with(123)
 
 
-@patch('backend.services.invitation_service.query_invitation_by_code')
+@patch('management.services.permission.identity.invitations.query_invitation_by_code')
 def test_get_invitation_by_code_not_found(mock_query_invitation_by_code):
     """Test get_invitation_by_code function when invitation not found"""
     mock_query_invitation_by_code.return_value = None
@@ -543,8 +133,8 @@ def test_get_invitation_by_code_not_found(mock_query_invitation_by_code):
     mock_query_invitation_by_code.assert_called_once_with("NONEXISTENT")
 
 
-@patch('backend.services.invitation_service.query_invitation_by_code')
-@patch('backend.services.invitation_service.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.query_invitation_by_code')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_check_invitation_available_not_found(mock_count_usage, mock_query_invitation_by_code):
     """Test check_invitation_available when invitation not found (line 231-233)"""
     mock_query_invitation_by_code.return_value = None
@@ -556,8 +146,8 @@ def test_check_invitation_available_not_found(mock_count_usage, mock_query_invit
     mock_count_usage.assert_not_called()
 
 
-@patch('backend.services.invitation_service.query_invitation_by_code')
-@patch('backend.services.invitation_service.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.query_invitation_by_code')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_check_invitation_available_not_in_use(mock_count_usage, mock_query_invitation_by_code):
     """Test check_invitation_available when status is not IN_USE (lines 235-237)"""
     mock_query_invitation_by_code.return_value = {
@@ -573,8 +163,8 @@ def test_check_invitation_available_not_in_use(mock_count_usage, mock_query_invi
     mock_count_usage.assert_not_called()
 
 
-@patch('backend.services.invitation_service.query_invitation_by_code')
-@patch('backend.services.invitation_service.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.query_invitation_by_code')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_check_invitation_available_capacity_exceeded(mock_count_usage, mock_query_invitation_by_code):
     """Test check_invitation_available when capacity exceeded (lines 239-241)"""
     mock_query_invitation_by_code.return_value = {
@@ -591,8 +181,8 @@ def test_check_invitation_available_capacity_exceeded(mock_count_usage, mock_que
     mock_count_usage.assert_called_once_with(123)
 
 
-@patch('backend.services.invitation_service.query_invitation_by_code')
-@patch('backend.services.invitation_service.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.query_invitation_by_code')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_check_invitation_available_success(mock_count_usage, mock_query_invitation_by_code):
     """Test check_invitation_available success case"""
     mock_query_invitation_by_code.return_value = {
@@ -609,74 +199,9 @@ def test_check_invitation_available_success(mock_count_usage, mock_query_invitat
     mock_count_usage.assert_called_once_with(123)
 
 
-@patch('backend.services.invitation_service.check_invitation_available')
-@patch('backend.services.invitation_service.query_invitation_by_code')
-@patch('backend.services.invitation_service.add_invitation_record')
-@patch('backend.services.invitation_service.update_invitation_code_status')
-def test_use_invitation_code_success(
-    mock_update_status,
-    mock_add_invitation_record,
-    mock_query_invitation_by_code,
-    mock_check_available,
-    mock_invitation_info
-):
-    """Test using invitation code successfully"""
-    mock_check_available.return_value = True
-    mock_query_invitation_by_code.return_value = mock_invitation_info
-    mock_add_invitation_record.return_value = 456
-
-    result = use_invitation_code(
-        invitation_code="ABC123",
-        user_id="test_user"
-    )
-
-    assert result["invitation_record_id"] == 456
-    assert result["invitation_code"] == "ABC123"
-    assert result["code_type"] == "ADMIN_INVITE"
-    assert result["group_ids"] == []
-    mock_add_invitation_record.assert_called_once_with(
-        invitation_id=123,
-        user_id="test_user",
-        created_by="test_user"
-    )
-    mock_update_status.assert_called_once_with(123)
-
-
-@patch('backend.services.invitation_service.check_invitation_available')
-def test_use_invitation_code_unavailable(mock_check_available):
-    """Test using unavailable invitation code"""
-    mock_check_available.return_value = False
-
-    with pytest.raises(NotFoundException, match="is not available"):
-        use_invitation_code(
-            invitation_code="ABC123",
-            user_id="test_user"
-        )
-
-
-@patch('backend.services.invitation_service.check_invitation_available')
-@patch('backend.services.invitation_service.query_invitation_by_code')
-def test_use_invitation_code_double_check_not_found(mock_query_invitation_by_code, mock_check_available):
-    """Test use_invitation_code double check logic when invitation not found (lines 267-268)"""
-    # First check passes
-    mock_check_available.return_value = True
-    # But second check fails (double-check logic)
-    mock_query_invitation_by_code.return_value = None
-
-    with pytest.raises(NotFoundException, match="not found"):
-        use_invitation_code(
-            invitation_code="ABC123",
-            user_id="test_user"
-        )
-
-    # Verify both functions are called
-    mock_check_available.assert_called_once_with("ABC123")
-    mock_query_invitation_by_code.assert_called_once_with("ABC123")
-
-
-@patch('backend.services.invitation_service.query_invitation_by_id')
-@patch('backend.services.invitation_service.count_invitation_usage')
-@patch('backend.services.invitation_service.modify_invitation')
+@patch('management.services.permission.identity.invitations.query_invitation_by_id')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.modify_invitation')
 def test_update_invitation_code_status_expired(
     mock_modify_invitation,
     mock_count_invitation_usage,
@@ -701,9 +226,9 @@ def test_update_invitation_code_status_expired(
     )
 
 
-@patch('backend.services.invitation_service.query_invitation_by_id')
-@patch('backend.services.invitation_service.count_invitation_usage')
-@patch('backend.services.invitation_service.modify_invitation')
+@patch('management.services.permission.identity.invitations.query_invitation_by_id')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.modify_invitation')
 def test_update_invitation_code_status_run_out(
     mock_modify_invitation,
     mock_count_invitation_usage,
@@ -732,7 +257,7 @@ def test_update_invitation_code_status_run_out(
     )
 
 
-@patch('backend.services.invitation_service.query_invitation_by_id')
+@patch('management.services.permission.identity.invitations.query_invitation_by_id')
 def test_update_invitation_code_status_invitation_not_found(mock_query_invitation_by_id):
     """Test update_invitation_code_status when invitation not found (lines 304-305)"""
     mock_query_invitation_by_id.return_value = None
@@ -743,8 +268,8 @@ def test_update_invitation_code_status_invitation_not_found(mock_query_invitatio
     mock_query_invitation_by_id.assert_called_once_with(999)
 
 
-@patch('backend.services.invitation_service.query_invitation_by_id')
-@patch('backend.services.invitation_service.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.query_invitation_by_id')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_update_invitation_code_status_invalid_expiry_date(mock_count_invitation_usage, mock_query_invitation_by_id):
     """Test update_invitation_code_status with invalid expiry date handling (lines 317-327)"""
     # Mock invitation with invalid expiry date
@@ -764,9 +289,9 @@ def test_update_invitation_code_status_invalid_expiry_date(mock_count_invitation
     mock_count_invitation_usage.assert_called_once_with(123)
 
 
-@patch('backend.services.invitation_service.query_invitation_by_id')
-@patch('backend.services.invitation_service.count_invitation_usage')
-@patch('backend.services.invitation_service.modify_invitation')
+@patch('management.services.permission.identity.invitations.query_invitation_by_id')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.modify_invitation')
 def test_update_invitation_code_status_recover_from_run_out(mock_modify_invitation, mock_count_invitation_usage, mock_query_invitation_by_id):
     """Test update_invitation_code_status recovers from RUN_OUT to IN_USE when capacity increases"""
     from datetime import datetime
@@ -792,9 +317,9 @@ def test_update_invitation_code_status_recover_from_run_out(mock_modify_invitati
     )
 
 
-@patch('backend.services.invitation_service.query_invitation_by_id')
-@patch('backend.services.invitation_service.count_invitation_usage')
-@patch('backend.services.invitation_service.modify_invitation')
+@patch('management.services.permission.identity.invitations.query_invitation_by_id')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.modify_invitation')
 def test_update_invitation_code_status_recover_from_expire(mock_modify_invitation, mock_count_invitation_usage, mock_query_invitation_by_id):
     """Test update_invitation_code_status recovers from EXPIRE to IN_USE when expiry date is extended"""
     from datetime import datetime
@@ -820,8 +345,8 @@ def test_update_invitation_code_status_recover_from_expire(mock_modify_invitatio
     )
 
 
-@patch('backend.services.invitation_service.query_invitation_by_id')
-@patch('backend.services.invitation_service.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.query_invitation_by_id')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_update_invitation_code_status_no_change(mock_count_invitation_usage, mock_query_invitation_by_id):
     """Test update_invitation_code_status when status doesn't change (line 343)"""
     from datetime import datetime
@@ -846,7 +371,7 @@ def test_update_invitation_code_status_no_change(mock_count_invitation_usage, mo
 
 def test_calculate_current_status_empty_invitation_data():
     """Test _calculate_current_status with empty invitation_data (line 276-277)"""
-    from backend.services.invitation_service import _calculate_current_status
+    from management.services.permission.identity.invitations import _calculate_current_status
 
     # Test with None input
     result = _calculate_current_status(None)
@@ -859,7 +384,7 @@ def test_calculate_current_status_empty_invitation_data():
 
 def test_calculate_current_status_missing_invitation_id():
     """Test _calculate_current_status with missing invitation_id (lines 279-281)"""
-    from backend.services.invitation_service import _calculate_current_status
+    from management.services.permission.identity.invitations import _calculate_current_status
 
     # Test with invitation_data missing invitation_id
     input_data = {
@@ -877,10 +402,10 @@ def test_calculate_current_status_missing_invitation_id():
     assert result["status"] == "IN_USE"
 
 
-@patch('backend.services.invitation_service.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_calculate_current_status_datetime_expiry_date(mock_count_usage):
     """Test _calculate_current_status with datetime object expiry_date (lines 296-297)"""
-    from backend.services.invitation_service import _calculate_current_status
+    from management.services.permission.identity.invitations import _calculate_current_status
     from datetime import datetime
 
     # Mock usage count below capacity
@@ -901,10 +426,10 @@ def test_calculate_current_status_datetime_expiry_date(mock_count_usage):
     assert result["status"] == "EXPIRE"
 
 
-@patch('backend.services.invitation_service.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_calculate_current_status_string_expiry_date(mock_count_usage):
     """Test _calculate_current_status with string expiry_date conversion (lines 299-300)"""
-    from backend.services.invitation_service import _calculate_current_status
+    from management.services.permission.identity.invitations import _calculate_current_status
     from datetime import datetime
 
     # Mock usage count below capacity
@@ -925,10 +450,10 @@ def test_calculate_current_status_string_expiry_date(mock_count_usage):
     assert result["status"] == "EXPIRE"
 
 
-@patch('backend.services.invitation_service.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_calculate_current_status_expired_check_logic(mock_count_usage):
     """Test _calculate_current_status expiry check logic (lines 301-302)"""
-    from backend.services.invitation_service import _calculate_current_status
+    from management.services.permission.identity.invitations import _calculate_current_status
     from datetime import datetime
 
     # Mock usage count below capacity
@@ -949,11 +474,11 @@ def test_calculate_current_status_expired_check_logic(mock_count_usage):
     assert result["status"] == "IN_USE"
 
 
-@patch('backend.services.invitation_service.logger')
-@patch('backend.services.invitation_service.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.logger')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_calculate_current_status_invalid_expiry_date_format(mock_count_usage, mock_logger):
     """Test _calculate_current_status with invalid expiry_date format (lines 303-304)"""
-    from backend.services.invitation_service import _calculate_current_status
+    from management.services.permission.identity.invitations import _calculate_current_status
 
     # Mock usage count below capacity
     mock_count_usage.return_value = 1
@@ -973,10 +498,10 @@ def test_calculate_current_status_invalid_expiry_date_format(mock_count_usage, m
     mock_logger.warning.assert_called_once_with("Invalid expiry_date format for invitation 123: invalid-date-format")
 
 
-@patch('backend.services.invitation_service.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_calculate_current_status_capacity_check(mock_count_usage):
     """Test _calculate_current_status capacity check logic (lines 307-308)"""
-    from backend.services.invitation_service import _calculate_current_status
+    from management.services.permission.identity.invitations import _calculate_current_status
     from datetime import datetime
 
     # Mock usage count at capacity
@@ -997,7 +522,7 @@ def test_calculate_current_status_capacity_check(mock_count_usage):
     assert result["status"] == "RUN_OUT"
 
 
-@patch('backend.services.invitation_service.query_invitation_by_code')
+@patch('management.services.permission.identity.invitations.query_invitation_by_code')
 def test_generate_unique_invitation_code(mock_query_invitation_by_code):
     """Test generating unique invitation code"""
     # Mock that first code exists, second doesn't
@@ -1012,7 +537,7 @@ def test_generate_unique_invitation_code(mock_query_invitation_by_code):
         assert len(result) == 6
 
 
-@patch('backend.services.invitation_service.query_invitation_by_code')
+@patch('management.services.permission.identity.invitations.query_invitation_by_code')
 def test_generate_unique_invitation_code_uniqueness_logic(mock_query_invitation_by_code):
     """Test _generate_unique_invitation_code uniqueness logic (line 359)"""
     # Mock that first two codes exist, third doesn't
@@ -1034,7 +559,7 @@ def test_generate_unique_invitation_code_uniqueness_logic(mock_query_invitation_
         assert mock_query_invitation_by_code.call_count == 3
 
 
-@patch('backend.services.invitation_service.query_invitation_by_code')
+@patch('management.services.permission.identity.invitations.query_invitation_by_code')
 def test_generate_unique_invitation_code_max_attempts_exception(mock_query_invitation_by_code):
     """Test _generate_unique_invitation_code max attempts exception (line 369)"""
     # Mock that all codes exist (never find a unique one)
@@ -1050,8 +575,8 @@ def test_generate_unique_invitation_code_max_attempts_exception(mock_query_invit
         assert mock_query_invitation_by_code.call_count == 100
 
 
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-@patch('backend.services.invitation_service.query_invitations_with_pagination')
+@patch('management.services.permission.identity.invitations.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.invitations.query_invitations_with_pagination')
 def test_get_invitations_list_success(mock_query_invitations, mock_get_user, mock_user_info):
     """Test getting invitations list successfully"""
     mock_get_user.return_value = mock_user_info
@@ -1093,8 +618,8 @@ def test_get_invitations_list_success(mock_query_invitations, mock_get_user, moc
     )
 
 
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-@patch('backend.services.invitation_service.query_invitations_with_pagination')
+@patch('management.services.permission.identity.invitations.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.invitations.query_invitations_with_pagination')
 def test_get_invitations_list_with_sorting(mock_query_invitations, mock_get_user, mock_user_info):
     """Test getting invitations list with sorting parameters"""
     mock_get_user.return_value = mock_user_info
@@ -1139,7 +664,7 @@ def test_get_invitations_list_with_sorting(mock_query_invitations, mock_get_user
     )
 
 
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.invitations.get_user_tenant_by_user_id')
 def test_get_invitations_list_user_not_found(mock_get_user):
     """Test getting invitations list when user doesn't exist"""
     mock_get_user.return_value = None
@@ -1153,8 +678,8 @@ def test_get_invitations_list_user_not_found(mock_get_user):
         )
 
 
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-@patch('backend.services.invitation_service.query_invitations_with_pagination')
+@patch('management.services.permission.identity.invitations.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.invitations.query_invitations_with_pagination')
 def test_get_invitations_list_unauthorized_user_role(mock_query_invitations, mock_get_user, mock_user_info):
     """Test getting invitations list with unauthorized user role"""
     mock_user_info["user_role"] = "USER"
@@ -1169,7 +694,7 @@ def test_get_invitations_list_unauthorized_user_role(mock_query_invitations, moc
         )
 
 
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.invitations.get_user_tenant_by_user_id')
 def test_get_invitations_list_unauthorized_user_role_all_tenants(mock_get_user, mock_user_info):
     """Test getting invitations list for all tenants with insufficient permissions"""
     mock_user_info["user_role"] = "ADMIN"
@@ -1184,77 +709,10 @@ def test_get_invitations_list_unauthorized_user_role_all_tenants(mock_get_user, 
         )
 
 
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-@patch('backend.services.invitation_service.query_invitation_by_id')
-@patch('backend.services.invitation_service.remove_invitation')
-def test_delete_invitation_code_success(mock_remove_invitation, mock_query_invitation, mock_get_user, mock_user_info):
-    """Test deleting invitation code successfully"""
-    mock_get_user.return_value = mock_user_info
-    mock_query_invitation.return_value = {"invitation_id": 123}
-    mock_remove_invitation.return_value = True
-
-    result = delete_invitation_code(
-        invitation_id=123,
-        user_id="test_user"
-    )
-
-    assert result is True
-    mock_remove_invitation.assert_called_once_with(
-        invitation_id=123,
-        updated_by="test_user"
-    )
-
-
-@patch('backend.services.invitation_service.logger')
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-@patch('backend.services.invitation_service.query_invitation_by_id')
-@patch('backend.services.invitation_service.remove_invitation')
-def test_delete_invitation_code_success_logging(mock_remove_invitation, mock_query_invitation, mock_get_user, mock_logger, mock_user_info):
-    """Test that successful deletion logs the appropriate message (line 205-207)"""
-    mock_get_user.return_value = mock_user_info
-    mock_query_invitation.return_value = {"invitation_id": 123}
-    mock_remove_invitation.return_value = True
-
-    result = delete_invitation_code(
-        invitation_id=123,
-        user_id="test_user"
-    )
-
-    assert result is True
-    mock_logger.info.assert_called_once_with("Deleted invitation code 123 by user test_user")
-
-
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-def test_delete_invitation_code_unauthorized_user_role(mock_get_user, mock_user_info):
-    """Test deleting invitation code with insufficient permissions"""
-    mock_user_info["user_role"] = "USER"
-    mock_get_user.return_value = mock_user_info
-
-    with pytest.raises(UnauthorizedError, match="not authorized to delete invitation codes"):
-        delete_invitation_code(
-            invitation_id=123,
-            user_id="test_user"
-        )
-
-
-@patch('backend.services.invitation_service.get_user_tenant_by_user_id')
-@patch('backend.services.invitation_service.query_invitation_by_id')
-def test_delete_invitation_code_not_found(mock_query_invitation, mock_get_user, mock_user_info):
-    """Test deleting non-existent invitation code"""
-    mock_get_user.return_value = mock_user_info
-    mock_query_invitation.return_value = None
-
-    with pytest.raises(NotFoundException, match="Invitation 123 not found"):
-        delete_invitation_code(
-            invitation_id=123,
-            user_id="test_user"
-        )
-
-
-@patch('backend.services.invitation_service.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_calculate_current_status_same_day_not_expired(mock_count_usage):
     """Test _calculate_current_status with same-day expiry date should NOT be expired (new logic)"""
-    from backend.services.invitation_service import _calculate_current_status
+    from management.services.permission.identity.invitations import _calculate_current_status
     from datetime import datetime
 
     # Mock usage count below capacity
@@ -1276,10 +734,10 @@ def test_calculate_current_status_same_day_not_expired(mock_count_usage):
     assert result["status"] == "IN_USE"
 
 
-@patch('backend.services.invitation_service.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_calculate_current_status_yesterday_expired(mock_count_usage):
     """Test _calculate_current_status with yesterday's date as expiry SHOULD be expired"""
-    from backend.services.invitation_service import _calculate_current_status
+    from management.services.permission.identity.invitations import _calculate_current_status
     from datetime import datetime, timedelta
 
     # Mock usage count below capacity
@@ -1301,10 +759,10 @@ def test_calculate_current_status_yesterday_expired(mock_count_usage):
     assert result["status"] == "EXPIRE"
 
 
-@patch('backend.services.invitation_service.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_calculate_current_status_same_day_string_not_expired(mock_count_usage):
     """Test _calculate_current_status with same-day string expiry date should NOT be expired (new logic)"""
-    from backend.services.invitation_service import _calculate_current_status
+    from management.services.permission.identity.invitations import _calculate_current_status
     from datetime import datetime
 
     # Mock usage count below capacity
@@ -1326,9 +784,9 @@ def test_calculate_current_status_same_day_string_not_expired(mock_count_usage):
     assert result["status"] == "IN_USE"
 
 
-@patch('backend.services.invitation_service.query_invitation_by_id')
-@patch('backend.services.invitation_service.count_invitation_usage')
-@patch('backend.services.invitation_service.modify_invitation')
+@patch('management.services.permission.identity.invitations.query_invitation_by_id')
+@patch('management.services.permission.identity.invitations.count_invitation_usage')
+@patch('management.services.permission.identity.invitations.modify_invitation')
 def test_update_invitation_code_status_same_day_not_expired(
     mock_modify_invitation,
     mock_count_usage,
@@ -1356,125 +814,8 @@ def test_update_invitation_code_status_same_day_not_expired(
     mock_modify_invitation.assert_not_called()
 
 
-@patch("backend.services.invitation_service.ENABLE_ASSET_OWNER_ROLE", True)
-@patch("backend.services.invitation_service.get_user_tenant_by_user_id")
-@patch("backend.services.invitation_service._generate_unique_invitation_code")
-@patch("backend.services.invitation_service.add_invitation")
-@patch("backend.services.invitation_service.query_invitation_by_id")
-@patch("backend.services.invitation_service.update_invitation_code_status")
-@patch("backend.services.invitation_service.query_invitation_by_code")
-def test_create_asset_owner_invite_success(
-    mock_query_invitation_by_code,
-    mock_update_status,
-    mock_query_invitation,
-    mock_add_invitation,
-    mock_generate_code,
-    mock_get_user_info,
-    mock_user_info,
-):
-    """SU can create ASSET_OWNER_INVITE with virtual tenant and empty groups."""
-    mock_user_info["user_role"] = "SU"
-    mock_get_user_info.return_value = mock_user_info
-    mock_generate_code.return_value = "AO1234"
-    mock_add_invitation.return_value = 99
-    mock_query_invitation.return_value = {"status": "IN_USE"}
-    mock_query_invitation_by_code.return_value = None
-
-    result = create_invitation_code(
-        tenant_id="ignored_tenant",
-        code_type=ASSET_OWNER_INVITE_CODE_TYPE,
-        user_id="su_user",
-    )
-
-    assert result["code_type"] == ASSET_OWNER_INVITE_CODE_TYPE
-    assert result["group_ids"] == []
-    mock_add_invitation.assert_called_once_with(
-        tenant_id=ASSET_OWNER_TENANT_ID,
-        invitation_code="AO1234",
-        code_type=ASSET_OWNER_INVITE_CODE_TYPE,
-        group_ids=[],
-        capacity=1,
-        expiry_date=None,
-        status="IN_USE",
-        created_by="su_user",
-    )
-
-
-@patch("backend.services.invitation_service.ENABLE_ASSET_OWNER_ROLE", True)
-@patch("backend.services.invitation_service.get_user_tenant_by_user_id")
-def test_create_asset_owner_invite_admin_forbidden(mock_get_user_info, mock_user_info):
-    """ADMIN cannot create ASSET_OWNER_INVITE codes."""
-    mock_user_info["user_role"] = "ADMIN"
-    mock_get_user_info.return_value = mock_user_info
-
-    with pytest.raises(UnauthorizedError, match="not authorized to create ADMIN_INVITE codes"):
-        create_invitation_code(
-            tenant_id="test_tenant",
-            code_type=ASSET_OWNER_INVITE_CODE_TYPE,
-            user_id="admin_user",
-        )
-
-
-@patch("backend.services.invitation_service.ENABLE_ASSET_OWNER_ROLE", False)
-@patch("backend.services.invitation_service.get_user_tenant_by_user_id")
-def test_create_asset_owner_invite_feature_disabled(mock_get_user_info, mock_user_info):
-    """Creating ASSET_OWNER_INVITE when feature is disabled raises UnauthorizedError."""
-    mock_user_info["user_role"] = "SU"
-    mock_get_user_info.return_value = mock_user_info
-
-    with pytest.raises(UnauthorizedError, match="ASSET_OWNER feature is not enabled"):
-        create_invitation_code(
-            tenant_id="test_tenant",
-            code_type=ASSET_OWNER_INVITE_CODE_TYPE,
-            user_id="su_user",
-        )
-
-
-@patch("backend.services.invitation_service.query_invitation_by_id")
-@patch("backend.services.invitation_service.modify_invitation")
-@patch("backend.services.invitation_service.update_invitation_code_status")
-@patch("backend.services.invitation_service.get_user_tenant_by_user_id")
-def test_update_asset_owner_invite_su_success(
-    mock_get_user_info,
-    mock_update_status,
-    mock_modify_invitation,
-    mock_query_invitation_by_id,
-    mock_user_info,
-):
-    """SU can update ASSET_OWNER_INVITE invitation codes."""
-    mock_user_info["user_role"] = "SU"
-    mock_get_user_info.return_value = mock_user_info
-    mock_query_invitation_by_id.return_value = {
-        "invitation_id": 10,
-        "code_type": ASSET_OWNER_INVITE_CODE_TYPE,
-    }
-    mock_modify_invitation.return_value = True
-
-    assert update_invitation_code(10, {"capacity": 2}, "su_user") is True
-    mock_modify_invitation.assert_called_once()
-
-
-@patch("backend.services.invitation_service.query_invitation_by_id")
-@patch("backend.services.invitation_service.get_user_tenant_by_user_id")
-def test_update_asset_owner_invite_admin_forbidden(
-    mock_get_user_info,
-    mock_query_invitation_by_id,
-    mock_user_info,
-):
-    """ADMIN cannot update ASSET_OWNER_INVITE invitation codes."""
-    mock_user_info["user_role"] = "ADMIN"
-    mock_get_user_info.return_value = mock_user_info
-    mock_query_invitation_by_id.return_value = {
-        "invitation_id": 10,
-        "code_type": ASSET_OWNER_INVITE_CODE_TYPE,
-    }
-
-    with pytest.raises(UnauthorizedError, match="not authorized to update invitation codes"):
-        update_invitation_code(10, {"capacity": 2}, "admin_user")
-
-
-@patch("backend.services.invitation_service.query_invitations_with_pagination")
-@patch("backend.services.invitation_service.get_user_tenant_by_user_id")
+@patch("management.services.permission.identity.invitations.query_invitations_with_pagination")
+@patch("management.services.permission.identity.invitations.get_user_tenant_by_user_id")
 def test_get_invitations_list_asset_owner_tenant_su_success(
     mock_get_user_info,
     mock_query_invitations,
@@ -1496,7 +837,7 @@ def test_get_invitations_list_asset_owner_tenant_su_success(
     mock_query_invitations.assert_called_once()
 
 
-@patch("backend.services.invitation_service.get_user_tenant_by_user_id")
+@patch("management.services.permission.identity.invitations.get_user_tenant_by_user_id")
 def test_get_invitations_list_asset_owner_tenant_admin_forbidden(
     mock_get_user_info,
     mock_user_info,

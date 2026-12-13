@@ -1,0 +1,16 @@
+schema_version: '1.0'
+case_id: REL-AUTO-D7FD61217390A8EE
+acceptance_bindings:
+  AC-RECOVER: [test_rel_auto_d7fd61217390a8ee_fail_detecting_models_on_startup]
+  AC-PRESERVE: [test_rel_auto_d7fd61217390a8ee_fail_detecting_models_on_startup]
+  AC-REPEAT: [test_rel_auto_d7fd61217390a8ee_fail_detecting_models_on_startup]
+implementations:
+- framework: pytest
+  file: test.py
+  selector: REL-AUTO-D7FD61217390A8EE
+notes: V5 source binding migrated; runtime parity is not yet certified.
+preparation:
+  families: []
+  anchors: true
+  special_assets: false
+  d4_groups: []

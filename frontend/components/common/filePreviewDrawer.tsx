@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import {
@@ -10,9 +12,11 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import { Drawer, Modal, Spin, Button, Table } from "antd";
 import {
+  ArrowLeft,
   Download,
   Maximize2,
   Minimize2,
@@ -53,6 +57,12 @@ import {
   extractMarkdownHeadings,
   type MarkdownHeading,
 } from "@/components/common/markdownRenderer";
+import { RawStreamPreviewViewer } from "@/components/common/rawStreamPreviewViewer";
+import {
+  getFileExtension,
+  isOfficeDocumentMime,
+  isOfficeExtension,
+} from "@/lib/officePreview";
 import { formatFileSize } from "@/lib/utils";
 import log from "@/lib/logger";
 
@@ -81,6 +91,19 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
     !isLocalSource && "previewUrl" in props ? props.previewUrl : undefined;
   const providedDownloadUrl =
     !isLocalSource && "downloadUrl" in props ? props.downloadUrl : undefined;
+  // AIDP streams whatever AIDP decided to serve - the original bytes for
+  // docx/xlsx/pptx/pdf/txt and a PDF conversion for every other format - so
+  // the renderer is chosen by the viewer from the response, not here from the
+  // uploaded name. Every other remote source converts Office files to PDF
+  // first and keeps rendering them through the PDF viewer.
+  const rawStream =
+    !isLocalSource && "rawStream" in props && props.rawStream === true;
+  // AIDP documents open as a page-sized surface: the document is the whole
+  // task, so it gets the viewport and a back arrow instead of a side drawer.
+  const fullscreen = props.presentation === "fullscreen";
+  // Inline mode contributes only the preview surface; the surrounding page owns
+  // the chrome and shares the viewport with another panel.
+  const inline = props.presentation === "inline";
   const fileName =
     isLocalSource && localFile
       ? localFile.name
@@ -206,24 +229,23 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
     observerRef.current = null;
   }, []);
 
+  // Which renderer owns an Office document: the browser parses the original
+  // bytes, while the converted path and local files keep their existing
+  // behaviour (PDF viewer for remote files, upload hint for local ones).
+  const officeDetectedType: DetectedFileType = isLocalSource ? "office" : "pdf";
+
   const getDetectedFileType = useCallback((): DetectedFileType => {
-    const mime = providedFileType?.toLowerCase() || "";
+    if (rawStream) {
+      // The served format is only known after the response arrives, so the
+      // stream viewer picks the renderer from the served file name.
+      return "stream";
+    }
+
+    const mime = providedFileType?.split(";")[0]?.trim().toLowerCase() || "";
 
     if (mime === "application/pdf") return "pdf";
 
-    if (
-      mime === "application/msword" ||
-      mime ===
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
-      mime === "application/vnd.ms-excel" ||
-      mime ===
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
-      mime === "application/vnd.ms-powerpoint" ||
-      mime ===
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-    ) {
-      return isLocalSource ? "office" : "pdf";
-    }
+    if (isOfficeDocumentMime(mime)) return officeDetectedType;
 
     if (mime.startsWith("image/")) return "image";
 
@@ -231,26 +253,24 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
 
     if (mime === "text/csv") return "csv";
 
-    if (mime === "text/html") return "html";
+    const extension = getFileExtension(fileName);
+    if (mime === "text/html" || ["html", "htm"].includes(extension)) {
+      return "html";
+    }
 
     if (mime === "text/plain") return "text";
 
-    const extension = fileName.split(".").pop()?.toLowerCase() || "";
-
     if (extension === "pdf") return "pdf";
-    if (["doc", "docx", "xls", "xlsx", "ppt", "pptx"].includes(extension)) {
-      return isLocalSource ? "office" : "pdf";
-    }
+    if (isOfficeExtension(extension)) return officeDetectedType;
     if (["jpg", "jpeg", "png", "gif", "webp", "svg", "bmp"].includes(extension))
       return "image";
     if (["md", "markdown"].includes(extension)) return "markdown";
     if (extension === "csv") return "csv";
-    if (["html", "htm"].includes(extension)) return "html";
     if (["txt", "log", "json", "xml", "yaml", "yml"].includes(extension))
       return "text";
 
     return "unknown";
-  }, [providedFileType, fileName, isLocalSource]);
+  }, [providedFileType, fileName, officeDetectedType, rawStream]);
 
   const detectedFileType = getDetectedFileType();
 
@@ -690,7 +710,25 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
           return;
         }
 
-        let localPreviewUrl: string | null = null;
+        if (detectedFileType === "html") {
+          resetTextPreviewState();
+          if (isTooLargeToPreview) {
+            setLoading(false);
+            return;
+          }
+          const file =
+            localFile ??
+            (await fetchPreviewBlob(
+              providedPreviewUrl ||
+                storageService.getPreviewUrl(objectName, fileName),
+              signal
+            ));
+          const html = await decodeLocalTextFile(file);
+          if (cancelled) return;
+          setTextContent(html);
+          setLoading(false);
+          return;
+        }
 
         if (isLocalSource && localFile) {
           resetTextPreviewState();
@@ -702,14 +740,14 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
 
           if (
             isTooLargeToPreview &&
-            ["text", "markdown", "csv", "html"].includes(detectedFileType)
+            ["text", "markdown", "csv"].includes(detectedFileType)
           ) {
             setLoading(false);
             return;
           }
 
           if (detectedFileType === "image" || detectedFileType === "pdf") {
-            localPreviewUrl = URL.createObjectURL(localFile);
+            const localPreviewUrl = URL.createObjectURL(localFile);
             setPreviewUrl(localPreviewUrl);
             previewUrlRef.current = localPreviewUrl;
             setLoading(false);
@@ -729,13 +767,6 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
 
           if (detectedFileType === "markdown") {
             setTextContent(await decodeLocalTextFile(localFile));
-            setLoading(false);
-            return;
-          }
-
-          if (detectedFileType === "html") {
-            const html = await decodeLocalTextFile(localFile);
-            setTextContent(html);
             setLoading(false);
             return;
           }
@@ -760,7 +791,7 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
           providedPreviewUrl ||
           storageService.getPreviewUrl(objectName, fileName);
 
-        if (["markdown", "csv", "text", "html"].includes(detectedFileType)) {
+        if (["markdown", "csv", "text"].includes(detectedFileType)) {
           if (cancelled) return;
           textFetchSessionRef.current += 1;
           const sessionId = textFetchSessionRef.current;
@@ -999,6 +1030,17 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
     <PdfViewer url={previewUrl} fileName={fileName} />
   );
 
+  const renderStreamViewer = () => (
+    <RawStreamPreviewViewer
+      url={previewUrl}
+      loadOriginal={!isLocalSource ? props.loadOriginal : undefined}
+      pdfRenderer={!isLocalSource ? props.pdfRenderer : undefined}
+      fileName={fileName}
+      fileType={providedFileType}
+      onAccessError={handleKnowledgePreviewAccessError}
+    />
+  );
+
   const renderImageViewer = () => (
     <div className="h-full relative bg-gray-100">
       <div
@@ -1194,36 +1236,15 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
     </div>
   );
 
-  const renderHtmlViewer = () => {
-    return (
-      <div
-        className="h-full w-full overflow-auto bg-white"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          if (
-            !isLocalSource &&
-            el.scrollTop + el.clientHeight >=
-              el.scrollHeight - el.clientHeight * 0.5 &&
-            !isFetchingRef.current &&
-            (totalBytesRef.current === null ||
-              byteOffsetRef.current < totalBytesRef.current)
-          ) {
-            fetchNextTextChunk();
-          }
-        }}
-      >
-        <div
-          className="html-preview-content px-6 py-4"
-          dangerouslySetInnerHTML={{ __html: textContent }}
-        />
-        {loadingMore && (
-          <div className="flex justify-center py-4">
-            <Spin size="small" />
-          </div>
-        )}
-      </div>
-    );
-  };
+  const renderHtmlViewer = () => (
+    <iframe
+      className="block h-full w-full border-0 bg-white"
+      title={fileName}
+      sandbox=""
+      referrerPolicy="no-referrer"
+      srcDoc={`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer">${textContent}`}
+    />
+  );
 
   const renderCsvViewer = () => {
     if (csvRows.length === 0) {
@@ -1391,12 +1412,63 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
         return renderTextViewer();
       case "html":
         return renderHtmlViewer();
+      case "stream":
+        return renderStreamViewer();
       case "office":
         return renderUploadToPreview();
       default:
         return renderUnsupported();
     }
   };
+
+  // Inline presentation renders the preview surface only: no drawer, no
+  // portal, no header. The parent decides where the surface lives.
+  if (inline) {
+    if (!open) return null;
+    return (
+      <div
+        data-slot="inline-file-preview"
+        className="h-full min-h-0 w-full overflow-hidden"
+      >
+        {renderContent()}
+      </div>
+    );
+  }
+
+  // Full-screen presentation: the document owns the viewport and the back arrow
+  // returns to whatever opened it. It is portalled into `document.body` because
+  // ancestor transforms (the page transition animates the content) turn such an
+  // element into the containing block for `position: fixed`, which would leave
+  // the surface sized to the content area instead of the viewport. Every guard
+  // above (empty file, too large, load error) still applies, so both layouts
+  // show the same states.
+  if (fullscreen && open && typeof document !== "undefined") {
+    return createPortal(
+      <div className="fixed inset-0 z-[1100] flex flex-col bg-white">
+        <div className="flex flex-shrink-0 items-center gap-2 border-b border-gray-200 px-3 py-2">
+          <Button
+            type="text"
+            aria-label={t("common.back")}
+            title={t("common.back")}
+            icon={<ArrowLeft size={18} />}
+            onClick={onClose}
+          />
+          <div className="flex min-w-0 items-center">
+            <span className="truncate font-medium" title={fileName}>
+              {fileName}
+            </span>
+            {fileSize !== undefined && fileSize > 0 && (
+              <span className="ml-3 flex-shrink-0 text-sm font-normal text-gray-500">
+                {formatFileSize(fileSize)}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-hidden">{renderContent()}</div>
+      </div>,
+      document.body
+    );
+  }
 
   return (
     <Drawer
@@ -1428,13 +1500,17 @@ export function FilePreviewDrawer(props: Readonly<FilePreviewProps>) {
         </div>
       }
       extra={
-        <Button
-          type="primary"
-          icon={<Download size={14} />}
-          onClick={handleDownload}
-        >
-          {t("filePreview.download")}
-        </Button>
+        // AIDP documents stay in AIDP: previewing them is the whole feature,
+        // and the drawer has no Nexent-side copy to hand out.
+        rawStream ? undefined : (
+          <Button
+            type="primary"
+            icon={<Download size={14} />}
+            onClick={handleDownload}
+          >
+            {t("filePreview.download")}
+          </Button>
+        )
       }
     >
       <div className="flex h-full flex-col">

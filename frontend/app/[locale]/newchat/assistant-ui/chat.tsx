@@ -1,10 +1,12 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import type { FC, ReactNode } from "react";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Thread, type WelcomeSuggestion } from "./thread";
-import type { ChatMode } from "./composer";
+import type { ChatMode, ComposerInputTools } from "./composer";
 import { AgentLandingPage } from "./agent-landing";
 import type { Agent } from "@/types/agentConfig";
 import type {
@@ -19,6 +21,7 @@ export interface ChatProps {
   welcomeTitle?: string;
   welcomeSuggestions?: readonly WelcomeSuggestion[];
   conversationId?: number;
+  modelPreferenceConversationId?: number;
   isLoadingAgents?: boolean;
   selectedAgent: Agent | null;
   onAgentSelected?: (agent: Agent) => void;
@@ -30,12 +33,8 @@ export interface ChatProps {
   fallbackAgentName?: string;
   selectedModelId?: string;
   onModelChange?: (modelId: string) => void;
-  deepThinking?: boolean;
-  onDeepThinkingChange?: (enabled: boolean) => void;
-  thinkingEffort?: "low" | "medium" | "high";
-  onThinkingEffortChange?: (effort: "low" | "medium" | "high") => void;
   showConversationTitle?: boolean;
-  isDictationConfigured?: boolean;
+  inputTools?: ComposerInputTools;
   knowledgeScope?: ConversationKnowledgeScope | null;
   knowledgePreview?: KnowledgeScopeEffectivePreview | null;
   knowledgeCapabilities?: KnowledgeCapabilities | null;
@@ -52,9 +51,10 @@ export interface ChatProps {
   interactionContent?: ReactNode;
   readOnlyReason?: string;
   landingContent?: ReactNode;
+  /** Opt into the redesigned NewChat presentation. */
+  newChatDesign?: boolean;
   workbenchPresentation?: import("@/features/workbench/types").WorkbenchComposerPresentation;
   workbenchResources?: import("@/features/workbench/types").WorkbenchResourceControls;
-  onRemoveWorkbenchSkill?: (skillId: number) => void;
   onOpenWorkbenchSkillPicker?: () => void;
 }
 
@@ -78,23 +78,20 @@ export const Chat: FC<ChatProps> = ({
   welcomeTitle,
   welcomeSuggestions,
   conversationId,
+  modelPreferenceConversationId,
   isLoadingAgents = false,
   selectedAgent,
   onAgentSelected,
   onBack,
   chatMode = "execution",
-  onChatModeChange = () => undefined,
+  onChatModeChange,
   showModelSelector = true,
   modelSelectionScope = "agent",
   fallbackAgentName = "Nexent Workbench",
   selectedModelId,
   onModelChange,
-  deepThinking,
-  onDeepThinkingChange,
-  thinkingEffort,
-  onThinkingEffortChange,
   showConversationTitle = true,
-  isDictationConfigured = false,
+  inputTools,
   knowledgeScope = null,
   knowledgePreview = null,
   knowledgeCapabilities = null,
@@ -108,9 +105,9 @@ export const Chat: FC<ChatProps> = ({
   interactionContent,
   readOnlyReason,
   landingContent,
+  newChatDesign = false,
   workbenchPresentation,
   workbenchResources,
-  onRemoveWorkbenchSkill,
   onOpenWorkbenchSkillPicker,
 }) => {
   const handleSelectAgent = useCallback(
@@ -134,7 +131,7 @@ export const Chat: FC<ChatProps> = ({
   );
 
   if (!selectedAgent) {
-    if (isLoadingAgents) {
+    if (isLoadingAgents && !workbenchPresentation && !landingContent) {
       return <AgentsLoadingState />;
     }
     if (workbenchPresentation || landingContent) {
@@ -143,18 +140,16 @@ export const Chat: FC<ChatProps> = ({
           agent={workbenchPlaceholderAgent}
           generatedTitle={generatedTitle}
           conversationId={conversationId}
+          modelPreferenceConversationId={modelPreferenceConversationId}
+          newChatDesign={newChatDesign}
           welcomeContent={landingContent}
           selectedModelId={selectedModelId}
           onModelChange={onModelChange}
-          deepThinking={deepThinking}
-          onDeepThinkingChange={onDeepThinkingChange}
-          thinkingEffort={thinkingEffort}
-          onThinkingEffortChange={onThinkingEffortChange}
           showModelSelector={showModelSelector}
           modelSelectionScope={modelSelectionScope}
           chatMode={chatMode}
           onChatModeChange={onChatModeChange}
-          isDictationConfigured={isDictationConfigured}
+          inputTools={inputTools}
           readOnly={readOnly}
           readOnlyReason={readOnlyReason}
           interactionContent={interactionContent}
@@ -162,7 +157,6 @@ export const Chat: FC<ChatProps> = ({
           workbenchPresentation={workbenchPresentation}
           workbenchResources={workbenchResources}
           onOpenWorkbenchSkillPicker={onOpenWorkbenchSkillPicker}
-          onRemoveWorkbenchSkill={onRemoveWorkbenchSkill}
           skillFiles={skillFiles}
           knowledgeScope={knowledgeScope}
           knowledgePreview={knowledgePreview}
@@ -185,6 +179,8 @@ export const Chat: FC<ChatProps> = ({
       welcomeTitle={welcomeTitle}
       welcomeSuggestions={welcomeSuggestions}
       conversationId={conversationId}
+      modelPreferenceConversationId={modelPreferenceConversationId}
+      newChatDesign={newChatDesign}
       onBack={onBack}
       chatMode={chatMode}
       onChatModeChange={onChatModeChange}
@@ -192,12 +188,8 @@ export const Chat: FC<ChatProps> = ({
       modelSelectionScope={modelSelectionScope}
       selectedModelId={selectedModelId}
       onModelChange={onModelChange}
-      deepThinking={deepThinking}
-      onDeepThinkingChange={onDeepThinkingChange}
-      thinkingEffort={thinkingEffort}
-      onThinkingEffortChange={onThinkingEffortChange}
       showConversationTitle={showConversationTitle}
-      isDictationConfigured={isDictationConfigured}
+      inputTools={inputTools}
       knowledgeScope={knowledgeScope}
       knowledgePreview={knowledgePreview}
       knowledgeCapabilities={knowledgeCapabilities}
@@ -212,7 +204,6 @@ export const Chat: FC<ChatProps> = ({
       readOnlyReason={readOnlyReason}
       workbenchPresentation={workbenchPresentation}
       workbenchResources={workbenchResources}
-      onRemoveWorkbenchSkill={onRemoveWorkbenchSkill}
       onOpenWorkbenchSkillPicker={onOpenWorkbenchSkillPicker}
     />
   );

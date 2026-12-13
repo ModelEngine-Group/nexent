@@ -9,7 +9,7 @@ Nexent 将 Web、配置管理、智能体运行、MCP、北向接口和数据处
 Nexent 的软件架构遵循分层设计原则，从上到下分为以下几个核心层次：
 
 ### 🌐 前端层（Frontend Layer）
-- **技术栈**：Next.js + React + TypeScript
+- **技术栈** — React、React Router 和 TypeScript。Vite 构建前端，Nginx 提供静态资源。
 - **功能**：智能体生成与配置、问答交互、资源管理和多模态文件上传
 - **特性**：响应式设计、SSE 流式结果、WebSocket 语音通信和国际化（i18n）
 
@@ -142,7 +142,7 @@ Nexent 的软件架构遵循分层设计原则，从上到下分为以下几个�
 ├── 分块与处理
 │   ├── 语义分块算法
 │   ├── Celery 批量处理
-│   └── Ray 分布式计算
+│   └── Celery prefork 解析子进程
 ├── 向量化与索引
 │   ├── Embedding 生成
 │   ├── Elasticsearch 索引
@@ -191,7 +191,7 @@ Nexent 的软件架构遵循分层设计原则，从上到下分为以下几个�
 ### ⚡ 异步处理架构
 - **基础框架**：基于 asyncio 的高性能异步处理
 - **任务队列**：Celery + Redis 分布式任务执行
-- **计算框架**：Ray 用于数据处理中的分布式计算
+- **计算框架**：Celery prefork 用于隔离数据处理模型
 - **流式处理**：Server-Sent Events（SSE）实现实时流式响应
 - **并发控制**：线程安全的并发处理机制
 
@@ -209,7 +209,7 @@ Nexent 的软件架构遵循分层设计原则，从上到下分为以下几个�
 ├── nexent-data-process (5012)
 │   └── 文档处理、向量化、Celery 工作者
 ├── nexent-web (3000)
-│   └── 前端 Next.js 应用
+│   └── Nginx 提供静态页面并转发浏览器 API 请求
 ├── nexent-sandbox（按运行策略创建）
 │   └── 隔离执行模型生成的代码和 Skill 脚本
 └── 可选服务
@@ -255,7 +255,7 @@ Docker Compose 编排：
 
 ### 📥 用户请求流
 ```
-用户输入 → Web 前端 → nexent-config 或 nexent-northbound
+用户输入 → React 前端 → Nginx → Gateway → 业务接口
     → App 层校验 → Service 层编排
     → 数据访问（Database 层）→ PostgreSQL/Elasticsearch/Redis/MinIO
 ```

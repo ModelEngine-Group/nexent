@@ -32,7 +32,6 @@ backend/
 │   ├── a2a_server_app.py        # A2A 服务端 API（本地 Agent 发布为 A2A）
 │   ├── northbound_app.py / northbound_base_app.py / northbound_knowledge_app.py  # 北向开放 API（/nb/v1、/nb/a2a）
 │   ├── skill_app.py             # 技能管理与 NL2Skill API
-│   ├── prompt_template_app.py   # 提示词模板管理 API
 │   ├── agent_repository_app.py / skill_repository_app.py  # Agent/技能市场仓库 API
 │   ├── agent_evaluation_app.py / evaluation_set_app.py / evaluator_app.py  # 评测 API
 │   ├── agent_automation_app.py  # 智能体自动化定时任务 API
@@ -82,11 +81,12 @@ backend/
 │   └── ...
 ├── consts/                       # 常量定义（const.py 环境变量唯一来源 / model.py）
 ├── prompts/                      # 提示词模板
-├── config_service.py             # 编辑态服务入口
-├── runtime_service.py            # 运行态服务入口
-├── northbound_service.py         # 北向开放 API 服务入口（端口 5013）
-├── data_process_service.py       # 数据处理服务入口
-├── mcp_service.py                # MCP 服务入口
+├── http/
+│   ├── gateway_service.py
+│   ├── config_service.py
+│   ├── runtime_service.py
+│   ├── data_process_service.py
+│   └── mcp_service.py
 └── pyproject.toml                # Python 依赖（uv 管理，uv sync 安装）
 ```
 
@@ -181,14 +181,14 @@ backend/
 sequenceDiagram
     autonumber
     participant U as 用户
-    participant F as 前端 Next.js
+    participant F as React 前端
     participant A as 应用层 apps
     participant S as 服务层 services
     participant G as 智能体层 agents 与 SDK
     participant D as 数据层 database
 
     U->>F: 发起操作或提问
-    F->>A: HTTP 请求（网关前缀 /api）
+    F->>A: 通过 Nginx 和 Gateway 发送浏览器 API 请求（/api）
     A->>A: 参数校验、鉴权与租户隔离
     A->>S: 调用业务逻辑
     S->>D: 读写业务数据
@@ -223,16 +223,18 @@ sequenceDiagram
 ```bash
 cd backend
 uv sync --extra data-process --extra test
-uv pip install -e "../sdk[dev]"
 ```
 
 ### 服务启动
+
+在仓库根目录执行以下命令。
 ```bash
-cd backend
-python data_process_service.py   # 数据处理服务
-python config_service.py         # 编辑态服务
-python runtime_service.py        # 运行态服务
-python mcp_service.py            # MCP服务
+export PYTHONPATH="$PWD/backend"
+python -m backend.http.gateway_service
+python -m backend.http.data_process_service   # 数据处理服务
+python -m backend.http.config_service         # 编辑态服务
+python -m backend.http.runtime_service        # 运行态服务
+python -m backend.http.mcp_service            # MCP服务
 ```
 
 ## 性能和可扩展性

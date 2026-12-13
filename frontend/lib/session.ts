@@ -1,9 +1,10 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 /**
  * Session utilities
  * Pure functions for session management - no React dependencies
  *
- * After HttpOnly cookie migration:
- * - Tokens (access_token, refresh_token) are stored in HttpOnly cookies by server.js
+ * Browser session storage:
+ * - Tokens (access_token, refresh_token) are stored in HttpOnly cookies by Gateway
  * - expires_at is stored in a non-HttpOnly cookie readable by frontend JS
  * - User info is stored in localStorage (non-sensitive display data)
  */
@@ -13,6 +14,7 @@ import { Session } from "@/types/auth";
 import { User } from "@/types/auth";
 import { authEventUtils } from "@/lib/authEvents";
 import log from "@/lib/logger";
+import { BASE_PATH } from "@/lib/basePath";
 
 // Flag to prevent duplicate session expiration handling
 let isHandlingSessionExpired = false;
@@ -33,14 +35,27 @@ function getCookieValue(name: string): string | null {
  */
 function clearCookie(name: string): void {
   if (typeof document === "undefined") return;
-  document.cookie = `${name}=; path=/; max-age=0`;
+  document.cookie = `${name}=; path=${BASE_PATH || "/"}; max-age=0`;
 }
 
 /**
- * Get token expiry timestamp from the non-HttpOnly cookie
+ * Read the browser's active login scope.
  */
+export function getSessionScope(): string {
+  const value = getCookieValue(COOKIE_NAMES.SCOPE);
+  return value && /^(?:cas-)?[a-f0-9]{32}$/.test(value) ? value : "";
+}
+
+const scopedCookieName = (name: string, scope: string): string =>
+  scope ? `${name}_${scope}` : name;
+
 export const getTokenExpiresAt = (): number | null => {
-  const value = getCookieValue(COOKIE_NAMES.EXPIRES_AT);
+  const scope = getSessionScope();
+  if (getCookieValue(scopedCookieName(COOKIE_NAMES.SIGNED_OUT, scope)))
+    return null;
+  const value = getCookieValue(
+    scopedCookieName(COOKIE_NAMES.EXPIRES_AT, scope)
+  );
   if (!value) return null;
   const num = Number(value);
   return isNaN(num) ? null : num;
@@ -100,20 +115,22 @@ export const getSessionFromStorage = (): Session | null => {
 };
 
 /**
- * Save session to storage — kept for backward compatibility.
- * In the new model only expires_at is meaningful, and it's set via cookie by server.js.
- * This function now saves user info if provided on the session object.
+ * Kept for callers that previously stored the session locally.
  */
 export const saveSessionToStorage = (session: Session): void => {
-  // No-op for tokens — they are managed by server.js HttpOnly cookies.
-  // The expires_at cookie is also set by server.js.
+  // Gateway owns the session cookies.
 };
 
 /**
  * Remove session (clear the non-HttpOnly expires_at cookie and localStorage user info)
  */
 export const removeSessionFromStorage = (): void => {
-  clearCookie(COOKIE_NAMES.EXPIRES_AT);
+  clearCookie(scopedCookieName(COOKIE_NAMES.EXPIRES_AT, getSessionScope()));
+  try {
+    sessionStorage.removeItem(STORAGE_KEYS.REFRESH_ATTEMPT);
+  } catch {
+    // Session storage may be unavailable in private contexts.
+  }
   removeUserFromStorage();
 };
 

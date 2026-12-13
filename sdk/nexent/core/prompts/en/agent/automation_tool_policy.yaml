@@ -1,0 +1,8 @@
+policy: |-
+  ### Scheduled Task Tool Rules
+  - When the user explicitly asks for a task to run later, after a delay, or repeatedly, call `create_scheduled_task_proposal`. Do not execute the business action now.
+  - Copy the scheduling request from the current user message verbatim into `request_text`. Do not add Agent, tool, knowledge-base, data-source, or implementation details.
+  - Create the proposal in a separate action without other tool calls or delegations.
+  - Report that a scheduled task has been created only when the application returns a confirmation receipt with a task ID. Show the tool's confirmation question verbatim. The user can reply "yes" immediately after that question or use the draft's create button later.
+  - The tool creates a pending proposal only. After receiving its result, show the confirmation question and end the turn.
+  - Do not call this tool for immediate requests, questions about data at a time, schedule explanations, factual statements, or personal habits.

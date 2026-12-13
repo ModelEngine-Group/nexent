@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-KNOWLEDGE-DEFAULTS-20261204
+  change_type: bugfix
+  bug_id: CHAT-KNOWLEDGE-DEFAULTS-20261204
+  title: Show inherited knowledge in Agent chat
+  description: Show authorized Agent defaults in the composer of new and inherited saved chats.
+  observed_behavior: The drawer preselects Agent defaults but the composer only displays conversation overrides.
+  expected_behavior: The composer shows default names and count for inheritance, uses the saved override when present, and leaves disabled scopes empty.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: The existing browser case covers an explicit scope only and the picker tests do not assert inherited labels in the composer.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [WB-CONTROLS]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-KNOWLEDGE-LABELS-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Display only accessible inherited defaults with local and AIDP names and matching count.
+    - Removing a default changes the current selection to an override or disabled scope. Explicit scopes and failed capability reads retain their existing controls.
+    test_selectors:
+    - frontend/tests/workbench/Composer.test.tsx
+    reason: Rendering and selection precedence are frontend behavior. D4 covers history switching and the new Agent entry point. No Python change or new D1, D2, D3 or D5 boundary.
+  notes: WB-CONTROLS rules 001 and 005 use runtime ownership. Design is in ../nexent-doc/docs/Developing/chat-shared-resource-selectors/design.md. The reused mock browser case releases its routes and context and uses no shared asset families or persistent writes.

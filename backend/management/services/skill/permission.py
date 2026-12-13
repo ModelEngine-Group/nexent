@@ -1,0 +1,90 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+"""Skill visibility, editing and access-change policy."""
+
+from typing import Any, Dict, Optional
+
+from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT
+from contracts.errors.exceptions import ForbiddenError
+from infrastructure.workbench_skill_execution import (
+    _to_group_id_set as _to_group_id_set,
+    can_view_skill as can_view_skill,
+    resolve_skill_permission as resolve_skill_permission,
+)
+from contracts.roles import has_any_role, roles_from_record
+from management.db.identity.group import query_group_ids_by_user
+from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.utils.serialization import convert_list_to_string
+
+_SKILL_ACCESS_UPDATE_FORBIDDEN_MESSAGE = "Not authorized to update skill access"
+
+
+def _apply_default_skill_permission_fields(
+    skill_data: Dict[str, Any],
+    user_id: Optional[str],
+) -> None:
+    """Default user-created skills to the creator's groups with edit permission."""
+    if not user_id:
+        return
+    if skill_data.get("group_ids") is None:
+        skill_data["group_ids"] = convert_list_to_string(
+            query_group_ids_by_user(user_id)
+        )
+    if not skill_data.get("ingroup_permission"):
+        skill_data["ingroup_permission"] = PERMISSION_EDIT
+
+
+def _get_user_role(user_id: Optional[str]) -> str:
+    if not user_id:
+        return "USER"
+    user_tenant = get_user_tenant_by_user_id(user_id)
+    if not user_tenant:
+        return "USER"
+    return roles_from_record(user_tenant)
+
+
+def _can_edit_skill(skill: Dict[str, Any], user_id: Optional[str]) -> bool:
+    if not user_id:
+        return False
+    user_role = _get_user_role(user_id)
+    user_group_ids = set(query_group_ids_by_user(user_id) or [])
+    return (
+        resolve_skill_permission(
+            skill=skill,
+            user_id=user_id,
+            user_role=user_role,
+            user_group_ids=user_group_ids,
+        )
+        == PERMISSION_EDIT
+    )
+
+
+def _can_manage_skill_access(skill: Dict[str, Any], user_id: Optional[str]) -> bool:
+    if not user_id:
+        return False
+    return str(skill.get("created_by")) == str(user_id) or has_any_role(
+        _get_user_role(user_id), CAN_EDIT_ALL_USER_ROLES
+    )
+
+
+def _has_skill_access_changes(
+    existing: Dict[str, Any], skill_data: Dict[str, Any]
+) -> bool:
+    if "group_ids" in skill_data and _to_group_id_set(
+        skill_data.get("group_ids")
+    ) != _to_group_id_set(existing.get("group_ids")):
+        return True
+    return "ingroup_permission" in skill_data and skill_data.get(
+        "ingroup_permission"
+    ) != existing.get("ingroup_permission")
+
+
+def _validate_skill_access_update(
+    existing: Dict[str, Any], skill_data: Dict[str, Any], user_id: Optional[str]
+) -> None:
+    if (
+        user_id
+        and _has_skill_access_changes(existing, skill_data)
+        and not _can_manage_skill_access(existing, user_id)
+    ):
+        raise ForbiddenError(_SKILL_ACCESS_UPDATE_FORBIDDEN_MESSAGE)

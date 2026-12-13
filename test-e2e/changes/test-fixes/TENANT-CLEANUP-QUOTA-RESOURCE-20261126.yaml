@@ -1,0 +1,87 @@
+schema_version: '1.0'
+change:
+  change_id: TENANT-CLEANUP-QUOTA-RESOURCE-20261126
+  change_type: test-fix
+  title: Repair tenant cleanup, quota capacity and resource-journey assets from the November 23 deployment run
+  description: >-
+    Repair the remaining non-evaluation failures collected from the
+    deployment-2026-11-23T032234 batch (b-9eb721cfd725159ed7). The isolated
+    identity registry declared only status 200 for user cleanup while the
+    helper accepts 400/404; API-042 requested a hard quota equal to the whole
+    platform capacity and the backend correctly rejected it with 409
+    PlatformCapacityExceeded; the document tag projection case calls
+    create_knowledge_record in-process without starting the system
+    configuration runtime required by knowledge-limit enforcement since
+    #4350; the D4 tenant sidebar renders a paginated window and
+    selectTenant could not reveal tenants beyond page one; and the isolated
+    evaluation producer now records the backend error_message when a run
+    reaches a failed terminal state.
+  affected_features:
+    existing: [F-024, F-027, F-030, F-177, V5-PW-RESOURCE-01, V5-PW-RESOURCE-04]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [API-037, API-038, API-042, API-043, API-046, API-047, API-AUTO-D884367419919B0D, API-AUTO-357B84F01BA6D321, PW-RESOURCE-01, PW-RESOURCE-04, AGT-059, AGT-062, AGT-063, API-140, API-019, API-023, API-024, API-025]
+    added: []
+    modified: [API-037, API-038, API-042, API-043, API-046, API-047, API-AUTO-D884367419919B0D, API-AUTO-357B84F01BA6D321, PW-RESOURCE-01, PW-RESOURCE-04, AGT-059, API-024, API-025]
+    retired: []
+  traditional_ut:
+    decision: exempt
+    behaviors: []
+    reason: >-
+      Every edit lives under test-e2e (asset factories, case scripts, D4 page
+      objects and change records); no product code changed, so no traditional
+      UT set applies.
+  notes: >-
+    Product findings recorded here for the separate bug workflow, intentionally
+    not fixed in this test-asset branch. (1) DELETE /api/tenants/{id} returned
+    500 {"message": "Failed to delete tenant"} across the November 23 batch for
+    existing and non-existent tenant ids; the endpoint's catch-all in
+    backend/management/api/identity/tenant.py maps
+    RuntimeServiceUnavailableError raised by deactivate_tenant_models through
+    the generic Exception arm to 500 where a 503 with the real cause is
+    expected. On the verified develop stack the endpoint no longer 500s.
+    (2) The delete-confirmation modal gives no visible feedback when the delete
+    request fails (PW-RESOURCE-01 failure.png). (3) After a successful SU
+    tenant delete (200), GET /api/tenants/{id} returns 200 with a placeholder
+    "Unnamed Tenant" because get_tenant_info auto-backfills the TENANT_NAME
+    config; a deleted tenant is therefore readable again and the
+    post-deletion invisibility assertions of API-024 correctly fail until the
+    product stops resurrecting deleted tenants on read. The second DELETE
+    after the read-backfill returns 404. (4) Since #4337 an evaluation run
+    executes only with at least one PUBLISHED evaluator; AGT-059 and the
+    evaluation preparation factory now create or reuse a retained deterministic
+    code evaluator (published evaluators cannot be deleted, so it is reused by
+    the stable name local-eval-evaluator) and pass evaluator_ids at run
+    creation. (5) Since #4280 only super administrators may delete tenants;
+    API-024/API-025 now exercise the cascade delete through the super_admin
+    anchor while tenant creation stays with the tenant admin. (6) The isolated
+    users registry cleanup allowed_statuses now matches delete_isolated_user
+    (200/400/404). (7) API-042 clamps the requested hard limit to the
+    overview's remaining_allocatable_bytes, keeps 1 TB when no platform
+    capacity is configured (the backend skips the ceiling check), and skips
+    when less than 1 MB remains. (8) API-AUTO-357B84F01BA6D321 loads the
+    one-shot system configuration snapshot before its in-process knowledge
+    insert. (9) ResourcePage walks the tenant sidebar pagination for
+    selectTenant and deleteTenant, scoped to the sidebar container.
+    AGT-062/AGT-063/API-140 stay unmodified and unblock automatically once the
+    evaluation producer completes. Execution evidence for the repaired
+    selectors must come from a full-stack Daily run; static validation alone is
+    not execution proof.
+    Verified 2026-11-26/27 on the local develop deployment (gateway 5013,
+    frontend 3000) at revision f813a5174 plus this change, through
+    run_cases.py targeted execution with machine-local anchors: PASS API-042,
+    API-AUTO-357B84F01BA6D321, API-037, API-038, API-043, API-046, API-047,
+    API-AUTO-D884367419919B0D, AGT-062, AGT-063, API-140 (anchored completed
+    run), API-019, API-023, API-025, PW-RESOURCE-04, PW-RESOURCE-01;
+    FAIL API-024 solely on the post-deletion visibility assertion recorded as
+    product finding (3) above. Prepared assets (evaluation run, isolated
+    tenants, D4 shared assets) and their cleanups completed; the retained
+    published evaluator and the anchored run stay as intentional machine-local
+    fixtures. Machine-local prerequisites that made this verification possible
+    and must not enter Git: config/users.yaml anchor identities,
+    config/models.yaml judge model, secrets.env values, daily.env
+    container-reachable hosts, environment.yaml base_url on localhost (the
+    frontend session cookie is Secure-scoped and Chromium only attaches it on
+    localhost, not 127.0.0.1), and the features block.

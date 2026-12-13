@@ -1,6 +1,9 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import {
+  createElement,
   useCallback,
   useEffect,
   useRef,
@@ -10,23 +13,28 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Modal, Spin, Switch, Tag } from "antd";
+import { App, Button, Spin, Tag, Tooltip } from "antd";
 import {
-  ArrowLeft,
-  GitBranch,
   History,
-  Maximize2,
-  Minimize2,
-  Pencil,
   RefreshCw,
   Sparkles,
+  ArrowLeft,
+  Tag as TagIcon,
   X,
 } from "lucide-react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 
 import AgentConfig from "./agent-config";
+import AgentAvatar from "../components/agent-avatar";
+import { getAgentIcon } from "@/lib/chat/agentIconUtils";
+import { AgentCreationGuide } from "./components/agent-creation-guide";
+import {
+  agentCreationGuideKey,
+  canStartAgentCreationGuide,
+} from "@/lib/agentCreationGuide";
 import AgentVersion from "../agent-version";
 import AgentDebugPanel from "./components/debug/agent-debug";
+import { AgentEditorSplit } from "./components/agent-editor-split";
 import {
   Nl2AgentChatPanel,
   type Nl2AgentChatPanelHandle,
@@ -39,11 +47,14 @@ import {
 import { useAgentStore } from "@/stores/agentStore";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAgentInfo } from "@/hooks/agent/useAgentInfo";
+import { useAgentEditorDraft } from "@/hooks/agent/useAgentEditorDraft";
+import { draftLoadErrorMessage } from "./draftLoadErrorMessage";
 import { useAgentVersionDetail } from "@/hooks/agent/useAgentVersionDetail";
-import { useAgentVersionList } from "@/hooks/agent/useAgentVersionList";
 import { searchAgentInfo } from "@/services/agentConfigService";
-import { buildAgentUsageGuidePath } from "@/lib/agentUsageGuide";
+import type { Agent } from "@/types/agentConfig";
 import log from "@/lib/logger";
+import { canReturnToAgentEditorReferrer } from "@/lib/agentEditorNavigation";
+import { formatAgentVersion } from "@/lib/agentVersionLabel";
 import type {
   Nl2AgentDraftField,
   Nl2AgentStateEvent,
@@ -58,14 +69,8 @@ function resolveDraftFocusTarget(
   ) {
     return { section: "conversation_guide" };
   }
-  if (updatedFields.includes("few_shots_prompt")) {
-    return { section: "role_model", promptTab: "few-shots" };
-  }
-  if (updatedFields.includes("constraint_prompt")) {
-    return { section: "role_model", promptTab: "constraint" };
-  }
-  if (updatedFields.includes("duty_prompt")) {
-    return { section: "role_model", promptTab: "duty" };
+  if (updatedFields.includes("prompt")) {
+    return { section: "role_model" };
   }
   if (updatedFields.includes("name") || updatedFields.includes("description")) {
     return { section: "display_info" };
@@ -75,60 +80,112 @@ function resolveDraftFocusTarget(
 
 interface PanelCardProps {
   title: string;
+  titleSuffix?: ReactNode;
   children: ReactNode;
   className?: string;
+  headerClassName?: string;
   leftAction?: ReactNode;
   rightAction?: ReactNode;
   icon?: ReactNode;
   panelRef?: Ref<HTMLElement>;
+  frameless?: boolean;
+  showHeader?: boolean;
+  headerTestId?: string;
 }
 
 function PanelCard({
   title,
+  titleSuffix,
   children,
   className = "",
+  headerClassName = "",
   leftAction,
   rightAction,
   icon,
   panelRef,
+  frameless = false,
+  showHeader = true,
+  headerTestId,
 }: PanelCardProps) {
   return (
     <section
       ref={panelRef}
-      className={`flex min-h-0 flex-col overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm ${className}`}
+      className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${frameless ? "bg-[var(--navigation-surface)]" : "border-l border-[#dfdfdf] bg-white"} ${className}`}
     >
-      <div className="flex min-h-12 shrink-0 items-center justify-between border-b border-gray-200 px-4">
-        <div className="flex items-center gap-2">
-          {icon}
-          <h3 className="text-base font-medium text-gray-900">{title}</h3>
-          {leftAction}
+      {showHeader && (
+        <div
+          data-testid={headerTestId}
+          className={`flex min-h-12 shrink-0 items-center justify-between border-b border-gray-200 px-4 ${headerClassName}`}
+        >
+          <div className="flex min-w-0 max-w-full items-center gap-2">
+            <div
+              className={
+                headerTestId === "agent-config-page-tabs"
+                  ? "flex h-10 min-w-[140px] items-center gap-2 rounded-lg bg-white px-3 [font-family:'HarmonyOS_Sans_SC',sans-serif]"
+                  : "flex min-w-0 items-center gap-2"
+              }
+            >
+              {headerTestId === "agent-config-page-tabs" && leftAction}
+              {icon}
+              <h3
+                title={title}
+                className="min-w-0 truncate text-sm font-normal leading-[22px] text-[#191919]"
+              >
+                {title}
+              </h3>
+              {headerTestId !== "agent-config-page-tabs" && leftAction}
+            </div>
+            {titleSuffix}
+          </div>
+          {rightAction}
         </div>
-        {rightAction}
-      </div>
+      )}
       {children}
     </section>
   );
 }
 
-function AgentSetupContent() {
+function AgentSetupContent({
+  agentInfo,
+  refetchAgentInfo,
+  onBack,
+  onManageVersions,
+}: {
+  agentInfo: Agent | null;
+  refetchAgentInfo: () => Promise<Agent | null>;
+  onBack: () => void;
+  onManageVersions: () => void;
+}) {
   const { t } = useTranslation("common");
-  const router = useRouter();
-  const { agentId, locale: routeLocale } = useParams<{
-    agentId: string;
-    locale: string;
-  }>();
-  const locale = routeLocale || "en";
+  const searchParams = useSearchParams();
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const { agentId } = useParams<{ agentId: string }>();
   const queryClient = useQueryClient();
   const snapshotRefreshQueue = useRef<Promise<boolean>>(Promise.resolve(true));
   const nl2AgentChatPanelRef = useRef<Nl2AgentChatPanelHandle>(null);
   const actionAreaRef = useRef<HTMLDivElement>(null);
   const [isGenerationVisible, setIsGenerationVisible] = useState(true);
   const [isDebugVisible, setIsDebugVisible] = useState(false);
+  const [isPublicationVisible, setIsPublicationVisible] = useState(false);
   const [isCompareMode, setIsCompareMode] = useState(false);
   const [isDebugFullscreen, setIsDebugFullscreen] = useState(false);
-  const [isShowVersionManagePanel, setIsShowVersionManagePanel] =
-    useState(false);
+  const generationBeforeFullscreen = useRef<boolean | null>(null);
+  const restoreDebugLayout = () => {
+    if (generationBeforeFullscreen.current !== null) {
+      setIsGenerationVisible(generationBeforeFullscreen.current);
+      generationBeforeFullscreen.current = null;
+    }
+    setIsDebugFullscreen(false);
+  };
+  const closeDebug = () => {
+    restoreDebugLayout();
+    setIsDebugVisible(false);
+  };
   const currentAgentId = useAgentStore((state) => state.currentAgentId);
+  const draftIconUrl = useAgentStore((state) => state.editedAgent?.icon_url);
+  const draftDescription = useAgentStore(
+    (state) => state.editedAgent?.description
+  );
   const resetAgentStore = useAgentStore((state) => state.reset);
   const { user } = useAuthorizationContext();
   const tenantId = user?.tenantId ?? null;
@@ -138,14 +195,23 @@ function AgentSetupContent() {
     Number.isInteger(requestedAgentId) &&
     requestedAgentId > 0 &&
     requestedAgentId !== currentAgentId;
-  const { agentInfo, refetch: refetchAgentInfo } = useAgentInfo(currentAgentId);
-  const { total } = useAgentVersionList(currentAgentId);
-  const shouldFetchVersionDetail = !isRequestedAgentLoading && total > 0;
+  const currentVersionNo =
+    Number(agentInfo?.id) === currentAgentId
+      ? (agentInfo?.current_version_no ?? 0)
+      : 0;
+  const shouldFetchVersionDetail =
+    !isRequestedAgentLoading && currentVersionNo > 0;
   const { agentVersionDetail } = useAgentVersionDetail(
     currentAgentId,
-    agentInfo?.current_version_no ?? null,
+    currentVersionNo || null,
     shouldFetchVersionDetail
   );
+  const currentVersionDisplay = shouldFetchVersionDetail
+    ? formatAgentVersion(currentVersionNo, agentVersionDetail?.version.version_name)
+    : null;
+  const currentVersionLabel = currentVersionDisplay
+    ? `${t("agent.version.current")}: ${currentVersionDisplay}`
+    : undefined;
   const permissionReadOnly = useAgentStore((state) => state.isReadOnly);
   const {
     agentId: flowAgentId,
@@ -171,6 +237,17 @@ function AgentSetupContent() {
     (isFormLocked || isComposerDisabled);
   const showOptimizationSuggestions =
     !isRequestedAgentLoading && !isNl2AgentUnavailable;
+  const showCreationGuide = canStartAgentCreationGuide({
+    creationEntry: searchParams.get("onboarding") === "1",
+    ready:
+      !isRequestedAgentLoading &&
+      currentAgentId === requestedAgentId &&
+      isGenerationVisible &&
+      !isDebugVisible,
+    readOnly: permissionReadOnly,
+    tenantId,
+    userId: user?.id,
+  });
 
   useEffect(() => {
     resetFlow(currentAgentId);
@@ -228,7 +305,7 @@ function AgentSetupContent() {
         });
       return snapshotRefreshQueue.current;
     },
-    [requestConfigFocus]
+    [queryClient, requestConfigFocus]
   );
 
   const synchronizeCompletion = useCallback(
@@ -243,6 +320,7 @@ function AgentSetupContent() {
 
   const handleStateEvent = useCallback(
     (event: Nl2AgentStateEvent) => {
+      if (event.event === "resource_retrieval_progress") return;
       if (event.event === "prompt_generation_failed") {
         markPromptGenerationFailed(event.agent_id, event.failed_fields);
         return;
@@ -251,6 +329,9 @@ function AgentSetupContent() {
         markGenerationCompleted(event.agent_id);
         synchronizeCompletion(event.agent_id);
         return;
+      }
+      if (event.updated_fields.includes("tags")) {
+        void queryClient.invalidateQueries({ queryKey: ["resourceTagAssignments", "agent"] });
       }
       void enqueueSnapshotRefresh(
         event.agent_id,
@@ -261,6 +342,7 @@ function AgentSetupContent() {
       enqueueSnapshotRefresh,
       markGenerationCompleted,
       markPromptGenerationFailed,
+      queryClient,
       synchronizeCompletion,
     ]
   );
@@ -280,7 +362,7 @@ function AgentSetupContent() {
     if (currentAgentId !== null) synchronizeCompletion(currentAgentId);
   }, [currentAgentId, synchronizeCompletion]);
 
-  const handleAgentPublished = useCallback(() => {
+  const handleAgentPublished = () => {
     if (currentAgentId === null) return;
 
     void Promise.all([
@@ -294,219 +376,253 @@ function AgentSetupContent() {
         error,
       });
     });
-    router.push(buildAgentUsageGuidePath(locale, currentAgentId));
-  }, [currentAgentId, locale, queryClient, refetchAgentInfo, router]);
+    closeDebug();
+    setIsGenerationVisible(false);
+    setIsPublicationVisible(true);
+  };
 
   return (
-    <div className="flex h-full w-full min-h-0 flex-col bg-white">
-      <main className="relative flex min-h-0 flex-1 flex-row gap-4 overflow-hidden p-6">
+    <div
+      ref={workspaceRef}
+      className="flex h-full w-full min-h-0 flex-col bg-[var(--navigation-surface)]"
+    >
+      {showCreationGuide && user?.id && tenantId && (
+        <AgentCreationGuide
+          key={`${agentCreationGuideKey(tenantId, user.id)}/${requestedAgentId}`}
+          preferenceKey={agentCreationGuideKey(tenantId, user.id)}
+          workspaceRef={workspaceRef}
+        />
+      )}
+      <main
+        data-testid="agent-config-workspace"
+        className="relative flex min-h-0 flex-1 flex-row overflow-hidden"
+      >
         <div
-          className="flex min-w-0 min-h-0 flex-1 flex-row gap-4"
+          className="flex min-w-0 min-h-0 flex-1 flex-row"
           style={{ visibility: isRequestedAgentLoading ? "hidden" : "visible" }}
         >
-          <PanelCard
-            title={t("agent.page.panel.nl2agent")}
-            className={
-              isGenerationVisible
-                ? isDebugVisible
-                  ? "flex-1"
-                  : "flex-[1]"
-                : "hidden"
-            }
-            rightAction={
-              <button
-                type="button"
-                aria-label={t("agent.page.panel.nl2agent.closeAria")}
-                onClick={() => setIsGenerationVisible(false)}
-                className="rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-700"
-              >
-                <X size={18} />
-              </button>
-            }
-          >
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              {completionSyncFailed ? (
-                <div
-                  className="flex shrink-0 items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900"
-                  role="alert"
-                >
-                  <span>
-                    {t(
-                      "nl2agent.completion.syncFailed",
-                      "The Agent was generated, but the form could not be refreshed."
-                    )}
-                  </span>
-                  <Button
-                    icon={<RefreshCw size={14} />}
-                    onClick={retryCompletionSync}
-                    size="small"
+          <AgentEditorSplit
+            side="start"
+            visible={isGenerationVisible && !isPublicationVisible}
+            defaultSize="32%"
+            min={20}
+            max={55}
+            contentMin={800}
+            testId="agent-generation-split"
+            panel={
+              <PanelCard
+                frameless
+                showHeader={false}
+                title={t("agent.page.panel.nl2agent")}
+                className="flex-1"
+                rightAction={
+                  <button
+                    type="button"
+                    aria-label={t("agent.page.panel.nl2agent.closeAria")}
+                    onClick={() => setIsGenerationVisible(false)}
+                    className="rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-700"
                   >
-                    {t("nl2agent.completion.retry", "Retry")}
-                  </Button>
-                </div>
-              ) : null}
-              <Nl2AgentChatPanel
-                ref={nl2AgentChatPanelRef}
-                key={`${currentAgentId ?? "unselected"}-${sessionGeneration}`}
-                agentId={currentAgentId}
-                showOptimizationSuggestions={showOptimizationSuggestions}
-                disabled={
-                  isComposerDisabled ||
-                  isRequestedAgentLoading ||
-                  isNl2AgentUnavailable
+                    <X size={18} />
+                  </button>
                 }
-                onStateEvent={handleStateEvent}
-                onStopped={handleGenerationStopped}
-                onRunStart={markRunStarted}
-                onRunEnd={markRunFinished}
-              />
-            </div>
-          </PanelCard>
-
-          <PanelCard
-            title={t("agent.page.panel.config")}
-            className={isDebugFullscreen ? "flex-1" : "flex-[2]"}
-            leftAction={
-              currentAgentId !== null ? (
-                <div className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-gray-700">
-                  <Tag color="orange" className="rounded-md text-sm">
-                    <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                      <Pencil size={12} aria-hidden="true" />
-                      {t("agent.version.draftStatus")}
-                    </span>
-                  </Tag>
-                </div>
-              ) : null
-            }
-            rightAction={
-              <div className="flex items-center gap-2">
-                {agentInfo?.current_version_no && total > 0 ? (
-                  <div className="flex items-center gap-1">
-                    <History size={16} />
-                    {t("agent.version.current")}:
-                    <Tag
-                      color="cyan"
-                      variant="outlined"
-                      className="cursor-pointer rounded-md font-mono text-sm"
-                      onClick={() => setIsShowVersionManagePanel(true)}
+              >
+                <div
+                  data-testid="agent-config-conversation-panel"
+                  data-agent-guide="assistant"
+                  className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white"
+                >
+                  {completionSyncFailed ? (
+                    <div
+                      className="flex shrink-0 items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900"
+                      role="alert"
                     >
-                      {agentVersionDetail?.version.version_name ||
-                        `V${agentInfo.current_version_no}`}
-                    </Tag>
-                    <span className="text-xs text-gray-500">
-                      / {t("agent.version.totalVersions", { count: total })}
-                    </span>
-                  </div>
-                ) : null}
-                <Button
-                  icon={<Sparkles size={16} />}
-                  onClick={() => setIsGenerationVisible((visible) => !visible)}
-                  type={isGenerationVisible ? "primary" : "default"}
-                >
-                  {t("agent.page.panel.nl2agent")}
-                </Button>
-              </div>
-            }
-          >
-            <div className="min-h-0 flex-1 overflow-auto px-4 py-2">
-              <AgentConfig
-                actionAreaRef={actionAreaRef}
-                canManualUnlock={canManualUnlock}
-                onManualUnlock={handleManualUnlock}
-                onToggleDebug={() => setIsDebugVisible((visible) => !visible)}
-                onPublished={handleAgentPublished}
-              />
-            </div>
-          </PanelCard>
-
-          <PanelCard
-            title={t("agent.page.panel.debug")}
-            className={
-              isDebugVisible
-                ? isDebugFullscreen
-                  ? "flex-[2]"
-                  : "flex-1"
-                : "hidden"
-            }
-            leftAction={
-              <div className="flex items-center gap-2 text-sm text-gray-600">
-                <span>{t("agent.debug.compareMode")}</span>
-                <Switch
-                  checked={isCompareMode}
-                  onChange={setIsCompareMode}
-                  size="small"
-                />
-              </div>
-            }
-            rightAction={
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  aria-label={
-                    isDebugFullscreen
-                      ? "Restore debug panel size"
-                      : "Maximize debug panel"
-                  }
-                  onClick={() => {
-                    if (isDebugFullscreen) {
-                      setIsDebugFullscreen(false);
-                      return;
+                      <span>
+                        {t(
+                          "nl2agent.completion.syncFailed",
+                          "The Agent was generated, but the form could not be refreshed."
+                        )}
+                      </span>
+                      <Button
+                        icon={<RefreshCw size={14} />}
+                        onClick={retryCompletionSync}
+                        size="small"
+                      >
+                        {t("nl2agent.completion.retry", "Retry")}
+                      </Button>
+                    </div>
+                  ) : null}
+                  <Nl2AgentChatPanel
+                    ref={nl2AgentChatPanelRef}
+                    key={`${currentAgentId ?? "unselected"}-${sessionGeneration}`}
+                    agentId={currentAgentId}
+                    agentDescription={
+                      draftDescription ?? agentInfo?.description
                     }
-
-                    setIsGenerationVisible(false);
-                    setIsShowVersionManagePanel(false);
-                    setIsDebugFullscreen(true);
-                  }}
-                  className="rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-700"
-                >
-                  {isDebugFullscreen ? (
-                    <Minimize2 size={18} />
-                  ) : (
-                    <Maximize2 size={18} />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  aria-label={t("agent.page.panel.debug.closeAria")}
-                  onClick={() => {
-                    setIsDebugVisible(false);
-                    setIsDebugFullscreen(false);
-                  }}
-                  className="rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-700"
-                >
-                  <X size={18} />
-                </button>
-              </div>
+                    showOptimizationSuggestions={showOptimizationSuggestions}
+                    disabled={
+                      isComposerDisabled ||
+                      isRequestedAgentLoading ||
+                      isNl2AgentUnavailable
+                    }
+                    onStateEvent={handleStateEvent}
+                    onStopped={handleGenerationStopped}
+                    onRunStart={markRunStarted}
+                    onRunEnd={markRunFinished}
+                    onConversationChange={handleGenerationStopped}
+                  />
+                </div>
+              </PanelCard>
             }
           >
-            <div className="min-h-0 flex-1 overflow-hidden">
-              <AgentDebugPanel isCompareMode={isCompareMode} />
-            </div>
-          </PanelCard>
+            <div className="flex min-h-0 min-w-0 flex-1">
+              <PanelCard
+                frameless
+                headerTestId="agent-config-page-tabs"
+                icon={
+                  agentInfo ? (
+                    <AgentAvatar
+                      agent={{
+                        ...agentInfo,
+                        icon_url: draftIconUrl ?? agentInfo.icon_url,
+                      }}
+                      size={16}
+                      iconSize={12}
+                    />
+                  ) : (
+                    createElement(
+                      getAgentIcon({ agent_id: currentAgentId ?? 0 }),
+                      {
+                        size: 16,
+                      }
+                    )
+                  )
+                }
+                title={t("agent.highFidelity.pageTab", {
+                  name:
+                    agentInfo?.display_name ||
+                    agentInfo?.name ||
+                    t("agent.page.panel.config"),
+                })}
+                titleSuffix={
+                  currentVersionDisplay && (
+                    <Tag
+                      color="blue"
+                      icon={<TagIcon size={12} aria-hidden="true" />}
+                      className="!m-0 min-w-0 max-w-[55%] !whitespace-normal [overflow-wrap:anywhere]"
+                      title={currentVersionLabel}
+                      aria-label={currentVersionLabel}
+                    >
+                      {currentVersionDisplay}
+                    </Tag>
+                  )
+                }
+                className={"flex-1"}
+                headerClassName="min-h-16 flex-wrap gap-x-3 gap-y-2 border-[#dfdfdf] px-6 py-3"
+                leftAction={
+                  <Button
+                    type="text"
+                    aria-label={t("common.back")}
+                    icon={<ArrowLeft size={14} />}
+                    onClick={onBack}
+                    className="!size-[14px] !p-0 !text-[#191919]"
+                  />
+                }
+                rightAction={
+                  <div className="flex min-w-0 max-w-full grow items-center gap-2">
+                    <Button
+                      icon={<Sparkles size={16} />}
+                      onClick={() =>
+                        setIsGenerationVisible((visible) => !visible)
+                      }
+                      type="text"
+                      aria-label={t("agent.page.panel.nl2agent")}
+                      className="ml-auto shrink-0"
+                    ></Button>
+                  </div>
+                }
+              >
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <AgentConfig
+                    publicationVisible={isPublicationVisible}
+                    onPublication={() => {
+                      closeDebug();
+                      setIsPublicationVisible(true);
+                    }}
+                    published={currentVersionNo > 0}
+                    actionAreaRef={actionAreaRef}
+                    versionAction={
+                      <Tooltip
+                        title={
+                          currentVersionLabel ?? t("agent.version.manage")
+                        }
+                      >
+                        <Button
+                          icon={<History size={16} />}
+                          aria-label={t("agent.version.manage")}
+                          disabled={currentAgentId === null}
+                          onClick={onManageVersions}
+                        />
+                      </Tooltip>
+                    }
+                    canManualUnlock={canManualUnlock}
+                    onManualUnlock={handleManualUnlock}
+                    onToggleDebug={() => {
+                      setIsPublicationVisible(false);
+                      if (isDebugVisible) {
+                        closeDebug();
+                      } else {
+                        setIsDebugVisible(true);
+                        setIsGenerationVisible(false);
+                      }
+                    }}
+                    debugVisible={isDebugVisible}
+                    debugExpanded={isDebugFullscreen || isCompareMode}
+                    debugPanel={
+                      <div
+                        data-testid="agent-debug-pane"
+                        className={
+                          !isDebugVisible ? "hidden" : "min-h-0 min-w-0 flex-1"
+                        }
+                      >
+                        <AgentDebugPanel
+                          key={currentAgentId ?? "unselected"}
+                          isCompareMode={isCompareMode}
+                          isFullscreen={isDebugFullscreen}
+                          onCompareModeChange={setIsCompareMode}
+                          onClose={closeDebug}
+                          onToggleFullscreen={() => {
+                            if (isDebugFullscreen) {
+                              restoreDebugLayout();
+                            } else {
+                              generationBeforeFullscreen.current =
+                                isGenerationVisible;
+                              setIsGenerationVisible(false);
+                              setIsDebugFullscreen(true);
+                            }
+                          }}
+                        />
+                      </div>
+                    }
+                    onConfigure={() => {
+                      setIsPublicationVisible(false);
+                      closeDebug();
+                      setIsGenerationVisible(true);
+                    }}
+                    onOptimizePrompt={() => {
+                      setIsGenerationVisible(true);
+                      return (
+                        nl2AgentChatPanelRef.current?.fillPrompt(
+                          t("nl2agent.optimization.prompt.input")
+                        ) ?? false
+                      );
+                    }}
+                    onPublished={handleAgentPublished}
+                  />
+                </div>
+              </PanelCard>
 
-          {isShowVersionManagePanel && (
-            <PanelCard
-              title={t("agent.version.manage")}
-              className="flex-1"
-              rightAction={
-                <button
-                  type="button"
-                  aria-label={t("agent.page.panel.debug.closeAria")}
-                  onClick={() => setIsShowVersionManagePanel(false)}
-                  className="rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-700"
-                >
-                  <X size={18} />
-                </button>
-              }
-            >
-              <div className="min-h-0 flex-1 overflow-hidden">
-                <AgentVersion
-                  currentVersionNo={agentInfo?.current_version_no}
-                  onRefreshAgentInfo={refetchAgentInfo}
-                />
-              </div>
-            </PanelCard>
-          )}
+            </div>
+          </AgentEditorSplit>
         </div>
         {isRequestedAgentLoading ? (
           <div
@@ -523,91 +639,80 @@ function AgentSetupContent() {
 }
 
 export default function AgentEditor() {
-  const { t } = useTranslation("common");
+  const { t, i18n } = useTranslation("common");
   const { message } = App.useApp();
   const router = useRouter();
-  const { agentId } = useParams<{ agentId: string }>();
+  const { agentId, locale } = useParams<{ agentId: string; locale: string }>();
   const requestedAgentId = Number(agentId);
   const isValidAgentId =
     Number.isInteger(requestedAgentId) && requestedAgentId > 0;
   const currentAgentId = useAgentStore((state) => state.currentAgentId);
-  const initialize = useAgentStore((state) => state.initialize);
   const reset = useAgentStore((state) => state.reset);
   const [isVersionManageOpen, setIsVersionManageOpen] = useState(false);
   const isReturningRef = useRef(false);
   const { agentInfo, refetch: refetchAgentInfo } = useAgentInfo(currentAgentId);
+  const { isLoading: isDraftLoading, error: draftLoadError } =
+    useAgentEditorDraft(requestedAgentId);
 
   useEffect(() => {
     if (isReturningRef.current) return;
 
     if (!isValidAgentId) {
-      router.replace("/agents");
+      router.replace(`/${locale}/agents`);
       return;
     }
-    if (currentAgentId === requestedAgentId) return;
-
-    void (async () => {
-      const result = await searchAgentInfo(requestedAgentId);
-      if (!result.success || !result.data) {
-        message.error(
-          result.message || t("agentConfig.agents.detailsLoadFailed")
-        );
-        router.replace("/agents");
-        return;
-      }
-      initialize(result.data);
-    })();
-  }, [
-    currentAgentId,
-    initialize,
-    isValidAgentId,
-    message,
-    requestedAgentId,
-    router,
-    t,
-  ]);
+    if (draftLoadError) {
+      message.error(draftLoadErrorMessage(draftLoadError, t, i18n));
+      router.replace(`/${locale}/agents`);
+    }
+  }, [draftLoadError, isValidAgentId, locale, message, router, t, i18n]);
 
   if (!isValidAgentId) return null;
 
-  return (
-    <div className="flex h-full min-h-0 flex-col bg-white">
-      <div className="flex shrink-0 items-center justify-between border-b border-gray-200 bg-white px-6 py-2">
-        <Button
-          icon={<ArrowLeft className="size-4" />}
-          type="text"
-          onClick={() => {
-            isReturningRef.current = true;
-            reset();
-            router.push("/agents");
-          }}
-        >
-          {t("common.back")}
-        </Button>
-        <Button
-          icon={<GitBranch className="size-4" />}
-          onClick={() => setIsVersionManageOpen(true)}
-        >
-          {t("agent.version.manage")}
-        </Button>
+  if (isDraftLoading || draftLoadError) {
+    return (
+      <div
+        className="flex h-full items-center justify-center gap-3"
+        role="status"
+      >
+        <Spin size="large" />
+        <span>{t("common.loading")}</span>
       </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-[var(--navigation-surface)]">
       <div className="min-h-0 flex-1">
         <Nl2AgentFlowProvider>
-          <AgentSetupContent />
+          <AgentSetupContent
+            agentInfo={agentInfo}
+            refetchAgentInfo={refetchAgentInfo}
+            onBack={() => {
+              isReturningRef.current = true;
+              reset();
+              if (
+                canReturnToAgentEditorReferrer(
+                  window.history.length,
+                  document.referrer,
+                  window.location.origin
+                )
+              ) {
+                router.back();
+              } else {
+                router.replace(`/${locale}/agents`);
+              }
+            }}
+            onManageVersions={() => setIsVersionManageOpen(true)}
+          />
         </Nl2AgentFlowProvider>
       </div>
-      <Modal
-        centered
-        width={900}
+      <AgentVersion
+        currentVersionNo={agentInfo?.current_version_no}
+        onRefreshAgentInfo={refetchAgentInfo}
         open={isVersionManageOpen}
-        title={t("agent.version.manage")}
-        onCancel={() => setIsVersionManageOpen(false)}
-        footer={null}
-      >
-        <AgentVersion
-          currentVersionNo={agentInfo?.current_version_no}
-          onRefreshAgentInfo={refetchAgentInfo}
-        />
-      </Modal>
+        onClose={() => setIsVersionManageOpen(false)}
+      />
     </div>
   );
 }

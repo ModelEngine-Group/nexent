@@ -12,7 +12,7 @@ Integrate external AI resources into the platform for management and use, enrich
 
 | Resource Type | Integration Method | Use Case |
 |--------------|-------------------|----------|
-| MCP Services | Remote URL, Container, API-to-MCP | Integrate third-party MCP services, or convert enterprise REST APIs to MCP tools |
+| MCP Services | Remote URL, Container, API-to-MCP, Image Upload | Integrate third-party MCP services, or convert enterprise REST APIs to MCP tools |
 | Skills | Upload SKILL.md, Upload ZIP package | Integrate third-party developed skill packages |
 | Agents | A2A protocol discovery | Discover third-party Agents via URL or Nacos for cross-platform collaboration |
 
@@ -60,11 +60,11 @@ Third-Party Integration
 |------|-------|--------------|
 | **Export Agent configuration** | Select Agent → Export JSON/ZIP → Import to other Nexent deployment | [Agent Export](./integration-out/agents-export) |
 | **Normal publishing** | Publish Agent → Generate API Key → Call Northbound API | [Agent Publishing](./integration-out/agents-publish) / [Northbound API](./integration-out/northbound-api) |
-| **Publish as A2A Agent** | Publish Agent → Check A2A option → Get call info | [Agent Publishing](./integration-out/agents-publish) |
+| **Publish as A2A Agent** | Publish Agent → Enable A2A in the publish dialog → Get call info | [Agent Publishing](./integration-out/agents-publish) |
 
 ## Related Resources
 
-- [Agent Development](../user-guide/agent-development) — Learn how to create and configure Agents in Nexent
+- [Agent Development](../user-guide/agent-configuration) — Learn how to create and configure Agents in Nexent
 - [MCP Ecosystem](../mcp-ecosystem/overview) — Learn more about MCP ecosystem
 
 ## Getting Help

@@ -1,0 +1,10 @@
+native: |-
+  For an action, call the registered business tool directly using its native function schema. Emit one tool call, with JSON arguments matching its schema. Wait for the actual result. To finish the turn, return the summary as plain text.
+
+native_examples: |-
+  Initialize the name by calling {{ save_tool_name }} with {"agent_id": 1042, "fields": {"name": "research_assistant"}}.
+  Request clarification by calling {{ wrapper_name }} with {"agent_id": 1042, "subtype": "requirement_clarification", "questions": [{"question_id": "expected_output", "question_type": "text", "title": "What should this Agent produce?", "required": true, "allow_other": false, "other_input_expanded": false}]}.
+  Replace example IDs and values using the authorized draft and current request.
+
+jiuwen_final: |-
+  Return the final reply as plain text.

@@ -1,5 +1,7 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
-Unit tests for sdk.nexent.core.agents.core_agent module.
+Unit tests for sdk.nexent.core.agents.cores.smolagents.core_agent module.
 
 This module tests CoreAgent class and its helper functions:
 - parse_code_blobs
@@ -14,10 +16,13 @@ import logging
 import os
 import sys
 import threading
+import jinja2
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 from threading import Event
 from pydantic import BaseModel
+
+from nexent.core.agents.prompt.user_context import strip_reserved_metadata_keys
 
 
 # ---------------------------------------------------------------------------
@@ -48,7 +53,12 @@ def _create_mock_smolagents():
             # the parent's kwargs; always set enable_planning from the class-level
             # default above (CoreAgent already assigned it before calling super).
             self.enable_planning = kwargs.pop("enable_planning", self.enable_planning)
-            self.tools = kwargs.pop("tools", {}) or {}
+            supplied_tools = kwargs.pop("tools", {}) or {}
+            self.tools = dict(supplied_tools) if isinstance(supplied_tools, dict) else {
+                getattr(tool, "name", str(index)): tool
+                for index, tool in enumerate(supplied_tools)
+            }
+            self.tools.setdefault("final_answer", object())
             self.managed_agents = kwargs.pop("managed_agents", {}) or {}
             self.prompt_templates = kwargs.pop("prompt_templates", {}) or {}
             self.max_steps = kwargs.pop("max_steps", 10)
@@ -61,6 +71,7 @@ def _create_mock_smolagents():
             self.step_number = 1
             self.monitor = _MagicMock()
             self.python_executor = _MagicMock()
+            self.python_executor.static_tools = {"final_answer": object(), "print": print}
             self.system_prompt = ""
             self._use_structured_outputs_internally = False
             self.name = "agent"
@@ -77,7 +88,6 @@ def _create_mock_smolagents():
 
     # local_python_executor submodule
     local_python_mod = ModuleType("smolagents.local_python_executor")
-    setattr(local_python_mod, "fix_final_answer_code", MagicMock(name="fix_final_answer_code"))
     setattr(mock_smolagents, "local_python_executor", local_python_mod)
 
     # memory submodule
@@ -147,10 +157,8 @@ def _create_mock_modules():
     setattr(mock_rich, "text", mock_rich_text)
     setattr(mock_rich_console, "Group", MagicMock(side_effect=lambda *args: args))
 
-    # Mock jinja2
-    mock_jinja2 = ModuleType("jinja2")
-    setattr(mock_jinja2, "Template", MagicMock())
-    setattr(mock_jinja2, "StrictUndefined", MagicMock())
+    # Prompt composition uses the real strict Jinja environment.
+    mock_jinja2 = jinja2
 
     # Mock langchain_core
     mock_langchain_core = ModuleType("langchain_core")
@@ -235,19 +243,27 @@ for name, module in _module_mocks.items():
 # Load core_agent module directly
 # ---------------------------------------------------------------------------
 
+
+def _register_sdk_consts_package(project_root):
+    """Register the SDK consts package for isolated CoreAgent imports."""
+    consts_pkg = sys.modules.setdefault("sdk.nexent.consts", ModuleType("sdk.nexent.consts"))
+    consts_pkg.__path__ = [os.path.join(project_root, "sdk", "nexent", "consts")]
+
+
 def _load_core_agent_module():
     """Load core_agent module directly without going through __init__.py."""
     # Use cross-platform path construction
     # __file__ is C:\Project\nexent\test\sdk\core\agents\test_core_agent.py
     # We need to go up 5 levels to get to C:\Project\nexent
     project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
-    core_agent_path = os.path.join(project_root, "sdk", "nexent", "core", "agents", "core_agent.py")
+    core_agent_path = os.path.join(project_root, "sdk", "nexent", "core", "agents", "cores", "smolagents", "core_agent.py")
 
     # Create full package hierarchy
     sys.modules["sdk"] = ModuleType("sdk")
     sys.modules["sdk"].__path__ = []
     sys.modules["sdk.nexent"] = ModuleType("sdk.nexent")
     sys.modules["sdk.nexent"].__path__ = []
+    _register_sdk_consts_package(project_root)
     sys.modules["sdk.nexent.core"] = ModuleType("sdk.nexent.core")
     sys.modules["sdk.nexent.core"].__path__ = [os.path.join(project_root, "sdk", "nexent", "core")]
     agents_pkg = ModuleType("sdk.nexent.core.agents")
@@ -279,27 +295,36 @@ def _load_core_agent_module():
     token_estimation_mod.msg_token_count = MagicMock(return_value=0)
     sys.modules["sdk.nexent.core.utils.token_estimation"] = token_estimation_mod
 
-    agent_context_mod = ModuleType("sdk.nexent.core.agents.agent_context")
+    agent_context_mod = ModuleType("sdk.nexent.core.agents.context")
+    agent_context_mod.__path__ = [os.path.join(project_root, "sdk", "nexent", "core", "agents", "context")]
     agent_context_mod.ContextManager = MagicMock()
     agent_context_mod.ContextManagerConfig = MagicMock()
-    sys.modules["sdk.nexent.core.agents.agent_context"] = agent_context_mod
+    sys.modules["sdk.nexent.core.agents.context"] = agent_context_mod
 
-    context_runtime_pkg = ModuleType("sdk.nexent.core.context_runtime")
-    context_runtime_contracts_mod = ModuleType("sdk.nexent.core.context_runtime.contracts")
+    context_runtime_pkg = ModuleType("sdk.nexent.core.agents.cores.smolagents.context_contracts")
+    context_runtime_contracts_mod = ModuleType("sdk.nexent.core.agents.cores.smolagents.context_contracts")
     context_runtime_contracts_mod.ContextRuntime = MagicMock()
     context_runtime_contracts_mod.UnconfiguredContextRuntime = MagicMock()
-    sys.modules["sdk.nexent.core.context_runtime"] = context_runtime_pkg
-    sys.modules["sdk.nexent.core.context_runtime.contracts"] = context_runtime_contracts_mod
+    context_runtime_contracts_mod.native_context_messages = lambda messages: messages
+    context_runtime_contracts_mod.native_context_rebuild = lambda context: context
+    sys.modules["sdk.nexent.core.agents.cores.smolagents.context_contracts"] = context_runtime_pkg
+    sys.modules["sdk.nexent.core.agents.cores.smolagents.context_contracts"] = context_runtime_contracts_mod
+    sys.modules["sdk.nexent.core.agents.cores.smolagents.context_contracts"] = context_runtime_contracts_mod
 
     monitor_mod = ModuleType("sdk.nexent.monitor")
     monitor_mod.get_monitoring_manager = MagicMock()
     sys.modules["sdk.nexent.monitor"] = monitor_mod
 
+    # Mirror isolated dependency doubles to the canonical implementation namespace.
+    for key, value in list(sys.modules.items()):
+        if key.startswith("sdk.nexent"):
+            sys.modules[key.removeprefix("sdk.")] = value
+
     # Load the module
-    spec = importlib.util.spec_from_file_location("sdk.nexent.core.agents.core_agent", core_agent_path)
+    spec = importlib.util.spec_from_file_location("sdk.nexent.core.agents.cores.smolagents.core_agent", core_agent_path)
     module = importlib.util.module_from_spec(spec)
     module.__package__ = "sdk.nexent.core.agents"
-    sys.modules["sdk.nexent.core.agents.core_agent"] = module
+    sys.modules["sdk.nexent.core.agents.cores.smolagents.core_agent"] = module
 
     # Override some functions with mock implementations
     def mock_truncate_content(content, max_length=1000):
@@ -317,7 +342,7 @@ def _load_core_agent_module():
 core_agent_module = _load_core_agent_module()
 
 # Import ProcessType and MessageObserver for tests
-ProcessType = _module_mocks["sdk.nexent.core.utils.observer"].ProcessType
+ProcessType = core_agent_module.ProcessType
 MessageObserver = _module_mocks["sdk.nexent.core.utils.observer"].MessageObserver
 
 
@@ -336,6 +361,22 @@ def test_remove_parallel_executor_import_preserves_unrelated_code():
     code = "from other_module import parallel_executor_helper\nprint(parallel_executor_helper)"
 
     assert core_agent_module._remove_parallel_executor_import(code) == code
+
+
+def test_ut_sdk_cftp_003_core_agent_removes_framework_final_answer_tool():
+    """UT-SDK-cftp-003: CoreAgent exposes no callable final-answer tool."""
+    agent = core_agent_module.CoreAgent(
+        observer=MagicMock(),
+        tools={},
+        model=MagicMock(),
+        name="agent",
+        description="test",
+        prompt_templates={},
+    )
+
+    assert "final_answer" not in agent.tools
+    assert "final_answer" not in agent.python_executor.static_tools
+    assert agent.python_executor.static_tools["print"] is print
 
 
 def test_context_evidence_marks_an_early_closed_stream_as_cancelled():
@@ -382,24 +423,6 @@ def test_get_context_summary_returns_none_when_manager_summary_fails():
 
     assert agent._get_context_summary() is None
     context_manager.get_summary.assert_called_once_with()
-
-
-def test_provider_overflow_recovery_is_disabled_after_a_tool_call():
-    agent = object.__new__(core_agent_module.CoreAgent)
-    agent.stop_event = threading.Event()
-    agent._history_step_count = 1
-    agent.memory = SimpleNamespace(steps=[
-        SimpleNamespace(tool_calls=["previous-run-tool"]),
-        SimpleNamespace(tool_calls=None),
-    ])
-
-    assert agent._provider_overflow_recovery_safe() is True
-
-    agent.memory.steps.append(SimpleNamespace(tool_calls=["current-run-tool"]))
-    assert agent._provider_overflow_recovery_safe() is False
-
-
-
 
 
 # ----------------------------------------------------------------------------
@@ -483,27 +506,45 @@ def test_final_verification_pass_message_explains_reason():
     assert any("最终自检通过" in message and "轻量对话无需外部证据" in message for message in messages)
 
 
-def test_verification_feedback_does_not_count_as_tool_error():
-    """Self-verification feedback should not poison the next final-answer check."""
-    controller, _ = _make_verification_controller()
-    memory_summary = """
-Step 1:
-Observation:
-Verification feedback:
-- Event: final_answer
-- Severity: blocking
-- Failed criteria: evidence_grounding, tool_error_handling
-- Repair instruction: Provide more evidence.
-"""
-
-    result = controller.verify_before_final_answer(
-        candidate="你好！有什么我可以帮你的吗？",
-        observation=memory_summary,
-        step_number=2,
+@pytest.mark.parametrize("execution_failed", [False, True])
+def test_final_verifier_uses_executor_status(execution_failed):
+    controller, model = _make_verification_controller()
+    model.return_value.content = '{"passed": true, "score": 1, "criteria": []}'
+    controller._build_verifier_messages = MagicMock(wraps=controller._build_verifier_messages)
+    controller.verify_final_answer(
+        task="Produce a report.",
+        candidate="Done.",
+        memory_summary="Observation: no error: all good; failed is a column name.",
+        round_number=2,
+        execution_failed=execution_failed,
     )
 
-    assert result.passed is True
-    assert "previous_errors_acknowledged" not in result.failed_criteria
+    policy = controller._build_verifier_messages.call_args.args[3]
+    assert policy["tool_error_check_required"] is execution_failed
+
+
+@pytest.mark.parametrize("code", [
+    'print("subprocess")',
+    'value = 2  # eval( is quoted here as documentation',
+    'items = sorted([2, 1])',
+])
+def test_action_precheck_allows_literals_comments_and_preparation(code):
+    controller, _ = _make_verification_controller(strictness="strict")
+
+    result = controller.verify_before_tool_call(code, step_number=1)
+
+    assert result.passed and not result.failed_criteria
+
+
+def test_final_verification_allows_template_examples():
+    controller, _ = _make_verification_controller(strictness="strict")
+
+    result = controller.verify_before_final_answer(
+        "Use {{name}} in the template. TODO: document the literal `<code>` tag.",
+        step_number=1,
+    )
+
+    assert result.passed and not result.failed_criteria
 
 
 def test_llm_verifier_ignores_non_required_evidence_and_tool_error_failures():
@@ -601,9 +642,9 @@ second_block"""
 
 
 def test_parse_code_blobs_run_format_without_end_code():
-    """Test parse_code_blobs with ```<RUN>\\ncontent\\n``` pattern (without END_CODE)."""
+    """Test parse_code_blobs with ```<run>\\ncontent\\n``` pattern (without END_CODE)."""
     text = """Here is some code:
-```<RUN>
+```<run>
 print("Hello World")
 ```
 And some more text."""
@@ -614,9 +655,9 @@ And some more text."""
 
 
 def test_parse_code_blobs_run_incomplete_no_closing_backticks():
-    """Test parse_code_blobs when ```<RUN> tag has no closing ```."""
+    """Test parse_code_blobs when ```<run> tag has no closing ```."""
     text = """Here is some code:
-```<RUN>
+```<run>
 incomplete code without closing backticks"""
 
     # Incomplete block is skipped, ast.parse raises ValueError for non-Python text
@@ -625,11 +666,11 @@ incomplete code without closing backticks"""
 
 
 def test_parse_code_blobs_multiple_run_blocks_one_incomplete():
-    """Test parse_code_blobs with multiple ```<RUN> blocks where one has no closing ```."""
-    text = """```<RUN>
+    """Test parse_code_blobs with multiple ```<run> blocks where one has no closing ```."""
+    text = """```<run>
 first_block()
 ```
-```<RUN>
+```<run>
 second_block"""
 
     result = core_agent_module.parse_code_blobs(text)
@@ -639,13 +680,13 @@ second_block"""
 
 
 def test_parse_code_blobs_multiple_run_blocks():
-    """Test parse_code_blobs with multiple ```<RUN> blocks."""
-    text = """```<RUN>
+    """Test parse_code_blobs with multiple ```<run> blocks."""
+    text = """```<run>
 first_block()
-```<END_CODE>
-```<RUN>
+```<end_code>
+```<run>
 second_block()
-```<END_CODE>"""
+```<end_code>"""
 
     result = core_agent_module.parse_code_blobs(text)
     expected = "first_block()\n\nsecond_block()"
@@ -716,7 +757,7 @@ def test_parse_code_blobs_direct_python_code():
     """Test parse_code_blobs with direct Python code (no code blocks).
 
     Direct Python code without code blocks will raise ValueError because
-    it's not wrapped in <code>...</code> or ```<RUN>...</RUN>``` format.
+    it's not wrapped in <code>...</code> or ```<run>...</run>``` format.
     """
     text = '''print("Hello World")
 x = 42
@@ -745,10 +786,10 @@ Just plain text that should fail."""
 def test_parse_code_blobs_display_only_raises():
     """Test parse_code_blobs raises ValueError when only DISPLAY code blocks are present."""
     text = """Here is some code:
-```<DISPLAY:python>
+```<display:python>
 def hello():
     return "Hello"
-```<END_DISPLAY_CODE>
+```<end_display_code>
 And some more text."""
 
     with pytest.raises(ValueError) as exc_info:
@@ -867,11 +908,11 @@ The result is 8."""
 # ----------------------------------------------------------------------------
 
 def test_convert_code_format_display_new_format():
-    """Validate convert_code_format correctly transforms new <DISPLAY:language>...</DISPLAY> format to standard markdown."""
+    """Validate convert_code_format correctly transforms new <display:language>...</display> format to standard markdown."""
     original_text = """Here is code:
-<DISPLAY:python>
+<display:python>
 print('hello')
-</DISPLAY>
+</display>
 And some more text."""
 
     expected_text = """Here is code:
@@ -885,11 +926,11 @@ And some more text."""
 
 
 def test_convert_code_format_display_replacements():
-    """Validate convert_code_format correctly transforms legacy <DISPLAY:language> format to standard markdown."""
+    """Validate convert_code_format correctly transforms legacy <display:language> format to standard markdown."""
     original_text = """Here is code:
-```<DISPLAY:python>
+```<display:python>
 print('hello')
-```<END_DISPLAY_CODE>
+```<end_display_code>
 And some more text."""
 
     expected_text = """Here is code:
@@ -903,9 +944,9 @@ And some more text."""
 
 
 def test_convert_code_format_display_without_end_code():
-    """Validate convert_code_format handles <DISPLAY:language> without <END_DISPLAY_CODE>."""
+    """Validate convert_code_format handles <display:language> without <end_display_code>."""
     original_text = """Here is code:
-```<DISPLAY:python>
+```<display:python>
 print('hello')
 ```
 And some more text."""
@@ -939,10 +980,10 @@ And some more text."""
 
 
 def test_convert_code_format_restore_end_code():
-    """Test that <END_CODE> is properly restored after replacements."""
-    original_text = """```<DISPLAY:python>
+    """Test that <end_code> is properly restored after replacements."""
+    original_text = """```<display:python>
 print('hello')
-```<END_CODE>"""
+```<end_code>"""
 
     expected_text = """```python
 print('hello')
@@ -964,12 +1005,12 @@ print('hello')
 
 def test_convert_code_format_multiple_displays():
     """Test convert_code_format with multiple DISPLAY blocks (both new and legacy format)."""
-    original_text = """<DISPLAY:python>
+    original_text = """<display:python>
 first()
-</DISPLAY>
-<DISPLAY:javascript>
+</display>
+<display:javascript>
 second()
-</DISPLAY>"""
+</display>"""
 
     expected_text = """```python
 first()
@@ -985,9 +1026,9 @@ second()
 def test_convert_code_format_mixed_with_code():
     """Test convert_code_format with mixed content."""
     original_text = """Some text before
-```<DISPLAY:python>
+```<display:python>
 print('displayed')
-```<END_DISPLAY_CODE>
+```<end_display_code>
 Some text after"""
 
     expected_text = """Some text before
@@ -1139,11 +1180,11 @@ But this should not match."""
 
 def test_convert_code_format_preserves_content():
     """Test that convert_code_format preserves actual code content."""
-    code = '''```<DISPLAY:python>
+    code = '''```<display:python>
 def complex_function():
     """Docstring with special chars: <>&'"""
     return "Hello 世界"
-```<END_DISPLAY_CODE>'''
+```<end_display_code>'''
 
     transformed = core_agent_module.convert_code_format(code)
 
@@ -1154,8 +1195,8 @@ def complex_function():
 
 def test_convert_code_format_handles_empty_end_tags():
     """Test convert_code_format with empty DISPLAY blocks."""
-    text = """```<DISPLAY:python>
-```<END_DISPLAY_CODE>"""
+    text = """```<display:python>
+```<end_display_code>"""
     transformed = core_agent_module.convert_code_format(text)
     expected = """```python
 ```"""
@@ -1165,13 +1206,13 @@ def test_convert_code_format_handles_empty_end_tags():
 def test_convert_code_format_complex_nested():
     """Test convert_code_format with complex nested structures."""
     text = '''# Start
-```<DISPLAY:python>
+```<display:python>
 # Python code
-```<END_DISPLAY_CODE>
+```<end_display_code>
 Middle
-```<DISPLAY:javascript>
+```<display:javascript>
 // JavaScript
-```<END_DISPLAY_CODE>
+```<end_display_code>
 End'''
 
     transformed = core_agent_module.convert_code_format(text)
@@ -1187,25 +1228,25 @@ End'''
 # ----------------------------------------------------------------------------
 
 def test_convert_code_format_code_end_tag_restoration():
-    """Test that ```<END_CODE> is properly restored to ```."""
+    """Test that ```<end_code> is properly restored to ```."""
     text = """Some code:
-```<DISPLAY:python>
+```<display:python>
 print('hello')
-```<END_CODE>
+```<end_code>
 More text."""
 
     transformed = core_agent_module.convert_code_format(text)
 
     assert "```python" in transformed
-    assert "```<END_CODE>" not in transformed
+    assert "```<end_code>" not in transformed
     assert "```\n" in transformed or '```"' in transformed or transformed.endswith("```")
 
 
 def test_parse_code_blobs_whitespace_only_run_block():
     """Test parse_code_blobs with whitespace-only RUN block."""
-    text = """```<RUN>
+    text = """```<run>
 
-```<END_CODE>"""
+```<end_code>"""
 
     result = core_agent_module.parse_code_blobs(text)
     assert result.strip() == ""
@@ -1231,11 +1272,11 @@ w = '''triple single'''
 
 def test_convert_code_format_unicode_content():
     """Test convert_code_format preserves Unicode content."""
-    text = """```<DISPLAY:python>
+    text = """```<display:python>
 def hello():
     return "你好世界"
 print("🎉")
-```<END_DISPLAY_CODE>"""
+```<end_display_code>"""
 
     transformed = core_agent_module.convert_code_format(text)
 
@@ -1246,10 +1287,10 @@ print("🎉")
 
 def test_convert_code_format_dedent_removal():
     """Test that extra backticks from dedent pattern are removed."""
-    text = """```<DISPLAY:python>
+    text = """```<display:python>
 def test():
     pass
-```<END_DISPLAY_CODE>"""
+```<end_display_code>"""
 
     transformed = core_agent_module.convert_code_format(text)
     # Should not have leftover ```< patterns
@@ -1260,7 +1301,7 @@ def test_parse_code_blobs_only_whitespace_text():
     """Test parse_code_blobs raises ValueError for whitespace-only text.
 
     Whitespace-only text is not valid executable code because it's not
-    wrapped in <code>...</code> or ```<RUN>...</RUN>``` format.
+    wrapped in <code>...</code> or ```<run>...</run>``` format.
     """
     text = "   \n\n   \t\t   "
 
@@ -1308,16 +1349,16 @@ def test_convert_code_format_both_legacy_and_display():
     """Test convert_code_format handles both legacy and new format together."""
     text = """```code:python
 legacy_code()
-```<END_CODE>
-```<DISPLAY:python>
+```<end_code>
+```<display:python>
 new_code()
-```<END_DISPLAY_CODE>"""
+```<end_display_code>"""
 
     transformed = core_agent_module.convert_code_format(text)
 
     assert "```python" in transformed
     assert "code:python" not in transformed
-    assert "<DISPLAY:" not in transformed
+    assert "<display:" not in transformed
 
 
 # ----------------------------------------------------------------------------
@@ -1326,32 +1367,32 @@ new_code()
 
 def test_convert_code_format_single_backtick_display():
     """Test convert_code_format with single backtick prefix."""
-    text = """` <DISPLAY:python>
+    text = """` <display:python>
 print('hello')
-</DISPLAY>"""
+</display>"""
     transformed = core_agent_module.convert_code_format(text)
     assert "```python" in transformed
-    assert "<DISPLAY:" not in transformed
+    assert "<display:" not in transformed
 
 
 def test_convert_code_format_double_backtick_display():
     """Test convert_code_format with double backtick prefix."""
-    text = """`` <DISPLAY:python>
+    text = """`` <display:python>
 print('hello')
-</DISPLAY>"""
+</display>"""
     transformed = core_agent_module.convert_code_format(text)
     assert "``python" in transformed
-    assert "<DISPLAY:" not in transformed
+    assert "<display:" not in transformed
 
 
 def test_convert_code_format_multiple_displays_mixed():
     """Test convert_code_format with mixed display formats."""
-    text = """<DISPLAY:python>
+    text = """<display:python>
 first()
-</DISPLAY>
-```<DISPLAY:javascript>
+</display>
+```<display:javascript>
 second()
-```<END_DISPLAY_CODE>
+```<end_display_code>
 ```code:ruby
 third()
 ```"""
@@ -1373,19 +1414,19 @@ print('hello')
 
 def test_convert_code_format_empty_content():
     """Test convert_code_format with empty content."""
-    text = """<DISPLAY:python>
-</DISPLAY>"""
+    text = """<display:python>
+</display>"""
     transformed = core_agent_module.convert_code_format(text)
     assert "```python" in transformed
-    assert "</DISPLAY>" not in transformed
+    assert "</display>" not in transformed
 
 
 def test_convert_code_format_unicode_in_display():
     """Test convert_code_format preserves unicode in display blocks."""
-    text = """<DISPLAY:python>
+    text = """<display:python>
 def hello():
     return "你好世界"
-</DISPLAY>"""
+</display>"""
     transformed = core_agent_module.convert_code_format(text)
     assert "```python" in transformed
     assert "你好世界" in transformed
@@ -1393,11 +1434,11 @@ def hello():
 
 def test_convert_code_format_special_chars_in_display():
     """Test convert_code_format preserves special characters."""
-    text = '''<DISPLAY:python>
+    text = '''<display:python>
 x = "!@#$%^&*()"
 y = 'single quotes'
 z = "double quotes"
-</DISPLAY>'''
+</display>'''
     transformed = core_agent_module.convert_code_format(text)
     assert "```python" in transformed
     assert "!@#$%^&*()" in transformed
@@ -1405,36 +1446,36 @@ z = "double quotes"
 
 def test_convert_code_format_nested_display():
     """Test convert_code_format with nested-like content."""
-    text = """<DISPLAY:python>
+    text = """<display:python>
 def foo():
-    return "<DISPLAY:text>" * 5
-</DISPLAY>"""
+    return "<display:text>" * 5
+</display>"""
     transformed = core_agent_module.convert_code_format(text)
     assert "```python" in transformed
-    assert "<DISPLAY:" not in transformed
+    assert "<display:" not in transformed
 
 
 def test_convert_code_format_closing_tag_only():
     """Test convert_code_format with orphaned closing tags."""
     text = """Some text
-</DISPLAY>
+</display>
 More text"""
     transformed = core_agent_module.convert_code_format(text)
     # Should not replace orphan closing tag
-    assert "</DISPLAY>" not in transformed
+    assert "</display>" not in transformed
 
 
 def test_convert_code_format_mixed_backtick_counts():
     """Test convert_code_format with different backtick counts in opening."""
-    text1 = """` <DISPLAY:python>
+    text1 = """` <display:python>
 print('one')
-</DISPLAY>"""
-    text2 = """`` <DISPLAY:python>
+</display>"""
+    text2 = """`` <display:python>
 print('two')
-</DISPLAY>"""
-    text3 = """```<DISPLAY:python>
+</display>"""
+    text3 = """```<display:python>
 print('three')
-</DISPLAY>"""
+</display>"""
 
     t1 = core_agent_module.convert_code_format(text1)
     t2 = core_agent_module.convert_code_format(text2)
@@ -1448,32 +1489,32 @@ print('three')
 def test_convert_code_format_end_display_code_only():
     """Test convert_code_format with orphaned END_DISPLAY_CODE."""
     text = """Some text
-```<END_DISPLAY_CODE>
+```<end_display_code>
 More text"""
     transformed = core_agent_module.convert_code_format(text)
     # Should replace the orphaned END_DISPLAY_CODE
-    assert "```<END_DISPLAY_CODE>" not in transformed
+    assert "```<end_display_code>" not in transformed
 
 
 def test_convert_code_format_end_code_only():
     """Test convert_code_format with orphaned END_CODE."""
     text = """Some text
-```<END_CODE>
+```<end_code>
 More text"""
     transformed = core_agent_module.convert_code_format(text)
     # Should replace the orphaned END_CODE
-    assert "```<END_CODE>" not in transformed
+    assert "```<end_code>" not in transformed
 
 
 def test_convert_code_format_complex_real_world():
     """Test convert_code_format with complex real-world output."""
     text = """Here is the result of my analysis:
 
-```<DISPLAY:python>
+```<display:python>
 import json
 data = {"result": "success", "value": 42}
 print(json.dumps(data, indent=2))
-```<END_DISPLAY_CODE>
+```<end_display_code>
 
 This code demonstrates how to work with JSON in Python."""
 
@@ -1481,8 +1522,8 @@ This code demonstrates how to work with JSON in Python."""
 
     assert "```python" in transformed
     assert "import json" in transformed
-    assert "```<END_DISPLAY_CODE>" not in transformed
-    assert "<DISPLAY:" not in transformed
+    assert "```<end_display_code>" not in transformed
+    assert "<display:" not in transformed
 
 
 # ----------------------------------------------------------------------------
@@ -1490,9 +1531,9 @@ This code demonstrates how to work with JSON in Python."""
 # ----------------------------------------------------------------------------
 
 def test_convert_code_format_display_no_closing_angle_bracket():
-    """Test convert_code_format handles <DISPLAY:language without closing > gracefully."""
+    """Test convert_code_format handles <display:language without closing > gracefully."""
     # This covers line 133: if lang_end == -1: break
-    text = """```<DISPLAY:python
+    text = """```<display:python
 print('hello')
 ```"""
     # The opening tag has no closing >, so it should be left as-is
@@ -1514,25 +1555,25 @@ print('hello')
 
 
 def test_convert_code_format_display_tag_no_closing_bracket():
-    """Test convert_code_format handles <DISPLAY:language without closing >."""
+    """Test convert_code_format handles <display:language without closing >."""
     # This covers line 163: if lang_end == -1: break
-    text = """<DISPLAY:python
+    text = """<display:python
 print('hello')
-</DISPLAY>"""
+</display>"""
     # The opening tag has no closing >, so conversion should stop
     transformed = core_agent_module.convert_code_format(text)
     # Should not crash, closing tag should still be converted
-    assert "</DISPLAY>" not in transformed
+    assert "</display>" not in transformed
 
 
 def test_convert_code_format_multiple_display_tags_partial():
     """Test convert_code_format with multiple display tags, some invalid."""
-    text = """<DISPLAY:python
+    text = """<display:python
 first()
-</DISPLAY>
-<DISPLAY:javascript
+</display>
+<display:javascript
 second()
-</DISPLAY>"""
+</display>"""
     # First has closing >, second doesn't
     transformed = core_agent_module.convert_code_format(text)
     assert isinstance(transformed, str)
@@ -1847,8 +1888,8 @@ class TestRunStreamRealExecution:
     @pytest.fixture(autouse=True)
     def _stub_sandbox_context(self, monkeypatch):
         """Keep executor tests independent of the sandbox's external imports."""
-        sandbox_module = ModuleType(f"{core_agent_module.__package__}.sandbox")
-        sandbox_module._execute_with_tool_context = lambda executor, code: executor(code)
+        sandbox_module = ModuleType("nexent.core.agents.sandbox.execution")
+        sandbox_module._execute_with_tool_context = lambda executor, code, *, trace_execution=False: executor(code)
         monkeypatch.setitem(sys.modules, sandbox_module.__name__, sandbox_module)
 
     class _FakeActionStep:
@@ -1942,10 +1983,8 @@ class TestRunStreamRealExecution:
         mock_modules['rich.console'] = mock_rich.console
         mock_modules['rich.text'] = mock_rich.Text
 
-        # Create mock jinja2
-        mock_jinja2 = MagicMock()
-        mock_jinja2.Template = MagicMock()
-        mock_jinja2.StrictUndefined = MagicMock()
+        # Prompt composition uses the real strict Jinja environment.
+        mock_jinja2 = jinja2
         mock_modules['jinja2'] = mock_jinja2
 
         # Create mock smolagents with REAL CodeAgent base
@@ -1965,7 +2004,6 @@ class TestRunStreamRealExecution:
 
         # local_python_executor
         mock_local_python = MagicMock()
-        mock_local_python.fix_final_answer_code = lambda x: x
         mock_modules['smolagents.local_python_executor'] = mock_local_python
         mock_smolagents.local_python_executor = mock_local_python
 
@@ -2026,6 +2064,10 @@ class TestRunStreamRealExecution:
         mock_observer.ProcessType = RealProcessType
         mock_modules['sdk.nexent.core.utils.observer'] = mock_observer
 
+        # Match canonical absolute lookup sites used by the migrated implementation.
+        mock_modules.update({key.removeprefix("sdk."): value for key, value in list(mock_modules.items())
+                             if key.startswith("sdk.nexent")})
+
         # Save original modules
         original_modules = {}
         for name in mock_modules:
@@ -2040,14 +2082,15 @@ class TestRunStreamRealExecution:
             # Find the core_agent.py file
             test_dir = os.path.dirname(os.path.abspath(__file__))
             project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(test_dir))))
-            core_agent_path = os.path.join(project_root, "sdk", "nexent", "core", "agents", "core_agent.py")
+            core_agent_path = os.path.join(project_root, "sdk", "nexent", "core", "agents", "cores", "smolagents", "core_agent.py")
+            _register_sdk_consts_package(project_root)
 
             # Load the module
             spec = importlib.util.spec_from_file_location("core_agent_test", core_agent_path)
             module = importlib.util.module_from_spec(spec)
             module.__package__ = "sdk.nexent.core.agents"
 
-            sys.modules["sdk.nexent.core.agents.core_agent"] = module
+            sys.modules["sdk.nexent.core.agents.cores.smolagents.core_agent"] = module
 
             # Execute
             spec.loader.exec_module(module)
@@ -2255,8 +2298,8 @@ class TestRunStreamRealExecution:
 
         assert agent._last_uncompressed_est == 5000
 
-    def test_step_stream_provider_overflow_callback_rebuilds_from_runtime(self):
-        """The model receives a callback that records and returns rebuilt context."""
+    def test_step_stream_sends_without_provider_overflow_rebuild(self):
+        """The send boundary never installs a context compression callback."""
         module = self._load_core_agent_in_isolation()
         agent = object.__new__(module.CoreAgent)
         agent.enable_protocol_repair_retry = True
@@ -2271,11 +2314,8 @@ class TestRunStreamRealExecution:
         agent.context_runtime = self._context_runtime_mock()
         agent.context_runtime.chars_per_token = 1.0
         initial_context = MagicMock(messages=[MagicMock()])
-        rebuilt_context = MagicMock(messages=[MagicMock()])
         initial_context.memory_messages = ["original history"]
-        rebuilt_context.memory_messages = ["rebuilt history"]
         agent.context_runtime.prepare_step.return_value = initial_context
-        agent.context_runtime.recover_step.return_value = rebuilt_context
         agent._history_step_count = 0
         agent._context_tools = MagicMock(return_value=[])
         agent._use_structured_outputs_internally = False
@@ -2285,7 +2325,7 @@ class TestRunStreamRealExecution:
 
         def invoke_rebuild(messages, **kwargs):
             assert messages is initial_context.messages
-            assert kwargs["context_rebuild"]() is rebuilt_context
+            assert "context_rebuild" not in kwargs
             return response
 
         agent.model = MagicMock(side_effect=invoke_rebuild)
@@ -2298,16 +2338,8 @@ class TestRunStreamRealExecution:
             # Parsing the synthetic response is outside this callback contract test.
             pass
 
-        agent.context_runtime.recover_step.assert_called_once_with(
-            model=agent.model,
-            memory=agent.memory,
-            current_run_start_idx=0,
-            tools=[],
-            request_system_messages=agent.context_runtime.prepare_step.call_args.kwargs["request_system_messages"],
-            request_tail_messages=agent.context_runtime.prepare_step.call_args.kwargs["request_tail_messages"],
-        )
-        assert module.get_monitoring_manager().record_final_context_evidence.call_count >= 2
-        assert action_step.model_input_messages == ["rebuilt history"]
+        agent.context_runtime.recover_step.assert_not_called()
+        assert action_step.model_input_messages == ["original history"]
 
     def test_step_stream_falls_back_without_uncompressed_runtime_count(self):
         """_step_stream estimates messages when the runtime has no raw sample."""
@@ -2430,10 +2462,11 @@ class TestRunStreamRealExecution:
         records = [r for r in caplog.records if r.name == "model_call.core_agent"]
         assert any(r.getMessage().startswith("MODEL OUTPUT") for r in records)
 
-    def test_step_stream_turns_exhausted_empty_response_into_silent_protocol_repair(
-        self, monkeypatch
+    @pytest.mark.parametrize("protocol", ["code_action", "final_envelope"])
+    def test_step_stream_preserves_exhausted_empty_response_as_terminal(
+        self, monkeypatch, protocol
     ):
-        """Physical empty retries hand off to the hidden semantic repair loop."""
+        """An exhausted physical empty-response budget cannot start semantic repair."""
         module = core_agent_module
         CoreAgent = module.CoreAgent
         monkeypatch.setattr(module, "AgentGenerationError", type("AgentGenerationError", (Exception,), {}))
@@ -2454,7 +2487,7 @@ class TestRunStreamRealExecution:
         agent._history_step_count = 0
         agent._context_tools = MagicMock(return_value=[])
         agent._use_structured_outputs_internally = False
-        agent.output_protocol = "code_action"
+        agent.output_protocol = protocol
         agent.verification_controller = None
         terminal = module.ModelInvocationTerminalError(
             module.ModelErrorCode.EMPTY_RESPONSE_EXHAUSTED,
@@ -2464,11 +2497,11 @@ class TestRunStreamRealExecution:
         agent.model = MagicMock(side_effect=terminal)
 
         action_step = MagicMock(model_output=None)
-        with pytest.raises(module.ModelOutputProtocolError) as exc_info:
+        with pytest.raises(module.ModelInvocationTerminalError) as exc_info:
             next(agent._step_stream(action_step))
 
-        assert exc_info.value.reason == module.ProtocolErrorReason.EMPTY_VISIBLE_CONTENT
-        assert exc_info.value.__cause__ is terminal
+        assert exc_info.value is terminal
+        agent.model.assert_called_once()
 
     def test_step_stream_closed_protocol_omits_legacy_provider_stop_sequences(
         self, monkeypatch
@@ -2490,10 +2523,10 @@ class TestRunStreamRealExecution:
         agent._context_tools = MagicMock(return_value=[])
         agent._use_structured_outputs_internally = False
         agent._protocol_repair_messages = []
-        agent.output_protocol = "final_answer_envelope"
+        agent.output_protocol = "final_envelope"
         agent.verification_controller = None
         response = SimpleNamespace(
-            content="<FINAL_ANSWER>ok</FINAL_ANSWER>",
+            content="<final_answer>ok</final_answer>",
             token_usage=None,
         )
         agent.model = MagicMock(return_value=response)
@@ -2523,11 +2556,11 @@ class TestRunStreamRealExecution:
         agent._context_tools = MagicMock(return_value=[])
         agent._use_structured_outputs_internally = False
         agent._protocol_repair_messages = []
-        agent.output_protocol = "final_answer_envelope"
+        agent.output_protocol = "final_envelope"
         agent.verification_controller = None
         agent.model = MagicMock(
             return_value=SimpleNamespace(
-                content="<FINAL_ANSWER>ok</FINAL_ANSWER>",
+                content="<final_answer>ok</final_answer>",
                 token_usage=None,
             )
         )
@@ -2538,10 +2571,10 @@ class TestRunStreamRealExecution:
         assert len(actual_messages) == 3
         continuation = module.ChatMessage.call_args.kwargs["content"][0]["text"]
         assert "Do not repeat any completed action" in continuation
-        assert "<FINAL_ANSWER>" in continuation
+        assert "<final_answer>" in continuation
 
-    def test_step_stream_rolls_back_interstitial_text_before_protocol_repair(self):
-        """Text between executable blocks is rolled back before protocol repair."""
+    def test_step_stream_rolls_back_malformed_code_before_protocol_repair(self):
+        """Invalid Python is rolled back before protocol repair."""
         module = core_agent_module
         agent = object.__new__(module.CoreAgent)
         agent.enable_protocol_repair_retry = True
@@ -2563,7 +2596,7 @@ class TestRunStreamRealExecution:
         agent.verification_controller = None
 
         response = SimpleNamespace(
-            content='<code>print("first")</code>explanation<code>final_answer("ok")</code>',
+            content='<code>print("first")</code>explanation<code>print("ok"</code>',
             token_usage=None,
             model_attempt_id="semantic-attempt",
             model_attempt_number=1,
@@ -2598,8 +2631,8 @@ class TestRunStreamRealExecution:
         assert len(step_labels) == 1
         assert step_labels[0].args[2] == 1
 
-    def test_step_stream_commits_valid_repair_generation_raw_stream(self):
-        """A valid semantic repair commits its streamed output and action."""
+    def test_step_stream_suppresses_valid_repair_generation_raw_stream(self):
+        """A valid repair executes its action while the repair stream stays suppressed."""
         module = core_agent_module
         agent = object.__new__(module.CoreAgent)
         agent.agent_name = "test"
@@ -2615,12 +2648,12 @@ class TestRunStreamRealExecution:
         agent._context_tools = MagicMock(return_value=[])
         agent._use_structured_outputs_internally = False
         agent._protocol_repair_messages = [MagicMock()]
-        agent.output_protocol = "final_answer_envelope"
+        agent.output_protocol = "final_envelope"
         agent.verification_controller = None
         agent.stop_event = MagicMock(is_set=MagicMock(return_value=False))
 
         response = SimpleNamespace(
-            content="<FINAL_ANSWER>recovered</FINAL_ANSWER>",
+            content="<final_answer>recovered</final_answer>",
             token_usage=None,
             model_attempt_id="repair-attempt",
             model_attempt_number=2,
@@ -2643,9 +2676,60 @@ class TestRunStreamRealExecution:
 
         assert outputs
         assert action_step.action_output == "recovered"
-        assert "_suppress_attempt_stream" not in model.call_args.kwargs
+        assert model.call_args.kwargs["_suppress_attempt_stream"] is True
+        agent.observer.rollback_model_attempt.assert_called_once_with("repair-attempt", 2)
+        agent.observer.commit_model_attempt.assert_not_called()
+        assert response.model_attempt_commit_deferred is False
+        assert agent._protocol_repair_messages == []
+
+    def test_step_stream_hides_valid_repair_generation_raw_stream(self):
+        """A valid semantic repair keeps its result but rolls back raw reasoning."""
+        module = core_agent_module
+        agent = object.__new__(module.CoreAgent)
+        agent.agent_name = "test"
+        agent.observer = MagicMock()
+        agent.step_number = 1
+        agent.memory = MagicMock(steps=[])
+        agent.logger = MagicMock()
+        agent.context_runtime = self._context_runtime_mock()
+        final_context = MagicMock()
+        final_context.messages = [MagicMock()]
+        agent.context_runtime.prepare_step.return_value = final_context
+        agent._history_step_count = 0
+        agent._context_tools = MagicMock(return_value=[])
+        agent._use_structured_outputs_internally = False
+        agent._protocol_repair_messages = [MagicMock()]
+        agent.output_protocol = "final_envelope"
+        agent.verification_controller = None
+        agent.stop_event = threading.Event()
+
+        response = SimpleNamespace(
+            content="<final_answer>recovered</final_answer>",
+            token_usage=None,
+            model_attempt_id="repair-attempt",
+            model_attempt_number=2,
+            model_attempt_commit_deferred=False,
+        )
+        model = MagicMock(return_value=response)
+        model.supports_deferred_attempt_commit = True
+        model.supports_suppressed_attempt_stream = True
+        model.last_finish_reason = "stop"
+        agent.model = model
+        action_step = SimpleNamespace(
+            model_output=None,
+            model_output_message=None,
+            token_usage=None,
+            model_input_messages=None,
+            action_output=None,
+        )
+
+        outputs = list(agent._step_stream(action_step))
+
+        assert outputs
+        assert action_step.action_output == "recovered"
+        assert model.call_args.kwargs["_suppress_attempt_stream"] is True
         agent.observer.rollback_model_attempt.assert_not_called()
-        agent.observer.commit_model_attempt.assert_called_once_with("repair-attempt", 2)
+        agent.observer.commit_model_attempt.assert_not_called()
         assert response.model_attempt_commit_deferred is False
         assert agent._protocol_repair_messages == []
 
@@ -2955,6 +3039,7 @@ class TestRunStreamRealExecution:
         """Build one deferred model generation for the legacy-output compatibility cases."""
         module = core_agent_module
         agent = object.__new__(module.CoreAgent)
+        agent.prompt_templates = {}
         agent.stop_event = threading.Event()
         agent.agent_name = "test"
         agent.name = "test"
@@ -3017,57 +3102,115 @@ class TestRunStreamRealExecution:
         assert response.model_attempt_commit_deferred is False
         agent.model.assert_called_once()
         assert agent.model.call_args.kwargs["stop_sequences"] == ["Observation:", "Calling tools:"]
-        assert agent.model.call_args.kwargs["_retry_empty_response"] is False
+        assert "_retry_empty_response" not in agent.model.call_args.kwargs
 
     @pytest.mark.parametrize("format_name", ["code", "run"])
-    def test_cmsr_007_disabled_legacy_code_with_outer_text_executes_once(self, monkeypatch, format_name):
+    def test_cmsr_007_disabled_legacy_code_with_outer_text_is_nonterminal(self, monkeypatch, format_name):
         """CMSR-007 / AC-022: old block extraction ignores surrounding prose."""
         module = core_agent_module
-        monkeypatch.setattr(module, "fix_final_answer_code", lambda code: code)
         monkeypatch.setattr(module, "ActionOutput", lambda output, is_final_answer: SimpleNamespace(
             output=output, is_final_answer=is_final_answer,
         ))
         code = (
-            "Intro <code>a = 1</code>explanation<code>final_answer(a + 1)</code> tail"
+            "Intro <code>a = 1</code>explanation<code>print(a + 1)</code> tail"
             if format_name == "code"
-            else "Intro ```<RUN>\na = 1\n``` explanation ```<RUN>\nfinal_answer(a + 1)\n``` tail"
+            else "Intro ```<run>\na = 1\n``` explanation ```<run>\nprint(a + 1)\n``` tail"
         )
         agent, action_step, response = self._create_cmsr_007_step_agent(code)
         agent.python_executor = MagicMock(return_value=SimpleNamespace(
-            output="2", is_final_answer=True, logs="",
+            output="2", is_final_answer=False, logs="",
         ))
         outputs = list(agent._step_stream(action_step))
 
         assert len(outputs) == 1
-        assert outputs[0].is_final_answer is True
-        assert action_step.code_action == "a = 1\n\nfinal_answer(a + 1)"
+        assert outputs[0].is_final_answer is False
+        assert action_step.code_action == "a = 1\n\nprint(a + 1)"
         agent.python_executor.assert_called_once_with(action_step.code_action)
         agent.observer.commit_model_attempt.assert_called_once_with("legacy-attempt", 1)
         agent.observer.rollback_model_attempt.assert_not_called()
         assert response.model_attempt_commit_deferred is False
 
-    def test_cmsr_008_disabled_final_answer_with_clarification_enabled_executes_once(
+    def test_step_stream_mcp_failure_uses_friendly_message(self, caplog, monkeypatch):
+        """Classified MCP failures inside code execution surface friendly text."""
+        module = core_agent_module
+        captured = {}
+
+        class FakeAgentExecutionError(Exception):
+            def __init__(self, message, logger):
+                super().__init__(message)
+                captured["message"] = message
+
+        monkeypatch.setattr(module, "AgentExecutionError", FakeAgentExecutionError)
+        monkeypatch.setattr(
+            module,
+            "ToolInputBlockedError",
+            type("FakeToolInputBlockedError", (Exception,), {}),
+        )
+        agent, action_step, _ = self._create_cmsr_007_step_agent('<code>print("x")</code>')
+        agent.python_executor = MagicMock(side_effect=BaseExceptionGroup(
+            "unhandled errors in a taskgroup", [ConnectionRefusedError()],
+        ))
+
+        with pytest.raises(FakeAgentExecutionError):
+            list(agent._step_stream(action_step))
+
+        message = captured["message"]
+        assert "MCP tool service connection failed" in message
+        assert "unhandled errors in a taskgroup" not in message
+        error_records = [
+            record
+            for record in caplog.records
+            if "event=mcp_code_execution_failure" in record.getMessage()
+        ]
+        assert error_records and error_records[0].levelname == "ERROR"
+
+    def test_step_stream_unclassified_error_keeps_raw_message(self, caplog, monkeypatch):
+        """Unclassified code-execution failures keep their original text."""
+        module = core_agent_module
+
+        class FakeAgentExecutionError(Exception):
+            def __init__(self, message, logger):
+                super().__init__(message)
+
+        monkeypatch.setattr(module, "AgentExecutionError", FakeAgentExecutionError)
+        monkeypatch.setattr(
+            module,
+            "ToolInputBlockedError",
+            type("FakeToolInputBlockedError", (Exception,), {}),
+        )
+        agent, action_step, _ = self._create_cmsr_007_step_agent('<code>print("x")</code>')
+        agent.python_executor = MagicMock(side_effect=RuntimeError("boom"))
+
+        with pytest.raises(FakeAgentExecutionError, match="boom"):
+            list(agent._step_stream(action_step))
+
+        assert not [
+            record
+            for record in caplog.records
+            if "event=mcp_code_execution_failure" in record.getMessage()
+        ]
+
+    def test_cmsr_008_disabled_code_with_clarification_enabled_is_nonterminal(
         self, monkeypatch
     ):
-        """UT-SDK-CMSR-008-005: production clarification support cannot re-enable strict mode."""
+        """Clarification support preserves nonterminal code-action execution."""
         module = core_agent_module
-        monkeypatch.setattr(module, "fix_final_answer_code", lambda code: code)
         monkeypatch.setattr(module, "ActionOutput", lambda output, is_final_answer: SimpleNamespace(
             output=output, is_final_answer=is_final_answer,
         ))
         agent, action_step, response = self._create_cmsr_007_step_agent(
-            '<code>final_answer("正常答案")</code>'
+            '<code>print("正常答案")</code>'
         )
         agent.clarification_tool_name = "ask_user"
         agent.python_executor = MagicMock(return_value=SimpleNamespace(
-            output="正常答案", is_final_answer=True, logs="",
+            output="正常答案", is_final_answer=False, logs="",
         ))
         outputs = list(agent._step_stream(action_step))
 
         assert len(outputs) == 1
         assert outputs[0].output == "正常答案"
-        assert outputs[0].is_final_answer is True
-        agent.python_executor.assert_called_once_with('final_answer("正常答案")')
+        assert outputs[0].is_final_answer is False
+        agent.python_executor.assert_called_once_with('print("正常答案")')
         agent.observer.commit_model_attempt.assert_called_once_with("legacy-attempt", 1)
         agent.observer.rollback_model_attempt.assert_not_called()
         assert response.model_attempt_commit_deferred is False
@@ -3188,7 +3331,6 @@ class TestRunStreamRealExecution:
     def test_cmsr_008_disabled_length_or_empty_code_reaches_executor(self, monkeypatch, content):
         """UT-SDK-CMSR-008-003: pre-whitelist code was not rejected by these guards."""
         module = core_agent_module
-        monkeypatch.setattr(module, "fix_final_answer_code", lambda code: code)
         monkeypatch.setattr(module, "ActionOutput", lambda output, is_final_answer: SimpleNamespace(
             output=output, is_final_answer=is_final_answer,
         ))
@@ -3215,7 +3357,7 @@ class TestRunStreamRealExecution:
 
         monkeypatch.setattr(module, "AgentExecutionError", LegacyExecutionError)
         monkeypatch.setattr(module, "AgentGenerationError", LegacyExecutionError)
-        monkeypatch.setattr(module, "fix_final_answer_code", MagicMock(side_effect=ValueError("bad code")))
+        monkeypatch.setattr(module, "_remove_parallel_executor_import", MagicMock(side_effect=ValueError("bad code")))
         agent, action_step, response = self._create_cmsr_007_step_agent("<code>bad()</code>")
         agent.python_executor = MagicMock()
 
@@ -3227,11 +3369,13 @@ class TestRunStreamRealExecution:
         agent.observer.rollback_model_attempt.assert_not_called()
         assert response.model_attempt_commit_deferred is False
 
-    def test_cmsr_007_enabled_plain_text_still_requires_explicit_protocol(self):
+    @pytest.mark.parametrize("supports_stop", [True, False])
+    def test_cmsr_007_enabled_plain_text_still_requires_explicit_protocol(self, supports_stop):
         """CMSR-007 / AC-020: disabling the strict path is Agent-scoped."""
         module = core_agent_module
         agent, action_step, response = self._create_cmsr_007_step_agent("答案是 4")
         agent.enable_protocol_repair_retry = True
+        agent.model.supports_stop_parameter = supports_stop
 
         with pytest.raises(module.NonterminalThoughtTurn):
             list(agent._step_stream(action_step))
@@ -3239,11 +3383,23 @@ class TestRunStreamRealExecution:
         agent.observer.commit_model_attempt.assert_not_called()
         agent.observer.rollback_model_attempt.assert_called_once_with("legacy-attempt", 1)
         assert response.model_attempt_commit_deferred is False
-        assert agent.model.call_args.kwargs["stop_sequences"] is None
+        expected_stops = ["<RESULT>"] if supports_stop else None
+        assert agent.model.call_args.kwargs["stop_sequences"] == expected_stops
+
+    def test_strict_stop_does_not_execute_unclosed_code(self):
+        module = core_agent_module
+        agent, action_step, _ = self._create_cmsr_007_step_agent("<code>print(1)", finish_reason="stop")
+        agent.enable_protocol_repair_retry = True
+        agent.python_executor = MagicMock()
+
+        with pytest.raises(module.ModelOutputProtocolError):
+            list(agent._step_stream(action_step))
+
+        agent.python_executor.assert_not_called()
+        agent.observer.rollback_model_attempt.assert_called_once_with("legacy-attempt", 1)
 
     @pytest.mark.parametrize("content", [
         "A complete plain answer.",
-        "<code>final_answer(",
     ])
     def test_oc_028_strict_third_visible_output_becomes_answer(self, monkeypatch, content):
         """OC-028: the last complete strict output is committed without execution."""
@@ -3273,6 +3429,8 @@ class TestRunStreamRealExecution:
         ("   ", "stop"),
         ("\u200b\u200b", "stop"),
         ("A truncated answer", "length"),
+        ("<code>final_answer(", "stop"),
+        ("<think>Only reasoning.</think>", "stop"),
     ])
     def test_oc_029_strict_third_invalid_output_still_fails(self, content, finish_reason):
         """OC-029: empty, invisible and truncated responses cannot use raw fallback."""
@@ -3401,7 +3559,7 @@ class TestRunStreamRealExecution:
         monkeypatch.setattr(module, "handle_agent_output_types", lambda output: output)
         agent, _, first_response = self._create_cmsr_007_step_agent("<code>final_answer(")
         second_response = SimpleNamespace(
-            content='<code>final_answer("答案是 4")</code>', token_usage=None, model_attempt_id="legacy-second",
+            content="答案是 4", token_usage=None, model_attempt_id="legacy-second",
             model_attempt_number=1, model_attempt_commit_deferred=True,
         )
         agent.model.side_effect = [first_response, second_response]
@@ -3601,9 +3759,11 @@ class TestHandleMaxStepsReached:
 
         return agent, module
 
-    def test_handle_max_steps_reached_success(self):
+    @pytest.mark.parametrize("output_protocol", ["code_action", "final_envelope"])
+    def test_handle_max_steps_reached_success(self, output_protocol):
         """Test successful final answer generation when max steps reached."""
         agent, module = self._create_agent_for_handle_max_steps_test()
+        agent.output_protocol = output_protocol
 
         # Mock write_memory_to_messages
         agent.write_memory_to_messages = MagicMock(return_value=[
@@ -3614,7 +3774,7 @@ class TestHandleMaxStepsReached:
         # Mock the model to return a final answer
         mock_chat_message = MagicMock()
         mock_chat_message.role = "assistant"
-        mock_chat_message.content = "This is the summary after reaching max steps."
+        mock_chat_message.content = "<final_answer>This is the summary after reaching max steps.</final_answer>"
         mock_chat_message.token_usage = MagicMock()
         mock_chat_message.token_usage.input_tokens = 100
         mock_chat_message.token_usage.output_tokens = 50
@@ -3640,34 +3800,87 @@ class TestHandleMaxStepsReached:
         # Verify memory step was added
         assert len(agent.memory.steps) == 1
         assert finalize_calls[0] is agent.memory.steps[0]
+        if output_protocol == "final_envelope":
+            assert agent.memory.steps[0].model_output_message is mock_chat_message
+            assert agent.context_runtime.complete_step.call_args.kwargs["response"] is mock_chat_message
+        else:
+            agent.context_runtime.complete_step.assert_not_called()
 
-    def test_handle_max_steps_reached_model_error_fallback(self):
-        """Test that model errors are handled gracefully with fallback message."""
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            ("Python printed 123.", "Python printed 123."),
+            ("<final_answer>Python printed 123.", "Python printed 123."),
+            ("<think>private reasoning</think>Python printed 123.", "Python printed 123."),
+            ("<completed_action>private record</completed_action>Python printed 123.", "Python printed 123."),
+            ("<code>print(123)</code>", "<code>print(123)</code>"),
+        ],
+    )
+    def test_handle_max_steps_reached_accepts_visible_summary_without_dispatch(self, monkeypatch, content, expected):
         agent, module = self._create_agent_for_handle_max_steps_test()
-
-        agent.write_memory_to_messages = MagicMock(return_value=[
-            {"role": "system", "content": "System"},
-        ])
-
-        # Mock the model to raise an exception
-        agent.model = MagicMock(side_effect=Exception("Model API failed"))
-
-        # Mock _finalize_step
+        def summary_message(**fields):
+            return SimpleNamespace(raw=None, tool_calls=None, **fields)
+        monkeypatch.setattr(module, "ChatMessage", summary_message)
+        agent.model = MagicMock(return_value=SimpleNamespace(
+            content=content, token_usage=None, raw="private wire response", tool_calls=["unexpected_tool"],
+        ))
         agent._finalize_step = MagicMock()
 
-        # Call the method
+        assert agent._handle_max_steps_reached("original task") == expected
+        assert agent.memory.steps[-1].action_output == expected
+        summary_message = agent.memory.steps[-1].model_output_message
+        assert summary_message.content == expected
+        assert summary_message.raw is None and summary_message.tool_calls is None
+        agent.context_runtime.complete_step.assert_not_called()
+        agent.model.assert_called_once()
+        assert "tools_to_call_from" not in agent.model.call_args.kwargs
+        assert agent.python_executor.mock_calls == []
+
+    def test_handle_max_steps_reached_preserves_strict_creator_envelope(self):
+        agent, _module = self._create_agent_for_handle_max_steps_test()
+        agent.output_protocol = "final_envelope"
+        agent.model = MagicMock(return_value=SimpleNamespace(content="Plain creator output.", token_usage=None))
+        agent._finalize_step = MagicMock()
+
+        assert agent._handle_max_steps_reached("original task") == agent._controlled_protocol_failure()
+        assert agent.memory.steps[-1].model_output_message is None
+
+    def test_handle_max_steps_reached_preserves_strict_creator_empty_fallback(self):
+        agent, _module = self._create_agent_for_handle_max_steps_test()
+        agent.output_protocol = "final_envelope"
+        agent.model = MagicMock(return_value=SimpleNamespace(content="", token_usage=None))
+        agent._finalize_step = MagicMock()
+
         result = agent._handle_max_steps_reached("original task")
 
-        # Should return error message
-        assert "Error in generating final LLM output" in result
+        assert "unable to generate a valid response" in result
+        assert agent.memory.steps[-1].model_output_message is None
+        agent.context_runtime.complete_step.assert_not_called()
 
-        # Verify logger was called with error
-        agent.logger.log.assert_called()
-        error_calls = [
-            call for call in agent.logger.log.call_args_list
-            if call[1].get("level") and "ERROR" in str(call[1].get("level"))
-        ]
-        assert len(error_calls) >= 1
+    def test_handle_max_steps_reached_preserves_strict_creator_model_error_fallback(self):
+        agent, _module = self._create_agent_for_handle_max_steps_test()
+        agent.output_protocol = "final_envelope"
+        agent.model = MagicMock(side_effect=RuntimeError("private provider details"))
+        agent._finalize_step = MagicMock()
+
+        result = agent._handle_max_steps_reached("original task")
+
+        assert result == agent._controlled_protocol_failure()
+        assert "private provider details" not in result
+        assert agent.memory.steps[-1].model_output_message is None
+        agent.context_runtime.complete_step.assert_not_called()
+
+    def test_handle_max_steps_reached_model_error_is_reported_without_answer(self):
+        agent, module = self._create_agent_for_handle_max_steps_test()
+        agent.model = MagicMock(side_effect=RuntimeError("private provider details"))
+        agent._finalize_step = MagicMock()
+
+        with pytest.raises(module.ModelInvocationTerminalError) as exc_info:
+            agent._handle_max_steps_reached("original task")
+
+        assert "step limit" in exc_info.value.safe_message().lower()
+        assert "private provider details" not in exc_info.value.safe_message()
+        agent._finalize_step.assert_not_called()
 
     def test_cmsr_004_max_steps_propagates_terminal_model_error(self):
         agent, module = self._create_agent_for_handle_max_steps_test()
@@ -3685,36 +3898,21 @@ class TestHandleMaxStepsReached:
         assert exc_info.value is terminal
         agent._finalize_step.assert_not_called()
 
-    def test_handle_max_steps_reached_empty_content_uses_fallback(self, caplog, monkeypatch):
-        """Empty max-step synthesis returns a visible fallback and records why."""
-        agent, _module = self._create_agent_for_handle_max_steps_test()
-
-        class FakeActionStep:
-            def __init__(self, **kwargs):
-                self.__dict__.update(kwargs)
-
-        class FakeAgentMaxStepsError(Exception):
-            def __init__(self, message, logger):
-                super().__init__(message)
-
-        monkeypatch.setattr(core_agent_module, "ActionStep", FakeActionStep)
-        monkeypatch.setattr(core_agent_module, "AgentMaxStepsError", FakeAgentMaxStepsError)
-
-        mock_chat_message = MagicMock()
-        mock_chat_message.role = "assistant"
-        mock_chat_message.content = " \n\t"
-        mock_chat_message.token_usage = None
-        agent.model = MagicMock(return_value=mock_chat_message)
+    @pytest.mark.parametrize(
+        "content",
+        [" \n\t", "<final_answer></final_answer>", "<think>private reasoning</think>"],
+    )
+    def test_handle_max_steps_reached_empty_content_is_reported_without_answer(self, content):
+        agent, module = self._create_agent_for_handle_max_steps_test()
+        agent.model = MagicMock(return_value=SimpleNamespace(content=content, token_usage=None))
         agent._finalize_step = MagicMock()
 
-        result = core_agent_module.CoreAgent._handle_max_steps_reached(agent, "original task")
+        with pytest.raises(module.ModelInvocationTerminalError) as exc_info:
+            agent._handle_max_steps_reached("original task")
 
-        assert result == (
-            "The agent was unable to generate a valid response after reaching "
-            "the maximum number of steps. Please try rephrasing your request."
-        )
-        assert agent.memory.steps[0].action_output == result
-        assert "model returned empty content, using fallback" in caplog.text
+        assert "step limit" in exc_info.value.safe_message().lower()
+        assert "private reasoning" not in exc_info.value.safe_message()
+        agent._finalize_step.assert_not_called()
 
     def test_handle_max_steps_reached_creates_memory_step_with_error(self):
         """Test that a memory step with AgentMaxStepsError is created."""
@@ -4168,18 +4366,18 @@ def test_known_tool_names_combines_mapping_containers_and_ignores_invalid_ones()
     agent.managed_agents = {"planner": planner}
 
     assert module.CoreAgent._known_tool_names(agent) == {"search", "7", "planner"}
-    assert module.CoreAgent._managed_agent_names(agent) == {"planner"}
+    assert module.CoreAgent._worker_agent_names(agent) == {"planner"}
     assert module.CoreAgent._non_emitting_tool_names(agent) == {"7"}
 
     agent.tools = ["not-a-mapping"]
     agent.managed_agents = None
 
     assert module.CoreAgent._known_tool_names(agent) == set()
-    assert module.CoreAgent._managed_agent_names(agent) == set()
+    assert module.CoreAgent._worker_agent_names(agent) == set()
     assert module.CoreAgent._non_emitting_tool_names(agent) == set()
 
 
-def test_managed_agent_names_reads_names_from_sequence_containers():
+def test_worker_agent_names_reads_names_from_sequence_containers():
     """Collect managed-agent names when the registry is a sequence."""
     module = TestRunStreamRealExecution()._load_core_agent_in_isolation()
     agent = type("Agent", (), {})()
@@ -4189,7 +4387,7 @@ def test_managed_agent_names_reads_names_from_sequence_containers():
         type("NamedAgent", (), {"name": "researcher"})(),
     ]
 
-    assert module.CoreAgent._managed_agent_names(agent) == {"planner", "researcher"}
+    assert module.CoreAgent._worker_agent_names(agent) == {"planner", "researcher"}
 
 
 def test_wrap_visible_tool_events_supports_sequence_containers_and_skips_hidden_tools():
@@ -4260,11 +4458,11 @@ def _create_minimal_core_agent_for_time_tests():
     return agent
 
 
-def test_run_preserves_existing_current_time_prefix():
-    """When task already has [Current time: ...] prefix, run() should not re-inject."""
+def test_run_preserves_existing_current_time_marker():
+    """A current runtime suffix must not be appended twice."""
     agent = _create_minimal_core_agent_for_time_tests()
 
-    prefixed_task = "[Current time: 2026-01-01 20:00:00]\n\nWhat time is it?"
+    prefixed_task = "What time is it?\n\n[Current time: 2026-01-01 20:00:00]"
     list(agent.run(task=prefixed_task, stream=True))
 
     assert agent.task == prefixed_task
@@ -4276,24 +4474,26 @@ def test_run_injects_current_time_when_missing():
 
     list(agent.run(task="What time is it?", stream=True))
 
-    assert agent.task.startswith("[Current time:")
+    assert agent.task.startswith("What time is it?\n\n[Current time:")
     assert "What time is it?" in agent.task
 
 
-def test_run_records_task_echo_into_model_call_log(caplog):
-    """The run task echo is written to the model_call file record at DEBUG."""
+def test_ut_sdk_dpr_005_run_does_not_append_hitl_policy_as_task_step():
+    """UT-SDK-DPR-005: HITL policy remains system context and never becomes a user task."""
     agent = _create_minimal_core_agent_for_time_tests()
-    caplog.set_level(logging.INFO, logger="model_call.core_agent")
+    agent.human_interaction = SimpleNamespace(
+        preserves_executor=True,
+        restore=MagicMock(return_value=False),
+        instructions="Localized clarification policy",
+    )
 
-    list(agent.run(task="你好", stream=True))
+    list(agent.run(task="Hello", stream=True))
 
-    records = [r for r in caplog.records if r.name == "model_call.core_agent"]
-    assert any("NEW RUN TASK" in r.getMessage() for r in records)
-    assert any("你好" in r.getMessage() for r in records)
+    assert agent.memory.steps.append.call_count == 1
 
 
-def test_managed_agent_call_injects_workspace_instructions(tmp_path):
-    """Managed sub-agents receive the run output path in their delegated task."""
+def test_managed_agent_call_injects_only_dynamic_workspace_paths(tmp_path):
+    """Delegated tasks carry run paths while generic rules remain system context."""
     module = TestRunStreamRealExecution()._load_core_agent_in_isolation()
     module.RunResult = type("RunResult", (), {})
     workspace = tmp_path / "user" / "run"
@@ -4313,16 +4513,25 @@ def test_managed_agent_call_injects_workspace_instructions(tmp_path):
 
     agent("create test.txt")
 
-    render_payload = module.Template.return_value.render.call_args_list[0].args[0]
-    managed_task = render_payload["task"]
-    assert "[Nexent run workspace]" in managed_task
-    assert str(workspace / "outputs") in managed_task
-    assert "current working directory" in managed_task
-    assert "Never prefix a relative output path" in managed_task
-    assert "pass the same bare relative path" in managed_task
-    assert "use its permanent s3_url in Markdown" in managed_task
-    assert "Never use a local path or presigned_url" in managed_task
-    assert "only call .save() on PIL images" in managed_task
+    managed_task = agent.run.call_args.args[0]
+    assert f"Run workspace: {workspace}" in managed_task
+    assert str(workspace / "outputs") not in managed_task
+    assert str(workspace / "inputs") not in managed_task
+    assert "current working directory" not in managed_task
+    assert "Never prefix a relative output path" not in managed_task
+    assert "upload_to_s3" not in managed_task
+
+
+def test_run_records_task_echo_into_model_call_log(caplog):
+    """The run task echo is written to the model_call file record at DEBUG."""
+    agent = _create_minimal_core_agent_for_time_tests()
+    caplog.set_level(logging.INFO, logger="model_call.core_agent")
+
+    list(agent.run(task="你好", stream=True))
+
+    records = [r for r in caplog.records if r.name == "model_call.core_agent"]
+    assert any("NEW RUN TASK" in r.getMessage() for r in records)
+    assert any("你好" in r.getMessage() for r in records)
 
 
 def test_run_with_metadata_injects_untrusted_metadata_block():
@@ -4357,7 +4566,7 @@ def test_run_with_metadata_skips_optional_sections():
 
 
 def test_call_forwards_metadata_to_sub_agent_run():
-    """__call__ must exclude metadata from the template state and pass it via additional_args."""
+    """__call__ passes run metadata separately and preserves the report."""
     module = TestRunStreamRealExecution()._load_core_agent_in_isolation()
     agent = module.CoreAgent.__new__(module.CoreAgent)
     agent.workspace_path = None
@@ -4374,8 +4583,8 @@ def test_call_forwards_metadata_to_sub_agent_run():
     agent.python_executor = None
     agent.prompt_templates = {
         "managed_agent": {
-            "task": "Task for {name}: {task}",
-            "report": "Report {name}: {final_answer}",
+            "task": "{{task}}",
+            "report": "{{final_answer}}",
         }
     }
     agent.provide_run_summary = False
@@ -4384,20 +4593,6 @@ def test_call_forwards_metadata_to_sub_agent_run():
     # smolagents mock leaves it as a MagicMock, which isinstance rejects).
     fake_run_result = type("FakeRunResult", (), {})
     module.RunResult = fake_run_result
-
-    # Replace the mocked jinja Template with a recorder so we can assert on the
-    # rendered context (template_state must drop metadata but keep state keys).
-    recorded_renders = []
-
-    class _RecorderTemplate:
-        def __init__(self, template, **kwargs):
-            self._template = template
-
-        def render(self, context, **kwargs):
-            recorded_renders.append({"template": self._template, "context": dict(context)})
-            return f"RENDERED-{len(recorded_renders)}"
-
-    module.Template = _RecorderTemplate
 
     calls = {}
     def fake_run(full_task, **kwargs):
@@ -4411,11 +4606,48 @@ def test_call_forwards_metadata_to_sub_agent_run():
 
     answer = agent(task="summarize")
 
-    task_render = recorded_renders[0]["context"]
-    # metadata was kept out of the rendered template state
-    assert "metadata" not in task_render
-    assert task_render["region"] == "cn"
-    assert "Task for {name}: {task}" in recorded_renders[0]["template"]
-    assert "Report {name}: {final_answer}" in recorded_renders[1]["template"]
+    assert calls["full_task"] == "summarize"
     assert calls["kwargs"]["additional_args"] == {"metadata": {"session": "abc"}}
-    assert answer == "RENDERED-2"
+    assert answer == "sub-agent-output"
+
+# ---------------------------------------------------------------------------
+# UT-BE-PASS-007 — reserved underscore keys never reach the LLM prompt
+# ---------------------------------------------------------------------------
+
+def test_ut_be_pass_007_strips_top_level_reserved_metadata_keys():
+    metadata = {
+        "_mcp_headers": {"Cookie": "sid=secret"},
+        "project_id": "P001",
+    }
+
+    cleaned = strip_reserved_metadata_keys(metadata)
+
+    assert cleaned == {"project_id": "P001"}
+    assert metadata["_mcp_headers"] == {"Cookie": "sid=secret"}
+
+
+def test_ut_be_pass_007_strips_nested_reserved_metadata_keys():
+    metadata = {
+        "nested": {
+            "_mcp_headers_by_server": {"http://a/mcp": {"Cookie": "sid=secret"}},
+            "keep": "v",
+        },
+        "items": [{"_secret": 1, "ok": 2}],
+    }
+
+    cleaned = strip_reserved_metadata_keys(metadata)
+
+    assert cleaned == {"nested": {"keep": "v"}, "items": [{"ok": 2}]}
+
+
+def test_ut_be_pass_007_passthrough_keys_absent_from_serialized_prompt_metadata():
+    metadata = {
+        "project_id": "P001",
+        "_mcp_headers": {"Cookie": "sid=secret"},
+        "_mcp_headers_by_server": {"http://a/mcp": {"X-User-Id": "u1"}},
+    }
+
+    serialized = json.dumps(strip_reserved_metadata_keys(metadata))
+
+    assert "_mcp_headers" not in serialized
+    assert "sid=secret" not in serialized

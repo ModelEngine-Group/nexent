@@ -1,0 +1,27 @@
+schema_version: '1.0'
+change:
+  change_id: API-048-AUTHORITATIVE-SYNC-20261130
+  change_type: test-fix
+  title: Exercise authoritative provider synchronization in API-048
+  description: Seed two saved models in an isolated tenant and verify that synchronization removes the omitted model while preserving the retained model record.
+  affected_features:
+    existing: [F-031]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [API-048]
+    retired: []
+  notes: >-
+    Model management owns F-031. Existing provider service unit tests stub the
+    persistence adapters. API-048 previously skipped the batch request when
+    discovery left the isolated tenant's persisted list empty. The D3 proof
+    creates and reads actual model records and checks their identities after
+    synchronization. No product code changes or additional cases are needed.
+    Discovery must expose the configured LLM and a second distinct LLM. A
+    healthy provider with only the configured model blocks the case before
+    any provider models are saved.
+    The temporary tenant and administrator are owned by the isolation fixture,
+    which releases them through tenant-first cleanup.

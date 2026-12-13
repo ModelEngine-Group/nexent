@@ -1,0 +1,40 @@
+schema_version: '1.0'
+change:
+  change_id: JIUWEN-TOOL-OUTPUT-20261203
+  change_type: bugfix
+  bug_id: JIUWEN-TOOL-OUTPUT-20261203
+  title: Preserve tool-authored failure output in the conversation
+  description: Forward caller-visible tool output through the shared Jiuwen result event.
+  observed_behavior: Jiuwen replaces caller-visible tool failures such as upload workspace rejections with a generic runtime log message.
+  expected_behavior: A tool's caller-visible failure output reaches live and restored tool cards unchanged and matches the model message for the failed call.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: Output integration tests checked generic handling of internal exceptions without checking exact tool-authored failure output.
+  feature_contract_changed: false
+  affected_features:
+    existing: [JIUWEN-OUTPUT]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [JIUWEN-RESOURCES-D3-002]
+    added: []
+    modified: [JIUWEN-OUTPUT-D3-001, JIUWEN-OUTPUT-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Keep multiline caller-visible output and failure identity for different tool sources.
+    - Show the attempted upload path for rejected workspace paths in mapped and local workspaces.
+    - Use matching failure content for the model, live chat and history.
+    - Display a failure once while keeping any distinct partial result visible.
+    reason: The shared result event and upload validation can be covered without external storage.
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_tool_output.py
+    - test/sdk/core/agents/test_jiuwen_errors.py
+    - test/sdk/core/tools/test_s3_tools.py
+    - frontend/tests/component/ToolErrorStatus.test.tsx
+  notes: >-
+    The D3 fixture owns its loopback model, workers and isolated persistence. The D4 fixture owns its page and mocked conversation.
+    Both preparations remain self-contained.

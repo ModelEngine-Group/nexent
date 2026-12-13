@@ -1,60 +1,73 @@
-from ...monitor import get_monitoring_manager
-from ...monitor.monitoring import (
-    _MonitoredClient,
-    _monitoring_operation,
-    _monitoring_display_name,
-    _detect_model_type,
-    OPENINFERENCE_INPUT_VALUE,
-)
-from ..utils.token_estimation import estimate_tokens_text
-from ..utils.model_output_diagnostics import (
-    bounded_rejected_output_preview,
-    rejected_output_preview_enabled,
-)
-from ..concurrency import RunCancellationScope, run_blocking
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import importlib
+import json
 import logging
 import threading
-import asyncio
-import importlib
 import time
-import json
-import httpx
 import uuid
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
+import httpx
 from openai.types.chat.chat_completion_message import ChatCompletionMessage
 from smolagents import Tool
-from smolagents.models import OpenAIServerModel, ChatMessage, MessageRole
+from smolagents.models import ChatMessage, MessageRole, OpenAIServerModel
 
+from nexent.core.model_service.concurrency import ModelConcurrencyExceeded, model_concurrency_limiter
+
+from ...monitor import get_monitoring_manager
+from ...monitor.first_token import stream_token_basis
+from ...monitor.model_attempt import ModelAttemptSession
+from ...monitor.monitoring import (
+    OPENINFERENCE_INPUT_VALUE,
+    _detect_model_type,
+    _MonitoredChatCompletions,
+    _MonitoredClient,
+    _monitoring_display_name,
+    _monitoring_operation,
+)
+from ..concurrency import RunCancellationScope, run_blocking
+from ..model_errors import model_error_diagnostics
+from ..utils.observer import MessageObserver, ProcessType
+from ..utils.token_estimation import estimate_tokens_text
 from .capacity_budget import (
-    CallerMaxTokensOverrideForbidden,
-    ContextBudgetCapacityMismatch,
+    CallerMaxTokensOverrideForbidden as CallerMaxTokensOverrideForbidden,
     ContextBudgetSnapshot,
     parse_context_budget_snapshot,
+    verify_context_budget_capacity,
 )
-from ..utils.observer import MessageObserver, ProcessType
+from .capacity_budget import (
+    ContextBudgetCapacityMismatch as ContextBudgetCapacityMismatch,
+)
+from .context_overflow import (
+    ProviderContextOverflowRetryExhausted,
+    ProviderContextOverflowRetryUnsafe,
+    is_provider_context_overflow,
+)
+from .message_utils import (
+    content_has_multimodal_blocks,
+    merge_system_messages,
+    prepare_messages_for_smolagents_text_flattening,
+)
+from ..model_service.turn_usage import record_chat_usage, register_attempt
 from .prompt_cache import (
     apply_cache_directives,
     cache_directive_advice,
     extract_prompt_cache_usage,
     resolve_prompt_cache_profile,
 )
-from .message_utils import content_has_multimodal_blocks, prepare_messages_for_smolagents_text_flattening
-from .context_overflow import (
-    ProviderContextOverflowRetryExhausted,
-    ProviderContextOverflowRetryUnsafe,
-    is_provider_context_overflow,
-)
-from .model_concurrency import ModelConcurrencyExceeded, model_concurrency_limiter
+from .response_diagnostics import ResponseDiagnostics
 from .retry import (
     DEFAULT_MODEL_RETRY,
-    ModelRetryConfig,
     ModelErrorCode,
     ModelInvocationTerminalError,
+    ModelRetryConfig,
     classify_model_error,
     get_retry_after_seconds,
 )
+from .sampling import DEFAULT_TEMPERATURE, SAMPLING_FIELDS, validate_sampling_value, without_unset_sampling
+
 
 logger = logging.getLogger("openai_llm")
 
@@ -87,6 +100,12 @@ class ReasoningConfigurationError(RuntimeError):
     """Raised when a provider rejects the configured reasoning parameters."""
 
     is_reasoning_configuration_error = True
+
+
+class SamplingConfigurationError(RuntimeError):
+    """Raised when a provider rejects explicit request-scoped sampling intent."""
+
+    is_sampling_configuration_error = True
 
 
 _REASONING_ERROR_MARKERS = (
@@ -180,7 +199,7 @@ class OpenAIModel(OpenAIServerModel):
 
     # Public SDK constructor: keep common kwargs explicit and read extension
     # kwargs below to preserve backward-compatible keyword call sites.
-    def __init__(self, observer: MessageObserver = MessageObserver, temperature=0.2, top_p=0.95,
+    def __init__(self, observer: Optional[MessageObserver] = None, temperature=DEFAULT_TEMPERATURE, top_p=None,
                  ssl_verify=True, reasoning_effort: Optional[str] = None,
                  reasoning_budget_tokens: Optional[int] = None,
                  reasoning_capability: Optional[Dict[str, Any]] = None,
@@ -201,14 +220,17 @@ class OpenAIModel(OpenAIServerModel):
                  read_timeout_seconds: Optional[float] = None,
                  write_timeout_seconds: float = 30.0,
                  pool_timeout_seconds: float = 10.0,
+                 diagnostic_chunks_enabled: bool = False,
+                 explicit_sampling: Optional[List[str]] = None,
                  *args, **kwargs):
         """
         Initialize OpenAI Model with observer and SSL verification option.
 
         Args:
-            observer: MessageObserver instance for tracking model output
-            temperature: Sampling temperature (default: 0.2)
-            top_p: Top-p sampling parameter (default: 0.95)
+            observer: Observer instance for tracking model output. None creates
+                      a default MessageObserver for this client.
+            temperature: Sampling temperature (None uses the service default)
+            top_p: Top-p sampling parameter (None uses the service default)
             reasoning_effort: Optional canonical reasoning effort level declared
                                by the selected model's capability profile.
             reasoning_capability: Optional catalog metadata describing how the
@@ -241,12 +263,17 @@ class OpenAIModel(OpenAIServerModel):
             *args: Additional positional arguments for OpenAIServerModel
             **kwargs: Additional keyword arguments for OpenAIServerModel
         """
+        if isinstance(observer, type):
+            raise TypeError("observer must be an instance or None")
+        self.observer = MessageObserver() if observer is None else observer
+
         capacity_snapshot: Optional[Dict[str, Any]] = kwargs.pop("capacity_snapshot", None)
         prompt_cache: Optional[Dict[str, Any]] = kwargs.pop("prompt_cache", None)
+        monitoring_identity = kwargs.pop("monitoring_identity", None)
 
-        self.observer = observer
         self.temperature = temperature
         self.top_p = top_p
+        self.explicit_sampling = tuple(explicit_sampling or ())
         self.reasoning_effort = reasoning_effort
         self.reasoning_budget_tokens = reasoning_budget_tokens
         self.reasoning_capability = reasoning_capability or None
@@ -267,6 +294,7 @@ class OpenAIModel(OpenAIServerModel):
         self.last_provider_cache_advice = None
         self.last_prompt_cache_usage = None
         self.last_cached_input_token_count = 0
+        self.diagnostic_chunks_enabled = diagnostic_chunks_enabled
         self.last_response_diagnostics = None
         self.last_attempt_id = None
         self.last_attempt_number = None
@@ -321,6 +349,8 @@ class OpenAIModel(OpenAIServerModel):
         base_client = getattr(self, "client", None)
         if base_client is not None and model_id is not None:
             self.client = _MonitoredClient(base_client, model_id, model_type)
+            if monitoring_identity is not None:
+                self.client.chat.completions.catalog_identity = monitoring_identity
         else:
             logger.warning(
                 "OpenAIModel: no `client` attribute after init; "
@@ -353,20 +383,17 @@ class OpenAIModel(OpenAIServerModel):
                  _defer_attempt_commit: bool = False,
                  _suppress_attempt_stream: bool = False,
                  _retry_empty_response: bool = True,
+                 _empty_response_retries_used: int = 0,
+                 _trajectory_capture=None,
                  **kwargs, ) -> ChatMessage:
+        messages = merge_system_messages(messages or [])
         _monitoring_operation.set("chat_completion")
 
         if _token_tracker is None:
             trusted_budget_snapshot = (
                 context_budget_snapshot or self.context_budget_snapshot
             )
-            invocation_parameters = {
-                "temperature": self.temperature,
-                "top_p": self.top_p,
-                **{k: v for k, v in kwargs.items() if isinstance(v, (str, int, float, bool))},
-            }
             trace_attributes = {
-                "llm.invocation_parameters": json.dumps(invocation_parameters, ensure_ascii=False),
                 "model_id": self.model_id,
             }
             input_attr_key = (
@@ -386,21 +413,30 @@ class OpenAIModel(OpenAIServerModel):
             ) as span:
                 token_tracker = self._monitoring.create_token_tracker(
                     self.model_id, span)
-                return self.__call__(
-                    messages=messages,
-                    stop_sequences=stop_sequences,
-                    response_format=response_format,
-                    tools_to_call_from=tools_to_call_from,
-                    _token_tracker=token_tracker,
-                    context_budget_snapshot=context_budget_snapshot,
-                    context_rebuild=context_rebuild,
-                    _overflow_recovery_ordinal=_overflow_recovery_ordinal,
-                    _model_attempts_used=_model_attempts_used,
-                    _defer_attempt_commit=_defer_attempt_commit,
-                    _suppress_attempt_stream=_suppress_attempt_stream,
-                    _retry_empty_response=_retry_empty_response,
-                    **kwargs,
+                capture = ModelAttemptSession(
+                    self._monitoring, self.model_id, span, uuid.uuid4().hex, self.retry_config.max_attempts * 2,
                 )
+                try:
+                    return self.__call__(
+                        messages=messages,
+                        stop_sequences=stop_sequences,
+                        response_format=response_format,
+                        tools_to_call_from=tools_to_call_from,
+                        _token_tracker=token_tracker,
+                        context_budget_snapshot=context_budget_snapshot,
+                        context_rebuild=context_rebuild,
+                        _overflow_recovery_ordinal=_overflow_recovery_ordinal,
+                        _model_attempts_used=_model_attempts_used,
+                        _defer_attempt_commit=_defer_attempt_commit,
+                        _suppress_attempt_stream=_suppress_attempt_stream,
+                        _retry_empty_response=_retry_empty_response,
+                        _empty_response_retries_used=_empty_response_retries_used,
+                        _trajectory_capture=capture,
+                        **kwargs,
+                    )
+                finally:
+                    if capture.enabled:
+                        capture.end(cancelled=self.stop_event.is_set() or self.cancellation_scope.cancelled)
 
         token_tracker = _token_tracker or self._monitoring.create_token_tracker(
             self.model_id)
@@ -464,6 +500,8 @@ class OpenAIModel(OpenAIServerModel):
         )
 
         completion_kwargs["stream_options"] = {"include_usage": True}
+        if "messages" in completion_kwargs:
+            completion_kwargs["messages"] = merge_system_messages(completion_kwargs["messages"])
 
         # Provider-specific extras (e.g. Qwen3 chat_template_kwargs) - only
         # set when the caller actually supplied something so default OpenAI
@@ -477,20 +515,6 @@ class OpenAIModel(OpenAIServerModel):
         trusted_budget_snapshot = (
             context_budget_snapshot or self.context_budget_snapshot
         )
-
-        # Bound completion length unless the caller passed their own override
-        # via kwargs (which already landed in completion_kwargs above).
-        # OpenAI wire field stays max_tokens; internal name is max_output_tokens.
-        # When a W2 snapshot is active, its requested_output_tokens is the sole
-        # authority per CM-030 — skip the pre-W2 auto-fill so the dispatch
-        # boundary does not see max_output_tokens masquerading as a caller
-        # override and reject it via CallerMaxTokensOverrideForbidden.
-        if (
-            self.max_output_tokens is not None
-            and "max_tokens" not in completion_kwargs
-            and trusted_budget_snapshot is None
-        ):
-            completion_kwargs["max_tokens"] = self.max_output_tokens
 
         selected_cache_profile = resolve_prompt_cache_profile(
             self.model_factory or "unknown", self.prompt_cache
@@ -507,8 +531,17 @@ class OpenAIModel(OpenAIServerModel):
         # and assembles the result. Drop a stale construction-time ``stream``
         # so it cannot collide with the explicit ``stream=True`` at dispatch.
         dispatch_kwargs.pop("stream", None)
+        invocation_parameters = {
+            "temperature": self.temperature,
+            "top_p": self.top_p,
+            **{k: v for k, v in kwargs.items() if isinstance(v, (str, int, float, bool)) and k != "stop"},
+        }
+        actual_stop = (dispatch_kwargs.get("extra_body") or {}).get("stop", dispatch_kwargs.get("stop"))
+        if actual_stop is not None:
+            invocation_parameters["stop"] = actual_stop
         self._monitoring.set_span_attributes(
             **{
+                "llm.invocation_parameters": json.dumps(invocation_parameters, ensure_ascii=False),
                 "llm.prompt_cache.mode": cache_advice.mode,
                 "llm.prompt_cache.supported": cache_advice.supported,
                 "llm.prompt_cache.directive_reason": cache_advice.reason,
@@ -558,6 +591,11 @@ class OpenAIModel(OpenAIServerModel):
             close_stream_once = None
             concurrency_permit = None
             received_chunk_count = 0
+            diagnostics = ResponseDiagnostics(
+                {**dispatch_kwargs, "output_budget": trusted_budget_snapshot or self.max_tokens},
+                capture_chunks=self.diagnostic_chunks_enabled,
+            )
+            tool_call_count = 0
             try:
                 if self.concurrency_limit is not None:
                     concurrency_permit = model_concurrency_limiter.acquire(
@@ -567,12 +605,17 @@ class OpenAIModel(OpenAIServerModel):
                         self.concurrency_wait_timeout_seconds,
                         self.stop_event,
                     )
+                usage_keys = []
                 current_request = self._dispatch_chat_completion(
+                    _usage_keys=usage_keys,
                     context_budget_snapshot=trusted_budget_snapshot,
                     capacity_snapshot=self.capacity_snapshot,
+                    _trajectory_capture=_trajectory_capture,
                     stream=True,
                     **dispatch_kwargs,
                 )
+                if _trajectory_capture is not None and _trajectory_capture.tracker is not None:
+                    token_tracker = _trajectory_capture.tracker
 
                 # Validate response type: ensure we got a proper iterator, not error strings or dicts
                 # Some APIs return error strings like "error: rate limit" or JSON dicts on failure
@@ -593,7 +636,10 @@ class OpenAIModel(OpenAIServerModel):
                             if stream_closed:
                                 return
                             stream_closed = True
-                        close_stream()
+                        if callable(getattr(type(current_request), "abort", None)) and self.stop_event.is_set():
+                            current_request.abort()
+                        else:
+                            close_stream()
 
                     close_stream_once = _close_stream_once
                     stream_token = self.cancellation_scope.register_closer(close_stream_once)
@@ -606,8 +652,7 @@ class OpenAIModel(OpenAIServerModel):
                 content_chunk_count = 0
                 reasoning_chunk_count = 0
                 reasoning_char_count = 0
-                reasoning_preview = ""
-                preview_enabled = rejected_output_preview_enabled()
+
                 empty_choices_chunk_count = 0
                 nonstandard_chunk_count = 0
 
@@ -621,13 +666,16 @@ class OpenAIModel(OpenAIServerModel):
                 try:
                     for chunk in current_request:
                         received_chunk_count += 1
+                        reported_usage = getattr(chunk, "usage", None)
+                        if usage_keys and hasattr(reported_usage, "model_dump"):
+                            record_chat_usage(reported_usage.model_dump(), key=usage_keys[-1])
+                        if _trajectory_capture is not None:
+                            _trajectory_capture.legacy_chunk(chunk)
+                        diagnostics.add(chunk)
                         # Safety check: skip non-standard chunks that lack expected attributes
                         # This handles edge cases where API returns error responses as chunks
                         if not hasattr(chunk, 'choices'):
-                            # Log warning and continue processing
-                            if hasattr(chunk, '__str__'):
-                                chunk_str = str(chunk)
-                                logger.warning(f"Received non-standard chunk (no 'choices'): {chunk_str[:200]}")
+                            logger.warning("Received non-standard model chunk (no 'choices')")
                             chunk_list.append(chunk)
                             nonstandard_chunk_count += 1
                             continue
@@ -646,28 +694,28 @@ class OpenAIModel(OpenAIServerModel):
                         if reasoning_content is None:
                             reasoning_content = getattr(chunk.choices[0].delta, "reasoning_content", None)
 
+                        for choice in chunk.choices:
+                            tool_calls = getattr(choice.delta, "tool_calls", None)
+                            if isinstance(tool_calls, (list, tuple)):
+                                tool_call_count += len(tool_calls)
+
+                        basis = stream_token_basis(chunk)
+                        if token_tracker and not first_token_received and basis is not None:
+                            token_tracker.record_first_token(basis=basis)
+                            first_token_received = True
+
                         # Handle reasoning_content if it exists and is not null
                         if reasoning_content is not None:
                             reasoning_chunk_count += 1
                             reasoning_char_count += len(str(reasoning_content))
-                            if preview_enabled and len(reasoning_preview) < 256:
-                                reasoning_preview += str(reasoning_content)[: 256 - len(reasoning_preview)]
                             if not _suppress_attempt_stream:
                                 self.observer.add_model_reasoning_content(
                                     reasoning_content)
-                            if token_tracker and not first_token_received:
-                                token_tracker.record_first_token()
-                                first_token_received = True
 
                         if new_token is not None:
                             content_chunk_count += 1
-                            # Record first token timing
-                            if token_tracker and not first_token_received:
-                                token_tracker.record_first_token()
-                                first_token_received = True
-
-                            # Track each token
-                            if token_tracker:
+                            # Track each nonempty content increment
+                            if token_tracker and new_token:
                                 token_tracker.record_token(new_token)
 
                             if not _suppress_attempt_stream:
@@ -746,7 +794,11 @@ class OpenAIModel(OpenAIServerModel):
 
                     # Record completion metrics
                     if token_tracker:
-                        token_tracker.record_completion(
+                        completion_tracker = (
+                            _token_tracker if _trajectory_capture is not None
+                            and _trajectory_capture.enabled and usage is None else token_tracker
+                        )
+                        completion_tracker.record_completion(
                             input_tokens, output_tokens)
 
                     response_diagnostics = {
@@ -760,21 +812,20 @@ class OpenAIModel(OpenAIServerModel):
                         "nonstandard_chunk_count": nonstandard_chunk_count,
                         "input_tokens": input_tokens,
                         "output_tokens": output_tokens,
-                        "requested_output_tokens": (
-                            self._coerce_context_budget_snapshot(
-                                trusted_budget_snapshot
-                            ).requested_output_tokens
-                            if trusted_budget_snapshot is not None
-                            else dispatch_kwargs.get("max_tokens")
-                        ),
+                        "requested_output_tokens": None,
                         "reasoning_only_budget_exhausted": (
                             finish_reason == "length"
                             and reasoning_char_count > 0
                             and not model_output.strip()
                         ),
                     }
+                    safe_diagnostics = diagnostics.summary(current_request)
+                    response_diagnostics.update({
+                        key: value for key, value in safe_diagnostics.items() if key != "chunks"
+                    })
+                    response_diagnostics["tool_call_count"] = tool_call_count
                     self.last_response_diagnostics = response_diagnostics
-                    self.last_reasoning_preview = reasoning_preview if preview_enabled else None
+                    self.last_reasoning_preview = None
                     self._monitoring.set_span_attributes(
                         **{f"llm.response.{key}": value for key, value in response_diagnostics.items()}
                     )
@@ -814,14 +865,11 @@ class OpenAIModel(OpenAIServerModel):
                             output_tokens,
                             response_diagnostics["reasoning_only_budget_exhausted"],
                         )
-                        if preview_enabled:
-                            logger.warning(
-                                "event=rejected_model_output_preview attempt_id=%s "
-                                "content_preview=%s reasoning_preview=%s",
-                                attempt_id,
-                                bounded_rejected_output_preview(model_output),
-                                bounded_rejected_output_preview(reasoning_preview),
-                            )
+                        logger.warning(
+                            "event=empty_model_response_diagnostics attempt_id=%s diagnostics=%s",
+                            attempt_id,
+                            json.dumps({**response_diagnostics, **safe_diagnostics}, ensure_ascii=True),
+                        )
                         self._monitoring.add_span_event("empty_model_response", response_diagnostics)
                         raise EmptyModelResponseError(
                             "Model stream completed without user-visible content "
@@ -840,6 +888,9 @@ class OpenAIModel(OpenAIServerModel):
                             input_tokens=input_tokens,
                             output_tokens=output_tokens
                         )
+                    message.provider_input_tokens = (
+                        getattr(usage, "prompt_tokens", None) if usage is not None else None
+                    )
                     message.raw = current_request
                     message.role = MessageRole.ASSISTANT
                     message.model_attempt_id = attempt_id
@@ -863,14 +914,17 @@ class OpenAIModel(OpenAIServerModel):
                         "attempt_id": attempt_id,
                         "attempt": attempt,
                     })
+                    if _trajectory_capture is not None:
+                        _trajectory_capture.legacy_complete(model_output, finish_reason)
+                        _trajectory_capture.end()
                     return message
 
-                except Exception as e:
+                except EmptyModelResponseError as e:
                     if token_tracker:
-                        self._monitoring.add_span_event("error_occurred", {"error_type": type(
-                            e).__name__, "error_message": str(e)})
-
-                    raise e
+                        self._monitoring.add_span_event(
+                            "error_occurred", model_error_diagnostics(e, client=self.client)
+                        )
+                    raise
             except EmptyModelResponseError as empty_error:
                 rollback_attempt = getattr(self.observer, "rollback_model_attempt", None)
                 if callable(rollback_attempt) and not _suppress_attempt_stream:
@@ -885,14 +939,23 @@ class OpenAIModel(OpenAIServerModel):
                 # when this caller enables empty-response retry.
                 if (
                     not _retry_empty_response
-                    or self.last_finish_reason not in (None, "stop")
+                    or self.last_finish_reason != "stop"
+                    or tool_call_count > 0
+                    or _empty_response_retries_used >= 1
                     or attempt >= self.retry_config.max_attempts
                 ):
+                    if _trajectory_capture is not None:
+                        _trajectory_capture.legacy_failure(empty_error, category="MODEL_EMPTY_RESPONSE")
                     raise ModelInvocationTerminalError(
                         ModelErrorCode.EMPTY_RESPONSE_EXHAUSTED,
                         attempt,
                         cause=empty_error,
                     ) from empty_error
+                _empty_response_retries_used += 1
+                if _trajectory_capture is not None:
+                    _trajectory_capture.legacy_failure(
+                        empty_error, category="MODEL_EMPTY_RESPONSE", retryable=True, will_retry=True,
+                    )
                 backoff = self.retry_config.calculate_backoff(attempt)
                 logger.warning(
                     "event=retry_empty_model_response attempt=%d/%d finish_reason=%s "
@@ -918,31 +981,37 @@ class OpenAIModel(OpenAIServerModel):
                     "error_type": type(e).__name__,
                 })
                 if self.stop_event.is_set() or self.cancellation_scope.cancelled:
-                    raise RuntimeError(STOP_EVENT_INTERRUPTED_MESSAGE) from e
+                    if _trajectory_capture is not None:
+                        _trajectory_capture.end(cancelled=True)
+                    raise RuntimeError(STOP_EVENT_INTERRUPTED_MESSAGE) from None
                 if isinstance(e, ModelConcurrencyExceeded):
                     raise
+                diagnostics = model_error_diagnostics(e, client=self.client)
+                error_message = str(diagnostics["error_message"])
                 if token_tracker:
-                    self._monitoring.add_span_event("error_occurred", {
-                        "error_type": type(e).__name__,
-                        "error_message": str(e),
-                    })
+                    self._monitoring.add_span_event("error_occurred", diagnostics)
                 if is_provider_context_overflow(e):
+                    if _trajectory_capture is not None:
+                        _trajectory_capture.legacy_failure(
+                            e, category="MODEL_CONTEXT_EXCEEDED", retryable=True,
+                            will_retry=(not first_token_received and context_rebuild is not None
+                                        and attempt < self.retry_config.max_attempts and _overflow_recovery_ordinal < 2),
+                        )
                     if first_token_received or context_rebuild is None:
                         overflow_error = ProviderContextOverflowRetryUnsafe(
-                            "Provider context overflow cannot be safely rebuilt: "
-                            f"{e}"
+                            f"Provider context overflow cannot be safely rebuilt: {error_message}"
                         )
                         raise ModelInvocationTerminalError(
                             ModelErrorCode.CONTEXT_OVERFLOW,
                             attempt,
                             cause=overflow_error,
-                        ) from e
+                        ) from overflow_error
                     if attempt >= self.retry_config.max_attempts:
                         raise ModelInvocationTerminalError(
                             ModelErrorCode.CONTEXT_OVERFLOW,
                             attempt,
-                            cause=e,
-                        ) from e
+                            message=error_message,
+                        ) from None
                     if _overflow_recovery_ordinal >= 2:
                         overflow_error = ProviderContextOverflowRetryExhausted(
                             "Provider context overflow persisted after two recovery dispatches"
@@ -951,7 +1020,7 @@ class OpenAIModel(OpenAIServerModel):
                             ModelErrorCode.CONTEXT_OVERFLOW,
                             attempt,
                             cause=overflow_error,
-                        ) from e
+                        ) from overflow_error
                     rebuilt = context_rebuild()
                     rebuilt_messages = getattr(rebuilt, "messages", rebuilt)
                     if not isinstance(rebuilt_messages, list):
@@ -983,6 +1052,8 @@ class OpenAIModel(OpenAIServerModel):
                         _defer_attempt_commit=_defer_attempt_commit,
                         _suppress_attempt_stream=_suppress_attempt_stream,
                         _retry_empty_response=_retry_empty_response,
+                        _empty_response_retries_used=_empty_response_retries_used,
+                        _trajectory_capture=_trajectory_capture,
                         **kwargs,
                     )
                 is_timeout = _is_timeout_error(e)
@@ -1001,28 +1072,32 @@ class OpenAIModel(OpenAIServerModel):
                         type(e).__name__,
                     )
                 classification = classify_model_error(e)
+                if _trajectory_capture is not None:
+                    _trajectory_capture.legacy_failure(
+                        e, category=classification.error_code.value, retryable=classification.retryable,
+                        will_retry=classification.retryable and attempt < self.retry_config.max_attempts,
+                    )
                 if not classification.retryable:
                     raise ModelInvocationTerminalError(
                         classification.error_code,
                         attempt,
-                        cause=e,
-                    ) from e
+                        message=error_message,
+                    ) from None
                 if attempt >= self.retry_config.max_attempts:
                     if not is_timeout:
-                        logger.exception(
-
+                        logger.error(
                             "event=model_retry_exhausted attempt=%d/%d "
-                            "error_type=%s error_code=%s",
+                            "error_code=%s diagnostics=%s",
                             attempt,
                             self.retry_config.max_attempts,
-                            type(e).__name__,
                             classification.error_code.value,
+                            diagnostics,
                         )
                     raise ModelInvocationTerminalError(
                         classification.error_code,
                         attempt,
-                        cause=e,
-                    ) from e
+                        message=error_message,
+                    ) from None
                 backoff = self.retry_config.calculate_backoff(attempt)
                 retry_after = get_retry_after_seconds(e)
                 if retry_after is not None:
@@ -1060,12 +1135,12 @@ class OpenAIModel(OpenAIServerModel):
                 if close_stream_once is not None:
                     try:
                         close_stream_once()
-                    except Exception:
+                    except Exception as error:
                         if not self.stop_event.is_set():
                             logger.warning(
-                                "event=model_stream_close_failed model_id=%s",
+                                "event=model_stream_close_failed model_id=%s diagnostics=%s",
                                 self.model_id,
-                                exc_info=True,
+                                model_error_diagnostics(error, client=self.client),
                             )
                 if concurrency_permit is not None:
                     concurrency_permit.release()
@@ -1075,33 +1150,51 @@ class OpenAIModel(OpenAIServerModel):
         *,
         context_budget_snapshot: Optional[ContextBudgetSnapshot | Dict[str, Any]] = None,
         capacity_snapshot: Optional[Dict[str, Any]] = None,
+        _trajectory_capture=None,
+        _usage_keys=None,
         **completion_kwargs: Any,
     ) -> Any:
         """Dispatch the OpenAI chat completion request.
 
-        When W2 supplied a trusted safe-input-budget snapshot, this method is
-        the provider dispatch boundary: caller `max_tokens` overrides must
-        match the snapshot, and absent values are filled from the snapshot.
+        When W2 supplies a trusted context budget, explicit output caps must
+        match it. An implicit planning reserve remains internal when W1 has
+        no resolved default output reserve and the caller supplied no cap.
 
         When the active W1 capacity snapshot is also threaded through, the
         boundary additionally verifies W1->W2 fingerprint and provider/model
         identity to catch a stale or cross-model W2 snapshot before the
         provider call.
         """
+        if "messages" in completion_kwargs:
+            completion_kwargs["messages"] = merge_system_messages(completion_kwargs["messages"])
+        for key in ("temperature", "top_p"):
+            if completion_kwargs.get(key) is None:
+                completion_kwargs.pop(key, None)
+        if self.explicit_sampling and completion_kwargs.get("extra_body"):
+            completion_kwargs["extra_body"] = {
+                key: value for key, value in completion_kwargs["extra_body"].items()
+                if key not in self.explicit_sampling
+            }
+        if completion_kwargs.get("extra_body"):
+            completion_kwargs["extra_body"] = without_unset_sampling(completion_kwargs["extra_body"])
+        extra_body = completion_kwargs.get("extra_body") or {}
+        for field in SAMPLING_FIELDS:
+            validate_sampling_value(field, extra_body.get(field, completion_kwargs.get(field)))
         snapshot = self._coerce_context_budget_snapshot(context_budget_snapshot)
         if snapshot is not None:
             self._verify_w1_w2_consistency(
                 budget_snapshot=snapshot,
                 capacity_snapshot=capacity_snapshot,
             )
-            trusted_max_tokens = snapshot.requested_output_tokens
-            caller_max_tokens = completion_kwargs.get("max_tokens")
-            if caller_max_tokens is not None and caller_max_tokens != trusted_max_tokens:
-                raise CallerMaxTokensOverrideForbidden(
-                    snapshot_value=trusted_max_tokens,
-                    caller_value=caller_max_tokens,
-                )
-            completion_kwargs["max_tokens"] = trusted_max_tokens
+        # Omission is the OpenAI chat protocol contract, including historical
+        # caller/constructor values and extra_body overrides.
+        for key in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
+            completion_kwargs.pop(key, None)
+        if completion_kwargs.get("extra_body"):
+            completion_kwargs["extra_body"] = {
+                key: value for key, value in completion_kwargs["extra_body"].items()
+                if key not in {"max_tokens", "max_completion_tokens", "max_output_tokens"}
+            }
         logger.info(
             "event=chat_completion_create model_id=%s kwargs=%s",
             self.model_id,
@@ -1111,13 +1204,40 @@ class OpenAIModel(OpenAIServerModel):
                 default=str,
             ),
         )
+        def dispatch(parameters):
+            if _usage_keys is not None:
+                key = (uuid.uuid4().hex, 1)
+                _usage_keys.append(key)
+                register_attempt(key)
+            if _trajectory_capture is not None:
+                wire_body = {key: value for key, value in parameters.items()
+                             if key not in {"extra_headers", "extra_query", "extra_body", "timeout"}}
+                wire_body.update(parameters.get("extra_body") or {})
+                _trajectory_capture.begin(wire_body, provider=self.model_factory, config={
+                    "adapter_ref": {"ref": "legacy_openai_chat", "version": 1},
+                    "parameters": {key: value for key, value in wire_body.items() if key not in {"messages", "tools"}},
+                })
+            completions = self.client.chat.completions
+            if (_trajectory_capture is not None and _trajectory_capture.enabled
+                    and isinstance(completions, _MonitoredChatCompletions)):
+                return completions.create(_trajectory_capture=_trajectory_capture, **parameters)
+            return completions.create(**parameters)
+
         try:
-            return self.client.chat.completions.create(**completion_kwargs)
+            return dispatch(completion_kwargs)
         except Exception as exc:
+            response = getattr(exc, "response", None)
+            if _usage_keys and response is not None:
+                try:
+                    body = response.json()
+                except (AttributeError, ValueError):
+                    body = None
+                if isinstance(body, dict):
+                    record_chat_usage(body.get("usage"), key=_usage_keys[-1])
             if _is_reasoning_parameter_error(exc, completion_kwargs):
                 raise ReasoningConfigurationError(
                     "The provider rejected the configured reasoning parameters"
-                ) from exc
+                ) from None
             # Reasoning-only models (kimi-k3, o1-mini, ...) reject any
             # sampling value other than their enforced default, which makes
             # the instance-level default temperature/top_p (possibly just a
@@ -1129,14 +1249,26 @@ class OpenAIModel(OpenAIServerModel):
             retry_kwargs = self._sampling_fallback_kwargs(exc, completion_kwargs)
             if retry_kwargs is None:
                 raise
+            if _trajectory_capture is not None:
+                _trajectory_capture.legacy_failure(
+                    exc, category="MODEL_SAMPLING_FALLBACK", retryable=True, will_retry=True,
+                )
             logger.warning(
                 "event=chat_completion_sampling_fallback model_id=%s error=%s",
                 self.model_id,
                 exc,
             )
-            return self.client.chat.completions.create(**retry_kwargs)
+            return dispatch(retry_kwargs)
 
     def _reasoning_wire_profile(self) -> Optional[Dict[str, Optional[str]]]:
+        """Honor an explicit toggle transport without replacing other wire controls."""
+        profile = self._base_reasoning_wire_profile()
+        toggle = (self.reasoning_capability or {}).get("toggle_wire_format")
+        if isinstance(toggle, str) and toggle in {"thinking_object", "enable_thinking", "chat_template"}:
+            return {**(profile or {}), "toggle": toggle}
+        return profile
+
+    def _base_reasoning_wire_profile(self) -> Optional[Dict[str, Optional[str]]]:
         """Return only an explicitly known provider wire mapping.
 
         models.dev declares that a model has reasoning controls, but it does
@@ -1384,6 +1516,11 @@ class OpenAIModel(OpenAIServerModel):
             return None
         if "temperature" not in completion_kwargs and "top_p" not in completion_kwargs:
             return None
+        if self.explicit_sampling:
+            logger.warning("event=explicit_sampling_rejected model_id=%s fields=%s", self.model_id, self.explicit_sampling)
+            raise SamplingConfigurationError(
+                "The provider rejected the selected temperature or top_p; restore defaults or change the settings"
+            ) from None
         return {
             k: v
             for k, v in completion_kwargs.items()
@@ -1408,31 +1545,9 @@ class OpenAIModel(OpenAIServerModel):
         rows without capacity columns, where W2 already does not produce a
         snapshot.
         """
-        if not capacity_snapshot:
-            return
-        w1_fingerprint = capacity_snapshot.get("capacity_fingerprint")
-        provider = capacity_snapshot.get("provider")
-        model_name = capacity_snapshot.get("model_name")
-        if not w1_fingerprint and not provider and not model_name:
-            return
-        if w1_fingerprint and w1_fingerprint != budget_snapshot.w1_fingerprint:
-            raise ContextBudgetCapacityMismatch(
-                field="w1_fingerprint",
-                expected=w1_fingerprint,
-                actual=budget_snapshot.w1_fingerprint,
-            )
-        if provider and provider != budget_snapshot.provider:
-            raise ContextBudgetCapacityMismatch(
-                field="provider",
-                expected=provider,
-                actual=budget_snapshot.provider,
-            )
-        if model_name and model_name != budget_snapshot.model_name:
-            raise ContextBudgetCapacityMismatch(
-                field="model_name",
-                expected=model_name,
-                actual=budget_snapshot.model_name,
-            )
+        verify_context_budget_capacity(
+            budget_snapshot=budget_snapshot, capacity_snapshot=capacity_snapshot,
+        )
 
     @staticmethod
     def _coerce_context_budget_snapshot(
@@ -1457,7 +1572,7 @@ class OpenAIModel(OpenAIServerModel):
         return {
             "w2.budget_fingerprint": snapshot.fingerprint,
             "w2.w1_fingerprint": snapshot.w1_fingerprint,
-            "w2.requested_output_tokens": snapshot.requested_output_tokens,
+            "w2.requested_output_tokens": None,
             "w2.output_reserve_source": snapshot.output_reserve_source,
             "context.effective_input_limit_tokens": snapshot.effective_input_limit_tokens,
             "context.compaction_trigger_threshold_tokens": (
@@ -1508,5 +1623,8 @@ class OpenAIModel(OpenAIServerModel):
             # If no exception is raised, the connection is successful
             return True
         except Exception as e:
-            logger.error(f"Connection test failed: {str(e)}")
+            logger.error(
+                "Connection test failed: %s",
+                model_error_diagnostics(e, client=getattr(self, "client", None)),
+            )
             return False

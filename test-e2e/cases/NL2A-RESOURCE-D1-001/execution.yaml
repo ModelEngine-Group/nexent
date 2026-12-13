@@ -1,0 +1,40 @@
+schema_version: '1.0'
+case_id: NL2A-RESOURCE-D1-001
+implementations:
+- framework: vitest
+  file: test.test.tsx
+  selector: NL2A-RESOURCE-D1-001
+acceptance_bindings:
+  AC-08:
+  - NL2A-RESOURCE-D1-001 > configures the recommended Exa Skill before binding and preserves the draft
+  AC-07:
+  - NL2A-RESOURCE-D1-001 > preselects a single new Skill or MCP tool when a coverage card refreshes
+  - NL2A-RESOURCE-D1-001 > leaves multiple new MCP tools unchecked and retains explicit choices
+  AC-06:
+  - NL2A-RESOURCE-D1-001 > loads deferred tool configuration before opening from Bind
+  - NL2A-RESOURCE-D1-001 > loads deferred skill configuration before opening from Bind
+  - NL2A-RESOURCE-D1-001 > keeps failed tool configuration closed and permits retry
+  - NL2A-RESOURCE-D1-001 > keeps failed skill configuration closed and permits retry
+  AC-01:
+  - NL2A-RESOURCE-D1-001 > renders three resource types and preserves ordinary Tool
+    and Skill configuration
+  AC-02:
+  - NL2A-RESOURCE-D1-001 > keeps knowledge_base_search selection draft isolated and
+    saves the correct identity
+  - NL2A-RESOURCE-D1-001 > keeps aidp_search selection draft isolated and saves the
+    correct identity
+  - NL2A-RESOURCE-D1-001 > preselects an existing concrete knowledge binding and saves
+    changes before continuing
+  AC-03:
+  - NL2A-RESOURCE-D1-001 > rejects empty knowledge bindings and keeps persistence
+    failures retryable
+  - NL2A-RESOURCE-D1-001 > shows knowledge catalog loading and error states without
+    exposing a tool modal
+  AC-04:
+  - NL2A-RESOURCE-D1-001 > separates pending and bound resources with counts, highlight
+    and collapse
+  AC-05:
+  - NL2A-RESOURCE-D1-001 > renders concrete recommendations, preserves existing bindings
+    and labels associated knowledge
+  - NL2A-RESOURCE-D1-001 > keeps the generic knowledge resource and empty recommendation
+    manually configurable

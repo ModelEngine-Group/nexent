@@ -1,4 +1,9 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
+
+import { UserIdentity } from "@/components/auth/UserIdentity";
+import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 
 import React, { useMemo, useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
@@ -33,9 +38,16 @@ import {
 import { type User } from "@/services/userService";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 
-export default function GroupList({ tenantId }: { tenantId: string | null }) {
+export default function GroupList({
+  tenantId,
+  readOnly = false,
+}: {
+  tenantId: string | null;
+  readOnly?: boolean;
+}) {
   const { confirm } = useConfirmModal();
   const { t } = useTranslation("common");
+  const displayName = useUserDisplayName();
   const queryClient = useQueryClient();
 
   // Pagination state
@@ -49,9 +61,9 @@ export default function GroupList({ tenantId }: { tenantId: string | null }) {
     pageSize,
     keyword
   );
+  // Only the member editor needs the unpaginated tenant user list.
   const { data: userData, refetch: refetchUsers } = useUserList(
-    tenantId
-    // Omit page and pageSize to get all users for member management
+    readOnly ? null : tenantId
   );
 
   // Reset page to 1 when tenantId changes
@@ -289,13 +301,17 @@ export default function GroupList({ tenantId }: { tenantId: string | null }) {
                 danger
                 icon={<Trash2 className="h-4 w-4" />}
                 size="small"
-                onClick={() => confirm({
-                  title: t("tenantResources.groups.confirmDelete", { name: record.group_name }),
-                  content: "",
-                  okText: t("common.confirm"),
-                  cancelText: t("common.cancel"),
-                  onOk: () => handleDelete(record.group_id),
-                })}
+                onClick={() =>
+                  confirm({
+                    title: t("tenantResources.groups.confirmDelete", {
+                      name: record.group_name,
+                    }),
+                    content: "",
+                    okText: t("common.confirm"),
+                    cancelText: t("common.cancel"),
+                    onOk: () => handleDelete(record.group_id),
+                  })
+                }
               />
             </Tooltip>
           </div>
@@ -304,6 +320,9 @@ export default function GroupList({ tenantId }: { tenantId: string | null }) {
     ],
     [t]
   );
+  const visibleColumns = readOnly
+    ? columns.filter((column) => column.key !== "actions")
+    : columns;
 
   const handlePageChange = (newPage: number, newPageSize: number) => {
     setPage(newPage);
@@ -327,15 +346,17 @@ export default function GroupList({ tenantId }: { tenantId: string | null }) {
           className="w-48"
         />
         <div className="ml-4">
-          <Button type="primary" onClick={openCreate}>
-            + {t("tenantResources.groups.createGroup")}
-          </Button>
+          {!readOnly && (
+            <Button type="primary" onClick={openCreate}>
+              + {t("tenantResources.groups.createGroup")}
+            </Button>
+          )}
         </div>
       </div>
 
       <Table
         dataSource={groups}
-        columns={columns}
+        columns={visibleColumns}
         rowKey={(r) => String(r.group_id)}
         loading={isLoading}
         pagination={{
@@ -392,8 +413,24 @@ export default function GroupList({ tenantId }: { tenantId: string | null }) {
                 placeholder={t("tenantResources.groups.selectUsers")}
                 options={allUsers.map((user) => ({
                   label: user.username,
+                  title: displayName(user.cas_username, user.username),
                   value: user.id,
+                  cas_username: user.cas_username,
                 }))}
+                optionRender={(option) => (
+                  <UserIdentity
+                    casUsername={option.data.cas_username}
+                    fallback={String(option.data.label || "")}
+                  />
+                )}
+                labelRender={({ value, label }) => (
+                  <UserIdentity
+                    casUsername={
+                      allUsers.find((user) => user.id === value)?.cas_username
+                    }
+                    fallback={String(label || "")}
+                  />
+                )}
                 onChange={(value) => {
                   const selectedUsers = allUsers.filter((u) =>
                     value.includes(u.id)
@@ -450,7 +487,10 @@ export default function GroupList({ tenantId }: { tenantId: string | null }) {
                     backgroundColor: "#fafafa",
                   }}
                 >
-                  {user.username}
+                  <UserIdentity
+                    casUsername={user.cas_username}
+                    fallback={user.username}
+                  />
                 </div>
               ))}
             </div>

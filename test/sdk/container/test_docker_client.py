@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
 Unit tests for docker_client.py
 Tests the DockerContainerClient class with comprehensive coverage
@@ -18,6 +20,9 @@ from nexent.container.docker_client import (
     ContainerConnectionError,
 )
 from nexent.container.docker_config import DockerContainerConfig
+
+
+EXPECTED_LOG_CONFIG = {"Type": "json-file", "Config": {"max-size": "10m", "max-file": "3"}}
 
 
 # ---------------------------------------------------------------------------
@@ -476,6 +481,7 @@ class TestStartContainer:
             assert result["container_id"] == "test-container-id"
             assert "localhost" in result["service_url"]
             docker_container_client.client.containers.get.assert_called_once()
+            docker_container_client.client.containers.run.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_start_container_existing_stopped(self, docker_container_client, mock_container):
@@ -503,6 +509,8 @@ class TestStartContainer:
 
             mock_container.remove.assert_called_once_with(force=True)
             assert result["status"] == "started"
+            run_kwargs = docker_container_client.client.containers.run.call_args.kwargs
+            assert run_kwargs.get("log_config") == EXPECTED_LOG_CONFIG
 
     @pytest.mark.asyncio
     async def test_start_container_not_found(self, docker_container_client):
@@ -527,6 +535,8 @@ class TestStartContainer:
             )
 
             assert result["status"] == "started"
+            run_kwargs = docker_container_client.client.containers.run.call_args.kwargs
+            assert run_kwargs.get("log_config") == EXPECTED_LOG_CONFIG
 
     @pytest.mark.asyncio
     async def test_start_container_existing_check_error(self, docker_container_client):
@@ -558,7 +568,8 @@ class TestStartContainer:
         docker_container_client.client.containers.get.side_effect = NotFound(
             "Container not found")
 
-        with patch.object(DockerContainerClient, "find_free_port", side_effect=ContainerError("No ports available")):
+        with patch.object(DockerContainerClient, "_is_running_in_docker", return_value=False), \
+                patch.object(DockerContainerClient, "find_free_port", side_effect=ContainerError("No ports available")):
             with pytest.raises(ContainerError, match="No ports available"):
                 await docker_container_client.start_container(
                     service_name="test-service",

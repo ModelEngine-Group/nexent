@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import os
 from pathlib import Path
 import subprocess
@@ -5,15 +7,7 @@ import sys
 
 import pytest
 
-from backend.consts.const import (
-    MAX_KNOWLEDGE_BASES_PER_TENANT,
-    MAX_KNOWLEDGE_BASES_PER_USER,
-    MAX_KNOWLEDGE_FILE_SIZE_MB,
-    MAX_PRIVILEGED_KNOWLEDGE_BASES_PER_USER,
-    RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS,
-    RUNTIME_AGENT_THREAD_MAX_WORKERS,
-    RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
-)
+from contracts.constants.environment import MAX_KNOWLEDGE_BASES_PER_TENANT, MAX_KNOWLEDGE_BASES_PER_USER, MAX_KNOWLEDGE_FILE_SIZE_MB, MAX_PRIVILEGED_KNOWLEDGE_BASES_PER_USER, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS, RUNTIME_AGENT_THREAD_MAX_WORKERS, RUNTIME_MCP_TOOL_TIMEOUT_SECONDS
 
 
 def test_knowledge_resource_defaults_match_deployment_example():
@@ -51,7 +45,7 @@ def test_knowledge_resource_env_overrides_defaults(variable, value):
         [
             sys.executable,
             "-c",
-            f"import backend.consts.const as c; print(c.{variable})",
+            f"import backend.contracts.constants.environment as c; print(c.{variable})",
         ],
         cwd=Path(__file__).resolve().parents[3],
         env=environment,
@@ -70,11 +64,35 @@ def test_ut_be_tlm_034_platform_defaults_match_deployment_example():
     assert RUNTIME_AGENT_THREAD_MAX_WORKERS == 200
     assert RUNTIME_MCP_TOOL_TIMEOUT_SECONDS == 60
 
+    from runtime.thread_management import runtime_thread_manager
+    lanes = {lane.name: lane for lane in runtime_thread_manager.snapshot().lanes}
+    from management.thread_management import config_thread_manager
+    config_lanes = {lane.name: lane for lane in config_thread_manager.snapshot().lanes}
+    assert config_lanes["memory-read"].max_workers == 16
+    assert lanes["memory-write"].max_workers == 8
+    assert config_lanes["memory-read"].max_queue_size == lanes["memory-write"].max_queue_size == 0
+
     example_path = Path(__file__).resolve().parents[3] / "deploy" / "env" / ".env.example"
     example = example_path.read_text(encoding="utf-8")
     assert "RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS=50" in example
     assert "RUNTIME_AGENT_THREAD_MAX_WORKERS=200" in example
     assert "RUNTIME_MCP_TOOL_TIMEOUT_SECONDS=60" in example
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("startup", "startup"), ("fixed_replicas", "fixed_replicas"), ("maintenance", "fixed_replicas")],
+)
+def test_recovery_mode_accepts_existing_deployment_configuration(value, expected):
+    result = subprocess.run(
+        [sys.executable, "-c", "from backend.contracts.constants.environment import NEXENT_RECOVERY_MODE; print(NEXENT_RECOVERY_MODE)"],
+        cwd=Path(__file__).resolve().parents[3],
+        env={**os.environ, "NEXENT_RECOVERY_MODE": value},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == expected
 
 
 @pytest.mark.parametrize(
@@ -93,7 +111,7 @@ def test_ut_be_tlm_034_positive_runtime_config_overrides_default(variable, value
         [
             sys.executable,
             "-c",
-            f"import backend.consts.const as c; print(c.{variable})",
+            f"import backend.contracts.constants.environment as c; print(c.{variable})",
         ],
         cwd=Path(__file__).resolve().parents[3],
         env=environment,
@@ -119,7 +137,7 @@ def test_ut_be_tlm_034_invalid_runtime_capacity_fails_import(variable, value):
     environment = os.environ.copy()
     environment[variable] = value
     result = subprocess.run(
-        [sys.executable, "-c", "import backend.consts.const"],
+        [sys.executable, "-c", "import backend.contracts.constants.environment"],
         cwd=Path(__file__).resolve().parents[3],
         env=environment,
         capture_output=True,

@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-HISTORY-JSON-NULL-20261209
+  change_type: bugfix
+  bug_id: CHAT-HISTORY-JSON-NULL-20261209
+  title: Keep ordinary conversations in Agent chat history
+  description: Store absent Workbench configuration as SQL NULL and recognize legacy JSON null as absent during history classification.
+  observed_behavior: A newly saved ordinary conversation appears as the active row, then disappears from the Agent history group when the user switches threads.
+  expected_behavior: New and existing ordinary conversations remain in their Agent history group, search results and complete ID lists. Configured Workbench and creator histories retain their existing routing.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The PostgreSQL history fixture used SQL NULL for every ordinary history, leaving the JSON null storage variant untested.
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-SIDEBAR]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-SIDEBAR-D3-001]
+    added: []
+    modified: [CHAT-SIDEBAR-D3-002]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - A staged ordinary conversation omits the optional JSONB column and keeps the default version.
+    - A staged Workbench conversation saves its configuration and starts at version one.
+    - History classification uses the same configuration condition for list, pin and creator filters.
+    test_selectors:
+    - test/backend/database/test_prepared_saved_user.py
+    - test/backend/database/test_conversation_agent_history_db.py
+    - test/backend/database/test_conversation_activity.py
+    - test/backend/database/test_workbench_pin_db.py
+    reason: The insert test distinguishes SQL NULL from a deserialized JSON null, and the query tests keep all history entry points consistent.
+  notes: CHAT-SIDEBAR-RULE-001 and CHAT-SIDEBAR-RULE-011 define persisted visibility and Agent history paging. CHAT-SIDEBAR-D3-002 verifies the legacy variant through the real list, search and complete-ID routes. CHAT-SIDEBAR-D3-001 covers unchanged personal pin behavior.

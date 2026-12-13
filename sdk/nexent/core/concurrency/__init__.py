@@ -1,10 +1,12 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from .base import ThreadManagerBase
+from .cancellation import ResourceToken, RunCancellationScope
 from .context import (
     clear_default_thread_manager,
     get_current_thread_manager,
     get_default_thread_manager,
     set_default_thread_manager,
 )
-from .cancellation import ResourceToken, RunCancellationScope
 from .errors import (
     InvalidThreadPolicy,
     ThreadCapacityExceeded,
@@ -35,8 +37,12 @@ from .models import (
 )
 
 
+DEFAULT_PARALLEL_TASK_WORKERS = 4
+
+
 __all__ = [
     "CancelResult",
+    "DEFAULT_PARALLEL_TASK_WORKERS",
     "DrainResult",
     "ExecutionState",
     "ExecutionSnapshot",
@@ -52,6 +58,7 @@ __all__ = [
     "ManagerState",
     "ThreadCapacityExceeded",
     "ThreadManager",
+    "ThreadManagerBase",
     "ThreadMetricRecord",
     "ThreadManagerDraining",
     "ThreadManagerError",

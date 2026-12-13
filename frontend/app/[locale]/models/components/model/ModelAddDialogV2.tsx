@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { useMemo, useState, useCallback, useEffect } from "react";
@@ -45,7 +47,7 @@ import {
   ModelChunkSizeSlider,
   DEFAULT_EXPECTED_CHUNK_SIZE,
   DEFAULT_MAXIMUM_CHUNK_SIZE,
-} from "./ModelChunkSizeSilder";
+} from "./ModelChunkSizeSlider";
 import {
   buildCapacityPayload,
   capacityFormFromModel,
@@ -1396,15 +1398,18 @@ export const ModelAddDialogV2 = ({
       if (!slotIsFree && !submitsCurrentSlotModel) {
         return;
       }
-      const existingApiKey = modelConfig?.[configKey]?.apiConfig?.apiKey || "";
+      const previousCredentialState = modelConfig?.[configKey]?.apiConfig;
       const nextModelConfig: SingleModelConfig = {
         id: 0,
         modelName: customForm.name,
         displayName: displayNameValue,
         apiConfig: {
-          apiKey: model
-            ? customForm.apiKey || existingApiKey
-            : customForm.apiKey,
+          apiKey: "",
+          hasApiKey:
+            Boolean(customForm.apiKey.trim()) ||
+            Boolean(
+              model && (model.hasApiKey ?? previousCredentialState?.hasApiKey)
+            ),
           modelUrl: customForm.url,
         },
         ...ctx.capacityPayload,
@@ -1905,7 +1910,9 @@ export const ModelAddDialogV2 = ({
                         }
                         placeholder={
                           model
-                            ? t("model.dialog.placeholder.apiKeyKeepExisting")
+                            ? model.hasApiKey
+                              ? "********"
+                              : t("model.dialog.placeholder.apiKeyKeepExisting")
                             : t("model.dialog.placeholder.apiKey")
                         }
                       />

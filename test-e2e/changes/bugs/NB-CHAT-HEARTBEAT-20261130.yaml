@@ -1,0 +1,44 @@
+schema_version: '1.0'
+change:
+  change_id: NB-CHAT-HEARTBEAT-20261130
+  change_type: bugfix
+  bug_id: NB-CHAT-HEARTBEAT-20261130
+  title: Keep idle northbound chat SSE connections active
+  description: Emit idle SSE comments at the public northbound chat response boundary.
+  observed_behavior: A running Agent can wait on a tool such as A2A without
+    publishing events. The northbound connection then has no body bytes and a
+    downstream proxy with a read-idle timeout can close it.
+  expected_behavior: Start and cursor replay send comment-only heartbeats during
+    silence, preserve original events and cursors, and release a detached reader.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_boundary
+    description: NB-CHAT-DISCONNECT-001 proves persistence after detach and
+      AOS-TRANSPORT-D3-001 proves event delivery and replay. Neither measures
+      delivery of idle response bytes through Gateway.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-146]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [NB-CHAT-HEARTBEAT-D3-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Repeated idle expirations reuse a single pending read and preserve event bytes.
+    - Fast completion and upstream failures end the heartbeat stream.
+    - Subscriber cancellation closes the source and leaves non-success responses intact.
+    reason: Isolate timer and response handling. The formal case proves incremental
+      bytes cross actual Gateway and Management HTTP connections.
+    test_selectors:
+    - test/backend/services/test_northbound_heartbeat.py
+  notes: >-
+    Design baseline is the P3 public SSE section of
+    nexent-doc/docs/Developing/four-service-runtime-decoupling/changes/management-agentos-service-boundaries/design.md.
+    F-146 routes to the northbound domain. The D3 Case owns its listeners, client
+    and in-process mock event gates and uses no shared preparation families.

@@ -1,19 +1,21 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
 AIDP Search Tool
 Performs multimodal knowledge base retrieval via the AIDP FusionSearch API.
-Supports hybrid, vector, and full-text search with optional reranking.
+Supports vector, full-text, graph and combined retrieval with optional reranking.
 """
 import json
 import logging
 import re
-import time
 from typing import Any, Dict, List, Optional
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 
-import httpx
 from pydantic import Field
 from pydantic.fields import FieldInfo
 from smolagents.tools import Tool
+
+from .constants import AIDP_SEARCH_TOOL_NAME
 
 from ...utils.observer import MessageObserver, ProcessType
 from ...utils.pydantic_utils import unwrap_field_info
@@ -25,27 +27,26 @@ from ...utils.tools_common_message import (
     resolve_knowledge_search_scope,
 )
 from ....utils.http_client_manager import http_client_manager
+from .retrieval_client import AidpRetrievalError, post_retrieval
+from .retrieval_config import (
+    ALL_CHANNELS,
+    CONFIG_KEYS,
+    DEFAULTS,
+    active_channels,
+    build_payload,
+    validate_config,
+)
+from . import metadata_filter as metadata_filter_rules
+
 
 logger = logging.getLogger("aidp_search_tool")
 
-_VALID_SEARCH_METHODS = {"hybrid_search", "vector_search", "full_text_search"}
-_VALID_RERANK_MODES = {"performance", "high_accuracy"}
+AidpSearchError = AidpRetrievalError
+
 _MAX_KDS = 10
 
-# Transient HTTP status codes that merit automatic retry. 502/503/504 per
-# HTTP spec indicate the upstream server was temporarily unavailable; a
-# short backoff and retry is the standard client-side mitigation. AIDP's
-# FusionSearch endpoint is observed to return 503 intermittently (e.g. cold
-# start or gateway-level instability), so this is the main consumer.
-_AIDP_SEARCH_RETRY_STATUSES = {502, 503, 504}
-_AIDP_SEARCH_MAX_ATTEMPTS = 3
-_AIDP_SEARCH_RETRY_BACKOFF = (0.5, 1.5)  # seconds between retry 1 and 2
 _HTML_IMAGE_TAG_PATTERN = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 _IMAGE_MARKER_PATH = "/__aidp_image__/"
-
-
-class AidpSearchError(RuntimeError):
-    """Raised when the AIDP search tool cannot complete a request."""
 
 
 def _resolve_field_default(value: Any, fallback: Any) -> Any:
@@ -65,20 +66,34 @@ def _parse_kds_list(kds_list: str) -> List[str]:
     return [str(k) for k in parsed_kds]
 
 
-def _coerce_choice(raw: str, valid: set, default: str, label: str) -> str:
-    """Coerce ``raw`` to one of ``valid`` or fall back to ``default``."""
-    value = raw or default
-    if value not in valid:
-        logger.warning("Invalid %s '%s', defaulting to %s", label, value, default)
-        return default
-    return value
+def _normalize_identity_value(value: Any) -> str:
+    """Return a non-empty string identifier, or ``""`` for a missing value."""
+    if not isinstance(value, str):
+        return ""
+    return value.strip()
+
+
+def extract_aidp_file_identity(metadata: Any) -> tuple[str, str]:
+    """Read the AIDP original-file locator from one hit's ``metadata``.
+
+    AIDP returns both identifiers in ``metadata``; either one missing means the
+    hit cannot address an original file, and nothing may be inferred from the
+    filename, ``file_url`` or chunk id.
+    """
+    if not isinstance(metadata, dict):
+        return "", ""
+    kds_id = _normalize_identity_value(metadata.get("kds_id"))
+    file_uuid = _normalize_identity_value(metadata.get("file_uuid"))
+    if not kds_id or not file_uuid:
+        return "", ""
+    return kds_id, file_uuid
 
 
 class AidpSearchTool(Tool):
-    name = "aidp_search"
+    name = AIDP_SEARCH_TOOL_NAME
     is_user_selectable: bool = False
     description = (
-        "Performs a multimodal search on AIDP knowledge bases using FusionSearch. "
+        "Searches AIDP knowledge bases using configured vector, full-text, graph or combined retrieval. "
         "Returns text, table, and image chunks with title and text content. "
         "Image chunks include a safe Markdown image marker. When an image is relevant, "
         "copy that marker unchanged into the answer near the paragraph it illustrates; "
@@ -86,9 +101,7 @@ class AidpSearchTool(Tool):
         "Use when users ask about domain-specific knowledge stored in AIDP knowledge bases."
     )
     description_zh = (
-        "通过 AIDP FusionSearch 对知识库进行多模态检索，返回文本、表格和图片块。"
-        "每个块包含标题和文本内容。"
-        "适用于询问 AIDP 知识库中存储的领域专业知识。"
+        "按已配置的向量、全文、图谱或组合方式检索 AIDP 知识库，返回可引用的文本、表格和图片结果。"
     )
 
     inputs = {
@@ -123,20 +136,18 @@ class AidpSearchTool(Tool):
             "description_zh": "要检索的知识库 ID 列表",
         },
         "search_method": {
-            "description": "Search method: hybrid_search, vector_search, full_text_search",
-            "description_zh": (
-                "搜索方法：hybrid_search（融合检索）/"
-                "vector_search（向量检索）/"
-                "full_text_search（全文检索）"
-            ),
+            "description_zh": "检索方式：向量、全文、图谱或使用竖线分隔的组合",
         },
         "reranking_enable": {
             "description": "Whether to enable reranking",
             "description_zh": "是否启用重排序",
         },
         "reranking_mode": {
-            "description": "Reranking mode: performance or high_accuracy",
-            "description_zh": "重排序模式：performance/high_accuracy",
+            "description_zh": "重排策略：性能优先、精度优先或术语覆盖",
+        },
+        "rerank_method": {
+            "description": "Fusion rerank methods: doc_name, ontology_entity_enhance, ontology_rule_enhance",
+            "description_zh": "本体增强检索方式：文件名、实体、规则，可用竖线分隔组合",
         },
         "rewrite_enable": {
             "description": "Whether to enable query rewrite",
@@ -158,6 +169,15 @@ class AidpSearchTool(Tool):
             "description": "Whether to return multimodal chunks (image/table)",
             "description_zh": "是否返回多模态块（图片/表格）",
         },
+        "vector_candidates": {"description_zh": "向量初步检索条数；固定整数，1–500"},
+        "full_text_candidates": {"description_zh": "全文初步检索条数；固定整数，1–500"},
+        "hybrid_top_k": {"description_zh": "向量／全文返回上限；固定整数，1–100；与图谱返回上限之和不能超过返回条数上限"},
+        "graph_top_k": {"description_zh": "图谱返回上限；固定整数，1–100；与向量／全文返回上限之和不能超过返回条数上限"},
+        "vector_score_threshold": {"description_zh": "向量检索分数阈值，范围 0–1"},
+        "full_text_score_threshold": {"description_zh": "全文检索分数阈值，范围 0–1"},
+        "graph_score_threshold": {"description_zh": "图谱检索分数阈值，范围 0–1"},
+        "graph_reranking_enable": {"description_zh": "图谱是否参与统一重排；固定布尔值"},
+        "query_expansion_enable": {"description_zh": "是否启用查询扩展"},
     }
 
     output_type = "string"
@@ -175,15 +195,31 @@ class AidpSearchTool(Tool):
             description="Mapping from kds_name to kds_id for LLM parameter conversion",
         ),
         kds_list: str = Field(description="JSON string array of knowledge base IDs"),
-        search_method: str = Field(default="hybrid_search", description="Search method"),
+        search_method: str = Field(default=ALL_CHANNELS, description="Retrieval channels: vector_search, full_text_search, graph_search or a pipe-separated combination"),
         reranking_enable: bool = Field(default=True, description="Enable reranking"),
-        reranking_mode: str = Field(default="performance", description="Reranking mode"),
+        reranking_mode: str = Field(default="performance", description="Reranking strategy: performance, high_accuracy or jargon_coverage"),
+        rerank_method: str = Field(default="", description="Fusion rerank methods: doc_name, ontology_entity_enhance, ontology_rule_enhance, pipe-separated"),
         rewrite_enable: bool = Field(default=False, description="Enable query rewrite"),
         related_search_enable: bool = Field(default=False, description="Enable related search"),
         score_threshold: float = Field(default=0.0, description="Score threshold 0-1", ge=0.0, le=1.0),
         top_k: int = Field(default=10, description="Top K results", ge=1, le=100),
         multi_modal: bool = Field(default=True, description="Return multimodal chunks"),
+        vector_candidates: int = Field(default=10, ge=1, le=500, description="Vector candidates"),
+        full_text_candidates: int = Field(default=10, ge=1, le=500, description="Full-text candidates"),
+        hybrid_top_k: int = Field(default=5, ge=1, le=100, description="Vector/full-text cap (1-100); the sum with graph_top_k must not exceed top_k"),
+        graph_top_k: int = Field(default=5, ge=1, le=100, description="Graph cap (1-100); the sum with hybrid_top_k must not exceed top_k"),
+        vector_score_threshold: float = Field(default=0.0, ge=0.0, le=1.0, description="Vector threshold"),
+        full_text_score_threshold: float = Field(default=0.0, ge=0.0, le=1.0, description="Full-text threshold"),
+        graph_score_threshold: float = Field(default=0.0, ge=0.0, le=1.0, description="Graph threshold"),
+        graph_reranking_enable: bool = Field(default=True, description="Include graph results in unified reranking"),
+        query_expansion_enable: bool = Field(default=False, description="Enable query expansion"),
+        metadata_filter: dict = Field(
+            default_factory=dict,
+            exclude=True,
+            description="Server-installed conversation metadata filter: {enabled, match, conditions}",
+        ),
         observer: MessageObserver = Field(default=None, exclude=True),
+        **kwargs,
     ):
         super().__init__()
         self.kds_list: List[str] = _parse_kds_list(kds_list)
@@ -199,22 +235,41 @@ class AidpSearchTool(Tool):
             raise ValueError("api_key is required and must be a non-empty string")
         if not self.tenant_id:
             raise ValueError("tenant_id is required and must be a non-empty string")
-        self.search_method = _coerce_choice(
-            search_method, _VALID_SEARCH_METHODS, "hybrid_search", "search_method"
+        config = {
+            "search_method": search_method,
+            "reranking_mode": reranking_mode,
+            "reranking_enable": reranking_enable,
+            "rerank_method": rerank_method,
+            "rewrite_enable": rewrite_enable,
+            "related_search_enable": related_search_enable,
+            "score_threshold": score_threshold,
+            "top_k": top_k,
+            "multi_modal": multi_modal,
+            "vector_candidates": vector_candidates,
+            "full_text_candidates": full_text_candidates,
+            "hybrid_top_k": hybrid_top_k,
+            "graph_top_k": graph_top_k,
+            "vector_score_threshold": vector_score_threshold,
+            "full_text_score_threshold": full_text_score_threshold,
+            "graph_score_threshold": graph_score_threshold,
+            "graph_reranking_enable": graph_reranking_enable,
+            "query_expansion_enable": query_expansion_enable,
+        }
+        config = {key: _resolve_field_default(value, DEFAULTS[key]) for key, value in config.items()}
+        if not config.get("reranking_enable", DEFAULTS["reranking_enable"]):
+            config["graph_reranking_enable"] = False
+        # Legacy zero caps mean "not set"; treat them as the default before
+        # validation so stored 0/0 configurations keep working.
+        for key in ("hybrid_top_k", "graph_top_k"):
+            if config.get(key) == 0:
+                config[key] = DEFAULTS[key]
+        resolved = validate_config(config)
+        for key, value in resolved.items():
+            setattr(self, key, value)
+        self.metadata_filter = metadata_filter_rules.normalize_metadata_filter(
+            unwrap_field_info(metadata_filter)
         )
-        self.reranking_mode = _coerce_choice(
-            reranking_mode, _VALID_RERANK_MODES, "performance", "reranking_mode"
-        )
-        self.reranking_enable = bool(_resolve_field_default(reranking_enable, True))
-        self.rewrite_enable = bool(_resolve_field_default(rewrite_enable, False))
-        self.related_search_enable = bool(_resolve_field_default(related_search_enable, False))
-        resolved_score_threshold = _resolve_field_default(score_threshold, 0.0)
-        resolved_top_k = _resolve_field_default(top_k, 10)
-        resolved_multi_modal = _resolve_field_default(multi_modal, True)
-        self.score_threshold = max(0.0, min(float(resolved_score_threshold), 1.0))
-        self.top_k = max(1, min(int(resolved_top_k), 100))
-        self.multi_modal = bool(resolved_multi_modal)
-        self.observer = observer
+        self.observer = _resolve_field_default(observer, None)
         # Runtime whitelist populated by the backend (create_agent_info).
         # When the whitelist has been explicitly installed (even as an empty
         # set), both the configured ``kds_list`` and any LLM-supplied
@@ -242,34 +297,54 @@ class AidpSearchTool(Tool):
             verify_ssl=False,
         )
 
+        # Request-scoped northbound download link settings. Only the runtime's
+        # internal northbound entrypoint may install these through tool
+        # configuration; the default page-created tool never exposes the field.
+        self._northbound_download_base_url: str = ""
+
         self.record_ops = 1
+
+    def set_northbound_download(
+        self, external_url: Optional[str] = None
+    ) -> None:
+        """Enable original-file download links for a northbound run.
+
+        ``external_url`` is the configured Nexent northbound base URL. It is
+        deliberately supplied by the backend instead of being read from the
+        environment here. Passing an empty or non-HTTP value disables the
+        field again so a misconfigured run degrades to the page contract.
+        """
+        normalized = str(external_url or "").strip().rstrip("/")
+        if not normalized.lower().startswith(("http://", "https://")):
+            self._northbound_download_base_url = ""
+            return
+        self._northbound_download_base_url = normalized
+
+    def _build_northbound_download_url(self, kds_id: str, file_uuid: str) -> str:
+        """Build the API-key protected download URL for one original file."""
+        if not self._northbound_download_base_url:
+            return ""
+        return (
+            f"{self._northbound_download_base_url}/nb/v1/knowledge-bases/"
+            f"{quote(kds_id, safe='')}/files/{quote(file_uuid, safe='')}/download"
+        )
 
     def _build_retrieve_url(self) -> str:
         path = f"/KnowledgeBase/Tenants/{self.tenant_id}/Retrieval/FusionSearch"
         return urljoin(self.base_url, path)
 
-    def _build_retrieve_payload(self, query: str, kds_list: List[str]) -> Dict[str, Any]:
-        payload = {
-            "query": query,
-            "kds_list": kds_list,
-            "search_method": self.search_method,
-            "reranking_enable": self.reranking_enable,
-            "rewrite_enable": self.rewrite_enable,
-            "related_search_enable": self.related_search_enable,
-            "score_threshold": self.score_threshold,
-            "top_k": self.top_k,
-            "multi_modal": self.multi_modal,
-        }
-        if self.reranking_enable:
-            payload["reranking_mode"] = self.reranking_mode
-        return payload
-
-    def _parse_response(self, data: Dict[str, Any]) -> List[Dict[str, Any]]:
-        records = data.get("result", [])
-        if not isinstance(records, list):
-            logger.error("Unexpected response format: result is not a list")
-            raise ValueError("Invalid AIDP response: result field missing or not a list")
-        return records
+    def _build_retrieve_payload(
+        self,
+        query: str,
+        kds_list: List[str],
+        metadata_condition: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        return build_payload(
+            {key: getattr(self, key) for key in CONFIG_KEYS},
+            query,
+            kds_list,
+            metadata_condition,
+        )
 
     def _emit_running_prompt(self, query: str) -> None:
         """Push the running prompt + query card to the observer if any."""
@@ -280,16 +355,31 @@ class AidpSearchTool(Tool):
             "", ProcessType.CARD, json.dumps(card_content, ensure_ascii=False)
         )
 
-    def _build_chunk_message(self, chunk: Dict[str, Any], idx: int):
+    def _build_chunk_message(self, chunk: Dict[str, Any], idx: int, citation_start: Optional[int] = None):
         """Build a SearchResultTextMessage for a single record chunk."""
         chunk_type = str(chunk.get("chunk_type", "text") or "text")
         title = str(chunk.get("title") or "")
         text = str(chunk.get("text") or "")
         file_url = str(chunk.get("file_url") or "")
-        chunk_id = chunk.get("id")
+        chunk_id = chunk.get("id") if chunk.get("id") is not None else chunk.get("text_id")
         score = chunk.get("score")
         pages = chunk.get("pages", [])
         metadata = chunk.get("metadata", {})
+        score_details = {
+            "chunk_id": chunk_id,
+            "chunk_type": chunk_type,
+            "pages": pages,
+            "file_url": file_url,
+            "metadata": metadata,
+            "retrieval_source": chunk.get("retrieval_source"),
+        }
+        kds_id, file_uuid = extract_aidp_file_identity(metadata)
+        if kds_id and file_uuid:
+            # Structured technical locator for the page source card. It is
+            # never written to ``url`` and never inferred from the file name,
+            # image URL or chunk id.
+            score_details["kds_id"] = kds_id
+            score_details["file_uuid"] = file_uuid
         return SearchResultTextMessage(
             title=title,
             text=text,
@@ -298,14 +388,8 @@ class AidpSearchTool(Tool):
             filename=title,
             published_date="",
             score=str(score) if score is not None else None,
-            score_details={
-                "chunk_id": chunk_id,
-                "chunk_type": chunk_type,
-                "pages": pages,
-                "file_url": file_url,
-                "metadata": metadata,
-            },
-            cite_index=self.record_ops + idx,
+            score_details=score_details,
+            cite_index=(self.record_ops if citation_start is None else citation_start) + idx,
             search_type=self.name,
             tool_sign=self.tool_sign,
         )
@@ -317,8 +401,13 @@ class AidpSearchTool(Tool):
         search_results_return: List[Dict[str, Any]] = []
         images_url: List[str] = []
 
-        for idx, chunk in enumerate(records[: self.top_k]):
-            msg = self._build_chunk_message(chunk, idx)
+        chunks = records[: self.top_k]
+        citation_start = (
+            self.observer.reserve_citations(self.tool_sign, len(chunks))
+            if self.observer else self.record_ops
+        )
+        for idx, chunk in enumerate(chunks):
+            msg = self._build_chunk_message(chunk, idx, citation_start)
             ui_result = msg.to_dict()
             ui_result["text"] = _HTML_IMAGE_TAG_PATTERN.sub("", ui_result["text"])
             search_results_json.append(ui_result)
@@ -335,6 +424,7 @@ class AidpSearchTool(Tool):
             # value because they aren't rendered as <img> tags.
             if chunk_type == "image" and file_url:
                 full_url = self._build_image_url(file_url)
+                ui_result["url"] = full_url
                 # Do NOT expose the image URL to the LLM: the URL is an
                 # AIDP endpoint that requires a Bearer token, so if the
                 # model embeds it in markdown the browser will GET it
@@ -352,6 +442,15 @@ class AidpSearchTool(Tool):
                     f"Image marker: {image_marker}. Copy this marker unchanged into "
                     "the final answer immediately after the paragraph that this image illustrates."
                 )
+            kds_id, file_uuid = extract_aidp_file_identity(chunk.get("metadata"))
+            if kds_id and file_uuid:
+                northbound_url = self._build_northbound_download_url(
+                    kds_id, file_uuid
+                )
+                if northbound_url:
+                    # Model-facing only: the page source card keeps the
+                    # structured locator and never receives this API-key URL.
+                    result["northbound_api_download_url"] = northbound_url
             search_results_return.append(result)
 
         return search_results_json, search_results_return, images_url
@@ -382,78 +481,17 @@ class AidpSearchTool(Tool):
                 json.dumps({"images_url": images_url}, ensure_ascii=False),
             )
 
-    def _execute_request(self, query: str, kds_list: List[str]):
-        """POST to the AIDP FusionSearch endpoint and return parsed records.
-
-        Retries automatically on transient HTTP statuses (502 / 503 / 504)
-        with a short exponential backoff. These are the only retryable
-        failures we handle — 4xx errors and other 5xx responses are raised
-        immediately. Retrying 503 is the most valuable case in practice:
-        AIDP's FusionSearch endpoint has been observed to return 503 on the
-        first invocation after a period of inactivity and succeed on a
-        quick retry.
-
-        On a final 503 error (all retries exhausted) we surface a
-        user-friendly message that explains the likely cause (AIDP
-        retrieval service temporarily unavailable / KB still warming up)
-        rather than the raw httpx exception string.
-        """
-        url = self._build_retrieve_url()
-        payload = self._build_retrieve_payload(query.strip(), kds_list)
-
-        last_status_error: Optional[httpx.HTTPStatusError] = None
-        for attempt in range(1, _AIDP_SEARCH_MAX_ATTEMPTS + 1):
-            resp = self._http_client.post(
-                url,
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {self.api_key}",
-                },
-                json=payload,
-            )
-            if resp.status_code not in _AIDP_SEARCH_RETRY_STATUSES:
-                # Non-retryable: raise_for_status will either succeed (2xx)
-                # or throw immediately for 4xx / other 5xx.
-                break
-
-            last_status_error = httpx.HTTPStatusError(
-                message=f"{resp.status_code} {resp.reason_phrase}",
-                request=resp.request,
-                response=resp,
-            )
-            if attempt >= _AIDP_SEARCH_MAX_ATTEMPTS:
-                break
-            wait = _AIDP_SEARCH_RETRY_BACKOFF[0] * (2 ** (attempt - 1))
-            logger.warning(
-                "AIDP FusionSearch returned %d on attempt %d/%d for query=%r, "
-                "retrying in %.1fs",
-                resp.status_code, attempt, _AIDP_SEARCH_MAX_ATTEMPTS,
-                query[:50], wait,
-            )
-            time.sleep(wait)
-
-        # If we exhausted all retries on a transient status, surface it as
-        # a domain-level AidpSearchError with a clearer message.
-        if last_status_error is not None and resp.status_code in _AIDP_SEARCH_RETRY_STATUSES:
-            if resp.status_code == 503:
-                # AIDP 503 is almost always caused by the retrieval service
-                # being temporarily down, which in turn is almost always
-                # caused by the selected KB(s) having no indexed content
-                # yet (empty or still processing).
-                raise AidpSearchError(
-                    "AIDP retrieval service is temporarily unavailable (HTTP 503). "
-                    "This usually means the selected knowledge base(s) have no "
-                    "searchable content yet — upload at least one document to "
-                    "each KB and wait for indexing to finish, then retry. "
-                    "If the problem persists, contact the AIDP operator."
-                )
-            raise AidpSearchError(
-                f"AIDP retrieval service returned HTTP {resp.status_code} "
-                f"after {_AIDP_SEARCH_MAX_ATTEMPTS} attempts. Please retry later."
-            )
-
-        resp.raise_for_status()
-        return self._parse_response(resp.json())
+    def _execute_request(
+        self,
+        query: str,
+        kds_list: List[str],
+        metadata_condition: Optional[Dict[str, Any]] = None,
+    ):
+        """Retrieve records through the shared transport and response boundary."""
+        return post_retrieval(
+            self._http_client, self._build_retrieve_url(), self.api_key,
+            self._build_retrieve_payload(query.strip(), kds_list, metadata_condition),
+        )
 
     def _build_image_url(self, file_url: str) -> str:
         """Build a fully-qualified image URL from the relative ``file_url``
@@ -601,8 +639,6 @@ class AidpSearchTool(Tool):
         scope = self._resolve_search_scope(kds_list)
         search_kds_list = scope.used_scope
 
-        self._emit_running_prompt(query)
-
         logger.info(
             "AidpSearchTool called query='%s' kds_list=%s method=%s top_k=%d",
             query,
@@ -624,14 +660,24 @@ class AidpSearchTool(Tool):
                 scope.scope_was_specified,
             )
 
-        try:
-            records = self._execute_request(query, search_kds_list)
-        except httpx.HTTPError as e:
-            logger.exception("AIDP HTTP error: %s", e)
-            raise AidpSearchError(f"AIDP HTTP error: {e}") from e
-        except ValueError as e:
-            logger.exception("AIDP search error: %s", e)
-            raise AidpSearchError(f"AIDP search error: {e}") from e
+        metadata_condition = None
+        if self.metadata_filter.get("enabled"):
+            if "graph_search" in active_channels(self.search_method):
+                # Graph retrieval does not consume metadata_condition. The
+                # conversation filter is ignored for graph-enabled methods so
+                # the retrieval still runs; the assistant UI hides the filter
+                # entry for these Agents.
+                logger.info(
+                    "AIDP metadata filter ignored because graph retrieval is enabled"
+                )
+            else:
+                metadata_condition = metadata_filter_rules.build_metadata_condition(
+                    self.metadata_filter
+                )
+
+        self._emit_running_prompt(query)
+
+        records = self._execute_request(query, search_kds_list, metadata_condition)
 
         if not records:
             logger.info(

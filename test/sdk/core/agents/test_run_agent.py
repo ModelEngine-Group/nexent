@@ -1,11 +1,16 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+from pathlib import Path
 import asyncio
 import types
 import json
 import importlib.machinery
 import pytest
+import httpx
 import importlib
 import sys
 from types import ModuleType
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 from threading import Event
 
@@ -60,7 +65,7 @@ def test_log_memory_value_assessment_for_store_attempt(caplog):
     )
     agent = types.SimpleNamespace(tools={"store_memory": store_tool})
 
-    run_agent._log_memory_value_assessment(agent)
+    smol_runner._log_memory_value_assessment(agent)
 
     assert "event=memory_value_assessment" in caplog.text
     assert "decision=store_attempted" in caplog.text
@@ -80,10 +85,10 @@ def test_log_memory_value_assessment_for_skip_and_unavailable(caplog):
         last_outcome="not_invoked",
     )
 
-    run_agent._log_memory_value_assessment(
+    smol_runner._log_memory_value_assessment(
         types.SimpleNamespace(tools={"store_memory": store_tool})
     )
-    run_agent._log_memory_value_assessment(types.SimpleNamespace(tools={}))
+    smol_runner._log_memory_value_assessment(types.SimpleNamespace(tools={}))
 
     assert "decision=skip" in caplog.text
     assert "last_outcome=not_invoked" in caplog.text
@@ -112,10 +117,6 @@ for _sub in [
             "RunResult",
         ]:
             setattr(sub_mod, _name, MagicMock(name=f"smolagents.agents.{_name}"))
-    elif _sub == "local_python_executor":
-        setattr(
-            sub_mod, "fix_final_answer_code", MagicMock(name="fix_final_answer_code")
-        )
     elif _sub == "memory":
 
         class _TaskStepBase:
@@ -227,6 +228,7 @@ mock_openai_chat_completion_message = MagicMock()
 
 # Mock nexent.skills module for run_skill_script_tool
 mock_nexent = ModuleType("nexent")
+mock_nexent.__path__ = [str(Path(__file__).resolve().parents[4] / "sdk" / "nexent")]
 mock_nexent.skills = ModuleType("nexent.skills")
 mock_nexent.skills.SkillManager = MagicMock(name="SkillManager")
 sys.modules["nexent"] = mock_nexent
@@ -264,7 +266,7 @@ module_mocks = {
         ChatCompletionMessage=mock_openai_chat_completion_message
     ),
     "openai.types.chat.chat_completion_message_param": MagicMock(),
-    # exa_py is imported by sdk.nexent.core.tools – provide dummy to skip real import
+    # exa_py is imported by nexent.core.tools – provide dummy to skip real import
     "exa_py": MagicMock(Exa=MagicMock()),
     "tavily": MagicMock(TavilyClient=MagicMock()),
     "linkup": MagicMock(
@@ -279,14 +281,14 @@ module_mocks = {
     "nexent.skills.skill_manager": MagicMock(),
 }
 
-# Stub the gateway bridge: ``sdk.nexent.memory.embedding_model`` and the vector
+# Stub the gateway bridge: ``nexent.memory.embedding_model`` and the vector
 # database core import gateway adapter symbols at module level, and the real
 # gateway eagerly registers every vendor adapter (absolute ``nexent.*`` imports
 # that the mocked environment cannot satisfy). The mocked modules only need the
 # adapter names for typing / construction stubs.
-_gateway_mod = ModuleType("sdk.nexent.core.gateway")
+_gateway_mod = ModuleType("nexent.core.gateway")
 _gateway_mod.__path__ = []
-_gateway_modality_mod = ModuleType("sdk.nexent.core.gateway.modality")
+_gateway_modality_mod = ModuleType("nexent.core.gateway.modality")
 _gateway_modality_mod.__path__ = []
 for _name in (
     "OpenAICompatibleEmbeddingAdapter",
@@ -297,21 +299,42 @@ for _name in (
     setattr(_gateway_modality_mod, _name, MagicMock(name=f"gateway.modality.{_name}"))
 _gateway_mod.modality = _gateway_modality_mod
 _gateway_mod.EmbeddingContext = MagicMock(name="gateway.EmbeddingContext")
-sys.modules["sdk.nexent.core.gateway"] = _gateway_mod
-sys.modules["sdk.nexent.core.gateway.modality"] = _gateway_modality_mod
+sys.modules["nexent.core.gateway"] = _gateway_mod
+sys.modules["nexent.core.gateway.modality"] = _gateway_modality_mod
 
 # ---------------------------------------------------------------------------
 # Import modules under test with patched dependencies in place
 # ---------------------------------------------------------------------------
+# Apply existing dependency doubles at canonical lookup sites after module migration.
+for _legacy_name, _double in list(module_mocks.items()):
+    if _legacy_name.startswith("nexent"):
+        _canonical_name = _legacy_name.removeprefix("sdk.")
+        if _canonical_name == "nexent.core.agents.cores.smolagents.core_agent":
+            _canonical_name = "nexent.core.agents.cores.smolagents.core_agent"
+        module_mocks[_canonical_name] = _double
+for _package in ("nexent", "nexent.core", "nexent.core.agents", "nexent.core.models"):
+    _package_double = module_mocks.setdefault(_package, types.ModuleType(_package))
+    _package_double.__path__ = [str(Path(__file__).resolve().parents[4] / "sdk" / _package.replace(".", "/"))]
+
+_engine_agent_double = ModuleType("nexent.core.agents.cores.smolagents.agent")
+_engine_agent_double.NexentAgent = MagicMock()
+module_mocks[_engine_agent_double.__name__] = _engine_agent_double
+
 with patch.dict("sys.modules", module_mocks):
-    from sdk.nexent.core.utils.observer import MessageObserver, ProcessType  # noqa: E402
-    from sdk.nexent.core.agents.agent_model import (
-        AgentRunInfo,
-        ModelConfig,
-        AgentConfig,
-        ToolConfig,
-    )  # noqa: E402
-    import sdk.nexent.core.agents.run_agent as run_agent  # noqa: E402
+    from nexent.core.utils.observer import MessageObserver, ProcessType  # noqa: E402
+    from nexent.core.agents.contracts.run import AgentRunInfo
+    from nexent.core.agents.contracts.config import ModelConfig, AgentConfig, ToolConfig  # noqa: E402
+    import nexent.core.agents.orchestration.entry as run_agent  # noqa: E402
+    from nexent.core.agents.cores.smolagents import runner as smol_runner
+    from nexent.consts.mcp_errors import (  # noqa: E402
+        is_mcp_connection_timeout_error,
+        MCPConnectionFailure,
+        MCPToolTimeoutError,
+        is_mcp_timeout_error,
+        propagate_mcp_timeout,
+    )
+
+sys.modules[smol_runner.__name__] = smol_runner
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -382,7 +405,7 @@ def _mock_managed_mcp(monkeypatch):
         __exit__=MagicMock(return_value=None),
     )
     factory = MagicMock(return_value=context)
-    monkeypatch.setattr(run_agent, "ManagedMCPToolCollection", factory)
+    monkeypatch.setattr(smol_runner, "ManagedMCPToolCollection", factory)
     return factory, collection
 
 
@@ -391,25 +414,30 @@ def _mock_managed_mcp(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_agent_run_thread_local_flow(basic_agent_run_info, monkeypatch):
+@pytest.mark.parametrize("fastpath_enabled", [False, True])
+def test_agent_run_thread_local_flow(basic_agent_run_info, monkeypatch, fastpath_enabled):
     """Verify local execution path when mcp_host is empty or None."""
     # Patch NexentAgent inside run_agent to a MagicMock instance
+    basic_agent_run_info.tool_fastpath_enabled = fastpath_enabled
+    basic_agent_run_info.tool_fastpath_allowed_tools = ["ReadSkillConfigTool"]
     mock_nexent_instance = MagicMock(name="NexentAgentInstance")
     monkeypatch.setattr(
-        run_agent, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
+        smol_runner, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
     )
 
     # Call the function under test
     run_agent.agent_run_thread(basic_agent_run_info)
 
     # NexentAgent should be instantiated with observer, model_config_list, stop_event
-    run_agent.NexentAgent.assert_called_once_with(
+    smol_runner.NexentAgent.assert_called_once_with(
         observer=basic_agent_run_info.observer,
         model_config_list=basic_agent_run_info.model_config_list,
         stop_event=basic_agent_run_info.stop_event,
         redis_client=basic_agent_run_info.redis_client,
         user_context=basic_agent_run_info.user_context,
         sandbox_config=None,
+        tool_fastpath_enabled=basic_agent_run_info.tool_fastpath_enabled,
+        tool_fastpath_allowed_tools=basic_agent_run_info.tool_fastpath_allowed_tools,
         minio_client=None,
         conversation_id=basic_agent_run_info.conversation_id,
         user_id=basic_agent_run_info.user_id,
@@ -455,7 +483,7 @@ def test_agent_run_thread_binds_capacity_and_budget_snapshots(
     )
     mock_nexent_instance = MagicMock(name="NexentAgentInstance")
     monkeypatch.setattr(
-        run_agent, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
+        smol_runner, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
     )
 
     run_agent.agent_run_thread(basic_agent_run_info)
@@ -497,11 +525,14 @@ def test_emit_uncertainty_reserve_warning_noops_without_warning(basic_agent_run_
     basic_agent_run_info.observer.add_message.assert_not_called()
 
 
+@pytest.mark.parametrize("fastpath_enabled", [False, True])
 def test_agent_run_thread_mcp_flow(
-    basic_agent_run_info, mock_memory_context, monkeypatch
+    basic_agent_run_info, mock_memory_context, monkeypatch, fastpath_enabled
 ):
     """Verify behaviour when an MCP host list is provided with auto-detected transport."""
     # Give the AgentRunInfo an MCP host list (string format, auto-detect transport)
+    basic_agent_run_info.tool_fastpath_enabled = fastpath_enabled
+    basic_agent_run_info.tool_fastpath_allowed_tools = ["ReadSkillConfigTool"]
     basic_agent_run_info.mcp_host = ["http://mcp.server/mcp"]
 
     managed_mcp_factory, mock_tool_collection = _mock_managed_mcp(monkeypatch)
@@ -509,7 +540,7 @@ def test_agent_run_thread_mcp_flow(
     # Patch NexentAgent
     mock_nexent_instance = MagicMock(name="NexentAgentInstance")
     monkeypatch.setattr(
-        run_agent, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
+        smol_runner, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
     )
 
     # Execute
@@ -520,16 +551,17 @@ def test_agent_run_thread_mcp_flow(
         "", ProcessType.AGENT_NEW_RUN, "<MCP_START>"
     )
 
-    expected_client_list = [
-        {"url": "http://mcp.server/mcp", "transport": "streamable-http"}
-    ]
+    # The runner passes the raw mcp_host through; transport detection and
+    # normalization happen inside ManagedMCPToolCollection.
+    expected_client_list = ["http://mcp.server/mcp"]
     assert (
         managed_mcp_factory.call_args.kwargs["server_parameters"]
         == expected_client_list
     )
+    assert managed_mcp_factory.call_args.kwargs["connect_timeout_seconds"] == 10.0
 
     # NexentAgent should be instantiated with mcp_tool_collection
-    run_agent.NexentAgent.assert_called_once_with(
+    smol_runner.NexentAgent.assert_called_once_with(
         observer=basic_agent_run_info.observer,
         model_config_list=basic_agent_run_info.model_config_list,
         stop_event=basic_agent_run_info.stop_event,
@@ -537,6 +569,8 @@ def test_agent_run_thread_mcp_flow(
         redis_client=basic_agent_run_info.redis_client,
         user_context=basic_agent_run_info.user_context,
         sandbox_config=None,
+        tool_fastpath_enabled=basic_agent_run_info.tool_fastpath_enabled,
+        tool_fastpath_allowed_tools=basic_agent_run_info.tool_fastpath_allowed_tools,
         minio_client=None,
         conversation_id=basic_agent_run_info.conversation_id,
         user_id=basic_agent_run_info.user_id,
@@ -584,7 +618,7 @@ def test_agent_run_thread_mcp_flow_with_explicit_transport(
     # Patch NexentAgent
     mock_nexent_instance = MagicMock(name="NexentAgentInstance")
     monkeypatch.setattr(
-        run_agent, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
+        smol_runner, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
     )
 
     # Execute
@@ -616,16 +650,21 @@ def test_agent_run_thread_mcp_flow_mixed_formats(
     # Patch NexentAgent
     mock_nexent_instance = MagicMock(name="NexentAgentInstance")
     monkeypatch.setattr(
-        run_agent, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
+        smol_runner, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
     )
 
     # Execute
     run_agent.agent_run_thread(basic_agent_run_info)
 
+    # Raw passthrough; normalization into dicts with transports happens in
+    # ManagedMCPToolCollection (covered by _normalize_mcp_config tests).
     expected_client_list = [
-        {"url": "http://mcp1.server/mcp", "transport": "streamable-http"},
-        {"url": "http://mcp2.server/sse", "transport": "sse"},
-        {"url": "http://mcp3.server/mcp", "transport": "streamable-http"},
+        "http://mcp1.server/mcp",  # Auto-detect: streamable-http
+        "http://mcp2.server/sse",  # Auto-detect: sse
+        {
+            "url": "http://mcp3.server/mcp",
+            "transport": "streamable-http",
+        },  # Explicit: streamable-http
     ]
     assert (
         managed_mcp_factory.call_args.kwargs["server_parameters"]
@@ -825,6 +864,77 @@ def test_normalize_mcp_config():
         run_agent._normalize_mcp_config(None)
 
 
+def test_resolve_mcp_request_timeout_seconds_uses_valid_run_value(basic_agent_run_info):
+    basic_agent_run_info.mcp_request_timeout_seconds = 3.5
+
+    assert run_agent._resolve_mcp_request_timeout_seconds(basic_agent_run_info) == 3.5
+
+
+def test_mcp_timeout_classifier_detects_executor_wrapped_error():
+    wrapped_error = RuntimeError(
+        "Code execution failed: MCPToolTimeoutError: "
+        "MCP tool request timed out after 10 seconds"
+    )
+
+    assert run_agent._is_mcp_timeout_error(wrapped_error)
+    propagated = propagate_mcp_timeout(wrapped_error)
+    assert isinstance(propagated, MCPToolTimeoutError)
+    assert isinstance(propagated, TimeoutError)
+
+
+def test_mcp_timeout_classifier_handles_native_and_legacy_errors():
+    """Recognize marked MCP errors and MCP SDK messages, not generic timeouts."""
+    native = MCPToolTimeoutError("native timeout")
+    assert is_mcp_timeout_error(native)
+    assert propagate_mcp_timeout(native) is native
+
+    assert not is_mcp_timeout_error(TimeoutError("request timed out"))
+    assert not is_mcp_timeout_error(asyncio.TimeoutError("request timed out"))
+    assert is_mcp_timeout_error(
+        RuntimeError("Timed out while waiting for response to ClientRequest")
+    )
+    assert is_mcp_timeout_error(
+        RuntimeError("Timed out while waiting for response to CallToolRequest")
+    )
+
+    wrapped = RuntimeError("outer wrapper")
+    wrapped.__cause__ = RuntimeError(
+        "Timed out while waiting for response to ClientRequest"
+    )
+    assert is_mcp_timeout_error(wrapped)
+    assert not is_mcp_timeout_error(RuntimeError("ordinary MCP failure"))
+
+    assert is_mcp_connection_timeout_error(
+        RuntimeError("MCP connection timed out after 10 seconds")
+    )
+    assert is_mcp_connection_timeout_error(
+        RuntimeError("MCP session startup timed out")
+    )
+
+
+@pytest.mark.parametrize("invalid_timeout", [None, 0, -1, "invalid", float("inf")])
+def test_resolve_mcp_request_timeout_seconds_uses_safe_default(
+    basic_agent_run_info,
+    invalid_timeout,
+):
+    basic_agent_run_info.mcp_request_timeout_seconds = invalid_timeout
+
+    assert run_agent._resolve_mcp_request_timeout_seconds(basic_agent_run_info) == 10.0
+
+
+def test_mcp_timeout_message_uses_english_and_effective_timeout(basic_agent_run_info):
+    """The English timeout response includes the tool execution timeout."""
+    basic_agent_run_info.observer.lang = "en"
+    basic_agent_run_info.mcp_tool_timeout_seconds = 2.5
+
+    message = run_agent._mcp_timeout_message(basic_agent_run_info)
+
+    assert message == (
+        "MCP tool execution timed out after 2.5 seconds. "
+        "Please check the service response and try again."
+    )
+
+
 def test_normalize_mcp_config_bypasses_proxy_only_when_requested():
     """Test that proxy bypass is represented as a transport-local factory."""
     result = run_agent._normalize_mcp_config(
@@ -862,6 +972,17 @@ def test_normalize_mcp_config_keeps_proxy_by_default():
     }
 
 
+def test_agent_run_thread_marks_kernel_cancellation_stopped(basic_agent_run_info, monkeypatch):
+    from concurrent.futures import CancelledError
+
+    instance = MagicMock()
+    instance.create_single_agent.side_effect = CancelledError("cancelled during bootstrap")
+    monkeypatch.setattr(smol_runner, "NexentAgent", MagicMock(return_value=instance))
+    run_agent.agent_run_thread(basic_agent_run_info)
+    assert basic_agent_run_info.attempt_outcome == "stopped"
+    assert not any("Run Agent Error" in str(call) for call in basic_agent_run_info.observer.add_message.call_args_list)
+
+
 def test_agent_run_thread_handles_internal_exception(
     basic_agent_run_info, mock_memory_context, monkeypatch
 ):
@@ -871,7 +992,7 @@ def test_agent_run_thread_handles_internal_exception(
     failing_nexent_instance.create_single_agent.side_effect = Exception("Boom")
 
     monkeypatch.setattr(
-        run_agent, "NexentAgent", MagicMock(return_value=failing_nexent_instance)
+        smol_runner, "NexentAgent", MagicMock(return_value=failing_nexent_instance)
     )
 
     # Execute and expect ValueError
@@ -900,7 +1021,7 @@ def test_agent_run_thread_cleans_workspace_when_agent_creation_fails(
     mock_nexent_instance = MagicMock(name="NexentAgentInstance")
     mock_nexent_instance.create_single_agent.side_effect = RuntimeError("Boom")
     monkeypatch.setattr(
-        run_agent,
+        smol_runner,
         "NexentAgent",
         MagicMock(return_value=mock_nexent_instance),
     )
@@ -927,7 +1048,7 @@ def test_agent_run_thread_cleanup_is_idempotent_after_normal_agent_cleanup(
 
     mock_nexent_instance.agent_run_with_observer.side_effect = run_and_clean
     monkeypatch.setattr(
-        run_agent,
+        smol_runner,
         "NexentAgent",
         MagicMock(return_value=mock_nexent_instance),
     )
@@ -1020,7 +1141,7 @@ async def test_agent_run_close_releases_real_manager_capacity(
     monkeypatch,
 ):
     """A cooperative interrupted session returns its agent lane to zero."""
-    from sdk.nexent.core.concurrency import LanePolicy
+    from nexent.core.concurrency import LanePolicy
 
     manager = run_agent.ThreadManager(
         service_name="session-lifecycle-test",
@@ -1150,13 +1271,33 @@ def test_agent_run_thread_mcp_connection_error(basic_agent_run_info, monkeypatch
         "Couldn't connect to the MCP server"
     )
     monkeypatch.setattr(
-        run_agent, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
+        smol_runner, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
     )
 
     with pytest.raises(ValueError) as exc_info:
         run_agent.agent_run_thread(basic_agent_run_info)
 
     assert "Error in agent_run_thread" in str(exc_info.value)
+
+
+def test_agent_run_thread_mcp_timeout_error_is_localized(basic_agent_run_info, monkeypatch):
+    basic_agent_run_info.mcp_host = ["http://mcp.server/mcp"]
+    basic_agent_run_info.observer.lang = "zh"
+    _mock_managed_mcp(monkeypatch)
+
+    mock_nexent_instance = MagicMock(name="NexentAgentInstance")
+    mock_nexent_instance.create_single_agent.side_effect = MCPToolTimeoutError(
+        "MCP tool request timed out after 60 seconds"
+    )
+    monkeypatch.setattr(
+        smol_runner, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
+    )
+
+    with pytest.raises(ValueError):
+        run_agent.agent_run_thread(basic_agent_run_info)
+
+    final_message = basic_agent_run_info.observer.add_message.call_args.args[2]
+    assert final_message == "MCP 工具调用超时（60 秒）。请确认服务响应状态后重试。"
 
 
 def test_agent_run_thread_chinese_lang(basic_agent_run_info, monkeypatch):
@@ -1171,7 +1312,7 @@ def test_agent_run_thread_chinese_lang(basic_agent_run_info, monkeypatch):
         "Couldn't connect to the MCP server"
     )
     monkeypatch.setattr(
-        run_agent, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
+        smol_runner, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
     )
 
     with pytest.raises(ValueError):
@@ -1338,9 +1479,228 @@ def test_agent_run_thread_preserves_context_var(basic_agent_run_info, monkeypatc
         return mock_nexent_instance
 
     monkeypatch.setattr(
-        run_agent, "NexentAgent", MagicMock(side_effect=create_nexent_agent)
+        smol_runner, "NexentAgent", MagicMock(side_effect=create_nexent_agent)
     )
 
     test_var.set("preserved!")
     run_agent.agent_run_thread(basic_agent_run_info)
     assert captured_value.get("val") == "preserved!"
+
+
+# ---------------------------------------------------------------------------
+# Grouped MCP failure translation (taskgroup-aware error messages)
+# ---------------------------------------------------------------------------
+
+
+def _mcp_host_single():
+    return [{"url": "http://mcp.invalid:5011/mcp", "transport": "streamable-http"}]
+
+
+def _mcp_http_status_error(status):
+    request = httpx.Request("GET", "http://mcp.invalid:5011/mcp")
+    response = httpx.Response(status_code=status, request=request)
+    return httpx.HTTPStatusError(f"Client error '{status}'", request=request, response=response)
+
+
+def test_agent_run_error_message_classifies_grouped_http_status(basic_agent_run_info):
+    """A taskgroup carrying a 404 leaf renders the friendly bad-URL text with the server."""
+    basic_agent_run_info.observer.lang = "en"
+    group = BaseExceptionGroup(
+        "unhandled errors in a taskgroup (1 sub-exception)", [_mcp_http_status_error(404)]
+    )
+
+    message = run_agent._agent_run_error_message(basic_agent_run_info, _mcp_host_single(), group)
+
+    assert "MCP service address is invalid (HTTP 404, http://mcp.invalid:5011/mcp)" in message
+
+
+def test_agent_run_error_message_localizes_by_observer_lang(basic_agent_run_info):
+    basic_agent_run_info.observer.lang = "zh"
+    group = BaseExceptionGroup(
+        "unhandled errors in a taskgroup (1 sub-exception)", [ConnectionRefusedError()]
+    )
+
+    message = run_agent._agent_run_error_message(basic_agent_run_info, _mcp_host_single(), group)
+
+    assert "MCP 工具服务连接失败" in message
+    assert "http://mcp.invalid:5011/mcp" in message
+
+
+def test_agent_run_error_message_omits_url_when_multiple_hosts(basic_agent_run_info):
+    basic_agent_run_info.observer.lang = "en"
+    group = BaseExceptionGroup(
+        "unhandled errors in a taskgroup (1 sub-exception)", [ConnectionRefusedError()]
+    )
+    hosts = [
+        {"url": "http://a.invalid/mcp", "transport": "sse"},
+        {"url": "http://b.invalid/mcp", "transport": "sse"},
+    ]
+
+    message = run_agent._agent_run_error_message(basic_agent_run_info, hosts, group)
+
+    assert "MCP tool service connection failed" in message
+    assert "http://a.invalid/mcp" not in message
+    assert "http://b.invalid/mcp" not in message
+
+
+def test_agent_run_error_message_prefers_attributed_server(basic_agent_run_info):
+    basic_agent_run_info.observer.lang = "en"
+    attributed = MCPConnectionFailure(url="http://attributed.invalid:8080/mcp", transport="sse")
+    attributed.__cause__ = ConnectionRefusedError()
+    group = BaseExceptionGroup("unhandled errors in a taskgroup (1 sub-exception)", [attributed])
+
+    message = run_agent._agent_run_error_message(basic_agent_run_info, _mcp_host_single(), group)
+
+    assert "http://attributed.invalid:8080/mcp" in message
+    assert "http://mcp.invalid:5011/mcp" not in message
+
+
+def test_agent_run_error_message_exposes_leaf_for_unclassified_group(basic_agent_run_info):
+    basic_agent_run_info.observer.lang = "en"
+    group = BaseExceptionGroup(
+        "unhandled errors in a taskgroup (1 sub-exception)", [RuntimeError("disk on fire")]
+    )
+
+    message = run_agent._agent_run_error_message(basic_agent_run_info, _mcp_host_single(), group)
+
+    assert message == "Run Agent Error: RuntimeError: disk on fire"
+
+
+def test_agent_run_error_message_ignores_hosts_without_usable_url(basic_agent_run_info):
+    """Host entries without a usable URL contribute nothing to the server label."""
+    basic_agent_run_info.observer.lang = "en"
+    group = BaseExceptionGroup(
+        "unhandled errors in a taskgroup (1 sub-exception)", [ConnectionRefusedError()]
+    )
+    hosts = [
+        {"transport": "sse"},  # dict without a url key
+        {"url": "", "transport": "sse"},  # empty-string url
+        {"url": None, "transport": "sse"},  # non-string url
+    ]
+
+    message = run_agent._agent_run_error_message(basic_agent_run_info, hosts, group)
+
+    assert message == (
+        "MCP tool service connection failed (the connection was refused). "
+        "Please verify the service is running, the address and port are correct, "
+        "and the firewall allows access."
+    )
+
+
+def test_agent_run_error_message_falls_back_for_unclassified_plain_error(basic_agent_run_info):
+    """A plain (non-group) unclassified error keeps the raw fallback text."""
+    basic_agent_run_info.observer.lang = "en"
+
+    message = run_agent._agent_run_error_message(
+        basic_agent_run_info, _mcp_host_single(), RuntimeError("boom")
+    )
+
+    assert message == "Run Agent Error: boom"
+
+
+def test_agent_run_error_message_fallback_without_mcp_host(basic_agent_run_info):
+    group = BaseExceptionGroup(
+        "unhandled errors in a taskgroup (1 sub-exception)", [RuntimeError("Boom")]
+    )
+
+    message = run_agent._agent_run_error_message(basic_agent_run_info, None, group)
+
+    assert message == f"Run Agent Error: {group}"
+
+
+def test_grouped_mcp_tool_timeout_stays_localized(basic_agent_run_info):
+    """Regression: a timeout inside a taskgroup keeps the localized timeout text."""
+    basic_agent_run_info.mcp_tool_timeout_seconds = 10
+    group = BaseExceptionGroup(
+        "unhandled errors in a taskgroup (1 sub-exception)",
+        [RuntimeError("Timed out while waiting for response to CallToolRequest")],
+    )
+
+    assert run_agent._is_mcp_timeout_error(group)
+    message = run_agent._agent_run_error_message(basic_agent_run_info, _mcp_host_single(), group)
+
+    assert message == (
+        "MCP tool execution timed out after 10 seconds. "
+        "Please check the service response and try again."
+    )
+
+
+def test_agent_run_thread_grouped_mcp_failure_friendly_message(
+    basic_agent_run_info, caplog, monkeypatch
+):
+    """End to end: grouped MCP failure → friendly FINAL_ANSWER + error-level log."""
+    basic_agent_run_info.observer.lang = "en"
+    basic_agent_run_info.mcp_host = _mcp_host_single()
+    _mock_managed_mcp(monkeypatch)
+    failing = MagicMock(name="NexentAgentInstance")
+    failing.create_single_agent.side_effect = BaseExceptionGroup(
+        "unhandled errors in a taskgroup (1 sub-exception)", [ConnectionRefusedError()]
+    )
+    from nexent.core.agents.cores.smolagents import runner
+
+    monkeypatch.setattr(runner, "NexentAgent", MagicMock(return_value=failing))
+    monkeypatch.setattr(runner, "ManagedMCPToolCollection", MagicMock())
+
+    with pytest.raises(ValueError):
+        run_agent.agent_run_thread(basic_agent_run_info)
+
+    basic_agent_run_info.observer.add_message.assert_called_with(
+        "",
+        ProcessType.FINAL_ANSWER,
+        "MCP tool service connection failed (http://mcp.invalid:5011/mcp refused the "
+        "connection). Please verify the service is running, the address and port are "
+        "correct, and the firewall allows access.",
+    )
+    error_records = [
+        record
+        for record in caplog.records
+        if "event=agent_run_failed" in record.getMessage()
+    ]
+    assert error_records and error_records[0].levelname == "ERROR"
+
+
+def test_agent_run_thread_propagates_monitoring_mcp_catalog(basic_agent_run_info, monkeypatch):
+    """The per-run MCP catalog travels from AgentRunInfo into the monitoring context."""
+    from nexent.monitor.monitoring import get_agent_monitoring_context
+
+    catalog = [{
+        "url": "http://mcp.invalid/mcp",
+        "mcp_server_id": 3,
+        "mcp_server_name": "docs",
+        "mcp_server_type": "container",
+    }]
+    basic_agent_run_info.monitoring_mcp_servers = catalog
+    captured = {}
+    mock_nexent_instance = MagicMock(name="NexentAgentInstance")
+
+    def create_nexent_agent(*args, **kwargs):
+        context = get_agent_monitoring_context()
+        captured["catalog"] = getattr(context, "monitoring_mcp_servers", None)
+        return mock_nexent_instance
+
+    monkeypatch.setattr(smol_runner, "NexentAgent", MagicMock(side_effect=create_nexent_agent))
+    run_agent.agent_run_thread(basic_agent_run_info)
+    assert captured["catalog"] == catalog
+
+
+def test_agent_run_thread_inherits_catalog_from_existing_context(basic_agent_run_info, monkeypatch):
+    """A catalog bound before the run is preserved when the run info carries none."""
+    from nexent.monitor.monitoring import (
+        AgentRunMetadata,
+        agent_monitoring_context,
+        get_agent_monitoring_context,
+    )
+
+    catalog = [{"url": "http://a.invalid/mcp", "mcp_server_type": "remote"}]
+    captured = {}
+    mock_nexent_instance = MagicMock(name="NexentAgentInstance")
+
+    def create_nexent_agent(*args, **kwargs):
+        context = get_agent_monitoring_context()
+        captured["catalog"] = getattr(context, "monitoring_mcp_servers", None)
+        return mock_nexent_instance
+
+    monkeypatch.setattr(smol_runner, "NexentAgent", MagicMock(side_effect=create_nexent_agent))
+    with agent_monitoring_context(AgentRunMetadata(monitoring_mcp_servers=catalog)):
+        run_agent.agent_run_thread(basic_agent_run_info)
+    assert captured["catalog"] == catalog

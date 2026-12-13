@@ -1,0 +1,42 @@
+schema_version: '1.0'
+change:
+  change_id: JIUWEN-RUNTIME-WARMUP-20261207
+  change_type: bugfix
+  bug_id: JIUWEN-RUNTIME-WARMUP-20261207
+  title: Warm Jiuwen dependencies before Runtime readiness
+  description: Run the optional warmup of the selected adapter before startup completes.
+  observed_behavior: A fresh Runtime process spends about 3.2 seconds importing the Jiuwen Harness dependency graph during the first Jiuwen run.
+  expected_behavior: Runtime waits for the selected adapter's warmup. Jiuwen loads its native dependencies and smolagents uses the default no-op. A warmup failure prevents startup.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_boundary
+    description: The global Core Case enters a real Jiuwen run directly, while the isolated lifespan tests stub the application factory. Neither verifies the actual Runtime startup and native imports before readiness.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [AGENT-CORE-CONFIG]
+    retired: []
+  affected_cases:
+    existing: [AGENT-CORE-GLOBAL-D3-001]
+    added: [AGENT-CORE-WARMUP-D3-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Await the selected Core's managed warmup before lifespan entry.
+    - Dispatch built-in and registered adapters through the same resolver and keep default warmup optional.
+    - Propagate a dependency-load failure through startup and verify managed shutdown.
+    reason: Isolated lifespan tests deterministically prove ordering, core selection and the error path. The D3 Case uses actual native imports in fresh Runtime processes.
+    test_selectors:
+    - test/backend/app/test_runtime_application_lifespan.py
+    - test/backend/utils/test_trajectory_lifespan.py
+    - test/sdk/core/agents/test_canonical_agent_imports.py
+    - test/sdk/core/agents/test_jiuwen_adapter_wiring.py
+    - test/sdk/core/agents/test_jiuwen_history.py
+  notes: >-
+    See the Jiuwen Runtime warmup subsection of
+    ../nexent-doc/docs/Developing/runtime-agent-core-factory/design.md.
+    The new Case owns its subprocesses and listeners. The existing global Core Case
+    remains an execution regression.

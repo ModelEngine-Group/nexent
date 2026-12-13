@@ -1,4 +1,8 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+from copy import deepcopy
 import sys
+import traceback
 import types
 import importlib.util
 from pathlib import Path
@@ -705,8 +709,9 @@ def test_check_connectivity_success(openai_model_instance):
         mock_to_thread.assert_awaited_once()
 
 
-def test_check_connectivity_failure(openai_model_instance):
+def test_check_connectivity_failure(openai_model_instance, caplog):
     """check_connectivity should return False when an exception is raised inside to_thread."""
+    openai_model_instance.client.api_key = "synthetic-provider-key"
     with patch.object(
             openai_model_instance,
             "_prepare_completion_kwargs",
@@ -714,10 +719,13 @@ def test_check_connectivity_failure(openai_model_instance):
     ), patch(
         "nexent.core.models.openai_llm.run_blocking",
         new_callable=AsyncMock,
-        side_effect=Exception("connection error"),
+        side_effect=_StatusErr(401, "Invalid credential synthetic-provider-key"),
     ):
         result = __import__("asyncio").run(openai_model_instance.check_connectivity())
         assert result is False
+    assert "synthetic-provider-key" not in caplog.text
+    assert "Invalid credential [redacted]" in caplog.text
+    assert "401" in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -974,8 +982,7 @@ def test_call_context_length_exceeded_error(openai_model_instance):
         openai_model_instance.client.chat.completions.create.side_effect = Exception(
             "context_length_exceeded: token limit exceeded")
 
-        # Call the method and expect the original Exception (since client.create error is not wrapped)
-        with pytest.raises(Exception, match="context_length_exceeded: token limit exceeded"):
+        with pytest.raises(openai_llm_module.ModelInvocationTerminalError, match="cannot be safely rebuilt"):
             openai_model_instance.__call__(messages)
 
 
@@ -1045,14 +1052,14 @@ def test_provider_context_overflow_does_not_recover_unrelated_error(openai_model
     )
 
     with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}):
-        with pytest.raises(Exception, match="authentication failed"):
+        with pytest.raises(openai_llm_module.ModelInvocationTerminalError, match="authentication failed"):
             openai_model_instance.__call__(messages, context_rebuild=rebuild)
 
     rebuild.assert_not_called()
 
 
 def test_call_general_exception(openai_model_instance):
-    """Test __call__ method re-raises general exceptions"""
+    """Unknown provider failures use a stable terminal error code."""
 
     messages = [{"role": "user", "content": [{"text": "Hello"}]}]
 
@@ -1061,8 +1068,7 @@ def test_call_general_exception(openai_model_instance):
         openai_model_instance.client.chat.completions.create.side_effect = Exception(
             "General error")
 
-        # Call the method and expect the same exception
-        with pytest.raises(Exception, match="General error"):
+        with pytest.raises(openai_llm_module.ModelInvocationTerminalError, match="General error"):
             openai_model_instance.__call__(messages)
 
 
@@ -1325,14 +1331,11 @@ def test_call_with_reasoning_content_only(openai_model_instance):
 
 @pytest.mark.parametrize("content_preview_enabled", [False, True])
 def test_call_rejects_reasoning_only_response_and_records_diagnostics(
-    openai_model_instance, caplog, monkeypatch, content_preview_enabled
+    openai_model_instance, caplog, content_preview_enabled
 ):
     """A reasoning stream that exhausts its budget must not become an empty success."""
     messages = [{"role": "user", "content": [{"text": "Hello"}]}]
-    if content_preview_enabled:
-        monkeypatch.setenv("NEXENT_PROTOCOL_DIAGNOSTIC_CONTENT", "1")
-    else:
-        monkeypatch.delenv("NEXENT_PROTOCOL_DIAGNOSTIC_CONTENT", raising=False)
+    openai_model_instance.diagnostic_chunks_enabled = content_preview_enabled
 
     reasoning_chunk = MagicMock()
     reasoning_chunk.choices = [MagicMock()]
@@ -1375,10 +1378,9 @@ def test_call_rejects_reasoning_only_response_and_records_diagnostics(
     assert "event=empty_model_response" in caplog.text
     assert f"attempt_id={openai_model_instance.last_attempt_id}" in caplog.text
     assert "output_tokens=20" in caplog.text
-    if content_preview_enabled:
-        assert 'reasoning_preview="Internal reasoning"' in caplog.text
-    else:
-        assert "Internal reasoning" not in caplog.text
+    assert "Internal reasoning" not in caplog.text
+    assert ('"chunks"' in caplog.text) is content_preview_enabled
+    assert "request_fingerprint" in caplog.text
 
 
 def test_call_with_reasoning_content_and_content_together(openai_model_instance):
@@ -1674,17 +1676,23 @@ def test_call_exception_with_token_tracker(openai_model_instance):
 
     # Create mock token_tracker
     mock_token_tracker = MagicMock()
+    openai_model_instance.client.api_key = "synthetic-provider-key"
 
     with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}):
         # Mock the client to raise an exception
-        openai_model_instance.client.chat.completions.create.side_effect = Exception("API Error")
+        openai_model_instance.client.chat.completions.create.side_effect = _StatusErr(
+            401, "Invalid credential synthetic-provider-key"
+        )
 
         # Call the method with token_tracker and expect exception
-        with pytest.raises(Exception, match="API Error"):
+        with pytest.raises(openai_llm_module.ModelInvocationTerminalError, match=r"Invalid credential \[redacted\]"):
             openai_model_instance.__call__(messages, _token_tracker=mock_token_tracker)
 
         # Verify error event was added
-        monitoring_manager_mock.add_span_event.assert_any_call("error_occurred", ANY)
+        monitoring_manager_mock.add_span_event.assert_any_call(
+            "error_occurred",
+            {"error_type": "_StatusErr", "http_status": 401, "error_message": "Invalid credential [redacted]"},
+        )
 
 
 def test_call_context_length_exceeded_with_token_tracker(openai_model_instance):
@@ -1701,7 +1709,7 @@ def test_call_context_length_exceeded_with_token_tracker(openai_model_instance):
             "context_length_exceeded: token limit exceeded")
 
         # Call the method with token_tracker and expect exception
-        with pytest.raises(Exception, match="context_length_exceeded"):
+        with pytest.raises(openai_llm_module.ModelInvocationTerminalError, match="cannot be safely rebuilt"):
             openai_model_instance.__call__(messages, _token_tracker=mock_token_tracker)
 
         # Verify error event was added
@@ -1764,7 +1772,7 @@ def test_call_invalid_message_type_raises_type_error(openai_model_instance):
 
 
 def test_call_api_returns_string_raises_value_error(openai_model_instance):
-    """API returning a string (error message) should raise ValueError with the error content."""
+    """A provider error string is classified without exposing its content."""
     messages = [{"role": "user", "content": [{"text": "Hello"}]}]
 
     with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}):
@@ -1968,8 +1976,8 @@ def _context_budget_snapshot(requested_output_tokens=128):
         "compaction_target_tokens": 600,
         "field_sources": {},
         "warnings": [],
-        "schema_version": 2,
-        "resolver_version": "2.0.0",
+        "schema_version": 3,
+        "resolver_version": "3.0.0",
     }
     payload["fingerprint"] = compute_context_budget_fingerprint(
         resolver_version=payload["resolver_version"],
@@ -2013,12 +2021,7 @@ def test_monitoring_projection_cannot_be_assigned_to_dispatch_model(
 def test_call_with_snapshot_does_not_autofill_max_tokens_from_max_output_tokens(
     openai_model_instance,
 ):
-    """Regression: when a W2 snapshot is active on self, __call__ must not
-    auto-fill max_tokens from self.max_output_tokens. The dispatch boundary
-    treats any caller-supplied max_tokens that disagrees with the snapshot as
-    CallerMaxTokensOverrideForbidden, so the pre-W2 auto-fill must be gated
-    on the snapshot being absent.
-    """
+    """Saved output capability and retired budget values cannot limit the wire request."""
     snapshot = _context_budget_snapshot(requested_output_tokens=8192)
     openai_model_instance.max_output_tokens = 131072
     openai_model_instance.context_budget_snapshot = snapshot
@@ -2048,10 +2051,10 @@ def test_call_with_snapshot_does_not_autofill_max_tokens_from_max_output_tokens(
         openai_model_instance.__call__(messages)
 
     create_kwargs = openai_model_instance.client.chat.completions.create.call_args.kwargs
-    assert create_kwargs["max_tokens"] == 8192
+    assert "max_tokens" not in create_kwargs
 
 
-def test_dispatch_without_w2_snapshot_preserves_existing_max_tokens(openai_model_instance):
+def test_dispatch_without_w2_snapshot_omits_existing_max_tokens(openai_model_instance):
     openai_model_instance._dispatch_chat_completion(
         stream=True,
         messages=[],
@@ -2061,11 +2064,10 @@ def test_dispatch_without_w2_snapshot_preserves_existing_max_tokens(openai_model
     openai_model_instance.client.chat.completions.create.assert_called_once_with(
         stream=True,
         messages=[],
-        max_tokens=64,
     )
 
 
-def test_dispatch_with_w2_snapshot_sets_requested_output_tokens(openai_model_instance):
+def test_dispatch_with_w2_snapshot_omits_requested_output_tokens(openai_model_instance):
     openai_model_instance._dispatch_chat_completion(
         context_budget_snapshot=_context_budget_snapshot(256),
         stream=True,
@@ -2075,7 +2077,6 @@ def test_dispatch_with_w2_snapshot_sets_requested_output_tokens(openai_model_ins
     openai_model_instance.client.chat.completions.create.assert_called_once_with(
         stream=True,
         messages=[],
-        max_tokens=256,
     )
 
 
@@ -2090,20 +2091,17 @@ def test_dispatch_with_matching_caller_max_tokens_is_allowed(openai_model_instan
     openai_model_instance.client.chat.completions.create.assert_called_once_with(
         stream=True,
         messages=[],
-        max_tokens=256,
     )
 
 
-def test_dispatch_rejects_caller_max_tokens_override(openai_model_instance):
-    with pytest.raises(openai_llm_module.CallerMaxTokensOverrideForbidden):
-        openai_model_instance._dispatch_chat_completion(
-            context_budget_snapshot=_context_budget_snapshot(256),
-            stream=True,
-            messages=[],
-            max_tokens=128,
-        )
-
-    openai_model_instance.client.chat.completions.create.assert_not_called()
+def test_dispatch_ignores_caller_max_tokens_override(openai_model_instance):
+    openai_model_instance._dispatch_chat_completion(
+        context_budget_snapshot=_context_budget_snapshot(256),
+        stream=True, messages=[], max_tokens=128,
+    )
+    openai_model_instance.client.chat.completions.create.assert_called_once_with(
+        stream=True, messages=[],
+    )
 
 
 def test_dispatch_rejects_tampered_w2_snapshot(openai_model_instance):
@@ -2142,7 +2140,6 @@ def test_dispatch_accepts_matching_w1_capacity_snapshot(openai_model_instance):
     openai_model_instance.client.chat.completions.create.assert_called_once_with(
         stream=True,
         messages=[],
-        max_tokens=256,
     )
 
 
@@ -2210,7 +2207,6 @@ def test_dispatch_skips_w1_w2_consistency_when_capacity_snapshot_absent(openai_m
     openai_model_instance.client.chat.completions.create.assert_called_once_with(
         stream=True,
         messages=[],
-        max_tokens=256,
     )
 
 
@@ -2221,7 +2217,7 @@ def test_context_budget_trace_attributes_are_prefixed():
 
     assert len(attrs["w2.budget_fingerprint"]) == 32
     assert attrs["w2.w1_fingerprint"] == "w1fingerprint"
-    assert attrs["w2.requested_output_tokens"] == 256
+    assert attrs["w2.requested_output_tokens"] is None
     assert attrs["context.effective_input_limit_tokens"] == 1000
     assert attrs["context.compaction_trigger_threshold_tokens"] == 800
     assert attrs["context.compaction_target_tokens"] == 600
@@ -2257,7 +2253,7 @@ def test_call_can_defer_successful_attempt_commit_for_core_agent(openai_model_in
     """CoreAgent may validate a successful stream before committing it to clients."""
     mock_chunk = MagicMock()
     mock_chunk.choices = [MagicMock()]
-    mock_chunk.choices[0].delta.content = '<code>final_answer("ok")</code>'
+    mock_chunk.choices[0].delta.content = '<final_answer>ok</final_answer>'
     mock_chunk.choices[0].delta.role = "assistant"
     mock_chunk.choices[0].delta.reasoning = None
     mock_chunk.choices[0].delta.reasoning_content = None
@@ -2285,7 +2281,7 @@ def test_call_can_suppress_semantic_repair_stream(openai_model_instance):
     """A semantic repair is observed internally without publishing raw tokens."""
     mock_chunk = MagicMock()
     mock_chunk.choices = [MagicMock()]
-    mock_chunk.choices[0].delta.content = '<code>final_answer("ok")</code>'
+    mock_chunk.choices[0].delta.content = '<final_answer>ok</final_answer>'
     mock_chunk.choices[0].delta.role = "assistant"
     mock_chunk.choices[0].delta.reasoning = "internal repair reasoning"
     mock_chunk.choices[0].delta.reasoning_content = None
@@ -2486,34 +2482,51 @@ def _retry_model_config(max_attempts: int = 3, backoff_base: float = 0.0):
     )
 
 
-def test_retry_succeeds_after_transient_failure(openai_model_instance):
+@pytest.mark.parametrize("error_usage", [True, False])
+def test_retry_succeeds_after_transient_failure(openai_model_instance, error_usage):
     """A 503 on the first attempt must be retried and succeed on the next."""
+    from nexent.core.model_service.turn_usage import TurnMetrics, turn_usage_scope
+
     calls = {"n": 0}
+    metrics = TurnMetrics("legacy")
 
     def fake_create(stream=True, **kwargs):
         calls["n"] += 1
         if calls["n"] == 1:
-            raise _StatusErr(503, "Service Unavailable")
-        return [_make_content_chunk("ok")]
+            error = _StatusErr(503, "Service Unavailable")
+            error.response = MagicMock()
+            if error_usage:
+                error.response.json.return_value = {"usage": {"prompt_tokens": 4, "completion_tokens": 1}}
+            else:
+                error.response.json.side_effect = ValueError("invalid JSON")
+            raise error
+        chunk = _make_content_chunk("ok")
+        chunk.usage.model_dump.return_value = {"prompt_tokens": 1, "completion_tokens": 1}
+        return [chunk]
 
     openai_model_instance.retry_config = _retry_model_config()
     openai_model_instance.client.chat.completions.create.side_effect = fake_create
 
-    result = openai_model_instance.__call__([{"role": "user", "content": "hello"}])
+    with turn_usage_scope(metrics, "root"):
+        result = openai_model_instance.__call__([{"role": "user", "content": "hello"}])
 
     assert calls["n"] == 2
     assert openai_model_instance.last_retry_count == 1
     assert result is not None
+    usage = metrics.finish()["usage"]
+    assert usage["total_tokens"] == (7 if error_usage else 2)
+    assert usage["coverage"]["total"] == ("complete" if error_usage else "partial")
 
 
-def test_retry_exhausts_after_max_attempts(openai_model_instance):
-    """Repeated 503 must exhaust retries and re-raise the last error."""
+def test_retry_exhausts_after_max_attempts(openai_model_instance, caplog):
+    """Repeated 503 responses exhaust retries without logging provider text."""
     calls = {"n": 0}
     max_attempts = 3
+    openai_model_instance.client.api_key = "synthetic-provider-key"
 
     def fake_create(stream=True, **kwargs):
         calls["n"] += 1
-        raise _StatusErr(503, "Service Unavailable")
+        raise _StatusErr(503, "Service unavailable for synthetic-provider-key")
 
     openai_model_instance.retry_config = _retry_model_config(max_attempts=max_attempts)
     openai_model_instance.client.chat.completions.create.side_effect = fake_create
@@ -2525,6 +2538,11 @@ def test_retry_exhausts_after_max_attempts(openai_model_instance):
     assert exc_info.value.attempts == max_attempts
     assert calls["n"] == max_attempts
     assert openai_model_instance.last_retry_count == max_attempts - 1
+    assert "event=model_retry_exhausted" in caplog.text
+    assert "synthetic-provider-key" not in caplog.text
+    assert "Service unavailable for [redacted]" in caplog.text
+    assert str(exc_info.value) == "Service unavailable for [redacted]"
+    assert "synthetic-provider-key" not in "".join(traceback.format_exception(exc_info.value))
 
 
 def test_cmsr_001_default_retry_budget_makes_exactly_five_physical_calls(
@@ -2599,8 +2617,9 @@ def test_cmsr_002_retry_after_controls_retry_wait(openai_model_instance):
     wait_event.wait.assert_called_once_with(3.5)
 
 
-def test_reasoning_only_stop_response_exhausts_shared_attempt_budget(openai_model_instance):
-    """A reasoning-only stop response uses the configured shared attempt budget."""
+@pytest.mark.parametrize("max_attempts", [1, 3, 5])
+def test_reasoning_only_stop_response_has_one_retry_within_shared_budget(openai_model_instance, max_attempts):
+    """An empty stop gets at most one retry within the configured total budget."""
     calls = {"n": 0}
 
     def fake_create(stream=True, **kwargs):
@@ -2611,14 +2630,27 @@ def test_reasoning_only_stop_response_exhausts_shared_attempt_budget(openai_mode
         chunk.usage = MagicMock(prompt_tokens=1, completion_tokens=1)
         return [chunk]
 
-    openai_model_instance.retry_config = _retry_model_config()
+    openai_model_instance.retry_config = _retry_model_config(max_attempts=max_attempts)
     openai_model_instance.client.chat.completions.create.side_effect = fake_create
 
     with pytest.raises(openai_llm_module.ModelInvocationTerminalError) as exc_info:
         openai_model_instance.__call__([{"role": "user", "content": "hello"}])
 
     assert exc_info.value.error_code is openai_llm_module.ModelErrorCode.EMPTY_RESPONSE_EXHAUSTED
-    assert calls["n"] == openai_model_instance.retry_config.max_attempts
+    assert calls["n"] == min(2, max_attempts)
+
+
+@pytest.mark.parametrize("provider_id", ["OpenAI-API-Compatible", "deepseek", "openai"])
+def test_explicit_toggle_wire_overrides_models_dev_without_changing_effort(openai_model_instance, provider_id):
+    openai_model_instance.reasoning_capability = {
+        "source": "models_dev", "provider_id": provider_id,
+        "wire_format": "reasoning_effort", "toggle_wire_format": "thinking_object",
+    }
+    profile = openai_model_instance._reasoning_wire_profile()
+    assert profile == {"effort": "reasoning_effort", "budget": None, "toggle": "thinking_object"}
+    assert openai_model_instance._translate_thinking_flag({"enable_thinking": False}) == {
+        "thinking": {"type": "disabled"},
+    }
 
 
 def test_reasoning_only_stop_response_recovers_on_retry(openai_model_instance):
@@ -2749,8 +2781,8 @@ def test_dispatch_extra_body_forwarded(openai_model_instance):
             assert dispatch_kw.get("extra_body") == {"some_flag": True}
 
 
-def test_dispatch_max_output_tokens_autofill_when_budget_none(openai_model_instance):
-    """max_output_tokens is set into completion_kwargs when not already there and budget is None (L288)."""
+def test_dispatch_does_not_autofill_output_capability_when_budget_none(openai_model_instance):
+    """Model output capability is metadata even without a runtime budget."""
     openai_model_instance.max_output_tokens = 256
     openai_model_instance.context_budget_snapshot = None
 
@@ -2760,7 +2792,7 @@ def test_dispatch_max_output_tokens_autofill_when_budget_none(openai_model_insta
                           return_value=[_make_content_chunk("x")]) as mock_dispatch:
             openai_model_instance.__call__([{"role": "user", "content": "hi"}])
             dispatch_kw = mock_dispatch.call_args[1]
-            assert dispatch_kw.get("max_tokens") == 256
+            assert "max_tokens" not in dispatch_kw
 
 
 def test_context_evidence_sets_span_attributes(openai_model_instance):
@@ -2849,7 +2881,7 @@ def test_verify_w1_w2_consistency_all_none_returns_early():
     )
 
 
-def test_coerce_context_budget_snapshot_passes_v2_instance():
+def test_coerce_context_budget_snapshot_passes_current_instance():
     from nexent.core.models.openai_llm import OpenAIModel
 
     snapshot = OpenAIModel._coerce_context_budget_snapshot(
@@ -3384,3 +3416,24 @@ def test_reasoning_control_handles_missing_wire_adapters(openai_model_instance):
         completion_kwargs = {}
         openai_model_instance._apply_reasoning_control(completion_kwargs)
     assert completion_kwargs == {}
+
+
+@pytest.mark.parametrize("finish_reason,tool_calls,expected_calls", [("stop", None, 2), ("length", None, 1), ("content_filter", None, 1), (None, None, 1), ("stop", [{"secret": "DO_NOT_LOG"}], 1)])
+def test_empty_recovery_has_one_retry_and_terminal_guards(openai_model_instance, finish_reason, tool_calls, expected_calls):
+    seen = []
+    def create(**kwargs):
+        seen.append(deepcopy(kwargs))
+        chunk = _make_content_chunk("")
+        chunk.choices[0].delta.reasoning = None
+        chunk.choices[0].delta.reasoning_content = "private reasoning"
+        chunk.choices[0].delta.tool_calls = tool_calls
+        chunk.choices[0].finish_reason = finish_reason
+        return [chunk]
+    openai_model_instance.retry_config = _retry_model_config(max_attempts=5)
+    openai_model_instance.client.chat.completions.create.side_effect = create
+    with pytest.raises(openai_llm_module.ModelInvocationTerminalError):
+        openai_model_instance([{"role": "user", "content": "private input"}])
+    assert len(seen) == expected_calls
+    assert all(body == seen[0] for body in seen)
+    assert openai_model_instance.observer.commit_model_attempt.call_count == 0
+    assert openai_model_instance.observer.rollback_model_attempt.call_count == expected_calls

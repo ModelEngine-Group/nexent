@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: MODEL-LEGACY-TOKEN-UPDATE-20261201
+  change_type: bugfix
+  bug_id: MODEL-LEGACY-TOKEN-UPDATE-20261201
+  title: Distinguish legacy context echoes from LLM output budget changes
+  description: Classify max_tokens against the outlet's combined context window and give explicit max_output_tokens priority.
+  observed_behavior: A fixed cutoff rejected small context echoes and silently ignored valid large output budgets.
+  expected_behavior: Preserve the output budget when an old update echoes the combined context window, and validate other legacy values as requested output budgets.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_boundary
+    description: Previous regressions covered large context windows and small output budgets only.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-180]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [API-050]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Preserve the saved output budget when the legacy value echoes a small or large context window.
+    - Persist a 65536-token budget when the outlet allows it and reject it without writing when the budget exceeds the saved cap.
+    reason: Runtime configuration tests exercise resolved outlet validation and inspect the proposed record at the writer boundary.
+    test_selectors:
+    - test/backend/services/test_runtime_model_configuration.py
+  notes: API-050 reuses the deployed update, connectivity and cleanup path. Traditional UT supplies the precise context and output-budget variants without depending on a provider's model catalog.

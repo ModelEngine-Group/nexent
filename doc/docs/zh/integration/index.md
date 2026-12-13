@@ -12,7 +12,7 @@ Nexent 平台提供双向资源整合能力，让您既能充分利用外部生�
 
 | 资源类型 | 接入方式 | 适用场景 |
 |----------|---------------|----------|
-| MCP 服务 | 远程链接、容器部署、API 转 MCP | 接入第三方 MCP 服务，或将企业 REST API 转换为 MCP 工具 |
+| MCP 服务 | 远程链接、容器部署、API 转 MCP、上传镜像 | 接入第三方 MCP 服务，或将企业 REST API 转换为 MCP 工具 |
 | Skill 技能 | 上传 SKILL.md、上传 ZIP 包 | 接入第三方开发的技能包 |
 | Agent 智能体 | A2A 协议发现 | 通过 URL 或 Nacos 发现第三方 Agent，实现跨平台协作 |
 
@@ -34,7 +34,7 @@ Nexent 平台提供双向资源整合能力，让您既能充分利用外部生�
 第三方集成
 ├── 资源接入指南
 │   ├── [MCP 服务接入](./integration-in/mcp) — 接入第三方 MCP 服务
-│   ├── [Skill 技能接入](./integration-in/skill) — 接入第三方 Skill 技能
+│   ├── [Skill 技能接入](./integration-in/skills) — 接入第三方 Skill 技能
 │   └── [Agent 智能体接入](./integration-in/agents) — 通过 A2A 协议接入第三方 Agent
 └── 导出与发布指南
     ├── [Agent 智能体导出](./integration-out/agents-export) — 导出/导入 Agent 配置文件（JSON/ZIP）
@@ -62,7 +62,7 @@ Nexent 平台提供双向资源整合能力，让您既能充分利用外部生�
 
 ## 🔗 相关资源
 
-- [智能体开发](../user-guide/agent-development) — 了解如何在 Nexent 中创建和配置智能体
+- [智能体开发](../user-guide/agent-configuration) — 了解如何在 Nexent 中创建和配置智能体
 - [MCP 生态系统](../mcp-ecosystem/overview) — 了解更多 MCP 生态相关内容
 
 ## 💬 获取帮助

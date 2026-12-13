@@ -1,15 +1,16 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 // Agent Configuration Types
 import type { Dispatch, SetStateAction } from "react";
+import type { MyAgentRepositoryInfoItem } from "@/types/agentRepository";
 
 import { ChatMessageType } from "./chat";
-import { ModelOption } from "@/types/modelConfig";
-import { GENERATE_PROMPT_STREAM_TYPES } from "../const/agentConfig";
-import type { PromptTemplateFieldKey } from "../const/promptTemplate";
 
 export type AgentConfigUpdate = Partial<
   Pick<
     Agent,
     | "name"
+    | "enable_context_manager"
     | "display_name"
     | "author"
     | "model"
@@ -19,16 +20,14 @@ export type AgentConfigUpdate = Partial<
     | "is_main_agent"
     | "provide_run_summary"
     | "allow_chat_metadata"
+    | "allow_mcp_header_passthrough"
     | "enable_protocol_repair_retry"
+    | "enable_memory"
     | "description"
-    | "duty_prompt"
-    | "constraint_prompt"
-    | "few_shots_prompt"
+    | "prompt"
     | "business_description"
     | "business_logic_model_id"
     | "business_logic_model_name"
-    | "prompt_template_id"
-    | "prompt_template_name"
     | "verification_config"
     | "group_ids"
     | "ingroup_permission"
@@ -115,11 +114,13 @@ export const DEFAULT_AGENT_VERIFICATION_CONFIG: AgentVerificationConfig = {
 
 export interface PublishedAgent {
   id: string;
+  knowledge_sources?: Agent["knowledge_sources"];
   agent_id: number;
   name: string;
   display_name?: string;
   description: string;
   author?: string;
+  author_cas_username?: string | null;
   unavailable_reasons?: string[];
   model_ids?: number[];
   model_names?: string[];
@@ -133,14 +134,35 @@ export interface PublishedAgent {
   greeting_message?: string;
   example_questions?: string[];
   allow_chat_metadata?: boolean;
+  allow_mcp_header_passthrough?: boolean;
   /** Agent-owned model inference snapshots used by the chat runtime. */
   model_params_override?: Record<string, ModelParamsOverrideEntry> | null;
   enable_protocol_repair_retry?: boolean;
+  enable_memory?: boolean;
   icon_url?: string;
   tags?: string[];
 }
 
+export type AgentDiscoveryTab = "all" | "recent" | "favorites";
+
+export interface AgentDiscoveryRequest {
+  tab: AgentDiscoveryTab;
+  page: number;
+  pageSize: number;
+  search?: string;
+  agentIds?: readonly number[];
+}
+
+export interface AgentDiscoveryPage {
+  items: PublishedAgent[];
+  total: number;
+}
+
 export interface ModelParamsOverrideEntry {
+  parameter_values?: Record<string, unknown>;
+  context_window_tokens?: number;
+  custom_overrides?: Record<string, unknown>;
+  /** Historical fields accepted only while reading older Agent versions. */
   temperature?: number | null;
   top_p?: number | null;
   extra_params?: Record<string, unknown> | null;
@@ -153,9 +175,11 @@ export interface Agent {
   description: string;
   tags?: string[];
   author?: string;
+  author_cas_username?: string | null;
   /** Nexent user_id of the agent creator (owner). */
   created_by?: string | null;
   create_time?: string;
+  update_time?: string;
   version_label?: string | null;
   version_create_time?: string | null;
   unavailable_reasons?: string[];
@@ -169,28 +193,30 @@ export interface Agent {
    * Shape: { "<model_id>": { temperature?: number|null, top_p?: number|null, extra_params?: Record<string, unknown>|null } }
    * NULL/undefined means inherit the model's default values.
    */
-  model_params_override?: Record<
-    string,
-    ModelParamsOverrideEntry
-  > | null;
+  model_params_override?: Record<string, ModelParamsOverrideEntry> | null;
   is_main_agent?: boolean;
   provide_run_summary: boolean;
   allow_chat_metadata?: boolean;
+  allow_mcp_header_passthrough?: boolean;
   enable_protocol_repair_retry?: boolean;
+  enable_memory?: boolean;
   enable_context_manager?: boolean;
   is_a2a?: boolean;
   verification_config?: AgentVerificationConfig;
   tools: Tool[];
+  /** Configuration-only retrieval flags for the published version, including worker and Skill tools. */
+  knowledge_sources?: { local: boolean; aidp: boolean };
   skills?: Skill[]; // Skills configured for this agent
-  duty_prompt?: string;
-  constraint_prompt?: string;
-  few_shots_prompt?: string;
+  prompt?: string;
   business_description?: string;
   business_logic_model_name?: string;
   business_logic_model_id?: number;
-  prompt_template_id?: number;
-  prompt_template_name?: string;
   is_available?: boolean;
+  /**
+   * Frontend-only marker for a soft-deleted Agent placeholder used to open its
+   * history read-only. Never set on Agents from the selectable list.
+   */
+  is_deleted?: boolean;
   is_new?: boolean;
   sub_agent_id_list?: number[];
   sub_agent_relations?: Array<{
@@ -198,6 +224,11 @@ export interface Agent {
     agent_name?: string;
     version_no: number | null;
     version_name?: string;
+    bound_version_no?: number | null;
+    bound_version_name?: string | null;
+    bound_version_available?: boolean;
+    current_published_version_no?: number | null;
+    current_published_version_name?: string | null;
   }>;
   external_sub_agent_id_list?: number[]; // External A2A agent IDs
   group_ids?: number[];
@@ -215,9 +246,15 @@ export interface Agent {
   greeting_message?: string;
   example_questions?: string[];
   icon_url?: string;
+  latest_review?: {
+    review_id: string;
+    status: "pending_review" | "approved" | "rejected";
+  } | null;
+  repository_info?: MyAgentRepositoryInfoItem[];
 }
 
 export interface Tool {
+  updated_by_cas_username?: string | null;
   id: string;
   name: string;
   origin_name?: string;
@@ -227,6 +264,7 @@ export interface Tool {
   initParams: ToolParam[];
   is_available?: boolean;
   is_user_selectable?: boolean;
+  blocked_by_denylist?: boolean;
   create_time?: string;
   usage?: string;
   inputs?: string;
@@ -293,6 +331,8 @@ export interface AidpKnowledgeBaseItem {
   embedding_model?: string;
   /** Whether this AIDP knowledge base supports multimodal content. */
   is_multimodal?: boolean;
+  /** Sensitive word interception for files ingested after it is enabled. */
+  sensitive_intercept_enable?: number | null;
 }
 
 export interface AidpKnowledgeBaseListResponse {
@@ -340,6 +380,7 @@ export interface ToolSubGroup {
 
 // Skill interface for skill management
 export interface Skill {
+  blocked_by_denylist?: boolean;
   skill_id: number;
   tenant_id?: string;
   name: string;
@@ -420,12 +461,6 @@ export interface AgentSetupOrchestratorProps {
   setEnabledAgentIds: (ids: number[]) => void;
   onEditingStateChange?: (isEditing: boolean, agent: any) => void;
   onToolsRefresh: (showSuccessMessage?: boolean) => void | Promise<any>;
-  dutyContent: string;
-  setDutyContent: (value: string) => void;
-  constraintContent: string;
-  setConstraintContent: (value: string) => void;
-  fewShotsContent: string;
-  setFewShotsContent: (value: string) => void;
   agentName?: string;
   setAgentName?: (value: string) => void;
   agentDescription?: string;
@@ -434,10 +469,8 @@ export interface AgentSetupOrchestratorProps {
   setAgentDisplayName?: (value: string) => void;
   agentAuthor?: string;
   setAgentAuthor?: (value: string) => void;
-  isGeneratingAgent?: boolean;
   onDebug?: () => void;
   getCurrentAgentId?: () => number | undefined;
-  onGenerateAgent?: (selectedModel?: ModelOption) => void;
   onExportAgent?: () => void;
   onDeleteAgent?: () => void;
   editingAgent?: any;
@@ -460,7 +493,6 @@ export interface SubAgentPoolProps {
   subAgentList?: Agent[];
   loadingAgents?: boolean;
   isImporting?: boolean;
-  isGeneratingAgent?: boolean;
   editingAgent?: Agent | null;
   isCreatingNewAgent?: boolean;
   onCopyAgent?: (agent: Agent) => void;
@@ -479,7 +511,6 @@ export interface ToolPoolProps {
   localIsGenerating?: boolean;
   onToolsRefresh?: (showSuccessMessage?: boolean) => void | Promise<any>;
   isEditingMode?: boolean;
-  isGeneratingAgent?: boolean;
   isEmbeddingConfigured?: boolean;
   agentUnavailableReasons?: string[];
   toolConfigDrafts?: Record<string, ToolParam[]>;
@@ -606,6 +637,8 @@ export interface AgentRefreshEvent extends CustomEvent {
 // MCP server interface definition
 export interface McpServer {
   service_name: string;
+  description?: string | null;
+  tags?: string[];
   mcp_url: string;
   status: boolean;
   enabled: boolean;
@@ -641,110 +674,4 @@ export interface McpContainer {
    * EDIT: editable, READ_ONLY: read-only.
    */
   permission?: "EDIT" | "READ_ONLY";
-}
-
-// ========== Prompt Service Interfaces ==========
-
-/**
- * Prompt Generation Request Parameters
- */
-export interface GeneratePromptParams {
-  agent_id: number;
-  task_description: string;
-  model_id: number;
-  prompt_template_id?: number;
-  tool_ids?: number[]; // Optional: tool IDs selected in frontend (takes precedence over database query)
-  sub_agent_ids?: number[]; // Optional: sub-agent IDs selected in frontend (takes precedence over database query)
-  /**
-   * Optional: Knowledge base display names for few-shot examples.
-   * If provided, the backend will use these instead of querying the database.
-   * This allows the frontend to pass the latest configured knowledge base names
-   * without waiting for tool config to be saved first.
-   */
-  knowledge_base_display_names?: string[];
-  /**
-   * Whether tools or sub-agents are selected.
-   * When false, the backend skips generating constraint and few_shots sections.
-   */
-  has_selected_resources?: boolean;
-}
-
-export interface OptimizePromptSectionParams {
-  agent_id: number;
-  task_description: string;
-  model_id: number;
-  section_type: "duty" | "constraint" | "few_shots";
-  section_title: string;
-  current_content: string;
-  feedback: string;
-  mode?: "general" | "insert" | "select";
-  start_pos?: number;
-  end_pos?: number;
-  tool_ids?: number[];
-  sub_agent_ids?: number[];
-  knowledge_base_display_names?: string[];
-}
-
-export interface OptimizePromptSectionResponse {
-  section_type: "duty" | "constraint" | "few_shots";
-  section_title: string;
-  original_content: string;
-  optimized_content: string;
-}
-
-export interface BadCaseItem {
-  question: string;
-  answer: string;
-  label?: string;
-  reason?: string;
-}
-
-export interface OptimizePromptBadCaseParams {
-  agent_id: number;
-  model_id: number;
-  current_content: string;
-  bad_cases: BadCaseItem[];
-  section_type: string;
-  section_title: string;
-  tool_ids?: number[];
-  sub_agent_ids?: number[];
-  knowledge_base_display_names?: string[];
-}
-
-export interface OptimizePromptBadCaseResponse {
-  section_type: string;
-  section_title: string;
-  original_content: string;
-  optimized_content: string;
-}
-
-/**
- * Stream Response Data Structure
- */
-export interface StreamResponseData {
-  type: (typeof GENERATE_PROMPT_STREAM_TYPES)[keyof typeof GENERATE_PROMPT_STREAM_TYPES];
-  content: string;
-  is_complete: boolean;
-}
-
-export type PromptTemplateContent = Record<PromptTemplateFieldKey, string>;
-
-export interface PromptTemplate {
-  template_id: number;
-  template_name: string;
-  description?: string | null;
-  template_type: string;
-  template_content_zh: PromptTemplateContent;
-  template_content_en?: PromptTemplateContent | null;
-  is_system_default?: boolean;
-  create_time?: string;
-  update_time?: string;
-}
-
-export interface PromptTemplatePayload {
-  template_name: string;
-  description?: string;
-  template_type?: string;
-  template_content_zh: PromptTemplateContent;
-  template_content_en?: PromptTemplateContent | null;
 }

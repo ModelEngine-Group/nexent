@@ -1,0 +1,15 @@
+schema_version: '1.0'
+case_id: DEPLOY-COLLECTOR-LOGGING-D5-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: DEPLOY-COLLECTOR-LOGGING-D5-001
+acceptance_bindings:
+  AC-01: [test_monitoring_log_rotation_for_provider]
+  AC-02: [test_main_stack_log_rotation]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Compose renders checked-in configuration with an unused Docker socket inside a Case-owned temporary directory. No Docker resources are created. The test removes its directory and checks cleanup.

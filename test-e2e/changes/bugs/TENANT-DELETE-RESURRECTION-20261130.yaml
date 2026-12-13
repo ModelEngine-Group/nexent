@@ -1,0 +1,76 @@
+schema_version: '1.0'
+change:
+  change_id: TENANT-DELETE-RESURRECTION-20261130
+  change_type: bugfix
+  bug_id: TENANT-DELETE-RESURRECTION-20261130
+  title: Stop deleted tenants from being read back, renamed, or listed as ghosts
+  description: >-
+    Make the tenant read path side-effect free, gate delete and rename on the tenant
+    identity row, pass Runtime availability failures through as 503/504, isolate the
+    skill-cleanup listing failure, and purge name-only ghost rows.
+  observed_behavior: >-
+    After a successful SU delete, GET /api/tenants/{id} returned 200 with a backfilled
+    "Unnamed Tenant" row; the ghost tenant reappeared first in the SU tenant list and
+    counted as an unmanaged tenant in platform capacity. A delete after such a read
+    re-ran the cascade and returned 200 again, PUT renamed the deleted tenant and
+    inserted a name row, and GET on a never-existing id also returned 200 with a write.
+    During the November 23 batch the delete endpoint additionally returned 500 for
+    every id because the tuple role was consumed with (role or "").upper() (a window
+    opened by #4314 and closed incidentally by #4354 on November 25).
+  expected_behavior: >-
+    Reads never write. GET, PUT and DELETE on a deleted or never-existing tenant answer
+    404 for super administrators. The SU tenant list and quota counting exclude ids
+    without a live TENANT_ID identity row through one batched query. Delete maps Runtime
+    timeout/unavailability to 504/503 instead of a misleading 400. A name-only ghost row
+    is cleared only when a super administrator explicitly issues DELETE for that id (the
+    404 branch soft-deletes the stale row); no deployment-time rewrite of stored data.
+  escaped_stage: production
+  coverage_gap:
+    type: no_gap
+    description: >-
+      API-024 already failed for the correct reason on the post-deletion visibility
+      assertion; this change keeps that assertion and strengthens the same scenario
+      with a never-existing-id read and a deleted-tenant rename probe.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-017]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [API-025]
+    added: []
+    modified: [API-024]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - get_tenant_info raises NotFoundException when the identity row is missing and never backfills a name row; verified_exists skips the check for batched listing paths.
+      - get_tenants_paginated filters ghost ids through a single batched get_existing_tenant_ids query instead of per-id lookups.
+      - delete_tenant answers 404 on a missing identity row, purges name-only ghost rows, and re-raises Runtime timeout/unavailability unmapped.
+      - _delete_skills_for_tenant isolates a skill listing failure so the cascade continues with best-effort semantics.
+      - update_tenant_info rejects a missing identity row before any name write so a deleted tenant cannot be renamed.
+      - The delete endpoint maps RuntimeServiceUnavailableError and RuntimeServiceTimeoutError to 503/504 and authorizes tuple roles through has_any_role.
+    test_selectors:
+      - test/backend/services/test_tenant_service.py
+      - test/backend/app/test_tenant_app.py
+      - test/backend/database/test_tenant_config_db.py
+    reason: >-
+      Mocked service and endpoint regressions prove the unit contracts; the runtime
+      integration surface stays with the D3 case, so no formal Case is added.
+  notes: >-
+    Fix vehicle is PR #4473 (branch dc-fix-tenant-delete-resurrection-1127). The owning
+    Feature F-017 is a thin migrated row without a separate SPEC document; this record
+    carries the current-fix acceptance directly. The November 23 DELETE 500 cluster root
+    cause is corrected here: it was the tuple-role .upper() AttributeError, already fixed
+    by #4354, not the Runtime mapping; the remaining mapping fix (Runtime unavailable
+    wrapping into ValidationError -> 400) rides in this PR. The 500-cluster entries on the
+    ops dashboard were filed as environment issues from the earlier attribution and should
+    be re-read against this root cause. Nine cascade tests swallowed by a misplaced
+    module-level test in test_tenant_service.py were restored to collection in the same PR.
+    The one-time ghost-purge SQL migration was dropped as a risky rewrite of existing data:
+    no migration in this change touches stored rows, and historical ghost rows are cleaned
+    only through the delete 404 entry path when a super administrator explicitly deletes
+    the ghost id. Execution evidence for the
+    strengthened API-024 selector must come from a Daily run against a stack built from
+    this change; static validation is not execution proof.

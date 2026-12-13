@@ -1,0 +1,59 @@
+schema_version: '1.0'
+stage: D5
+module: V5-BASELINE
+case:
+  case_id: DEPLOY-COLLECTOR-LOGGING-D5-001
+  feature_id: F-173
+  business_rule_ids: [F-173-RULE-06]
+  title: Docker Compose renders bounded logs for the main stack and monitoring services
+  type: DEPLOYMENT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify the container log rotation options in the main stack and monitoring Compose configurations.
+  preconditions:
+  - Docker Compose v2 or later is installed. The configuration can render without a Docker daemon.
+  test_data:
+    main_stacks: [docker-compose.yml, docker-compose.prod.yml]
+    providers: [otlp, phoenix, langfuse, langsmith]
+    environment: Checked-in deployment and monitoring environment examples and the general image source.
+  steps:
+  - order: 1
+    action: Render the actual Docker monitoring Compose file for each provider, using its Collector configuration and Compose profile where applicable, with an isolated, unavailable Docker endpoint.
+    expected: Each command renders the Collector and the services for the selected provider.
+  - order: 2
+    action: Inspect each rendered monitoring service's logging options.
+    expected: The driver is json-file, max-size is the string 10m, and max-file is the string 3 for the Collector, Phoenix and all six Langfuse services when enabled.
+  - order: 3
+    action: Render both the standard and production main-stack Compose files with the terminal and HTTPS profiles enabled and inspect each service's logging options.
+    expected: Both renders succeed. Each service uses json-file with a max-size of 10m or 100m and a max-file of 3. The Redis service uses 10m and 3.
+  expected_results:
+  - All four monitoring provider configurations declare the same bounded logging policy for every rendered service.
+  - Every service in both main-stack configurations declares bounded logging, with a 10 MB rotation threshold for Redis.
+  forbidden_side_effects:
+  - Start containers, modify an existing deployment, or leave the Case-owned temporary directory behind.
+  acceptance:
+  - id: AC-01
+    description: Compose resolves the rotation policy for every monitoring service in each provider mode.
+    steps: [1, 2]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Compose resolves rotation for every main-stack service, including Redis, in both variants.
+    steps: [3]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  source:
+    primary_domain: deployment
+    preparation_plan: Render with checked-in samples and a unique unused Docker socket path inside a Case-owned temporary directory.
+    cleanup_plan: Verify removal of the Case-owned directory. Compose config creates no Docker resources.
+  risk_type: DEPLOYMENT
+  risk: Docker Compose container stdout and stderr fill production storage when Docker applies an unbounded logging configuration.
+  condition:
+  - The standard or production Docker stack is deployed, or monitoring is deployed in any of the four supported provider modes.
+  metrics:
+  - Compose render exit status, service list, and logging driver and rotation option values for each rendered service.
+  thresholds:
+  - Compose exits successfully and renders the required driver, size threshold and retention count for each service.
+  recovery_expectations:
+  - Rendering leaves the existing Docker deployment untouched and removes the Case-owned temporary directory.

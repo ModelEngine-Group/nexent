@@ -8,8 +8,8 @@ Nexent 支持三种主要类型的资源接入：
 
 | 资源类型 | 说明 | 接入方式 | 典型来源 |
 |----------|------|----------|----------|
-| **MCP 服务** | Model Context Protocol 工具服务 | URL 链接、容器配置、API 转 MCP | ModelScope、第三方自建 |
-| **Skill 技能** | 可复用的能力包，包含工具、配置与文档 | 上传 SKILL.md、上传 ZIP | 第三方技能包 |
+| **MCP 服务** | Model Context Protocol 工具服务 | URL 链接、容器配置、API 转 MCP、上传镜像 | ModelScope、第三方自建 |
+| **Skill 技能** | 可复用的能力包，包含工具、配置与文档 | 上传 SKILL.md、上传 ZIP、AI 生成 | 第三方技能包 |
 | **Agent 智能体** | 符合 A2A 协议的第三方 Agent | URL 发现、Nacos 发现 | 企业内部系统、第三方平台 |
 
 ## 🤔 为什么需要接入外部资源？
@@ -35,9 +35,10 @@ Skill 技能机制将多个工具、参数配置和说明文档封装为一个�
 ```
 
 Nexent 提供以下 MCP 接入方式：
-- **远程链接**：适用于已独立部署的 MCP 服务
+- **远程链接**：适用于已独立部署的 MCP 服务（SSE / Streamable HTTP）
 - **容器化部署**：适用于以 Docker 方式运行的 MCP 服务
 - **API 转 MCP**：将企业 REST API 快速转换为 MCP 工具
+- **上传 MCP 镜像**：适用于已有 Docker 镜像（.tar 文件）的服务（需管理员开启「上传镜像」功能）
 
 详细步骤请参阅 [MCP 服务接入指南](./mcp)。
 
@@ -47,9 +48,10 @@ Nexent 提供以下 MCP 接入方式：
 1. 准备技能包 ──► 2. 选择上传方式 ──► 3. 检查并保存 ──► 4. 分配给智能体
 ```
 
-Nexent 支持两种 Skill 接入方式：
+Nexent 支持以下 Skill 接入方式：
 - **上传 SKILL.md**：单文件技能，适合简单场景
 - **上传 ZIP 包**：多文件技能，可包含脚本与资源
+- **AI 生成（交互式创建）**：通过自然语言描述自动生成技能
 
 详细步骤请参阅 [Skill 技能集成指南](./skills)。
 
@@ -87,5 +89,5 @@ Nexent 支持两种 Agent 发现方式：
 ## 🔗 相关资源
 
 - [MCP 生态系统](../../mcp-ecosystem/overview) — 了解更多 MCP 生态信息
-- [智能体配置](../../user-guide/agent-development/agent-configuration) — 在智能体中使用接入的资源
+- [智能体配置](../../user-guide/agent-configuration) — 在智能体中使用接入的资源
 - [技能系统概览](../../backend/skills/overview) — 深入了解 Skill 机制

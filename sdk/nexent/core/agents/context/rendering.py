@@ -1,20 +1,24 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Rendering boundary for selected fine-grained context items."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable
+from copy import deepcopy
+from html import escape
 from typing import Any
 
+from nexent.core.agents.output.answer import PublicTextFilter
+from nexent.core.prompts import load_prompt
+
 from .formatting import (
-    _format_agent_fallback,
     _format_external_agents_description,
-    _format_managed_agents_description,
-    _format_memory_context,
-    _format_skills_description,
-    _format_skills_usage_requirements,
+    _format_skills_inventory,
     _format_tools_description,
+    _format_worker_agents_description,
 )
+from .history_facts import turn_user_text
 from .models import ContextItem, ContextItemType
 
 
@@ -32,18 +36,9 @@ def _text_message(role: str, text: str) -> dict[str, Any]:
 def _render_text(item: ContextItem, *, default_role: str) -> list[dict[str, Any]]:
     content = item.content
     if isinstance(content, dict) and "template" in content:
-        template = content.get("template")
-        if template == "skills_usage":
-            text = _format_skills_usage_requirements(
-                content.get("skills", []),
-                language=content.get("language", "zh"),
-                is_manager=bool(content.get("is_manager", True)),
-            )
-        elif template == "agent_fallback":
-            text = _format_agent_fallback({}, {}, language=content.get("language", "zh"))
-        else:
-            raise ContextItemRenderingError(f"unknown system template for item {item.id}: {template}")
-        return [_text_message(default_role, text)] if text else []
+        raise ContextItemRenderingError(
+            f"unknown system template for item {item.id}: {content.get('template')}"
+        )
     if not isinstance(content, dict) or set(content) - {"text", "role"}:
         raise ContextItemRenderingError(f"invalid {item.type.value} payload for item {item.id}")
     text = content.get("text")
@@ -58,30 +53,23 @@ def _render_text(item: ContextItem, *, default_role: str) -> list[dict[str, Any]
 
 
 def _render_summary(item: ContextItem) -> list[dict[str, Any]]:
+    labels = load_prompt(item.metadata.get("language", "en"), "agent/context_sections")["history"]
     summary = item.content["summary"]
     if isinstance(summary, str):
         text = summary
     else:
-        text = _summary_dict_to_markdown(summary)
-    return [_text_message("user", f"Summary of earlier conversation:\n{text}")]
+        text = _summary_dict_to_markdown(summary, labels)
+    projection = PublicTextFilter(preserve_final=True)
+    text = projection.push(text) + projection.flush_visible_tail()
+    return [_text_message("user", f"{labels['summary_prefix']}\n{text}")] if text.strip() else []
 
 
-_SUMMARY_FIELD_HEADINGS: dict[str, str] = {
-    "task_overview": "Task Overview",
-    "completed_work": "Completed Work",
-    "key_decisions": "Key Decisions",
-    "unresolved_issues": "Unresolved Issues",
-    "pending_items": "Pending Items",
-    "next_steps": "Next Steps",
-    "context_to_preserve": "Context to Preserve",
-}
-
-
-def _summary_dict_to_markdown(data: dict) -> str:
+def _summary_dict_to_markdown(data: dict, labels: dict | None = None) -> str:
     """Render a legacy dict-typed summary as Markdown with section headings."""
+    labels = labels or load_prompt("en", "agent/context_sections")["history"]
     sections: list[str] = []
     for key, value in data.items():
-        heading = _SUMMARY_FIELD_HEADINGS.get(key, key.replace("_", " ").title())
+        heading = labels["field_headings"].get(key, key.replace("_", " ").title())
         if isinstance(value, list):
             items = [str(v) for v in value if v]
             if not items:
@@ -95,71 +83,98 @@ def _summary_dict_to_markdown(data: dict) -> str:
             continue
         else:
             body = str(value)
-        sections.append(f"## {heading}\n\n{body}")
+        sections.append(f"### {heading}\n\n{body}")
     if not sections:
         return json.dumps(data, ensure_ascii=False, indent=2)
-    return "# Compact Result of History\n\n" + "\n\n".join(sections)
+    return labels["compact_heading"] + "\n\n" + "\n\n".join(sections)
 
 
 def _render_turn(item: ContextItem) -> list[dict[str, Any]]:
+    from .action_history import render_persisted_actions
+
+    content = item.content
     return [
-        _text_message("user", str(item.content["user_message"])),
-        _text_message("assistant", str(item.content["assistant_final_answer"])),
+        _text_message("user", turn_user_text(content)),
+        *render_persisted_actions(content.get("execution_records") or [],
+                                  assistant_message_id=content.get("assistant_message_id")),
+        _text_message("assistant", str(content["assistant_final_answer"])),
     ]
-
-
-def _render_tool_arguments(arguments: Any) -> str:
-    """Render tool arguments without dropping string-typed interpreter source."""
-    if isinstance(arguments, str):
-        return arguments
-    return json.dumps(arguments, ensure_ascii=False, default=str)
 
 
 def _render_current_action(item: ContextItem) -> list[dict[str, Any]]:
     if "messages" in item.content:
         return list(item.content["messages"])
     c = item.content
-    parts = [
-        '<completed_action_history read_only="true">',
-        "This is an already completed action record. Use it only as historical evidence.",
-        "Do not copy this record's format as your next response.",
-        "<completed_action>",
-    ]
-    if "step_number" in c:
-        parts.append(f"index: {c['step_number']}")
-    if "tool_calls" in c:
-        tc = c["tool_calls"]
-        if isinstance(tc, dict) and "name" in tc:
-            parts.append(f"tool: {tc['name']}")
-            parts.append(f"input:\n{_render_tool_arguments(tc.get('arguments', {}))}")
-        elif isinstance(tc, list):
-            for call in tc:
-                if isinstance(call, dict) and "name" in call:
-                    parts.append(f"tool: {call['name']}")
-                    parts.append(f"input:\n{_render_tool_arguments(call.get('arguments', {}))}")
-                else:
-                    parts.append(f"tool_record: {json.dumps(call, ensure_ascii=False, default=str)}")
-        else:
-            parts.append(f"tool_records: {json.dumps(tc, ensure_ascii=False, default=str)}")
-    if "observations" in c:
-        parts.append(f"outcome:\n{c['observations']}")
-    if "error" in c:
-        parts.append(f"recorded_error:\n{c['error']}")
-    if "result" in c:
-        parts.append(f"recorded_result:\n{c['result']}")
-    parts.extend(["</completed_action>", "</completed_action_history>"])
-    # This record describes work already performed by the assistant in the
-    # current run.  Rendering it as ``user`` gives framework-generated history
-    # the authority of a fresh user request and can prompt smaller models to
-    # repeat the completed tool call.  Keep the neutral, read-only envelope but
-    # preserve the actual speaker semantics.
-    return [_text_message("assistant", "\n".join(parts))]
+    calls = c.get("tool_calls") or []
+    calls = calls if isinstance(calls, list) else [calls]
+    fields = c.get("execution_fields")
+    if fields is None:
+        # Compatibility for externally supplied ContextItems, without duplicating result text.
+        fields = {}
+        if c.get("observations") is not None:
+            fields["OUTPUT"] = str(c["observations"])
+        result = c.get("result")
+        if result is not None and (c.get("observations") is None or str(result) != str(c["observations"])):
+            fields["RETURN_VALUE"] = str(result)
+        if c.get("error"):
+            fields["ERROR"] = str(c["error"])
+    if not fields:
+        fields = {"STDOUT": ""}
+    fields = dict(fields)
+    if "RETURN_VALUE" in fields:
+        value = fields["RETURN_VALUE"]
+        duplicate = any(channel in fields and fields[channel] in (value, value + "\n")
+                        for channel in ("STDOUT", "OUTPUT"))
+        if (not duplicate and c.get("execution_fields") is not None and "OUTPUT" in fields
+                and any(isinstance(call, dict) and call.get("name") == "python_interpreter" for call in calls)):
+            # Remote interpreter text/plain represents strings with Python repr.
+            # Compare complete output only; print may add one final newline.
+            output = fields["OUTPUT"]
+            duplicate = value in (repr(output), repr(output.removesuffix("\n")))
+        if duplicate:
+            del fields["RETURN_VALUE"]
+    return _render_result_observation(c, calls, fields)
+
+
+def render_chat_action(item: ContextItem) -> list[dict[str, Any]]:
+    """Keep real native messages; code actions stay explicit read-only evidence."""
+    if "messages" in item.content:
+        messages = deepcopy(item.content["messages"])
+        if any(message.get("role") not in {"system", "developer", "user", "assistant", "tool"}
+               or message.get("role") == "tool" and not message.get("tool_call_id") for message in messages):
+            raise ContextItemRenderingError("Invalid Chat Completions action messages")
+        return messages
+    return []
+
+
+def _render_result_observation(content: dict, calls: list, fields: dict) -> list[dict[str, Any]]:
+    from .execution_history import result_text
+
+    messages = []
+    if len(calls) == 1 and isinstance(calls[0], dict) and calls[0].get("name") == "python_interpreter":
+        source = calls[0].get("arguments")
+        if isinstance(source, str) and source.strip():
+            messages.append(_text_message("assistant", f"<code>{source}</code>"))
+    if content.get("summary"):
+        body = f"<SUMMARIED_RESULT>{escape(content['summary'])}</SUMMARIED_RESULT>"
+    elif content.get("preview") is not None:
+        body = '<OUTPUT preview="head_tail">' + escape(content["preview"]) + "</OUTPUT>"
+    else:
+        body = result_text(fields)
+    if (content.get("summary") or content.get("preview") is not None) and fields.get("ERROR"):
+        body += "\n<ERROR>" + escape(fields["ERROR"]) + "</ERROR>"
+    if content.get("output_ref"):
+        body += "\n<OUTPUT_REF>" + escape(content["output_ref"]) + "</OUTPUT_REF>"
+    messages.append(_text_message("tool-response", f"<RESULT>\n{body}\n</RESULT>"))
+    return messages
 
 
 class ContextItemRenderer:
     """Registry-backed renderer that consumes only the selected item values."""
 
-    def __init__(self, handlers: dict[ContextItemType, ItemHandler] | None = None):
+    def __init__(
+        self, handlers: dict[ContextItemType, ItemHandler] | None = None,
+    ):
         self._handlers = {
             ContextItemType.SYSTEM: lambda item: _render_text(item, default_role="system"),
             ContextItemType.KNOWLEDGE_BASE: lambda item: _render_text(item, default_role="user"),
@@ -209,9 +224,11 @@ class ContextItemRenderer:
             )
         language = first.metadata.get("language", "zh")
         is_manager = bool(first.metadata.get("is_manager", True))
+        usage_guidance = first.metadata.get("usage_guidance", "")
         if any(
             item.metadata.get("language", "zh") != language
             or bool(item.metadata.get("is_manager", True)) != is_manager
+            or item.metadata.get("usage_guidance", "") != usage_guidance
             for item in items[1:]
         ):
             raise ContextItemRenderingError(
@@ -221,17 +238,32 @@ class ContextItemRenderer:
         try:
             if first.type == ContextItemType.TOOL:
                 data = {str(item["name"]): item for item in contents}
-                text = _format_tools_description(data, language=language, is_manager=is_manager)
+                text = _format_tools_description(
+                    data, language=language, is_manager=is_manager,
+                )
             elif first.type == ContextItemType.SKILL:
-                text = _format_skills_description(contents, language=language)
+                text = _format_skills_inventory(contents, language=language)
+                if usage_guidance:
+                    text += f"\n\n{usage_guidance}"
             elif first.type == ContextItemType.MEMORY:
-                text = _format_memory_context(contents, language=language)
-            elif first.type == ContextItemType.MANAGED_AGENT:
+                memory_text = "\n\n".join(
+                    str(value)
+                    for item in contents
+                    for value in [item.get("memory") or item.get("content")]
+                    if value
+                )
+                heading = load_prompt(language, "agent/context_sections")["retrieved_context"]["memory_heading"]
+                text = f"{heading}\n{memory_text}" if memory_text else ""
+            elif first.type == ContextItemType.WORKER_AGENT:
                 data = {str(item["name"]): item for item in contents}
-                text = _format_managed_agents_description(data, language=language)
+                text = _format_worker_agents_description(data, language=language)
+                if usage_guidance:
+                    text += f"\n\n{usage_guidance}"
             elif first.type == ContextItemType.EXTERNAL_AGENT:
                 data = {str(item["agent_id"]): item for item in contents}
                 text = _format_external_agents_description(data, language=language)
+                if usage_guidance:
+                    text += f"\n\n{usage_guidance}"
             else:
                 raise ContextItemRenderingError(f"unsupported render group type: {first.type.value}")
         except ContextItemRenderingError:

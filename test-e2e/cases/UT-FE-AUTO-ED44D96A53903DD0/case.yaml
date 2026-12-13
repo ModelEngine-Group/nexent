@@ -1,0 +1,47 @@
+schema_version: '1.0'
+stage: D1
+module: V5-BASELINE
+case:
+  case_id: UT-FE-AUTO-ED44D96A53903DD0
+  feature_id: F-112
+  business_rule_ids: [F-112-RULE-01]
+  title: 会话保留已选目录模型，目录移除后阻断发送
+  type: FE-COMP
+  priority: P1
+  status: active
+  automation: automated
+  objective: 验证连通检测失败是否仅作为提示，以及已选模型离开目录时能否阻断发送。
+  preconditions:
+  - 组件测试加载真实 Thread，模型目录和 Agent 绑定由用例控制。
+  test_data:
+    profile: mock
+    catalog: Agent 绑定模型 A、B、C，用户选择模型 B。
+  steps:
+  - order: 1
+    action: 选择目录中存在的模型 B，并模拟该模型的最近一次连通检测失败。
+    expected: 选项保留 B 和连通失败状态，继续保留用户对 B 的选择。
+  - order: 2
+    action: 从目录移除 B，保留其他选项。
+    expected: 清空有效选择并阻断发送，用户需要显式选择有效模型。
+  - order: 3
+    action: 从目录移除全部候选模型。
+    expected: 无候选选项，无有效选择，发送继续禁用。
+  expected_results:
+  - 连通检测失败不抹掉目录中仍存在的选择。
+  - 已选模型移除后禁止发送且不自动替换为其他模型。
+  - 全部候选移除后保持空列表与禁用发送状态。
+  forbidden_side_effects: []
+  source:
+    legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
+    legacy_sheet: 02_测试用例基线
+    legacy_row: 455
+  unit_boundary: Thread 显式模型选择
+  inputs:
+  - 模型目录、模型连通状态和显式选择。
+  assertions:
+  - 选项、选中态与发送状态符合目录和选择策略。
+  acceptance:
+  - id: AC-SELECTION
+    description: 保留有效目录选择并展示连通状态，已选模型移除后阻断发送。
+    steps: [1, 2, 3]
+    expected_results: [1, 2, 3]

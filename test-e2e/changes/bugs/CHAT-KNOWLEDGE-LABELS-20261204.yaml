@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-KNOWLEDGE-LABELS-20261204
+  change_type: bugfix
+  bug_id: CHAT-KNOWLEDGE-LABELS-20261204
+  title: Restore selected knowledge base names in conversation history
+  description: Resolve missing labels from the active knowledge source for saved selections in Workbench and Agent chat.
+  observed_behavior: Workbench may restore an ID-only preview, and Agent chat clears its preview when applying saved scope. Both can show #ID when reopening a conversation.
+  expected_behavior: Saved selections display their names by ID before a picker is opened. An unavailable name falls back to the ID, and a conversation without selections makes no label lookup.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: Composer tests supply preview names and history tests assert saved IDs. Workbench lazy-loading browser coverage starts with an empty scope.
+  feature_contract_changed: false
+  affected_features:
+    existing: [WB-CONTROLS]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [WB-RESOURCE-LAZY-D4-001]
+    added: [CHAT-KNOWLEDGE-LABELS-D4-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Resolve local and AIDP labels by business ID with or without a saved preview.
+    - Keep ID fallbacks for unresolved names and keep label lookup disabled with no visible selection or complete preview names.
+    test_selectors:
+    - frontend/tests/workbench/Composer.test.tsx
+    reason: Frontend rendering and request gating are the changed behavior. A browser journey also verifies the two real history entry points. No Python code changes or additional D1, D2, D3 or D5 boundary.
+  notes: WB-CONTROLS rules 001, 005 and 007, with runtime ownership. See the saved knowledge labels section in ../nexent-doc/docs/Developing/chat-shared-resource-selectors/design.md. The browser case owns its intercepted routes and browser context, with no shared asset families or persistent writes.

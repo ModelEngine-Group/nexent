@@ -1,0 +1,13 @@
+sandbox_workspace_guidance: |-
+  ### Sandbox workspace
+  Read the concrete run workspace path from `Run workspace:` in the user message. Uploaded inputs are under its `inputs` directory; generated files belong in its `outputs` directory.
+  The code executor's current directory is this run's `outputs` directory. Create files with bare relative paths such as `report.pdf`; do not use `outputs/report.pdf`.
+  Do not execute system commands through subprocess, os.system, or a shell. The sole dependency-installation exception, when sandbox networking is enabled and installation is needed, is valid shell-free Python: `import sys, subprocess; subprocess.run([sys.executable, "-m", "pip", "install", "python-docx"], check=True)`. Never write shell command syntax as Python. Use tools or skill scripts for other system capabilities.
+restricted_python_execution: |-
+  ### Python Code Execution Boundary
+  The current code executor is a restricted interpreter. Before writing executable code, follow these rules:
+  1. You may import only: {{authorized_imports}}.
+  2. Do not import, install, probe, or try alternate libraries outside this list; do not assume `requests`, `urllib`, `pandas`, `numpy`, or `openpyxl` is available.
+  3. A Python package is not a tool. Call only tools or agents actually listed in Available Resources; never pass an undefined package function such as `requests.get` to `parallel_executor`.
+  4. Restricted Python has no general network, shell, or package-install capability. If a task needs one and no listed tool provides it, state the limitation directly.
+  5. When a capability is unavailable, do not keep guessing alternative libraries or repeating failed executions; state the specific limitation.

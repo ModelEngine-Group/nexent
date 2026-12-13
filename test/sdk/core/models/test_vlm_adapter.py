@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Tests for OpenAIVLMAdapter - the VLM protocol that lives on the adapter."""
 
 import base64
@@ -37,15 +39,19 @@ async def test_check_connectivity_success(vlm_adapter):
 
 
 @pytest.mark.asyncio
-async def test_check_connectivity_failure(vlm_adapter):
+async def test_check_connectivity_failure(vlm_adapter, caplog):
     """check_connectivity should return False when managed execution raises."""
+    vlm_adapter._model.client.api_key = "synthetic-provider-key"
     with patch(
         "nexent.core.gateway.modality.vlm.openai.run_blocking",
         new_callable=AsyncMock,
-        side_effect=Exception("connection error"),
+        side_effect=ConnectionError("Provider echoed synthetic-provider-key"),
     ):
         result = await vlm_adapter.check_connectivity()
     assert result is False
+    assert "ConnectionError" in caplog.text
+    assert "synthetic-provider-key" not in caplog.text
+    assert "Provider echoed [redacted]" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -299,9 +305,8 @@ def test_build_model_does_not_send_frequency_penalty():
     assert "frequency_penalty" not in getattr(inner, "kwargs", {}), inner.kwargs
     # the dead instance attribute is still set for getattr parity.
     assert inner.frequency_penalty == 0.5
-    # sampling defaults the old OpenAIVLModel forwarded must still be set.
-    assert inner.temperature == 0.7
-    assert inner.top_p == 0.7
+    assert inner.temperature is None
+    assert inner.top_p is None
     assert inner.max_tokens == 512
 
 
@@ -556,6 +561,22 @@ async def test_modelengine_audio_model_probes_with_audio():
     content = messages[0]["content"]
     assert content[0]["type"] == "audio_url"
     assert content[0]["audio_url"]["url"].startswith("data:audio/wav;base64,")
+
+
+@pytest.mark.asyncio
+async def test_modelengine_audio_probe_failure_logs_only_safe_diagnostics(caplog):
+    adapter = _modelengine_adapter({"audio": True, "video": False, "image": False})
+    adapter._model.client.api_key = "synthetic-provider-key"
+    with patch(
+        "nexent.core.gateway.modality.vlm.modelengine.run_blocking",
+        new_callable=AsyncMock,
+        side_effect=ConnectionError("Provider echoed synthetic-provider-key"),
+    ):
+        assert await adapter.check_connectivity() is False
+
+    assert "ConnectionError" in caplog.text
+    assert "synthetic-provider-key" not in caplog.text
+    assert "Provider echoed [redacted]" in caplog.text
 
 
 @pytest.mark.asyncio

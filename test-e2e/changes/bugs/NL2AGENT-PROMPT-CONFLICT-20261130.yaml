@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: NL2AGENT-PROMPT-CONFLICT-20261130
+  change_type: bugfix
+  bug_id: NL2AGENT-PROMPT-CONFLICT-20261130
+  title: Return prompt confirmation conflicts before starting SSE
+  description: Apply the authorized prompt card action once during creator preparation and stream the result.
+  observed_behavior: Prompt confirmation detects a busy draft or stale revision after HTTP 200 has been sent and emits a generic SSE error.
+  expected_behavior: Prompt conflicts return HTTP 409 with the existing domain code and retryability. Successful confirmation saves once and resumes full generation only when the card requires continuation.
+  escaped_stage: D3
+  coverage_gap:
+    type: no_gap
+    description: The existing completion Case reproduces both conflicts and checks successful recovery and continuation.
+  feature_contract_changed: false
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Prompt conflicts are mapped before the stream is created.
+    - A successful confirmation emits saved frames and dispatches Runtime only when continuation is required.
+    reason: The route needs isolated coverage for the HTTP boundary and one-time dispatch in addition to the real runtime Case.
+    test_selectors:
+    - test/backend/app/test_nl2agent_prompt_confirmation.py
+  affected_features:
+    existing: [F-045]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [NL2A-COMPLETION-D3-001]
+    retired: []
+  notes: Reuses section 6.5 of the NL2Agent resource recommendation flow design and the existing Prompt confirmation Case. The Case owns and removes its disposable schema, Redis state, provider, and runtime listeners.

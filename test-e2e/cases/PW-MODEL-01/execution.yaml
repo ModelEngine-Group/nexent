@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: PW-MODEL-01
+acceptance_bindings:
+  AC-SOURCE: [PW-MODEL-01]
+  AC-PERSIST: [PW-MODEL-01]
+  AC-CREDENTIAL: [PW-MODEL-01]
+  AC-AGENT: [PW-MODEL-01]
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: PW-MODEL-01
+notes: V5 source binding migrated; runtime parity is not yet certified.
+preparation:
+  families: []
+  anchors: true
+  special_assets: false
+  d4_groups: []

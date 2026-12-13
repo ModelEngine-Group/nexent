@@ -1,0 +1,52 @@
+schema_version: '1.0'
+change:
+  change_id: DAILY-BATCH-CASE-REPAIRS-20261201
+  change_type: test-fix
+  title: Repair stale boundaries in four Nov 23 batch cases against current develop
+  description: >-
+    Script-only repairs for four cases of the deployment-2026-11-23T032234 batch
+    (b-9eb721cfd725159ed7), reproduced locally on 2026-12-01. API-AUTO-DDE7582FFE405D54:
+    the controlled provider outage was injected at service.run_blocking, but
+    regenerate_agent_name_batch_impl now calls regenerate_agent_value; patch the actual
+    boundary. API-AUTO-8CFB0598A62F2E58: the direct upstream client used
+    service_url("config"), which already carries /api under the Gateway convention, so
+    the /api-prefixed probe routes doubled the prefix and 404'd; derive the Gateway root
+    from the config helper base instead. SYS-AGENT-D5-001: the scratch-schema fixture
+    lacked trajectory_execution_t, trajectory_statistics_t and user_tenant_t added by
+    the trajectory/creator rework, and seeded workbench config schema_version 3 while
+    WorkbenchSessionConfig now requires 4; create the tables, patch the trajectory
+    repository session, and seed version 4. WB-SESSION-RECOVERY-D2-001: the creator
+    stream endpoints moved from runtime.api.agent.execution / runtime.api.skill.creation
+    to management.api.agent.creator / management.api.skill.creation (router names,
+    positional-arg async-generator streams, snapshot preparation boundaries, durable
+    admission pin and the /agent/stop route in conversation_run); port imports, patches
+    and app wiring while preserving every assertion.
+  affected_features:
+    existing: [F-185, F-184, SYS-AGENT-LIFECYCLE]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [API-AUTO-DDE7582FFE405D54, API-AUTO-8CFB0598A62F2E58, SYS-AGENT-D5-001, WB-SESSION-RECOVERY-D2-001]
+    retired: []
+  traditional_ut:
+    decision: exempt
+    behaviors: []
+    reason: >-
+      Every edit lives under test-e2e case scripts; no product code changed in this
+      record. The creator-history pagination product fix and its UT belong to
+      CREATOR-HISTORY-PAGINATION-20261201.
+  notes: >-
+    Case contracts and acceptance bindings are unchanged; these are boundary ports, not
+    acceptance edits. Machine-local prerequisites handled outside Git: frontend
+    node_modules http-proxy installed for the isolated proxy probe (npm resolution was
+    broken by a stray quote in the Windows PATH), tenant_a quick-config LLM provisioned
+    from the anchor model for the positive regeneration branch, and environment.yaml
+    services block added for D4 readiness. Verified 2026-12-01 through run_cases.py on
+    the local stack: API-AUTO-DDE7582FFE405D54 PASS
+    (20261201T020648028627Z), API-AUTO-8CFB0598A62F2E58 PASS (20261201T022115205008Z),
+    SYS-AGENT-D5-001 PASS (20261201T023404130964Z, with the pagination product fix),
+    WB-SESSION-RECOVERY-D2-001 PASS (20261201T024207439122Z). Responsibility routing is
+    unchanged for all four cases.

@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 // Model connection status type
 export type ModelConnectStatus =
   "not_detected" | "detecting" | "available" | "unavailable";
@@ -41,14 +43,7 @@ export type ModelType =
   | "multi_embedding";
 
 export type ReasoningEffort =
-  | "auto"
-  | "none"
-  | "minimal"
-  | "low"
-  | "medium"
-  | "high"
-  | "xhigh"
-  | "max";
+  "auto" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface ReasoningCapability {
   status: "supported" | "unsupported" | "unknown";
@@ -64,13 +59,23 @@ export interface ReasoningCapability {
   >;
   provider_id?: string | null;
   budget_wire_format?: "thinking_object" | "thinking_budget" | null;
-  toggle_wire_format?: "thinking_object" | "enable_thinking" | "chat_template" | null;
+  toggle_wire_format?:
+    "thinking_object" | "enable_thinking" | "chat_template" | null;
   matched_api?: string | null;
   matched_model_id?: string | null;
   source: "catalog" | "models_dev" | "operator" | "unknown";
 }
 
 // Model option interface
+export interface ModelMigrationDetails {
+  from_version?: string;
+  version?: string;
+  migrated_at?: string;
+  defaulted_fields?: string[];
+  unmatched_atoms?: string[];
+  unbound_legacy_parameters?: string[];
+}
+
 export interface ModelOption {
   id: number;
   name: string;
@@ -85,6 +90,8 @@ export interface ModelOption {
   capabilityProfileVersion?: string;
   source: ModelSource;
   apiKey: string;
+  hasApiKey?: boolean;
+  hasAccessToken?: boolean;
   apiUrl: string;
   displayName: string;
   connect_status?: ModelConnectStatus;
@@ -100,12 +107,22 @@ export interface ModelOption {
   // v2.6.0 inference params (model-level defaults)
   temperature?: number;
   topP?: number;
+  /** Read-only model/SDK sampling fallback; never part of a model save request. */
+  effectiveSampling?: { temperature?: number | null; top_p?: number | null };
   extraParams?: Record<string, unknown>;
   reasoningCapability?: ReasoningCapability;
+  profileSchemaVersion?: number;
+  configRevision?: number;
+  migrationStatus?: "migrated" | "failed";
+  migrationReviewRequired?: boolean;
+  migrationDetails?: ModelMigrationDetails;
+  migrationDiagnostic?: { category: string; field?: string | null };
   /** Whether the model-level thinking switch is enabled. */
   enableThinking?: boolean;
   /** Persisted model-level default, stored in extra_params.reasoning_effort. */
   defaultReasoningEffort?: ReasoningEffort;
+  /** Whether the provider/model profile supports tool calls when supplied by the API. */
+  supportToolCalls?: boolean | null;
 }
 
 // Application configuration interface
@@ -121,11 +138,13 @@ export interface AppConfig {
 // Model API configuration interface
 export interface ModelApiConfig {
   apiKey: string;
+  hasApiKey?: boolean;
   modelUrl: string;
 }
 
 // STT model specific configuration interface
 export interface STTModelConfig extends SingleModelConfig {
+  hasAccessToken?: boolean;
   modelFactory?: string; // Model factory (e.g., "volcengine", "dashscope")
   modelAppid?: string; // App ID for Volcano STT
   accessToken?: string; // Access token for Volcano STT
@@ -133,6 +152,7 @@ export interface STTModelConfig extends SingleModelConfig {
 
 // TTS model specific configuration interface
 export interface TTSModelConfig extends SingleModelConfig {
+  hasAccessToken?: boolean;
   modelFactory?: string; // Model factory (e.g., "volcengine", "dashscope")
   modelAppid?: string; // App ID for Volcano TTS
   accessToken?: string; // Access token for Volcano TTS

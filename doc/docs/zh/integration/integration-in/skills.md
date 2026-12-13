@@ -1,6 +1,6 @@
 # Skill 技能接入
 
-Skill（技能）是 Nexent 平台为智能体扩展能力的核心机制。Nexent 支持接入外部开发的技能包，将第三方能力快速整合到智能体中。
+Skill（技能）是 Nexent 平台为智能体扩展能力的核心机制。Nexent 支持接入外部开发的技能包，将第三方能力快速整合到智能体中，也支持通过自然语言生成快速创建新技能。
 
 ## 📋 接入方式概览
 
@@ -10,6 +10,7 @@ Nexent 支持多种 Skill 接入方式：
 |----------|----------|----------|
 | **上传 SKILL.md** | 单文件技能，简单场景 | `.md` 文件，包含 YAML Front Matter |
 | **上传 ZIP 包** | 多文件技能，包含脚本和资源 | ZIP 包内含 `SKILL.md` |
+| **AI 生成（交互式创建）** | 无现成文件时，通过自然语言描述自动生成技能 | 无需文件 |
 
 ## 📦 上传 Skill 文件
 
@@ -69,18 +70,32 @@ skill-name.zip
 ### 操作步骤
 
 1. 进入 **Skill 仓库** → **我的 Skill** 页面
-2. 点击「创建 Skill」
-3. 选择「上传技能文件」
-4. 拖拽或选择 `.md` / `.zip` 文件
-5. 系统自动解析并展示技能信息
-6. 检查解析结果，确认无误后点击「创建」
+2. 点击「创建 Skill」，弹出「构建技能」窗口
+3. 在「安装」页签拖拽或选择 `.md` / `.zip` 文件
+4. 系统自动解析并展示技能信息
+5. 检查解析结果，确认无误后点击「创建」
 
 ### 注意事项
 
 - `SKILL.md` 必须包含有效的 YAML Front Matter
 - `name` 字段不能与已有技能重名
-- ZIP 包内的 `SKILL.md` 可以在根目录或子目录中
+- ZIP 包内的 `SKILL.md` 可以在根目录或子目录中（子目录时技能名称取自顶层文件夹名）
 - 导入不会覆盖同名技能
+- 单个上传文件大小上限为 10 MB（可通过环境变量 `MAX_SKILL_UPLOAD_SIZE_MB` 调整）
+
+## 🤖 AI 生成技能（交互式创建）
+
+如果没有现成的技能文件，可以使用 AI 生成：
+
+1. 在「构建技能」窗口切换到「交互式创建」页签
+2. 在左侧对话面板中用自然语言描述技能的功能、参数与适用场景
+3. AI 会流式生成 SKILL.md 内容、参数配置与脚本草稿
+4. 在右侧同步填写技能名称与描述，按需调整用户组与组内权限
+5. 在右侧文件编辑器中检查、修改生成的文件，点击「创建」完成
+
+![「构建技能」弹窗——「交互式创建」页签](./../assets/skill-build-interactive-tab.png)
+
+生成的技能与上传的技能格式一致，可继续分配给智能体使用。
 
 ## 📖 SKILL.md 格式详解
 
@@ -90,7 +105,7 @@ skill-name.zip
 
 ```yaml
 ---
-name: skill-name                    # 必需：技能名称（全英文、小写、连字符分隔）
+name: skill-name                    # 必需：技能名称（建议全英文、小写、连字符分隔，系统不做强制校验）
 description: |                     # 必需：功能描述（建议 1-3 句话）
   一段描述，说明这个技能是做什么的、什么时候该用它。
   建议用第三人称书写。
@@ -99,6 +114,8 @@ tags:                              # 可选：标签列表
   - tag2
 ---
 ```
+
+此外还支持 `allowed-tools` 与 `script_outputs` 两个可选字段，会随技能元数据一并解析保存。
 
 ### 参数定义（schema.yaml）
 
@@ -110,17 +127,17 @@ query:
   required: true
   description: "Search query string"
   description_zh: "搜索关键词"
-  default: ""
 
 top_k:
   type: number
   required: false
   description: "Number of results to return"
   description_zh: "返回结果数量"
-  default: 3
 ```
 
 支持的类型：`string`、`number`、`boolean`、`array`、`object`
+
+> `schema.yaml` 中仅解析 `type`、`required`、`description`（及 `description_zh` 等多语言描述）字段；参数默认值请在 `config/config.yaml` 中定义，`schema.yaml` 中的 `default` 字段不会生效。
 
 ### 参数默认值（config.yaml）
 
@@ -133,12 +150,6 @@ top_k: 5
 ```
 
 ### 特殊标签
-
-#### `<reference>`：按需加载文件
-
-```markdown
-<reference path="examples.md" />
-```
 
 #### `<use_script>`：声明捆绑脚本
 
@@ -153,7 +164,7 @@ top_k: 5
 result = run_skill_script(
     "csv-analyzer",
     "scripts/analyze.py",
-    {"--file": "/path/to/data.csv"}
+    "--file /path/to/data.csv"
 )
 </code>
 ```
@@ -162,18 +173,19 @@ result = run_skill_script(
 
 在技能中可使用以下函数：
 
-- `run_skill_script(skill_name, script_path, params)`：执行技能包中的脚本
-- `read_skill_md(skill_name, files)`：读取技能包中的文件
+- `run_skill_script(skill_name, script_path, params)`：执行技能包中的脚本；`params` 为命令行参数**字符串**（如 `"--file /path/to/data.csv"`）
+- `read_skill_md(skill_name, additional_files)`：读取技能包中的文件，`additional_files` 为附加文件列表
 
 ## 🤖 在智能体中使用 Skill
 
 ### 分配 Skill 到智能体
 
-1. 进入 **智能体开发** 页面
-2. 在「选择智能体的工具」中切换到 **Skills** 页签
-3. 点击「选择 Skill」
-4. 找到目标技能并选中
-5. 如有必填参数，配置参数后保存
+1. 进入 **智能体开发** 页面，打开对应智能体的配置
+2. 在「技能管理」区域点击「添加技能」
+3. 在技能选择器中找到目标技能并选中
+4. 如有必填参数，配置参数后保存
+
+> 工具（本地工具、MCP 服务）与技能（Skills）是两个独立区域：工具在「工具管理」中按页签选择，技能在「技能管理」中添加。
 
 ### 技能与工具的区别
 
@@ -188,7 +200,7 @@ result = run_skill_script(
 
 ### Q: 上传 ZIP 包时报错「缺少 SKILL.md」
 
-确保 ZIP 包根目录下包含 `SKILL.md` 文件，而非将其放在子文件夹中。
+表示 ZIP 包内未找到任何 `SKILL.md` 文件。注意 `SKILL.md` 放在 ZIP 根目录或子目录中都可以；放在子目录时，技能名称取自该顶层文件夹的名称。
 
 ### Q: 技能描述不生效
 
@@ -196,5 +208,5 @@ result = run_skill_script(
 
 ## 🔗 相关资源
 
-- [智能体配置](../../user-guide/agent-development/agent-configuration) — 在智能体中使用 Skill
+- [智能体配置](../../user-guide/agent-configuration) — 在智能体中使用 Skill
 - [技能系统概览](../../backend/skills/overview) — 深入了解 Skill 机制

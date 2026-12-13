@@ -1,0 +1,316 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import hashlib
+import json
+from copy import deepcopy
+from typing import Any, Dict, Iterable, List, Optional
+
+from nexent.core.agents.contracts.config import AgentConfig
+from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_CLASS, AIDP_SEARCH_TOOL_NAME
+from nexent.core.ext_components.aidp.retrieval_config import (
+    CONFIG_KEYS,
+    active_channels,
+    normalize_method,
+    prepare_config,
+)
+
+from management.services.agent.preparation.tools import _get_agent_tool_overrides
+from management.services.agent.resource_resolver import _resolve_runtime_tool_records
+from contracts.errors.exceptions import ValidationError
+from contracts.knowledge import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
+from contracts.tool import ToolParamsRequest
+from management.db.agent.repository import query_sub_agent_relations, resolve_sub_agent_version_no, search_agent_info_by_agent_id
+from management.db.agent.version import query_current_version_no
+from management.db.knowledge_base.repository import get_knowledge_info_by_ids_and_tenant, get_knowledge_info_by_tenant_id, get_knowledge_name_map_by_index_names
+from management.services.knowledge_base.service import ElasticSearchService
+
+
+from infrastructure import agent_knowledge_scope as runtime_scope
+from infrastructure.agent_knowledge_scope import (
+    AIDP_MAX_SELECT as AIDP_MAX_SELECT,
+    AIDP_RANGE_PARAM as AIDP_RANGE_PARAM,
+    AIDP_TOOL_CLASS as AIDP_TOOL_CLASS,
+    LOCAL_MAX_SELECT as LOCAL_MAX_SELECT,
+    LOCAL_RANGE_PARAM as LOCAL_RANGE_PARAM,
+    LOCAL_TOOL_CLASS as LOCAL_TOOL_CLASS,
+    STATIC_SCOPE_PATTERN as STATIC_SCOPE_PATTERN,
+    _merge_tool_params as _merge_tool_params,
+    _parse_list as _parse_list,
+    _resolve_aidp_override as _resolve_aidp_override,
+    _tool_default as _tool_default,
+    build_runtime_knowledge_policy as build_runtime_knowledge_policy,
+    build_runtime_knowledge_resources as build_runtime_knowledge_resources,
+    resolve_aidp_access_snapshot as _resolve_aidp_access_snapshot,
+)
+
+
+def resolve_root_version(
+    agent_id: int,
+    tenant_id: str,
+    requested_version_no: Optional[int],
+    is_debug: bool,
+) -> int:
+    """Mirror the version selection used by create_agent_run_info."""
+    if requested_version_no is not None:
+        return requested_version_no
+    if is_debug:
+        return 0
+    return query_current_version_no(agent_id=agent_id, tenant_id=tenant_id) or 0
+
+
+def _filter_accessible_aidp_ids(
+    kds_ids: Iterable[str],
+    user_id: str,
+    tenant_id: str,
+) -> List[str]:
+    """Filter AIDP IDs against the current remote catalog and local access."""
+    snapshot = _resolve_aidp_access_snapshot(user_id, tenant_id)
+    return [
+        str(kds_id)
+        for kds_id in kds_ids
+        if str(kds_id) in snapshot.accessible_id_set
+    ]
+
+
+def _walk_agent_tree(
+    agent_id: int,
+    tenant_id: str,
+    version_no: int,
+    seen: Optional[set[tuple[int, int]]] = None,
+) -> List[Dict[str, Any]]:
+    if seen is None:
+        seen = set()
+    key = (int(agent_id), int(version_no))
+    if key in seen:
+        return []
+    seen.add(key)
+
+    agent_info = search_agent_info_by_agent_id(agent_id, tenant_id, version_no)
+    node = {
+        "agent_id": int(agent_id),
+        "version_no": int(version_no),
+        "agent_name": agent_info.get("name"),
+        "tools": _resolve_runtime_tool_records(agent_id, tenant_id, version_no),
+        "has_static_scope_reference": bool(
+            STATIC_SCOPE_PATTERN.search(
+                str(agent_info.get("prompt") or "")
+            )
+        ),
+    }
+    nodes = [node]
+    for relation in query_sub_agent_relations(agent_id, tenant_id, version_no):
+        child_id = int(relation["selected_agent_id"])
+        child_version = resolve_sub_agent_version_no(
+            selected_agent_id=child_id,
+            selected_agent_version_no=relation.get("selected_agent_version_no"),
+            tenant_id=tenant_id,
+        )
+        nodes.extend(_walk_agent_tree(child_id, tenant_id, child_version, seen))
+    return nodes
+
+
+def snapshot_runtime_knowledge_tree(
+    agent_id: int,
+    tenant_id: str,
+    version_no: int,
+) -> List[Dict[str, Any]]:
+    """Freeze the knowledge-capable static tree for one request."""
+    return deepcopy(_walk_agent_tree(agent_id, tenant_id, version_no))
+
+
+def prepare_tool_retrieval_overrides(
+    tenant_id: str, *, agent_id: int, tool_params=None, version_no=None, is_debug=False,
+) -> None:
+    """Prepare request-level AIDP overrides against the executing Agent's defaults."""
+    if tool_params is None or not any(
+        CONFIG_KEYS.intersection(params)
+        for agent in tool_params.agents.values() for tool_name, params in agent.tools.items()
+        if tool_name in (AIDP_SEARCH_TOOL_NAME, AIDP_TOOL_CLASS)
+    ):
+        return
+    version = resolve_root_version(agent_id, tenant_id, version_no, is_debug)
+    tree = snapshot_runtime_knowledge_tree(agent_id, tenant_id, version)
+    try:
+        for node in tree:
+            overrides = _get_agent_tool_overrides(tool_params, node.get("agent_name"))
+            for tool in node["tools"]:
+                if tool.get("class_name") != AIDP_TOOL_CLASS:
+                    continue
+                params = overrides.get(tool.get("name"), overrides.get(AIDP_TOOL_CLASS))
+                if params is None or not CONFIG_KEYS.intersection(params):
+                    continue
+                inherited = {param["name"]: param.get("default") for param in tool.get("params", [])}
+                params.update(prepare_config(params, inherited))
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+
+
+def _knowledge_sources(agent_tree: List[Dict[str, Any]]) -> Dict[str, bool]:
+    classes = {tool.get("class_name") for node in agent_tree for tool in node["tools"]}
+    return {"local": LOCAL_TOOL_CLASS in classes, "aidp": AIDP_TOOL_CLASS in classes}
+
+
+def _tool_scalar_default(tool: Dict[str, Any], param_name: str) -> Any:
+    for param in tool.get("params") or []:
+        if param.get("name") == param_name:
+            return param.get("default")
+    return None
+
+
+def get_agent_knowledge_sources(agent_id: int, tenant_id: str, version_no: int) -> Dict[str, bool]:
+    """Project configured retrieval tools without resolving knowledge catalogs or access."""
+    return _knowledge_sources(_walk_agent_tree(agent_id, tenant_id, version_no))
+
+
+def get_agent_knowledge_capabilities(
+    agent_id: int,
+    tenant_id: str,
+    version_no: Optional[int],
+    is_debug: bool = False,
+    user_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    resolved_version = resolve_root_version(agent_id, tenant_id, version_no, is_debug)
+    agent_tree = _walk_agent_tree(agent_id, tenant_id, resolved_version)
+    configured_sources = _knowledge_sources(agent_tree)
+    local_default_indices = list(dict.fromkeys(
+        index_name
+        for node in agent_tree
+        for tool in node["tools"]
+        if tool.get("class_name") == LOCAL_TOOL_CLASS
+        for index_name in _tool_default(tool, LOCAL_RANGE_PARAM)
+    ))
+    aidp_default_ids = list(dict.fromkeys(
+        kds_id
+        for node in agent_tree
+        for tool in node["tools"]
+        if tool.get("class_name") == AIDP_TOOL_CLASS
+        for kds_id in _tool_default(tool, AIDP_RANGE_PARAM)
+    ))
+    aidp_search_methods = [
+        normalize_method(
+            str(_tool_scalar_default(tool, "search_method") or "hybrid_search")
+        )
+        for node in agent_tree
+        for tool in node["tools"]
+        if tool.get("class_name") == AIDP_TOOL_CLASS
+    ]
+    if user_id:
+        local_default_indices = ElasticSearchService.filter_accessible_indices(
+            local_default_indices,
+            user_id=user_id,
+            tenant_id=tenant_id,
+        )
+        if aidp_default_ids:
+            aidp_default_ids = _filter_accessible_aidp_ids(
+                aidp_default_ids,
+                user_id=user_id,
+                tenant_id=tenant_id,
+            )
+    local_records = (
+        get_knowledge_info_by_tenant_id(tenant_id)
+        if user_id and local_default_indices
+        else []
+    )
+    local_id_by_index = {
+        str(record.get("index_name")): str(record.get("knowledge_id"))
+        for record in local_records
+        if record.get("index_name") and record.get("knowledge_id") is not None
+    }
+    local_default_ids = [
+        local_id_by_index[index_name]
+        for index_name in local_default_indices
+        if index_name in local_id_by_index
+    ]
+    affected_agent_ids = [
+        node["agent_id"]
+        for node in agent_tree
+        if node.get("has_static_scope_reference")
+    ]
+    sources = {
+        "local": {
+            "enabled": configured_sources["local"],
+            "max_select": LOCAL_MAX_SELECT,
+            "requires_same_embedding_model": True,
+            "default_summary": "Follow each agent's default configuration",
+            "default_knowledge_ids": local_default_ids,
+            "default_range_values": local_default_indices,
+        },
+        "aidp": {
+            "enabled": configured_sources["aidp"],
+            "max_select": AIDP_MAX_SELECT,
+            "graph_search_enabled": any(
+                "graph_search" in active_channels(method)
+                for method in aidp_search_methods
+            ),
+            "default_summary": "Follow each agent's default configuration",
+            "default_knowledge_ids": aidp_default_ids,
+            "default_range_values": aidp_default_ids,
+        },
+    }
+    revision_payload = json.dumps(
+        {
+            "agent_id": int(agent_id),
+            "version_no": resolved_version,
+            "sources": sources,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return {
+        "agent_id": int(agent_id),
+        "version_no": resolved_version,
+        "capability_revision": hashlib.sha256(
+            revision_payload.encode("utf-8")
+        ).hexdigest()[:16],
+        "legacy_prompt_warning": {
+            "detected": bool(affected_agent_ids),
+            "affected_agent_ids": affected_agent_ids,
+            "reason_code": "STATIC_KNOWLEDGE_SCOPE_REFERENCE",
+        },
+        "sources": sources,
+    }
+
+
+def _resolve_local_override(knowledge_ids, user_id, tenant_id):
+    return runtime_scope._resolve_local_override(
+        knowledge_ids, user_id, tenant_id, read_local_ids=get_knowledge_info_by_ids_and_tenant,
+        filter_local=ElasticSearchService.filter_accessible_indices,
+    )
+
+
+def resolve_knowledge_scope(
+    scope: ConversationKnowledgeScopeRequest,
+    agent_id: int,
+    tenant_id: str,
+    user_id: str,
+    version_no: Optional[int],
+    is_debug: bool,
+    request_tool_params: Optional[ToolParamsRequest] = None,
+    runtime_agent_tree: Optional[List[Dict[str, Any]]] = None,
+) -> ResolvedKnowledgeScope:
+    """Resolve one desired scope into per-agent tool overrides for this run."""
+    if runtime_agent_tree is None:
+        resolved_version = resolve_root_version(agent_id, tenant_id, version_no, is_debug)
+        runtime_agent_tree = _walk_agent_tree(agent_id, tenant_id, resolved_version)
+    return runtime_scope.resolve_tree_knowledge_scope(
+        scope, tenant_id=tenant_id, user_id=user_id, agent_tree=runtime_agent_tree,
+        request_tool_params=request_tool_params,
+        resolve_local_override=_resolve_local_override,
+        filter_local=ElasticSearchService.filter_accessible_indices,
+        read_local_names=get_knowledge_name_map_by_index_names,
+        resolve_aidp=_resolve_aidp_access_snapshot,
+    )
+
+
+def resolve_executable_knowledge_scope(
+    root: AgentConfig, scope: ConversationKnowledgeScopeRequest, *, tenant_id: str, user_id: str,
+) -> tuple[AgentConfig, ResolvedKnowledgeScope]:
+    def resolve_tree(scope, *, tenant_id, user_id, agent_tree):
+        return resolve_knowledge_scope(
+            scope, agent_id=0, tenant_id=tenant_id, user_id=user_id,
+            version_no=None, is_debug=False, runtime_agent_tree=agent_tree,
+        )
+
+    return runtime_scope.resolve_executable_knowledge_scope(
+        root, scope, tenant_id=tenant_id, user_id=user_id, resolve_tree_scope=resolve_tree,
+    )

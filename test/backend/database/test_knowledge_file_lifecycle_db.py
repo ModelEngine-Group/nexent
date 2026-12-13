@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Unit tests for durable knowledge-base file lifecycle persistence."""
 
 import contextlib
@@ -12,7 +14,7 @@ import pytest
 
 def _install_storage_import_stubs() -> None:
     """Keep database tests independent from the SDK's optional model stack."""
-    nexent_pkg = sys.modules.setdefault("nexent", types.ModuleType("nexent"))
+    nexent_pkg = importlib.import_module("nexent")
     storage_pkg = sys.modules.setdefault("nexent.storage", types.ModuleType("nexent.storage"))
     storage_pkg.__path__ = []
     factory = sys.modules.setdefault(
@@ -26,7 +28,7 @@ def _install_storage_import_stubs() -> None:
 
 
 _install_storage_import_stubs()
-lifecycle_db = importlib.import_module("backend.database.knowledge_file_lifecycle_db")
+lifecycle_db = importlib.import_module("management.db.knowledge_base.file_lifecycle")
 
 
 def _session_context(session):

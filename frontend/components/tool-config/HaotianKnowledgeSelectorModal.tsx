@@ -1,10 +1,17 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
-import { Modal, Card, Checkbox, Input, Spin, Typography, Divider } from "antd";
+import { useEffect, useMemo, useState } from "react";
+import { Empty, Spin } from "antd";
 import { useTranslation } from "react-i18next";
-
-const { Text } = Typography;
+import { ResourceDrawer } from "@/components/resource-picker/ResourceDrawer";
+import {
+  ResourceCollection,
+  ResourceItem,
+} from "@/components/resource-picker/ResourceItem";
+import styles from "@/components/resource-picker/ResourcePickerDrawer.module.css";
+import { cn } from "@/lib/utils";
 
 export interface HaotianKnowledgeBase {
   dify_dataset_id: string;
@@ -23,7 +30,10 @@ export default function HaotianKnowledgeSelectorModal(props: {
   knowledgeSets: HaotianKnowledgeSet[];
   selectedDatasetIds: string[];
   onClose: () => void;
-  onConfirm: (selected: { datasetIds: string[]; displayNames: string[] }) => void;
+  onConfirm: (selected: {
+    datasetIds: string[];
+    displayNames: string[];
+  }) => void;
 }) {
   const {
     isOpen,
@@ -49,9 +59,15 @@ export default function HaotianKnowledgeSelectorModal(props: {
     return knowledgeSets
       .map((set) => {
         const bases = (set.knowledge_bases || []).filter((kb) =>
-          String(kb.name || "").toLowerCase().includes(keyword)
+          String(kb.name || "")
+            .toLowerCase()
+            .includes(keyword)
         );
-        if (String(set.name || "").toLowerCase().includes(keyword)) {
+        if (
+          String(set.name || "")
+            .toLowerCase()
+            .includes(keyword)
+        ) {
           return set;
         }
         return { ...set, knowledge_bases: bases };
@@ -69,76 +85,69 @@ export default function HaotianKnowledgeSelectorModal(props: {
     return m;
   }, [knowledgeSets]);
 
-  return (
-    <Modal
-      title={title || t("toolConfig.knowledgeBaseSelector.title.datamate")}
-      open={isOpen}
-      onCancel={onClose}
-      onOk={() => {
-        const displayNames = tempSelectedIds
-          .map((id) => idToName.get(String(id)) || String(id))
-          .filter(Boolean);
-        onConfirm({ datasetIds: tempSelectedIds, displayNames });
-      }}
-      width={900}
-      okText={t("common.confirm")}
-      cancelText={t("common.cancel")}
-    >
-      <Input
-        placeholder={t("knowledgeBase.search.placeholder") || "Search"}
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        style={{ marginBottom: 12 }}
-      />
+  const toggleSelection = (id: string) => {
+    setTempSelectedIds((previous) =>
+      previous.includes(id)
+        ? previous.filter((selectedId) => selectedId !== id)
+        : [...previous, id]
+    );
+  };
+  const selected = tempSelectedIds.map((id) => ({
+    id,
+    label: idToName.get(id) || id,
+  }));
 
+  return (
+    <ResourceDrawer
+      title={title || t("toolConfig.knowledgeBaseSelector.title.haotian")}
+      open={isOpen}
+      onClose={onClose}
+      onConfirm={() =>
+        onConfirm({
+          datasetIds: tempSelectedIds,
+          displayNames: selected.map(({ label }) => label).filter(Boolean),
+        })
+      }
+      width="min(768px, 100vw)"
+      bodyClassName={cn(styles.drawer, styles.knowledge)}
+      searchPlaceholder={t("knowledgeBase.search.placeholder")}
+      keyword={search}
+      onSearch={setSearch}
+      tagFilter={null}
+      selected={selected}
+      onRemoveSelected={toggleSelection}
+      listTitle={t("resourcePicker.list.knowledge")}
+    >
       {isLoading ? (
-        <div style={{ display: "flex", justifyContent: "center", padding: 24 }}>
+        <div className="flex justify-center py-12">
           <Spin />
         </div>
+      ) : filteredSets.length === 0 ? (
+        <Empty description={t("resourcePicker.empty")} />
       ) : (
-        <div style={{ maxHeight: 560, overflow: "auto" }}>
+        <ResourceCollection>
           {filteredSets.map((set) => (
-            <Card
-              key={set.name}
-              title={<Text strong>{set.name}</Text>}
-              style={{ marginBottom: 12 }}
-              size="small"
-            >
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
-                  {(set.knowledge_bases || []).map((kb) => (
-                    <Checkbox
-                      key={kb.dify_dataset_id}
-                      checked={tempSelectedIds.includes(String(kb.dify_dataset_id))}
-                      onChange={(e) => {
-                        const id = String(kb.dify_dataset_id);
-                        if (e.target.checked) {
-                          setTempSelectedIds((prev) =>
-                            prev.includes(id) ? prev : [...prev, id]
-                          );
-                        } else {
-                          setTempSelectedIds((prev) => prev.filter((x) => x !== id));
-                        }
-                      }}
-                    >
-                      {kb.name}
-                    </Checkbox>
-                  ))}
-                </div>
-              <Divider style={{ margin: "12px 0 0" }} />
-              <Text type="secondary">
-                {t("knowledgeBase.total") || "Total"}:{" "}
-                {(set.knowledge_bases || []).length}
-              </Text>
-            </Card>
+            <div key={set.name} role="group" aria-label={set.name}>
+              <h3 className="px-3 py-2 text-sm font-medium text-muted-foreground">
+                {set.name}
+              </h3>
+              <div className="divide-y divide-border">
+                {(set.knowledge_bases || []).map((kb) => {
+                  const id = String(kb.dify_dataset_id);
+                  return (
+                    <ResourceItem
+                      key={id}
+                      item={{ key: id, name: kb.name || id, raw: kb }}
+                      selected={tempSelectedIds.includes(id)}
+                      onToggle={() => toggleSelection(id)}
+                    />
+                  );
+                })}
+              </div>
+            </div>
           ))}
-          {filteredSets.length === 0 && (
-            <Text type="secondary">
-              {t("knowledgeBase.empty") || "No knowledge bases found."}
-            </Text>
-          )}
-        </div>
+        </ResourceCollection>
       )}
-    </Modal>
+    </ResourceDrawer>
   );
 }
-

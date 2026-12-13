@@ -11,7 +11,7 @@ bash deploy/images/build.sh
 
 # Build selected images with a fixed version tag
 bash build.sh \
-  --images main,web,mcp,data-process,terminal \
+  --images management,runtime,ops,gateway,web,mcp,data-process,terminal \
   --version v2.5.0 \
   --registry general \
   --platform linux/amd64,linux/arm64 \
@@ -19,7 +19,7 @@ bash build.sh \
 
 # Build the same image set as latest
 bash build.sh \
-  --images main,web,mcp,data-process \
+  --images management,runtime,ops,gateway,web,mcp,data-process \
   --version latest \
   --registry general \
   --platform linux/amd64 \
@@ -28,13 +28,15 @@ bash build.sh \
 # Build one or more explicit images when needed
 bash build.sh --web --docs --version v2.5.0 --dry-run
 
-# Build without Docker cache
+# Rebuild all Web image layers
 bash build.sh --web --version v2.5.0 --no-cache
 ```
 
-The root `build.sh` forwards image builds to `deploy/images/build.sh`. Use `bash build.sh --package ...` to forward to the offline package builder. When run in a terminal without arguments, `build.sh` prompts for images, image version (`latest` or root `VERSION`), and image source. The interactive defaults are images `main,web` and version `latest`. Use `--interactive` to force the same prompts.
+The root `build.sh` forwards image builds to `deploy/images/build.sh`. Use `bash build.sh --package ...` to forward to the offline package builder. When run in a terminal without arguments, `build.sh` prompts for images, image version (`latest` or root `VERSION`), and image source. The interactive defaults are images `management,runtime,ops,gateway,web` and version `latest`. Use `--interactive` to force the same prompts.
 
-`--platform` and `--no-cache` are command-line only. Omit `--platform` to build for the local architecture. The `mainland` web build also uses `--no-cache` automatically to avoid stale frontend dependency caches.
+`--platform` and `--no-cache` are command-line only. Omit `--platform` to build for the local architecture. Web builds using either `general` or `mainland` reuse Docker layers by default. When only frontend source files change, Docker reuses the dependency installation layer and recompiles the frontend. Pass `--no-cache` to rebuild every layer.
+
+On the same BuildKit builder, npm and Alpine packages can still be installed from their download caches.
 
 Variant options:
 - `--dependency-variant cpu|gpu` controls data-process dependencies and defaults to `cpu`. `gpu` builds GPU/CUDA dependencies and uses the `-gpu` image-name suffix.
@@ -59,10 +61,10 @@ The runtime mechanism is image-variant agnostic. Keep `NEXENT_SANDBOX_DOCKER_IMA
 When building `data-process`, `deploy/images/build.sh` prepares `model-assets` automatically: it first uses an existing root `model-assets` directory, then tries `~/model-assets`, and otherwise clones the Hugging Face repository and runs `git lfs pull`. If you run `docker build` directly, prepare `model-assets` in the repository root first.
 
 Image options:
-- `--main` builds `nexent`
 - `--web` builds `nexent-web`
 - `--data-process` builds `nexent-data-process`
-- `--mcp` builds `nexent-mcp`
+- `--mcp` builds the shared `nexent-management` backend and the `nexent-mcp` proxy image. Use `--images mcp` to build just the proxy. The deployed MCP backend runs in a separate container using the Management image.
+- `--ops` builds the `nexent-ops` backend image.
 - `--terminal` builds `nexent-ubuntu-terminal`
 - `--docs` builds `nexent-docs`
 - `--sandbox` builds the default lightweight `nexent-sandbox`
@@ -73,8 +75,8 @@ Image options:
 docker buildx create --name nexent_builder --use
 
 # 🚀 build application for multiple architectures
-docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t nexent/nexent -f deploy/images/dockerfiles/main/Dockerfile . --push
-docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t ccr.ccs.tencentyun.com/nexent-hub/nexent -f deploy/images/dockerfiles/main/Dockerfile . --push
+bash build.sh --images management,runtime,ops --platform linux/amd64,linux/arm64 --registry general --push
+bash build.sh --images management,runtime,ops --platform linux/amd64,linux/arm64 --registry mainland --push
 
 # 📊 build data_process for multiple architectures
 docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t nexent/nexent-data-process -f deploy/images/dockerfiles/data-process/Dockerfile . --push
@@ -101,7 +103,7 @@ docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t ccr.c
 
 ```bash
 # 🚀 Build application image (current architecture only)
-docker build --progress=plain -t nexent/nexent -f deploy/images/dockerfiles/main/Dockerfile .
+bash build.sh --images management,runtime,ops --load
 
 # 📊 Build data process image (current architecture only)
 docker build --progress=plain -t nexent/nexent-data-process -f deploy/images/dockerfiles/data-process/Dockerfile .
@@ -111,13 +113,6 @@ docker build --progress=plain -t nexent/nexent-data-process-gpu -f deploy/images
 
 # 🌐 Build web frontend image (current architecture only)
 docker build --progress=plain -t nexent/nexent-web -f deploy/images/dockerfiles/web/Dockerfile .
-
-# Deploy the frontend under a custom subpath (replace /your-subpath as needed)
-# CONFIGURED_BASE_PATH must be / or start with / without a trailing slash
-docker build --progress=plain --build-arg CONFIGURED_BASE_PATH=/your-subpath -t nexent/nexent-web -f deploy/images/dockerfiles/web/Dockerfile .
-
-# Git Bash on Windows converts arguments that start with /; disable conversion to preserve the custom subpath
-MSYS_NO_PATHCONV=1 docker build --progress=plain --build-arg CONFIGURED_BASE_PATH=/your-subpath -t nexent/nexent-web -f deploy/images/dockerfiles/web/Dockerfile .
 
 # 📚 Build documentation image (current architecture only)
 docker build --progress=plain -t nexent/nexent-docs -f deploy/images/dockerfiles/docs/Dockerfile .
@@ -132,7 +127,9 @@ docker build --progress=plain -t nexent/nexent-ubuntu-terminal -f deploy/images/
 docker build --progress=plain -t nexent/nexent-ubuntu-terminal-conda -f deploy/images/dockerfiles/terminal/Dockerfile --build-arg TERMINAL_VARIANT=conda .
 ```
 
-Here, `CONFIGURED_BASE_PATH` is used to deploy the frontend under a reverse proxy subpath.
+Root and subpath deployments use the same Web image. Set `NEXT_PUBLIC_BASE_PATH` in `deploy/env/.env` at deployment time. Leave it empty or set it to `/` for the root. A subpath starts with a slash and has no trailing slash, for example `/team_1/web-v2~x`. Each segment allows only ASCII letters, digits, underscores, hyphens, and tildes.
+
+Nginx removes the deployment prefix before matching site routes. In a subpath deployment, browser URLs for pages, assets, and APIs use that prefix. The health check uses the root path `/healthz`.
 
 ### 🧹 Clean up Docker resources
 
@@ -143,10 +140,10 @@ docker builder prune -f && docker system prune -f
 
 ### 🔧 Image Descriptions
 
-#### Main Application Image (nexent/nexent)
-- Contains backend API service
-- Built from `deploy/images/dockerfiles/main/Dockerfile`
-- Provides core agent services
+#### Backend Images
+- `nexent/nexent-management` provides the Management API and hosts the MCP backend.
+- `nexent/nexent-runtime` runs AgentOS.
+- `nexent/nexent-ops` provides operations and monitoring APIs.
 
 #### Data Processing Image (nexent/nexent-data-process)
 - Contains data processing service
@@ -154,9 +151,12 @@ docker builder prune -f && docker system prune -f
 - Handles document parsing and vectorization
 
 #### Web Frontend Image (nexent/nexent-web)
-- Contains Next.js frontend application
-- Built from `deploy/images/dockerfiles/web/Dockerfile`
-- Provides user interface
+
+- The build stage in `deploy/images/dockerfiles/web/Dockerfile` uses Node.js and Vite to compile the React application into static files.
+- Nginx serves those files and forwards browser API requests to Gateway. The Web container listens on port 3000 using either HTTP or built-in HTTPS.
+- The site configuration lives in `deploy/images/dockerfiles/web/site.conf.template`. The frontend build generates the page routes. After deployment, run `docker exec nexent-web nginx -T` to see the full configuration in the container.
+- Browser HTTP APIs, SSE, and voice WebSockets share `/api/` and use `PROXY_TIMEOUT_MS`. Nginx serves public configuration at `/api/frontend-config` directly. The northbound routes `/nb/` and `/api/nb/` use `SSE_PROXY_TIMEOUT_MS` for reads. Both timeouts default to 10 minutes.
+- Web serves the selected protocol, HTTP or HTTPS, on port 3000. Browser and northbound APIs both use `nexent-gateway:5013`. At startup, Nginx resolves Gateway and `nexent-minio:9000` using the system resolver. If you replace an upstream independently and its IP changes, restart Web to resolve it again. The Web attachment path is `/nexent/attachments/` under the site prefix and uses `nexent-minio:9000` as the signing Host.
 
 #### Documentation Image (nexent/nexent-docs)
 - Contains Vitepress documentation site
@@ -196,9 +196,9 @@ Repository selection depends on `--registry` and `--push`:
 - `--registry mainland` without `--push` still builds local `nexent/*` tags while using mainland build mirrors.
 
 All images include:
-- `nexent/nexent` - Main application backend service
+- `nexent/nexent-management`, `nexent/nexent-runtime`, and `nexent/nexent-ops` - Backend services
 - `nexent/nexent-data-process` - Data processing service
-- `nexent/nexent-web` - Next.js frontend application
+- `nexent/nexent-web` - Nginx serving the static Web application
 - `nexent/nexent-docs` - Vitepress documentation site
 - `nexent/nexent-mcp` - MCP server proxy service
 - `nexent/nexent-ubuntu-terminal` - OpenSSH development server container
@@ -276,7 +276,7 @@ bash build.sh --package \
   --target all \
   --version v2.5.0 \
   --platform amd64 \
-  --components infrastructure,application,data-process,supabase \
+  --components infrastructure,application,data-process \
   --image-source general \
   --compress true \
   --output-dir offline-package
@@ -302,7 +302,7 @@ bash build.sh --package \
   --target docker \
   --version latest \
   --platform amd64 \
-  --components infrastructure,application,data-process,supabase \
+  --components infrastructure,application,data-process \
   --image-source local-latest \
   --compress true \
   --output-dir offline-package/docker-local

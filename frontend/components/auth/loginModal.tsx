@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { useCallback, useState, useEffect } from "react";
@@ -111,7 +113,7 @@ export function LoginModal() {
     login,
     authServiceUnavailable,
   } = useAuthenticationContext();
-  const { isSpeedMode } = useDeployment();
+  const { isSpeedMode, enableInvitation } = useDeployment();
 
   const router = useRouter();
   const pathname = usePathname();
@@ -286,7 +288,7 @@ export function LoginModal() {
       forceRender
       closable={true}
     >
-      <div className="relative bg-white p-4 rounded-2xl">
+      <div className="relative bg-white p-4 rounded-lg">
         <Form
           id="login-form"
           form={form}
@@ -366,16 +368,22 @@ export function LoginModal() {
           {/* OAuth login section */}
           <OAuthLoginButtons />
 
-          {/* Registration link section (hidden when opened from session expired flow) */}
-
-          <div className="text-center">
-            <Space>
-              <Text type="secondary">{t("auth.noAccount")}</Text>
-              <Button type="link" onClick={handleRegisterClick} className="p-0">
-                {t("auth.registerNow")}
-              </Button>
-            </Space>
-          </div>
+          {/* Registration link section (hidden when opened from session expired
+              flow or when invitation registration is disabled) */}
+          {enableInvitation && (
+            <div className="text-center">
+              <Space>
+                <Text type="secondary">{t("auth.noAccount")}</Text>
+                <Button
+                  type="link"
+                  onClick={handleRegisterClick}
+                  className="p-0"
+                >
+                  {t("auth.registerNow")}
+                </Button>
+              </Space>
+            </div>
+          )}
         </Form>
       </div>
     </Modal>

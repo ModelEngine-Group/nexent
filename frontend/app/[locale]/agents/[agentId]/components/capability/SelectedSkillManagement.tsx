@@ -1,15 +1,27 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
-import { useMemo, useState } from "react";
+import { SELECTED_RESOURCE_HOVER } from "@/const/selectedResourceStyles";
+import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Tooltip } from "antd";
-import { ChevronRight, Eye, Pencil, Settings, X } from "lucide-react";
+import { Button, Tag, Tooltip } from "antd";
+import {
+  ChevronRight,
+  Eye,
+  Pencil,
+  Settings,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 
 import { useSkillList } from "@/hooks/agent/useSkillList";
+import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { useAgentStore } from "@/stores/agentStore";
 import type { Skill, SkillParam } from "@/types/agentConfig";
-import SkillDetailModal from "../../../components/capability/SkillDetailModal";
-import SkillConfigModal from "../../../components/capability/skill/SkillConfigModal";
+import SkillDetailModal from "@/components/skill/SkillDetailModal";
+import SkillConfigModal from "@/components/skill-config/SkillConfigModal";
 
 type SkillSourceKey = "official" | "custom";
 
@@ -48,20 +60,30 @@ interface SelectedSkillManagementProps {
   readonly currentAgentId?: number;
   readonly isReadOnly?: boolean;
   readonly onEditSkill?: (skill: Skill) => void;
+  readonly hideEmpty?: boolean;
+  readonly highFidelity?: boolean;
+  readonly addEntry?: ReactNode;
 }
 
 export default function SelectedSkillManagement({
   currentAgentId,
   isReadOnly = false,
   onEditSkill,
+  hideEmpty = false,
+  highFidelity = false,
+  addEntry,
 }: SelectedSkillManagementProps) {
   const { t } = useTranslation("common");
+  const { confirm } = useConfirmModal();
   const selectedSkills = useAgentStore(
     (state) => state.editedAgent?.skills ?? []
   );
   const updateSkills = useAgentStore((state) => state.updateSkills);
-  const { availableSkills: catalogSkillData } = useSkillList({ enabled: true });
-  const catalogSkills = catalogSkillData as Skill[];
+  const { skills: catalogSkillData } = useSkillList({ enabled: true });
+  const catalogSkills = useMemo(
+    () => (catalogSkillData ?? []) as Skill[],
+    [catalogSkillData]
+  );
   const [detailSkill, setDetailSkill] = useState<Skill | null>(null);
   const [configSkill, setConfigSkill] = useState<Skill | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<
@@ -87,6 +109,9 @@ export default function SelectedSkillManagement({
       const hydratedSkill: Skill = {
         ...canonicalSkill,
         ...selectedSkill,
+        blocked_by_denylist:
+          canonicalSkill?.blocked_by_denylist ??
+          selectedSkill.blocked_by_denylist,
         skill_id: Number(selectedSkill.skill_id),
         name:
           selectedSkill.name ||
@@ -121,9 +146,26 @@ export default function SelectedSkillManagement({
   }, [catalogSkills, selectedSkills]);
 
   const removeSkill = (skillId: number) => {
-    updateSkills(
-      selectedSkills.filter((skill) => Number(skill.skill_id) !== skillId)
-    );
+    const agentId = useAgentStore.getState().agentId;
+    const remove = () => {
+      const state = useAgentStore.getState();
+      if (state.agentId !== agentId || state.isReadOnly || isReadOnly) return;
+      updateSkills(
+        (state.editedAgent?.skills ?? []).filter(
+          (skill) => Number(skill.skill_id) !== skillId
+        )
+      );
+    };
+    const skill = groupedSkills
+      .flatMap((group) => group.skills)
+      .find((item) => Number(item.skill_id) === skillId);
+    if (skill?.blocked_by_denylist) {
+      confirm({
+        title: t("skillPool.remove"),
+        content: t("resourceDenylist.removeWarning"),
+        onOk: remove,
+      });
+    } else remove();
   };
 
   const saveConfig = (skill: Skill, params: SkillParam[]) => {
@@ -141,11 +183,125 @@ export default function SelectedSkillManagement({
     setConfigSkill(null);
   };
 
-  if (selectedSkills.length === 0) {
+  if (selectedSkills.length === 0 && !(highFidelity && addEntry)) {
+    if (hideEmpty) return null;
     return (
       <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-gray-200 py-10 text-sm text-gray-400">
         {t("skillPool.noSkillsSelected")}
       </div>
+    );
+  }
+
+  if (highFidelity) {
+    return (
+      <>
+        <div className="grid grid-cols-1 gap-4 @min-[640px]/agent-config:grid-cols-2">
+          {groupedSkills.flatMap((group) =>
+            group.skills.map((skill) => {
+              const canEditSkill =
+                !isReadOnly &&
+                skill.permission === "EDIT" &&
+                Boolean(onEditSkill);
+              const canConfigure = (skill.config_schemas || []).length > 0;
+              const detailActionLabel = t(
+                canEditSkill
+                  ? "skillManagement.edit.title"
+                  : "skillPool.viewDetails"
+              );
+
+              return (
+                <div
+                  key={skill.skill_id}
+                  data-testid={`agent-selected-skill-${skill.skill_id}`}
+                  className={`flex h-12 min-w-0 items-center gap-2 rounded-[4px] border border-[#d9d9d9] bg-white px-2 ${SELECTED_RESOURCE_HOVER}`}
+                >
+                  <Sparkles
+                    size={18}
+                    className="shrink-0 text-[#78a7f8]"
+                    aria-hidden="true"
+                  />
+                  <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                    <Tooltip title={skill.name}>
+                      <span className="min-w-0 flex-1 truncate text-sm leading-[22px] text-[#191919]">
+                        {skill.name}
+                      </span>
+                    </Tooltip>
+                    {skill.blocked_by_denylist && (
+                      <Tag>{t("resourceDenylist.existingBinding")}</Tag>
+                    )}
+                    {(skill.tags || []).slice(0, 2).map((tag) => (
+                      <span
+                        key={tag}
+                        className="shrink-0 rounded-[var(--radius-control)] bg-[#f5f5f5] px-1 text-[10px] leading-4 text-[#595959]"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                  <Tooltip title={detailActionLabel}>
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={
+                        canEditSkill ? <Pencil size={14} /> : <Eye size={14} />
+                      }
+                      aria-label={`${detailActionLabel} ${skill.name}`}
+                      onClick={() => {
+                        if (canEditSkill) {
+                          onEditSkill?.(skill);
+                          return;
+                        }
+                        setDetailSkill(skill);
+                      }}
+                      className="!size-6 !shrink-0 !p-0 !text-[#777777]"
+                    />
+                  </Tooltip>
+                  {canConfigure ? (
+                    <Tooltip title={t("skillPool.configure")}>
+                      <Button
+                        type="text"
+                        size="small"
+                        icon={<Settings size={14} />}
+                        aria-label={`${t("skillPool.configure")} ${skill.name}`}
+                        disabled={isReadOnly}
+                        onClick={() => setConfigSkill(skill)}
+                        className="!size-6 !shrink-0 !p-0 !text-[#777777]"
+                      />
+                    </Tooltip>
+                  ) : null}
+                  <Tooltip title={t("skillPool.remove")}>
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<Trash2 size={14} />}
+                      aria-label={`${t("skillPool.remove")} ${skill.name}`}
+                      disabled={isReadOnly}
+                      onClick={() => removeSkill(skill.skill_id)}
+                      className="!size-6 !shrink-0 !p-0 !text-[#777777] hover:!text-red-500"
+                    />
+                  </Tooltip>
+                </div>
+              );
+            })
+          )}
+          {addEntry}
+        </div>
+        <SkillDetailModal
+          skill={detailSkill}
+          open={Boolean(detailSkill)}
+          onClose={() => setDetailSkill(null)}
+        />
+        {configSkill ? (
+          <SkillConfigModal
+            isOpen
+            onCancel={() => setConfigSkill(null)}
+            onSave={(params) => saveConfig(configSkill, params)}
+            skill={configSkill}
+            initialParams={configSkill.config_schemas || []}
+            currentAgentId={currentAgentId}
+          />
+        ) : null}
+      </>
     );
   }
 
@@ -216,6 +372,11 @@ export default function SelectedSkillManagement({
                               <span className="truncate text-sm font-medium text-gray-800">
                                 {skill.name}
                               </span>
+                              {skill.blocked_by_denylist && (
+                                <Tag>
+                                  {t("resourceDenylist.existingBinding")}
+                                </Tag>
+                              )}
                               {(skill.tags || []).slice(0, 2).map((tag) => (
                                 <span
                                   key={tag}

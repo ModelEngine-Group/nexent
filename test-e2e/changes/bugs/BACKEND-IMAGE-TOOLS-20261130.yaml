@@ -1,0 +1,30 @@
+schema_version: '1.0'
+change:
+  change_id: BACKEND-IMAGE-TOOLS-20261130
+  change_type: bugfix
+  bug_id: BACKEND-IMAGE-TOOLS-20261130
+  title: Restore vim and wget in the Management and Runtime images
+  description: Install both packages in the backend-common stage inherited by the Management and Runtime build targets.
+  observed_behavior: The split Management and Runtime targets omit vim and wget from their inherited installation layers.
+  expected_behavior: Both runtime targets provide vim, ps, top, curl, wget and less as required by F-173-RULE-03.
+  escaped_stage: D5
+  coverage_gap:
+    type: no_gap
+    description: The existing manual case checks runtime Dockerfile inheritance. The batch did not execute the manual case.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-173]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [DEP-IMAGE-BASE-TOOLS]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: exempt
+    behaviors:
+    - The OS package manifest restores two command-line tools without a change to application or build-script logic.
+    reason: The affected behavior is package installation and command availability in the final images, covered by the existing manual D5 contract.
+  notes: Reuses the acceptance in IMAGE-BASE-TOOLS and the main Dockerfile inheritance check in DEP-IMAGE-BASE-TOOLS. Management and Runtime are the current targets of that Dockerfile. The document checkout references this case during Data Process retirement; no separate image-utilities SPEC was found there.

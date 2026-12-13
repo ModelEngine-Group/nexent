@@ -12,7 +12,7 @@ bash build.sh
 
 # 按镜像构建指定版本
 bash build.sh \
-  --images main,web,mcp,data-process,terminal \
+  --images management,runtime,ops,gateway,web,mcp,data-process,terminal \
   --version v2.5.0 \
   --registry general \
   --platform linux/amd64,linux/arm64 \
@@ -20,7 +20,7 @@ bash build.sh \
 
 # 按同一镜像集合构建 latest 镜像
 bash build.sh \
-  --images main,web,mcp,data-process \
+  --images management,runtime,ops,gateway,web,mcp,data-process \
   --version latest \
   --registry general \
   --platform linux/amd64 \
@@ -29,13 +29,15 @@ bash build.sh \
 # 需要时也可以只构建一个或多个指定镜像
 bash build.sh --web --docs --version v2.5.0 --dry-run
 
-# 跳过 Docker 构建缓存
+# 重新构建 Web 镜像的所有层
 bash build.sh --web --version v2.5.0 --no-cache
 ```
 
-根目录 `build.sh` 会把镜像构建转发到 `deploy/images/build.sh`。使用 `bash build.sh --package ...` 可以转发到离线包构建脚本。在终端无参数运行 `build.sh` 时，会依次选择镜像、镜像版本（`latest` 或根 `VERSION`）和镜像源。交互式默认选择 `main,web` 和 `latest`。也可以用 `--interactive` 强制进入同样的选择流程。
+根目录 `build.sh` 会把镜像构建转发到 `deploy/images/build.sh`。使用 `bash build.sh --package ...` 可以转发到离线包构建脚本。在终端无参数运行 `build.sh` 时，会依次选择镜像、镜像版本（`latest` 或根 `VERSION`）和镜像源。交互式默认选择 `management,runtime,ops,gateway,web` 和 `latest`。也可以用 `--interactive` 强制进入同样的选择流程。
 
-`--platform` 和 `--no-cache` 仅支持命令行传入。不传 `--platform` 时不会添加该参数，默认按本地架构构建。`mainland` 的 web 镜像构建也会自动使用 `--no-cache`，避免前端依赖缓存过期。
+`--platform` 和 `--no-cache` 通过命令行传入，默认按本机架构构建。使用 `general` 或 `mainland` 构建 Web 镜像时，Docker 默认复用镜像层。只修改前端源码时，Docker 会复用依赖安装层，再重新编译前端。传入 `--no-cache` 可以重新构建所有层。
+
+使用同一个 BuildKit 构建器时，npm 和 Alpine 仍可复用已下载的软件包。
 
 变体选项：
 - `--dependency-variant cpu|gpu` 控制数据处理依赖，默认 `cpu`。`gpu` 会构建带 GPU/CUDA 依赖的镜像，并使用 `-gpu` 镜像名后缀。
@@ -60,10 +62,10 @@ bash build.sh --sandbox-full --version latest --load
 构建 `data-process` 时，`deploy/images/build.sh` 会自动准备 `model-assets`：优先使用仓库根目录已有的 `model-assets`，其次复用 `~/model-assets`，否则从 Hugging Face 仓库拉取并执行 `git lfs pull`。如果直接执行 `docker build`，需要先在仓库根目录准备好 `model-assets`。
 
 镜像选项：
-- `--main` 构建 `nexent`
 - `--web` 构建 `nexent-web`
 - `--data-process` 构建 `nexent-data-process`
-- `--mcp` 构建 `nexent-mcp`
+- `--mcp` 同时构建共享的 `nexent-management` 后端镜像和 `nexent-mcp` 代理镜像。用 `--images mcp` 可以单独构建代理。MCP 后端使用 Management 镜像启动独立容器。
+- `--ops` 构建运维后端镜像 `nexent-ops`
 - `--terminal` 构建 `nexent-ubuntu-terminal`
 - `--docs` 构建 `nexent-docs`
 - `--sandbox` 构建默认轻量 `nexent-sandbox`
@@ -74,8 +76,8 @@ bash build.sh --sandbox-full --version latest --load
 docker buildx create --name nexent_builder --use
 
 # 🚀 为多个架构构建应用程序
-docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t nexent/nexent -f deploy/images/dockerfiles/main/Dockerfile . --push
-docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t ccr.ccs.tencentyun.com/nexent-hub/nexent -f deploy/images/dockerfiles/main/Dockerfile . --push
+bash build.sh --images management,runtime,ops --platform linux/amd64,linux/arm64 --registry general --push
+bash build.sh --images management,runtime,ops --platform linux/amd64,linux/arm64 --registry mainland --push
 
 # 📊 为多个架构构建数据处理服务
 docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t nexent/nexent-data-process -f deploy/images/dockerfiles/data-process/Dockerfile . --push
@@ -102,7 +104,7 @@ docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t ccr.c
 
 ```bash
 # 🚀 构建应用程序镜像（仅当前架构）
-docker build --no-cache --progress=plain -t nexent/nexent -f deploy/images/dockerfiles/main/Dockerfile .
+bash build.sh --images management,runtime,ops --load
 
 # 📊 构建数据处理镜像（仅当前架构）
 docker build --progress=plain -t nexent/nexent-data-process -f deploy/images/dockerfiles/data-process/Dockerfile .
@@ -112,13 +114,6 @@ docker build --progress=plain -t nexent/nexent-data-process-gpu -f deploy/images
 
 # 🌐 构建前端镜像（仅当前架构）
 docker build --progress=plain -t nexent/nexent-web -f deploy/images/dockerfiles/web/Dockerfile .
-
-# 在自定义子路径部署前端（请按需替换 /your-subpath）
-# CONFIGURED_BASE_PATH 必须为 / 或以 / 开头且不含结尾斜杠的路径
-docker build --progress=plain --build-arg CONFIGURED_BASE_PATH=/your-subpath -t nexent/nexent-web -f deploy/images/dockerfiles/web/Dockerfile .
-
-# Windows Git Bash 会转换以 / 开头的参数；为保留自定义子路径，禁用该转换
-MSYS_NO_PATHCONV=1 docker build --progress=plain --build-arg CONFIGURED_BASE_PATH=/your-subpath -t nexent/nexent-web -f deploy/images/dockerfiles/web/Dockerfile .
 
 # 📚 构建文档镜像（仅当前架构）
 docker build --progress=plain -t nexent/nexent-docs -f deploy/images/dockerfiles/docs/Dockerfile .
@@ -133,14 +128,16 @@ docker build --progress=plain -t nexent/nexent-ubuntu-terminal -f deploy/images/
 docker build --progress=plain -t nexent/nexent-ubuntu-terminal-conda -f deploy/images/dockerfiles/terminal/Dockerfile --build-arg TERMINAL_VARIANT=conda .
 ```
 
-其中 `CONFIGURED_BASE_PATH` 用于将前端部署在反向代理子路径下。
+根路径和子路径使用同一个 Web 镜像。在部署配置 `deploy/env/.env` 中设置 `NEXT_PUBLIC_BASE_PATH`。留空或填 `/` 表示根路径。子路径以 `/` 开头，末尾不加斜杠，例如 `/team_1/web-v2~x`。每段只允许英文字母、数字、下划线、连字符和波浪号。
+
+Nginx 在匹配站点路由前统一移除部署前缀。子路径部署时，浏览器使用带前缀的页面、资源和 API 地址，健康检查使用根路径 `/healthz`。
 
 ## 🔧 镜像说明
 
-### 主应用镜像 (nexent/nexent)
-- 包含后端 API 服务
-- 基于 `deploy/images/dockerfiles/main/Dockerfile` 构建
-- 提供核心的智能体服务
+### 后端镜像
+- `nexent/nexent-management` 提供 Management API，并运行 MCP 后端。
+- `nexent/nexent-runtime` 运行 AgentOS。
+- `nexent/nexent-ops` 提供运维和监控 API。
 
 ### 数据处理镜像 (nexent/nexent-data-process)
 - 包含数据处理服务
@@ -148,9 +145,12 @@ docker build --progress=plain -t nexent/nexent-ubuntu-terminal-conda -f deploy/i
 - 处理文档解析和向量化
 
 ### 前端镜像 (nexent/nexent-web)
-- 包含 Next.js 前端应用
-- 基于 `deploy/images/dockerfiles/web/Dockerfile` 构建
-- 提供用户界面
+
+- `deploy/images/dockerfiles/web/Dockerfile` 的构建阶段使用 Node.js 和 Vite 将 React 应用编译为静态文件。
+- 运行时由 Nginx 提供页面和静态资源，并将浏览器 API 请求转发给 Gateway。Web 容器固定监听 3000 端口，HTTP 和内置 HTTPS 二选一。
+- 站点配置集中在 `deploy/images/dockerfiles/web/site.conf.template`，页面路径清单随前端构建生成。部署后可运行 `docker exec nexent-web nginx -T` 查看容器生效的完整配置。
+- 浏览器的普通 API、SSE 和语音 WebSocket 共用 `/api/` 和 `PROXY_TIMEOUT_MS`。公开配置 `/api/frontend-config` 由 Nginx 直接返回，北向接口 `/nb/` 与 `/api/nb/` 共用 `SSE_PROXY_TIMEOUT_MS` 作为读取超时。两个超时均默认 10 分钟。
+- Web 在 3000 端口提供选定的 HTTP 或 HTTPS。浏览器 API 和北向 API 都走固定上游 `nexent-gateway:5013`。Nginx 启动时通过系统 DNS 解析 Gateway 和 `nexent-minio:9000`。单独替换上游且其 IP 改变后，重启 Web 以重新解析。Web 附件路径固定为站点前缀下的 `/nexent/attachments/`，对象存储签名 Host 为 `nexent-minio:9000`。
 
 ### 文档镜像 (nexent/nexent-docs)
 - 包含 Vitepress 文档站点
@@ -190,9 +190,9 @@ docker build --progress=plain -t nexent/nexent-ubuntu-terminal-conda -f deploy/i
 - `--registry mainland` 但不带 `--push` 时，仍构建本地 `nexent/*` tag，同时使用大陆构建镜像源。
 
 所有镜像包括：
-- `nexent/nexent` - 主应用后端服务
+- `nexent/nexent-management`、`nexent/nexent-runtime` 和 `nexent/nexent-ops` 提供后端服务
 - `nexent/nexent-data-process` - 数据处理服务
-- `nexent/nexent-web` - Next.js 前端应用
+- `nexent/nexent-web` - 使用 Nginx 提供静态 Web 应用
 - `nexent/nexent-docs` - Vitepress 文档站点
 - `nexent/nexent-mcp` - MCP 服务器代理服务
 - `nexent/nexent-ubuntu-terminal` - OpenSSH 开发服务器容器
@@ -255,7 +255,7 @@ bash build.sh --package \
   --target all \
   --version v2.5.0 \
   --platform amd64 \
-  --components infrastructure,application,data-process,supabase \
+  --components infrastructure,application,data-process \
   --image-source general \
   --compress true \
   --output-dir offline-package
@@ -281,7 +281,7 @@ bash build.sh --package \
   --target docker \
   --version latest \
   --platform amd64 \
-  --components infrastructure,application,data-process,supabase \
+  --components infrastructure,application,data-process \
   --image-source local-latest \
   --compress true \
   --output-dir offline-package/docker-local

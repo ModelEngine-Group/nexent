@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 export type ScheduleMode = "ONCE" | "RECURRING";
 export type ScheduleRuleType = "AT" | "INTERVAL" | "CRON";
 export type AutomationTaskStatus =
@@ -46,6 +48,8 @@ export interface AgentAutomationTask {
   conversation_id: number;
   agent_id: number;
   agent_name?: string;
+  /** True when the bound Agent was soft-deleted; the name is preserved. */
+  agent_deleted?: boolean;
   is_running?: boolean;
   agent_version_no?: number | null;
   title: string;

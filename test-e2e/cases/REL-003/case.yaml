@@ -1,0 +1,53 @@
+schema_version: '1.0'
+stage: D5
+module: V5-BASELINE
+case:
+  case_id: REL-003
+  feature_id: F-158
+  business_rule_ids:
+  - F-158-RULE-01
+  title: orphaned agent workspace cleanup 不误删活跃资源｜核心流程
+  type: RELIABILITY
+  priority: P2
+  status: active
+  automation: automated
+  objective: orphaned agent workspace cleanup 不误删活跃资源｜核心流程
+  preconditions:
+  - 测试进程可以在独立临时目录创建目录、文件和符号链接。
+  test_data:
+    workspace_entries: [orphan_run, shared_directory, run_id_file, run_id_symlink, root_symlink]
+  steps:
+  - order: 1
+    action: 在独立临时根目录准备上次运行的工作目录、共享目录、普通文件和指向工作区外的符号链接。
+    expected: 所有测试数据由用例创建并在结束后清理。
+  - order: 2
+    action: 先通过符号链接根目录，再通过真实根目录调用 Runtime 启动清理入口 cleanup_orphaned_agent_workspaces。
+    expected: 链接根目录不触发清理，真实根目录仅删除上次运行的工作目录并返回 1。
+  - order: 3
+    action: 读取保留的文件并检查符号链接，再次调用清理。
+    expected: 保留内容不变，第二次清理返回 0。
+  expected_results:
+  - 仅删除上次运行的工作目录。
+  - 重复清理返回 0。
+  forbidden_side_effects:
+  - 删除共享目录、普通文件、符号链接或其目标。
+  source:
+    legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
+    legacy_sheet: 02_测试用例基线
+    legacy_row: 301
+  risk_type: RELIABILITY
+  risk: orphaned agent workspace cleanup 不误删活跃资源｜核心流程
+  condition:
+  - Runtime 启动清理入口收到独立临时工作目录。
+  metrics:
+  - 清理返回的目录计数和保留文件内容。
+  thresholds:
+  - 首次清理返回 1，重复调用返回 0，保留文件内容无变化。
+  recovery_expectations:
+  - 测试结束后释放独立临时目录。
+  acceptance:
+  - id: AC-01
+    description: Runtime 清理入口只回收旧运行目录，保留共享与符号链接资源，且重复执行无副作用。
+    steps: [1, 2, 3]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]

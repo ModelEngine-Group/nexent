@@ -1,0 +1,45 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-PR-4564-PATCH-COVERAGE-20261207
+  change_type: test-fix
+  title: Backfill Python patch coverage for trajectory archive reads and notifications
+  description: Cover compacted archive operations and Redis wiring identified by the PR 4564 Python coverage check.
+  affected_features:
+    existing: [CHAT-TRAJECTORY]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  no_case_change_reason: >-
+    The existing archive and query D2 cases and summary notification D3 case
+    define the HTTP and cross-service contracts. This backfill verifies local
+    file handling and registration branches with temporary files and controlled
+    persistence, Redis and thread-manager collaborators.
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Read compacted input and raw bodies through both the preview and UTF-8 chunk entry points.
+    - Distinguish archive cleanup and directory removal from a missing block in a current archive.
+    - Export restored OTLP bytes with portable metadata, reject local references on import and report decoder budget exhaustion.
+    - Register Runtime publication and Ops subscription only with a configured Redis URL, and allow the summary worker to stop with or without resources.
+    reason: >-
+      The PR 4564 Codecov check reported 80.37 percent against a 90 percent patch target.
+      Existing UT exercised inline archive bodies and summary processing but missed
+      compacted body consumers and subscription wiring.
+    test_selectors:
+    - test/backend/services/trajectory/test_compacted_archive.py
+    - test/backend/services/trajectory/test_statistics_refresh.py::test_summary_shutdown_closes_scan_and_checks_stop
+    - test/backend/ops/test_trajectory_migration.py::test_workers_register_maintenance_and_projections_in_ops_manager
+    - test/backend/utils/test_trajectory_bootstrap.py::test_runtime_binds_trajectory_publication_to_redis_only_when_configured
+  notes: >-
+    This test-only change covers the existing behavior of CHAT-TRAJECTORY at PR head
+    c3eccf748 against base f603a55e8. Observability owns the existing feature.
+    The targeted pytest run passed 883 tests. Local branch tracking fully
+    covers 155 of the 158 executable Python lines in the PR diff, counting
+    partial lines as misses. The remaining lines concern archive opening
+    before a descriptor is obtained and Jiuwen native file-tool binding.
+    Codecov needs a new CI run to report the updated patch coverage.

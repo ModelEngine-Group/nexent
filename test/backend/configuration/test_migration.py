@@ -1,0 +1,159 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Static contracts for the versioned system configuration migration."""
+
+import re
+from pathlib import Path
+
+from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
+
+ROOT = Path(__file__).resolve().parents[3]
+MERGED = ROOT / "deploy/sql/migrations/v2.9.0_merged_migrations.sql"
+
+
+def _section(name: str) -> str:
+    """Read one historical source section out of the consolidated bundle."""
+    text = MERGED.read_text(encoding="utf-8")
+    marker = f"-- Source migration: {name}"
+    assert marker in text
+    start = text.index(marker)
+    end = text.find("-- Source migration: ", start + len(marker))
+    block = text[start:] if end == -1 else text[start:end]
+    return block.split("\n", 2)[2]
+
+
+def _migration() -> str:
+    return _section("v2.9.0_009_system_configuration.sql")
+
+
+def _su_migration() -> str:
+    return _section("v2.9.0_014_su_system_configuration.sql")
+
+
+def test_sql_seed_matches_the_shared_catalog_exactly():
+    sql = _migration()
+    seeds = dict(re.findall(r"\('([A-Z_]+)',\s*'([^']+)'::jsonb\)", sql))
+    expected = {
+        key: str(value).lower() if isinstance(value, bool) else str(value)
+        for key, value in {**EXPECTED_DEFAULTS, "MAX_SUPER_ADMIN_COUNT": 1}.items()
+    }
+
+    assert seeds == expected
+    assert ".env" not in sql
+    assert "os.getenv" not in sql
+
+
+def test_migration_defines_one_audited_scalar_table_and_safe_seed_protocol():
+    sql = _migration()
+
+    assert sql.count("CREATE TABLE IF NOT EXISTS nexent.sys_configuration_t") == 1
+    assert "configuration_value JSONB NOT NULL" in sql
+    assert "jsonb_typeof(configuration_value) IN ('number', 'boolean')" in sql
+    for column in (
+        "created_by",
+        "create_time",
+        "updated_by",
+        "update_time",
+        "delete_flag",
+    ):
+        assert column in sql
+        assert re.search(
+            rf"COMMENT ON COLUMN nexent\.sys_configuration_t\.{column} IS '[A-Z]", sql
+        )
+    assert "UNIQUE" not in sql.upper()
+    assert "CREATE INDEX IF NOT EXISTS ix_sys_configuration_active_key" in sql
+    assert "WHERE delete_flag = 'N'" in sql
+    assert "pg_advisory_xact_lock(hashtext('nexent_system_configuration'))" in sql
+    assert "WHERE NOT EXISTS" in sql
+    assert "CREATE ROLE nexent_configuration_reader NOLOGIN" in sql
+    assert (
+        "GRANT SELECT ON nexent.sys_configuration_t TO nexent_configuration_reader"
+        in sql
+    )
+    assert "GRANT USAGE ON SCHEMA nexent TO nexent_configuration_reader" in sql
+    assert "role_permission_t" not in sql
+    assert "'OPS_ADMIN'" not in sql
+    assert "'/system-config'" not in sql
+
+
+def test_su_migration_retires_key_and_revokes_only_ops_configuration_grants():
+    sql = _su_migration()
+
+    assert "configuration_key = 'MAX_SUPER_ADMIN_COUNT'" in sql
+    assert "delete_flag = 'Y'" in sql
+    assert "user_role = 'OPS'" in sql
+    assert "permission_type = 'OPS.CONFIGURATION'" in sql
+    assert "permission_subtype = '/ops/configuration'" in sql
+    assert "user_role = 'SU'" not in sql
+
+
+def test_model_matches_migration_shape():
+    from infrastructure.system_configuration.models import SystemConfiguration
+
+    table = SystemConfiguration.__table__
+    assert table.name == "sys_configuration_t"
+    assert table.schema == "nexent"
+    assert table.c.configuration_key.comment
+    assert table.c.configuration_value.comment
+    for column in (
+        "created_by",
+        "create_time",
+        "updated_by",
+        "update_time",
+        "delete_flag",
+    ):
+        assert column in table.c
+    index = next(
+        item for item in table.indexes if item.name == "ix_sys_configuration_active_key"
+    )
+    assert not index.unique
+    assert [column.name for column in index.columns] == ["configuration_key"]
+    assert "delete_flag = 'N'" in str(index.dialect_options["postgresql"]["where"])
+
+
+def _normalized(statement: str) -> str:
+    return " ".join(statement.replace(";", " ").split())
+
+
+def test_import_ddl_is_the_historical_seed_table_verbatim():
+    """The import creates the table before the migrations, so the shapes must match."""
+    from infrastructure.system_configuration.env_import import CREATE_TABLE_SQL
+
+    sql = _migration()
+    start = sql.index("CREATE TABLE IF NOT EXISTS nexent.sys_configuration_t")
+    end = sql.index(");", start) + 1
+
+    assert _normalized(CREATE_TABLE_SQL) == _normalized(sql[start:end])
+
+
+def test_import_creates_the_schema_and_never_replaces_an_existing_table():
+    from infrastructure.system_configuration.env_import import (
+        CREATE_SCHEMA_SQL,
+        CREATE_TABLE_SQL,
+    )
+
+    assert CREATE_SCHEMA_SQL == "CREATE SCHEMA IF NOT EXISTS nexent"
+    assert "IF NOT EXISTS" in CREATE_TABLE_SQL
+    assert "DROP" not in CREATE_TABLE_SQL.upper()
+    assert "ALTER" not in CREATE_TABLE_SQL.upper()
+    assert "INSERT" not in CREATE_TABLE_SQL.upper()
+
+
+def test_the_import_adds_no_column_to_the_configuration_table():
+    from infrastructure.system_configuration.models import SystemConfiguration
+
+    assert sorted(SystemConfiguration.__table__.c.keys()) == [
+        "configuration_id",
+        "configuration_key",
+        "configuration_value",
+        "create_time",
+        "created_by",
+        "delete_flag",
+        "update_time",
+        "updated_by",
+    ]
+
+
+def test_no_migration_file_is_added_for_the_environment_import():
+    names = sorted(path.name for path in (ROOT / "deploy/sql/migrations").glob("*.sql"))
+
+    assert not [name for name in names if "env_import" in name]

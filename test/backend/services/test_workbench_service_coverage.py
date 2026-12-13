@@ -1,10 +1,12 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from types import SimpleNamespace
 
 import pytest
 
-from consts.exceptions import ValidationError, WorkbenchError
-from consts.model import WorkbenchSessionConfig
-from services import workbench_service
+from contracts.errors.exceptions import ValidationError, WorkbenchError
+from contracts.agent import SystemAgentRef, WorkbenchSessionConfig
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from management.services.agent import workbench as workbench_service
 
 
 def _config(**updates):
@@ -21,7 +23,7 @@ def _resolve_dependencies(monkeypatch, snapshot=None):
     monkeypatch.setattr(
         workbench_service.system_agent_provider,
         "get_workbench_main_ref",
-        lambda _tenant: SimpleNamespace(agent_id=99, version_no=4),
+        lambda _tenant: SystemAgentRef(ASSET_OWNER_TENANT_ID, "workbench_main", 99, 4),
     )
     monkeypatch.setattr(
         workbench_service,
@@ -196,15 +198,10 @@ def test_resolve_workbench_rejects_disabled_system_root(monkeypatch):
         workbench_service.resolve_workbench_config(_config(), tenant_id="tenant-a")
 
 
-def test_resolve_workbench_rejects_unavailable_model(monkeypatch):
-    _resolve_dependencies(monkeypatch)
-    monkeypatch.setattr(workbench_service, "get_model_by_model_id", lambda *_args, **_kwargs: {})
-    monkeypatch.setattr(workbench_service, "is_model_available", lambda _model: False)
-
-    with pytest.raises(WorkbenchError, match="WORKBENCH_MODEL_NOT_ALLOWED"):
-        workbench_service.resolve_workbench_config(
-            _config(model_id=8), tenant_id="tenant-a"
-        )
+def test_su_ac_07_resource_plan_rejects_a_parallel_model_selection():
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        _config(model_id=8)
 
 
 def test_capability_preview_rejects_missing_published_version(monkeypatch):
@@ -292,12 +289,26 @@ def test_capability_preview_rejects_disabled_agent(monkeypatch):
         )
 
 
-def test_capability_preview_returns_authorized_defaults(monkeypatch):
+@pytest.mark.parametrize(
+    "display_name, name, expected_display_name",
+    [
+        ("Published Agent", "internal", "Published Agent"),
+        ("", "fallback", "fallback"),
+        (None, None, ""),
+    ],
+)
+def test_capability_preview_returns_authorized_defaults(monkeypatch, display_name, name, expected_display_name):
     monkeypatch.setattr(workbench_service, "resolve_root_version", lambda *_args: 3)
     monkeypatch.setattr(
         workbench_service,
         "search_agent_info_by_agent_id",
-        lambda *_args: {"agent_id": 7, "created_by": "user-a", "enabled": True},
+        lambda *_args: {
+            "agent_id": 7,
+            "created_by": "user-a",
+            "enabled": True,
+            "display_name": display_name,
+            "name": name,
+        },
     )
     monkeypatch.setattr(
         workbench_service,
@@ -318,6 +329,7 @@ def test_capability_preview_returns_authorized_defaults(monkeypatch):
 
     assert result["agent_id"] == 7
     assert result["version_no"] == 3
+    assert result["display_name"] == expected_display_name
     assert result["default_skill_mounts"] == []
     assert result["knowledge"]["local"]["enabled"] is True
 
@@ -404,3 +416,20 @@ def test_resolve_skill_mounts_skips_unrelated_tool_values(monkeypatch):
     )
 
     assert [skill.skill_id for skill in result] == [1, 2]
+
+
+def test_portable_workbench_keeps_tools_required_by_mounted_skills(monkeypatch):
+    from contracts.agent import AgentRequest
+
+    config = WorkbenchSessionConfig(mode="generic_chat", skill_mounts=[{"skill_id": 11}])
+    request = AgentRequest(entrypoint="workbench", query="work", workbench=config)
+    plan = SimpleNamespace(
+        root=SimpleNamespace(identity=SimpleNamespace(agent_id=7, version_no=3)),
+        root_skills=(SimpleNamespace(tool_ids=(19,)),),
+    )
+    monkeypatch.setattr(workbench_service, "ENABLE_AGENT_WORKBENCH", True)
+    monkeypatch.setattr(workbench_service, "resolve_runtime_workbench_plan", lambda *_args, **_kwargs: (config, plan))
+
+    result = workbench_service.prepare_portable_workbench(request, None, "actor", "tenant")
+
+    assert result.plan is plan and result.version == 1

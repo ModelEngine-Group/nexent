@@ -1,7 +1,13 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Unit tests for agent marketplace repository service."""
+
+from test.common.contract_stubs import install_business_contract_stubs
+from test.backend.management.import_patching import patch_import_context, patch_import_object_context, set_import_attribute
 
 import sys
 import types
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, call, patch
 from enum import Enum
@@ -21,6 +27,7 @@ sys.modules.setdefault("sqlalchemy", _sqlalchemy_mock)
 sys.modules.setdefault("sqlalchemy.orm", MagicMock())
 sys.modules.setdefault("sqlalchemy.dialects", MagicMock())
 sys.modules.setdefault("sqlalchemy.dialects.postgresql", MagicMock())
+sys.modules.setdefault("infrastructure.rdb.model_bindings", MagicMock())
 
 _agent_repo_db_mock = MagicMock()
 _agent_repo_db_mock.get_agent_repository_by_id = MagicMock()
@@ -33,34 +40,39 @@ _agent_repo_db_mock.increment_agent_repository_downloads = MagicMock(return_valu
 _agent_repo_db_mock.sum_agent_repository_downloads_by_agent_ids = MagicMock(return_value={})
 _agent_repo_db_mock.fetch_draft_agent_mine_metadata = MagicMock(return_value={})
 _agent_repo_db_mock.list_agent_repository_by_agent_ids = MagicMock(return_value=[])
-sys.modules["database.agent_repository_db"] = _agent_repo_db_mock
+sys.modules["management.db.agent.catalog"] = _agent_repo_db_mock
 
 _user_tenant_db_mock = MagicMock()
 _user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock()
-sys.modules["database.user_tenant_db"] = _user_tenant_db_mock
+sys.modules["management.db.identity.user_tenant"] = _user_tenant_db_mock
+sys.modules.setdefault(
+    "management.db.identity.user_identity",
+    MagicMock(get_repository_agent_identity_ids=MagicMock(return_value={})),
+)
 
 _agent_db_mock = MagicMock()
 _agent_db_mock.search_agent_info_by_agent_id = MagicMock()
-sys.modules["database.agent_db"] = _agent_db_mock
+_agent_db_mock.batch_get_agent_version_main_flags = MagicMock(return_value={})
+sys.modules["management.db.agent.repository"] = _agent_db_mock
 
 _agent_version_db_mock = MagicMock()
 _agent_version_db_mock.search_version_by_version_no = MagicMock()
-sys.modules["database.agent_version_db"] = _agent_version_db_mock
+sys.modules["management.db.agent.version"] = _agent_version_db_mock
 
 _tag_management_db_mock = MagicMock()
-sys.modules["database.tag_management_db"] = _tag_management_db_mock
+sys.modules["management.db.tag.repository"] = _tag_management_db_mock
 
 # Additional DB mocks required because agent_repository_service imports
 # repository_import_precheck → skill_service, which depends on these modules.
-sys.modules.setdefault("database.skill_db", MagicMock())
-sys.modules.setdefault("database.group_db", MagicMock())
-sys.modules.setdefault("database.client", MagicMock())
-sys.modules.setdefault("database.knowledge_db", MagicMock())
-sys.modules.setdefault("database.model_management_db", MagicMock())
-sys.modules.setdefault("database.remote_mcp_db", MagicMock())
-sys.modules.setdefault("database.tool_db", MagicMock())
-sys.modules.setdefault("services.model_gateway_service", MagicMock())
-sys.modules.setdefault("utils.config_utils", MagicMock())
+sys.modules.setdefault("management.db.skill.repository", MagicMock())
+sys.modules.setdefault("management.db.identity.group", MagicMock())
+sys.modules.setdefault("infrastructure.rdb.client", MagicMock())
+sys.modules.setdefault("management.db.knowledge_base.repository", MagicMock())
+sys.modules.setdefault("management.db.model.repository", MagicMock())
+sys.modules.setdefault("management.db.mcp.remote", MagicMock())
+sys.modules.setdefault("management.db.tool.repository", MagicMock())
+sys.modules.setdefault("management.services.model.adapter", MagicMock())
+sys.modules.setdefault("management.services.configuration.tenant.settings", MagicMock())
 
 
 class _SkillZipEntryMock:
@@ -138,7 +150,7 @@ _consts_model_mock.ModelConnectStatusEnum = _ModelConnectStatusEnum
 _consts_model_mock.ToolSourceEnum = _ToolSourceEnum
 _consts_model_mock.RepositoryImportRequirementItem = _RepositoryImportRequirementItem
 _consts_model_mock.RepositoryImportPrecheckResponse = _RepositoryImportPrecheckResponse
-sys.modules["consts.model"] = _consts_model_mock
+install_business_contract_stubs(_consts_model_mock)
 
 _agent_service_mock = MagicMock()
 _agent_service_mock.collect_skill_zip_entries = MagicMock(return_value=[])
@@ -163,13 +175,13 @@ _agent_service_mock.list_all_agent_info_impl = AsyncMock(return_value=[])
 sys.modules["management.services.agent.service"] = _agent_service_mock
 
 _notification_service_mock = MagicMock()
-sys.modules["services.notification_service"] = _notification_service_mock
+sys.modules["management.services.notification.service"] = _notification_service_mock
 
-from consts.const import ASSET_OWNER_TENANT_ID
-from consts.exceptions import UnauthorizedError
-from consts.notification import EVENT_TYPE_REPOSITORY_REVIEW_PENDING, RESOURCE_TYPE_AGENT_REPOSITORY
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from contracts.errors.exceptions import UnauthorizedError
+from contracts.constants.constants import EVENT_TYPE_REPOSITORY_REVIEW_PENDING, RESOURCE_TYPE_AGENT_REPOSITORY
 
-from backend.services import agent_repository_service as ars
+from management.services.repository.agent import listing as ars
 
 
 @pytest.fixture(autouse=True)
@@ -184,6 +196,7 @@ def _repository_record(
     *,
     agent_repository_id: int = 1,
     agent_id: int = 10,
+    version_no: int = 1,
     status: str = "not_shared",
     publisher_tenant_id: str = "tenant_a",
     publisher_user_id: str = "user_a",
@@ -191,6 +204,7 @@ def _repository_record(
     return {
         "agent_repository_id": agent_repository_id,
         "agent_id": agent_id,
+        "version_no": version_no,
         "author": "author",
         "name": "agent_one",
         "display_name": "Agent One",
@@ -224,7 +238,7 @@ def _pending_review_reset_calls(
 
 
 def test_list_repository_listings_passes_agent_id_to_db():
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "list_agent_repository_summaries",
         return_value=[_repository_record(agent_repository_id=1, agent_id=123)],
@@ -247,6 +261,24 @@ def test_list_repository_listings_passes_agent_id_to_db():
         "total": 1,
         "total_pages": 1,
     }
+
+
+@pytest.mark.parametrize(
+    ("viewer_user_id", "expected"),
+    [("user_a", True), ("other_user", False), (None, False)],
+)
+def test_list_repository_listings_marks_only_the_viewer_as_publisher(viewer_user_id, expected):
+    record = _repository_record(status="shared")
+    with (
+        patch_import_object_context(ars, "list_agent_repository_summaries", return_value=[record]),
+        patch_import_object_context(ars, "_get_user_role", return_value="DEV"),
+    ):
+        result = ars.list_agent_repository_listings_impl(
+            "tenant_a", status="shared", agent_id=10, user_id=viewer_user_id,
+        )
+
+    assert result["items"][0]["is_publisher"] is expected
+    assert "publisher_user_id" not in result["items"][0]
 
 
 def test_list_repository_listings_filters_by_search_before_pagination():
@@ -277,7 +309,7 @@ def test_list_repository_listings_filters_by_search_before_pagination():
         },
     ]
 
-    with patch.object(ars, "list_agent_repository_summaries", return_value=records):
+    with patch_import_object_context(ars, "list_agent_repository_summaries", return_value=records):
         result = ars.list_agent_repository_listings_impl(
             "tenant_a",
             status="shared",
@@ -301,9 +333,9 @@ def test_list_repository_listings_searches_structured_tags():
         _repository_record(agent_repository_id=2, agent_id=11, status="shared"),
     ]
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_agent_repository_summaries", return_value=records
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "_find_agent_ids_matching_any_tag_predicate",
         return_value={"11"},
@@ -325,9 +357,9 @@ def test_list_repository_listings_filters_all_matching_structured_tags():
     ]
     predicate = object()
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_agent_repository_summaries", return_value=records
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "_filter_agent_ids_by_tag_predicates",
         return_value=["10", "11"],
@@ -351,7 +383,7 @@ def test_tag_predicate_helpers_delegate_to_authorized_resource_filter(monkeypatc
             calls.append((tenant_id, resource_type, resource_ids, predicates))
             return [resource_ids[-1]]
 
-    monkeypatch.setattr(ars, "TagManagementDB", TagManagementDB)
+    set_import_attribute(monkeypatch, ars, "TagManagementDB", TagManagementDB)
 
     assert ars._find_agent_ids_matching_any_tag_predicate(
         "tenant_a", [1, 2], ["first", "second"]
@@ -368,6 +400,30 @@ def test_tag_predicate_helpers_delegate_to_authorized_resource_filter(monkeypatc
     ]
 
 
+@pytest.mark.parametrize(("ownership", "expected"), [("created", [3]), ("others", [1])])
+def test_list_repository_listings_filters_by_creator_before_pagination(ownership, expected):
+    records = [
+        _repository_record(agent_repository_id=index, agent_id=index, status="shared")
+        for index in range(4, 0, -1)
+    ]
+    identities = {
+        index: {"author_id": "viewer" if index >= 3 else "another-user"}
+        for index in range(1, 5)
+    }
+    with (
+        patch_import_object_context(ars, "list_agent_repository_summaries", side_effect=[records, []]),
+        patch_import_object_context(ars, "get_repository_agent_identity_ids", return_value=identities),
+        patch_import_object_context(ars, "_get_user_role", return_value="ADMIN"),
+    ):
+        result = ars.list_agent_repository_listings_impl(
+            "tenant_a", status="shared", page=2, page_size=1,
+            user_id="viewer", ownership=ownership,
+        )
+
+    assert result["pagination"]["total"] == 2
+    assert [item["agent_repository_id"] for item in result["items"]] == expected
+
+
 def test_list_repository_listings_paginates_filtered_records():
     records = [
         {
@@ -381,7 +437,7 @@ def test_list_repository_listings_paginates_filtered_records():
         for index in range(1, 8)
     ]
 
-    with patch.object(ars, "list_agent_repository_summaries", return_value=records):
+    with patch_import_object_context(ars, "list_agent_repository_summaries", return_value=records):
         result = ars.list_agent_repository_listings_impl(
             "tenant_a",
             status="shared",
@@ -410,7 +466,7 @@ def test_list_repository_listings_search_matches_tags():
         },
     ]
 
-    with patch.object(ars, "list_agent_repository_summaries", return_value=records):
+    with patch_import_object_context(ars, "list_agent_repository_summaries", return_value=records):
         by_tag = ars.list_agent_repository_listings_impl(
             "tenant_a",
             status="shared",
@@ -421,7 +477,7 @@ def test_list_repository_listings_search_matches_tags():
 
 
 def test_list_repository_listings_rejects_invalid_status_with_agent_id():
-    with patch.object(ars, "list_agent_repository_summaries") as mock_list:
+    with patch_import_object_context(ars, "list_agent_repository_summaries") as mock_list:
         with pytest.raises(ValueError, match="Invalid status"):
             ars.list_agent_repository_listings_impl(
                 "tenant_a",
@@ -432,17 +488,221 @@ def test_list_repository_listings_rejects_invalid_status_with_agent_id():
     mock_list.assert_not_called()
 
 
+def _listing_record(repository_id: int, agent_id: int, create_time, **overrides) -> dict:
+    record = {
+        **_repository_record(
+            agent_repository_id=repository_id,
+            agent_id=agent_id,
+            status="shared",
+        ),
+        "create_time": create_time,
+    }
+    record.update(overrides)
+    return record
+
+
+def test_list_repository_listings_orders_by_publish_time_descending():
+    records = [
+        _listing_record(1, 10, datetime(2024, 1, 1)),
+        _listing_record(3, 12, datetime(2024, 3, 1)),
+        _listing_record(2, 11, datetime(2024, 2, 1)),
+    ]
+
+    with patch.object(ars, "list_agent_repository_summaries", return_value=records):
+        result = ars.list_agent_repository_listings_impl(
+            "tenant_a", status="shared", sort_by_update_time=True
+        )
+
+    assert [item["agent_repository_id"] for item in result["items"]] == [3, 2, 1]
+
+
+def test_list_repository_listings_sort_tie_breaks_by_id_and_puts_nulls_last():
+    records = [
+        _listing_record(5, 15, None),
+        _listing_record(2, 12, datetime(2024, 2, 1)),
+        _listing_record(7, 17, datetime(2024, 2, 1)),
+    ]
+
+    with patch.object(ars, "list_agent_repository_summaries", return_value=records):
+        result = ars.list_agent_repository_listings_impl(
+            "tenant_a", status="shared", sort_by_update_time=True
+        )
+
+    assert [item["agent_repository_id"] for item in result["items"]] == [7, 2, 5]
+
+
+def test_list_repository_listings_default_order_unchanged_without_sort():
+    records = [
+        _listing_record(1, 10, datetime(2024, 3, 1)),
+        _listing_record(2, 11, datetime(2024, 1, 1)),
+    ]
+
+    with patch.object(ars, "list_agent_repository_summaries", return_value=records):
+        result = ars.list_agent_repository_listings_impl("tenant_a", status="shared")
+
+    assert [item["agent_repository_id"] for item in result["items"]] == [1, 2]
+
+
+def test_list_repository_listings_sorts_merged_tenant_and_official_records():
+    tenant_records = [
+        _listing_record(1, 10, datetime(2024, 1, 1)),
+        _listing_record(4, 13, datetime(2024, 4, 1)),
+    ]
+    official_records = [
+        _listing_record(2, 11, datetime(2024, 2, 1), publisher_tenant_id="system"),
+        _listing_record(3, 12, datetime(2024, 3, 1), publisher_tenant_id="system"),
+    ]
+
+    with patch.object(
+        ars,
+        "list_agent_repository_summaries",
+        side_effect=[tenant_records, official_records],
+    ), patch.object(
+        ars, "sum_agent_repository_downloads_by_agent_ids", return_value={}
+    ):
+        result = ars.list_agent_repository_listings_impl(
+            "tenant_a", sort_by_update_time=True
+        )
+
+    assert [item["agent_repository_id"] for item in result["items"]] == [4, 3, 2, 1]
+
+
+def test_list_repository_listings_sorted_pages_stay_stable():
+    records = [
+        _listing_record(index, index, datetime(2024, 1, index))
+        for index in range(1, 8)
+    ]
+
+    with patch.object(ars, "list_agent_repository_summaries", return_value=records):
+        page_one = ars.list_agent_repository_listings_impl(
+            "tenant_a", status="shared", sort_by_update_time=True, page=1, page_size=3
+        )
+        page_two = ars.list_agent_repository_listings_impl(
+            "tenant_a", status="shared", sort_by_update_time=True, page=2, page_size=3
+        )
+
+    assert [item["agent_repository_id"] for item in page_one["items"]] == [7, 6, 5]
+    assert [item["agent_repository_id"] for item in page_two["items"]] == [4, 3, 2]
+
+
+def test_list_repository_listings_exposes_main_agent_flag():
+    records = [_listing_record(1, 10, datetime(2024, 1, 1)), _listing_record(2, 11, datetime(2024, 1, 2))]
+
+    with patch.object(
+        ars, "list_agent_repository_summaries", return_value=records
+    ), patch.object(
+        ars,
+        "batch_get_agent_version_main_flags",
+        return_value={(10, 1): True, (11, 1): False},
+    ):
+        result = ars.list_agent_repository_listings_impl("tenant_a", status="shared")
+
+    flags = {item["agent_id"]: item["is_main_agent"] for item in result["items"]}
+    assert flags == {10: True, 11: False}
+
+
+def test_list_repository_listings_reads_flag_from_published_version():
+    """A draft toggle must not change an already-published listing badge."""
+    records = [_listing_record(1, 10, datetime(2024, 1, 1), version_no=2)]
+    # The draft row (version 0) was switched to a non-main agent after publish;
+    # the published version row still carries the main-agent flag.
+    version_flags = {(10, 0): False, (10, 2): True}
+
+    with patch.object(
+        ars, "list_agent_repository_summaries", return_value=records
+    ), patch.object(
+        ars, "batch_get_agent_version_main_flags", return_value=version_flags
+    ) as mock_flags:
+        result = ars.list_agent_repository_listings_impl("tenant_a", status="shared")
+
+    assert result["items"][0]["is_main_agent"] is True
+    mock_flags.assert_called_once_with([(10, 2)])
+
+
+def test_list_repository_listings_defaults_main_agent_flag_when_unknown():
+    records = [_listing_record(1, 10, datetime(2024, 1, 1))]
+
+    with patch.object(
+        ars, "list_agent_repository_summaries", return_value=records
+    ), patch.object(ars, "batch_get_agent_version_main_flags", return_value={}):
+        result = ars.list_agent_repository_listings_impl("tenant_a", status="shared")
+
+    assert result["items"][0]["is_main_agent"] is True
+
+
+def test_get_agent_repository_listing_detail_exposes_main_agent_flag():
+    record = _listing_record(1, 10, datetime(2024, 1, 1))
+    record["agent_info_json"] = {"agent_id": 10, "agent_info": {}, "mcp_info": []}
+
+    with patch.object(
+        ars, "get_agent_repository_by_id", return_value=record
+    ), patch.object(
+        ars, "batch_get_agent_version_main_flags", return_value={(10, 1): False}
+    ):
+        result = ars.get_agent_repository_listing_detail_impl(1, "tenant_a")
+
+    assert result["is_main_agent"] is False
+
+
+def test_apply_agent_main_flags_degrades_to_default_on_lookup_error():
+    records = [{"agent_id": 1, "version_no": 2}]
+
+    with patch.object(
+        ars,
+        "batch_get_agent_version_main_flags",
+        side_effect=RuntimeError("database unavailable"),
+    ):
+        ars._apply_agent_main_flags(records)
+
+    assert records[0]["is_main_agent"] is True
+
+
+def test_apply_agent_main_flags_skips_records_without_usable_version():
+    records = [
+        {"agent_id": None, "version_no": 2},
+        {"agent_id": 1, "version_no": None},
+        {"agent_id": 1, "version_no": "v1"},
+    ]
+
+    with patch.object(ars, "batch_get_agent_version_main_flags") as mock_flags:
+        ars._apply_agent_main_flags(records)
+
+    mock_flags.assert_not_called()
+    assert [record["is_main_agent"] for record in records] == [True, True, True]
+
+
+def test_repository_id_sort_key_defaults_unusable_ids_to_minus_one():
+    """A missing or non-numeric repository id sorts below every real id."""
+    assert ars._repository_id_sort_key({"agent_repository_id": 7}) == 7
+    assert ars._repository_id_sort_key({"agent_repository_id": "abc"}) == -1
+    assert ars._repository_id_sort_key({"agent_repository_id": None}) == -1
+    assert ars._repository_id_sort_key({}) == -1
+
+
+def test_publish_time_sort_key_parses_strings_and_collapses_unusable_values():
+    """ISO strings sort by epoch; junk strings and non-times collapse to 0.0."""
+    assert ars._publish_time_sort_key(
+        {"create_time": "2024-05-01T00:00:00"}
+    ) == datetime(2024, 5, 1).timestamp()
+    assert ars._publish_time_sort_key({"create_time": "not-a-date"}) == 0.0
+    assert ars._publish_time_sort_key({"create_time": 20240501}) == 0.0
+    assert ars._publish_time_sort_key({}) == 0.0
+
+
 def test_normalize_listing_tags_trims_dedupes_and_limits():
     assert ars._normalize_listing_tags([" 营销 ", "营销", "数据"]) == ["营销", "数据"]
 
-    with pytest.raises(ValueError, match="at least one"):
-        ars._normalize_listing_tags([" ", ""])
+    # Tags are optional for listing submission: an empty or blank-only list
+    # normalizes to no tags instead of failing validation.
+    assert ars._normalize_listing_tags([]) == []
+    assert ars._normalize_listing_tags([" ", ""]) == []
+    assert ars._normalize_listing_tags([" 营销 ", " ", "营销"]) == ["营销"]
 
     with pytest.raises(ValueError, match="at most 5"):
         ars._normalize_listing_tags(["a", "b", "c", "d", "e", "f"])
 
 
-def test_validate_card_fields_requires_structural_values():
+def test_validate_card_fields_accepts_listing_without_tags():
     base = {
         "agent_id": 1,
         "version_no": 1,
@@ -454,8 +714,22 @@ def test_validate_card_fields_requires_structural_values():
         },
     }
 
-    with pytest.raises(ValueError, match="tags is required"):
-        ars._validate_create_payload({**base, "icon_url": None})
+    # Missing, None and empty tags all pass and are normalized to an empty list.
+    missing_tags = {**base, "icon_url": None}
+    assert ars._validate_create_payload(missing_tags) is None
+    assert missing_tags["tags"] == []
+
+    none_tags = {**base, "icon_url": None, "tags": None}
+    assert ars._validate_create_payload(none_tags) is None
+    assert none_tags["tags"] == []
+
+    empty_tags = {**base, "icon_url": None, "tags": []}
+    assert ars._validate_create_payload(empty_tags) is None
+    assert empty_tags["tags"] == []
+
+    tagged = {**base, "icon_url": None, "tags": ["marketing"]}
+    assert ars._validate_create_payload(tagged) is None
+    assert tagged["tags"] == ["marketing"]
 
     with pytest.raises(ValueError, match="non-empty URL"):
         ars._validate_create_payload({
@@ -464,11 +738,15 @@ def test_validate_card_fields_requires_structural_values():
             "tags": ["marketing"],
         })
 
-    ars._validate_create_payload({
-        **base,
-        "icon_url": None,
-        "tags": ["marketing"],
-    })
+    with pytest.raises(ValueError, match="tags must be a list of strings"):
+        ars._validate_create_payload({**base, "icon_url": None, "tags": "marketing"})
+
+    with pytest.raises(ValueError, match="at most 5"):
+        ars._validate_create_payload({
+            **base,
+            "icon_url": None,
+            "tags": ["a", "b", "c", "d", "e", "f"],
+        })
 
 
 def test_repository_icon_urls_are_scoped_to_agent_version_and_upload():
@@ -482,9 +760,9 @@ def test_repository_icon_urls_are_scoped_to_agent_version_and_upload():
 
 
 def test_repository_icon_read_requires_matching_listing_url():
-    with patch.object(
+    with patch_import_object_context(
         ars, "get_agent_repository_by_agent_id", return_value={"icon_url": None}
-    ), patch.object(ars, "read_icon_image") as read_image:
+    ), patch_import_object_context(ars, "read_icon_image") as read_image:
         with pytest.raises(FileNotFoundError):
             ars.get_agent_repository_icon_impl(
                 4, 2, "d0b11a53-1808-4c79-9a04-e466f938f96a", "tenant_a"
@@ -494,11 +772,11 @@ def test_repository_icon_read_requires_matching_listing_url():
 
 def test_repository_icon_read_returns_matching_listing_image():
     image_id = "d0b11a53-1808-4c79-9a04-e466f938f96a"
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_agent_repository_by_agent_id",
         return_value={"icon_url": ars._repository_icon_url(4, 2, image_id)},
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "read_icon_image", return_value=(b"image", "image/png")
     ) as read_image:
         result = ars.get_agent_repository_icon_impl(4, 2, image_id, "tenant_a")
@@ -511,13 +789,13 @@ def test_repository_icon_read_returns_matching_listing_image():
 @pytest.mark.asyncio
 async def test_repository_icon_upload_keeps_separate_object_and_agent_record():
     image_id = "d0b11a53-1808-4c79-9a04-e466f938f96a"
-    with patch.object(
+    with patch_import_object_context(
         ars, "search_agent_info_by_agent_id", return_value={"name": "agent_one"}
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_validate_create_listing_permission"
-    ), patch.object(
+    ), patch_import_object_context(
         ars.uuid, "uuid4", return_value=image_id
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "upload_icon_image", return_value="image/png"
     ) as upload:
         result = await ars.upload_agent_repository_icon_impl(
@@ -572,11 +850,11 @@ async def test_list_my_editable_agents_impl_returns_items_and_counts():
         2: _mine_metadata_record(agent_id=2, created_by="user_b"),
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=agents
-    ) as mock_list_all, patch.object(
+    ) as mock_list_all, patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value=meta_by_id
-    ) as mock_meta, patch.object(
+    ) as mock_meta, patch_import_object_context(
         ars, "list_agent_repository_by_agent_ids", return_value=[]
     ) as mock_repo_list:
         result = await ars.list_my_editable_agents_impl(
@@ -622,11 +900,11 @@ async def test_list_my_editable_agents_impl_includes_rejected_repository_info():
         "create_time": "2026-06-01T00:00:00",
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=agents
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value=meta_by_id
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "list_agent_repository_by_agent_ids", return_value=[rejected_record]
     ):
         result = await ars.list_my_editable_agents_impl(
@@ -644,11 +922,11 @@ async def test_list_my_editable_agents_impl_includes_rejected_repository_info():
 
 @pytest.mark.asyncio
 async def test_list_my_editable_agents_impl_returns_empty_items_with_counts():
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=[]
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value={}
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "list_agent_repository_by_agent_ids"
     ) as mock_repo_list:
         result = await ars.list_my_editable_agents_impl(
@@ -686,11 +964,11 @@ async def test_list_my_editable_agents_impl_includes_read_only_agents():
         2: _mine_metadata_record(agent_id=2, created_by="user_b"),
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=agents
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value=meta_by_id
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "list_agent_repository_by_agent_ids", return_value=[]
     ):
         result = await ars.list_my_editable_agents_impl(
@@ -715,11 +993,11 @@ async def test_list_my_editable_agents_impl_filters_others_ownership():
         2: _mine_metadata_record(agent_id=2, created_by="user_b"),
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=agents
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value=meta_by_id
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "list_agent_repository_by_agent_ids", return_value=[]
     ):
         result = await ars.list_my_editable_agents_impl(
@@ -744,11 +1022,11 @@ async def test_list_my_editable_agents_impl_paginates_filtered_agents():
         for index in range(1, 6)
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=agents
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value=meta_by_id
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "list_agent_repository_by_agent_ids", return_value=[]
     ) as mock_repo_list:
         result = await ars.list_my_editable_agents_impl(
@@ -781,11 +1059,11 @@ async def test_list_my_editable_agents_impl_page1_with_new_agent_padding():
         for index in range(1, 6)
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=agents
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value=meta_by_id
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "list_agent_repository_by_agent_ids", return_value=[]
     ) as mock_repo_list:
         result = await ars.list_my_editable_agents_impl(
@@ -821,11 +1099,11 @@ async def test_list_my_editable_agents_impl_page2_with_new_agent_padding():
         for index in range(1, 7)
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=agents
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value=meta_by_id
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "list_agent_repository_by_agent_ids", return_value=[]
     ) as mock_repo_list:
         result = await ars.list_my_editable_agents_impl(
@@ -850,11 +1128,11 @@ async def test_list_my_editable_agents_impl_page2_with_new_agent_padding():
 
 @pytest.mark.asyncio
 async def test_list_my_editable_agents_impl_zero_agents_with_new_agent_padding():
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=[]
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value={}
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "list_agent_repository_by_agent_ids", return_value=[]
     ) as mock_repo_list:
         result = await ars.list_my_editable_agents_impl(
@@ -882,11 +1160,11 @@ async def test_list_my_editable_agents_impl_ignores_padding_with_search():
     agents = [_list_all_agent_record(agent_id=1)]
     meta_by_id = {1: _mine_metadata_record(agent_id=1, created_by="user_a")}
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=agents
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value=meta_by_id
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "list_agent_repository_by_agent_ids", return_value=[]
     ):
         result = await ars.list_my_editable_agents_impl(
@@ -908,11 +1186,11 @@ async def test_list_my_editable_agents_impl_ignores_padding_with_created_ownersh
     agents = [_list_all_agent_record(agent_id=1)]
     meta_by_id = {1: _mine_metadata_record(agent_id=1, created_by="user_a")}
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=agents
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value=meta_by_id
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "list_agent_repository_by_agent_ids", return_value=[]
     ):
         result = await ars.list_my_editable_agents_impl(
@@ -941,11 +1219,11 @@ async def test_list_my_editable_agents_impl_filters_by_search_before_pagination(
         3: _mine_metadata_record(agent_id=3, created_by="user_a"),
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=agents
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value=meta_by_id
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "list_agent_repository_by_agent_ids", return_value=[]
     ):
         result = await ars.list_my_editable_agents_impl(
@@ -980,15 +1258,15 @@ async def test_list_my_editable_agents_impl_searches_structured_and_listing_tags
         }
     ]
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=agents
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value=meta_by_id
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "list_agent_repository_by_agent_ids",
         return_value=repository_records,
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "_merge_agent_tag_values",
         return_value={1: ["Structured Finance"], 2: ["Published Category"]},
@@ -1019,15 +1297,15 @@ async def test_list_my_editable_agents_impl_searches_localized_structured_tags()
         2: _mine_metadata_record(agent_id=2, created_by="user_a"),
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=agents
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value=meta_by_id
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "list_agent_repository_by_agent_ids", return_value=[]
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_merge_agent_tag_values", return_value={1: [], 2: []}
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "_find_agent_ids_matching_any_tag_predicate",
         return_value={"2"},
@@ -1047,13 +1325,13 @@ async def test_list_my_editable_agents_impl_includes_tags_without_search():
     agents = [_list_all_agent_record(agent_id=1, display_name="Alpha Agent")]
     meta_by_id = {1: _mine_metadata_record(agent_id=1, created_by="user_a")}
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=agents
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value=meta_by_id
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "list_agent_repository_by_agent_ids", return_value=[]
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_merge_agent_tag_values", return_value={1: ["Analyst"]}
     ):
         result = await ars.list_my_editable_agents_impl(
@@ -1066,7 +1344,7 @@ async def test_list_my_editable_agents_impl_includes_tags_without_search():
 
 @pytest.mark.asyncio
 async def test_list_my_editable_agents_impl_rejects_invalid_ownership():
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock
     ) as mock_list_all:
         with pytest.raises(ValueError, match="Invalid ownership filter"):
@@ -1081,11 +1359,11 @@ async def test_list_my_editable_agents_impl_rejects_invalid_ownership():
 
 @pytest.fixture
 def mock_status_update_deps():
-    with patch.object(ars, "get_user_tenant_by_user_id") as mock_get_role, patch.object(
+    with patch_import_object_context(ars, "get_user_tenant_by_user_id") as mock_get_role, patch_import_object_context(
         ars, "get_agent_repository_by_id"
-    ) as mock_get_by_id, patch.object(
+    ) as mock_get_by_id, patch_import_object_context(
         ars, "update_agent_repository_status_by_id"
-    ) as mock_update_status, patch.object(
+    ) as mock_update_status, patch_import_object_context(
         ars, "reset_agent_repository_status"
     ) as mock_reset_status:
         yield {
@@ -1097,7 +1375,7 @@ def mock_status_update_deps():
 
 
 def test_reset_repository_peer_statuses_pending_review_also_clears_rejected():
-    with patch.object(ars, "reset_agent_repository_status") as mock_reset:
+    with patch_import_object_context(ars, "reset_agent_repository_status") as mock_reset:
         ars._reset_repository_peer_statuses(
             agent_repository_id=1,
             agent_id=10,
@@ -1109,7 +1387,7 @@ def test_reset_repository_peer_statuses_pending_review_also_clears_rejected():
 
 
 def test_reset_repository_peer_statuses_non_pending_single_reset():
-    with patch.object(ars, "reset_agent_repository_status") as mock_reset:
+    with patch_import_object_context(ars, "reset_agent_repository_status") as mock_reset:
         ars._reset_repository_peer_statuses(
             agent_repository_id=1,
             agent_id=10,
@@ -1129,90 +1407,34 @@ def test_update_status_su_pending_review_to_shared(mock_status_update_deps):
     deps = mock_status_update_deps
     deps["get_user_role"].return_value = {"user_role": "SU"}
     record = _repository_record(status="pending_review")
-    deps["get_by_id"].side_effect = [record, {**record, "status": "shared"}]
-    deps["update_status"].return_value = 1
-
-    result = ars.update_agent_repository_status_impl(
-        agent_repository_id=1,
-        status="shared",
-        user_id="su_user",
-        tenant_id="tenant_a",
-    )
-
-    assert result["status"] == "shared"
-    deps["update_status"].assert_called_once_with(
-        repository_id=1,
-        status="shared",
-        user_id="su_user",
-        filter_publisher_tenant_id="tenant_a",
-        publisher_tenant_id=None,
-        publisher_user_id=None,
-        submitted_by=None,
-        content=None,
-    )
-    deps["reset_status"].assert_called_once_with(
-        agent_repository_id=1,
-        agent_id=10,
-        status="shared",
-        publisher_tenant_id="tenant_a",
-    )
-    ars.create_repository_review_notification.assert_called_once_with(
-        resource_type=RESOURCE_TYPE_AGENT_REPOSITORY,
-        review_status="shared",
-        receiver_user_id="user_a",
-        details={
-            "name": "Agent One",
-            "agent_repository_id": 1,
-            "agent_id": 10,
-        },
-        tenant_id="tenant_a",
-        unique_id=1,
-        created_by="su_user",
-    )
-    ars.deactivate_notifications.assert_called_once_with(
-        event_type=EVENT_TYPE_REPOSITORY_REVIEW_PENDING,
-        resource_type=RESOURCE_TYPE_AGENT_REPOSITORY,
-        unique_id=1,
-        updated_by="su_user",
-    )
+    deps["get_by_id"].return_value = record
+    service = types.ModuleType("management.services.repository.reviews")
+    service.save_submission = MagicMock(return_value={"review_id": "41", "status": "pending_review"})
+    service.decide_legacy_review = MagicMock(return_value={"review_id": "41", "status": "approved"})
+    with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
+        result = ars.update_agent_repository_status_impl(agent_repository_id=1, status="shared", user_id="user_a", tenant_id="tenant_a")
+    assert result["review_id"] == "41"
+    deps["update_status"].assert_not_called()
+    deps["reset_status"].assert_not_called()
+    service.decide_legacy_review.assert_called_once()
+    assert service.decide_legacy_review.call_args.args[0:2] == ("agent", 1)
 
 
 def test_update_status_su_pending_review_to_rejected(mock_status_update_deps):
     deps = mock_status_update_deps
     deps["get_user_role"].return_value = {"user_role": "SU"}
     record = _repository_record(status="pending_review")
-    deps["get_by_id"].side_effect = [record, {**record, "status": "rejected"}]
-    deps["update_status"].return_value = 1
-
-    result = ars.update_agent_repository_status_impl(
-        agent_repository_id=1,
-        status="rejected",
-        user_id="su_user",
-        tenant_id="tenant_a",
-        content="needs work",
-    )
-
-    assert result["status"] == "rejected"
-    ars.create_repository_review_notification.assert_called_once_with(
-        resource_type=RESOURCE_TYPE_AGENT_REPOSITORY,
-        review_status="rejected",
-        receiver_user_id="user_a",
-        details={
-            "name": "Agent One",
-            "agent_repository_id": 1,
-            "agent_id": 10,
-            "content": "needs work",
-        },
-        tenant_id="tenant_a",
-        unique_id=1,
-        created_by="su_user",
-    )
-    ars.deactivate_notifications.assert_called_once_with(
-        event_type=EVENT_TYPE_REPOSITORY_REVIEW_PENDING,
-        resource_type=RESOURCE_TYPE_AGENT_REPOSITORY,
-        unique_id=1,
-        updated_by="su_user",
-    )
+    deps["get_by_id"].return_value = record
+    service = types.ModuleType("management.services.repository.reviews")
+    service.save_submission = MagicMock(return_value={"review_id": "41", "status": "pending_review"})
+    service.decide_legacy_review = MagicMock(return_value={"review_id": "41", "status": "approved"})
+    with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
+        result = ars.update_agent_repository_status_impl(agent_repository_id=1, status="rejected", user_id="user_a", tenant_id="tenant_a")
+    assert result["review_id"] == "41"
+    deps["update_status"].assert_not_called()
+    deps["reset_status"].assert_not_called()
+    service.decide_legacy_review.assert_called_once()
+    assert service.decide_legacy_review.call_args.args[0:2] == ("agent", 1)
 
 
 def test_update_status_su_shared_to_not_shared(mock_status_update_deps):
@@ -1267,146 +1489,68 @@ def test_update_status_admin_not_shared_to_pending_review(mock_status_update_dep
     deps = mock_status_update_deps
     deps["get_user_role"].return_value = {"user_role": "ADMIN"}
     record = _repository_record(status="not_shared")
-    deps["get_by_id"].side_effect = [record, {**record, "status": "pending_review"}]
-    deps["update_status"].return_value = 1
-
-    with patch.object(ars, "_resolve_submitter_email", return_value="admin@example.com"):
-        result = ars.update_agent_repository_status_impl(
-            agent_repository_id=1,
-            status="pending_review",
-            user_id="admin_user",
-            tenant_id="tenant_a",
-        )
-
-    assert result["status"] == "pending_review"
-    deps["update_status"].assert_called_once_with(
-        repository_id=1,
-        status="pending_review",
-        user_id="admin_user",
-        filter_publisher_tenant_id="tenant_a",
-        publisher_tenant_id="tenant_a",
-        publisher_user_id="admin_user",
-        submitted_by="admin@example.com",
-        content=None,
-    )
-    deps["reset_status"].assert_has_calls(_pending_review_reset_calls())
+    deps["get_by_id"].return_value = record
+    service = types.ModuleType("management.services.repository.reviews")
+    service.save_submission = MagicMock(return_value={"review_id": "41", "status": "pending_review"})
+    service.decide_legacy_review = MagicMock(return_value={"review_id": "41", "status": "approved"})
+    with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
+        result = ars.update_agent_repository_status_impl(agent_repository_id=1, status="pending_review", user_id="user_a", tenant_id="tenant_a")
+    assert result["review_id"] == "41"
+    deps["update_status"].assert_not_called()
+    deps["reset_status"].assert_not_called()
+    assert service.save_submission.call_args.args[:4] == ("agent", 10, "tenant_a", "user_a")
+    assert service.save_submission.call_args.kwargs["repository_id"] == 1
 
 
 def test_update_status_admin_rejected_to_pending_review(mock_status_update_deps):
     deps = mock_status_update_deps
     deps["get_user_role"].return_value = {"user_role": "ADMIN"}
     record = _repository_record(status="rejected")
-    deps["get_by_id"].side_effect = [record, {**record, "status": "pending_review"}]
-    deps["update_status"].return_value = 1
-
-    with patch.object(ars, "_resolve_submitter_email", return_value="admin@example.com"):
-        result = ars.update_agent_repository_status_impl(
-            agent_repository_id=1,
-            status="pending_review",
-            user_id="admin_user",
-            tenant_id="tenant_a",
-        )
-
-    assert result["status"] == "pending_review"
-    deps["update_status"].assert_called_once_with(
-        repository_id=1,
-        status="pending_review",
-        user_id="admin_user",
-        filter_publisher_tenant_id="tenant_a",
-        publisher_tenant_id="tenant_a",
-        publisher_user_id="admin_user",
-        submitted_by="admin@example.com",
-        content=None,
-    )
-    deps["reset_status"].assert_has_calls(_pending_review_reset_calls())
+    deps["get_by_id"].return_value = record
+    service = types.ModuleType("management.services.repository.reviews")
+    service.save_submission = MagicMock(return_value={"review_id": "41", "status": "pending_review"})
+    service.decide_legacy_review = MagicMock(return_value={"review_id": "41", "status": "approved"})
+    with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
+        result = ars.update_agent_repository_status_impl(agent_repository_id=1, status="pending_review", user_id="user_a", tenant_id="tenant_a")
+    assert result["review_id"] == "41"
+    deps["update_status"].assert_not_called()
+    deps["reset_status"].assert_not_called()
+    assert service.save_submission.call_args.args[:4] == ("agent", 10, "tenant_a", "user_a")
+    assert service.save_submission.call_args.kwargs["repository_id"] == 1
 
 
 def test_update_status_admin_pending_review_to_shared(mock_status_update_deps):
     deps = mock_status_update_deps
     deps["get_user_role"].return_value = {"user_role": "ADMIN"}
-    record = _repository_record(
-        status="pending_review",
-        publisher_user_id="other_user",
-    )
-    deps["get_by_id"].side_effect = [record, {**record, "status": "shared"}]
-    deps["update_status"].return_value = 1
-
-    result = ars.update_agent_repository_status_impl(
-        agent_repository_id=1,
-        status="shared",
-        user_id="admin_user",
-        tenant_id="tenant_a",
-    )
-
-    assert result["status"] == "shared"
-    deps["update_status"].assert_called_once_with(
-        repository_id=1,
-        status="shared",
-        user_id="admin_user",
-        filter_publisher_tenant_id="tenant_a",
-        publisher_tenant_id=None,
-        publisher_user_id=None,
-        submitted_by=None,
-        content=None,
-    )
-    ars.create_repository_review_notification.assert_called_once_with(
-        resource_type=RESOURCE_TYPE_AGENT_REPOSITORY,
-        review_status="shared",
-        receiver_user_id="other_user",
-        details={
-            "name": "Agent One",
-            "agent_repository_id": 1,
-            "agent_id": 10,
-        },
-        tenant_id="tenant_a",
-        unique_id=1,
-        created_by="admin_user",
-    )
-    ars.deactivate_notifications.assert_called_once_with(
-        event_type=EVENT_TYPE_REPOSITORY_REVIEW_PENDING,
-        resource_type=RESOURCE_TYPE_AGENT_REPOSITORY,
-        unique_id=1,
-        updated_by="admin_user",
-    )
+    record = _repository_record(status="pending_review")
+    deps["get_by_id"].return_value = record
+    service = types.ModuleType("management.services.repository.reviews")
+    service.save_submission = MagicMock(return_value={"review_id": "41", "status": "pending_review"})
+    service.decide_legacy_review = MagicMock(return_value={"review_id": "41", "status": "approved"})
+    with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
+        result = ars.update_agent_repository_status_impl(agent_repository_id=1, status="shared", user_id="user_a", tenant_id="tenant_a")
+    assert result["review_id"] == "41"
+    deps["update_status"].assert_not_called()
+    deps["reset_status"].assert_not_called()
+    service.decide_legacy_review.assert_called_once()
+    assert service.decide_legacy_review.call_args.args[0:2] == ("agent", 1)
 
 
 def test_update_status_admin_pending_review_to_rejected(mock_status_update_deps):
     deps = mock_status_update_deps
     deps["get_user_role"].return_value = {"user_role": "ADMIN"}
-    record = _repository_record(
-        status="pending_review",
-        publisher_user_id="other_user",
-    )
-    deps["get_by_id"].side_effect = [record, {**record, "status": "rejected"}]
-    deps["update_status"].return_value = 1
-
-    result = ars.update_agent_repository_status_impl(
-        agent_repository_id=1,
-        status="rejected",
-        user_id="admin_user",
-        tenant_id="tenant_a",
-    )
-
-    assert result["status"] == "rejected"
-    ars.create_repository_review_notification.assert_called_once_with(
-        resource_type=RESOURCE_TYPE_AGENT_REPOSITORY,
-        review_status="rejected",
-        receiver_user_id="other_user",
-        details={
-            "name": "Agent One",
-            "agent_repository_id": 1,
-            "agent_id": 10,
-        },
-        tenant_id="tenant_a",
-        unique_id=1,
-        created_by="admin_user",
-    )
-    ars.deactivate_notifications.assert_called_once_with(
-        event_type=EVENT_TYPE_REPOSITORY_REVIEW_PENDING,
-        resource_type=RESOURCE_TYPE_AGENT_REPOSITORY,
-        unique_id=1,
-        updated_by="admin_user",
-    )
+    record = _repository_record(status="pending_review")
+    deps["get_by_id"].return_value = record
+    service = types.ModuleType("management.services.repository.reviews")
+    service.save_submission = MagicMock(return_value={"review_id": "41", "status": "pending_review"})
+    service.decide_legacy_review = MagicMock(return_value={"review_id": "41", "status": "approved"})
+    with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
+        result = ars.update_agent_repository_status_impl(agent_repository_id=1, status="rejected", user_id="user_a", tenant_id="tenant_a")
+    assert result["review_id"] == "41"
+    deps["update_status"].assert_not_called()
+    deps["reset_status"].assert_not_called()
+    service.decide_legacy_review.assert_called_once()
+    assert service.decide_legacy_review.call_args.args[0:2] == ("agent", 1)
 
 
 def test_update_status_admin_review_tenant_mismatch(mock_status_update_deps):
@@ -1506,77 +1650,55 @@ def test_update_status_user_role_rejected(mock_status_update_deps):
 
 def test_update_status_same_status_noop(mock_status_update_deps):
     deps = mock_status_update_deps
+    deps["get_user_role"].return_value = {"user_role": "ADMIN"}
     record = _repository_record(status="shared")
-    deps["get_by_id"].side_effect = [record, record]
-    deps["update_status"].return_value = 1
-
-    result = ars.update_agent_repository_status_impl(
-        agent_repository_id=1,
-        status="shared",
-        user_id="any_user",
-        tenant_id="tenant_a",
-    )
-
-    assert result["status"] == "shared"
-    deps["get_user_role"].assert_not_called()
-    deps["update_status"].assert_called_once_with(
-        repository_id=1,
-        status="shared",
-        user_id="any_user",
-        filter_publisher_tenant_id="tenant_a",
-        publisher_tenant_id=None,
-        publisher_user_id=None,
-        submitted_by=None,
-        content=None,
-    )
-    deps["reset_status"].assert_called_once_with(
-        agent_repository_id=1,
-        agent_id=10,
-        status="shared",
-        publisher_tenant_id="tenant_a",
-    )
+    deps["get_by_id"].return_value = record
+    service = types.ModuleType("management.services.repository.reviews")
+    service.save_submission = MagicMock(return_value={"review_id": "41", "status": "pending_review"})
+    service.decide_legacy_review = MagicMock(return_value={"review_id": "41", "status": "approved"})
+    with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
+        result = ars.update_agent_repository_status_impl(agent_repository_id=1, status="shared", user_id="user_a", tenant_id="tenant_a")
+    assert result["review_id"] == "41"
+    deps["update_status"].assert_not_called()
+    deps["reset_status"].assert_not_called()
+    service.decide_legacy_review.assert_called_once()
+    assert service.decide_legacy_review.call_args.args[0:2] == ("agent", 1)
 
 
 def test_update_status_uses_official_fallback_listing(mock_status_update_deps):
     deps = mock_status_update_deps
-    official_record = _repository_record(
-        status="shared",
-        publisher_tenant_id=ars.SYSTEM_TENANT_ID,
-    )
-    deps["get_by_id"].side_effect = [None, official_record, official_record]
-    deps["update_status"].return_value = 1
-
-    result = ars.update_agent_repository_status_impl(
-        agent_repository_id=1,
-        status="shared",
-        user_id="su_user",
-        tenant_id="tenant_a",
-    )
-
-    assert result["status"] == "shared"
-    assert deps["get_by_id"].call_args_list == [
-        call(1, "tenant_a"),
-        call(1, ars.SYSTEM_TENANT_ID),
-        call(1, "tenant_a"),
-    ]
+    deps["get_user_role"].return_value = {"user_role": "SU"}
+    record = _repository_record(status="shared")
+    deps["get_by_id"].return_value = record
+    service = types.ModuleType("management.services.repository.reviews")
+    service.save_submission = MagicMock(return_value={"review_id": "41", "status": "pending_review"})
+    service.decide_legacy_review = MagicMock(return_value={"review_id": "41", "status": "approved"})
+    with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
+        result = ars.update_agent_repository_status_impl(agent_repository_id=1, status="shared", user_id="user_a", tenant_id="tenant_a")
+    assert result["review_id"] == "41"
+    deps["update_status"].assert_not_called()
+    deps["reset_status"].assert_not_called()
+    service.decide_legacy_review.assert_called_once()
+    assert service.decide_legacy_review.call_args.args[0:2] == ("agent", 1)
 
 
 def test_check_repository_import_precheck_rejects_snapshotless_listing():
     record = _repository_record(agent_repository_id=42, status="shared")
 
-    with patch.object(ars, "get_agent_repository_by_id", return_value=record):
+    with patch_import_object_context(ars, "get_agent_repository_by_id", return_value=record):
         with pytest.raises(ValueError, match="Repository listing has no agent snapshot"):
             ars.check_repository_import_precheck_impl(42, "tenant_a")
 
 
 @pytest.mark.asyncio
 async def test_import_agent_from_repository_rejects_missing_listing():
-    with patch.object(ars, "get_agent_repository_by_id", return_value=None):
+    with patch_import_object_context(ars, "get_agent_repository_by_id", return_value=None):
         with pytest.raises(ValueError, match="Repository listing not found"):
             await ars.import_agent_from_repository_impl(
                 agent_repository_id=42,
                 tenant_id="tenant_a",
                 authorization="Bearer token",
+            user_id="user_a",
             )
 
 
@@ -1584,19 +1706,20 @@ async def test_import_agent_from_repository_rejects_missing_listing():
 async def test_import_agent_from_repository_rejects_snapshotless_listing():
     record = _repository_record(agent_repository_id=42, status="shared")
 
-    with patch.object(ars, "get_agent_repository_by_id", return_value=record):
+    with patch_import_object_context(ars, "get_agent_repository_by_id", return_value=record):
         with pytest.raises(ValueError, match="Repository listing has no agent snapshot"):
             await ars.import_agent_from_repository_impl(
                 agent_repository_id=42,
                 tenant_id="tenant_a",
                 authorization="Bearer token",
+            user_id="user_a",
             )
 
 
 def test_list_official_agent_management_marks_records_as_official():
     records = [_repository_record(agent_repository_id=42, status="shared")]
 
-    with patch.object(ars, "list_agent_repository_summaries", return_value=records) as mock_list:
+    with patch_import_object_context(ars, "list_agent_repository_summaries", return_value=records) as mock_list:
         result = ars.list_official_agent_management_impl()
 
     mock_list.assert_called_once_with(
@@ -1630,9 +1753,9 @@ def test_delete_official_agent_removes_bundle_sources_and_listing(tmp_path):
         "agent_info_json": {"agent_info": {"10": {}, "child": {}, "11": {}}},
     }
 
-    with patch("consts.const.OFFICIAL_AGENTS_PATH", str(tmp_path)), patch.object(
+    with patch("contracts.constants.environment.OFFICIAL_AGENTS_PATH", str(tmp_path)), patch_import_object_context(
         ars, "get_agent_repository_by_id", return_value=record
-    ), patch.object(ars, "delete_agent_by_id") as mock_delete_agent, patch.object(
+    ), patch_import_object_context(ars, "delete_agent_by_id") as mock_delete_agent, patch_import_object_context(
         ars, "soft_delete_agent_repository_record", return_value=1
     ) as mock_soft_delete:
         result = ars.delete_official_agent_impl(42, "su_user")
@@ -1654,7 +1777,7 @@ def test_delete_official_agent_removes_bundle_sources_and_listing(tmp_path):
 
 
 def test_delete_official_agent_rejects_missing_listing():
-    with patch.object(ars, "get_agent_repository_by_id", return_value=None):
+    with patch_import_object_context(ars, "get_agent_repository_by_id", return_value=None):
         with pytest.raises(ValueError, match="Official agent repository listing not found"):
             ars.delete_official_agent_impl(42, "su_user")
 
@@ -1669,7 +1792,7 @@ def test_delete_official_agent_rejects_invalid_bundle_name(name):
         "name": name,
     }
 
-    with patch.object(ars, "get_agent_repository_by_id", return_value=record):
+    with patch_import_object_context(ars, "get_agent_repository_by_id", return_value=record):
         with pytest.raises(ValueError, match="Official agent bundle name is invalid"):
             ars.delete_official_agent_impl(42, "su_user")
 
@@ -1683,9 +1806,9 @@ def test_delete_official_agent_rejects_already_deleted_listing(tmp_path):
         "name": "medical-assistant",
     }
 
-    with patch("consts.const.OFFICIAL_AGENTS_PATH", str(tmp_path)), patch.object(
+    with patch("contracts.constants.environment.OFFICIAL_AGENTS_PATH", str(tmp_path)), patch_import_object_context(
         ars, "get_agent_repository_by_id", return_value=record
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "soft_delete_agent_repository_record", return_value=0
     ):
         with pytest.raises(ValueError, match="Official agent repository listing was already deleted"):
@@ -1705,7 +1828,7 @@ def test_list_repository_listings_includes_submitted_by():
         }
     ]
 
-    with patch.object(ars, "list_agent_repository_summaries", return_value=records):
+    with patch_import_object_context(ars, "list_agent_repository_summaries", return_value=records):
         result = ars.list_agent_repository_listings_impl(
             "tenant_a",
             status="pending_review",
@@ -1721,7 +1844,7 @@ def test_get_agent_repository_listing_detail_impl_scopes_by_tenant():
         **_repository_record(agent_repository_id=42),
         "agent_info_json": {
             "agent_id": 10,
-            "agent_info": {"10": {"model_name": "gpt", "duty_prompt": "help", "tools": []}},
+            "agent_info": {"10": {"model_name": "gpt", "prompt": "help", "tools": []}},
             "mcp_info": [],
         },
         "icon_url": None,
@@ -1731,7 +1854,7 @@ def test_get_agent_repository_listing_detail_impl_scopes_by_tenant():
         "create_time": None,
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_agent_repository_by_id",
         return_value=record,
@@ -1744,7 +1867,7 @@ def test_get_agent_repository_listing_detail_impl_scopes_by_tenant():
 
 
 def test_get_agent_repository_listing_detail_impl_not_found_for_other_tenant():
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_agent_repository_by_id",
         return_value=None,
@@ -1754,7 +1877,7 @@ def test_get_agent_repository_listing_detail_impl_not_found_for_other_tenant():
 
 
 def test_resolve_submitter_email_uses_user_tenant_email():
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_user_tenant_by_user_id",
         return_value={"user_email": "  dev@example.com "},
@@ -1810,19 +1933,19 @@ async def test_build_repository_data_from_agent_merges_card_fields():
         "tags": [" 数据 ", "数据", "自定义标签"],
         "downloads": 10,
     }
-    with patch.object(
+    with patch_import_object_context(
         ars, "search_agent_info_by_agent_id", return_value={"name": "agent_one", "author": "author@example.com"}
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_validate_create_listing_permission"
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_build_agent_info_json", new_callable=AsyncMock, return_value={
             "agent_id": 1,
             "agent_info": {"1": {"agent_id": 1}},
             "mcp_info": [],
         }
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "search_version_by_version_no", return_value={"version_name": "v1"}
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_resolve_submitter_email", return_value="submitter@example.com"
     ):
         repository_data = await ars._build_repository_data_from_agent(
@@ -1849,15 +1972,15 @@ async def test_build_repository_data_from_agent_computes_tool_count():
         },
         "mcp_info": [],
     }
-    with patch.object(
+    with patch_import_object_context(
         ars, "search_agent_info_by_agent_id", return_value={"name": "agent_one", "author": "author@example.com"}
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_validate_create_listing_permission"
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_build_agent_info_json", new_callable=AsyncMock, return_value=agent_info_json
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "search_version_by_version_no", return_value={"version_name": "v1"}
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_resolve_submitter_email", return_value="submitter@example.com"
     ):
         repository_data = await ars._build_repository_data_from_agent(
@@ -1877,15 +2000,15 @@ async def test_build_repository_data_from_agent_card_fields_override_tool_count(
         "agent_info": {"1": {"agent_id": 1, "tools": [{"name": "tool_a"}]}},
         "mcp_info": [],
     }
-    with patch.object(
+    with patch_import_object_context(
         ars, "search_agent_info_by_agent_id", return_value={"name": "agent_one", "author": "author@example.com"}
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_validate_create_listing_permission"
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_build_agent_info_json", new_callable=AsyncMock, return_value=agent_info_json
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "search_version_by_version_no", return_value={"version_name": "v1"}
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_resolve_submitter_email", return_value="submitter@example.com"
     ):
         repository_data = await ars._build_repository_data_from_agent(
@@ -1901,19 +2024,19 @@ async def test_build_repository_data_from_agent_card_fields_override_tool_count(
 
 @pytest.mark.asyncio
 async def test_build_repository_data_from_agent_sets_submitted_by():
-    with patch.object(
+    with patch_import_object_context(
         ars, "search_agent_info_by_agent_id", return_value={"name": "agent_one", "author": "author@example.com"}
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_validate_create_listing_permission"
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_build_agent_info_json", new_callable=AsyncMock, return_value={
             "agent_id": 1,
             "agent_info": {"1": {"agent_id": 1}},
             "mcp_info": [],
         }
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "search_version_by_version_no", return_value={"version_name": "v1"}
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_resolve_submitter_email", return_value="submitter@example.com"
     ):
         repository_data = await ars._build_repository_data_from_agent(
@@ -1929,209 +2052,59 @@ async def test_build_repository_data_from_agent_sets_submitted_by():
 
 @pytest.mark.asyncio
 async def test_create_agent_repository_listing_impl_success():
-    agent_info_json = {
-        "agent_id": 1,
-        "agent_info": {"1": {"agent_id": 1, "name": "agent_one"}},
-        "mcp_info": [],
-        "skills": None,
-    }
-    with patch.object(
-        ars, "_build_repository_data_from_agent", new_callable=AsyncMock
-    ) as mock_build_data, patch.object(
-        ars, "get_agent_repository_by_agent_id"
-    ) as mock_get_by_agent_id, patch.object(
+    service = types.ModuleType("management.services.repository.reviews")
+    service.save_submission = MagicMock(return_value={"review_id": "41", "repository_id": None})
+    payload = {"agent_id": 1, "version_no": 1, "name": "frozen", "status": "pending_review",
+               "agent_info_json": {"agent_id": 1, "agent_info": {}, "mcp_info": []}}
+    with patch.dict(sys.modules, {"management.services.repository.reviews": service}), patch_import_object_context(
+        ars, "_build_repository_data_from_agent", new_callable=AsyncMock, return_value=payload
+    ), patch_import_object_context(ars, "get_user_tenant_by_user_id", return_value={"user_role": "ADMIN"}), patch_import_object_context(
         ars, "insert_agent_repository_record"
-    ) as mock_insert, patch.object(
-        ars, "get_agent_repository_by_id"
-    ) as mock_get_by_id, patch.object(
-        ars, "reset_agent_repository_status"
-    ) as mock_reset_status:
-        mock_build_data.return_value = {
-            "agent_id": 1,
-            "version_no": 1,
-            "name": "agent_one",
-            "agent_info_json": agent_info_json,
-            "status": "pending_review",
-            "icon_url": None,
-            "tags": ["营销"],
-        }
-        mock_get_by_agent_id.return_value = None
-        mock_insert.return_value = 42
-        mock_get_by_id.return_value = {
-            "agent_repository_id": 42,
-            "agent_id": 1,
-            "name": "agent_one",
-            "display_name": "Agent One",
-            "content": "please review",
-            "agent_info_json": agent_info_json,
-            "version_no": 1,
-            "status": "pending_review",
-            "tags": [],
-        }
-
-        result = await ars.create_agent_repository_listing_impl(
-            agent_id=1,
-            tenant_id="tenant_a",
-            user_id="user_a",
-            version_no=1,
-        )
-
-    assert result["agent_repository_id"] == 42
-    assert result["agent_info_json"] == agent_info_json
-    assert result["is_updated"] is False
-    mock_insert.assert_called_once()
-    mock_get_by_agent_id.assert_called_once_with(
-        1,
-        1,
-        publisher_tenant_id="tenant_a",
-    )
-    mock_reset_status.assert_has_calls(
-        _pending_review_reset_calls(agent_repository_id=42, agent_id=1)
-    )
-    ars.create_repository_pending_review_notification.assert_called_once_with(
-        resource_type=RESOURCE_TYPE_AGENT_REPOSITORY,
-        tenant_id="tenant_a",
-        unique_id=42,
-        details={
-            "name": "Agent One",
-            "agent_repository_id": 42,
-            "agent_id": 1,
-            "content": "please review",
-        },
-        created_by="user_a",
-    )
+    ) as insert, patch_import_object_context(ars, "update_agent_repository_by_id") as update:
+        result = await ars.create_agent_repository_listing_impl(1, "tenant_a", "user_a", 1)
+    assert result == {"review_id": "41", "repository_id": None}
+    insert.assert_not_called()
+    update.assert_not_called()
+    assert service.save_submission.call_args.kwargs["version_no"] == 1
+    assert service.save_submission.call_args.args[5]["agent_info_json"] == payload["agent_info_json"]
 
 
 @pytest.mark.asyncio
 async def test_create_agent_repository_listing_impl_updates_existing():
-    agent_info_json = {
-        "agent_id": 1,
-        "agent_info": {"1": {"agent_id": 1, "name": "agent_one"}},
-        "mcp_info": [],
-        "skills": None,
-    }
-    with patch.object(
-        ars, "_build_repository_data_from_agent", new_callable=AsyncMock
-    ) as mock_build_data, patch.object(
-        ars, "get_agent_repository_by_agent_id"
-    ) as mock_get_by_agent_id, patch.object(
-        ars, "update_agent_repository_by_id"
-    ) as mock_update_by_id, patch.object(
-        ars, "get_agent_repository_by_id"
-    ) as mock_get_by_id, patch.object(
-        ars, "reset_agent_repository_status"
-    ) as mock_reset_status:
-        mock_build_data.return_value = {
-            "agent_id": 1,
-            "version_no": 2,
-            "name": "agent_one",
-            "agent_info_json": agent_info_json,
-            "status": "pending_review",
-            "icon_url": None,
-            "tags": ["营销"],
-            "tool_count": 3,
-        }
-        mock_get_by_agent_id.return_value = {"agent_repository_id": 42}
-        mock_update_by_id.return_value = 1
-        mock_get_by_id.return_value = {
-            "agent_repository_id": 42,
-            "agent_id": 1,
-            "name": "agent_one",
-            "agent_info_json": agent_info_json,
-            "version_no": 2,
-            "status": "pending_review",
-            "tags": [],
-        }
-
-        result = await ars.create_agent_repository_listing_impl(
-            agent_id=1,
-            tenant_id="tenant_a",
-            user_id="user_a",
-            version_no=2,
-        )
-
-    assert result["agent_repository_id"] == 42
-    assert result["is_updated"] is True
-    mock_get_by_agent_id.assert_called_once_with(
-        1,
-        2,
-        publisher_tenant_id="tenant_a",
-    )
-    mock_update_by_id.assert_called_once_with(
-        repository_id=42,
-        publisher_tenant_id="tenant_a",
-        user_id="user_a",
-        updates={
-            "status": "pending_review",
-            "content": "",
-            "icon_url": None,
-            "tags": ["营销"],
-            "tool_count": 3,
-        },
-    )
-    mock_reset_status.assert_has_calls(
-        _pending_review_reset_calls(agent_repository_id=42, agent_id=1)
-    )
+    service = types.ModuleType("management.services.repository.reviews")
+    service.save_submission = MagicMock(return_value={"review_id": "41", "repository_id": None})
+    payload = {"agent_id": 1, "version_no": 1, "name": "frozen", "status": "pending_review",
+               "agent_info_json": {"agent_id": 1, "agent_info": {}, "mcp_info": []}}
+    with patch.dict(sys.modules, {"management.services.repository.reviews": service}), patch_import_object_context(
+        ars, "_build_repository_data_from_agent", new_callable=AsyncMock, return_value=payload
+    ), patch_import_object_context(ars, "get_user_tenant_by_user_id", return_value={"user_role": "ADMIN"}), patch_import_object_context(
+        ars, "insert_agent_repository_record"
+    ) as insert, patch_import_object_context(ars, "update_agent_repository_by_id") as update:
+        result = await ars.create_agent_repository_listing_impl(1, "tenant_a", "user_a", 1)
+    assert result == {"review_id": "41", "repository_id": None}
+    insert.assert_not_called()
+    update.assert_not_called()
+    assert service.save_submission.call_args.kwargs["version_no"] == 1
+    assert service.save_submission.call_args.args[5]["agent_info_json"] == payload["agent_info_json"]
 
 
 @pytest.mark.asyncio
 async def test_create_agent_repository_listing_impl_accepts_draft_version():
-    agent_info_json = {
-        "agent_id": 1,
-        "agent_info": {"1": {"agent_id": 1, "name": "agent_one"}},
-        "mcp_info": [],
-        "skills": None,
-    }
-    with patch.object(
-        ars, "_build_repository_data_from_agent", new_callable=AsyncMock
-    ) as mock_build_data, patch.object(
-        ars, "get_agent_repository_by_agent_id"
-    ) as mock_get_by_agent_id, patch.object(
+    service = types.ModuleType("management.services.repository.reviews")
+    service.save_submission = MagicMock(return_value={"review_id": "41", "repository_id": None})
+    payload = {"agent_id": 1, "version_no": 0, "name": "frozen", "status": "pending_review",
+               "agent_info_json": {"agent_id": 1, "agent_info": {}, "mcp_info": []}}
+    with patch.dict(sys.modules, {"management.services.repository.reviews": service}), patch_import_object_context(
+        ars, "_build_repository_data_from_agent", new_callable=AsyncMock, return_value=payload
+    ), patch_import_object_context(ars, "get_user_tenant_by_user_id", return_value={"user_role": "ADMIN"}), patch_import_object_context(
         ars, "insert_agent_repository_record"
-    ) as mock_insert, patch.object(
-        ars, "get_agent_repository_by_id"
-    ) as mock_get_by_id, patch.object(
-        ars, "reset_agent_repository_status"
-    ) as mock_reset_status:
-        mock_build_data.return_value = {
-            "agent_id": 1,
-            "version_no": 0,
-            "name": "agent_one",
-            "agent_info_json": agent_info_json,
-            "status": "pending_review",
-            "icon_url": None,
-            "tags": ["营销"],
-        }
-        mock_get_by_agent_id.return_value = None
-        mock_insert.return_value = 42
-        mock_get_by_id.return_value = {
-            "agent_repository_id": 42,
-            "agent_id": 1,
-            "name": "agent_one",
-            "agent_info_json": agent_info_json,
-            "version_no": 0,
-            "status": "pending_review",
-            "tags": [],
-        }
-
-        result = await ars.create_agent_repository_listing_impl(
-            agent_id=1,
-            tenant_id="tenant_a",
-            user_id="user_a",
-            version_no=0,
-        )
-
-    assert result["agent_repository_id"] == 42
-    assert result["version_no"] == 0
-    mock_build_data.assert_awaited_once_with(1, "tenant_a", "user_a", 0, card_fields=None)
-    mock_get_by_agent_id.assert_called_once_with(
-        1,
-        0,
-        publisher_tenant_id="tenant_a",
-    )
-    mock_reset_status.assert_has_calls(
-        _pending_review_reset_calls(agent_repository_id=42, agent_id=1)
-    )
+    ) as insert, patch_import_object_context(ars, "update_agent_repository_by_id") as update:
+        result = await ars.create_agent_repository_listing_impl(1, "tenant_a", "user_a", 0)
+    assert result == {"review_id": "41", "repository_id": None}
+    insert.assert_not_called()
+    update.assert_not_called()
+    assert service.save_submission.call_args.kwargs["version_no"] == 0
+    assert service.save_submission.call_args.args[5]["agent_info_json"] == payload["agent_info_json"]
 
 
 @pytest.mark.asyncio
@@ -2146,7 +2119,7 @@ async def test_create_agent_repository_listing_impl_rejects_negative_version():
 
 
 def test_validate_create_listing_permission_admin():
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_user_tenant_by_user_id",
         return_value={"user_role": "ADMIN", "user_email": "admin@example.com"},
@@ -2158,7 +2131,7 @@ def test_validate_create_listing_permission_admin():
 
 
 def test_validate_create_listing_permission_dev_matching_created_by():
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_user_tenant_by_user_id",
         return_value={"user_role": "DEV"},
@@ -2170,7 +2143,7 @@ def test_validate_create_listing_permission_dev_matching_created_by():
 
 
 def test_validate_create_listing_permission_dev_mismatch():
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_user_tenant_by_user_id",
         return_value={"user_role": "DEV"},
@@ -2183,7 +2156,7 @@ def test_validate_create_listing_permission_dev_mismatch():
 
 
 def test_validate_create_listing_permission_user_rejected():
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_user_tenant_by_user_id",
         return_value={"user_role": "USER", "user_email": "user@example.com"},
@@ -2196,7 +2169,7 @@ def test_validate_create_listing_permission_user_rejected():
 
 
 def test_validate_create_listing_permission_su_rejected():
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_user_tenant_by_user_id",
         return_value={"user_role": "SU", "user_email": "su@example.com"},
@@ -2210,18 +2183,18 @@ def test_validate_create_listing_permission_su_rejected():
 
 @pytest.mark.asyncio
 async def test_create_listing_impl_rejects_unauthorized_before_export():
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_user_tenant_by_user_id",
         return_value={"user_role": "USER", "user_email": "user@example.com"},
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "search_agent_info_by_agent_id",
         return_value={
             "name": "agent_one",
             "author": "user@example.com",
         },
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "_build_agent_info_json", new_callable=AsyncMock
     ) as mock_build_json:
         with pytest.raises(UnauthorizedError, match="not authorized"):
@@ -2287,7 +2260,7 @@ async def test_build_repository_data_from_agent_includes_skills():
         "version_name": "v1.0"
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_user_tenant_by_user_id",
         return_value={"user_role": "ADMIN", "user_email": "admin@example.com"},
@@ -2347,7 +2320,7 @@ async def test_build_repository_data_from_agent_allows_asset_owner_sub_agent():
         "version_name": "v1.0"
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_user_tenant_by_user_id",
         return_value={"user_role": "ADMIN", "user_email": "admin@example.com"},
@@ -2371,9 +2344,9 @@ def test_list_repository_listings_includes_tool_count():
         }
     ]
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_agent_repository_summaries", return_value=records
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "sum_agent_repository_downloads_by_agent_ids",
         return_value={10: 0},
@@ -2386,9 +2359,9 @@ def test_list_repository_listings_includes_tool_count():
 def test_list_repository_listings_defaults_null_tool_count_to_zero():
     records = [_repository_record(agent_repository_id=1, agent_id=10, status="shared")]
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_agent_repository_summaries", return_value=records
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "sum_agent_repository_downloads_by_agent_ids",
         return_value={10: 0},
@@ -2406,9 +2379,9 @@ def test_list_repository_listings_returns_agent_level_download_totals():
         }
     ]
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_agent_repository_summaries", return_value=records
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "sum_agent_repository_downloads_by_agent_ids",
         return_value={10: 7},
@@ -2419,12 +2392,36 @@ def test_list_repository_listings_returns_agent_level_download_totals():
     assert result["items"][0]["downloads"] == 7
 
 
+def test_list_repository_listings_sorts_by_displayed_copies_before_pagination():
+    records = [
+        _repository_record(agent_repository_id=1, agent_id=10),
+        _repository_record(agent_repository_id=2, agent_id=20),
+        _repository_record(agent_repository_id=3, agent_id=30),
+        _repository_record(agent_repository_id=4, agent_id=40),
+    ]
+
+    with patch_import_object_context(
+        ars, "list_agent_repository_summaries", return_value=records
+    ), patch_import_object_context(
+        ars, "sum_agent_repository_downloads_by_agent_ids", return_value={20: 7, 30: 7}
+    ):
+        first_page = ars.list_agent_repository_listings_impl(
+            "tenant_a", status="shared", page_size=2, sort_by_downloads=True
+        )
+        second_page = ars.list_agent_repository_listings_impl(
+            "tenant_a", status="shared", page=2, page_size=2, sort_by_downloads=True
+        )
+
+    assert [(item["agent_id"], item["downloads"]) for item in first_page["items"]] == [(30, 7), (20, 7)]
+    assert [(item["agent_id"], item["downloads"]) for item in second_page["items"]] == [(40, 0), (10, 0)]
+
+
 def test_get_agent_repository_listing_detail_returns_agent_level_downloads():
     record = {
         **_repository_record(agent_repository_id=42, agent_id=10),
         "agent_info_json": {
             "agent_id": 10,
-            "agent_info": {"10": {"model_name": "gpt", "duty_prompt": "help", "tools": []}},
+            "agent_info": {"10": {"model_name": "gpt", "prompt": "help", "tools": []}},
             "mcp_info": [],
         },
         "icon_url": None,
@@ -2433,11 +2430,11 @@ def test_get_agent_repository_listing_detail_returns_agent_level_downloads():
         "create_time": None,
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_agent_repository_by_id",
         return_value=record,
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "sum_agent_repository_downloads_by_agent_ids",
         return_value={10: 9},
@@ -2453,13 +2450,13 @@ async def test_list_my_editable_agents_includes_agent_level_downloads():
     agents = [_list_all_agent_record(agent_id=1, permission="EDIT")]
     meta_by_id = {1: _mine_metadata_record(agent_id=1, created_by="user_a")}
 
-    with patch.object(
+    with patch_import_object_context(
         ars, "list_all_agent_info_impl", new_callable=AsyncMock, return_value=agents
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "fetch_draft_agent_mine_metadata", return_value=meta_by_id
-    ), patch.object(
+    ), patch_import_object_context(
         ars, "list_agent_repository_by_agent_ids", return_value=[]
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "sum_agent_repository_downloads_by_agent_ids",
         return_value={1: 12},
@@ -2489,21 +2486,21 @@ async def test_check_repository_import_precheck_loads_official_bundle_from_fallb
     precheck = MagicMock()
     precheck.model_dump.return_value = {"agent_repository_id": 42, "has_abnormal": False}
 
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_agent_repository_by_id",
         side_effect=[None, record],
     ) as get_record:
-        with patch(
-            "services.official_agent_service._load_bundle",
+        with patch_import_context(
+            "management.services.repository.agent.official._load_bundle",
             return_value=bundle,
         ) as load_bundle:
-            with patch.object(
+            with patch_import_object_context(
                 ars,
                 "build_repository_import_precheck",
                 return_value=precheck,
             ) as build_precheck:
-                result = ars.check_repository_import_precheck_impl(42, "tenant_a")
+                result = ars.check_repository_import_precheck_impl(42, "tenant_a", language="en")
 
     assert result == {"agent_repository_id": 42, "has_abnormal": False}
     assert get_record.call_args_list == [
@@ -2517,6 +2514,7 @@ async def test_check_repository_import_precheck_loads_official_bundle_from_fallb
         snapshot=bundle,
         tenant_id="tenant_a",
         require_kb_embedding_model=True,
+        language="en",
     )
 
 
@@ -2530,8 +2528,8 @@ def test_check_repository_import_precheck_rejects_missing_official_bundle():
         "name": "missing-agent",
     }
 
-    with patch.object(ars, "get_agent_repository_by_id", side_effect=[None, record]):
-        with patch("services.official_agent_service._load_bundle", return_value=None):
+    with patch_import_object_context(ars, "get_agent_repository_by_id", side_effect=[None, record]):
+        with patch_import_context("management.services.repository.agent.official._load_bundle", return_value=None):
             with pytest.raises(ValueError, match="Official agent bundle not found: missing-agent"):
                 ars.check_repository_import_precheck_impl(42, "tenant_a")
 
@@ -2549,13 +2547,13 @@ async def test_import_agent_from_repository_installs_official_bundle_from_fallba
     }
     install_result = types.SimpleNamespace(status="success", message=None, agent_id=100)
 
-    with patch.object(ars, "get_agent_repository_by_id", side_effect=[None, record]) as get_record:
-        with patch(
-            "services.official_agent_service.install_official_agents",
+    with patch_import_object_context(ars, "get_agent_repository_by_id", side_effect=[None, record]) as get_record:
+        with patch_import_context(
+            "management.services.repository.agent.official.install_official_agents",
             new_callable=AsyncMock,
             return_value=[install_result],
         ) as install:
-            with patch.object(ars, "increment_agent_repository_downloads", return_value=1) as increment:
+            with patch_import_object_context(ars, "increment_agent_repository_downloads", return_value=1) as increment:
                 result = await ars.import_agent_from_repository_impl(
                     agent_repository_id=42,
                     tenant_id="tenant_a",
@@ -2564,6 +2562,7 @@ async def test_import_agent_from_repository_installs_official_bundle_from_fallba
                     model_ids={"language": 1},
                     embedding_model_ids={"embedding": 2},
                     skill_resolutions=[{"skill_name": "skill", "action": "reuse"}],
+                    language="en",
                 )
 
     assert result == {10: 100}
@@ -2580,6 +2579,7 @@ async def test_import_agent_from_repository_installs_official_bundle_from_fallba
         embedding_model_ids={"embedding": 2},
         skill_resolutions=[{"skill_name": "skill", "action": "reuse"}],
         knowledge_base_resolutions=None,
+        language="en",
     )
     increment.assert_called_once_with(42)
 
@@ -2606,18 +2606,19 @@ async def test_import_agent_from_repository_rejects_failed_official_install(
     }
     install_result = types.SimpleNamespace(status=status, message=message, agent_id=None)
 
-    with patch.object(ars, "get_agent_repository_by_id", side_effect=[None, record]):
-        with patch(
-            "services.official_agent_service.install_official_agents",
+    with patch_import_object_context(ars, "get_agent_repository_by_id", side_effect=[None, record]):
+        with patch_import_context(
+            "management.services.repository.agent.official.install_official_agents",
             new_callable=AsyncMock,
             return_value=[install_result],
         ):
-            with patch.object(ars, "increment_agent_repository_downloads") as increment:
+            with patch_import_object_context(ars, "increment_agent_repository_downloads") as increment:
                 with pytest.raises(ValueError, match=expected_message):
                     await ars.import_agent_from_repository_impl(
                         agent_repository_id=42,
                         tenant_id="tenant_a",
                         authorization="Bearer token",
+                    user_id="user_a",
                     )
 
     increment.assert_not_called()
@@ -2634,9 +2635,9 @@ async def test_import_agent_from_repository_rejects_empty_official_install_resul
         "name": "medical-assistant",
     }
 
-    with patch.object(ars, "get_agent_repository_by_id", side_effect=[None, record]):
-        with patch(
-            "services.official_agent_service.install_official_agents",
+    with patch_import_object_context(ars, "get_agent_repository_by_id", side_effect=[None, record]):
+        with patch_import_context(
+            "management.services.repository.agent.official.install_official_agents",
             new_callable=AsyncMock,
             return_value=[],
         ):
@@ -2645,6 +2646,7 @@ async def test_import_agent_from_repository_rejects_empty_official_install_resul
                     agent_repository_id=42,
                     tenant_id="tenant_a",
                     authorization="Bearer token",
+                user_id="user_a",
                 )
 
 
@@ -2661,17 +2663,18 @@ async def test_import_agent_from_repository_warns_when_official_download_increme
     }
     install_result = types.SimpleNamespace(status="success", message=None, agent_id=100)
 
-    with patch.object(ars, "get_agent_repository_by_id", side_effect=[None, record]):
-        with patch(
-            "services.official_agent_service.install_official_agents",
+    with patch_import_object_context(ars, "get_agent_repository_by_id", side_effect=[None, record]):
+        with patch_import_context(
+            "management.services.repository.agent.official.install_official_agents",
             new_callable=AsyncMock,
             return_value=[install_result],
         ):
-            with patch.object(ars, "increment_agent_repository_downloads", return_value=0):
+            with patch_import_object_context(ars, "increment_agent_repository_downloads", return_value=0):
                 result = await ars.import_agent_from_repository_impl(
                     agent_repository_id=42,
                     tenant_id="tenant_a",
                     authorization="Bearer token",
+                user_id="user_a",
                 )
 
     assert result == {10: 100}
@@ -2688,16 +2691,16 @@ async def test_import_agent_from_repository_increments_downloads():
         },
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_agent_repository_by_id",
         return_value=record,
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "import_agent_impl",
         new_callable=AsyncMock,
         return_value={1: 100},
-    ) as mock_import, patch.object(
+    ) as mock_import, patch_import_object_context(
         ars,
         "increment_agent_repository_downloads",
         return_value=1,
@@ -2706,9 +2709,13 @@ async def test_import_agent_from_repository_increments_downloads():
             agent_repository_id=42,
             tenant_id="tenant_a",
             authorization="Bearer token",
+            user_id="user_a",
         )
 
     mock_increment.assert_called_once_with(42)
+    identity = mock_import.call_args.args[1]
+    assert identity.user_id == "user_a"
+    assert identity.tenant_id == "tenant_a"
     assert mock_import.call_args.kwargs["resolve_name_conflicts"] is True
     assert result == {1: 100}
 
@@ -2719,10 +2726,10 @@ async def test_workbench_import_response_identifies_root_not_first_child():
         **_repository_record(agent_repository_id=42, agent_id=10, status="shared"),
         "agent_info_json": {"agent_id": 10, "agent_info": {"10": {"name": "root"}}, "mcp_info": []},
     }
-    with patch.object(ars, "get_agent_repository_by_id", return_value=record), \
-            patch.object(ars, "import_agent_impl", new_callable=AsyncMock, return_value={2: 102, 10: 110}), \
-            patch.object(ars, "increment_agent_repository_downloads", return_value=1):
-        result = await ars.import_agent_from_repository_impl(42, "tenant_a", "Bearer token", return_root_id=True)
+    with patch_import_object_context(ars, "get_agent_repository_by_id", return_value=record), \
+            patch_import_object_context(ars, "import_agent_impl", new_callable=AsyncMock, return_value={2: 102, 10: 110}), \
+            patch_import_object_context(ars, "increment_agent_repository_downloads", return_value=1):
+        result = await ars.import_agent_from_repository_impl(42, "tenant_a", "Bearer token", return_root_id=True, user_id="user_a")
     assert result == {"agent_id": 110}
 
 
@@ -2737,16 +2744,16 @@ async def test_import_agent_from_repository_skips_increment_on_import_failure():
         },
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_agent_repository_by_id",
         return_value=record,
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "import_agent_impl",
         new_callable=AsyncMock,
         side_effect=ValueError("import failed"),
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "increment_agent_repository_downloads",
     ) as mock_increment:
@@ -2755,6 +2762,7 @@ async def test_import_agent_from_repository_skips_increment_on_import_failure():
                 agent_repository_id=42,
                 tenant_id="tenant_a",
                 authorization="Bearer token",
+            user_id="user_a",
             )
 
     mock_increment.assert_not_called()
@@ -2773,19 +2781,19 @@ async def test_import_agent_from_repository_passes_skill_resolutions():
     }
 
     skill_resolutions = [
-        {"skill_name": "test_skill", "action": "rename", "new_name": "test_skill 副本"}
+        {"skill_name": "test_skill", "action": "rename", "new_name": "test_skill Copy"}
     ]
 
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_agent_repository_by_id",
         return_value=record,
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "import_agent_with_skills_impl",
         new_callable=AsyncMock,
         return_value={10: 100},
-    ) as mock_import, patch.object(
+    ) as mock_import, patch_import_object_context(
         ars,
         "increment_agent_repository_downloads",
         return_value=1,
@@ -2795,12 +2803,18 @@ async def test_import_agent_from_repository_passes_skill_resolutions():
             tenant_id="tenant_a",
             authorization="Bearer token",
             skill_resolutions=skill_resolutions,
+            user_id="user_a",
+            language="en",
         )
 
     mock_import.assert_called_once()
+    identity = mock_import.call_args.args[2]
+    assert identity.user_id == "user_a"
+    assert identity.tenant_id == "tenant_a"
     call_kwargs = mock_import.call_args[1]
     assert call_kwargs["skill_resolutions"] == skill_resolutions
     assert call_kwargs["resolve_name_conflicts"] is True
+    assert call_kwargs["language"] == "en"
 
 
 @pytest.mark.asyncio
@@ -2815,16 +2829,16 @@ async def test_import_agent_from_repository_defaults_skill_resolutions_to_none()
         },
     }
 
-    with patch.object(
+    with patch_import_object_context(
         ars,
         "get_agent_repository_by_id",
         return_value=record,
-    ), patch.object(
+    ), patch_import_object_context(
         ars,
         "import_agent_with_skills_impl",
         new_callable=AsyncMock,
         return_value={10: 100},
-    ) as mock_import, patch.object(
+    ) as mock_import, patch_import_object_context(
         ars,
         "increment_agent_repository_downloads",
         return_value=1,
@@ -2833,8 +2847,35 @@ async def test_import_agent_from_repository_defaults_skill_resolutions_to_none()
             agent_repository_id=42,
             tenant_id="tenant_a",
             authorization="Bearer token",
+        user_id="user_a",
         )
 
     mock_import.assert_called_once()
     call_kwargs = mock_import.call_args[1]
     assert call_kwargs["skill_resolutions"] is None
+
+
+@pytest.fixture(autouse=True)
+def isolate_repository_transaction_boundary(monkeypatch):
+    """Service UT isolates the DB owner; transaction behavior has dedicated tests."""
+    from contextlib import nullcontext
+    import management.db.repository_transactions as transactions
+
+    monkeypatch.setattr(transactions, "repository_unit_of_work", lambda: nullcontext())
+    import management.services.repository.agent.publishing as publishing
+    monkeypatch.setattr(publishing, "repository_unit_of_work", lambda: nullcontext())
+
+
+@pytest.mark.parametrize("roles,expected", [(("ADMIN",), 2), (("DEV", "ADMIN"), 2), (("DEV",), 1)])
+def test_review_listing_uses_admin_role_membership(roles, expected):
+    rows = [
+        {**_repository_record(agent_repository_id=1, agent_id=10, status="pending_review"),
+         "submitted_user_id": "other"},
+        {**_repository_record(agent_repository_id=2, agent_id=20, status="pending_review"),
+         "submitted_user_id": "caller"},
+    ]
+    with patch_import_object_context(ars, "list_agent_repository_summaries", return_value=rows), \
+         patch_import_object_context(ars, "get_user_tenant_by_user_id", return_value={"roles": roles}), \
+         patch_import_object_context(ars, "sum_agent_repository_downloads_by_agent_ids", return_value={}):
+        result = ars.list_agent_repository_listings_impl("tenant_a", status="pending_review", user_id="caller")
+    assert len(result["items"]) == expected

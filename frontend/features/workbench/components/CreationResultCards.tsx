@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { useEffect, useState } from "react";
@@ -21,21 +23,24 @@ export function AgentCreationResultCard({
   agentId,
   name,
   description,
-  completed = true,
+  completed = false,
 }: {
   agentId: number;
   name?: string;
   description?: string;
   completed?: boolean;
 }) {
-  const { t } = useTranslation("common");
+  const { t, i18n } = useTranslation("common");
+  const locale = (i18n.resolvedLanguage || i18n.language).startsWith("en")
+    ? "en"
+    : "zh";
   const [agentDetails, setAgentDetails] = useState<{
     name: string;
     description?: string;
   } | null>(null);
 
   useEffect(() => {
-    if (name) return;
+    if (!completed || name) return;
     let cancelled = false;
     void searchAgentInfo(agentId, undefined, 0)
       .then((result) => {
@@ -51,7 +56,9 @@ export function AgentCreationResultCard({
     return () => {
       cancelled = true;
     };
-  }, [agentId, name]);
+  }, [agentId, name, completed]);
+
+  if (!completed) return null;
 
   const displayName =
     name ||
@@ -60,7 +67,8 @@ export function AgentCreationResultCard({
   const displayDescription = description || agentDetails?.description;
   return (
     <Link
-      href={`/agents?agent_id=${agentId}`}
+      data-slot="agent-creation-result"
+      href={`/${locale}/agents/${agentId}`}
       className="group my-4 block w-full min-w-0 overflow-hidden rounded-2xl border border-border bg-card shadow-sm transition-all hover:border-primary/45 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
     >
       <div className="flex items-start gap-3 p-4">
@@ -74,9 +82,7 @@ export function AgentCreationResultCard({
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700 dark:bg-sky-950 dark:text-sky-300">
               <CheckCircle2 className="size-3" aria-hidden="true" />
-              {completed
-                ? t("workbench.creation.agentDraftReady", "草稿已生成")
-                : t("workbench.creation.agentDraftSaved", "草稿已保存")}
+              {t("workbench.creation.agentDraftReady", "草稿已生成")}
             </span>
           </div>
           <h3 className="mt-1 truncate text-base font-semibold text-foreground">
@@ -109,7 +115,10 @@ export function SkillCreationResultCard({
   saved: boolean;
   onSave: (payload: SkillPayload) => Promise<void>;
 }) {
-  const { t } = useTranslation("common");
+  const { t, i18n } = useTranslation("common");
+  const locale = (i18n.resolvedLanguage || i18n.language).startsWith("en")
+    ? "en"
+    : "zh";
   const [saving, setSaving] = useState(false);
   const [lookup, setLookup] = useState<{
     name: string;
@@ -158,7 +167,7 @@ export function SkillCreationResultCard({
       <p className="my-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
         {t(
           "workbench.creation.invalidSkill",
-          "生成的 SKILL.md 缺少有效的 name 或 description，暂不能保存；请继续让智能体修正。"
+          "生成结果缺少有效的技能元数据，暂不能保存。请让智能体修正后重试。"
         )}
       </p>
     );
@@ -179,7 +188,7 @@ export function SkillCreationResultCard({
       </p>
       {isSaved ? (
         <Button asChild size="sm" variant="outline">
-          <Link href="/skill-space?tab=mine">
+          <Link href={`/${locale}/resource-space?tab=skill&view=mine`}>
             {t("workbench.creation.openSkills", "查看我的 Skills")}
           </Link>
         </Button>

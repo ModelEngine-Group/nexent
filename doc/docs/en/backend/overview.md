@@ -32,7 +32,6 @@ backend/
 │   ├── a2a_server_app.py        # A2A server APIs (publish local agents as A2A)
 │   ├── northbound_app.py / northbound_base_app.py / northbound_knowledge_app.py  # Northbound open APIs (/nb/v1, /nb/a2a)
 │   ├── skill_app.py             # Skill management and NL2Skill APIs
-│   ├── prompt_template_app.py   # Prompt template management APIs
 │   ├── agent_repository_app.py / skill_repository_app.py  # Agent/skill marketplace repository APIs
 │   ├── agent_evaluation_app.py / evaluation_set_app.py / evaluator_app.py  # Evaluation APIs
 │   ├── agent_automation_app.py  # Agent automation scheduled task APIs
@@ -82,11 +81,12 @@ backend/
 │   └── ...
 ├── consts/                       # Constants definition (const.py is the single source of environment variables / model.py)
 ├── prompts/                      # Prompt templates
-├── config_service.py             # Config service entry point
-├── runtime_service.py            # Runtime service entry point
-├── northbound_service.py         # Northbound open API service entry point (port 5013)
-├── data_process_service.py       # Data processing service entry point
-├── mcp_service.py                # MCP service entry point
+├── http/
+│   ├── gateway_service.py
+│   ├── config_service.py
+│   ├── runtime_service.py
+│   ├── data_process_service.py
+│   └── mcp_service.py
 └── pyproject.toml                # Python dependencies (managed with uv; install with uv sync)
 ```
 
@@ -181,14 +181,14 @@ File Upload → Temporary Storage → Data Processing → Agent → Response
 sequenceDiagram
     autonumber
     participant U as User
-    participant F as Frontend Next.js
+    participant F as React Web application
     participant A as App layer (apps)
     participant S as Service layer (services)
     participant G as Agent layer (agents) & SDK
     participant D as Data layer (database)
 
     U->>F: Initiates an operation or asks a question
-    F->>A: HTTP request (gateway prefix /api)
+    F->>A: Browser API request via Nginx and Gateway (/api)
     A->>A: Parameter validation, authentication, and tenant isolation
     A->>S: Invokes business logic
     S->>D: Reads/writes business data
@@ -223,16 +223,18 @@ sequenceDiagram
 ```bash
 cd backend
 uv sync --extra data-process --extra test
-uv pip install -e "../sdk[dev]"
 ```
 
 ### Service Startup
+
+Run these commands from the repository root.
 ```bash
-cd backend
-python data_process_service.py   # Data processing service
-python config_service.py         # Config service
-python runtime_service.py        # Runtime service
-python mcp_service.py            # MCP service
+export PYTHONPATH="$PWD/backend"
+python -m backend.http.gateway_service
+python -m backend.http.data_process_service   # Data processing service
+python -m backend.http.config_service         # Config service
+python -m backend.http.runtime_service        # Runtime service
+python -m backend.http.mcp_service            # MCP service
 ```
 
 ## Performance and Scalability

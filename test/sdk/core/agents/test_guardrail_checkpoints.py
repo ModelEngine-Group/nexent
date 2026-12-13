@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Deterministic scenarios for guardrail checkpoints ② (tool output) and ③ (tool input).
 
 Checkpoint ① intercepts a keyword the user types this turn, so ②/③ only fire when the
@@ -10,13 +11,12 @@ import types
 from unittest.mock import MagicMock
 
 import pytest
-from nexent.core.agents.agent_model import (
-    AgentVerificationConfig,
-    GuardrailConfig,
-    GuardrailRule,
-)
-from nexent.core.agents.core_agent import CoreAgent, NonterminalThoughtTurn, ToolInputBlockedError
-from nexent.core.agents.verification import VerificationController
+from nexent.core.agents.contracts.config import AgentVerificationConfig, GuardrailConfig, GuardrailRule
+from nexent.core.agents.cores.smolagents import core_agent
+from nexent.core.agents.cores.smolagents.core_agent import CoreAgent, NonterminalThoughtTurn, ToolInputBlockedError
+from nexent.consts.mcp_errors import MCPToolTimeoutError
+from nexent.core.agents.cores.smolagents.verification import VerificationController
+from nexent.monitor import phase_capture
 
 KEYWORD = "机密信息"
 PATTERN = KEYWORD
@@ -186,11 +186,7 @@ def test_guardrail_wrap_tools_no_engine_is_noop():
 
 import threading as _threading
 
-from nexent.core.agents.output_protocol import (
-    ModelOutputProtocolError,
-    ProtocolErrorReason,
-    RuntimeFinalAnswer,
-)
+from nexent.core.agents.cores.smolagents.output_protocol import ModelOutputProtocolError, ProtocolErrorReason, RuntimeFinalAnswer
 
 
 def _make_step_agent(rule, messages, model_output="ok"):
@@ -206,6 +202,7 @@ def _make_step_agent(rule, messages, model_output="ok"):
     """
     controller = _make_controller(rule)
     agent = object.__new__(CoreAgent)
+    agent.prompt_templates = {}
     agent.workspace_path = None
     agent.name = "test"
     agent.agent_name = "test"
@@ -327,6 +324,7 @@ def test_run_stream_silently_retries_invalid_action_then_returns_real_final_answ
     from smolagents.memory import FinalAnswerStep
 
     agent = object.__new__(CoreAgent)
+    agent.prompt_templates = {}
     agent.agent_name = "test"
     agent.name = "test"
     agent.observer = MagicMock()
@@ -373,7 +371,7 @@ def test_fault_injected_model_outputs_silently_repair_then_execute_explicit_fina
     rule = GuardrailRule(name="irrelevant", pattern="never-match", severity="block")
     agent = _make_step_agent(rule, messages=[_msg("user", "solve this")])
     responses = []
-    for content in ("<UNKNOWN/>", "bare answer", "<code>final_answer('42')</code>"):
+    for content in ("<tool_call>{}</tool_call>", "bare answer", "<final_answer>42</final_answer>"):
         response = MagicMock()
         response.content = content
         response.token_usage = None
@@ -415,8 +413,8 @@ def test_fault_injected_model_outputs_silently_repair_then_execute_explicit_fina
     assert results[-1].output == "42"
 
 
-def test_step_stream_checkpoint2_mask():
-    """Checkpoint ②: tool output with keyword → mask → observation redacted."""
+def test_step_stream_checkpoint2_mask(monkeypatch):
+    """Screen tool output before publishing it to history, observers or spans."""
     rule = GuardrailRule(name="pii", pattern="机密信息", severity="mask")
     agent = _make_step_agent(
         rule,
@@ -425,19 +423,43 @@ def test_step_stream_checkpoint2_mask():
     )
     code_output = MagicMock()
     code_output.output = "result: 机密信息 here"
-    code_output.logs = ""
+    code_output.logs = "printed: 机密信息\n"
     code_output.is_final_answer = True
     agent.python_executor.return_value = code_output
     agent.verification_controller.config.step_verification_enabled = False
     agent.verification_controller.config.final_verification_enabled = False
+    monitoring = MagicMock()
+    phase = MagicMock()
+    monkeypatch.setattr(core_agent, "get_monitoring_manager", lambda: monitoring)
+    monkeypatch.setattr(phase_capture, "trace_phase", lambda *args, **kwargs: phase)
     action_step = MagicMock()
-    try:
-        next(agent._step_stream(action_step))
-    except StopIteration:
-        pass
+    results = list(agent._step_stream(action_step))
     obs = str(action_step.observations)
     assert "机密信息" not in obs
     assert "***" in obs
+    monitoring.set_tool_output.assert_called_once()
+    output = monitoring.set_tool_output.call_args.args[0]
+    assert "printed: ***" in str(output) and "result: *** here" in str(output)
+    assert "机密信息" not in str(output)
+    phase.__enter__.return_value.set_output.assert_not_called()
+    assert "机密信息" not in str(agent.observer.add_message.call_args_list)
+    assert "机密信息" not in str(results[-1].output)
+
+
+def test_interpreter_span_keeps_guarded_failure_diagnostics_safe(monkeypatch):
+    """The trace must not attach an unscreened exception from the interpreter."""
+    rule = GuardrailRule(name="pii", pattern="机密信息", severity="mask")
+    agent = _make_step_agent(rule, messages=[_msg("user", "hello")], model_output="<code>print(1)</code>")
+    agent.verification_controller.config.step_verification_enabled = False
+    agent.python_executor.side_effect = RuntimeError("execution failed: 机密信息")
+    monitoring = MagicMock()
+    monkeypatch.setattr(core_agent, "get_monitoring_manager", lambda: monitoring)
+
+    with pytest.raises(core_agent.AgentExecutionError, match=r"execution failed: \*\*\*"):
+        list(agent._step_stream(MagicMock()))
+
+    assert monitoring.trace_tool_call.call_args.kwargs["safe_diagnostics"] is True
+    monitoring.set_tool_output.assert_not_called()
 
 
 def test_valid_action_resets_consecutive_protocol_errors():
@@ -549,7 +571,7 @@ def test_step_stream_checkpoint3_tool_input_blocked_error_isinstance_branch():
 def test_step_stream_generic_exec_error_raises_agent_execution_error():
     """Checkpoint ③: a non-block exec error (no pending_refusal, not ToolInputBlockedError)
     falls through the refusal guard and raises AgentExecutionError."""
-    from nexent.core.agents.core_agent import AgentExecutionError
+    from nexent.core.agents.cores.smolagents.core_agent import AgentExecutionError
     rule = GuardrailRule(name="pii", pattern="机密信息", severity="block")
     agent = _make_step_agent(
         rule, messages=[_msg("user", "hello")], model_output="<code>print(1)</code>",
@@ -563,10 +585,62 @@ def test_step_stream_generic_exec_error_raises_agent_execution_error():
     assert action_step.model_output != "exec boom"  # refusal path not taken
 
 
+def test_step_stream_wrapped_mcp_timeout_bypasses_agent_retry():
+    """A timeout wrapped by the local executor must escape as a non-retryable error."""
+    rule = GuardrailRule(name="pii", pattern="鏈哄瘑淇℃伅", severity="block")
+    agent = _make_step_agent(
+        rule, messages=[_msg("user", "hello")], model_output="<code>slow_tool()</code>",
+    )
+    agent.python_executor.side_effect = RuntimeError(
+        "Code execution failed: MCPToolTimeoutError: "
+        "MCP tool request timed out after 10 seconds"
+    )
+    agent.verification_controller.config.step_verification_enabled = False
+
+    stream = agent._step_stream(MagicMock())
+    with pytest.raises(MCPToolTimeoutError):
+        next(stream)
+
+
+def test_step_stream_generic_timeout_remains_agent_execution_error():
+    """A non-MCP executor timeout must not be reported as an MCP timeout."""
+    from nexent.core.agents.cores.smolagents.core_agent import AgentExecutionError
+
+    rule = GuardrailRule(name="pii", pattern="機密信息", severity="block")
+    agent = _make_step_agent(
+        rule, messages=[_msg("user", "hello")], model_output="<code>slow_code()</code>",
+    )
+    agent.python_executor.side_effect = TimeoutError("local code execution timed out")
+    agent.verification_controller.config.step_verification_enabled = False
+
+    stream = agent._step_stream(MagicMock())
+    with pytest.raises(AgentExecutionError):
+        next(stream)
+
+
+def test_step_stream_native_mcp_timeout_preserves_error_identity():
+    """A native MCP timeout is re-raised unchanged by the executor guard."""
+    rule = GuardrailRule(name="pii", pattern="机密信息", severity="block")
+    agent = _make_step_agent(
+        rule, messages=[_msg("user", "hello")], model_output="<code>slow_tool()</code>",
+    )
+    timeout_error = MCPToolTimeoutError(
+        "MCP tool request timed out after 10 seconds"
+    )
+    agent.python_executor.side_effect = timeout_error
+    agent.verification_controller.config.step_verification_enabled = False
+
+    stream = agent._step_stream(MagicMock())
+    with pytest.raises(MCPToolTimeoutError) as exc_info:
+        next(stream)
+
+    assert exc_info.value is timeout_error
+
+
 def test_step_stream_precheck_action_scope_blocking_raises_before_exec():
     """Checkpoint precheck: code_action with a dangerous term (os.system) fails the
     action_scope check (blocking) → AgentExecutionError raised before the tool runs."""
-    from nexent.core.agents.core_agent import AgentExecutionError
+    from nexent.core.agents.cores.smolagents.core_agent import AgentExecutionError
     rule = GuardrailRule(name="pii", pattern="机密信息", severity="block")
     agent = _make_step_agent(
         rule,
@@ -653,7 +727,7 @@ def test_guardrail_wrap_tools_handles_non_dict_container():
 def test_append_verification_feedback_sets_observations_when_empty():
     """_append_verification_feedback: when action_step.observations is empty,
     it is set (not appended) to the feedback string (the else branch)."""
-    from nexent.core.agents.verification import VerificationResult
+    from nexent.core.agents.cores.smolagents.verification import VerificationResult
     rule = GuardrailRule(name="pii", pattern="机密信息", severity="block")
     agent = _make_step_agent(rule, messages=[_msg("user", "hello")])
     result = MagicMock(spec=VerificationResult)
@@ -666,3 +740,14 @@ def test_append_verification_feedback_sets_observations_when_empty():
     agent._append_verification_feedback(action_step, result)
     assert action_step.observations  # set to a non-empty feedback string
     assert "fix it" in action_step.observations
+
+
+def test_execution_history_deduplicates_printed_return_and_preserves_mask():
+    rule = GuardrailRule(name="unmatched", pattern="never-match", severity="mask")
+    agent = _make_step_agent(rule, messages=[_msg("user", "hello")], model_output="<code>print(1)</code>")
+    agent.python_executor.return_value = types.SimpleNamespace(output="actual result", logs="actual result\n", is_final_answer=False)
+    agent.verification_controller.config.step_verification_enabled = False
+    action_step = types.SimpleNamespace(step_number=1)
+    list(agent._step_stream(action_step))
+    assert action_step.execution_fields == {"OUTPUT": "actual result\n"}
+    assert action_step.action_output == "actual result"

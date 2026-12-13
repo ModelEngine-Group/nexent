@@ -1,4 +1,9 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
+
+import { UserIdentity } from "@/components/auth/UserIdentity";
+import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
 
 import React, { useMemo, useState } from "react";
 import { App, Button, Table, Tag } from "antd";
@@ -20,7 +25,13 @@ function formatTime(value?: string | null): string {
   return new Date(value).toLocaleString();
 }
 
-export default function ApiKeyList({ tenantId }: { tenantId: string | null }) {
+export default function ApiKeyList({
+  tenantId,
+  readOnly = false,
+}: {
+  tenantId: string | null;
+  readOnly?: boolean;
+}) {
   const { t } = useTranslation("common");
   const { message, modal } = App.useApp();
   const [page, setPage] = useState(1);
@@ -34,9 +45,7 @@ export default function ApiKeyList({ tenantId }: { tenantId: string | null }) {
       await refetch();
       modal.success({
         title: t("tenantResources.apiKeys.refreshSuccess"),
-        content: (
-          <code className="block break-all mt-3">{result.api_key}</code>
-        ),
+        content: <code className="block break-all mt-3">{result.api_key}</code>,
       });
     } catch (error: any) {
       message.error(
@@ -69,16 +78,31 @@ export default function ApiKeyList({ tenantId }: { tenantId: string | null }) {
         dataIndex: "access_key",
         key: "access_key",
         width: 320,
-        render: (key: string) => <code className="whitespace-nowrap">{key}</code>,
+        render: (key: string) => (
+          <code className="whitespace-nowrap">{readOnly ? "—" : key}</code>
+        ),
       },
       {
-        title: t("tenantResources.apiKeys.ownerEmail"),
+        title: (
+          <UserIdentityLabel
+            emailLabelKey="tenantResources.apiKeys.ownerEmail"
+            usernameLabelKey="tenantResources.apiKeys.ownerUsername"
+          />
+        ),
         dataIndex: "owner_email",
         key: "owner_email",
-        render: (value?: string | null) =>
-          value || (
+        render: (value: string | null | undefined, record: TenantApiKey) =>
+          value ? (
+            <UserIdentity
+              casUsername={record.owner_cas_username}
+              fallback={value || t("tenantResources.apiKeys.virtualApiAccount")}
+            />
+          ) : (
             <span className="text-gray-400">
-              {t("tenantResources.apiKeys.virtualApiAccount")}
+              <UserIdentity
+                casUsername={record.owner_cas_username}
+                fallback={t("tenantResources.apiKeys.virtualApiAccount")}
+              />
             </span>
           ),
       },
@@ -113,10 +137,20 @@ export default function ApiKeyList({ tenantId }: { tenantId: string | null }) {
         },
       },
       {
-        title: t("tenantResources.apiKeys.creatorEmail"),
+        title: (
+          <UserIdentityLabel
+            emailLabelKey="tenantResources.apiKeys.creatorEmail"
+            usernameLabelKey="tenantResources.apiKeys.creatorUsername"
+          />
+        ),
         dataIndex: "creator_email",
         key: "creator_email",
-        render: (value?: string | null) => value || "-",
+        render: (value: string | null | undefined, record: TenantApiKey) => (
+          <UserIdentity
+            casUsername={record.creator_cas_username}
+            fallback={value || "-"}
+          />
+        ),
       },
       {
         title: t("tenantResources.apiKeys.createdAt"),
@@ -160,14 +194,16 @@ export default function ApiKeyList({ tenantId }: { tenantId: string | null }) {
               size="small"
               loading={pendingUserId === record.user_id}
               icon={<RefreshCw className="h-4 w-4" />}
-              onClick={() => modal.confirm({
-                title: t("tenantResources.apiKeys.confirmRefresh"),
-                content: t("tenantResources.apiKeys.affectsAll"),
-                centered: true,
-                okText: t("common.confirm"),
-                cancelText: t("common.cancel"),
-                onOk: () => refreshKey(record),
-              })}
+              onClick={() =>
+                modal.confirm({
+                  title: t("tenantResources.apiKeys.confirmRefresh"),
+                  content: t("tenantResources.apiKeys.affectsAll"),
+                  centered: true,
+                  okText: t("common.confirm"),
+                  cancelText: t("common.cancel"),
+                  onOk: () => refreshKey(record),
+                })
+              }
             />
             <Button
               type="text"
@@ -175,27 +211,32 @@ export default function ApiKeyList({ tenantId }: { tenantId: string | null }) {
               size="small"
               disabled={pendingUserId === record.user_id}
               icon={<Trash2 className="h-4 w-4" />}
-              onClick={() => modal.confirm({
-                title: t("tenantResources.apiKeys.confirmRevoke"),
-                content: t("tenantResources.apiKeys.affectsAll"),
-                centered: true,
-                okText: t("common.confirm"),
-                cancelText: t("common.cancel"),
-                okButtonProps: { danger: true },
-                onOk: () => revokeKey(record),
-              })}
+              onClick={() =>
+                modal.confirm({
+                  title: t("tenantResources.apiKeys.confirmRevoke"),
+                  content: t("tenantResources.apiKeys.affectsAll"),
+                  centered: true,
+                  okText: t("common.confirm"),
+                  cancelText: t("common.cancel"),
+                  okButtonProps: { danger: true },
+                  onOk: () => revokeKey(record),
+                })
+              }
             />
           </div>
         ),
       },
     ],
-    [pendingUserId, t]
+    [pendingUserId, readOnly, t]
   );
+  const visibleColumns = readOnly
+    ? columns.filter((column) => column.key !== "actions")
+    : columns;
 
   return (
     <Table
       dataSource={data?.items ?? []}
-      columns={columns}
+      columns={visibleColumns}
       rowKey="token_id"
       loading={isLoading}
       pagination={{

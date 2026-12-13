@@ -16,12 +16,12 @@ Normal publishing means publishing Agent to the platform, allowing external busi
 1. Navigate to **Agent Development** page, create or edit Agent
 2. Complete Agent configuration and save
 3. Click the "Publish" button
-4. Confirm default publishing (don't check A2A option)
-5. Confirm publishing; after generating API Key, you can start calling
+4. Confirm publishing (the Northbound RESTful API is open by default)
+5. After publishing succeeds, the platform generates a new Agent version; before calling, generate an API key on the **Personal Info** page first (see below)
 
 ### Getting API Key
 
-After successful publishing, you need to generate an API Key for callers:
+The API key is independent of publishing and is generated on the **Personal Info** page:
 
 1. Log in to Nexent platform
 2. Navigate to **Personal Info** page
@@ -54,13 +54,9 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
 
 > For complete API definitions, request/response examples, and error codes, see [Northbound API](./northbound-api).
 
-### Local Development Notes
+### Copy the call URL
 
-| Deployment | Path Prefix |
-|------------|-------------|
-| Docker deployment | Replace with `http://localhost:5013/nb/v1` |
-| Kubernetes deployment | Replace with `http://localhost:30013/nb/v1` |
-| Production | Replace with actual server domain name or public IP |
+Copy the cURL example from the Agent publication page or the usage guide in My Agents. The URL uses the current Web protocol, host, port, and deployment prefix. For example, opening `https://portal.example/nexent/en/` gives `https://portal.example/nexent/nb/v1/chat/run`.
 
 ## Method 2: A2A Publishing
 
@@ -70,9 +66,9 @@ Expose a published Agent as an A2A service for external systems to discover and 
 
 1. Navigate to **Agent Development** page, create or edit Agent
 2. Complete Agent configuration and save
-3. Click the "Publish" button
-4. Check **Publish as A2A Agent** in publish options
-5. Confirm publish
+3. Click the "Publish" button and complete the normal publish first
+4. Enable "Publish as A2A Agent" in the A2A tab of the publish dialog
+5. Once enabled, the system generates the A2A call information
 
 ### Getting Call Information
 
@@ -136,23 +132,19 @@ Content-Type: application/json
 }
 ```
 
-### Local Development Notes
-
-- **Docker deployment**: Replace path prefix `/nb/a2a` with `http://localhost:5013/nb/a2a`
-- **Kubernetes deployment**: Replace path prefix `/nb/a2a` with `http://localhost:30013/nb/a2a`
-- **Production**: Replace with actual server domain name or public IP address
+The Agent Card, REST, and JSON-RPC URLs shown in the UI include the current Web origin and deployment prefix and can be used directly.
 
 ## Authentication and Security
 
 ### Call Authentication
 
-Both publishing methods require carrying authentication info in the request header:
+Anyone can fetch a published Nexent Agent Card. Its `securitySchemes` and `securityRequirements` fields tell clients to send a Nexent API key for both HTTP+JSON and JSON-RPC calls. Use the following request header.
 
 ```http
 Authorization: Bearer {access_key}
 ```
 
-The `access_key` is obtained through "Generate API Key" in **Personal Info** on the platform.
+Generate the key in **Personal Info** on the Nexent instance that provides the agent. When calling from another Nexent instance, enter the key itself in the discovered agent's authentication settings. Nexent adds the `Bearer` prefix. Refresh an existing discovery record to load the card's authentication requirements.
 
 ### Security Recommendations
 
@@ -184,7 +176,7 @@ The `access_key` is obtained through "Generate API Key" in **Personal Info** on 
 
 ### Q: Can normal publishing and A2A publishing be enabled simultaneously?
 
-Yes. When publishing, you can both enable default Northbound RESTful API and check **Publish as A2A Agent**, supporting both calling methods.
+Yes. The Northbound RESTful API is open by default after publishing; enable "Publish as A2A Agent" in the A2A tab of the publish dialog to support both calling methods.
 
 ### Q: A2A call returns 401 error
 
@@ -200,6 +192,6 @@ See [Northbound API](./northbound-api) for complete API parameters, request/resp
 
 ## Related Resources
 
-- [Publish as A2A Agent](../../user-guide/agent-development/a2a-publish) — Full guide for publishing and calling A2A agents
+- [Publish as A2A Agent](../../user-guide/agent-configuration#debug-and-publish) — Full guide for publishing and calling A2A agents
 - [Northbound API](./northbound-api) — Northbound RESTful API detailed reference
-- [Agent Configuration](../../user-guide/agent-development/agent-configuration) — Agent configuration details
+- [Agent Configuration](../../user-guide/agent-configuration) — Agent configuration details

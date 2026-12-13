@@ -1,9 +1,19 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import asyncio
 import sys
 import types
-import pytest
-from unittest.mock import patch, MagicMock
 from contextlib import contextmanager
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+# Load the real pure selection policy before this legacy suite replaces consts.
+from management.services.model.resolver import is_model_configured  # noqa: F401
+from test.common.contract_stubs import (
+    install_business_constant_stubs,
+    install_shared_contract_stub,
+)
 
 # First mock the consts module to avoid ModuleNotFoundError
 consts_mock = MagicMock()
@@ -28,9 +38,10 @@ consts_mock.const.PERMISSION_EDIT = "EDIT"
 consts_mock.const.PERMISSION_READ = "READ_ONLY"
 
 sys.modules['consts'] = consts_mock
-sys.modules['consts.const'] = consts_mock.const
+sys.modules['contracts.constants.environment'] = consts_mock.const
+install_business_constant_stubs(consts_mock.const)
 
-consts_exceptions_mod = types.ModuleType("consts.exceptions")
+consts_exceptions_mod = types.ModuleType("contracts.errors.exceptions")
 
 
 class ValidationError(Exception):
@@ -38,9 +49,9 @@ class ValidationError(Exception):
 
 
 consts_exceptions_mod.ValidationError = ValidationError
-sys.modules['consts.exceptions'] = consts_exceptions_mod
+install_shared_contract_stub(consts_exceptions_mod, 'exceptions')
 
-# Mock consts.agent_unavailable_reasons
+# Mock contracts.constants.constants
 agent_unavailable_reasons_mock = MagicMock()
 agent_unavailable_reasons_mock.AgentUnavailableReason = type('AgentUnavailableReason', (), {
     'DUPLICATE_NAME': 'duplicate_name',
@@ -59,7 +70,7 @@ agent_unavailable_reasons_mock.AgentUnavailableReason = type('AgentUnavailableRe
         'model_unavailable', 'tool_unavailable', 'all_tools_disabled', 'agent_not_found'
     ]),
 })()
-sys.modules['consts.agent_unavailable_reasons'] = agent_unavailable_reasons_mock
+install_shared_contract_stub(agent_unavailable_reasons_mock, 'agent_unavailable_reasons')
 
 # Mock utils module
 utils_mock = MagicMock()
@@ -75,15 +86,15 @@ utils_mock.skill_params_utils.strip_params_comments_for_db = MagicMock(
 )
 
 sys.modules['utils'] = utils_mock
-sys.modules['utils.auth_utils'] = utils_mock.auth_utils
-sys.modules['utils.str_utils'] = utils_mock.str_utils
-sys.modules['utils.skill_params_utils'] = utils_mock.skill_params_utils
+sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
+sys.modules['management.utils.serialization'] = utils_mock.str_utils
+sys.modules['management.services.skill.params'] = utils_mock.skill_params_utils
 
 # Mock boto3
 boto3_mock = MagicMock()
 sys.modules['boto3'] = boto3_mock
 
-# Mock database.client
+# Mock infrastructure.rdb.client
 client_mock = MagicMock()
 client_mock.MinioClient = MagicMock()
 client_mock.PostgresClient = MagicMock()
@@ -91,10 +102,19 @@ client_mock.db_client = MagicMock()
 client_mock.get_db_session = MagicMock()
 client_mock.as_dict = MagicMock()
 
-sys.modules['database.client'] = client_mock
-sys.modules['backend.database.client'] = client_mock
+sys.modules['infrastructure.rdb.client'] = client_mock
+from test.common.database_stubs import install_serialization_stub
 
-# Mock database.db_models
+install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+from test.common.database_stubs import install_serialization_stub
+
+install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+sys.modules['infrastructure.rdb.client'] = client_mock
+from test.common.database_stubs import install_serialization_stub
+
+install_serialization_stub(sys.modules["infrastructure.rdb.client"])
+
+# Mock management.db.models
 db_models_mock = MagicMock()
 db_models_mock.AgentInfo = MagicMock()
 db_models_mock.ToolInstance = MagicMock()
@@ -105,10 +125,10 @@ db_models_mock.SkillToolRelation = MagicMock()
 db_models_mock.SkillInstance = MagicMock()
 db_models_mock.ToolInfo = MagicMock()
 
-sys.modules['database.db_models'] = db_models_mock
-sys.modules['backend.database.db_models'] = db_models_mock
+sys.modules['management.db.models'] = db_models_mock
+sys.modules['management.db.models'] = db_models_mock
 
-# Mock database.agent_version_db
+# Mock management.db.agent.version
 agent_version_db_mock = MagicMock()
 agent_version_db_mock.SOURCE_TYPE_NORMAL = "NORMAL"
 agent_version_db_mock.SOURCE_TYPE_ROLLBACK = "ROLLBACK"
@@ -116,37 +136,37 @@ agent_version_db_mock.STATUS_RELEASED = "RELEASED"
 agent_version_db_mock.STATUS_DISABLED = "DISABLED"
 agent_version_db_mock.STATUS_ARCHIVED = "ARCHIVED"
 
-sys.modules['database.agent_version_db'] = agent_version_db_mock
-sys.modules['backend.database.agent_version_db'] = agent_version_db_mock
+sys.modules['management.db.agent.version'] = agent_version_db_mock
+sys.modules['management.db.agent.version'] = agent_version_db_mock
 
-# Mock database.model_management_db
+# Mock management.db.model.repository
 model_management_db_mock = MagicMock()
 # Default pass-through behavior for get_valid_model_ids
 model_management_db_mock.get_valid_model_ids = MagicMock(
     side_effect=lambda model_ids, tenant_id: model_ids
 )
-sys.modules['database.model_management_db'] = model_management_db_mock
-sys.modules['backend.database.model_management_db'] = model_management_db_mock
+sys.modules['management.db.model.repository'] = model_management_db_mock
+sys.modules['management.db.model.repository'] = model_management_db_mock
 
-# Mock database.agent_db (for list_published_agents_impl)
+# Mock management.db.agent.repository (for list_published_agents_impl)
 agent_db_mock = MagicMock()
-sys.modules['database.agent_db'] = agent_db_mock
-sys.modules['backend.database.agent_db'] = agent_db_mock
+sys.modules['management.db.agent.repository'] = agent_db_mock
+sys.modules['management.db.agent.repository'] = agent_db_mock
 
-# Mock database.skill_db
+# Mock management.db.skill.repository
 skill_db_mock = MagicMock()
 skill_db_mock.query_skill_instances_by_agent_id = MagicMock(return_value=[])
 skill_db_mock.strip_params_comments_for_db = MagicMock(side_effect=lambda x: x)
-sys.modules['database.skill_db'] = skill_db_mock
-sys.modules['backend.database.skill_db'] = skill_db_mock
+sys.modules['management.db.skill.repository'] = skill_db_mock
+sys.modules['management.db.skill.repository'] = skill_db_mock
 
 # Mock published-agent dependencies at their canonical import sites.
 agent_read_mock = MagicMock()
 sys.modules["management.services.agent.read"] = agent_read_mock
 user_tenant_db_mock = MagicMock()
-sys.modules["database.user_tenant_db"] = user_tenant_db_mock
+sys.modules["management.db.identity.user_tenant"] = user_tenant_db_mock
 group_db_mock = MagicMock()
-sys.modules["database.group_db"] = group_db_mock
+sys.modules["management.db.identity.group"] = group_db_mock
 
 # Mock database module
 database_mock = MagicMock()
@@ -155,31 +175,31 @@ database_mock.agent_db = agent_db_mock
 sys.modules['database'] = database_mock
 sys.modules['backend.database'] = database_mock
 
-# Mock database.a2a_agent_db
+# Mock management.db.a2a.repository
 a2a_agent_db_mock = MagicMock()
 a2a_agent_db_mock.create_server_agent = MagicMock()
 a2a_agent_db_mock.get_server_agent_by_agent_id = MagicMock()
-sys.modules['database.a2a_agent_db'] = a2a_agent_db_mock
-sys.modules['backend.database.a2a_agent_db'] = a2a_agent_db_mock
+sys.modules['management.db.a2a.repository'] = a2a_agent_db_mock
+sys.modules['management.db.a2a.repository'] = a2a_agent_db_mock
 
 # Now import the service module
-import backend.services.agent_version_service as agent_version_service_module
-from backend.services.agent_version_service import (
-    publish_version_impl,
-    get_version_list_impl,
-    get_version_impl,
-    get_version_detail_impl,
-    rollback_version_impl,
-    update_version_status_impl,
-    update_version_impl,
-    delete_version_impl,
-    get_current_version_impl,
-    compare_versions_impl,
-    list_published_agents_impl,
+from management.services.agent import versions as agent_version_service_module
+from management.services.agent.versions import (
+    _build_sub_agent_relations,
     _check_version_snapshot_availability,
     _get_version_detail_or_draft,
     _remove_audit_fields_for_insert,
-    _build_sub_agent_relations,
+    compare_versions_impl,
+    delete_version_impl,
+    get_current_version_impl,
+    get_version_detail_impl,
+    get_version_impl,
+    get_version_list_impl,
+    list_published_agents_impl,
+    publish_version_impl,
+    rollback_version_impl,
+    update_version_impl,
+    update_version_status_impl,
 )
 
 
@@ -199,7 +219,7 @@ def test_publish_allows_internal_system_agent_sync(monkeypatch):
     monkeypatch.setattr(
         agent_version_service_module,
         "query_agent_draft",
-        lambda *_: (None, [], []),
+        lambda *_, db_session: (None, [], []),
     )
 
     with pytest.raises(ValueError, match="Agent draft not found"):
@@ -280,12 +300,12 @@ def mock_agent_draft():
         "agent_id": 1,
         "tenant_id": "tenant1",
         "version_no": 0,
-        "name": "Test Agent",
+        "name": "Test_Agent",
         "description": "Test Description",
         "model_ids": [1],
         "business_logic_model_id": 2,
         "max_steps": 10,
-        "duty_prompt": "Test prompt",
+        "prompt": "Test prompt",
         "group_ids": "1,2",
         "is_a2a": False,
         "create_time": "2023-01-01 12:00:00",
@@ -325,13 +345,14 @@ def mock_relations_draft(monkeypatch):
     monkeypatch.setattr(
         agent_version_service_module,
         "query_current_version_no",
-        MagicMock(return_value=1),
+        MagicMock(return_value=3),
     )
     return [
         {
             "id": 1,
             "parent_agent_id": 1,
             "selected_agent_id": 2,
+            "selected_agent_version_no": 2,
             "tenant_id": "tenant1",
             "version_no": 0,
         }
@@ -400,7 +421,8 @@ def test_publish_version_impl_success(monkeypatch, mock_agent_draft, mock_tools_
     assert mock_insert_tool.call_count == 2
     assert mock_insert_relation.call_count == 1
     relation_snapshot = mock_insert_relation.call_args[0][0]
-    assert relation_snapshot["selected_agent_version_no"] == 1
+    assert relation_snapshot["selected_agent_version_no"] == 2
+    agent_version_service_module.query_current_version_no.assert_not_called()
     assert mock_insert_skill.call_count == 1
 
     # Verify updated_by is set to user_id on all snapshot types
@@ -427,19 +449,19 @@ def test_publish_version_impl_unpublished_sub_agent(
         return_value=(mock_agent_draft, mock_tools_draft, mock_relations_draft)
     )
     monkeypatch.setattr(agent_version_service_module, "query_agent_draft", mock_query_draft)
-    monkeypatch.setattr(
-        agent_version_service_module,
-        "query_current_version_no",
-        MagicMock(return_value=None),
-    )
+    reject_binding = MagicMock(side_effect=ValueError("Sub-agent 2 has no pinned published version"))
+    monkeypatch.setattr(agent_version_service_module, "require_collaborator_snapshots", reject_binding)
+    write = MagicMock()
+    monkeypatch.setattr(agent_version_service_module, "insert_agent_snapshot", write)
     monkeypatch.setattr(agent_version_service_module, "get_next_version_no", MagicMock(return_value=1))
 
-    with pytest.raises(ValueError, match="Sub-agent 2 has no published version"):
+    with pytest.raises(ValueError, match="Sub-agent 2 has no pinned published version"):
         publish_version_impl(
             agent_id=1,
             tenant_id="tenant1",
             user_id="user1",
         )
+    write.assert_not_called()
 
 
 def test_publish_version_impl_no_draft(monkeypatch):
@@ -645,7 +667,7 @@ def test_get_version_detail_impl_success(monkeypatch):
         "business_logic_model_id": 2,
         "max_steps": 10,
         "description": "Test",
-        "duty_prompt": "Test prompt",
+        "prompt": "Test prompt",
         "group_ids": "1,2",
     }
 
@@ -727,7 +749,7 @@ def test_get_version_detail_impl_with_skills(monkeypatch):
         "business_logic_model_id": 0,
         "max_steps": 10,
         "description": "Test",
-        "duty_prompt": "Test prompt",
+        "prompt": "Test prompt",
         "group_ids": "1,2",
     }
 
@@ -777,7 +799,7 @@ def test_get_version_detail_impl_no_model(monkeypatch):
         "business_logic_model_id": 0,
         "max_steps": 10,
         "description": "Test",
-        "duty_prompt": "Test prompt",
+        "prompt": "Test prompt",
         "group_ids": None,  # group_ids is None -> empty list
     }
 
@@ -863,13 +885,13 @@ def test_rollback_version_impl_success(monkeypatch):
     assert result["version_no"] == 1
     assert result["version_name"] == "v1.0"
     assert "Successfully rolled back" in result["message"]
-    
+
     mock_search.assert_called_once_with(1, "tenant1", 1)
     mock_query_snapshot.assert_called_once_with(1, "tenant1", 1)
     mock_query_draft.assert_called_once_with(1, "tenant1")  # Verify it was called
     mock_restore.assert_called_once()
     assert mock_restore.call_args.kwargs["target_agent_snapshot"]["enable_protocol_repair_retry"] is False
-    
+
 
 def test_rollback_version_impl_version_not_found(monkeypatch):
     """Test rolling back when version doesn't exist"""
@@ -907,8 +929,8 @@ def test_rollback_version_impl_snapshot_not_found(monkeypatch):
             tenant_id="tenant1",
             target_version_no=1,
         )
-        
-        
+
+
 def test_rollback_version_impl_draft_not_found(monkeypatch):
     """Test rolling back when draft doesn't exist"""
     mock_version = {"version_no": 1}
@@ -923,8 +945,8 @@ def test_rollback_version_impl_draft_not_found(monkeypatch):
     )
     monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", mock_query_snapshot)
     mock_query_draft = MagicMock(return_value=(None, [], []))
-    monkeypatch.setattr(agent_version_service_module, "query_agent_draft", mock_query_draft) 
-    
+    monkeypatch.setattr(agent_version_service_module, "query_agent_draft", mock_query_draft)
+
     with pytest.raises(ValueError, match="Agent draft not found"):
         rollback_version_impl(
             agent_id=1,
@@ -1203,7 +1225,7 @@ def test_compare_versions_impl_success(monkeypatch):
         "model_name": "Model A1",
         "max_steps": 10,
         "description": "Desc A",
-        "duty_prompt": "Prompt A",
+        "prompt": "Prompt A",
         "tools": [{"tool_id": 1}],
         "sub_agent_id_list": [2],
         "skills": [],
@@ -1215,13 +1237,13 @@ def test_compare_versions_impl_success(monkeypatch):
         "model_name": "Model B1",
         "max_steps": 20,
         "description": "Desc B",
-        "duty_prompt": "Prompt B",
+        "prompt": "Prompt B",
         "tools": [{"tool_id": 1}, {"tool_id": 2}],
         "sub_agent_id_list": [2, 3],
         "skills": [],
     }
 
-    with patch('backend.services.agent_version_service._get_version_detail_or_draft') as mock_get_detail:
+    with patch('management.services.agent.versions._get_version_detail_or_draft') as mock_get_detail:
         mock_get_detail.side_effect = [version_a, version_b]
 
         result = compare_versions_impl(
@@ -1252,13 +1274,13 @@ def test_compare_versions_impl_no_differences(monkeypatch):
         "model_name": "Model A",
         "max_steps": 10,
         "description": "Same Desc",
-        "duty_prompt": "Same Prompt",
+        "prompt": "Same Prompt",
         "tools": [{"tool_id": 1}],
         "sub_agent_id_list": [2],
         "skills": [],
     }
 
-    with patch('backend.services.agent_version_service._get_version_detail_or_draft') as mock_get_detail:
+    with patch('management.services.agent.versions._get_version_detail_or_draft') as mock_get_detail:
         mock_get_detail.side_effect = [version, version]
 
         result = compare_versions_impl(
@@ -1280,7 +1302,7 @@ def test_compare_versions_impl_skills_count_difference(monkeypatch):
         "model_name": "Model A",
         "max_steps": 10,
         "description": "Desc A",
-        "duty_prompt": "Prompt A",
+        "prompt": "Prompt A",
         "tools": [],
         "sub_agent_id_list": [],
         "skills": [{"skill_id": 1}],
@@ -1292,13 +1314,13 @@ def test_compare_versions_impl_skills_count_difference(monkeypatch):
         "model_name": "Model A",
         "max_steps": 10,
         "description": "Desc A",
-        "duty_prompt": "Prompt A",
+        "prompt": "Prompt A",
         "tools": [],
         "sub_agent_id_list": [],
         "skills": [{"skill_id": 1}, {"skill_id": 2}],
     }
 
-    with patch('backend.services.agent_version_service._get_version_detail_or_draft') as mock_get_detail:
+    with patch('management.services.agent.versions._get_version_detail_or_draft') as mock_get_detail:
         mock_get_detail.side_effect = [version_a, version_b]
 
         result = compare_versions_impl(
@@ -1321,7 +1343,7 @@ def test_compare_versions_impl_sub_agents_count_difference(monkeypatch):
         "model_name": "Model A",
         "max_steps": 10,
         "description": "Desc A",
-        "duty_prompt": "Prompt A",
+        "prompt": "Prompt A",
         "tools": [],
         "sub_agent_id_list": [1],
         "skills": [],
@@ -1333,13 +1355,13 @@ def test_compare_versions_impl_sub_agents_count_difference(monkeypatch):
         "model_name": "Model A",
         "max_steps": 10,
         "description": "Desc A",
-        "duty_prompt": "Prompt A",
+        "prompt": "Prompt A",
         "tools": [],
         "sub_agent_id_list": [1, 2, 3],
         "skills": [],
     }
 
-    with patch('backend.services.agent_version_service._get_version_detail_or_draft') as mock_get_detail:
+    with patch('management.services.agent.versions._get_version_detail_or_draft') as mock_get_detail:
         mock_get_detail.side_effect = [version_a, version_b]
 
         result = compare_versions_impl(
@@ -1688,7 +1710,7 @@ def test_remove_audit_fields_for_insert_missing_fields():
 def test_list_published_agents_impl_success(monkeypatch):
     """Test successfully listing published agents"""
     # Mock dependencies
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -1703,14 +1725,14 @@ def test_list_published_agents_impl_success(monkeypatch):
                 "is_new": False,
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
-    group_db_mock.query_group_ids_by_user = MagicMock(return_value=[1, 2])
+    ))
+    monkeypatch.setattr(agent_version_service_module, "query_group_ids_by_user", MagicMock(return_value=[1, 2]))
 
-    agent_version_db_mock.query_agent_snapshot = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(
             {
                 "agent_id": 1,
@@ -1723,19 +1745,19 @@ def test_list_published_agents_impl_success(monkeypatch):
             [{"tool_id": 1, "enabled": True}],
             [],
         )
-    )
+    ))
 
-    agent_read_mock.check_agent_availability = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "check_agent_availability", MagicMock(
         return_value=(True, [])
-    )
-    agent_read_mock.apply_duplicate_name_availability_rules = MagicMock()
-    model_management_db_mock.get_model_by_model_id = MagicMock(
+    ))
+    monkeypatch.setattr(agent_version_service_module, "apply_duplicate_name_availability_rules", MagicMock())
+    monkeypatch.setattr(agent_version_service_module, "get_model_by_model_id", MagicMock(
         return_value={
             "display_name": "Test Model",
             "model_name": "test_model",
             "connect_status": "available",
         }
-    )
+    ))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -1750,7 +1772,7 @@ def test_list_published_agents_impl_success(monkeypatch):
 
 def test_list_published_agents_impl_no_published_version(monkeypatch):
     """Test listing when agent has no published version"""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -1759,11 +1781,11 @@ def test_list_published_agents_impl_no_published_version(monkeypatch):
                 "group_ids": "1,2",
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
+    ))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -1772,7 +1794,7 @@ def test_list_published_agents_impl_no_published_version(monkeypatch):
 
 def test_list_published_agents_impl_disabled_agent(monkeypatch):
     """Test listing when agent is disabled"""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -1781,11 +1803,11 @@ def test_list_published_agents_impl_disabled_agent(monkeypatch):
                 "group_ids": "1,2",
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
+    ))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -1794,7 +1816,7 @@ def test_list_published_agents_impl_disabled_agent(monkeypatch):
 
 def test_list_published_agents_impl_no_group_overlap(monkeypatch):
     """Test listing when agent has no group overlap with user"""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -1805,17 +1827,17 @@ def test_list_published_agents_impl_no_group_overlap(monkeypatch):
                 "name": "Test Agent",
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "USER"}  # Not ADMIN
-    )
-    group_db_mock.query_group_ids_by_user = MagicMock(return_value=[1, 2])  # Different groups
+    ))
+    monkeypatch.setattr(agent_version_service_module, "query_group_ids_by_user", MagicMock(return_value=[1, 2]))
 
     # Mock query_agent_snapshot - though it should not be called since agent is filtered by groups
-    agent_version_db_mock.query_agent_snapshot = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=({}, [], [])
-    )
+    ))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -1824,7 +1846,7 @@ def test_list_published_agents_impl_no_group_overlap(monkeypatch):
 
 def test_list_published_agents_impl_snapshot_not_found(monkeypatch):
     """Test listing when published version snapshot doesn't exist"""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -1835,15 +1857,15 @@ def test_list_published_agents_impl_snapshot_not_found(monkeypatch):
                 "name": "Test Agent",
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
+    ))
 
-    agent_version_db_mock.query_agent_snapshot = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(None, [], [])  # Snapshot not found
-    )
+    ))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -1852,7 +1874,7 @@ def test_list_published_agents_impl_snapshot_not_found(monkeypatch):
 
 def test_list_published_agents_impl_user_with_groups(monkeypatch):
     """Test listing with non-admin user that has group permissions"""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -1866,14 +1888,14 @@ def test_list_published_agents_impl_user_with_groups(monkeypatch):
                 "author": "Author",
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "USER"}  # Not ADMIN
-    )
-    group_db_mock.query_group_ids_by_user = MagicMock(return_value=[1, 2])  # Has group access
+    ))
+    monkeypatch.setattr(agent_version_service_module, "query_group_ids_by_user", MagicMock(return_value=[1, 2]))
 
-    agent_version_db_mock.query_agent_snapshot = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(
             {
                 "agent_id": 1,
@@ -1884,19 +1906,19 @@ def test_list_published_agents_impl_user_with_groups(monkeypatch):
             [{"tool_id": 1, "enabled": True}],
             [],
         )
-    )
+    ))
 
-    agent_read_mock.check_agent_availability = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "check_agent_availability", MagicMock(
         return_value=(True, [])
-    )
-    agent_read_mock.apply_duplicate_name_availability_rules = MagicMock()
-    model_management_db_mock.get_model_by_model_id = MagicMock(
+    ))
+    monkeypatch.setattr(agent_version_service_module, "apply_duplicate_name_availability_rules", MagicMock())
+    monkeypatch.setattr(agent_version_service_module, "get_model_by_model_id", MagicMock(
         return_value={
             "display_name": "Test Model",
             "model_name": "test_model",
             "connect_status": "available",
         }
-    )
+    ))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -1907,7 +1929,7 @@ def test_list_published_agents_impl_user_with_groups(monkeypatch):
 
 def test_list_published_agents_impl_model_cache(monkeypatch):
     """Test listing with model cache - model info is fetched once and cached"""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -1926,31 +1948,31 @@ def test_list_published_agents_impl_model_cache(monkeypatch):
                 "name": "Agent 2",
             },
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
+    ))
 
     # Both agents use the same model_ids
-    agent_version_db_mock.query_agent_snapshot = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         side_effect=[
             ({"agent_id": 1, "name": "Agent 1", "model_ids": [1], "description": "Test"}, [], []),
             ({"agent_id": 2, "name": "Agent 2", "model_ids": [1], "description": "Test"}, [], []),
         ]
-    )
+    ))
 
-    agent_read_mock.check_agent_availability = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "check_agent_availability", MagicMock(
         return_value=(True, [])
-    )
-    agent_read_mock.apply_duplicate_name_availability_rules = MagicMock()
-    model_management_db_mock.get_model_by_model_id = MagicMock(
+    ))
+    monkeypatch.setattr(agent_version_service_module, "apply_duplicate_name_availability_rules", MagicMock())
+    monkeypatch.setattr(agent_version_service_module, "get_model_by_model_id", MagicMock(
         return_value={
             "display_name": "Test Model",
             "model_name": "test_model",
             "connect_status": "available",
         }
-    )
+    ))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -1964,7 +1986,7 @@ def test_list_published_agents_impl_model_cache(monkeypatch):
 
 def test_list_published_agents_impl_group_ids_query_exception(monkeypatch):
     """Test listing when group_ids query raises exception - exception is caught and logged"""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -1975,20 +1997,20 @@ def test_list_published_agents_impl_group_ids_query_exception(monkeypatch):
                 "name": "Test Agent",
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "USER"}  # Not ADMIN - triggers line 721
-    )
+    ))
     # query_group_ids_by_user raises exception - triggers line 724-728
-    group_db_mock.query_group_ids_by_user = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_group_ids_by_user", MagicMock(
         side_effect=RuntimeError("Database error")
-    )
+    ))
 
     # Mock query_agent_snapshot - though it should not be called since agent is filtered by groups
-    agent_version_db_mock.query_agent_snapshot = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=({}, [], [])
-    )
+    ))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -1999,7 +2021,7 @@ def test_list_published_agents_impl_group_ids_query_exception(monkeypatch):
 
 def test_list_published_agents_impl_is_available_false(monkeypatch):
     """Test listing with unavailable agents"""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -2012,26 +2034,26 @@ def test_list_published_agents_impl_is_available_false(monkeypatch):
                 "description": "Test",
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
+    ))
 
-    agent_version_db_mock.query_agent_snapshot = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(
             {"agent_id": 1, "name": "Test Agent", "model_ids": [], "description": "Test"},
             [],
             [],
         )
-    )
+    ))
 
     # Agent is unavailable due to no model configured
-    agent_read_mock.check_agent_availability = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "check_agent_availability", MagicMock(
         return_value=(False, ["model_not_configured"])
-    )
-    agent_read_mock.apply_duplicate_name_availability_rules = MagicMock()
-    model_management_db_mock.get_model_by_model_id = MagicMock(return_value=None)
+    ))
+    monkeypatch.setattr(agent_version_service_module, "apply_duplicate_name_availability_rules", MagicMock())
+    monkeypatch.setattr(agent_version_service_module, "get_model_by_model_id", MagicMock(return_value=None))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -2044,14 +2066,14 @@ def test_list_published_agents_impl_exception_handling(monkeypatch):
     """Test exception handling in list_published_agents_impl"""
     # Mock query_all_agent_info_by_tenant_id to raise an exception
     test_exception = RuntimeError("Database connection failed")
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         side_effect=test_exception
-    )
+    ))
 
     # Mock get_user_tenant_by_user_id to avoid early exception
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
+    ))
 
     # Verify that the exception is caught and re-raised as ValueError
     with pytest.raises(ValueError, match="Failed to list published agents: Database connection failed"):
@@ -2061,6 +2083,7 @@ def test_list_published_agents_impl_exception_handling(monkeypatch):
 def test_publish_version_impl_with_a2a_new_agent(monkeypatch, mock_agent_draft, mock_tools_draft, mock_relations_draft, mock_skills_draft):
     """Test publishing version with publish_as_a2a=True for a new A2A agent"""
     mock_agent_draft["is_a2a"] = True
+    mock_agent_draft["name"] = "Test_Agent"
     mock_query_draft = MagicMock(return_value=(mock_agent_draft, mock_tools_draft, mock_relations_draft))
     monkeypatch.setattr(agent_version_service_module, "query_agent_draft", mock_query_draft)
     mock_get_next = MagicMock(return_value=1)
@@ -2085,7 +2108,7 @@ def test_publish_version_impl_with_a2a_new_agent(monkeypatch, mock_agent_draft, 
     a2a_agent_db_mock.create_server_agent = MagicMock(return_value={
         "agent_id": 1,
         "endpoint_id": "a2a_1_abc12345",
-        "name": "Test Agent",
+        "name": "Test_Agent",
         "description": "Test Description",
         "version": "1",
         "streaming": False,
@@ -2115,7 +2138,7 @@ def test_publish_version_impl_with_a2a_new_agent(monkeypatch, mock_agent_draft, 
         agent_id=1,
         user_id="user1",
         tenant_id="tenant1",
-        name="Test Agent",
+        name="Test_Agent",
         description="Test Description",
         version="1",
     )
@@ -2132,6 +2155,7 @@ def test_publish_version_impl_with_a2a_new_agent(monkeypatch, mock_agent_draft, 
 def test_publish_version_impl_with_a2a_existing_agent(monkeypatch, mock_agent_draft, mock_tools_draft, mock_relations_draft, mock_skills_draft):
     """Test publishing version with publish_as_a2a=True for an existing A2A agent"""
     mock_agent_draft["is_a2a"] = True
+    mock_agent_draft["name"] = "Test_Agent"
     mock_query_draft = MagicMock(return_value=(mock_agent_draft, mock_tools_draft, mock_relations_draft))
     monkeypatch.setattr(agent_version_service_module, "query_agent_draft", mock_query_draft)
     mock_get_next = MagicMock(return_value=2)
@@ -2154,7 +2178,7 @@ def test_publish_version_impl_with_a2a_existing_agent(monkeypatch, mock_agent_dr
     existing_a2a = {
         "agent_id": 1,
         "endpoint_id": "a2a_1_existing",
-        "name": "Test Agent",
+        "name": "Test_Agent",
         "description": "Test Description",
         "version": "0",
         "streaming": False,
@@ -2164,7 +2188,7 @@ def test_publish_version_impl_with_a2a_existing_agent(monkeypatch, mock_agent_dr
     a2a_agent_db_mock.create_server_agent = MagicMock(return_value={
         "agent_id": 1,
         "endpoint_id": "a2a_1_existing",
-        "name": "Test Agent",
+        "name": "Test_Agent",
         "description": "Test Description",
         "version": "2",
         "streaming": False,
@@ -2198,7 +2222,7 @@ def test_publish_version_impl_with_a2a_no_name_uses_default(monkeypatch, mock_to
         "model_ids": [1],
         "business_logic_model_id": 0,
         "max_steps": 10,
-        "duty_prompt": "Test prompt",
+        "prompt": "Test prompt",
         "group_ids": "1,2",
         "is_a2a": True,
     }
@@ -2299,6 +2323,7 @@ def test_publish_version_impl_without_a2a(monkeypatch, mock_agent_draft, mock_to
 def test_publish_version_impl_with_a2a_streaming_agent(monkeypatch, mock_agent_draft, mock_tools_draft, mock_relations_draft, mock_skills_draft):
     """Test publishing A2A agent that supports streaming"""
     mock_agent_draft["is_a2a"] = True
+    mock_agent_draft["name"] = "Test_Agent"
     mock_query_draft = MagicMock(return_value=(mock_agent_draft, mock_tools_draft, mock_relations_draft))
     monkeypatch.setattr(agent_version_service_module, "query_agent_draft", mock_query_draft)
     mock_get_next = MagicMock(return_value=1)
@@ -2321,7 +2346,7 @@ def test_publish_version_impl_with_a2a_streaming_agent(monkeypatch, mock_agent_d
     a2a_agent_db_mock.create_server_agent = MagicMock(return_value={
         "agent_id": 1,
         "endpoint_id": "a2a_1_stream",
-        "name": "Test Agent",
+        "name": "Test_Agent",
         "description": "Test Description",
         "version": "1",
         "streaming": True,
@@ -2356,7 +2381,7 @@ def test_publish_version_impl_with_a2a_existing_agent_no_name(monkeypatch, mock_
         "model_ids": [1],
         "business_logic_model_id": 0,
         "max_steps": 10,
-        "duty_prompt": "Test prompt",
+        "prompt": "Test prompt",
         "group_ids": "1,2",
         "is_a2a": True,
     }
@@ -2442,7 +2467,7 @@ def test_publish_version_impl_with_a2a_empty_string_name(monkeypatch, mock_tools
         "model_ids": [1],
         "business_logic_model_id": 0,
         "max_steps": 10,
-        "duty_prompt": "Test prompt",
+        "prompt": "Test prompt",
         "group_ids": "1,2",
         "is_a2a": True,
     }
@@ -2497,6 +2522,7 @@ def test_publish_version_impl_with_a2a_empty_string_name(monkeypatch, mock_tools
 def test_publish_version_impl_with_a2a_missing_endpoint_id_in_response(monkeypatch, mock_agent_draft, mock_tools_draft, mock_relations_draft, mock_skills_draft):
     """Test A2A agent creation response without endpoint_id - card is still created with None endpoint_id"""
     mock_agent_draft["is_a2a"] = True
+    mock_agent_draft["name"] = "Test_Agent"
     mock_query_draft = MagicMock(return_value=(mock_agent_draft, mock_tools_draft, mock_relations_draft))
     monkeypatch.setattr(agent_version_service_module, "query_agent_draft", mock_query_draft)
     mock_get_next = MagicMock(return_value=1)
@@ -2519,7 +2545,7 @@ def test_publish_version_impl_with_a2a_missing_endpoint_id_in_response(monkeypat
     # create_server_agent returns dict without endpoint_id (edge case)
     a2a_agent_db_mock.create_server_agent = MagicMock(return_value={
         "agent_id": 1,
-        "name": "Test Agent",
+        "name": "Test_Agent",
         "description": "Test Description",
         "version": "1",
         "streaming": False,
@@ -2545,6 +2571,7 @@ def test_publish_version_impl_with_a2a_missing_endpoint_id_in_response(monkeypat
 def test_publish_version_impl_with_a2a_existing_agent_keeps_endpoint_id(monkeypatch, mock_agent_draft, mock_tools_draft, mock_relations_draft, mock_skills_draft):
     """Test that existing A2A agent preserves its endpoint_id through create_server_agent"""
     mock_agent_draft["is_a2a"] = True
+    mock_agent_draft["name"] = "Test_Agent"
     mock_query_draft = MagicMock(return_value=(mock_agent_draft, mock_tools_draft, mock_relations_draft))
     monkeypatch.setattr(agent_version_service_module, "query_agent_draft", mock_query_draft)
     mock_get_next = MagicMock(return_value=5)
@@ -2566,7 +2593,7 @@ def test_publish_version_impl_with_a2a_existing_agent_keeps_endpoint_id(monkeypa
     existing_a2a = {
         "agent_id": 1,
         "endpoint_id": "a2a_1_persistent",
-        "name": "Existing Agent",
+        "name": "Existing-Agent",
         "description": "Existing Description",
         "version": "3",
         "streaming": True,
@@ -2575,7 +2602,7 @@ def test_publish_version_impl_with_a2a_existing_agent_keeps_endpoint_id(monkeypa
     a2a_agent_db_mock.create_server_agent = MagicMock(return_value={
         "agent_id": 1,
         "endpoint_id": "a2a_1_persistent",  # Same endpoint_id preserved
-        "name": "Existing Agent",
+        "name": "Existing-Agent",
         "description": "Updated Description",
         "version": "5",
         "streaming": True,
@@ -2606,6 +2633,7 @@ def test_publish_version_impl_with_a2a_existing_agent_keeps_endpoint_id(monkeypa
 def test_publish_version_impl_with_a2a_result_contains_both_keys(monkeypatch, mock_agent_draft, mock_tools_draft, mock_relations_draft, mock_skills_draft):
     """Test that publish_version_impl returns both a2a_agent and a2a_agent_card keys when publish_as_a2a=True"""
     mock_agent_draft["is_a2a"] = True
+    mock_agent_draft["name"] = "Test_Agent"
     mock_query_draft = MagicMock(return_value=(mock_agent_draft, mock_tools_draft, mock_relations_draft))
     monkeypatch.setattr(agent_version_service_module, "query_agent_draft", mock_query_draft)
     mock_get_next = MagicMock(return_value=1)
@@ -2628,7 +2656,7 @@ def test_publish_version_impl_with_a2a_result_contains_both_keys(monkeypatch, mo
     a2a_agent_db_mock.create_server_agent = MagicMock(return_value={
         "agent_id": 1,
         "endpoint_id": "a2a_1_complete",
-        "name": "Test Agent",
+        "name": "Test_Agent",
         "description": "Test Description",
         "version": "1",
         "streaming": False,
@@ -2664,6 +2692,7 @@ def test_publish_version_impl_with_a2a_description_none(monkeypatch, mock_agent_
     """Test A2A agent creation when agent draft has no description"""
     agent_draft_no_desc = mock_agent_draft.copy()
     agent_draft_no_desc["is_a2a"] = True
+    agent_draft_no_desc["name"] = "Test_Agent"
     agent_draft_no_desc["description"] = None
 
     mock_query_draft = MagicMock(return_value=(agent_draft_no_desc, mock_tools_draft, mock_relations_draft))
@@ -2688,7 +2717,7 @@ def test_publish_version_impl_with_a2a_description_none(monkeypatch, mock_agent_
     a2a_agent_db_mock.create_server_agent = MagicMock(return_value={
         "agent_id": 1,
         "endpoint_id": "a2a_1_nodec",
-        "name": "Test Agent",
+        "name": "Test_Agent",
         "description": None,  # create_server_agent returns None for description
         "version": "1",
         "streaming": False,
@@ -2718,6 +2747,7 @@ def test_publish_version_impl_with_a2a_description_none(monkeypatch, mock_agent_
 def test_publish_version_impl_with_a2a_existing_agent_description_update(monkeypatch, mock_agent_draft, mock_tools_draft, mock_relations_draft, mock_skills_draft):
     """Test that existing A2A agent updates its description from agent_draft"""
     mock_agent_draft["is_a2a"] = True
+    mock_agent_draft["name"] = "Test_Agent"
     mock_query_draft = MagicMock(return_value=(mock_agent_draft, mock_tools_draft, mock_relations_draft))
     monkeypatch.setattr(agent_version_service_module, "query_agent_draft", mock_query_draft)
     mock_get_next = MagicMock(return_value=2)
@@ -2739,7 +2769,7 @@ def test_publish_version_impl_with_a2a_existing_agent_description_update(monkeyp
     existing_a2a = {
         "agent_id": 1,
         "endpoint_id": "a2a_1_old",
-        "name": "Old Name",
+        "name": "Old-Name",
         "description": "Old Description",
         "version": "1",
         "streaming": False,
@@ -2748,7 +2778,7 @@ def test_publish_version_impl_with_a2a_existing_agent_description_update(monkeyp
     a2a_agent_db_mock.create_server_agent = MagicMock(return_value={
         "agent_id": 1,
         "endpoint_id": "a2a_1_old",
-        "name": "Test Agent",  # Updated from agent_draft
+        "name": "Test_Agent",  # Updated from agent_draft
         "description": "Test Description",  # Updated from agent_draft
         "version": "2",
         "streaming": False,
@@ -2762,10 +2792,10 @@ def test_publish_version_impl_with_a2a_existing_agent_description_update(monkeyp
 
     # Verify create_server_agent called with updated name and description from draft
     call_kwargs = a2a_agent_db_mock.create_server_agent.call_args[1]
-    assert call_kwargs["name"] == "Test Agent"
+    assert call_kwargs["name"] == "Test_Agent"
     assert call_kwargs["description"] == "Test Description"
     # Agent card should reflect updated values
-    assert result["a2a_agent_card"]["name"] == "Test Agent"
+    assert result["a2a_agent_card"]["name"] == "Test_Agent"
     assert result["a2a_agent_card"]["description"] == "Test Description"
 
     # Verify updated_by is set on all snapshot types
@@ -2780,6 +2810,7 @@ def test_publish_version_impl_with_a2a_existing_agent_description_update(monkeyp
 def test_publish_version_impl_with_a2a_agent_card_all_fields(monkeypatch, mock_agent_draft, mock_tools_draft, mock_relations_draft, mock_skills_draft):
     """Test A2A agent card contains all expected fields"""
     mock_agent_draft["is_a2a"] = True
+    mock_agent_draft["name"] = "Test_Agent"
     mock_query_draft = MagicMock(return_value=(mock_agent_draft, mock_tools_draft, mock_relations_draft))
     monkeypatch.setattr(agent_version_service_module, "query_agent_draft", mock_query_draft)
     mock_get_next = MagicMock(return_value=1)
@@ -2803,7 +2834,7 @@ def test_publish_version_impl_with_a2a_agent_card_all_fields(monkeypatch, mock_a
     a2a_agent_db_mock.create_server_agent = MagicMock(return_value={
         "agent_id": 1,
         "endpoint_id": endpoint_id,
-        "name": "Full Agent",
+        "name": "Full-Agent",
         "description": "Full Description",
         "version": "1",
         "streaming": True,
@@ -2820,7 +2851,7 @@ def test_publish_version_impl_with_a2a_agent_card_all_fields(monkeypatch, mock_a
 
     # Verify all fields are present
     assert card["endpoint_id"] == endpoint_id
-    assert card["name"] == "Full Agent"
+    assert card["name"] == "Full-Agent"
     assert card["description"] == "Full Description"
     assert card["version"] == "1"
     assert card["streaming"] is True
@@ -2849,6 +2880,7 @@ def test_publish_version_impl_with_a2a_agent_card_all_fields(monkeypatch, mock_a
 def test_publish_version_impl_a2a_logging_on_create(monkeypatch, mock_agent_draft, mock_tools_draft, mock_relations_draft, mock_skills_draft, caplog):
     """Test that appropriate log messages are emitted for A2A agent creation"""
     mock_agent_draft["is_a2a"] = True
+    mock_agent_draft["name"] = "Test_Agent"
     mock_query_draft = MagicMock(return_value=(mock_agent_draft, mock_tools_draft, mock_relations_draft))
     monkeypatch.setattr(agent_version_service_module, "query_agent_draft", mock_query_draft)
     mock_get_next = MagicMock(return_value=1)
@@ -2871,7 +2903,7 @@ def test_publish_version_impl_a2a_logging_on_create(monkeypatch, mock_agent_draf
     a2a_agent_db_mock.create_server_agent = MagicMock(return_value={
         "agent_id": 1,
         "endpoint_id": "a2a_1_log",
-        "name": "Test Agent",
+        "name": "Test_Agent",
         "description": "Test Description",
         "version": "1",
         "streaming": False,
@@ -2902,6 +2934,7 @@ def test_publish_version_impl_a2a_logging_on_create(monkeypatch, mock_agent_draf
 def test_publish_version_impl_a2a_logging_on_update(monkeypatch, mock_agent_draft, mock_tools_draft, mock_relations_draft, mock_skills_draft, caplog):
     """Test that appropriate log messages are emitted for A2A agent update"""
     mock_agent_draft["is_a2a"] = True
+    mock_agent_draft["name"] = "Test_Agent"
     mock_query_draft = MagicMock(return_value=(mock_agent_draft, mock_tools_draft, mock_relations_draft))
     monkeypatch.setattr(agent_version_service_module, "query_agent_draft", mock_query_draft)
     mock_get_next = MagicMock(return_value=2)
@@ -2932,7 +2965,7 @@ def test_publish_version_impl_a2a_logging_on_update(monkeypatch, mock_agent_draf
     a2a_agent_db_mock.create_server_agent = MagicMock(return_value={
         "agent_id": 1,
         "endpoint_id": "a2a_1_existing",
-        "name": "Test Agent",
+        "name": "Test_Agent",
         "description": "Test Description",
         "version": "2",
         "streaming": False,
@@ -2982,7 +3015,7 @@ def test_get_version_detail_impl_multiple_models(monkeypatch):
         "business_logic_model_id": 4,
         "max_steps": 10,
         "description": "Test",
-        "duty_prompt": "Test prompt",
+        "prompt": "Test prompt",
         "group_ids": "1,2",
     }
 
@@ -3032,7 +3065,7 @@ def test_get_version_detail_impl_model_ids_none(monkeypatch):
         "business_logic_model_id": None,
         "max_steps": 10,
         "description": "Test",
-        "duty_prompt": "Test prompt",
+        "prompt": "Test prompt",
         "group_ids": "1,2",
     }
 
@@ -3064,7 +3097,7 @@ def test_compare_versions_impl_model_ids_difference(monkeypatch):
         "model_name": "Model A1",
         "max_steps": 10,
         "description": "Desc A",
-        "duty_prompt": "Prompt A",
+        "prompt": "Prompt A",
         "tools": [],
         "sub_agent_id_list": [],
         "skills": [],
@@ -3076,13 +3109,13 @@ def test_compare_versions_impl_model_ids_difference(monkeypatch):
         "model_name": "Model A1",
         "max_steps": 10,
         "description": "Desc A",
-        "duty_prompt": "Prompt A",
+        "prompt": "Prompt A",
         "tools": [],
         "sub_agent_id_list": [],
         "skills": [],
     }
 
-    with patch('backend.services.agent_version_service._get_version_detail_or_draft') as mock_get_detail:
+    with patch('management.services.agent.versions._get_version_detail_or_draft') as mock_get_detail:
         mock_get_detail.side_effect = [version_a, version_b]
 
         result = compare_versions_impl(
@@ -3105,7 +3138,7 @@ def test_compare_versions_impl_model_ids_same(monkeypatch):
         "model_name": "Model A1",
         "max_steps": 10,
         "description": "Desc A",
-        "duty_prompt": "Prompt A",
+        "prompt": "Prompt A",
         "tools": [],
         "sub_agent_id_list": [],
         "skills": [],
@@ -3117,13 +3150,13 @@ def test_compare_versions_impl_model_ids_same(monkeypatch):
         "model_name": "Model A1",
         "max_steps": 10,
         "description": "Desc B",
-        "duty_prompt": "Prompt B",
+        "prompt": "Prompt B",
         "tools": [],
         "sub_agent_id_list": [],
         "skills": [],
     }
 
-    with patch('backend.services.agent_version_service._get_version_detail_or_draft') as mock_get_detail:
+    with patch('management.services.agent.versions._get_version_detail_or_draft') as mock_get_detail:
         mock_get_detail.side_effect = [version_a, version_b]
 
         result = compare_versions_impl(
@@ -3147,7 +3180,7 @@ def test_compare_versions_impl_model_ids_order_difference(monkeypatch):
         "model_name": "Model A1",
         "max_steps": 10,
         "description": "Desc A",
-        "duty_prompt": "Prompt A",
+        "prompt": "Prompt A",
         "tools": [],
         "sub_agent_id_list": [],
         "skills": [],
@@ -3159,13 +3192,13 @@ def test_compare_versions_impl_model_ids_order_difference(monkeypatch):
         "model_name": "Model A2",
         "max_steps": 10,
         "description": "Desc A",
-        "duty_prompt": "Prompt A",
+        "prompt": "Prompt A",
         "tools": [],
         "sub_agent_id_list": [],
         "skills": [],
     }
 
-    with patch('backend.services.agent_version_service._get_version_detail_or_draft') as mock_get_detail:
+    with patch('management.services.agent.versions._get_version_detail_or_draft') as mock_get_detail:
         mock_get_detail.side_effect = [version_a, version_b]
 
         result = compare_versions_impl(
@@ -3213,7 +3246,7 @@ def test_get_version_detail_or_draft_with_multiple_models(monkeypatch):
 
 def test_list_published_agents_impl_multiple_models(monkeypatch):
     """Test listing published agents with multiple models"""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -3228,14 +3261,14 @@ def test_list_published_agents_impl_multiple_models(monkeypatch):
                 "is_new": False,
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
-    group_db_mock.query_group_ids_by_user = MagicMock(return_value=[1, 2])
+    ))
+    monkeypatch.setattr(agent_version_service_module, "query_group_ids_by_user", MagicMock(return_value=[1, 2]))
 
-    agent_version_db_mock.query_agent_snapshot = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(
             {
                 "agent_id": 1,
@@ -3246,12 +3279,12 @@ def test_list_published_agents_impl_multiple_models(monkeypatch):
             [{"tool_id": 1, "enabled": True}],
             [],
         )
-    )
+    ))
 
-    agent_read_mock.check_agent_availability = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "check_agent_availability", MagicMock(
         return_value=(True, [])
-    )
-    agent_read_mock.apply_duplicate_name_availability_rules = MagicMock()
+    ))
+    monkeypatch.setattr(agent_version_service_module, "apply_duplicate_name_availability_rules", MagicMock())
 
     def mock_get_model(model_id, tenant_id=None):
         return {
@@ -3259,7 +3292,7 @@ def test_list_published_agents_impl_multiple_models(monkeypatch):
             "connect_status": "available",
         }
 
-    model_management_db_mock.get_model_by_model_id = MagicMock(side_effect=mock_get_model)
+    monkeypatch.setattr(agent_version_service_module, "get_model_by_model_id", MagicMock(side_effect=mock_get_model))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -3270,9 +3303,9 @@ def test_list_published_agents_impl_multiple_models(monkeypatch):
     assert result[0]["model_name"] == "Model-1"
 
 
-def test_list_published_agents_impl_filters_unavailable_models(monkeypatch):
-    """Published agent responses expose only available bound models."""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+def test_list_published_agents_impl_keeps_explicit_failed_models(monkeypatch):
+    """AC-FIX-03: cached probe failures do not hide explicitly configured models."""
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -3284,13 +3317,13 @@ def test_list_published_agents_impl_filters_unavailable_models(monkeypatch):
                 "display_name": "Test Agent",
             }
         ]
-    )
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    ))
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
-    agent_version_db_mock.query_agent_snapshot = MagicMock(
+    ))
+    monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=({"agent_id": 1, "name": "Test Agent", "model_ids": [1, 2]}, [], [])
-    )
+    ))
 
     def mock_get_model(model_id, tenant_id=None):
         return {
@@ -3298,27 +3331,27 @@ def test_list_published_agents_impl_filters_unavailable_models(monkeypatch):
             "connect_status": "available" if model_id == 1 else "unavailable",
         }
 
-    model_management_db_mock.get_model_by_model_id = MagicMock(side_effect=mock_get_model)
+    monkeypatch.setattr(agent_version_service_module, "get_model_by_model_id", MagicMock(side_effect=mock_get_model))
     availability_model_ids = []
 
     def check_availability(**kwargs):
         availability_model_ids.append(list(kwargs["agent_info"]["model_ids"]))
         return True, []
 
-    agent_read_mock.check_agent_availability = MagicMock(side_effect=check_availability)
-    agent_read_mock.apply_duplicate_name_availability_rules = MagicMock()
+    monkeypatch.setattr(agent_version_service_module, "check_agent_availability", MagicMock(side_effect=check_availability))
+    monkeypatch.setattr(agent_version_service_module, "apply_duplicate_name_availability_rules", MagicMock())
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
-    assert result[0]["model_ids"] == [1]
-    assert result[0]["model_names"] == ["Model-1"]
+    assert result[0]["model_ids"] == [1, 2]
+    assert result[0]["model_names"] == ["Model-1", "Model-2"]
     assert result[0]["model_name"] == "Model-1"
     assert availability_model_ids == [[1, 2]]
 
 
 def test_list_published_agents_impl_model_ids_empty(monkeypatch):
     """Test listing published agents with empty model_ids"""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -3333,14 +3366,14 @@ def test_list_published_agents_impl_model_ids_empty(monkeypatch):
                 "is_new": False,
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
-    group_db_mock.query_group_ids_by_user = MagicMock(return_value=[1, 2])
+    ))
+    monkeypatch.setattr(agent_version_service_module, "query_group_ids_by_user", MagicMock(return_value=[1, 2]))
 
-    agent_version_db_mock.query_agent_snapshot = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(
             {
                 "agent_id": 1,
@@ -3351,13 +3384,13 @@ def test_list_published_agents_impl_model_ids_empty(monkeypatch):
             [{"tool_id": 1, "enabled": True}],
             [],
         )
-    )
+    ))
 
-    agent_read_mock.check_agent_availability = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "check_agent_availability", MagicMock(
         return_value=(False, ["model_not_configured"])
-    )
-    agent_read_mock.apply_duplicate_name_availability_rules = MagicMock()
-    model_management_db_mock.get_model_by_model_id = MagicMock(return_value=None)
+    ))
+    monkeypatch.setattr(agent_version_service_module, "apply_duplicate_name_availability_rules", MagicMock())
+    monkeypatch.setattr(agent_version_service_module, "get_model_by_model_id", MagicMock(return_value=None))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -3381,7 +3414,7 @@ def test_list_published_agents_impl_filters_deleted_models(monkeypatch):
     2. The filtered model_ids are used for availability check and model name resolution
     3. The returned model_ids only contain valid (non-deleted) models
     """
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -3396,14 +3429,14 @@ def test_list_published_agents_impl_filters_deleted_models(monkeypatch):
                 "is_new": False,
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
-    group_db_mock.query_group_ids_by_user = MagicMock(return_value=[1, 2])
+    ))
+    monkeypatch.setattr(agent_version_service_module, "query_group_ids_by_user", MagicMock(return_value=[1, 2]))
 
-    agent_version_db_mock.query_agent_snapshot = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(
             {
                 "agent_id": 1,
@@ -3414,15 +3447,15 @@ def test_list_published_agents_impl_filters_deleted_models(monkeypatch):
             [{"tool_id": 1, "enabled": True}],
             [],
         )
-    )
+    ))
 
     # Mock get_valid_model_ids to filter out model_id=2 (deleted)
-    agent_version_service_module.get_valid_model_ids = MagicMock(return_value=[1, 3])
+    monkeypatch.setattr(agent_version_service_module, "get_valid_model_ids", MagicMock(return_value=[1, 3]))
 
-    agent_read_mock.check_agent_availability = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "check_agent_availability", MagicMock(
         return_value=(True, [])
-    )
-    agent_read_mock.apply_duplicate_name_availability_rules = MagicMock()
+    ))
+    monkeypatch.setattr(agent_version_service_module, "apply_duplicate_name_availability_rules", MagicMock())
 
     # Mock model info for valid models
     def get_model_side_effect(model_id, tenant_id=None):
@@ -3439,7 +3472,7 @@ def test_list_published_agents_impl_filters_deleted_models(monkeypatch):
                 "connect_status": "available",
             }
         return None
-    model_management_db_mock.get_model_by_model_id = MagicMock(side_effect=get_model_side_effect)
+    monkeypatch.setattr(agent_version_service_module, "get_model_by_model_id", MagicMock(side_effect=get_model_side_effect))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -3455,7 +3488,7 @@ def test_list_published_agents_impl_filters_deleted_models(monkeypatch):
 
 def test_list_published_agents_impl_all_models_deleted(monkeypatch):
     """Test that list_published_agents_impl handles when all models are deleted."""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -3468,13 +3501,13 @@ def test_list_published_agents_impl_all_models_deleted(monkeypatch):
                 "description": "Test",
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
+    ))
 
-    agent_version_db_mock.query_agent_snapshot = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(
             {
                 "agent_id": 1,
@@ -3485,16 +3518,16 @@ def test_list_published_agents_impl_all_models_deleted(monkeypatch):
             [],
             [],
         )
-    )
+    ))
 
     # All models were deleted
-    agent_version_service_module.get_valid_model_ids = MagicMock(return_value=[])
+    monkeypatch.setattr(agent_version_service_module, "get_valid_model_ids", MagicMock(return_value=[]))
 
-    agent_read_mock.check_agent_availability = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "check_agent_availability", MagicMock(
         return_value=(True, [])
-    )
-    agent_read_mock.apply_duplicate_name_availability_rules = MagicMock()
-    model_management_db_mock.get_model_by_model_id = MagicMock(return_value=None)
+    ))
+    monkeypatch.setattr(agent_version_service_module, "apply_duplicate_name_availability_rules", MagicMock())
+    monkeypatch.setattr(agent_version_service_module, "get_model_by_model_id", MagicMock(return_value=None))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -3506,7 +3539,7 @@ def test_list_published_agents_impl_all_models_deleted(monkeypatch):
 
 def test_list_published_agents_impl_empty_model_ids(monkeypatch):
     """Test that list_published_agents_impl handles empty model_ids."""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -3519,13 +3552,13 @@ def test_list_published_agents_impl_empty_model_ids(monkeypatch):
                 "description": "Test",
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
+    ))
 
-    agent_version_db_mock.query_agent_snapshot = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(
             {
                 "agent_id": 1,
@@ -3536,16 +3569,16 @@ def test_list_published_agents_impl_empty_model_ids(monkeypatch):
             [],
             [],
         )
-    )
+    ))
 
     # get_valid_model_ids should be called with empty list
-    agent_version_service_module.get_valid_model_ids = MagicMock(return_value=[])
+    monkeypatch.setattr(agent_version_service_module, "get_valid_model_ids", MagicMock(return_value=[]))
 
-    agent_read_mock.check_agent_availability = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "check_agent_availability", MagicMock(
         return_value=(True, [])
-    )
-    agent_read_mock.apply_duplicate_name_availability_rules = MagicMock()
-    model_management_db_mock.get_model_by_model_id = MagicMock(return_value=None)
+    ))
+    monkeypatch.setattr(agent_version_service_module, "apply_duplicate_name_availability_rules", MagicMock())
+    monkeypatch.setattr(agent_version_service_module, "get_model_by_model_id", MagicMock(return_value=None))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -3635,7 +3668,7 @@ def test_get_version_detail_impl_with_sub_agent_relations(monkeypatch):
 
 def test_list_published_agents_impl_with_sub_agent_relations(monkeypatch):
     """Test list_published_agents_impl populates sub_agent_relations from snapshots."""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -3650,17 +3683,17 @@ def test_list_published_agents_impl_with_sub_agent_relations(monkeypatch):
                 "is_new": False,
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
+    ))
 
     mock_relations = [
         {"selected_agent_id": 3, "selected_agent_version_no": 2},
     ]
 
-    agent_version_db_mock.query_agent_snapshot = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(
             {
                 "agent_id": 1,
@@ -3672,23 +3705,23 @@ def test_list_published_agents_impl_with_sub_agent_relations(monkeypatch):
             [],
             mock_relations,
         )
-    )
+    ))
 
-    agent_version_db_mock.query_version_list = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_version_list", MagicMock(
         return_value=[{"version_no": 1, "version_name": "v1.0"}]
-    )
+    ))
 
-    agent_read_mock.check_agent_availability = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "check_agent_availability", MagicMock(
         return_value=(True, [])
-    )
-    agent_read_mock.apply_duplicate_name_availability_rules = MagicMock()
-    model_management_db_mock.get_model_by_model_id = MagicMock(
+    ))
+    monkeypatch.setattr(agent_version_service_module, "apply_duplicate_name_availability_rules", MagicMock())
+    monkeypatch.setattr(agent_version_service_module, "get_model_by_model_id", MagicMock(
         return_value={
             "display_name": "Test Model",
             "model_name": "test_model",
             "connect_status": "available",
         }
-    )
+    ))
 
     # Spy on _build_sub_agent_relations to verify it's called with the right relations
     original_build = agent_version_service_module._build_sub_agent_relations
@@ -3722,7 +3755,7 @@ def test_compare_versions_impl_model_ids_none(monkeypatch):
         "model_name": None,
         "max_steps": 10,
         "description": "Desc A",
-        "duty_prompt": "Prompt A",
+        "prompt": "Prompt A",
         "tools": [],
         "sub_agent_id_list": [],
         "skills": [],
@@ -3734,13 +3767,13 @@ def test_compare_versions_impl_model_ids_none(monkeypatch):
         "model_name": "Model A1",
         "max_steps": 10,
         "description": "Desc A",
-        "duty_prompt": "Prompt A",
+        "prompt": "Prompt A",
         "tools": [],
         "sub_agent_id_list": [],
         "skills": [],
     }
 
-    with patch('backend.services.agent_version_service._get_version_detail_or_draft') as mock_get_detail:
+    with patch('management.services.agent.versions._get_version_detail_or_draft') as mock_get_detail:
         mock_get_detail.side_effect = [version_a, version_b]
 
         result = compare_versions_impl(
@@ -3763,7 +3796,7 @@ def test_compare_versions_impl_both_model_ids_empty(monkeypatch):
         "model_name": None,
         "max_steps": 10,
         "description": "Desc A",
-        "duty_prompt": "Prompt A",
+        "prompt": "Prompt A",
         "tools": [],
         "sub_agent_id_list": [],
         "skills": [],
@@ -3775,13 +3808,13 @@ def test_compare_versions_impl_both_model_ids_empty(monkeypatch):
         "model_name": None,
         "max_steps": 10,
         "description": "Desc A",
-        "duty_prompt": "Prompt A",
+        "prompt": "Prompt A",
         "tools": [],
         "sub_agent_id_list": [],
         "skills": [],
     }
 
-    with patch('backend.services.agent_version_service._get_version_detail_or_draft') as mock_get_detail:
+    with patch('management.services.agent.versions._get_version_detail_or_draft') as mock_get_detail:
         mock_get_detail.side_effect = [version_a, version_b]
 
         result = compare_versions_impl(
@@ -3800,7 +3833,7 @@ def test_compare_versions_impl_both_model_ids_empty(monkeypatch):
 
 def test_list_published_agents_impl_no_available_versions(monkeypatch):
     """Test list_published_agents_impl skips agent when no available versions found."""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -3815,14 +3848,14 @@ def test_list_published_agents_impl_no_available_versions(monkeypatch):
                 "is_new": False,
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
+    ))
 
     # Return empty list - no available versions
-    agent_version_db_mock.query_version_list = MagicMock(return_value=[])
+    monkeypatch.setattr(agent_version_service_module, "query_version_list", MagicMock(return_value=[]))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -3832,7 +3865,7 @@ def test_list_published_agents_impl_no_available_versions(monkeypatch):
 
 def test_list_published_agents_impl_model_not_found(monkeypatch):
     """Test list_published_agents_impl handles model not found (get_model_by_model_id returns None)."""
-    agent_db_mock.query_all_agent_info_by_tenant_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_all_agent_info_by_tenant_id", MagicMock(
         return_value=[
             {
                 "agent_id": 1,
@@ -3847,13 +3880,13 @@ def test_list_published_agents_impl_model_not_found(monkeypatch):
                 "is_new": False,
             }
         ]
-    )
+    ))
 
-    user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_user_tenant_by_user_id", MagicMock(
         return_value={"user_role": "ADMIN"}
-    )
+    ))
 
-    agent_version_db_mock.query_agent_snapshot = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_agent_snapshot", MagicMock(
         return_value=(
             {
                 "agent_id": 1,
@@ -3865,22 +3898,22 @@ def test_list_published_agents_impl_model_not_found(monkeypatch):
             [],
             [],
         )
-    )
+    ))
 
-    agent_version_db_mock.query_version_list = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "query_version_list", MagicMock(
         return_value=[{"version_no": 1, "version_name": "v1.0"}]
-    )
+    ))
 
-    agent_read_mock.check_agent_availability = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "check_agent_availability", MagicMock(
         return_value=(True, [])
-    )
-    agent_read_mock.apply_duplicate_name_availability_rules = MagicMock()
+    ))
+    monkeypatch.setattr(agent_version_service_module, "apply_duplicate_name_availability_rules", MagicMock())
     # Model not found - returns None
-    model_management_db_mock.get_model_by_model_id = MagicMock(return_value=None)
+    monkeypatch.setattr(agent_version_service_module, "get_model_by_model_id", MagicMock(return_value=None))
     # Reset get_valid_model_ids to pass through (previous tests may have overridden it)
-    agent_version_service_module.get_valid_model_ids = MagicMock(
+    monkeypatch.setattr(agent_version_service_module, "get_valid_model_ids", MagicMock(
         side_effect=lambda model_ids, tenant_id: model_ids
-    )
+    ))
 
     result = asyncio.run(list_published_agents_impl(tenant_id="tenant1", user_id="user1"))
 
@@ -3888,3 +3921,32 @@ def test_list_published_agents_impl_model_not_found(monkeypatch):
     assert result[0]["model_ids"] == []
     assert result[0]["model_names"] == []
     assert result[0]["model_name"] is None
+
+
+@pytest.fixture(autouse=True)
+def batch_list_collaborators(monkeypatch):
+    """Keep legacy service assertions isolated from the new repository batch API."""
+    svc = agent_version_service_module
+    monkeypatch.setattr(svc, "_published_knowledge_sources", lambda *_: {"local": False, "aidp": False})
+    monkeypatch.setattr(svc, "query_version_lists", lambda ids, tenant: {
+        aid: svc.query_version_list(agent_id=aid, tenant_id=tenant) for aid in ids
+    })
+    monkeypatch.setattr(svc, "query_agent_snapshots", lambda versions, tenant: {
+        aid: svc.query_agent_snapshot(agent_id=aid, tenant_id=tenant, version_no=no)
+        for aid, no in versions.items()
+    })
+
+    class Context:
+        def model_cache(self):
+            return {}
+
+        def valid_model_ids(self, ids):
+            return svc.get_valid_model_ids(ids, current_tenant[0])
+
+    current_tenant = [None]
+
+    def context(agents, tenant):
+        current_tenant[0] = tenant
+        return Context()
+
+    monkeypatch.setattr(svc, "load_agent_list_context", context)

@@ -1,37 +1,43 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Tests for the ephemeral NL2Skill runtime stream."""
 
 import asyncio
 import json
-import threading
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from consts.model import NL2SkillRunRequest
-import services.nl2skill_service as nl2skill_service
-from services.nl2skill_service import (
+from contracts.agent import NL2SkillRunRequest
+from management.services.skill import creation as skill_service
+from management.services.model import creator_snapshot
+from management.services.skill.nl2skill import (
     _assemble_draft_content,
-    _convert_history,
     _decorate_event,
     _extract_target_files,
     _normalize_draft_snapshot,
     _normalize_relative_path,
-    _resolve_model_for_nl2skill,
-    build_nl2skill_run_info,
-    create_nl2skill_stream,
+    project_creation_events,
 )
-from agents.nl2skill_agent import NL2SKILL_NAME, create_nl2skill_agent_config
+from contracts.agentos import PreparedSkillCreatorRun
+from infrastructure.agentos_identity import ServicePrincipal
+from runtime.agentos import prepared_skill_creator as runtime
+from runtime.agentos.prepared_skill_creator import NL2SKILL_NAME, create_nl2skill_agent_config
+
+
 
 
 def test_create_nl2skill_agent_config_sets_ephemeral_runtime_options():
     config = create_nl2skill_agent_config("system", "model")
     assert config.name == NL2SKILL_NAME
+    assert config.name == "nl2skill_main"
+    assert config.display_name == "技能创建助手"
     assert config.model_name == "model"
-    assert config.instructions == "system"
+    assert config.instructions is None
+    assert config.context_items[0].content["text"] == "system"
     assert config.tools == []
     assert config.max_steps == 5
-    assert config.output_protocol == "final_answer_envelope"
+    assert config.output_protocol == "final_envelope"
     assert config.provide_run_summary is False
     assert config.enable_planning is False
 
@@ -51,18 +57,8 @@ def test_assemble_draft_content_handles_invalid_files_and_skill_fallback():
     assert _assemble_draft_content({"content": "fallback", "files": "invalid"}) == "fallback"
     assert _assemble_draft_content({"content": "", "files": [{"path": "notes.txt", "content": ""}]}) == ""
     assert _assemble_draft_content({"content": "fallback", "files": [{"path": "notes.txt", "content": "note"}]}) == (
-        "<SKILL>\nfallback\n</SKILL>\n\n<FILE path=\"notes.txt\">\nnote\n</FILE>"
+        "<skill>\nfallback\n</skill>\n\n<file path=\"notes.txt\">\nnote\n</file>"
     )
-
-
-def test_convert_history_filters_non_chat_roles():
-    history = _convert_history([
-        SimpleNamespace(role="user", content="question"),
-        SimpleNamespace(role="tool", content="ignored"),
-        SimpleNamespace(role="assistant", content="answer"),
-    ])
-    assert [(item.role, item.content) for item in history] == [("user", "question"), ("assistant", "answer")]
-    assert _convert_history(None) == []
 
 
 def test_decorate_event_adds_sequence_and_block_ids():
@@ -88,8 +84,8 @@ def test_normalize_draft_snapshot_assembles_all_files():
     )
 
     assert result is not None
-    assert "<SKILL>\n# Demo\n</SKILL>" in result["content"]
-    assert '<FILE path="scripts/run.py">' in result["content"]
+    assert "<skill>\n# Demo\n</skill>" in result["content"]
+    assert '<file path="scripts/run.py">' in result["content"]
 
 
 def test_normalize_draft_snapshot_keeps_empty_initial_draft_empty():
@@ -130,150 +126,79 @@ def test_extract_target_files_requires_a_draft_snapshot():
     assert _extract_target_files('<use_script path="scripts/run.py" />', None) == []
 
 
-@pytest.mark.parametrize(
-    ("model_id", "configured", "model_list", "expected"),
-    [
-        (7, None, [], ("chosen", "chosen", {"display_name": "chosen"})),
-        (None, {"model_name": "fallback"}, [SimpleNamespace(cite_name="main_model", model_name="primary")], ("main_model", "primary", {"model_name": "fallback"})),
-        (None, {"model_name": "fallback", "model_repo": "fallback"}, [], ("main_model", "fallback/fallback", {"model_name": "fallback", "model_repo": "fallback"})),
-        (None, None, [SimpleNamespace(cite_name="secondary", model_name="backup")], ("secondary", "backup", {})),
-    ],
-)
-def test_resolve_model_for_nl2skill_selects_requested_configured_or_fallback(
-    mocker, model_id, configured, model_list, expected
-):
-    mocker.patch.object(nl2skill_service, "get_model_by_model_id", return_value={"display_name": "chosen"})
-    mocker.patch.object(nl2skill_service.tenant_config_manager, "get_model_config", return_value=configured)
+@pytest.mark.parametrize(("model_id", "configured", "expected"), [
+    (7, None, 7), (None, 8, 8), (None, None, 9),
+])
+def test_snapshot_model_selection(mocker, model_id, configured, expected):
+    def record(model_id):
+        return {"model_id": model_id, "display_name": str(model_id), "update_time": "v1", "model_type": "llm"}
 
-    assert _resolve_model_for_nl2skill("tenant", model_id, model_list) == expected
+    mocker.patch.object(creator_snapshot, "preflight_turn_controls")
+    mocker.patch.object(creator_snapshot, "get_model_by_model_id", return_value=record(7))
+    mocker.patch.object(creator_snapshot.tenant_config_manager, "get_model_config",
+                        return_value=record(configured) if configured else None)
+    mocker.patch.object(creator_snapshot, "get_model_records", return_value=[record(9)])
+    mocker.patch.object(creator_snapshot, "_resolve_input_budget", return_value=(8192, {}, None))
+    mocker.patch.object(creator_snapshot, "_resolve_context_budget", return_value=None)
+    request = NL2SkillRunRequest(query="Create", model_id=model_id, history=[
+        {"role": "user", "content": "old"}, {"role": "system", "content": "ignored"},
+    ])
+    snapshot = skill_service.prepare_nl2skill_snapshot(request, "owner", "tenant", "unknown")
+    assert snapshot.model.model_id == expected and snapshot.language == "zh"
+    assert [(item.role, item.content) for item in snapshot.input.history] == [("user", "old")]
 
 
-def test_resolve_model_for_nl2skill_rejects_missing_requested_or_any_model(mocker):
-    mocker.patch.object(nl2skill_service, "get_model_by_model_id", return_value=None)
-    with pytest.raises(ValueError, match="Requested model_id"):
-        _resolve_model_for_nl2skill("tenant", 9, [])
-
-    mocker.patch.object(nl2skill_service.tenant_config_manager, "get_model_config", return_value=None)
+def test_snapshot_requires_a_model(mocker):
+    mocker.patch.object(creator_snapshot.tenant_config_manager, "get_model_config", return_value={})
+    mocker.patch.object(creator_snapshot, "get_model_records", return_value=[])
     with pytest.raises(ValueError, match="No LLM model"):
-        _resolve_model_for_nl2skill("tenant", None, [])
+        skill_service.prepare_nl2skill_snapshot(NL2SkillRunRequest(query="Create"), "owner", "tenant", "en")
 
 
-@pytest.mark.asyncio
-async def test_build_nl2skill_run_info_uses_template_and_request_history(mocker):
-    model_config = {"cite_name": "main_model", "model_name": "primary"}
-    mocker.patch.object(nl2skill_service, "get_skill_creation_simple_prompt_template", return_value={
-        "system_prompt": "system", "user_prompt": "rendered query"
+def test_runtime_renders_authorized_attachment_in_prompt(mocker):
+    from nexent.core.agents.contracts.config import ModelConfig
+    from runtime.agentos import prepared_attachments
+
+    mocker.patch.object(runtime, "_materialize_model", return_value=ModelConfig(
+        cite_name="model", model_name="provider-model", api_key="test", url="https://provider.invalid",
+    ))
+    authorized = mocker.patch.object(prepared_attachments, "validate_attachment_references")
+    payload = PreparedSkillCreatorRun.model_validate({
+        "mode": "nl2skill", "run_id": "c" * 32, "language": "en",
+        "input": {"query": "Create a parser", "attachment_refs": [{"name": "sample.csv", "url": "s3://bucket/sample.csv"}]},
+        "model": {"model_id": 5, "alias": "model", "revision": "v1"},
+        "input_budget": 8192, "context_window_tokens": 16000,
     })
-    mocker.patch.object(nl2skill_service, "create_model_config_list", new_callable=AsyncMock, return_value=[model_config])
-    mocker.patch.object(nl2skill_service, "_resolve_model_for_nl2skill", return_value=("main_model", "primary", {}))
-    agent_config = MagicMock()
-    mocker.patch.object(nl2skill_service, "create_nl2skill_agent_config", return_value=agent_config)
-    mocker.patch.object(nl2skill_service, "AgentRunInfo", side_effect=lambda **kwargs: SimpleNamespace(**kwargs))
+    info = runtime.prepare_skill_creator_run(payload, ServicePrincipal("owner", "tenant"))
+    authorized.assert_called_once_with(["s3://bucket/sample.csv"], "owner", "tenant")
+    assert "sample.csv" in info.query and "s3://bucket/sample.csv" in info.query
+    assert info.enable_planning is False and info.sandbox_config is None
+    assert info.agent_config.context_manager_config.context_window_tokens == 16000
 
-    result = await build_nl2skill_run_info(
-        NL2SkillRunRequest(query="Update <use_script path=\"scripts/run.py\" />", history=[{"role": "user", "content": "old"}]),
-        tenant_id="tenant",
-        language="en",
-    )
 
-    assert result.query == "rendered query"
-    assert result.agent_config is agent_config
-    assert [(item.role, item.content) for item in result.history] == [("user", "old")]
-    assert result.enable_planning is False
+METADATA = {"name": "demo", "description": "Skill demo", "tags": ["demo"]}
+METADATA_BLOCK = "<skill_metadata>\n" + json.dumps(METADATA) + "\n</skill_metadata>\n"
 
 
 @pytest.mark.asyncio
-async def test_build_nl2skill_run_info_adds_uploaded_files_to_request(mocker):
-    captured: dict = {}
-
-    def fake_template(**kwargs):
-        captured.update(kwargs)
-        return {"system_prompt": "system", "user_prompt": kwargs["user_request"]}
-
-    mocker.patch.object(
-        nl2skill_service,
-        "get_skill_creation_simple_prompt_template",
-        side_effect=fake_template,
-    )
-    mocker.patch.object(
-        nl2skill_service,
-        "create_model_config_list",
-        new_callable=AsyncMock,
-        return_value=[SimpleNamespace(cite_name="main_model", model_name="primary")],
-    )
-    mocker.patch.object(
-        nl2skill_service,
-        "_resolve_model_for_nl2skill",
-        return_value=("main_model", "primary", {}),
-    )
-    mocker.patch.object(
-        nl2skill_service,
-        "AgentRunInfo",
-        side_effect=lambda **kwargs: SimpleNamespace(**kwargs),
-    )
-
-    result = await build_nl2skill_run_info(
-        NL2SkillRunRequest(
-            query="Create a parser for this file",
-            minio_files=[
-                {
-                    "name": "sample.csv",
-                    "url": "s3://bucket/sample.csv",
-                    "presigned_url": "https://example.test/sample.csv",
-                }
-            ],
-        ),
-        tenant_id="tenant",
-        language="en",
-    )
-
-    assert "sample.csv" in captured["user_request"]
-    assert "s3://bucket/sample.csv" in captured["user_request"]
-    assert result.query == captured["user_request"]
-
-
-@pytest.mark.asyncio
-async def test_build_nl2skill_run_info_requires_at_least_one_model(mocker):
-    mocker.patch.object(nl2skill_service, "get_skill_creation_simple_prompt_template", return_value={})
-    mocker.patch.object(nl2skill_service, "create_model_config_list", new_callable=AsyncMock, return_value=[])
-
-    with pytest.raises(ValueError, match="No LLM model"):
-        await build_nl2skill_run_info(NL2SkillRunRequest(query="Create"), "tenant", "zh")
-
-
-@pytest.mark.asyncio
-async def test_stream_preserves_raw_types_and_emits_semantic_events(mocker):
+async def test_stream_preserves_raw_types_and_emits_semantic_events():
     """UT-BE-NCR-016: preserve Skill event semantics."""
-    stop_event = threading.Event()
-    run_info = SimpleNamespace(stop_event=stop_event)
-    mocker.patch.object(
-        nl2skill_service,
-        "build_nl2skill_run_info",
-        return_value=run_info,
-    )
-
-    async def fake_agent_run(_run_info, *, thread_manager):
-        assert thread_manager is not None
+    async def fake_agent_run():
         chunks = [
-            {"type": "model_thinking_output", "content": "Preparing.\n<FINAL_"},
-            {"type": "model_output_thinking", "content": "ANSWER>\n<SK"},
+            {"type": "model_thinking_output", "content": "Preparing.\n<final_"},
+            {"type": "model_output_thinking", "content": "answer>\n" + METADATA_BLOCK + "<sk"},
             {
                 "type": "model_output_thinking",
-                "content": "ILL>\n---\nname: demo\ndescription: Demo\ntags: [demo]\n---\n# Demo\n</SKILL>\n",
+                "content": "ill>\n# Demo\n</skill>\n",
             },
-            {"type": "model_output_code", "content": '<FILE path="scripts/run.py">\nprint("ok")\n</FILE>\n'},
-            {"type": "model_output_thinking", "content": "<SUMMARY>\nReady.\n</SUMMARY>\n</FINAL_ANSWER>"},
+            {"type": "model_output_code", "content": '<file path="scripts/run.py">\nprint("ok")\n</file>\n'},
+            {"type": "model_output_thinking", "content": "<summary>\nReady.\n</summary>\n</final_answer>"},
             {"type": "final_answer", "content": "duplicate"},
         ]
         for chunk in chunks:
             yield json.dumps(chunk)
 
-    mocker.patch.object(nl2skill_service, "agent_run", fake_agent_run)
-    stream = await create_nl2skill_stream(
-        NL2SkillRunRequest(query="Create a demo skill"),
-        tenant_id="tenant",
-        language="en",
-    )
+    stream = project_creation_events(fake_agent_run(), [])
     payloads = []
     async for item in stream:
         payloads.append(json.loads(item.removeprefix("data: ").strip()))
@@ -285,24 +210,14 @@ async def test_stream_preserves_raw_types_and_emits_semantic_events(mocker):
         for item in payloads
     )
     assert any(item["type"] == "summary" for item in payloads)
-    assert not any("FINAL_ANSWER" in item.get("content", "") for item in payloads)
+    assert not any("</final_answer>" in item.get("content", "") for item in payloads)
     assert not any(item.get("content") == "duplicate" for item in payloads)
     assert payloads[-1]["type"] == "done"
-    assert stop_event.is_set()
 
 
 @pytest.mark.asyncio
-async def test_stream_parses_skill_start_after_reasoning_without_newline(mocker):
-    stop_event = threading.Event()
-    run_info = SimpleNamespace(stop_event=stop_event)
-    mocker.patch.object(
-        nl2skill_service,
-        "build_nl2skill_run_info",
-        return_value=run_info,
-    )
-
-    async def fake_agent_run(_run_info, *, thread_manager):
-        assert thread_manager is not None
+async def test_stream_parses_skill_start_after_reasoning_without_newline():
+    async def fake_agent_run():
         yield json.dumps(
             {
                 "type": "model_output_deep_thinking",
@@ -312,22 +227,17 @@ async def test_stream_parses_skill_start_after_reasoning_without_newline(mocker)
         yield json.dumps(
             {
                 "type": "model_output_thinking",
-                "content": "<",
+                "content": METADATA_BLOCK + "<",
             }
         )
         yield json.dumps(
             {
                 "type": "model_output_thinking",
-                "content": "SKILL>\n# Demo\n</SKILL>\n",
+                "content": "skill>\n# Demo\n</skill>\n",
             }
         )
 
-    mocker.patch.object(nl2skill_service, "agent_run", fake_agent_run)
-    stream = await create_nl2skill_stream(
-        NL2SkillRunRequest(query="Create a demo skill"),
-        tenant_id="tenant",
-        language="en",
-    )
+    stream = project_creation_events(fake_agent_run(), [])
     payloads = [
         json.loads(item.removeprefix("data: ").strip())
         async for item in stream
@@ -342,30 +252,23 @@ async def test_stream_parses_skill_start_after_reasoning_without_newline(mocker)
         for item in payloads
     )
     assert payloads[-1]["type"] == "done"
-    assert stop_event.is_set()
 
 
 @pytest.mark.asyncio
-async def test_stream_emits_targets_and_filters_non_target_file_updates(mocker):
-    stop_event = threading.Event()
-    run_info = SimpleNamespace(stop_event=stop_event)
-    mocker.patch.object(nl2skill_service, "build_nl2skill_run_info", return_value=run_info)
-
-    async def fake_agent_run(_run_info, *, thread_manager):
-        assert thread_manager is not None
+async def test_stream_emits_targets_and_filters_non_target_file_updates():
+    async def fake_agent_run():
         yield json.dumps(
             {
                 "type": "model_output_code",
                 "content": (
-                    "<SKILL>\n# Changed unexpectedly\n</SKILL>\n"
-                    '<FILE path="scripts/other.py">\nother\n</FILE>\n'
-                    '<FILE path="scripts/run.py">\nupdated\n</FILE>\n'
-                    "<SUMMARY>\nDone.\n</SUMMARY>\n"
+                    METADATA_BLOCK + "<skill>\n# Changed unexpectedly\n</skill>\n"
+                    '<file path="scripts/other.py">\nother\n</file>\n'
+                    '<file path="scripts/run.py">\nupdated\n</file>\n'
+                    "<summary>\nDone.\n</summary>\n"
                 ),
             }
         )
 
-    mocker.patch.object(nl2skill_service, "agent_run", fake_agent_run)
     request = NL2SkillRunRequest(
         query='Improve <use_script path="scripts/run.py" />',
         draft_snapshot={
@@ -376,7 +279,7 @@ async def test_stream_emits_targets_and_filters_non_target_file_updates(mocker):
             ]
         },
     )
-    stream = await create_nl2skill_stream(request, tenant_id="tenant", language="en")
+    stream = project_creation_events(fake_agent_run(), _extract_target_files(request.query, request.draft_snapshot))
     payloads = [json.loads(item.removeprefix("data: ").strip()) async for item in stream]
 
     assert payloads[0]["type"] == "target_files"
@@ -392,97 +295,123 @@ async def test_stream_emits_targets_and_filters_non_target_file_updates(mocker):
 
 
 @pytest.mark.asyncio
-async def test_stream_skips_malformed_chunks_and_emits_error_on_agent_failure(mocker):
+async def test_stream_skips_malformed_chunks_and_emits_error_on_agent_failure():
     """UT-BE-NCR-018: runtime failure produces one safe terminal error."""
-    stop_event = threading.Event()
-    mocker.patch.object(
-        nl2skill_service,
-        "build_nl2skill_run_info",
-        return_value=SimpleNamespace(stop_event=stop_event),
-    )
-
-    async def failing_agent_run(_run_info, *, thread_manager):
-        assert thread_manager is not None
+    async def failing_agent_run():
         yield "not json"
         yield ["not a mapping"]
         raise RuntimeError("provider failed")
 
-    mocker.patch.object(nl2skill_service, "agent_run", failing_agent_run)
-    stream = await create_nl2skill_stream(NL2SkillRunRequest(query="Create"), "tenant", "en")
+    stream = project_creation_events(failing_agent_run(), [])
     payloads = [json.loads(item.removeprefix("data: ").strip()) async for item in stream]
 
     assert payloads == [
         {"type": "error", "content": "NL2Skill execution failed.", "sequence": 1}
     ]
-    assert stop_event.is_set()
 
 
 @pytest.mark.asyncio
-async def test_stream_classifies_final_answer_control_content_and_skips_later_tail(mocker):
-    stop_event = threading.Event()
-    mocker.patch.object(
-        nl2skill_service,
-        "build_nl2skill_run_info",
-        return_value=SimpleNamespace(stop_event=stop_event),
-    )
+async def test_stream_classifies_final_answer_deltas_including_later_tail():
+    async def fake_agent_run():
+        yield json.dumps({"type": "final_answer", "content": METADATA_BLOCK + "<skill>\n# Demo", "answer_phase": "delta"})
+        yield json.dumps({"type": "final_answer", "content": "tail\n</skill>", "answer_phase": "delta"})
 
-    async def fake_agent_run(_run_info, *, thread_manager):
-        assert thread_manager is not None
-        yield json.dumps({"type": "final_answer", "content": "<SKILL>\n# Demo"})
-        yield json.dumps({"type": "final_answer", "content": "tail"})
-
-    mocker.patch.object(nl2skill_service, "agent_run", fake_agent_run)
-    stream = await create_nl2skill_stream(NL2SkillRunRequest(query="Create"), "tenant", "en")
+    stream = project_creation_events(fake_agent_run(), [])
     payloads = [json.loads(item.removeprefix("data: ").strip()) async for item in stream]
 
     assert any(item["type"] == "skill_body" and "# Demo" in item["content"] for item in payloads)
-    assert not any(item.get("content") == "tail" for item in payloads)
+    assert "".join(item["content"] for item in payloads if item["type"] == "skill_body") == "# Demotail\n"
     assert payloads[-1]["type"] == "done"
-    assert stop_event.is_set()
 
 
 @pytest.mark.asyncio
-async def test_stream_preserves_final_answer_without_control_content(mocker):
-    stop_event = threading.Event()
-    mocker.patch.object(
-        nl2skill_service,
-        "build_nl2skill_run_info",
-        return_value=SimpleNamespace(stop_event=stop_event),
-    )
-
-    async def fake_agent_run(_run_info, *, thread_manager):
-        assert thread_manager is not None
+async def test_stream_preserves_final_answer_without_control_content():
+    async def fake_agent_run():
         yield json.dumps({"type": "final_answer", "content": "Done."})
 
-    mocker.patch.object(nl2skill_service, "agent_run", fake_agent_run)
-    stream = await create_nl2skill_stream(NL2SkillRunRequest(query="Create"), "tenant", "en")
+    stream = project_creation_events(fake_agent_run(), [])
     payloads = [json.loads(item.removeprefix("data: ").strip()) async for item in stream]
 
     assert payloads == [
         {"type": "final_answer", "content": "Done.", "sequence": 1},
         {"type": "done", "content": "", "sequence": 2},
     ]
-    assert stop_event.is_set()
 
 
 @pytest.mark.asyncio
-async def test_stream_propagates_cancellation_and_stops_run_info(mocker):
+async def test_stream_propagates_cancellation_without_success_terminal():
     """UT-BE-NCR-019: cancellation stops without duplicate terminal output."""
-    stop_event = threading.Event()
-    mocker.patch.object(
-        nl2skill_service,
-        "build_nl2skill_run_info",
-        return_value=SimpleNamespace(stop_event=stop_event),
-    )
-
-    async def cancelled_agent_run(_run_info, *, thread_manager):
-        assert thread_manager is not None
+    async def cancelled_agent_run():
         raise asyncio.CancelledError()
         yield None
 
-    mocker.patch.object(nl2skill_service, "agent_run", cancelled_agent_run)
-    stream = await create_nl2skill_stream(NL2SkillRunRequest(query="Create"), "tenant", "en")
-
+    stream = project_creation_events(cancelled_agent_run(), [])
     with pytest.raises(asyncio.CancelledError):
         await anext(stream)
-    assert stop_event.is_set()
+
+
+@pytest.mark.parametrize("chunk_size", [1, 7, 1024])
+@pytest.mark.parametrize("kind", ["model_output", "model_output_thinking"])
+@pytest.mark.asyncio
+async def test_skill_metadata_crosses_chunks_and_saved_file_has_one_header(chunk_size, kind):
+    from nexent.skills.skill_loader import SkillLoader
+
+    body = "    # Keep indentation\n...\n# Details\n"
+    answer = "<final_answer>\n" + METADATA_BLOCK + "<skill>\n" + body + "</skill>\n</final_answer>"
+
+    async def chunks():
+        for offset in range(0, len(answer), chunk_size):
+            yield {"type": kind, "content": answer[offset:offset + chunk_size]}
+
+    events = [json.loads(frame.removeprefix("data: "))
+              async for frame in project_creation_events(chunks(), [])]
+    metadata, = [event for event in events if event["type"] == "skill_metadata"]
+    assert {key: metadata[key] for key in METADATA} == METADATA
+    assert metadata["sequence"] < next(event["sequence"] for event in events if event["type"] == "skill_body")
+    streamed_body = "".join(event["content"] for event in events if event["type"] == "skill_body")
+    assert streamed_body == body
+    assert events[-1]["type"] == "done"
+    assert SkillLoader.to_skill_md({**METADATA, "content": streamed_body}) == (
+        "---\nname: demo\ndescription: Skill demo\ntags:\n- demo\n---\n\n" + body
+    )
+
+
+@pytest.mark.parametrize("metadata_block", [
+    "", METADATA_BLOCK.replace('"demo"]', '123]'),
+    "<skill_metadata>\n{",
+    "<skill_metadata>\n{}\n</skill_metadata>\n",
+    METADATA_BLOCK + METADATA_BLOCK,
+])
+@pytest.mark.asyncio
+async def test_invalid_skill_metadata_returns_error_without_done(metadata_block):
+    async def chunks():
+        yield {"type": "model_output", "content": metadata_block + "<skill>\n# Draft\n</skill>\n"}
+
+    events = [json.loads(frame.removeprefix("data: "))
+              async for frame in project_creation_events(chunks(), [])]
+    assert not any(event["type"] == "done" for event in events)
+    assert events[-1]["error_code"] == "NL2SKILL_INVALID_METADATA"
+
+
+@pytest.mark.asyncio
+async def test_failed_attempt_does_not_supply_metadata_to_the_next_attempt():
+    async def chunks():
+        yield {"type": "model_attempt_control", "phase": "begin", "attempt_id": "first"}
+        yield {"type": "model_output", "content": METADATA_BLOCK}
+        yield {"type": "model_attempt_control", "phase": "rollback", "attempt_id": "first"}
+        yield {"type": "model_output", "content": "<skill>\n# Draft\n</skill>\n"}
+
+    events = [json.loads(frame.removeprefix("data: "))
+              async for frame in project_creation_events(chunks(), [])]
+    assert events[-1]["error_code"] == "NL2SKILL_INVALID_METADATA"
+
+
+@pytest.mark.asyncio
+async def test_skill_metadata_without_files_does_not_complete_draft():
+    async def chunks():
+        yield {"type": "model_output", "content": METADATA_BLOCK}
+
+    events = [json.loads(frame.removeprefix("data: "))
+              async for frame in project_creation_events(chunks(), [])]
+    assert [event["type"] for event in events] == ["skill_metadata", "error"]
+    assert "without any files" in events[-1]["content"]

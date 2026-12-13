@@ -28,7 +28,7 @@ Nexent 提供以下几种导出与发布方式：
 1. 选择 Agent ──► 2. 导出配置文件 ──► 3. 导入到其他 Nexent 部署
 ```
 
-支持 JSON 和 ZIP 两种格式。ZIP 格式包含完整的配置和资源文件，适合完整迁移。详细步骤请参阅 [Agent 智能体导出](./agents-export)。
+导出格式由系统自动决定：未配置技能的 Agent 导出为 JSON，配置了技能的 Agent 导出为 ZIP（内含配置与全部技能包）。详细步骤请参阅 [Agent 智能体导出](./agents-export)。
 
 ### Agent 普通发布流程
 
@@ -41,7 +41,7 @@ Nexent 提供以下几种导出与发布方式：
 ### Agent 发布为 A2A 流程
 
 ```
-1. 发布 Agent 版本 ──► 2. 勾选「发布为 A2A Agent」──► 3. 获取调用信息 ──► 4. 外部系统调用
+1. 发布 Agent 版本 ──► 2. 在发布弹窗 A2A 页签启用「发布为 A2A Agent」──► 3. 获取调用信息 ──► 4. 外部系统调用
 ```
 
 发布后，Agent 会生成符合 A2A 1.0 规范的 Agent Card，外部系统可以发现并调用。详细步骤请参阅 [Agent 智能体发布](./agents-publish)。
@@ -75,6 +75,6 @@ Nexent 提供以下几种导出与发布方式：
 
 ## 🔗 相关资源
 
-- [智能体开发](../../user-guide/agent-development) — 了解如何开发和发布 Agent
+- [智能体开发](../../user-guide/agent-configuration) — 了解如何开发和发布 Agent
 - [API 参考](../../backend/api-reference) — 完整的 API 接口参考
 - [A2A 协议规范](https://a2a-protocol.org/) — 官方协议文档

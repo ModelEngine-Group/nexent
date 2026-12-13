@@ -1,13 +1,14 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 /**
  * Authentication service
  *
  * After HttpOnly cookie migration:
- * - Tokens are managed by server.js via HttpOnly cookies (Set-Cookie on login/refresh)
+ * - Tokens are managed by Gateway via HttpOnly cookies (Set-Cookie on login/refresh)
  * - Frontend only stores user display info in localStorage
  * - expires_at is readable from a non-HttpOnly cookie
  */
 import { API_ENDPOINTS } from "@/services/api";
-import { sessionService } from "@/services/sessionService";
+import { sessionService, withLocalSessionLock } from "@/services/sessionService";
 
 import { Session, SessionResponse, AuthInfoResponse } from "@/types/auth";
 import { ASSET_OWNER_TENANT_ID, STATUS_CODES, USER_ROLES } from "@/const/auth";
@@ -17,7 +18,9 @@ import { fetchWithAuth } from "@/lib/auth";
 import { authFlowState } from "@/lib/authFlow";
 import {
   removeSessionFromStorage,
+  getSessionScope,
   getSessionFromStorage,
+  saveSessionToStorage,
   saveUserToStorage,
   removeUserFromStorage,
   checkSessionValid,
@@ -88,17 +91,32 @@ export const authService = {
     }
   },
 
-  revoke: async (): Promise<{ error: null }> => {
+  revoke: async (): Promise<{
+    error: { message: string; code?: string | number } | null;
+  }> => {
+    const scope = getSessionScope();
     try {
-      await fetchWithAuth(API_ENDPOINTS.user.revoke, {
-        method: "POST",
+      await withLocalSessionLock(async () => {
+        if (getSessionScope() !== scope) return;
+        // fetchWithAuth routes a 401 through the unified session-expiry flow
+        // so a rejected deletion can never be reported as success.
+        await fetchWithAuth(API_ENDPOINTS.user.revoke, { method: "POST" });
       });
     } catch (error) {
       log.error("Account revoke failed:", error);
-    } finally {
-      removeSessionFromStorage();
+      return {
+        error: {
+          message:
+            error instanceof Error
+              ? error.message
+              : "Account revocation failed",
+          code: (error as { code?: string | number })?.code,
+        },
+      };
     }
 
+    // Only a confirmed deletion clears the local session.
+    if (getSessionScope() === scope) removeSessionFromStorage();
     return { error: null };
   },
 
@@ -151,7 +169,7 @@ export const authService = {
       // Save user display info to localStorage
       saveUserToStorage(user);
 
-      // Tokens are already set as HttpOnly cookies by server.js.
+      // Tokens are already set as HttpOnly cookies by Gateway.
       // Build session from the expires_at returned in the (sanitized) response.
       const session: Session = {
         expires_at: data.data.session.expires_at,
@@ -199,9 +217,7 @@ export const authService = {
 
       if (!response.ok) {
         const errorPayload =
-          data?.detail && typeof data.detail === "object"
-            ? data.detail
-            : data;
+          data?.detail && typeof data.detail === "object" ? data.detail : data;
         return {
           error: {
             message:
@@ -281,15 +297,20 @@ export const authService = {
 
   signOut: async (): Promise<{ error: null }> => {
     authFlowState.beginExplicitLogout();
+    const scope = getSessionScope();
     try {
-      const response = await fetchWithAuth(API_ENDPOINTS.user.logout, {
-        method: "POST",
-        keepalive: true,
+      const response = await withLocalSessionLock(async () => {
+        if (getSessionScope() !== scope) return null;
+        return fetch(API_ENDPOINTS.user.logout, { method: "POST", keepalive: true });
       });
-      const data = await response.json().catch(() => null);
+      const data = await response?.json().catch(() => null);
+      if (getSessionScope() !== scope) {
+        authFlowState.endExplicitLogout();
+        return { error: null };
+      }
       const casLogoutUrl = data?.data?.cas_logout_url;
 
-      // server.js clears HttpOnly cookies; clear local user info
+      // Gateway clears the session cookies. Remove local user info as well.
       removeSessionFromStorage();
       if (casLogoutUrl && typeof window !== "undefined") {
         window.location.href = casLogoutUrl;
@@ -301,7 +322,7 @@ export const authService = {
     } catch (error) {
       log.error("Logout failed:", error);
 
-      removeSessionFromStorage();
+      if (getSessionScope() === scope) removeSessionFromStorage();
       authFlowState.endExplicitLogout();
 
       return { error: null };
@@ -354,13 +375,14 @@ export const authService = {
           email: data.data.user.user_email,
           username: data.data.user.username,
           role: data.data.user.user_role,
+          roles: data.data.user.roles ?? [data.data.user.user_role],
           authProvider: data.data.user.auth_provider,
           avatarUrl: data.data.user.avatarUrl,
           permissions: data.data.user.permissions.map((permission: string) =>
             permission.toLowerCase()
           ),
-          accessibleRoutes: data.data.user.accessibleRoutes.map(
-            (router: string) => router.toLowerCase()
+          accessiblePages: data.data.user.accessiblePages.map(
+            (pageId: string) => pageId.toLowerCase()
           ),
         },
       };
@@ -381,9 +403,13 @@ export const authService = {
   updatePassword: async (
     oldPassword: string,
     newPassword: string
-  ): Promise<{ error: string | null; errorCode?: string }> => {
+  ): Promise<{
+    error: string | null;
+    errorCode?: string;
+    session?: Session;
+  }> => {
     try {
-      await fetchWithAuth(API_ENDPOINTS.user.updatePassword, {
+      const response = await fetchWithAuth(API_ENDPOINTS.user.updatePassword, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -393,7 +419,16 @@ export const authService = {
           new_password: newPassword,
         }),
       });
-      return { error: null };
+      const data = await response.json();
+      // The Web proxy replaces the cookies for the reissued session. Mirror
+      // signIn by storing the returned expiry metadata locally.
+      const session: Session | undefined = data?.data?.session?.expires_at
+        ? { expires_at: data.data.session.expires_at }
+        : undefined;
+      if (session) {
+        saveSessionToStorage(session);
+      }
+      return { error: null, session };
     } catch (error: any) {
       log.error("Update password failed:", error);
 

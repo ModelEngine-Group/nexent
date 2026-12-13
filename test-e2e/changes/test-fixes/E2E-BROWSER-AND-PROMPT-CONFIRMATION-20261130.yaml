@@ -1,0 +1,29 @@
+schema_version: '1.0'
+change:
+  change_id: E2E-BROWSER-AND-PROMPT-CONFIRMATION-20261130
+  change_type: test-fix
+  title: Restore browser journeys and local Prompt confirmation
+  description: Use the current advanced settings, Workbench conversation, A2A discovery dialog and tool groups. Confirm the proposed Prompt through the owned conversation and verify the actual saved fields.
+  traditional_ut:
+    decision: exempt
+    behaviors: []
+    reason: This change updates formal test cases and their own cleanup.
+  affected_features:
+    existing:
+    - NL2AGENT-PROTOCOL
+    - V5-PW-A2A-DISCOVERY-01
+    - V5-PW-AGENT-03
+    - F-045
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing:
+    - PW-A2A-DISCOVERY-01
+    - PW-AGENT-03
+    modified:
+    - NL2AGENT-PROTOCOL-D4-001
+    - AGT-AUTO-6A6BC7594487E771
+    added: []
+    retired: []
+  notes: Existing browser preparation and acceptance mappings are preserved. The D3 case keeps real model turns and deletes each owned conversation. It checks that the approved text is saved exactly once and that other draft fields and resources remain unchanged.

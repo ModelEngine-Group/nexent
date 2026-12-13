@@ -57,6 +57,7 @@ model-assets/
 *coverage_html
 *.pytest_cache
 *.coverage
+.coverage*
 *coverage.xml
 
 # Log files
@@ -79,6 +80,20 @@ sdk/benchmark/.env
 /docker/.env.bak
 
 .venv
+node_modules/
+nexent-test-suite/
+
+# Formal test runtime data stays on each developer/runner machine.
+test-e2e/**/secrets.env
+test-e2e/**/node_modules/
+test-e2e/**/test-results/
+test-e2e/**/.playwright-internal/
+test-e2e/**/__pycache__/
+test-e2e/**/.pytest_cache/
+test-e2e/**/runs/
+/test-e2e/config/
+/test-e2e/runs/
+/test-e2e/infra/generated/
 
 .pytest-tmp
 test/ext_components/aidp/mock_servers/_state/
@@ -88,6 +103,8 @@ _doc/
 .claude/skills/python-import-triage
 /deploy/env/.env
 /deploy/env/.env.bak
+/deploy/env/backups/
+/deploy/env/.migration-state/
 
 agent_repository_frontend
 .omo/
@@ -99,3 +116,17 @@ agent_repository_frontend
 .codex/skills/openspec-*
 # Added by Serena MCP
 .serena/
+
+# CI-managed Python stays inside the checkout.
+.ci-python/
+
+# Local agent workspace and runtime data (never commit)
+.workbuddy/
+.wbapp_*.genie
+elasticsearch/
+redis/
+deliverables/
+_merge_commit_msg*.txt
+_release_commit_msg*.txt
+release-notes-*.md
+deploy/docker/compose/docker-compose-es-volume.yml

@@ -1,4 +1,26 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
+
+import type { SkillDraftMetadata } from "@/lib/skillDraftMetadata";
+import i18next from "i18next";
+import { recordNl2AgentState } from "./nl2agent-state-history";
+import { describeConversationRunError } from "@/lib/conversationRunError";
+import { formatStepLimitWarning } from "@/lib/stepLimitWarning";
+import {
+  hasRootExecutionError,
+  messageExecutionStatus,
+} from "@/lib/messageExecutionState";
+import { buildHistoricalMessageTiming } from "@/lib/messageTiming";
+import { parseTurnMetricsEvent, type TurnMetrics } from "@/lib/turnMetrics";
+import {
+  persistModelDrafts,
+  snapshotModelDrafts,
+  acknowledgeModelDrafts,
+  waitForConversationPreferenceSaves,
+} from "@/lib/conversationModelDrafts";
+import type { TurnModelControls } from "@/features/model-controls/turnControls";
+import { rejectModelSelection } from "@/features/model-controls/rejectedSelection";
 
 import type {
   ChatModelAdapter,
@@ -9,11 +31,20 @@ import type {
 } from "@assistant-ui/react";
 
 import { conversationService } from "@/services/conversationService";
+import { clearCachedAssignmentsByResource } from "@/services/tagAssignmentCache";
 import { createWorkbenchAgentDraft } from "@/features/workbench/agentCreationDraft";
 import { ApiError } from "@/services/api";
+import { STATUS_CODES } from "@/const/auth";
 import { notifyWorkbenchConfigResolved } from "@/features/workbench/runtimeEvents";
 import log from "@/lib/logger";
+import { safeUUID } from "@/lib/utils";
+import {
+  acknowledgeConversationUser,
+  getConversationRetryTarget,
+} from "@/lib/conversationRetry";
 import { completeTrailingToolCalls } from "@/lib/toolCallStatus";
+import type { SourceAttributes } from "@/types/source";
+import { getAidpImageMarkerKey, getSourceAttributes } from "@/lib/source";
 import {
   appendClarificationPart,
   isClarificationFallback,
@@ -23,11 +54,18 @@ import {
 } from "@/lib/clarification";
 import { stripAnsiControlSequences } from "@/lib/ansi";
 import { createReasoningAccumulator } from "@/lib/reasoningAccumulator";
-import { stripStreamedFinalAnswerEcho } from "@/lib/streamFinalAnswer";
+import { createFinalAnswerProjection } from "@/lib/finalAnswerProjection";
 import { parseAutomationProposal } from "@/features/agentAutomation/parseProposal";
+import { publishAutomationConfirmation } from "@/features/agentAutomation/confirmationEvent";
+import { unwrapFinalAnswer } from "@/lib/finalAnswerEnvelope";
 import type { SkillParam, ToolParam } from "@/types/agentConfig";
-import type { HumanInteractionEvent } from "@/types/clarification";
+import type {
+  ClarificationResponse,
+  HumanInteractionEvent,
+} from "@/types/clarification";
 import { extractMinioFiles } from "../utils/history-attachments";
+import { fromMessageAnnotationWireItems } from "../utils/message-annotations";
+import type { ArtifactAttachmentLike } from "../utils/conversation-artifacts";
 
 // Backend SSE chunk format
 interface ImageMetadata {
@@ -56,12 +94,18 @@ function getRetrievalHighlightTerms(scoreDetails: unknown): string[] {
 }
 
 // Backend SSE chunk format
-interface SseChunk {
+interface SseChunk extends Partial<SkillDraftMetadata> {
   type: string;
   content: string;
+  error_code?: string;
+  request_id?: string | null;
+  replayUnavailable?: boolean;
   unit_index?: number;
   // Unique ID shared by a tool call and its side-channel output.
   tool_call_id?: string;
+  provider_call_id?: string | null;
+  is_error?: boolean;
+  execution_status?: "completed" | "failed" | "stopped";
   role?: string;
   tool_name?: string;
   tool_arguments?: string | Record<string, unknown>;
@@ -77,6 +121,10 @@ interface SseChunk {
   // sibling sub-agents execute in parallel.
   invocation_id?: string;
   attempt_id?: string;
+  step_id?: string;
+  answer_phase?: "delta" | "complete";
+  answer_preview?: boolean;
+  reclassify_step?: boolean;
   phase?: "begin" | "rollback" | "commit";
   attempt?: number;
   path?: string;
@@ -112,9 +160,23 @@ export interface Nl2aToolRecommendation {
 export type Nl2AgentCardActionSubtype =
   | "requirement_clarification"
   | "suggested_resource_installation"
-  | "installed_resource_binding";
+  | "installed_resource_binding"
+  | "requirement_resources"
+  | "prompt_generation";
+
+export interface Nl2aPromptGenerationPayload {
+  subtype: "prompt_generation";
+  agent_id: number;
+  conversation_id: string;
+  run_id: string;
+  card_id: string;
+  prompt_revision: string;
+  proposed_prompt: string;
+  status: "pending" | "applied" | "cancelled";
+}
 
 export interface Nl2AgentCardAction {
+  card_id?: string;
   type: "nl2agent_card_action";
   subtype: Nl2AgentCardActionSubtype;
   agent_id: number;
@@ -123,9 +185,39 @@ export interface Nl2AgentCardAction {
 }
 
 export type Nl2AgentDraftField =
-  "name" | "display_name" | "description" | Nl2aPromptField;
+  | "name"
+  | "display_name"
+  | "description"
+  | "enable_protocol_repair_retry"
+  | "model_ids"
+  | "related_agents"
+  | "group_ids"
+  | "ingroup_permission"
+  | "is_main_agent"
+  | "is_a2a"
+  | "tags"
+  | "verification_config"
+  | "max_steps"
+  | "provide_run_summary"
+  | "allow_chat_metadata"
+  | Nl2aPromptField;
 
 export type Nl2AgentStateEvent =
+  | {
+      event: "resource_retrieval_progress";
+      agent_id: number;
+      run_id: string;
+      sequence: number;
+      stage:
+        | "preparing_embeddings"
+        | "computing_similarity"
+        | "verifying_capabilities"
+        | "fallback_to_text"
+        | "searching_text"
+        | "searching_hybrid";
+      completed?: number;
+      total?: number;
+    }
   | {
       event: "agent_draft_fields_saved";
       agent_id: number;
@@ -157,9 +249,47 @@ export interface Nl2aRequirementClarificationQuestion {
 }
 
 export interface Nl2aRequirementClarificationPayload {
+  card_id?: string;
   subtype: "requirement_clarification";
   agent_id: number;
   questions: Nl2aRequirementClarificationQuestion[];
+}
+
+interface Nl2aCoverageResource {
+  candidate_ref: string;
+  name: string;
+  resource_type?: "tool" | "skill" | "mcp_server";
+  source?: string;
+  retrieval_score?: number;
+  user_confirmed?: boolean;
+  installation_status?: "installed" | "disabled";
+}
+
+export interface Nl2aResourceRequirement {
+  requirement_id: string;
+  query: string;
+  required: boolean;
+  search_queries?: { zh: string; en: string };
+  coverage_status: "covered" | "installable" | "uncovered";
+  covered_resources: Nl2aCoverageResource[];
+  installable_resources: Nl2aCoverageResource[];
+}
+
+export interface Nl2aResourceCardIdentity {
+  protocol_version: 2;
+  conversation_id: string;
+  run_id: string;
+  card_id: string;
+  state_version: number;
+  requirements: Nl2aResourceRequirement[];
+}
+
+export interface Nl2aUnifiedResourcesPayload extends Nl2aResourceCardIdentity {
+  subtype: "requirement_resources";
+  agent_id: number;
+  purpose: "recommend" | "bind" | "generate";
+  previous_card_id?: string;
+  resources: Nl2aRecommendedResource[];
 }
 
 export type Nl2aLocalMcpRecommendationPayload =
@@ -181,23 +311,26 @@ export interface Nl2aAgentDraftPayload {
   name: string;
   display_name: string;
   description: string;
-  duty_prompt: string;
-  constraint_prompt: string;
-  few_shots_prompt: string | null;
+  prompt: string;
   greeting_message: string;
   example_questions: string[];
 }
 
 export interface Nl2aSuggestedResourceInstallationPayload {
+  card_id?: string;
   subtype: "suggested_resource_installation";
   agent_id: number;
   resources: Nl2aInstallableResource[];
 }
 
 export interface Nl2aInstalledResourceBindingPayload {
+  card_id?: string;
   subtype: "installed_resource_binding";
   agent_id: number;
   resources: Nl2aRecommendedResource[];
+  protocol_version?: 2;
+  requirements?: Nl2aResourceRequirement[];
+  state_version?: number;
 }
 
 export interface Nl2aResourceCandidate {
@@ -237,11 +370,23 @@ export interface Nl2aInstallableResource {
   default_option_id: string;
 }
 
+export interface Nl2aKnowledgeRecommendation {
+  id: string;
+  binding_value: string;
+  name: string;
+  score: number;
+}
+
 export type Nl2aRecommendedResource =
   | {
       candidate: Nl2aResourceCandidate & { resource_type: "tool" };
       recommendation: "recommended" | "optional";
       is_bound: boolean;
+      has_config?: boolean;
+      configuration_revision?: string;
+      readiness?: "ready" | "not_ready" | "unbound";
+      knowledge_recommendations?: Nl2aKnowledgeRecommendation[];
+      knowledge_bound_values?: string[];
       form_kind: "TOOL_CONFIG";
       config: ToolParam[];
     }
@@ -249,23 +394,36 @@ export type Nl2aRecommendedResource =
       candidate: Nl2aResourceCandidate & { resource_type: "skill" };
       recommendation: "recommended" | "optional";
       is_bound: boolean;
+      has_config?: boolean;
+      configuration_revision?: string;
+      readiness?: "ready" | "not_ready" | "unbound";
+      knowledge_recommendations?: Nl2aKnowledgeRecommendation[];
+      knowledge_bound_values?: string[];
       form_kind: "SKILL_CONFIG";
       config: SkillParam[];
     };
 
 export type Nl2aPromptField =
-  | "duty_prompt"
-  | "constraint_prompt"
-  | "few_shots_prompt"
-  | "greeting_message"
-  | "example_questions";
+  "prompt" | "greeting_message" | "example_questions";
 
 export type Nl2aPayload =
+  | Nl2aPromptGenerationPayload
   | Nl2aRequirementClarificationPayload
   | Nl2aLocalMcpRecommendationPayload
   | Nl2aAgentDraftPayload
+  | Nl2aUnifiedResourcesPayload
   | Nl2aSuggestedResourceInstallationPayload
   | Nl2aInstalledResourceBindingPayload;
+
+const nl2aPayloadSubtypes = {
+  agent_draft: true,
+  installed_resource_binding: true,
+  local_mcp_recommendation: true,
+  prompt_generation: true,
+  requirement_clarification: true,
+  requirement_resources: true,
+  suggested_resource_installation: true,
+} satisfies Record<Nl2aPayload["subtype"], true>;
 
 export interface Nl2aMessage {
   type: "nl2a";
@@ -273,14 +431,34 @@ export interface Nl2aMessage {
   content: Nl2aPayload;
 }
 
+export type PersistedReplay =
+  | { state: "active" }
+  | { state: "terminal"; result: ChatModelRunResult };
+
 interface NexentRunConfig {
+  modelPreferenceScope?: string;
   threadId?: string;
-  onServerConversationId?: (serverId: string, initialQuestion?: string) => void;
+  onServerConversationId?: (serverId: string, initialQuestion?: string, titleManaged?: boolean) => void;
   onGenerationStopped?: (conversationId: number) => void;
+  loadPersistedReplay?: () => Promise<PersistedReplay | undefined>;
+  resumePreviouslyActive?: boolean;
   onRunId?: (runId: string) => void;
   onRunStarted?: () => void;
+  firstSubmission?: {
+    begin: (body: string, text: string) => string;
+    acknowledged: (id: string, conversationId: string, titleManaged?: boolean) => void;
+    rejected: (id: string) => void;
+  };
+  onMessageSubmitted?: (text: string, afterUserId: number) => void;
+  onMessageRejected?: (text: string) => void;
+  onNl2AgentCardResult?: (card: Nl2aMessage | null) => void;
+  onMessageAccepted?: (submittedText: string) => void;
   onRunRejected?: (error: unknown, message?: ThreadMessage) => void;
+  // Structured reply annotations for the outgoing message; set when the
+  // composer keeps the library-managed send (in-flight attachment uploads).
+  messageAnnotations?: unknown;
   resume?: boolean;
+  resumeMessageId?: number;
   agentId?: number | string;
   agentVersionNo?: number;
   enablePlan?: boolean;
@@ -290,14 +468,16 @@ interface NexentRunConfig {
     resolution: import("@/types/knowledgeScope").KnowledgeScopeResolution
   ) => void;
   draftSnapshot?: Record<string, unknown>;
-  complexity?: "simple" | "complicated";
+  getDraftSnapshot?: () => Record<string, unknown>;
   language?: "zh" | "en";
   onNl2SkillEvent?: (event: Nl2SkillStreamEvent) => void;
   onNl2AgentState?: (event: Nl2AgentStateEvent) => void;
   persistCreationHistory?: boolean;
+  creationTarget?: import("@/types/conversation").ConversationTarget;
   retry_message_index?: number;
   retry_user_message_id?: number;
   creationWorkbenchConfig?: import("@/features/workbench").WorkbenchSessionConfig;
+  resolveAgentCreationConfirmation?: (query: string) => number | undefined;
   autoCreateAgentDraft?: boolean;
   agentAuthor?: string;
   onNl2AgentDraftCreated?: (draft: {
@@ -306,9 +486,11 @@ interface NexentRunConfig {
   }) => void | Promise<void>;
   onNl2AgentStopped?: (agentId: number) => void;
   modelId?: number;
+  turnModelControls?: TurnModelControls;
   runtimeMetadata?: Record<string, unknown>;
   runtimeMetadataVersion?: number;
   onRuntimeMetadataSent?: (version?: number) => void;
+  automationEntry?: boolean;
   workbenchConfig?: import("@/features/workbench").WorkbenchSessionConfig;
   workbenchConfigVersion?: number;
   onWorkbenchConfigVersion?: (version: number) => void;
@@ -368,6 +550,7 @@ interface SubAgentStartPayload {
 }
 
 interface SubAgentEndPayload {
+  status?: "completed" | "failed" | "stopped";
   agent_id?: number | string | null;
   agent_name?: string;
   invocation_id?: string;
@@ -405,6 +588,8 @@ function parseSubAgentEnd(content: string): SubAgentEndPayload {
 export interface StepTokenCount {
   stepNumber: number;
   duration: number;
+  inputKnown?: boolean;
+  outputKnown?: boolean;
   stepInputTokens: number;
   stepOutputTokens: number;
   totalOutputTokens: number;
@@ -436,9 +621,6 @@ export interface VerificationPanelPart {
   completed: boolean;
 }
 
-// Accumulated total duration across all steps
-let accumulatedDuration = 0;
-
 /**
  * Parses a backend `token_count` payload into a `StepTokenCount` entry.
  * Returns null when the payload is malformed so callers can skip silently.
@@ -458,6 +640,8 @@ export function parseStepTokenCount(content: string): StepTokenCount | null {
     return {
       stepNumber: data.step_number ?? 0,
       duration: data.duration ?? 0,
+      inputKnown: typeof data.step_input_tokens === "number",
+      outputKnown: typeof data.step_output_tokens === "number",
       stepInputTokens: data.step_input_tokens ?? 0,
       stepOutputTokens: data.step_output_tokens ?? 0,
       totalOutputTokens: data.total_output_tokens ?? 0,
@@ -545,9 +729,8 @@ function extractTextContent(messages: readonly ThreadMessage[]): string {
 }
 
 function parseFileAttachments(
-  content: string,
-  messageId: string
-): CompleteAttachment[] {
+  content: string
+): Omit<ArtifactAttachmentLike, "id">[] {
   try {
     const payload = JSON.parse(content) as {
       file_uploads?: FileUpload[];
@@ -558,14 +741,13 @@ function parseFileAttachments(
       : payload.skill_file_uploads;
     if (!Array.isArray(fileUploads)) return [];
 
-    const attachments: CompleteAttachment[] = fileUploads.map((file, index) => {
+    return fileUploads.map((file) => {
       const name = file.file_name || file.name || "Generated file";
       const contentType =
         file.mime_type || file.type || "application/octet-stream";
       const url = file.preview_url || file.presigned_url || file.url;
 
       return {
-        id: `${messageId}-skill-file-${index}`,
         status: { type: "complete" as const },
         type: "file" as const,
         name,
@@ -586,10 +768,8 @@ function parseFileAttachments(
         url: file.url,
         presigned_url: file.presigned_url,
         size: file.file_size ?? file.file_size_bytes ?? file.size,
-      } as unknown as CompleteAttachment;
+      };
     });
-
-    return attachments;
   } catch (error) {
     log.warn("[ChatModelAdapter] Failed to parse file_uploads:", error);
     return [];
@@ -606,14 +786,40 @@ function parseSseChunk(line: string): SseChunk | HumanInteractionEvent | null {
   if (!jsonStr) return null;
   try {
     const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
+    if (
+      parsed.type === "error" &&
+      parsed.code === "MODEL_SAMPLING_CONFIG_INVALID"
+    ) {
+      parsed.content = i18next.t("workbench.controls.providerRejected", {
+        defaultValue:
+          "The model provider rejected temperature or Top P. Restore defaults or change these settings.",
+      });
+    }
+    if (parsed.type === "error" && parsed.code === "model_capacity_not_configured") {
+      parsed.content = i18next.t("modelProfile.capacityNotConfigured");
+    }
     if (typeof parsed.type === "string") {
-      if (typeof parsed.content === "string") {
+      // Preview and confirmation share one answer slot, separate from reasoning.
+      if (
+        parsed.type === "model_output_thinking" &&
+        parsed.answer_preview === true &&
+        parsed.answer_phase === "delta"
+      ) {
+        parsed.type = "final_answer";
+      }
+      if (parsed.type === "max_steps_reached") {
+        parsed.content = formatStepLimitWarning(parsed.content);
+      } else if (typeof parsed.content === "string") {
         parsed.content = stripAnsiControlSequences(parsed.content);
       }
       return parsed as unknown as SseChunk | HumanInteractionEvent;
     }
     if (typeof parsed.status === "string") {
-      return { type: "status", content: parsed.status };
+      return {
+        type: "status",
+        content: parsed.status,
+        replayUnavailable: parsed.replay_unavailable === true,
+      };
     }
     return null;
   } catch {
@@ -738,6 +944,7 @@ export function buildToolCallPart(chunk: SseChunk): any {
     argsText,
     unit_index: chunk.unit_index,
     tool_call_id: chunk.tool_call_id,
+    provider_call_id: chunk.provider_call_id,
   };
 }
 
@@ -786,10 +993,52 @@ function appendToolCallPart(contentParts: any[], toolCallPart: any): any {
 export function parseNl2aMessage(chunk: SseChunk): Nl2aMessage | null {
   try {
     const content = JSON.parse(chunk.content) as Nl2aPayload;
+    if (!Object.hasOwn(nl2aPayloadSubtypes, content?.subtype)) return null;
+    if (content.subtype === "prompt_generation") {
+      if (
+        !Number.isSafeInteger(content.agent_id) ||
+        content.agent_id <= 0 ||
+        typeof content.card_id !== "string" ||
+        !content.card_id ||
+        typeof content.prompt_revision !== "string" ||
+        !content.prompt_revision ||
+        typeof content.conversation_id !== "string" ||
+        !content.conversation_id ||
+        typeof content.run_id !== "string" ||
+        !content.run_id ||
+        typeof content.proposed_prompt !== "string" ||
+        !content.proposed_prompt.trim() ||
+        !["pending", "applied", "cancelled"].includes(content.status)
+      )
+        return null;
+      return { type: "nl2a", content };
+    }
+    if ("protocol_version" in content && content.protocol_version === 2) {
+      if (
+        !Number.isSafeInteger(content.agent_id) ||
+        content.agent_id <= 0 ||
+        !content.card_id ||
+        !Number.isSafeInteger(content.state_version) ||
+        !Array.isArray(content.requirements) ||
+        content.requirements.some(
+          (row) =>
+            !row.requirement_id ||
+            typeof row.query !== "string" ||
+            typeof row.required !== "boolean" ||
+            !["covered", "installable", "uncovered"].includes(
+              row.coverage_status
+            ) ||
+            !Array.isArray(row.covered_resources) ||
+            !Array.isArray(row.installable_resources)
+        )
+      )
+        return null;
+    }
     if (content.subtype === "requirement_clarification") {
       if (
         !Number.isInteger(content.agent_id) ||
         content.agent_id <= 0 ||
+        "protocol_version" in content ||
         !Array.isArray(content.questions) ||
         content.questions.length === 0 ||
         content.questions.length > 5
@@ -798,18 +1047,58 @@ export function parseNl2aMessage(chunk: SseChunk): Nl2aMessage | null {
         return null;
       }
     }
-    if (content.subtype === "installed_resource_binding") {
+    if (
+      content.subtype === "requirement_resources" &&
+      (content.protocol_version !== 2 ||
+        !["recommend", "bind", "generate"].includes(content.purpose) ||
+        typeof content.conversation_id !== "string" ||
+        !content.conversation_id ||
+        typeof content.run_id !== "string" ||
+        !content.run_id ||
+        (content.previous_card_id !== undefined &&
+          typeof content.previous_card_id !== "string") ||
+        !Array.isArray(content.resources) ||
+        content.resources.some(
+          (resource) =>
+            (resource.readiness !== undefined &&
+              !["ready", "not_ready", "unbound"].includes(
+                resource.readiness
+              )) ||
+            !Array.isArray(resource.config) ||
+            resource.config.length !== 0
+        ))
+    )
+      return null;
+    if (
+      content.subtype === "installed_resource_binding" ||
+      content.subtype === "requirement_resources"
+    ) {
       if (
         !Number.isInteger(content.agent_id) ||
         content.agent_id <= 0 ||
         !Array.isArray(content.resources) ||
-        content.resources.length > 12 ||
+        (content.protocol_version !== 2 && content.resources.length > 12) ||
         content.resources.some(
           (resource) =>
             !resource?.candidate?.candidate_ref ||
             !["tool", "skill"].includes(resource.candidate.resource_type) ||
             !["recommended", "optional"].includes(resource.recommendation) ||
             typeof resource.is_bound !== "boolean" ||
+            (resource.knowledge_bound_values !== undefined &&
+              (!Array.isArray(resource.knowledge_bound_values) ||
+                resource.knowledge_bound_values.some(
+                  (value) => typeof value !== "string"
+                ))) ||
+            (resource.knowledge_recommendations !== undefined &&
+              (!Array.isArray(resource.knowledge_recommendations) ||
+                resource.knowledge_recommendations.length > 5 ||
+                resource.knowledge_recommendations.some(
+                  (kb) =>
+                    !kb ||
+                    typeof kb.id !== "string" ||
+                    typeof kb.binding_value !== "string" ||
+                    typeof kb.name !== "string"
+                ))) ||
             !Array.isArray(resource.config)
         )
       ) {
@@ -861,10 +1150,47 @@ export function parseNl2AgentState(content: string): Nl2AgentStateEvent | null {
     if (!Number.isInteger(parsed.agent_id) || Number(parsed.agent_id) <= 0) {
       return null;
     }
+    if (parsed.event === "resource_retrieval_progress") {
+      const allowed = new Set([
+        "event",
+        "agent_id",
+        "run_id",
+        "sequence",
+        "stage",
+        "completed",
+        "total",
+      ]);
+      const stages = new Set([
+        "preparing_embeddings",
+        "computing_similarity",
+        "verifying_capabilities",
+        "fallback_to_text",
+        "searching_text",
+        "searching_hybrid",
+      ]);
+      if (
+        Object.keys(parsed).some((key) => !allowed.has(key)) ||
+        typeof parsed.run_id !== "string" ||
+        !parsed.run_id ||
+        parsed.run_id.length > 100 ||
+        !Number.isSafeInteger(parsed.sequence) ||
+        Number(parsed.sequence) < 1 ||
+        !stages.has(String(parsed.stage))
+      )
+        return null;
+      if (
+        (parsed.completed !== undefined || parsed.total !== undefined) &&
+        (!Number.isSafeInteger(parsed.completed) ||
+          !Number.isSafeInteger(parsed.total) ||
+          Number(parsed.total) <= 0 ||
+          Number(parsed.completed) < 0 ||
+          Number(parsed.completed) > Number(parsed.total))
+      )
+        return null;
+      return parsed as unknown as Nl2AgentStateEvent;
+    }
     const promptFields = new Set<Nl2aPromptField>([
-      "duty_prompt",
-      "constraint_prompt",
-      "few_shots_prompt",
+      "prompt",
       "greeting_message",
       "example_questions",
     ]);
@@ -894,6 +1220,18 @@ export function parseNl2AgentState(content: string): Nl2AgentStateEvent | null {
       "name",
       "display_name",
       "description",
+      "enable_protocol_repair_retry",
+      "model_ids",
+      "related_agents",
+      "group_ids",
+      "ingroup_permission",
+      "is_main_agent",
+      "is_a2a",
+      "tags",
+      "verification_config",
+      "max_steps",
+      "provide_run_summary",
+      "allow_chat_metadata",
       ...promptFields,
     ]);
     if (
@@ -942,6 +1280,14 @@ export function attachExecutionLogsToTool(
   }
 
   targetToolCall.result = (targetToolCall.result ?? "") + chunk.content;
+  if (chunk.is_error) {
+    targetToolCall.isError = true;
+    targetToolCall.status = {
+      type: "incomplete",
+      reason: "error",
+      error: chunk.content,
+    };
+  }
   return true;
 }
 
@@ -950,7 +1296,7 @@ export function attachExecutionLogsToTool(
  */
 export function attachSearchContentToTool(
   contentParts: any[],
-  item: {
+  item: SourceAttributes & {
     url: string;
     title: string;
     text?: string;
@@ -979,7 +1325,7 @@ export function attachSearchContentToTool(
   if (!targetToolCall.searchContent) {
     targetToolCall.searchContent = [];
   }
-  if (item.url || item.sourceFile) {
+  if (item.url || item.sourceFile || item.filename || item.title) {
     targetToolCall.searchContent.push(item);
   }
   return true;
@@ -1010,7 +1356,7 @@ function findMostRecentToolCall(
 
 // Global registry for search sources by message ID (used by MarkdownText for [[b1]] rendering)
 // Keyed by messageId (from message.id in the stream), value is SearchSource[]
-export interface SearchSource {
+export interface SearchSource extends SourceAttributes {
   citeIndex: number;
   url: string;
   title: string;
@@ -1071,6 +1417,39 @@ export function extractMarkdownImageUrls(texts: readonly string[]): string[] {
     }
   }
   return urls;
+}
+
+export const INDEPENDENT_AIDP_THUMBNAIL_PART = "ind-aidp-thumbnail";
+
+export function buildSearchThumbnailParts(
+  images: readonly Pick<SearchSource, "url" | "imageKey">[],
+  answerTexts: readonly string[]
+) {
+  const displayedUrls = new Set(extractMarkdownImageUrls(answerTexts));
+  const inlineImageKeys = new Set([...displayedUrls].map(getAidpImageMarkerKey));
+  const parts: (
+    | { type: "image"; image: string }
+    | { type: "data"; name: typeof INDEPENDENT_AIDP_THUMBNAIL_PART; data: string }
+  )[] = [];
+
+  for (const { url, imageKey } of images) {
+    if (imageKey && inlineImageKeys.has(imageKey)) {
+      displayedUrls.add(url);
+    }
+  }
+
+  for (const { url } of images) {
+    if (displayedUrls.has(url)) continue;
+    displayedUrls.add(url);
+    // assistant-ui drops relative URLs in native image parts during history import.
+    parts.push(
+      url.startsWith("/api/ind-aidp/images/")
+        ? { type: "data", name: INDEPENDENT_AIDP_THUMBNAIL_PART, data: url }
+        : { type: "image", image: url }
+    );
+  }
+
+  return parts;
 }
 
 // Conversation-level search sources registry for historical messages.
@@ -1209,10 +1588,15 @@ export function parseVerification(chunk: {
  * collapsible card flips from its running indicator to a finished state
  * without needing a separate per-message registry.
  */
-export function markSubAgentRunFinished(parts: any[], runId: string): void {
+export function markSubAgentRunFinished(
+  parts: any[],
+  runId: string,
+  executionStatus?: "completed" | "failed" | "stopped"
+): void {
   for (const part of parts) {
     if (part && part.metadata && part.metadata.runId === runId) {
       part.metadata.isRunning = false;
+      if (executionStatus) part.metadata.executionStatus = executionStatus;
     }
   }
 }
@@ -1274,23 +1658,18 @@ export function makeSubAgentMetadata(input: {
 
 /**
  * Append a parsed `StepTokenCount` to the global streaming registry.
- * Exposed so the `ChatModelAdapter.run` flow and any other writer share a
- * single insertion point. The reader side (`SingleTurnTokenUsage`) keeps
- * importing `stepTokenCounts` directly to avoid an extra re-render.
  */
 export function pushStepTokenCount(step: StepTokenCount): void {
   stepTokenCounts.push(step);
 }
 
 /**
- * Clears the global step token counts registry and resets the shared plan
- * state. Called from `remoteChatModelAdapter.run()` so a fresh assistant
- * turn never inherits the previous run's plan panel.
+ * Clear per-turn timing while retaining the conversation's latest plan.
+ * Conversation switches restore or clear the plan in the history adapter;
+ * a later plan event replaces it when a new planning turn creates a plan.
  */
 export function clearStepTokenCounts(): void {
   stepTokenCounts.length = 0;
-  accumulatedDuration = 0;
-  planRegistry.set(null);
 }
 
 /**
@@ -1298,35 +1677,32 @@ export function clearStepTokenCounts(): void {
 
 /**
  * Parse and build timing metadata from backend token_count chunk.
- * Also stores step data in the global registry for SingleTurnTokenUsage.
+ * Stores usage in the owning message and preserves the compatibility registry.
  */
 function buildTimingFromTokenCount(
-  content: string
+  chunk: SseChunk,
+  counts: Map<string, StepTokenCount>
 ): ReturnType<typeof buildTimingResult> | null {
+  const content = chunk.content;
   const parsed = parseStepTokenCount(content);
   if (!parsed) {
     log.warn("[ChatModelAdapter] Failed to parse token_count:", content);
     return null;
   }
 
-  // Store step data in global registry so the currently-streaming message's
-  // `SingleTurnTokenUsage` can render it without subscribing to per-message
-  // metadata updates.
-  pushStepTokenCount(parsed);
-
-  // Accumulate duration across all steps
-  accumulatedDuration += parsed.duration;
-
-  // Use accumulated duration for total stream time
-  const totalDuration = accumulatedDuration;
-
-  return buildTimingResult(
-    Date.now(), // streamStartTime - approximate
-    undefined, // firstTokenTime - not available
-    0, // toolCallCount - tracked separately
-    parsed.totalOutputTokens,
-    totalDuration
-  );
+  const identity =
+    chunk.unit_index !== undefined
+      ? `unit:${chunk.unit_index}`
+      : parsed.stepNumber > 0
+        ? `${chunk.invocation_id ?? ""}:${parsed.stepNumber}`
+        : `event:${counts.size}`;
+  counts.set(identity, parsed);
+  clearStepTokenCounts();
+  counts.forEach(pushStepTokenCount);
+  const timing = buildHistoricalMessageTiming([...counts.values()]);
+  return timing
+    ? { metadata: { timing: { ...timing, firstTokenTime: undefined } } }
+    : null;
 }
 
 /**
@@ -1343,6 +1719,8 @@ function buildTimingFromTokenCount(
  *   Each parsed chunk is yielded as a separate ChatModelRunResult update.
  *   Internal status/resume events are skipped (no UI surface).
  */
+const stoppingWorkbenchThreads = new Map<string, Promise<void>>();
+
 export const remoteChatModelAdapter: ChatModelAdapter = {
   async *run({
     messages,
@@ -1366,7 +1744,36 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const serverThreadId = custom?.threadId;
     const onServerConversationId = custom?.onServerConversationId;
     const onRunId = custom?.onRunId;
-    const isResume = !isEphemeralRuntime && custom?.resume === true;
+    const isResume = !isAgentDebug && custom?.resume === true;
+    const loadPersistedReplay = async () => {
+      if (!isResume || abortSignal.aborted) return;
+      try {
+        const result = await custom?.loadPersistedReplay?.();
+        return abortSignal.aborted ? undefined : result;
+      } catch (error) {
+        log.warn("[ChatModelAdapter] Persisted replay unavailable", error);
+      }
+    };
+    const awaitingReplay = (
+      result: ChatModelRunResult = {}
+    ): ChatModelRunResult => ({
+      ...result,
+      // A finished local subscription must not be promoted to a completed turn.
+      status: { type: "incomplete", reason: "other" },
+      metadata: {
+        ...result.metadata,
+        custom: { ...result.metadata?.custom, awaitingReplay: true },
+      },
+    });
+    // Freeze the controls before draft creation or other asynchronous work.
+    const creationConfig = custom?.creationWorkbenchConfig
+      ? structuredClone(custom.creationWorkbenchConfig)
+      : undefined;
+    const creatorTurn = custom?.turnModelControls ?? undefined;
+    const preferenceScope = custom?.modelPreferenceScope ?? unstable_threadId;
+    const draftSnapshot = preferenceScope
+      ? snapshotModelDrafts(preferenceScope)
+      : {};
     let nl2AgentId =
       typeof custom?.agentId === "string"
         ? Number(custom.agentId)
@@ -1396,7 +1803,25 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       ? JSON.stringify(structuredNl2AgentInput)
       : visibleQuery;
 
-    if (!isResume && !query) {
+    // Reply annotations: prefer the structured metadata on the outgoing user
+    // message (manual append path and retries); fall back to the runConfig
+    // channel used when in-flight uploads keep the library submission flow
+    // in charge of the append. Resolved before the empty-query guard because
+    // an annotation-only send (quoted reply, no typed text) carries an empty
+    // query; the backend merges the quotes into the model-facing text.
+    const messageAnnotations = fromMessageAnnotationWireItems(
+      lastUserIndex >= 0
+        ? (
+            messages[lastUserIndex].metadata?.custom as
+              { annotations?: unknown } | undefined
+          )?.annotations
+        : undefined
+    );
+    const annotations = messageAnnotations.length
+      ? messageAnnotations
+      : fromMessageAnnotationWireItems(custom?.messageAnnotations);
+
+    if (!isResume && !query && !annotations.length) {
       log.warn("[ChatModelAdapter] No user query found in messages");
       return;
     }
@@ -1436,9 +1861,15 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         ? (msg.metadata?.custom as
             { nl2agentCardAction?: Nl2AgentCardAction } | undefined)
         : undefined;
-      const text = customMetadata?.nl2agentCardAction
-        ? JSON.stringify(customMetadata.nl2agentCardAction)
-        : extractTextContent([msg]);
+      const historicalCard =
+        isNl2Agent && msg.role === "assistant"
+          ? (msg.metadata?.custom as { nl2a?: Nl2aMessage } | undefined)?.nl2a
+          : undefined;
+      const text = historicalCard
+        ? JSON.stringify(historicalCard.content)
+        : customMetadata?.nl2agentCardAction
+          ? JSON.stringify(customMetadata.nl2agentCardAction)
+          : extractTextContent([msg]);
       const historicalFiles = msg.role === "user" ? extractMinioFiles(msg) : [];
       return {
         role: msg.role === "user" ? ("user" as const) : ("assistant" as const),
@@ -1462,16 +1893,28 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     // Build request payload. Resume only needs the conversation identity; the
     // backend owns the original query and execution state.
     const requestBody: Record<string, unknown> = {
-      query: isResume ? "" : query,
+      query: isResume ? (isNl2Agent || isNl2Skill ? "Resume" : "") : query,
       history: isResume ? [] : history,
       minio_files: minioFiles.length > 0 ? minioFiles : null,
       is_debug: isAgentDebug,
     };
+    const clarificationResponse =
+      lastUserIndex >= 0
+        ? messages[lastUserIndex].metadata?.custom?.clarificationResponse
+        : undefined;
+    if (!isResume && !isNl2Agent && clarificationResponse) {
+      requestBody.clarification_response = clarificationResponse;
+    }
+    // Reply annotations travel as a structured request field; an
+    // annotation-only send keeps its empty query (see the guard above).
+    if (!isResume && !isNl2Agent && annotations.length) {
+      requestBody.annotations = annotations;
+    }
     const numericServerThreadId = Number(serverThreadId);
     const hasServerConversationId =
       Number.isInteger(numericServerThreadId) && numericServerThreadId > 0;
     if (
-      (!isEphemeralRuntime || custom?.persistCreationHistory) &&
+      (!isEphemeralRuntime || isNl2Agent || isNl2Skill) &&
       hasServerConversationId
     ) {
       requestBody.conversation_id = numericServerThreadId;
@@ -1497,31 +1940,6 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     // Pass selected model if provided via ModelContext (registered by ModelSelector)
     // For agent-debug mode, prefer the model passed via custom (from the compare panel selector)
     const modelName = context.config?.modelName;
-    const reasoningEffort = context.config?.reasoningEffort;
-    const reasoningBudgetTokens = (
-      context.config as { reasoningBudgetTokens?: number } | undefined
-    )?.reasoningBudgetTokens;
-    const reasoningCapability = (
-      context.config as {
-        reasoningCapability?: {
-          status?: string;
-          controls?: Array<{ type?: string }>;
-          levels?: string[];
-          control?: string;
-        };
-      } | undefined
-    )?.reasoningCapability;
-    const reasoningSupported =
-      reasoningCapability?.status === "supported" &&
-      Boolean(
-        reasoningCapability.controls?.length ||
-          reasoningCapability.levels?.length ||
-          reasoningCapability.control === "toggle"
-      );
-    const hasBudgetSelection =
-      typeof reasoningBudgetTokens === "number" &&
-      Number.isInteger(reasoningBudgetTokens) &&
-      reasoningBudgetTokens >= 0;
     const modelIdFromCustom = custom?.modelId;
 
     if (isAgentDebug && modelIdFromCustom) {
@@ -1531,69 +1949,47 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       // Normal mode: use the model from ModelContext
       requestBody.model_id = Number(modelName);
     }
-    if (
-      !isResume &&
-      reasoningSupported &&
-      !hasBudgetSelection &&
-      typeof reasoningEffort === "string" &&
-      reasoningEffort &&
-      reasoningEffort !== "auto"
-    ) {
-      requestBody.reasoning_effort = reasoningEffort;
-    }
-    if (
-      !isResume &&
-      reasoningSupported &&
-      hasBudgetSelection &&
-      reasoningBudgetTokens > 0
-    ) {
-      requestBody.reasoning_budget_tokens = reasoningBudgetTokens;
-    }
-
-    log.log(
-      "[ChatModelAdapter] Sending agent request through conversation service"
-    );
-    log.log(
-      `[ChatModelAdapter] model_id=${requestBody.model_id}, isAgentDebug=${isAgentDebug}, customModelId=${modelIdFromCustom}`
-    );
-
-    // Workbench v3 owns model selection; legacy composer state is only a projection.
     const workbenchConfig = custom?.workbenchConfig;
-    if (workbenchConfig) {
-      requestBody.model_id = workbenchConfig.model_id ?? undefined;
-      // Workbench generation_config is authoritative for this run. Do not let
-      // the shared selector's ordinary-chat effort/budget override it.
-      delete requestBody.reasoning_effort;
-      delete requestBody.reasoning_budget_tokens;
-    }
-    if (!workbenchConfig && !isEphemeralRuntime) {
-      const modelContext = context.config as
-        | { deepThinking?: boolean; reasoningEffort?: string }
-        | undefined;
-      if (modelContext?.deepThinking !== undefined) {
-        requestBody.generation_config = {
-          deep_thinking: modelContext.deepThinking,
-          ...(modelContext.deepThinking &&
-          ["low", "medium", "high"].includes(
-            modelContext.reasoningEffort ?? ""
-          )
-            ? { thinking_effort: modelContext.reasoningEffort }
-            : {}),
-        };
+    const workbenchStart = !!workbenchConfig && !isResume && !isEphemeralRuntime;
+    const stopKey = workbenchStart ? (unstable_threadId ?? serverThreadId) : undefined;
+    if (stopKey) await stoppingWorkbenchThreads.get(stopKey);
+    if (creatorTurn && (isNl2Agent || isNl2Skill))
+      requestBody.model_id = creatorTurn.model_id;
+    if (abortSignal?.aborted) return;
+    if (!isResume && preferenceScope) {
+      if (hasServerConversationId && !isAgentDebug) {
+        try {
+          await waitForConversationPreferenceSaves(numericServerThreadId);
+          await persistModelDrafts(preferenceScope, numericServerThreadId);
+        } catch (error) {
+          if (!custom?.onRunRejected) throw error;
+          custom.onRunRejected(error, messages[lastUserIndex]);
+          return;
+        }
+      } else {
+        requestBody.model_parameter_preferences = draftSnapshot;
       }
     }
+    if (abortSignal?.aborted) return;
 
-    let backendConversationId = hasServerConversationId
-      ? numericServerThreadId
+    let backendConversationId = requestBody.conversation_id
+      ? Number(requestBody.conversation_id)
       : null;
     let backendRunId: string | null = null;
     let backendStopPromise: Promise<void> | null = null;
     let abortHandled = false;
     let userAborted = false;
+    // Keep Workbench admission attached long enough to learn the exact run to stop.
+    const admission = workbenchStart ? new AbortController() : undefined;
+    let admissionTimeout: ReturnType<typeof setTimeout> | undefined;
+    let releaseStop: (() => void) | undefined;
     const stopBackendRun = async (runId: string | number) => {
       if (backendStopPromise) return;
-      backendStopPromise = conversationService
-        .stop(runId)
+      const stop =
+        (isNl2Agent || isNl2Skill) && backendRunId
+          ? conversationService.stop(runId, backendRunId)
+          : conversationService.stop(runId);
+      backendStopPromise = stop
         .then(() => undefined)
         .catch((error) => {
           log.error(
@@ -1609,12 +2005,21 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       const abortReason = abortSignal?.reason as
         { detach?: boolean } | undefined;
       if (abortReason?.detach) {
+        admission?.abort();
         log.log(
           `[ChatModelAdapter] Local stream detached from conversation ${backendConversationId ?? "unknown"}`
         );
         return;
       }
       userAborted = true;
+      if (stopKey) {
+        const pending = new Promise<void>((resolve) => { releaseStop = resolve; });
+        stoppingWorkbenchThreads.set(stopKey, pending);
+        void pending.then(() => {
+          if (stoppingWorkbenchThreads.get(stopKey) === pending)
+            stoppingWorkbenchThreads.delete(stopKey);
+        });
+      }
       if (backendConversationId !== null) {
         custom?.onGenerationStopped?.(backendConversationId);
       }
@@ -1625,7 +2030,14 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       ) {
         custom?.onNl2AgentStopped?.(Number(nl2AgentId));
       }
-      if (backendConversationId !== null) {
+      if (admission && backendRunId === null) {
+        admissionTimeout = setTimeout(() => admission.abort(), 60_000);
+        return;
+      }
+      if (admission && backendRunId !== null) {
+        admission.abort();
+        void stopBackendRun(backendRunId).finally(() => releaseStop?.());
+      } else if (backendConversationId !== null) {
         void stopBackendRun(backendConversationId);
       } else if (backendRunId !== null) {
         void stopBackendRun(backendRunId);
@@ -1635,26 +2047,77 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     if (abortSignal?.aborted) handleAbort();
     const cleanupAbortHandler = () => {
       abortSignal?.removeEventListener("abort", handleAbort);
+      clearTimeout(admissionTimeout);
     };
 
     let agentResponse:
       ReadableStreamDefaultReader<Uint8Array> | { type: "json"; data: unknown };
     let returnedRuntimeMetadataVersion: number | undefined;
+    let submissionId: string | undefined;
+    const firstSubmission = !hasServerConversationId && !isResume && !isAgentDebug &&
+      !isEphemeralRuntime && !custom?.automationEntry ? custom?.firstSubmission : undefined;
+    let reportedConversationId: number | undefined;
+    const bindServerConversation = (conversationId: string, titleManaged?: boolean) => {
+      const numericId = Number(conversationId);
+      if (!Number.isSafeInteger(numericId) || numericId <= 0 || reportedConversationId !== undefined) return;
+      reportedConversationId = numericId;
+      backendConversationId = numericId;
+      if (submissionId) firstSubmission?.acknowledged(submissionId, conversationId, titleManaged);
+      if (preferenceScope) acknowledgeModelDrafts(preferenceScope, draftSnapshot);
+      if (userAborted && !admission) {
+        custom?.onGenerationStopped?.(numericId);
+        void stopBackendRun(numericId);
+      }
+      if ((!userAborted || admission) && onServerConversationId) {
+        const initialQuestion = !isResume && !hasServerConversationId ? query : undefined;
+        if (titleManaged) onServerConversationId(String(numericId), initialQuestion, true);
+        else onServerConversationId(String(numericId), initialQuestion);
+      }
+    };
+    const consumeCreationEvent = (chunk: SseChunk | HumanInteractionEvent | null) => {
+      if (chunk?.type !== "conversation_created") return false;
+      const content: unknown = chunk.content;
+      if (!hasServerConversationId && !isResume && content && typeof content === "object" &&
+          "conversation_id" in content && typeof content.conversation_id === "number") {
+        bindServerConversation(String(content.conversation_id), "title_managed" in content && content.title_managed === true);
+      }
+      return true;
+    };
     try {
+      if (workbenchStart && !custom?.retry_user_message_id) {
+        const prior = messages.slice(0, lastUserIndex);
+        let afterUserId = 0;
+        for (const message of prior) {
+          if (message.role !== "user") continue;
+          const target = getConversationRetryTarget([message], message.id);
+          afterUserId = Math.max(afterUserId, target?.retry_user_message_id ?? 0);
+        }
+        custom?.onMessageSubmitted?.(visibleQuery, afterUserId);
+      }
       agentResponse = await conversationService.runAgent(
         {
           ...requestBody,
           query: String(requestBody.query || ""),
+          clarification_response: requestBody.clarification_response as
+            ClarificationResponse | undefined,
+          annotations: requestBody.annotations as
+            import("@/types/conversation").ApiMessageAnnotation[] | undefined,
           history: (requestBody.history || []) as Array<{
             role: string;
             content: string;
           }>,
           conversation_id: requestBody.conversation_id as number | undefined,
           minio_files: requestBody.minio_files as any,
+          // Older runtimes require agent_id; both fields name the same draft.
           agent_id: requestBody.agent_id as number | undefined,
+          target:
+            isNl2Agent && nl2AgentId != null
+              ? { type: "agent", id: Number(nl2AgentId) }
+              : custom?.creationTarget,
           version_no: custom?.agentVersionNo,
           is_debug: isAgentDebug,
           is_resume: isResume,
+          resume_message_id: isResume ? custom?.resumeMessageId : undefined,
           enable_plan: custom?.enablePlan === true,
           knowledge_scope: requestBody.knowledge_scope as
             | import("@/types/knowledgeScope").ConversationKnowledgeScope
@@ -1664,80 +2127,130 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             : isNl2Skill
               ? "nl2skill"
               : undefined,
-          persist_history:
-            isEphemeralRuntime && custom?.persistCreationHistory === true,
-          retry_message_index: isEphemeralRuntime
-            ? custom?.retry_message_index
+          persist_history: isNl2Agent || isNl2Skill,
+          creation_confirmation_message_id:
+            isNl2Agent && !isResume && !serverThreadId && !structuredNl2AgentInput
+              ? custom?.resolveAgentCreationConfirmation?.(query)
+              : undefined,
+          request_id: isNl2Agent || isNl2Skill ? safeUUID() : undefined,
+          retry_message_index: custom?.retry_message_index,
+          retry_user_message_id: custom?.retry_user_message_id,
+          workbench_config: isEphemeralRuntime ? creationConfig : undefined,
+          draft_snapshot: isNl2Skill
+            ? (custom?.getDraftSnapshot?.() ?? custom?.draftSnapshot)
             : undefined,
-          retry_user_message_id: isEphemeralRuntime
-            ? custom?.retry_user_message_id
-            : undefined,
-          workbench_config: isEphemeralRuntime
-            ? custom?.creationWorkbenchConfig
-            : undefined,
-          draft_snapshot: isNl2Skill ? custom?.draftSnapshot : undefined,
-          complexity: isNl2Skill ? custom?.complexity : undefined,
           language: isNl2Skill ? custom?.language : undefined,
-          model_id: isNl2Skill
-            ? (custom?.modelId ?? (requestBody.model_id as number | undefined))
-            : (requestBody.model_id as number | undefined),
-          generation_config: requestBody.generation_config as
-            | {
-                deep_thinking: boolean;
-                thinking_effort?: "low" | "medium" | "high";
-              }
-            | undefined,
+          model_id: requestBody.model_id as number | undefined,
+          model_parameter_preferences:
+            requestBody.model_parameter_preferences as
+              Record<string, Record<string, unknown>> | undefined,
           metadata: custom?.runtimeMetadata,
           expected_metadata_version: custom?.runtimeMetadataVersion,
-          entrypoint: workbenchConfig ? "workbench" : undefined,
+          entrypoint: workbenchConfig
+            ? "workbench"
+            : !isResume && !isEphemeralRuntime && custom?.automationEntry
+              ? "automation"
+              : undefined,
           workbench: workbenchConfig,
           expected_workbench_config_version: custom?.workbenchConfigVersion,
         },
-        abortSignal,
-        (conversationId) => {
-          const numericId = Number(conversationId);
-          if (!Number.isNaN(numericId) && numericId > 0) {
-            backendConversationId = numericId;
-            if (userAborted) {
-              custom?.onGenerationStopped?.(numericId);
-              void stopBackendRun(numericId);
-            }
-          }
-          if (numericId > 0 && onServerConversationId) {
-            onServerConversationId(
-              String(numericId),
-              !isResume && !hasServerConversationId ? query : undefined
-            );
-          }
-        },
+        admission?.signal ?? abortSignal,
+        bindServerConversation,
         (version) => {
-          returnedRuntimeMetadataVersion = version;
+          if (!userAborted) returnedRuntimeMetadataVersion = version;
         },
         (runId) => {
           backendRunId = runId;
-          onRunId?.(runId);
+          if (!userAborted) onRunId?.(runId);
           if (userAborted) {
             void stopBackendRun(runId);
           }
         },
-        (version) => custom?.onWorkbenchConfigVersion?.(version)
+        (version) => {
+          if (!userAborted) custom?.onWorkbenchConfigVersion?.(version);
+        },
+        (id, index) => {
+          if (
+            !userAborted &&
+            !isResume &&
+            !isEphemeralRuntime &&
+            lastUserIndex >= 0
+          ) {
+            acknowledgeConversationUser(messages[lastUserIndex].id, id, index);
+          }
+        },
+        firstSubmission && ((body) => {
+          submissionId = firstSubmission.begin(body, visibleQuery);
+          return submissionId;
+        })
       );
+      if (userAborted) {
+        if (!("type" in agentResponse)) {
+          custom?.onRunStarted?.();
+          if (!isResume) custom?.onMessageAccepted?.(query);
+          if (admission && backendRunId === null && backendConversationId !== null)
+            void stopBackendRun(backendConversationId);
+          await agentResponse.cancel();
+        }
+        cleanupAbortHandler();
+        await backendStopPromise;
+        releaseStop?.();
+        return;
+      }
       if (!("type" in agentResponse)) custom?.onRunStarted?.();
+      if (!("type" in agentResponse) && !isResume)
+        custom?.onMessageAccepted?.(query);
       if (custom?.runtimeMetadata !== undefined) {
         custom.onRuntimeMetadataSent?.(returnedRuntimeMetadataVersion);
       }
     } catch (error: unknown) {
+      const detached = (abortSignal.reason as { detach?: boolean } | undefined)?.detach;
+      if (workbenchStart && detached) {
+        cleanupAbortHandler();
+        return;
+      }
+      // A transport failure after dispatch does not establish backend rejection.
+      const definiteRejection =
+        error instanceof ApiError &&
+        error.code !== STATUS_CODES.SERVER_ERROR &&
+        !(typeof error.code === "number" && error.code >= 500 && error.code < 600);
+      if (
+        submissionId && definiteRejection && backendConversationId == null &&
+        !["AGENTOS_ADMISSION_UNAVAILABLE", "AGENTOS_IDEMPOTENCY_CONFLICT", "request_failed"].includes(String(error.code))
+      ) {
+        firstSubmission?.rejected(submissionId);
+      }
+      if (
+        workbenchStart &&
+        (definiteRejection ||
+          (error instanceof Error && error.message === "agent_run_conflict"))
+      ) {
+        custom?.onMessageRejected?.(visibleQuery);
+      }
+      if (
+        !userAborted &&
+        error instanceof ApiError &&
+        ["model_not_available", "model_unavailable"].includes(
+          String(error.code)
+        ) &&
+        (error.details?.agent_id === undefined ||
+          error.details.agent_id === requestBody.agent_id)
+      ) {
+        rejectModelSelection(Number(requestBody.model_id));
+      }
       custom?.onRunRejected?.(error, messages[lastUserIndex]);
       cleanupAbortHandler();
       if (
         error instanceof Error &&
-        (error.name === "AbortError" || error.message === "请求已被取消")
+        (userAborted || error.name === "AbortError" || error.message === "请求已被取消")
       ) {
         if (abortSignal?.aborted) handleAbort();
         await backendStopPromise;
+        releaseStop?.();
         log.log("[ChatModelAdapter] Request aborted by user");
         return;
       }
+      releaseStop?.();
       log.error("[ChatModelAdapter] Agent request failed:", error);
       if (
         error instanceof ApiError &&
@@ -1750,11 +2263,29 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     }
 
     if ("type" in agentResponse) {
-      cleanupAbortHandler();
-      log.log(
-        "[ChatModelAdapter] JSON response (resume finished):",
-        agentResponse.data
-      );
+      custom?.onNl2AgentCardResult?.(null);
+      try {
+        const payload = agentResponse.data;
+        if (
+          isResume &&
+          payload &&
+          typeof payload === "object" &&
+          "replay_unavailable" in payload &&
+          payload.replay_unavailable === true
+        ) {
+          const saved = await loadPersistedReplay();
+          if (abortSignal.aborted) return;
+          if (saved?.state === "terminal") yield saved.result;
+          else if (saved?.state === "active" || custom?.resumePreviouslyActive)
+            yield awaitingReplay();
+        }
+        log.log(
+          "[ChatModelAdapter] JSON response (resume finished):",
+          agentResponse.data
+        );
+      } finally {
+        cleanupAbortHandler();
+      }
       return;
     }
 
@@ -1775,6 +2306,17 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     };
     const invocationSlots = new Map<string, InvocationSlot>();
     const contentParts: any[] = [];
+    const streamTokenCounts = new Map<string, StepTokenCount>();
+    let turnMetrics: TurnMetrics | undefined;
+    let terminalOutcome: string | undefined;
+    let replayUnavailable = false;
+    let replayFallbackOutcome: string | undefined;
+    const updateResumeStatus = (chunk: SseChunk) => {
+      replayUnavailable ||= chunk.replayUnavailable === true;
+      if (!["completed", "failed", "stopped"].includes(chunk.content)) return;
+      if (chunk.replayUnavailable) replayFallbackOutcome = chunk.content;
+      else terminalOutcome = chunk.content;
+    };
     const parentReasoning = createReasoningAccumulator(contentParts);
     const nl2SkillFilePartIndices = new Map<string, number>();
     let nl2SkillSummaryPartIndex: number | null = null;
@@ -2054,6 +2596,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       ) {
         return false;
       }
+      finalAnswers.control(chunk);
       const top = resolveSubAgent(chunk.invocation_id);
       if (!top) {
         if (chunk.phase === "begin") {
@@ -2128,18 +2671,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       }
       parentReasoning.close();
     };
-    const removeFinalAnswerEcho = (answer: string) => {
-      for (let index = contentParts.length - 1; index >= 0; index -= 1) {
-        const part = contentParts[index];
-        if (part?.type !== "reasoning") continue;
-        const remaining = stripStreamedFinalAnswerEcho(part.text, answer);
-        if (remaining !== null) {
-          if (remaining.trim()) contentParts[index] = { ...part, text: remaining };
-          else removeContentPart(index);
-        }
-        break;
-      }
-    };
+    const finalAnswers = createFinalAnswerProjection(
+      contentParts,
+      removeContentPart
+    );
 
     // Helper: build a fresh sub-agent metadata object for a given invocation.
     function subAgentMetadataFor(entry: ActiveSubAgent): SubAgentPartMetadata {
@@ -2161,8 +2696,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     // Preserves cite_index for [[b1]] → source registry linkage.
     const searchSourcesAccumulator: SearchSource[] = [];
     const searchImagesAccumulator: SearchSource[] = [];
-    let skillFileAttachments: CompleteAttachment[] = [];
+    const consumedImageMetadata = new Set<SearchSource>();
     let nl2a: Nl2aMessage | undefined;
+    let promptCardResultDelivered = false;
     const acceptNl2aBoundary = (chunk: SseChunk): boolean => {
       const parsedNl2a = parseNl2aMessage(chunk);
       if (!parsedNl2a) return false;
@@ -2177,23 +2713,32 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         return false;
       }
       nl2a = parsedNl2a;
+      if (
+        structuredNl2AgentInput?.subtype === "prompt_generation" &&
+        parsedNl2a.content.subtype === "prompt_generation" &&
+        parsedNl2a.content.card_id === structuredNl2AgentInput.result?.card_id
+      ) {
+        promptCardResultDelivered = true;
+        custom?.onNl2AgentCardResult?.(parsedNl2a);
+      }
       return true;
     };
     const deliveredNl2AgentStates = new Set<string>();
-    const upsertCreatedAgentPart = (completed: boolean) => {
-      if (!isNl2Agent || !custom?.persistCreationHistory) return;
+    let workflowStates: Nl2AgentStateEvent[] = [];
+    const upsertCreatedAgentPart = () => {
+      if (!isNl2Agent) return;
       const agentId = Number(nl2AgentId);
       if (!Number.isInteger(agentId) || agentId <= 0) return;
       const existing = contentParts.find(
         (part) => part.type === "data" && part.name === "nl2agent-created"
       );
       if (existing) {
-        existing.data.completed ||= completed;
+        existing.data.completed = true;
       } else {
         contentParts.push({
           type: "data",
           name: "nl2agent-created",
-          data: { agentId, completed },
+          data: { agentId, completed: true },
         });
       }
     };
@@ -2204,13 +2749,24 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         log.warn("[ChatModelAdapter] Ignored invalid nl2a_state payload");
         return;
       }
+      if (event.agent_id !== Number(nl2AgentId)) return;
+      if (
+        event.event === "agent_draft_fields_saved" &&
+        event.updated_fields.includes("tags")
+      ) {
+        clearCachedAssignmentsByResource("agent", String(event.agent_id));
+      }
+      workflowStates = recordNl2AgentState(workflowStates, event);
       const eventKey = JSON.stringify(event);
       if (event.event !== "agent_draft_fields_saved") {
         if (deliveredNl2AgentStates.has(eventKey)) return;
         deliveredNl2AgentStates.add(eventKey);
       }
-      if (event.event === "agent_generation_completed")
-        upsertCreatedAgentPart(true);
+      if (
+        event.event === "agent_generation_completed" &&
+        event.agent_id === Number(nl2AgentId)
+      )
+        upsertCreatedAgentPart();
       custom?.onNl2AgentState?.(event);
     };
     let verificationPanel: VerificationPanelPart | null = null;
@@ -2223,12 +2779,18 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       for (const imageUrl of imageUrls) {
         if (!imageUrl) continue;
 
-        const metadata = imageMetadata[searchImagesAccumulator.length];
+        const metadata = imageMetadata.find(
+          (source) =>
+            source.url === imageUrl && !consumedImageMetadata.has(source)
+        );
+        if (metadata) consumedImageMetadata.add(metadata);
         const imageSource: SearchSource = {
           ...metadata,
           url: imageUrl,
           title: metadata?.title || imageUrl,
           text: metadata?.text,
+          citeIndex: metadata?.citeIndex ?? 0,
+          toolSign: metadata?.toolSign ?? "",
           sourceType: "url",
           isImage: true,
           imageKey:
@@ -2269,36 +2831,104 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       } catch {
         return false;
       }
+      if (
+        !payload ||
+        typeof payload !== "object" ||
+        payload.display_in_next_turn === true
+      ) {
+        return false;
+      }
+      const displayId = payload.display_id;
       const existingIndex = contentParts.findIndex(
-        (part) => part.type === "data" && part.name === "history-summary"
+        (part) =>
+          part.type === "data" &&
+          part.name === "history-summary" &&
+          part.data.display_id === displayId &&
+          (typeof displayId === "string" ||
+            part.data.status === "compacting" ||
+            part.data.status === "ready")
       );
       if (payload.status === "idle") {
         if (existingIndex >= 0) contentParts.splice(existingIndex, 1);
         return true;
       }
-      if (payload.status !== "compacting" && payload.status !== "accepted") {
+      if (
+        payload.status !== "compacting" &&
+        payload.status !== "ready" &&
+        payload.status !== "accepted"
+      ) {
         return false;
       }
       const part = { type: "data", name: "history-summary", data: payload };
       if (existingIndex >= 0) contentParts[existingIndex] = part;
+      else if (payload.display_scope === "turn_start")
+        contentParts.unshift(part);
       else contentParts.push(part);
       return true;
     };
 
     // Generate a stable message ID for this stream so MarkdownText can look up sources
     const messageId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const buildStreamResult = (content: any[]): ChatModelRunResult => ({
-      content: collapseSubAgentParts(
-        content.map((part) =>
-          part.type === "data" &&
-          part.name === "clarification" &&
-          (userAborted || content.some((item) => item.isError))
-            ? { ...part, data: { ...part.data, completed: false } }
-            : part
-        )
-      ),
-      metadata: nl2a ? { custom: { nl2a } } : undefined,
-    });
+    const fileAttachments = new Map<string | number, CompleteAttachment>();
+    const mergeFileAttachments = (content: string) => {
+      for (const attachment of parseFileAttachments(content)) {
+        const index = fileAttachments.size;
+        const objectName = attachment.object_name;
+        const key =
+          typeof objectName === "string" && objectName ? objectName : index;
+        const id =
+          fileAttachments.get(key)?.id ?? `${messageId}-skill-file-${index}`;
+        fileAttachments.set(key, { ...attachment, id });
+      }
+      const skillFileAttachments = [...fileAttachments.values()];
+      skillFileUploadsRegistry.set(messageId, skillFileAttachments);
+      return {
+        type: "text" as const,
+        text: "",
+        isSkillFiles: true,
+        skillFileAttachments,
+      };
+    };
+    const resolveStreamStatus = (
+      streamFinished: boolean
+    ): ChatModelRunResult["status"] => {
+      if (terminalOutcome) return messageExecutionStatus(terminalOutcome);
+      if (userAborted) return messageExecutionStatus("stopped");
+      if (!streamFinished) return messageExecutionStatus("streaming");
+      if (replayFallbackOutcome)
+        return messageExecutionStatus(replayFallbackOutcome);
+      // Legacy streams without a terminal event infer their outcome at EOF.
+      return messageExecutionStatus(
+        hasRootExecutionError(contentParts) ? "failed" : "completed"
+      );
+    };
+
+    const buildStreamResult = (
+      content: typeof contentParts,
+      streamFinished = false
+    ): ChatModelRunResult => {
+      const status = resolveStreamStatus(streamFinished);
+      return {
+        status,
+        content: collapseSubAgentParts(
+          content.map((part) =>
+            part.type === "data" &&
+            part.name === "clarification" &&
+            status?.type === "incomplete"
+              ? { ...part, data: { ...part.data, completed: false } }
+              : part
+          )
+        ),
+        metadata: {
+          custom: {
+            ...(nl2a ? { nl2a } : {}),
+            ...(workflowStates.length ? { nl2agentStates: workflowStates } : {}),
+            stepTokenCounts: [...streamTokenCounts.values()],
+            ...(turnMetrics ? { turnMetrics } : {}),
+          },
+        },
+      };
+    };
 
     const streamStartTime = Date.now();
     let firstTokenTime: number | undefined;
@@ -2309,6 +2939,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        if (userAborted || abortSignal.aborted) return;
 
         buffer += decoder.decode(value, { stream: true });
 
@@ -2318,7 +2949,18 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
 
         for (const line of lines) {
           const chunk = parseSseChunk(line);
-          if (!chunk) continue;
+          if (!chunk || consumeCreationEvent(chunk)) continue;
+          if (chunk.type === "turn_metrics") {
+            turnMetrics = parseTurnMetricsEvent(chunk.content);
+            continue;
+          }
+          if (chunk.type === "status") {
+            updateResumeStatus(chunk);
+            continue;
+          }
+          if (chunk.type === "final_answer") {
+            chunk.content = unwrapFinalAnswer(chunk.content);
+          }
 
           if (isHumanInteractionEvent(chunk)) {
             flushOpenReasoning();
@@ -2374,6 +3016,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
 
           if (isNl2Skill) {
             custom?.onNl2SkillEvent?.(chunk);
+            if (chunk.type === "skill_metadata") continue;
             if (chunk.type === "skill_body" || chunk.type === "file_content") {
               flushOpenReasoning();
               upsertNl2SkillFile(chunk);
@@ -2396,7 +3039,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
 
           // Handle token_count - store timing for final yield
           if (chunk.type === "token_count") {
-            storedTiming = buildTimingFromTokenCount(chunk.content);
+            storedTiming = buildTimingFromTokenCount(chunk, streamTokenCounts);
             continue; // Don't yield for internal data chunks
           }
 
@@ -2418,6 +3061,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           }
 
           if (chunk.type === "step_count") {
+            finalAnswers.recordStep(chunk);
             // NL2Skill can emit a step marker with no thinking text. It is
             // metadata, not a standalone reasoning card in creation mode.
             if (isNl2Skill) continue;
@@ -2427,15 +3071,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             flushOpenReasoning(chunk.invocation_id);
             const top = resolveSubAgent(chunk.invocation_id);
             if (top) {
-              const part = makeReasoningPart(
-                chunk.content,
-                true,
-                subAgentMetadataFor(top)
-              );
-              contentParts.push(part);
-              top.slot.reasoningIdx = contentParts.length - 1;
+              top.slot.reasoningIdx = null;
               top.slot.stepLabel = chunk.content;
-              top.slot.pendingStepLabel = "";
+              top.slot.pendingStepLabel = chunk.content;
               top.slot.pendingWhitespace = "";
             } else {
               parentReasoning.queueStepLabel(chunk.content);
@@ -2445,21 +3083,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           }
 
           if (chunk.type === "files" || chunk.type === "skill_files") {
-            skillFileAttachments = [
-              ...skillFileAttachments,
-              ...parseFileAttachments(chunk.content, messageId),
-            ];
-            skillFileUploadsRegistry.set(messageId, skillFileAttachments);
             flushOpenReasoning();
-            const skillPart: any = {
-              type: "text",
-              text: "",
-              isSkillFiles: true,
-              skillFileAttachments,
-            };
-            const skillMeta = buildMetadata();
-            if (skillMeta) skillPart.metadata = skillMeta;
-            contentParts.push(skillPart);
+            // Keep message-level snapshots in arrival order when sub-agent
+            // parts are regrouped for display.
+            contentParts.push(mergeFileAttachments(chunk.content));
             yield buildStreamResult(contentParts);
             continue;
           }
@@ -2482,9 +3109,14 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
 
           if (chunk.type === "nl2a_state") {
             deliverNl2AgentState(chunk);
-            if (isNl2Agent && custom?.persistCreationHistory) {
+            if (isNl2Agent) {
               yield buildStreamResult(contentParts);
             }
+            continue;
+          }
+
+          if (chunk.type === "automation_confirmation") {
+            publishAutomationConfirmation(chunk.content);
             continue;
           }
 
@@ -2535,33 +3167,42 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             continue;
           }
 
-          // The final answer (or other terminal events) terminates the self-check lifecycle.
-          // Mark the existing panel complete before exposing terminal output.
+          if (chunk.type === "final_answer") {
+            const top = resolveSubAgent(chunk.invocation_id);
+            if (chunk.reclassify_step) {
+              if (top) top.slot.reasoningIdx = null;
+              else parentReasoning.detach();
+            }
+            finalAnswers.apply(
+              chunk,
+              top ? subAgentMetadataFor(top) : undefined
+            );
+            if (chunk.answer_phase !== "delta") {
+              for (const part of contentParts) {
+                const sameScope = top
+                  ? part.metadata?.runId === top.runId
+                  : !part.metadata?.subagentId;
+                if (sameScope && part.type === "text" && part.isError) {
+                  delete part.isError;
+                  part.isWarning = true;
+                }
+              }
+            }
+            flushOpenReasoning(chunk.invocation_id);
+            if (!chunk.invocation_id && chunk.answer_phase !== "delta")
+              completeVerificationPanel();
+            yield buildStreamResult(contentParts);
+            continue;
+          }
+
+          // Complete only the lifecycle belonging to this terminal event.
           if (
-            chunk.type === "final_answer" ||
             chunk.type === "error" ||
             chunk.type === "agent_finish" ||
             chunk.type === "max_steps_reached"
           ) {
-            // Commit any pending parent reasoning BEFORE writing the final
-            // answer text so the answer does not appear before its preceding
-            // step thought in the merged view.
-            flushOpenReasoning();
-            completeVerificationPanel();
-          }
-
-          if (chunk.type === "final_answer") {
-            removeFinalAnswerEcho(chunk.content);
-            upsertCreatedAgentPart(false);
-            // Backward compatibility for streams produced before the warning
-            // event existed. A later final answer proves those earlier step
-            // errors were recovered, so update their presentation in place.
-            for (const part of contentParts) {
-              if (part?.type === "text" && part.isError) {
-                delete part.isError;
-                part.isWarning = true;
-              }
-            }
+            flushOpenReasoning(chunk.invocation_id);
+            if (!chunk.invocation_id) completeVerificationPanel();
           }
 
           if (chunk.type === "warning") {
@@ -2636,7 +3277,11 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                 flushOpenReasoning(closing.invocationId);
               }
               activeSubAgents.delete(invocationId!);
-              markSubAgentRunFinished(contentParts, closing.runId);
+              markSubAgentRunFinished(
+                contentParts,
+                closing.runId,
+                payload.status
+              );
             }
             // Pick the next active invocation id so subsequent reasoning /
             // tool parts default to a still-open sibling when present.
@@ -2696,9 +3341,22 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               } else {
                 contentParts[top.slot.reasoningIdx].text += chunk.content;
               }
+              finalAnswers.recordReasoning(
+                chunk,
+                contentParts[top.slot.reasoningIdx!]
+              );
               yield buildStreamResult(contentParts);
             } else {
               parentReasoning.append(chunk.content);
+              finalAnswers.recordReasoning(
+                chunk,
+                [...contentParts]
+                  .reverse()
+                  .find(
+                    (part) =>
+                      part.type === "reasoning" && !part.metadata?.subagentId
+                  )
+              );
               yield buildStreamResult(contentParts);
             }
           } else if (partType === "tool-call") {
@@ -2732,12 +3390,21 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             // sub-agent reasoning part running so the merged view stays
             // contiguous.
             const textMeta = resolveSubAgent(chunk.invocation_id);
-
+            const error =
+              chunk.type === "error"
+                ? describeConversationRunError(chunk)
+                : undefined;
             const textPart: any = {
               type: "text",
-              text: chunk.content,
-              ...(chunk.type === "warning" && { isWarning: true }),
-              ...(chunk.type === "error" && { isError: true }),
+              text: error?.text ?? chunk.content,
+              ...(error?.reference && { errorReference: error.reference }),
+              ...((chunk.type === "warning" || chunk.type === "max_steps_reached") && {
+                isWarning: true,
+              }),
+              ...(chunk.type === "error" && {
+                isError: true,
+                invocation_id: chunk.invocation_id,
+              }),
             };
             if (textMeta) {
               textPart.metadata = subAgentMetadataFor(textMeta);
@@ -2788,6 +3455,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                     isImage,
                     imageKey: result.image_key,
                     retrievalHighlightTerms,
+                    ...getSourceAttributes(
+                      result.search_type,
+                      result.score_details
+                    ),
                   });
                 }
                 attachSearchContentToTool(
@@ -2808,6 +3479,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                     isImage,
                     imageKey: result.image_key,
                     retrievalHighlightTerms,
+                    ...getSourceAttributes(
+                      result.search_type,
+                      result.score_details
+                    ),
                   },
                   chunk.tool_call_id
                 );
@@ -2824,22 +3499,25 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       // Process any remaining buffered line
       if (buffer.trim()) {
         const chunk = parseSseChunk(buffer);
-        if (chunk && chunk.type !== "status") {
+        if (chunk?.type === "status") updateResumeStatus(chunk);
+        if (chunk?.type === "turn_metrics") turnMetrics = parseTurnMetricsEvent(chunk.content);
+        if (chunk?.type === "token_count") {
+          storedTiming = buildTimingFromTokenCount(chunk, streamTokenCounts);
+        }
+        if (chunk && chunk.type !== "status" && chunk.type !== "turn_metrics" && !consumeCreationEvent(chunk)) {
           if (!isHumanInteractionEvent(chunk)) {
+            if (chunk.type === "final_answer") {
+              chunk.content = unwrapFinalAnswer(chunk.content);
+            }
             if (isNl2Skill) custom?.onNl2SkillEvent?.(chunk);
             if (chunk.type === "step_count") {
+              finalAnswers.recordStep(chunk);
               flushOpenReasoning(chunk.invocation_id);
               const top = resolveSubAgent(chunk.invocation_id);
               if (top) {
-                const part = makeReasoningPart(
-                  chunk.content,
-                  true,
-                  subAgentMetadataFor(top)
-                );
-                contentParts.push(part);
-                top.slot.reasoningIdx = contentParts.length - 1;
+                top.slot.reasoningIdx = null;
                 top.slot.stepLabel = chunk.content;
-                top.slot.pendingStepLabel = "";
+                top.slot.pendingStepLabel = chunk.content;
                 top.slot.pendingWhitespace = "";
               } else {
                 parentReasoning.queueStepLabel(chunk.content);
@@ -2910,9 +3588,11 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             }
           } else if (chunk.type === "nl2a_state") {
             deliverNl2AgentState(chunk);
-            if (isNl2Agent && custom?.persistCreationHistory) {
+            if (isNl2Agent) {
               yield buildStreamResult(contentParts);
             }
+          } else if (chunk.type === "automation_confirmation") {
+            publishAutomationConfirmation(chunk.content);
           } else if (chunk.type === "automation_proposal") {
             const proposal = parseAutomationProposal(chunk.content);
             if (proposal) {
@@ -2925,17 +3605,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               yield buildStreamResult(contentParts);
             }
           } else if (chunk.type === "files" || chunk.type === "skill_files") {
-            skillFileAttachments = [
-              ...skillFileAttachments,
-              ...parseFileAttachments(chunk.content, messageId),
-            ];
-            skillFileUploadsRegistry.set(messageId, skillFileAttachments);
-            contentParts.push({
-              type: "text",
-              text: "",
-              isSkillFiles: true,
-              skillFileAttachments,
-            });
+            contentParts.push(mergeFileAttachments(chunk.content));
             yield buildStreamResult(contentParts);
           } else if (chunk.type === "picture_web") {
             try {
@@ -2959,23 +3629,27 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             // The buffered SSE tail follows the live NL2Skill rule too.
           } else {
             if (chunk.type === "final_answer") {
-              upsertCreatedAgentPart(false);
-              // Commit any pending parent reasoning so the answer is emitted
-              // after the most recent step thought instead of being reordered
-              // in front of it.
-              flushOpenReasoning();
-              removeFinalAnswerEcho(chunk.content);
-              completeVerificationPanel();
-              for (const part of contentParts) {
-                if (part?.type === "text" && part.isError) {
-                  delete part.isError;
-                  part.isWarning = true;
-                }
+              const top = resolveSubAgent(chunk.invocation_id);
+              if (chunk.reclassify_step) {
+                if (top) top.slot.reasoningIdx = null;
+                else parentReasoning.detach();
               }
+              finalAnswers.apply(
+                chunk,
+                top ? subAgentMetadataFor(top) : undefined
+              );
+              flushOpenReasoning(chunk.invocation_id);
+              if (!chunk.invocation_id && chunk.answer_phase !== "delta")
+                completeVerificationPanel();
+              yield buildStreamResult(contentParts);
+            } else if (chunk.type === "max_steps_reached") {
+              flushOpenReasoning(chunk.invocation_id);
+              if (!chunk.invocation_id) completeVerificationPanel();
             } else if (chunk.type === "warning") {
               flushOpenReasoning();
             }
-            const partType = mapChunkType(chunk.type);
+            const partType =
+              chunk.type === "final_answer" ? null : mapChunkType(chunk.type);
             if (chunk.type === "parse") {
               flushOpenReasoning(chunk.invocation_id);
               if (chunk.content.trim()) {
@@ -3011,10 +3685,23 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                   contentParts[top.slot.reasoningIdx].text += chunk.content;
                 }
                 if (top.slot.reasoningIdx !== null) {
+                  finalAnswers.recordReasoning(
+                    chunk,
+                    contentParts[top.slot.reasoningIdx]
+                  );
                   yield buildStreamResult(contentParts);
                 }
               } else {
                 parentReasoning.append(chunk.content);
+                finalAnswers.recordReasoning(
+                  chunk,
+                  [...contentParts]
+                    .reverse()
+                    .find(
+                      (part) =>
+                        part.type === "reasoning" && !part.metadata?.subagentId
+                    )
+                );
                 yield buildStreamResult(contentParts);
               }
             } else if (partType === "tool-call") {
@@ -3042,11 +3729,21 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               }
               yield buildStreamResult(contentParts);
             } else if (partType === "text") {
+              const error =
+                chunk.type === "error"
+                  ? describeConversationRunError(chunk)
+                  : undefined;
               const textPart: any = {
                 type: "text",
-                text: chunk.content,
-                ...(chunk.type === "warning" && { isWarning: true }),
-                ...(chunk.type === "error" && { isError: true }),
+                text: error?.text ?? chunk.content,
+                ...(error?.reference && { errorReference: error.reference }),
+                ...((chunk.type === "warning" || chunk.type === "max_steps_reached") && {
+                  isWarning: true,
+                }),
+                ...(chunk.type === "error" && {
+                  isError: true,
+                  invocation_id: chunk.invocation_id,
+                }),
               };
               const textMeta = resolveSubAgent(chunk.invocation_id);
               if (textMeta)
@@ -3102,6 +3799,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                       isImage,
                       imageKey: result.image_key,
                       retrievalHighlightTerms,
+                      ...getSourceAttributes(
+                        result.search_type,
+                        result.score_details
+                      ),
                     });
                   }
                   attachSearchContentToTool(
@@ -3122,6 +3823,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                       isImage,
                       imageKey: result.image_key,
                       retrievalHighlightTerms,
+                      ...getSourceAttributes(
+                        result.search_type,
+                        result.score_details
+                      ),
                     },
                     chunk.tool_call_id
                   );
@@ -3154,32 +3859,21 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       // SEARCH_CONTENT and PICTURE_WEB can reach the browser in either order.
       // Resolve them only after the stream is complete, using the markers that
       // actually survived into the final answer as the authoritative keys.
-      const answerImageKeys = extractAidpImageKeys(
-        contentParts.flatMap((part) =>
-          part?.type === "text" && typeof part.text === "string"
-            ? [part.text]
-            : []
-        )
+      const answerTexts = contentParts.flatMap((part) =>
+        part?.type === "text" && typeof part.text === "string" ? [part.text] : []
       );
-      const answerImageUrls = new Set(
-        extractMarkdownImageUrls(
-          contentParts.flatMap((part) =>
-            part?.type === "text" && typeof part.text === "string"
-              ? [part.text]
-              : []
-          )
-        )
-      );
+      const answerImageKeys = extractAidpImageKeys(answerTexts);
       const imageMetadata = searchSourcesAccumulator.filter(
         (source) => source.isImage
       );
+      const matchedImageSources = new Set<SearchSource>();
       for (const [index, image] of searchImagesAccumulator.entries()) {
-        const metadata =
-          imageMetadata.find((source) => {
-            if (!source.url) return false;
-            const relativeUrl = source.url.replace(/^\/+/, "");
-            return image.url.endsWith(relativeUrl);
-          }) ?? imageMetadata[index];
+        const metadata = imageMetadata.find((source) => {
+          if (!source.url || matchedImageSources.has(source)) return false;
+          const relativeUrl = source.url.replace(/^\/+/, "");
+          return image.url.endsWith(relativeUrl);
+        });
+        if (metadata) matchedImageSources.add(metadata);
         const imageKey =
           metadata?.imageKey ||
           (metadata?.toolSign && metadata.citeIndex !== undefined
@@ -3215,20 +3909,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       // those otherwise-unreferenced images after the answer, outside the
       // grouped source block. AIDP markers and explicit markdown images keep
       // their original inline position and are not duplicated here.
-      for (const image of searchImagesAccumulator) {
-        if (
-          answerImageUrls.has(image.url) ||
-          ((image.url.includes("/KnowledgeBase/Tenants/") ||
-            image.url.includes("/ind-aidp/images/")) &&
-            image.imageKey &&
-            answerImageKeys.includes(image.imageKey))
-        ) {
-          continue;
-        }
-        // Use assistant-ui's native image part. Custom fields attached to an
-        // empty text part are not preserved when history is reconstructed.
-        contentParts.push({ type: "image", image: image.url });
-      }
+      contentParts.push(
+        ...buildSearchThumbnailParts(searchImagesAccumulator, answerTexts)
+      );
 
       // Emit one contiguous source block after the answer and image cards.
       // Also register it so MarkdownText can resolve citation markers.
@@ -3247,6 +3930,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             citeIndex: source.citeIndex,
             toolSign: source.toolSign,
             retrievalHighlightTerms: source.retrievalHighlightTerms,
+            searchType: source.searchType,
+            sourceMetadata: source.sourceMetadata,
+            sourceReference: source.sourceReference,
+            publishedDate: source.publishedDate,
             messageId, // used by thread.tsx / MarkdownText to look up from registry
           });
         }
@@ -3263,13 +3950,26 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           toolSign: image.toolSign,
           isImage: true,
           imageKey: image.imageKey,
+          searchType: image.searchType,
+          sourceMetadata: image.sourceMetadata,
+          sourceReference: image.sourceReference,
           messageId,
         });
       }
 
-      const finalResult = buildStreamResult(
-        collapseSubAgentParts(contentParts)
-      );
+      if (isResume && (replayUnavailable || !terminalOutcome)) {
+        const saved = await loadPersistedReplay();
+        if (abortSignal.aborted) return;
+        if (saved?.state === "terminal") {
+          yield saved.result;
+          return;
+        }
+        if (saved?.state === "active" || custom?.resumePreviouslyActive) {
+          yield awaitingReplay(buildStreamResult(contentParts));
+          return;
+        }
+      }
+      const finalResult = buildStreamResult(contentParts, true);
       const timingResult =
         storedTiming ??
         buildTimingResult(streamStartTime, firstTokenTime, toolCallCount);
@@ -3282,6 +3982,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         },
       } as any;
     } finally {
+      if (structuredNl2AgentInput?.subtype === "prompt_generation" && !promptCardResultDelivered)
+        custom?.onNl2AgentCardResult?.(null);
       cleanupAbortHandler();
       if (isNl2Skill) {
         custom?.onNl2SkillEvent?.({
@@ -3289,6 +3991,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           content: "",
         });
       }
+      // Cleanup must not replace an already reported transport failure.
+      await reader.cancel().catch(() => undefined);
       reader.releaseLock();
     }
   },

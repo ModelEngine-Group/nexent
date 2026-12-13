@@ -1,16 +1,25 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
+import { isOperationsOnly, hasRole } from "@/lib/roles";
 
-import { useState, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useCallback,
+  useMemo,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, usePathname } from "next/navigation";
 import { User, AuthInfoResponse, AuthorizationContextType } from "@/types/auth";
-import { USER_ROLES } from "@/const/auth";
+
 import { authService } from "@/services/authService";
 import { authEvents, authzEventUtils } from "@/lib/authEvents";
-import { AUTH_EVENTS} from "@/const/auth";
+import { AUTH_EVENTS } from "@/const/auth";
+import { OPS_PAGES } from "@/const/navigationPages";
 import { getEffectiveRoutePath } from "@/lib/auth";
+import { resolveAccessibleRoutes } from "@/lib/navigationPages";
 import log from "@/lib/logger";
-import { useDeployment } from "@/components/providers/deploymentProvider";
 import { checkSessionValid } from "@/lib/session";
 import { useGroupList } from "@/hooks/group/useGroupList";
 
@@ -21,7 +30,6 @@ import { useGroupList } from "@/hooks/group/useGroupList";
 export function useAuthorization(): AuthorizationContextType {
   const router = useRouter();
   const pathname = usePathname();
-  const { isSpeedMode } = useDeployment();
 
   // Authorization state
   const [user, setUser] = useState<User | null>(null);
@@ -36,16 +44,22 @@ export function useAuthorization(): AuthorizationContextType {
 
   // Query for current user authorization info
   const {
-    data: currentUserInfo,
-    isLoading,
+    isFetching: isLoading,
     error,
     refetch,
   } = useQuery({
     queryKey: ["currentUserInfo"],
     queryFn: async (): Promise<AuthInfoResponse> => {
       const result = await authService.getCurrentUserInfo();
-      if (!result) {
-        throw new Error("Failed to fetch user info");
+      if (
+        !result?.user ||
+        !Array.isArray(result.user.permissions) ||
+        !Array.isArray(result.user.accessiblePages) ||
+        !result.user.accessiblePages.every(
+          (pageId) => typeof pageId === "string"
+        )
+      ) {
+        throw new Error("Invalid authorization response");
       }
       return result;
     },
@@ -60,39 +74,37 @@ export function useAuthorization(): AuthorizationContextType {
   });
 
   // Apply authorization data to state
-  const applyAuthzData = useCallback(
-    (data: AuthInfoResponse) => {
-      const { user: userData } = data;
-      if (!userData) {
-        log.warn("No user data in authorization response");
-        return false;
-      }
+  const applyAuthzData = useCallback((data: AuthInfoResponse) => {
+    const { user: userData } = data;
+    if (!userData) {
+      log.warn("No user data in authorization response");
+      return false;
+    }
 
-      const { permissions, accessibleRoutes, groupIds, ...userInfo } = userData;
-      if (!permissions || !accessibleRoutes) {
-        log.warn("Missing permissions or accessibleRoutes", {
-          hasPermissions: !!permissions,
-          hasAccessibleRoutes: !!accessibleRoutes,
-        });
-        return false;
-      }
-
-      setUser(userInfo as User);
-      setGroupIds(groupIds);
-      setPermissions(permissions);
-      setAccessibleRoutes(accessibleRoutes);
-      setIsAuthzReady(true);
-
-      authzEventUtils.emitPermissionsReady({
-        ...userInfo,
-        permissions,
-        accessibleRoutes,
+    const { permissions, accessiblePages, groupIds, ...userInfo } = userData;
+    if (!permissions || !accessiblePages) {
+      log.warn("Missing permissions or accessiblePages", {
+        hasPermissions: !!permissions,
+        hasAccessiblePages: !!accessiblePages,
       });
+      return false;
+    }
 
-      return true;
-    },
-    []
-  );
+    const accessibleRoutes = resolveAccessibleRoutes(accessiblePages);
+    setUser(userInfo as User);
+    setGroupIds(groupIds);
+    setPermissions(permissions);
+    setAccessibleRoutes(accessibleRoutes);
+    setIsAuthzReady(true);
+
+    authzEventUtils.emitPermissionsReady({
+      ...userInfo,
+      permissions,
+      accessibleRoutes,
+    });
+
+    return true;
+  }, []);
 
   // Clear authorization data from state
   const clearAuthzData = useCallback(() => {
@@ -105,11 +117,12 @@ export function useAuthorization(): AuthorizationContextType {
 
   // Fetch authorization data
   const fetchAuthzData = useCallback(() => {
-    refetch()
+    return refetch()
       .then((result) => {
-        if (result.data && (result.status === 'success' || result.isSuccess)) {
+        if (result.data && (result.status === "success" || result.isSuccess)) {
           applyAuthzData(result.data);
         }
+        return result;
       })
       .catch((err) => {
         log.error("Failed to fetch authorization data:", err);
@@ -118,14 +131,6 @@ export function useAuthorization(): AuthorizationContextType {
 
   // Initialize authorization on mount
   useEffect(() => {
-
-    // In speed mode, fetch authorization data immediately
-    if (isSpeedMode) {
-      log.info("Speed mode: fetching authorization info...");
-      fetchAuthzData();
-      return;
-    }
-
     // On page refresh, if there is a valid session in storage,
     // proactively load authorization info so that user/permissions are ready.
     if (checkSessionValid()) {
@@ -134,12 +139,10 @@ export function useAuthorization(): AuthorizationContextType {
       );
       fetchAuthzData();
     }
-  }, [isSpeedMode, fetchAuthzData]);
+  }, [fetchAuthzData]);
 
   // Listen for authentication events
   useEffect(() => {
-    if (isSpeedMode) return;
-
     // Handle login success - fetch authorization data
     const handleLoginSuccess = () => {
       log.info("Login success: fetching authorization info...");
@@ -158,26 +161,47 @@ export function useAuthorization(): AuthorizationContextType {
       clearAuthzData();
     };
 
-    const cleanupLogin = authEvents.on(AUTH_EVENTS.LOGIN_SUCCESS, handleLoginSuccess);
+    const cleanupLogin = authEvents.on(
+      AUTH_EVENTS.LOGIN_SUCCESS,
+      handleLoginSuccess
+    );
     const cleanupLogout = authEvents.on(AUTH_EVENTS.LOGOUT, handleLogout);
-    const cleanupSessionExpired = authEvents.on(AUTH_EVENTS.SESSION_EXPIRED, handleSessionExpired);
+    const cleanupSessionExpired = authEvents.on(
+      AUTH_EVENTS.SESSION_EXPIRED,
+      handleSessionExpired
+    );
 
     return () => {
       cleanupLogin();
       cleanupLogout();
       cleanupSessionExpired();
     };
-  }, [isSpeedMode, fetchAuthzData, clearAuthzData]);
+  }, [fetchAuthzData, clearAuthzData]);
 
   // Authz prompt modal control functions
-  const openAuthzPromptModal = useCallback(() => setIsAuthzPromptModalOpen(true), []);
-  const closeAuthzPromptModal = useCallback(() => setIsAuthzPromptModalOpen(false), []);
+  const openAuthzPromptModal = useCallback(
+    () => setIsAuthzPromptModalOpen(true),
+    []
+  );
+  const closeAuthzPromptModal = useCallback(
+    () => setIsAuthzPromptModalOpen(false),
+    []
+  );
 
   // Check if current route has access
   const cleanPath = getEffectiveRoutePath(pathname);
 
   // Share pages are always accessible to any logged-in user (covers /share/...).
-  const isSharePage = cleanPath.startsWith("/share/");
+  const isSharePage =
+    !isOperationsOnly(user) && cleanPath.startsWith("/share/");
+
+  // Personal profile is a self-service page available to every signed-in role.
+  const isUserProfilePage = cleanPath === "/users";
+  const isSystemConfigAlias =
+    cleanPath === "/system-config" &&
+    accessibleRoutes.includes(OPS_PAGES.configuration.path);
+  const isSystemConfigRoute =
+    cleanPath === OPS_PAGES.configuration.path || isSystemConfigAlias;
 
   // Support prefix matching so nested routes such as /evaluation/{id} are
   // covered by /evaluation.
@@ -185,60 +209,109 @@ export function useAuthorization(): AuthorizationContextType {
     (route) => route !== "/" && cleanPath.startsWith(route + "/")
   );
 
-  const hasAccess =
+  const hasRouteAccess =
+    cleanPath === "/" ||
     isSharePage ||
+    isUserProfilePage ||
+    isSystemConfigAlias ||
     accessibleRoutes.includes(cleanPath) ||
-    (cleanPath === "/workbench" && accessibleRoutes.includes("/chat")) ||
     isWithinAccessiblePrefix;
+  const hasAccess =
+    hasRouteAccess && (!isSystemConfigRoute || hasRole(user, "SU"));
 
   // Route guard
   useLayoutEffect(() => {
+    if (isOperationsOnly(user) && cleanPath === "/") {
+      router.replace(OPS_PAGES.dashboard.path);
+      return;
+    }
     if (isSharePage) {
       return;
     }
 
-    if (isLoading || !user || accessibleRoutes.length === 0 || pathname === lastCheckedPath) {
+    if (
+      isLoading ||
+      !user ||
+      accessibleRoutes.length === 0 ||
+      pathname === lastCheckedPath
+    ) {
       return;
     }
 
     if (!hasAccess) {
-      log.warn("Access denied to route:", { pathname: cleanPath, accessibleRoutes });
-      if (user) {
-        openAuthzPromptModal();
-      }
+      log.warn("Access denied to route:", {
+        pathname: cleanPath,
+        accessibleRoutes,
+      });
       setTimeout(() => {
+        if (user) {
+          openAuthzPromptModal();
+        }
         router.replace("/");
       }, 0);
       return;
     }
 
-    setLastCheckedPath(pathname);
-  }, [pathname, isLoading, user, accessibleRoutes, lastCheckedPath, hasAccess, cleanPath, isSharePage, router, openAuthzPromptModal]);
+    setTimeout(() => setLastCheckedPath(pathname), 0);
+  }, [
+    pathname,
+    isLoading,
+    user,
+    accessibleRoutes,
+    lastCheckedPath,
+    hasAccess,
+    cleanPath,
+    isSharePage,
+    router,
+    openAuthzPromptModal,
+  ]);
 
   // Permission checking utilities
-  const hasPermission = useCallback((permission: string): boolean => {
-    return permissions.includes(permission);
-  }, [permissions]);
+  const hasPermission = useCallback(
+    (permission: string): boolean => {
+      return permissions.includes(permission);
+    },
+    [permissions]
+  );
 
-  const hasAnyPermission = useCallback((requiredPermissions: string[]): boolean => {
-    return requiredPermissions.some((p) => permissions.includes(p));
-  }, [permissions]);
+  const hasAnyPermission = useCallback(
+    (requiredPermissions: string[]): boolean => {
+      return requiredPermissions.some((p) => permissions.includes(p));
+    },
+    [permissions]
+  );
 
-  const canAccessRoute = useCallback((route: string): boolean => {
-    return accessibleRoutes.includes(route);
-  }, [accessibleRoutes]);
+  const canAccessRoute = useCallback(
+    (route: string): boolean => {
+      if (
+        route === OPS_PAGES.configuration.path ||
+        route === "/system-config"
+      ) {
+        return (
+          accessibleRoutes.includes(OPS_PAGES.configuration.path) &&
+          hasRole(user, "SU")
+        );
+      }
+      return accessibleRoutes.includes(route);
+    },
+    [accessibleRoutes, user]
+  );
 
   // Internal group list query - fetches all groups for the user's tenant
-  const { data: allGroupsData } = useGroupList(user?.tenantId ?? null);
+  const { data: allGroupsData } = useGroupList(
+    isOperationsOnly(user) ? null : (user?.tenantId ?? null)
+  );
   const allGroupIds = useMemo(
     () => allGroupsData?.groups.map((g) => g.group_id) ?? [],
     [allGroupsData]
   );
 
   const getAccessibleGroupIds = useCallback((): number[] => {
-    const canSelectAllGroups = user?.role === USER_ROLES.SU || user?.role === USER_ROLES.ADMIN || user?.role === USER_ROLES.SPEED
-    return canSelectAllGroups ? allGroupIds : allGroupIds.filter((id) => groupIds.includes(id));
-  }, [allGroupIds, groupIds, user?.role]);
+    const canSelectAllGroups = hasRole(user, "SU") || hasRole(user, "ADMIN");
+    return canSelectAllGroups
+      ? allGroupIds
+      : allGroupIds.filter((id) => groupIds.includes(id));
+  }, [allGroupIds, groupIds, user]);
 
   return {
     user,
@@ -247,9 +320,10 @@ export function useAuthorization(): AuthorizationContextType {
     accessibleRoutes,
     isLoading,
     error: error as Error | null,
-    isAuthorized: !isLoading && !!user && hasAccess,
+    // Background permission refreshes retain the established route access.
+    isAuthorized: !!user && hasAccess,
     isAuthzReady,
-    refetch,
+    refetch: fetchAuthzData,
     hasPermission,
     hasAnyPermission,
     canAccessRoute,

@@ -1,3 +1,4 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
 import {
@@ -5,82 +6,125 @@ import {
   useContext,
   useState,
   useEffect,
-  ReactNode,
+  type ReactNode,
 } from "react";
 import { API_ENDPOINTS, fetchWithErrorHandling } from "@/services/api";
 import { APP_VERSION } from "@/const/constants";
 import log from "@/lib/logger";
+import { useAuthenticationContext } from "./AuthenticationProvider";
+
+type InvitationState = "unknown" | "enabled" | "disabled";
 
 interface DeploymentContextType {
+  agentCore: "smolagents" | "jiuwen";
   isSpeedMode: boolean;
   isDeploymentReady: boolean;
   appVersion: string;
   deploymentVersion: string;
   enableAidpKnowledge: boolean;
   enableAgentWorkbench: boolean;
+  enableInvitation: boolean;
+  invitationState: InvitationState;
+  hideHomePage: boolean;
   aidpEnabled: boolean;
 }
 
 const DeploymentContext = createContext<DeploymentContextType>({
+  agentCore: "smolagents",
   isSpeedMode: false,
   isDeploymentReady: false,
   appVersion: APP_VERSION,
   deploymentVersion: "",
   enableAidpKnowledge: false,
   enableAgentWorkbench: false,
+  enableInvitation: false,
+  invitationState: "unknown",
+  hideHomePage: false,
   aidpEnabled: false,
 });
 
 interface DeploymentVersionResponse {
+  agent_core?: "smolagents" | "jiuwen";
   deployment_version: string;
   app_version: string;
   enable_aidp_knowledge?: boolean;
   enable_agent_workbench?: boolean;
+  enable_invitation?: boolean;
+  hide_home_page?: boolean;
   status: string;
 }
 
+/**
+ * Resolve invitation registration to a tri-state so consumers can tell
+ * "unknown" apart from "disabled": registration entries stay hidden while
+ * the config is loading or the request failed, and a successful response
+ * without the field (older backend) keeps invitations enabled for
+ * compatibility with frontends deployed ahead of their backend.
+ */
+function resolveInvitationState(
+  deployment: DeploymentVersionResponse | null | undefined
+): InvitationState {
+  if (deployment === undefined || deployment === null) return "unknown";
+  return (deployment.enable_invitation ?? true) ? "enabled" : "disabled";
+}
+
 export function DeploymentProvider({ children }: { children: ReactNode }) {
-  const [isSpeedMode, setIsSpeedMode] = useState(false);
-  const [isDeploymentReady, setIsDeploymentReady] = useState(false);
-  const [appVersion, setAppVersion] = useState(APP_VERSION);
-  const [deploymentVersion, setDeploymentVersion] = useState("");
-  const [enableAidpKnowledge, setEnableAidpKnowledge] = useState(false);
-  const [enableAgentWorkbench, setEnableAgentWorkbench] = useState(false);
+  const { isAuthenticated, isAuthChecking } = useAuthenticationContext();
+  const [deployment, setDeployment] =
+    useState<DeploymentVersionResponse | null>();
 
   useEffect(() => {
+    // Fetch in both authenticated and anonymous states: pre-login pages
+    // (login modal, register modal) read flags such as enableInvitation.
+    if (isAuthChecking) return;
+
+    const controller = new AbortController();
     const fetchDeploymentInfo = async () => {
       try {
         const response = await fetchWithErrorHandling(
-          API_ENDPOINTS.tenantConfig.deploymentVersion
+          API_ENDPOINTS.tenantConfig.deploymentVersion,
+          { signal: controller.signal }
         );
         const data: DeploymentVersionResponse = await response.json();
-        setDeploymentVersion(data.deployment_version);
-        setIsSpeedMode(data.deployment_version === "speed");
-        setEnableAidpKnowledge(data.enable_aidp_knowledge ?? false);
-        setEnableAgentWorkbench(data.enable_agent_workbench ?? false);
-        if (data.app_version) {
-          setAppVersion(data.app_version);
+        if (!controller.signal.aborted) {
+          setDeployment(data);
         }
       } catch (error) {
-        log.error("Failed to fetch deployment info:", error);
-        setIsSpeedMode(false);
-      } finally {
-        setIsDeploymentReady(true);
+        if (!controller.signal.aborted) {
+          log.error("Failed to fetch deployment info:", error);
+          setDeployment(null);
+        }
       }
     };
 
-    fetchDeploymentInfo();
-  }, []);
+    void fetchDeploymentInfo();
+    return () => controller.abort();
+  }, [isAuthChecking, isAuthenticated]);
+
+  const isDeploymentReady =
+    !isAuthChecking && (!isAuthenticated || deployment !== undefined);
+  // Anonymous visitors never received deployment config before the anonymous
+  // fetch was introduced; keep every pre-existing field at its guest default
+  // and apply only the new enable_invitation flag.
+  const authenticatedDeployment = isAuthenticated ? deployment : undefined;
+  const enableAidpKnowledge =
+    authenticatedDeployment?.enable_aidp_knowledge ?? false;
+  const invitationState = resolveInvitationState(deployment);
 
   return (
     <DeploymentContext.Provider
       value={{
-        isSpeedMode,
+        agentCore: authenticatedDeployment?.agent_core ?? "smolagents",
+        isSpeedMode: false,
         isDeploymentReady,
-        appVersion,
-        deploymentVersion,
+        appVersion: authenticatedDeployment?.app_version || APP_VERSION,
+        deploymentVersion: authenticatedDeployment?.deployment_version ?? "",
         enableAidpKnowledge,
-        enableAgentWorkbench,
+        enableAgentWorkbench:
+          authenticatedDeployment?.enable_agent_workbench ?? false,
+        enableInvitation: invitationState === "enabled",
+        invitationState,
+        hideHomePage: authenticatedDeployment?.hide_home_page ?? false,
         aidpEnabled: enableAidpKnowledge,
       }}
     >

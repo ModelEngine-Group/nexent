@@ -1,0 +1,52 @@
+schema_version: '1.0'
+stage: D1
+module: V5-BASELINE
+case:
+  case_id: UT-FE-AUTO-02FA904A1C3AD386
+  feature_id: F-065
+  business_rule_ids: [F-065-RULE-01]
+  title: 线程模型选择器按配置和模型目录生成选项，隔离会话选择
+  type: FE-COMP
+  priority: P1
+  status: active
+  automation: automated
+  objective: 验证 Agent 模型绑定、目录移除、单模型回退和会话切换，保留连通检测提示。
+  preconditions:
+  - 组件测试加载真实 Thread，模型目录与 Agent 绑定由用例控制。
+  test_data:
+    profile: mock
+    catalog: 包含三条已配置 LLM，第二条有历史连通失败记录。
+  steps:
+  - order: 1
+    action: 渲染配置了三条目录模型的 Agent。
+    expected: 三条模型均保留为选项，第二条选项保留连通失败状态。
+  - order: 2
+    action: 从目录移除全部已配置模型。
+    expected: 选项与选择均置空，发送禁用。
+  - order: 3
+    action: 使用旧版 model_name 绑定，更新连通状态后再删除对应目录记录。
+    expected: 目录存在时按规范 ID 生成单选项，删除后选项为空。
+  - order: 4
+    action: 在受控和非受控选择中尝试使用已移除模型，随后选择仍在目录中的模型。
+    expected: 无法通过选项选中已移除模型，受控失效状态禁止发送；仍在目录中的模型可以选择。
+  - order: 5
+    action: 选择模型后切换到使用另一组模型绑定的 Agent。
+    expected: 新会话使用首个有效选项，不继承前一会话的选择。
+  - order: 6
+    action: 检查异常和日志。
+    expected: 测试无未处理异常，不输出明文凭据。
+  expected_results:
+  - 连通检测状态保留在目录选项中；目录记录移除后绑定失效。
+  - 无候选模型或受控选择失效时禁止发送。
+  - 新会话可选择有效模型，未复用之前会话的模型。
+  forbidden_side_effects:
+  - 不输出明文凭据。
+  source:
+    legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
+    legacy_sheet: 02_测试用例基线
+    legacy_row: 421
+  unit_boundary: Thread 模型选项与会话选择
+  inputs:
+  - 已配置模型 ID、模型目录和连通检测状态。
+  assertions:
+  - 选项、选择、发送状态和会话切换结果符合预期。

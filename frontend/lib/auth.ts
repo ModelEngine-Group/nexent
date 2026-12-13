@@ -1,9 +1,9 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import { effectiveRoles } from "@/lib/roles";
 /**
  * Authentication utilities
  *
- * After HttpOnly cookie migration, Authorization headers are injected by
- * server.js proxy layer. Frontend no longer reads or sends JWT tokens directly.
- * Cookies are sent automatically with same-origin requests.
+ * The browser sends session cookies on same-origin requests. Gateway authenticates them.
  */
 
 import { ApiError, fetchWithErrorHandling } from "@/services/api";
@@ -26,7 +26,7 @@ const ROLE_COLORS: Record<string, string> = {
   [USER_ROLES.ADMIN]: "purple",
   [USER_ROLES.DEV]: "cyan",
   [USER_ROLES.USER]: "geekblue",
-  [USER_ROLES.SPEED]: "green",
+  [USER_ROLES.OPS]: "green",
   [USER_ROLES.ASSET_OWNER]: "gold",
 };
 
@@ -46,7 +46,6 @@ export function generateAvatarUrl(email: string): string {
 
 /**
  * Request with content-type header and session expiry pre-check.
- * Authorization is handled automatically via HttpOnly cookies + server.js proxy.
  */
 export const fetchWithAuth = async (url: string, options: RequestInit = {}) => {
   // Frontend pre-check: detect session expiry without hitting backend
@@ -78,7 +77,6 @@ export const fetchWithAuth = async (url: string, options: RequestInit = {}) => {
 
 /**
  * Get common headers for API requests.
- * Authorization is handled automatically via HttpOnly cookies + server.js proxy.
  */
 export const getAuthHeaders = () => {
   return {
@@ -114,18 +112,16 @@ const MODEL_MANAGEMENT_ROLES: ReadonlySet<string> = new Set([
   USER_ROLES.SU,
   USER_ROLES.ADMIN,
   USER_ROLES.DEV,
-  USER_ROLES.SPEED,
 ]);
 
 /**
  * Return true when the given role can act on the W11 repair affordances.
- * Speed-mode deployments bypass role gating (single-user dev experience).
  */
 export function canManageModels(
-  role: string | undefined | null,
-  isSpeedMode = false
+  role: string | readonly string[] | undefined | null,
+  _retiredMode = false
 ): boolean {
-  if (isSpeedMode) return true;
+  void _retiredMode;
   if (!role) return false;
-  return MODEL_MANAGEMENT_ROLES.has(role);
+  return effectiveRoles(role).some((item) => MODEL_MANAGEMENT_ROLES.has(item));
 }

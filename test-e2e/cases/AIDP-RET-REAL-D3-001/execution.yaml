@@ -1,0 +1,22 @@
+schema_version: '1.0'
+case_id: AIDP-RET-REAL-D3-001
+required_mock_services:
+- knowledge-provider
+implementations:
+- framework: pytest
+  file: test.py
+  selector: AIDP-RET-REAL-D3-001
+notes: >-
+  Exercises both SDK wrappers against the suite-owned authorized AIDP provider.
+  A graph-only request stays graph-only with no hidden vector fallback, zero
+  caps are normalized and omitted, finite caps and jargon_coverage reach the
+  wire, and returned scores and retrieval_source are preserved in the observer
+  contract.
+acceptance_bindings:
+  AC-01:
+  - test_graph_fallback_and_normalized_scores_against_authorized_provider
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []

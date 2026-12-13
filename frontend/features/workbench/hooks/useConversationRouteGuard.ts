@@ -1,14 +1,17 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { conversationService } from "@/services/conversationService";
-import { withBasePath } from "@/lib/basePath";
+import type { ConversationDetailReader } from "@/types/conversation";
 import log from "@/lib/logger";
 
 /** Keep ordinary Agent and Workbench history links on their owning page. */
 export function useConversationRouteGuard(
-  expected: "agent_chat" | "workbench"
+  expected: "agent_chat" | "workbench",
+  loadDetail: ConversationDetailReader = conversationService.getById
 ) {
   const router = useRouter();
   const { locale } = useParams<{ locale: string }>();
@@ -21,8 +24,7 @@ export function useConversationRouteGuard(
       return;
 
     let cancelled = false;
-    void conversationService
-      .getById(String(conversationId))
+    void loadDetail(String(conversationId))
       .then((conversation) => {
         if (cancelled) return;
         const actual = conversation.workbench_config
@@ -30,10 +32,9 @@ export function useConversationRouteGuard(
           : "agent_chat";
         if (actual === expected) return;
         const route = actual === "workbench" ? "workbench" : "newchat";
+        // The router adds basePath itself; do not prefix here.
         router.replace(
-          withBasePath(
-            `/${locale}/${route}${window.location.search}${window.location.hash}`
-          )
+          `/${locale}/${route}${window.location.search}${window.location.hash}`
         );
       })
       .catch((error) =>
@@ -42,5 +43,5 @@ export function useConversationRouteGuard(
     return () => {
       cancelled = true;
     };
-  }, [expected, locale, router]);
+  }, [expected, locale, router, loadDetail]);
 }

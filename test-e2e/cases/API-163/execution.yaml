@@ -1,0 +1,12 @@
+schema_version: '1.0'
+case_id: API-163
+implementations:
+- framework: pytest
+  file: test.py
+  selector: API-163
+notes: Isolated readiness fixtures and read-only Gateway probes use no shared test assets.
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []

@@ -1,5 +1,7 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Unit tests for repository import precheck."""
 
+from test.common.contract_stubs import install_business_contract_stubs
 import sys
 import types
 from enum import Enum
@@ -22,17 +24,18 @@ sys.modules.setdefault("sqlalchemy", _sqlalchemy_mock)
 sys.modules.setdefault("sqlalchemy.orm", MagicMock())
 sys.modules.setdefault("sqlalchemy.dialects", MagicMock())
 sys.modules.setdefault("sqlalchemy.dialects.postgresql", MagicMock())
+sys.modules.setdefault("infrastructure.rdb.model_bindings", MagicMock())
 
-sys.modules.setdefault("database.skill_db", MagicMock())
-sys.modules.setdefault("database.knowledge_db", MagicMock())
-sys.modules.setdefault("database.model_management_db", MagicMock())
-sys.modules.setdefault("database.remote_mcp_db", MagicMock())
-sys.modules.setdefault("database.tool_db", MagicMock())
-sys.modules.setdefault("database.group_db", MagicMock())
-sys.modules.setdefault("database.user_tenant_db", MagicMock())
-sys.modules.setdefault("database.client", MagicMock())
+sys.modules.setdefault("management.db.skill.repository", MagicMock())
+sys.modules.setdefault("management.db.knowledge_base.repository", MagicMock())
+sys.modules.setdefault("management.db.model.repository", MagicMock())
+sys.modules.setdefault("management.db.mcp.remote", MagicMock())
+sys.modules.setdefault("management.db.tool.repository", MagicMock())
+sys.modules.setdefault("management.db.identity.group", MagicMock())
+sys.modules.setdefault("management.db.identity.user_tenant", MagicMock())
+sys.modules.setdefault("infrastructure.rdb.client", MagicMock())
 
-_consts_model = types.ModuleType("consts.model")
+_consts_model = types.ModuleType("contracts.agent")
 
 
 class _RepositoryImportRequirementType(str):
@@ -85,14 +88,14 @@ _consts_model.RepositoryImportRequirementType = _RepositoryImportRequirementType
 _consts_model.RepositoryImportRequirementItem = _RepositoryImportRequirementItem
 _consts_model.RepositoryImportPrecheckResponse = _RepositoryImportPrecheckResponse
 _consts_model.ToolSourceEnum = _ToolSourceEnum
-sys.modules["consts.model"] = _consts_model
+install_business_contract_stubs(_consts_model)
 
 # Keep model availability real while isolating adapter construction and config.
-sys.modules.setdefault("services.model_gateway_service", MagicMock())
-sys.modules.setdefault("utils.config_utils", MagicMock())
+sys.modules.setdefault("management.services.model.adapter", MagicMock())
+sys.modules.setdefault("management.services.configuration.tenant.settings", MagicMock())
 
-from services import repository_import_precheck as precheck_service
-from services.repository_import_precheck import build_repository_import_precheck
+from management.services.repository import precheck as precheck_service
+from management.services.repository.precheck import build_repository_import_precheck
 
 
 @pytest.mark.parametrize("params,available", [
@@ -100,10 +103,10 @@ from services.repository_import_precheck import build_repository_import_precheck
     ({"unknown_option": 1}, False),
 ])
 def test_aidp_precheck_validates_portable_params(params, available):
-    with patch("services.repository_import_precheck.query_all_tools", return_value=[{
+    with patch("management.services.repository.precheck.query_all_tools", return_value=[{
         "class_name": "AidpSearchTool", "source": "local", "is_available": True,
         "params": [{"name": "kds_list"}],
-    }]), patch("services.repository_import_precheck.skill_db.list_skills", return_value=[]):
+    }]), patch("management.services.repository.precheck.skill_db.list_skills", return_value=[]):
         result = build_repository_import_precheck(
             agent_repository_id=2, display_name="AIDP", tenant_id="tenant",
             snapshot=_snapshot(model_name="", tools=[{
@@ -144,13 +147,13 @@ def _snapshot(
     )
 
 
-@patch("services.repository_import_precheck.skill_db.list_skills")
-@patch("services.repository_import_precheck.query_all_tools")
-@patch("services.repository_import_precheck.get_mcp_server_by_name_and_tenant")
-@patch("services.repository_import_precheck.get_knowledge_record")
-@patch("services.repository_import_precheck.get_knowledge_name_map_by_index_names")
-@patch("services.repository_import_precheck.get_model_by_model_id")
-@patch("services.repository_import_precheck.get_model_id_by_display_name")
+@patch("management.services.repository.precheck.skill_db.list_skills")
+@patch("management.services.repository.precheck.query_all_tools")
+@patch("management.services.repository.precheck.get_mcp_server_by_name_and_tenant")
+@patch("management.services.repository.precheck.get_knowledge_record")
+@patch("management.services.repository.precheck.get_knowledge_name_map_by_index_names")
+@patch("management.services.repository.precheck.get_model_by_model_id")
+@patch("management.services.repository.precheck.get_model_id_by_display_name")
 def test_build_precheck_all_available(
     mock_get_model_id,
     mock_get_model_by_id,
@@ -199,10 +202,10 @@ def test_build_precheck_all_available(
     assert result.available_count == result.total_count
 
 
-@patch("services.repository_import_precheck.skill_db.list_skills")
-@patch("services.repository_import_precheck.query_all_tools")
-@patch("services.repository_import_precheck.get_model_by_model_id")
-@patch("services.repository_import_precheck.get_model_id_by_display_name")
+@patch("management.services.repository.precheck.skill_db.list_skills")
+@patch("management.services.repository.precheck.query_all_tools")
+@patch("management.services.repository.precheck.get_model_by_model_id")
+@patch("management.services.repository.precheck.get_model_id_by_display_name")
 def test_build_precheck_model_unavailable(
     mock_get_model_id,
     mock_get_model_by_id,
@@ -226,12 +229,12 @@ def test_build_precheck_model_unavailable(
     assert model_items[0].reason_code == "model_unavailable"
 
 
-@patch("services.repository_import_precheck.skill_db.list_skills")
-@patch("services.repository_import_precheck.query_all_tools")
-@patch("services.repository_import_precheck.get_knowledge_record")
-@patch("services.repository_import_precheck.get_knowledge_name_map_by_index_names")
-@patch("services.repository_import_precheck.get_model_by_model_id")
-@patch("services.repository_import_precheck.get_model_id_by_display_name")
+@patch("management.services.repository.precheck.skill_db.list_skills")
+@patch("management.services.repository.precheck.query_all_tools")
+@patch("management.services.repository.precheck.get_knowledge_record")
+@patch("management.services.repository.precheck.get_knowledge_name_map_by_index_names")
+@patch("management.services.repository.precheck.get_model_by_model_id")
+@patch("management.services.repository.precheck.get_model_id_by_display_name")
 def test_build_precheck_kb_not_found(
     mock_get_model_id,
     mock_get_model_by_id,
@@ -271,11 +274,11 @@ def test_build_precheck_kb_not_found(
     assert kb_items[0].reason_code == "kb_not_found"
 
 
-@patch("services.repository_import_precheck.skill_db.list_skills")
-@patch("services.repository_import_precheck.query_all_tools")
-@patch("services.repository_import_precheck.get_mcp_server_by_name_and_tenant")
-@patch("services.repository_import_precheck.get_model_by_model_id")
-@patch("services.repository_import_precheck.get_model_id_by_display_name")
+@patch("management.services.repository.precheck.skill_db.list_skills")
+@patch("management.services.repository.precheck.query_all_tools")
+@patch("management.services.repository.precheck.get_mcp_server_by_name_and_tenant")
+@patch("management.services.repository.precheck.get_model_by_model_id")
+@patch("management.services.repository.precheck.get_model_id_by_display_name")
 def test_build_precheck_mcp_not_found(
     mock_get_model_id,
     mock_get_model_by_id,
@@ -307,15 +310,18 @@ def test_build_precheck_mcp_not_found(
     assert mcp_items[0].reason_code == "mcp_not_found"
 
 
-@patch("services.repository_import_precheck.skill_db.list_skills")
-@patch("services.repository_import_precheck.query_all_tools")
-@patch("services.repository_import_precheck.get_model_by_model_id")
-@patch("services.repository_import_precheck.get_model_id_by_display_name")
+@pytest.mark.parametrize(("language", "suffix"), [("zh", "副本"), ("en", "Copy")])
+@patch("management.services.repository.precheck.skill_db.list_skills")
+@patch("management.services.repository.precheck.query_all_tools")
+@patch("management.services.repository.precheck.get_model_by_model_id")
+@patch("management.services.repository.precheck.get_model_id_by_display_name")
 def test_build_precheck_skill_duplicate(
     mock_get_model_id,
     mock_get_model_by_id,
     mock_query_tools,
     mock_list_skills,
+    language,
+    suffix,
 ):
     mock_get_model_id.return_value = 1
     mock_get_model_by_id.return_value = {"connect_status": "available"}
@@ -323,7 +329,10 @@ def test_build_precheck_skill_duplicate(
     mock_list_skills.return_value = [{"name": "dup-skill"}]
 
     snapshot = _snapshot(
-        skills=[SimpleNamespace(skill_name="dup-skill", skill_zip_base64="e30=")],
+        skills=[
+            SimpleNamespace(skill_name="dup-skill", skill_zip_base64="e30="),
+            SimpleNamespace(skill_name=f"dup-skill {suffix}", skill_zip_base64="e30="),
+        ],
     )
 
     result = build_repository_import_precheck(
@@ -331,12 +340,16 @@ def test_build_precheck_skill_duplicate(
         display_name="Writer",
         snapshot=snapshot,
         tenant_id="tenant_a",
+        language=language,
     )
 
     skill_items = [item for item in result.items if item.type == "skill"]
-    assert len(skill_items) == 1
+    assert len(skill_items) == 2
     assert skill_items[0].available is False
     assert skill_items[0].reason_code == "skill_duplicate"
+    assert skill_items[0].suggested_new_name == f"dup-skill {suffix} 2"
+    assert skill_items[1].available is True
+    assert skill_items[1].suggested_new_name is None
 
 
 @pytest.mark.parametrize(
@@ -370,13 +383,23 @@ def test_check_kb_embedding_available_checks_model_id_and_status(
             get_model.assert_not_called()
 
 
-@patch("services.repository_import_precheck.skill_db.list_skills", return_value=[])
-@patch("services.repository_import_precheck.query_all_tools", return_value=[])
-@patch("services.repository_import_precheck.get_model_by_model_id")
-@patch("services.repository_import_precheck.get_model_id_by_display_name", return_value=7)
-@patch("services.repository_import_precheck.get_knowledge_record")
+@pytest.mark.parametrize(
+    ("language", "base_name", "occupied_name", "expected_name"),
+    [
+        pytest.param("zh", "Official KB", "Official KB 副本", "Official KB 副本 2", id="zh"),
+        pytest.param("en", "Official KB", "Official KB Copy", "Official KB Copy 2", id="en"),
+        pytest.param("en", "A" * 96, None, "A" * 95 + " Copy", id="en-long-name"),
+        pytest.param("en", "A" * 96, "A" * 95 + " Copy", "A" * 93 + " Copy 2", id="en-long-collision"),
+        pytest.param("zh", "知" * 100, "知" * 97 + " 副本", "知" * 95 + " 副本 2", id="zh-long-collision"),
+    ],
+)
+@patch("management.services.repository.precheck.skill_db.list_skills", return_value=[])
+@patch("management.services.repository.precheck.query_all_tools", return_value=[])
+@patch("management.services.repository.precheck.get_model_by_model_id")
+@patch("management.services.repository.precheck.get_model_id_by_display_name", return_value=7)
+@patch("management.services.repository.precheck.get_knowledge_record")
 @patch(
-    "services.repository_import_precheck.get_knowledge_name_map_by_index_names",
+    "management.services.repository.precheck.get_knowledge_name_map_by_index_names",
     return_value={},
 )
 def test_build_precheck_falls_back_to_bundle_knowledge_name_and_checks_embedding(
@@ -386,13 +409,21 @@ def test_build_precheck_falls_back_to_bundle_knowledge_name_and_checks_embedding
     mock_get_model_by_id,
     mock_query_tools,
     mock_list_skills,
+    language,
+    base_name,
+    occupied_name,
+    expected_name,
 ):
-    mock_kb_record.return_value = {
+    original = {
         "knowledge_id": 9,
         "knowledge_describe": "Official guidance",
         "embedding_model_id": 7,
         "index_name": "42-abc",
     }
+    records = {base_name: original}
+    if occupied_name is not None:
+        records[occupied_name] = {"index_name": "occupied"}
+    mock_kb_record.side_effect = lambda query: records.get(query["knowledge_name"])
     mock_get_model_by_id.return_value = {"connect_status": "available"}
     snapshot = _snapshot(
         tools=[
@@ -407,7 +438,7 @@ def test_build_precheck_falls_back_to_bundle_knowledge_name_and_checks_embedding
     snapshot.knowledge_bases = [
         SimpleNamespace(
             logical_index_name="kb_index",
-            display_name="Official KB",
+            display_name=base_name,
             description="Bundle description",
         )
     ]
@@ -418,6 +449,7 @@ def test_build_precheck_falls_back_to_bundle_knowledge_name_and_checks_embedding
         snapshot=snapshot,
         tenant_id="tenant_a",
         require_kb_embedding_model=True,
+        language=language,
     )
 
     kb_items = [item for item in result.items if item.type == "knowledge_base"]
@@ -425,7 +457,9 @@ def test_build_precheck_falls_back_to_bundle_knowledge_name_and_checks_embedding
     assert kb_items[0].available is True
     assert kb_items[0].description == "Official guidance"
     assert mock_kb_record.call_args_list == [
-        call({"knowledge_name": "Official KB", "tenant_id": "tenant_a"}),
+        call({"knowledge_name": name, "tenant_id": "tenant_a"})
+        for name in (base_name, occupied_name, expected_name)
+        if name is not None
     ]
     assert mock_get_model_by_id.call_count == 2
     assert mock_get_model_by_id.call_args_list == [
@@ -434,3 +468,4 @@ def test_build_precheck_falls_back_to_bundle_knowledge_name_and_checks_embedding
     ]
     assert kb_items[0].resolution_required is True
     assert kb_items[0].existing_index_name == "42-abc"
+    assert kb_items[0].suggested_new_name == expected_name

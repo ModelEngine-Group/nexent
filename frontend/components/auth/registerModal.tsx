@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { useEffect, useState } from "react";
@@ -45,7 +47,7 @@ export function RegisterModal() {
     register,
     authServiceUnavailable,
   } = useAuthenticationContext();
-  const { isSpeedMode } = useDeployment();
+  const { isSpeedMode, enableInvitation } = useDeployment();
 
   const router = useRouter();
   const pathname = usePathname();
@@ -336,6 +338,16 @@ export function RegisterModal() {
             value: values.inviteCode,
           },
         ]);
+      } else if (errorType === "INVITATION_REGISTRATION_DISABLED") {
+        const errorMsg = t("auth.registrationDisabled");
+        message.error(errorMsg);
+        form.setFields([
+          {
+            name: "inviteCode",
+            errors: [errorMsg],
+            value: values.inviteCode,
+          },
+        ]);
       }
       // Invalid email format
       else if (errorType === "INVALID_EMAIL_FORMAT") {
@@ -486,14 +498,14 @@ export function RegisterModal() {
             : t("auth.registerTitle")}
         </div>
       }
-      open={isRegisterModalOpen}
+      open={isRegisterModalOpen && enableInvitation}
       onCancel={handleCancel}
       footer={null}
       width={420}
       centered
       forceRender
     >
-      <div className="relative bg-white p-4 rounded-2xl">
+      <div className="relative bg-white p-4 rounded-lg">
         <Form
           id="register-form"
           form={form}

@@ -1,0 +1,31 @@
+schema_version: '1.0'
+change:
+  change_id: MODEL-FAILURE-CONTRACTS-20261204
+  change_type: test-fix
+  title: Align model failure cases with approved Core behavior
+  description: CodeAgent ends an already visible disconnected stream. Jiuwen may request
+    one validated correction, and only a complete replacement can finish.
+  traditional_ut:
+    decision: exempt
+    behaviors: []
+    reason: This change adjusts formal contracts, assertions and fixture use whilst
+      preserving product code and model policies.
+  affected_features:
+    existing: []
+    added: []
+    modified:
+    - CMSR-005
+    - JIUWEN-MODEL-BRIDGE
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified:
+    - CMSR-D3-001
+    - CMSR-D4-001
+    - JIUWEN-MODEL-BRIDGE-D5-001
+    retired: []
+  notes: Reuse the three existing cases. Keep semantic repair, bounded exhaustion,
+    error display, rollback, cancellation and zero rejected tool effects under test.
+    CMSR profiles own their Provider, model, Agent and conversations; the Jiuwen case
+    owns its loopback server and worker.

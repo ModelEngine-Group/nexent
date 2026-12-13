@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 /**
  * Types for tenant skill repository marketplace listings.
  */
@@ -10,6 +12,14 @@ export type SkillRepositoryListingStatus =
 export type MineOwnershipFilter = "all" | "created" | "others";
 
 export interface SkillRepositoryListingItem {
+  installed_copies?: {
+    skill_id: number;
+    name: string;
+    can_uninstall: boolean;
+  }[];
+  installation_state?: "installed" | "not_installed" | "unknown";
+  published_at?: string | null;
+  updated_at?: string | null;
   skill_repository_id: number;
   skill_id?: number;
   name: string;
@@ -21,7 +31,9 @@ export interface SkillRepositoryListingItem {
   downloads?: number;
   category_id?: number | null;
   author?: string | null;
+  author_cas_username?: string | null;
   submitted_by?: string | null;
+  submitted_by_cas_username?: string | null;
   content?: string | null;
   can_take_down?: boolean;
 }
@@ -39,6 +51,8 @@ export interface SkillRepositoryListingListResponse {
 }
 
 export interface SkillRepositoryListingListParams {
+  ownership?: "created" | "others";
+  include_installations?: boolean;
   status?: SkillRepositoryListingStatus;
   skill_id?: number;
   category_id?: number;
@@ -48,9 +62,11 @@ export interface SkillRepositoryListingListParams {
   tag_predicates?: TagResourcePredicate[];
   tag?: string;
   sort_by_update_time?: boolean;
+  sort_by_published_time?: boolean;
 }
 
 export interface SkillRepositoryListingDetail extends SkillRepositoryListingItem {
+  agent_reference_count?: number;
   skill_info_json?: Record<string, unknown>;
   skill_zip_base64?: string;
   created_at?: string | null;
@@ -69,6 +85,12 @@ export interface MySkillRepositoryInfoItem {
 }
 
 export interface MyEditableSkillItem {
+  author?: string | null;
+  author_cas_username?: string | null;
+  latest_review?: {
+    review_id: string;
+    status: "pending_review" | "approved" | "rejected";
+  } | null;
   skill_id: number;
   name?: string | null;
   description?: string | null;

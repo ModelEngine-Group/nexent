@@ -1,16 +1,20 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Skill script execution tool."""
 import json
 import logging
 import os
 from enum import Enum
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from smolagents.tools import Tool
+
+from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
+
 
 logger = logging.getLogger(__name__)
 
 
-class SkillScriptExecutionError(RuntimeError):
+class SkillScriptExecutionError(SandboxCallbackPublicError):
     """Raised when a sandboxed skill script exits unsuccessfully."""
 
 
@@ -66,6 +70,9 @@ class RunSkillScriptTool(Tool):
         execution_backend: Optional[Any] = None,
         authorized_skill_names: Optional[Sequence[str]] = None,
         isolated_skills_root: bool = False,
+        artifact_path_resolver: Optional[Callable[[str], str]] = None,
+        artifact_uploader: Optional[Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]] = None,
+        skill_id_by_name: Optional[Dict[str, str | int]] = None,
     ):
         """Initialize the tool with local skills directory and agent context.
         Args:
@@ -91,6 +98,9 @@ class RunSkillScriptTool(Tool):
         self.on_complete = on_complete
         self.execution_backend = execution_backend
         self.isolated_skills_root = isolated_skills_root
+        self.artifact_path_resolver = artifact_path_resolver
+        self.artifact_uploader = artifact_uploader
+        self.skill_id_by_name = dict(skill_id_by_name or {})
         self.authorized_skill_names = (
             frozenset(name for name in (authorized_skill_names or []) if name)
             if authorized_skill_names is not None
@@ -177,6 +187,12 @@ class RunSkillScriptTool(Tool):
                 continue
             if isinstance(file_size_bytes, bool) or not isinstance(file_size_bytes, int) or file_size_bytes < 0:
                 continue
+            if self.artifact_path_resolver is not None:
+                try:
+                    absolute_path = self.artifact_path_resolver(absolute_path)
+                except (OSError, RuntimeError, ValueError):
+                    logger.warning("Ignoring skill artifact outside the current run workspace")
+                    continue
             if not os.path.isfile(absolute_path):
                 continue
             if os.path.getsize(absolute_path) != file_size_bytes:
@@ -193,7 +209,7 @@ class RunSkillScriptTool(Tool):
                     mime_type,
                 )
                 continue
-            artifacts.append(raw_artifact)
+            artifacts.append({**raw_artifact, "absolute_path": absolute_path})
         return artifacts
 
     def _publish_artifacts(
@@ -201,6 +217,7 @@ class RunSkillScriptTool(Tool):
         skill_name: str,
         script_path: str,
         artifacts: List[Dict[str, Any]],
+        *, uploaded: bool = False,
     ) -> None:
         """Publish structured artifacts independently from model-visible output."""
         if not artifacts or self.observer is None:
@@ -218,13 +235,32 @@ class RunSkillScriptTool(Tool):
             except ImportError:
                 class ProcessType(Enum):
                     SKILL_ARTIFACT = "skill_artifact"
-        self.observer.add_message("", ProcessType.SKILL_ARTIFACT, content)
+                    FILE_ARTIFACT = "file_artifact"
+        if uploaded:
+            self.observer.add_message("", ProcessType.FILE_ARTIFACT, {"artifacts": artifacts})
+        else:
+            self.observer.add_message("", ProcessType.SKILL_ARTIFACT, content)
+
+    def _publish_uploaded_artifacts(self, skill_name, script_path, result, artifacts):
+        uploaded = self.artifact_uploader(artifacts) if artifacts else []
+        self._publish_artifacts(skill_name, script_path, uploaded, uploaded=True)
+        payload = self._parse_result_payload(result)
+        if payload is None or ("artifacts" not in payload and "absolute_path" not in payload):
+            return str(result)
+        payload = dict(payload)
+        payload.pop("absolute_path", None)
+        if "artifacts" in payload:
+            payload["artifacts"] = uploaded
+        return json.dumps(payload, ensure_ascii=False)
+
     def execute(
         self,
         skill_name: str,
         script_path: str,
         params: Optional[str] = None,
         source: str = "skill",
+        *,
+        raise_execution_errors: bool = False,
     ) -> str:
         """Execute a skill script with given parameters.
         ``script_path`` is always resolved relative to the skill's root
@@ -273,9 +309,11 @@ class RunSkillScriptTool(Tool):
                     except (TypeError, ValueError, json.JSONDecodeError):
                         result_data = None
                     if isinstance(result_data, dict) and result_data.get("error"):
+                        output = result_data.get("output")
+                        stdout = f"\n\nstdout:\n{output}" if isinstance(output, str) and output else ""
                         raise SkillScriptExecutionError(
                             "Sandbox script failed. Repair the script and rerun "
-                            f"run_skill_script before continuing: {result_data['error']}"
+                            f"run_skill_script before continuing: {result_data['error']}{stdout}"
                         )
             else:
                 if normalized_source == "workspace":
@@ -291,6 +329,13 @@ class RunSkillScriptTool(Tool):
                     params,
                     **run_kwargs,
                 )
+            skill_id = self.skill_id_by_name.get(skill_name)
+            if skill_id is not None:
+                try:
+                    from nexent.monitor.skill_usage import observe_skill_usage
+                    observe_skill_usage(skill_id, skill_name, "script_started")
+                except Exception as error:
+                    logger.warning("Skill monitoring failed after script start error=%s", type(error).__name__)
             if self.on_complete is not None:
                 self.on_complete(result)
             artifacts = (
@@ -298,25 +343,37 @@ class RunSkillScriptTool(Tool):
                 if normalized_source == "skill"
                 else []
             )
+            if self.artifact_uploader is not None:
+                return self._publish_uploaded_artifacts(skill_name, script_path, result, artifacts)
             self._publish_artifacts(skill_name, script_path, artifacts)
             return str(result)
         except SkillNotFoundError as e:
+            if raise_execution_errors:
+                raise
             message = getattr(e, "message", str(e))
             logger.error(f"Skill not found: {skill_name} - {message}")
             return f"[SkillNotFoundError] {message}"
         except SkillScriptNotFoundError as e:
+            if raise_execution_errors:
+                raise
             message = getattr(e, "message", str(e))
             logger.error(f"Script not found in skill '{skill_name}': {script_path} - {message}")
             return f"[SkillScriptNotFoundError] {message}"
         except FileNotFoundError as e:
+            if raise_execution_errors:
+                raise
             logger.error(f"Script file not found: {e}")
             return f"[FileNotFoundError] Script file not found: {e}"
         except TimeoutError as e:
+            if raise_execution_errors:
+                raise
             logger.error(f"Script execution timed out: {e}")
             return f"[TimeoutError] Script execution timed out: {e}"
         except SkillScriptExecutionError:
             raise
         except Exception as e:
+            if raise_execution_errors:
+                raise
             logger.error(f"Failed to execute skill script: {e}")
             return f"[UnexpectedError] Failed to execute skill script: {type(e).__name__}: {str(e)}"
     def forward(

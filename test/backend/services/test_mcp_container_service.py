@@ -1,8 +1,11 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """
 Unit tests for mcp_container_service.py
 Tests the MCPContainerManager class with comprehensive coverage
 """
 
+import hashlib
+import json
 import sys
 import os
 import tempfile
@@ -31,13 +34,13 @@ patch('nexent.storage.storage_client_factory.create_storage_client_from_config',
       return_value=storage_client_mock).start()
 patch('nexent.storage.minio_config.MinIOStorageConfig.validate',
       lambda self: None).start()
-patch('backend.database.client.MinioClient', return_value=minio_mock).start()
-patch('database.client.MinioClient', return_value=minio_mock).start()
-patch('backend.database.client.minio_client', minio_mock).start()
+patch('infrastructure.object_storage.client.MinioClient', return_value=minio_mock).start()
+patch('infrastructure.object_storage.client.MinioClient', return_value=minio_mock).start()
+patch('infrastructure.object_storage.client.minio_client', minio_mock).start()
 patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 
-from consts.exceptions import MCPContainerError, MCPConnectionError
-from services.mcp_container_service import MCPContainerManager
+from contracts.errors.exceptions import MCPContainerError, MCPConnectionError, McpValidationError
+from management.services.mcp.containers import MCPContainerManager
 from nexent.container import ContainerError, ContainerConnectionError
 
 
@@ -49,9 +52,9 @@ from nexent.container import ContainerError, ContainerConnectionError
 class TestMCPContainerManagerInit:
     """Test MCPContainerManager initialization"""
 
-    @patch('services.mcp_container_service.create_container_client_from_config')
-    @patch('services.mcp_container_service.DockerContainerConfig')
-    @patch('services.mcp_container_service.IS_DEPLOYED_BY_KUBERNETES', False)
+    @patch('management.services.mcp.containers.create_container_client_from_config')
+    @patch('management.services.mcp.containers.DockerContainerConfig')
+    @patch('management.services.mcp.containers.IS_DEPLOYED_BY_KUBERNETES', False)
     def test_init_success(self, mock_config_class, mock_create_client):
         """Test successful initialization"""
         mock_config = MagicMock()
@@ -69,9 +72,9 @@ class TestMCPContainerManagerInit:
         )
         mock_create_client.assert_called_once_with(mock_config)
 
-    @patch('services.mcp_container_service.create_container_client_from_config')
-    @patch('services.mcp_container_service.DockerContainerConfig')
-    @patch('services.mcp_container_service.IS_DEPLOYED_BY_KUBERNETES', False)
+    @patch('management.services.mcp.containers.create_container_client_from_config')
+    @patch('management.services.mcp.containers.DockerContainerConfig')
+    @patch('management.services.mcp.containers.IS_DEPLOYED_BY_KUBERNETES', False)
     def test_init_container_error(self, mock_config_class, mock_create_client):
         """Test initialization failure when container client creation fails"""
         mock_config = MagicMock()
@@ -83,9 +86,9 @@ class TestMCPContainerManagerInit:
         with pytest.raises(MCPContainerError, match="Cannot connect to Docker"):
             MCPContainerManager(docker_socket_path="/var/run/docker.sock")
 
-    @patch('services.mcp_container_service.create_container_client_from_config')
-    @patch('services.mcp_container_service.DockerContainerConfig')
-    @patch('services.mcp_container_service.IS_DEPLOYED_BY_KUBERNETES', False)
+    @patch('management.services.mcp.containers.create_container_client_from_config')
+    @patch('management.services.mcp.containers.DockerContainerConfig')
+    @patch('management.services.mcp.containers.IS_DEPLOYED_BY_KUBERNETES', False)
     def test_init_default_socket_path(self, mock_config_class, mock_create_client):
         """Test initialization with default socket path"""
         mock_config = MagicMock()
@@ -100,10 +103,10 @@ class TestMCPContainerManagerInit:
             docker_socket_path=None
         )
 
-    @patch('services.mcp_container_service.create_container_client_from_config')
-    @patch('services.mcp_container_service.KubernetesContainerConfig')
-    @patch('services.mcp_container_service.IS_DEPLOYED_BY_KUBERNETES', True)
-    @patch('services.mcp_container_service.KUBERNETES_NAMESPACE', 'test-namespace')
+    @patch('management.services.mcp.containers.create_container_client_from_config')
+    @patch('management.services.mcp.containers.KubernetesContainerConfig')
+    @patch('management.services.mcp.containers.IS_DEPLOYED_BY_KUBERNETES', True)
+    @patch('management.services.mcp.containers.KUBERNETES_NAMESPACE', 'test-namespace')
     def test_init_kubernetes_mode_success(self, mock_k8s_config_class, mock_create_client):
         """Test successful initialization in Kubernetes mode"""
         mock_config = MagicMock()
@@ -121,10 +124,10 @@ class TestMCPContainerManagerInit:
         )
         mock_create_client.assert_called_once_with(mock_config)
 
-    @patch('services.mcp_container_service.create_container_client_from_config')
-    @patch('services.mcp_container_service.KubernetesContainerConfig')
-    @patch('services.mcp_container_service.IS_DEPLOYED_BY_KUBERNETES', True)
-    @patch('services.mcp_container_service.KUBERNETES_NAMESPACE', 'test-namespace')
+    @patch('management.services.mcp.containers.create_container_client_from_config')
+    @patch('management.services.mcp.containers.KubernetesContainerConfig')
+    @patch('management.services.mcp.containers.IS_DEPLOYED_BY_KUBERNETES', True)
+    @patch('management.services.mcp.containers.KUBERNETES_NAMESPACE', 'test-namespace')
     def test_init_kubernetes_mode_container_error(self, mock_k8s_config_class, mock_create_client):
         """Test initialization failure in Kubernetes mode"""
         mock_config = MagicMock()
@@ -148,8 +151,8 @@ class TestStartMCPContainer:
     @pytest.fixture
     def mock_manager(self):
         """Create MCPContainerManager instance with mocked client"""
-        with patch('services.mcp_container_service.create_container_client_from_config'), \
-                patch('services.mcp_container_service.DockerContainerConfig'):
+        with patch('management.services.mcp.containers.create_container_client_from_config'), \
+                patch('management.services.mcp.containers.DockerContainerConfig'):
             manager = MCPContainerManager()
             manager.client = MagicMock()
             return manager
@@ -311,8 +314,8 @@ class TestStopMCPContainer:
     @pytest.fixture
     def mock_manager(self):
         """Create MCPContainerManager instance with mocked client"""
-        with patch('services.mcp_container_service.create_container_client_from_config'), \
-                patch('services.mcp_container_service.DockerContainerConfig'):
+        with patch('management.services.mcp.containers.create_container_client_from_config'), \
+                patch('management.services.mcp.containers.DockerContainerConfig'):
             manager = MCPContainerManager()
             manager.client = MagicMock()
             return manager
@@ -397,8 +400,8 @@ class TestListMCPContainers:
     @pytest.fixture
     def mock_manager(self):
         """Create MCPContainerManager instance with mocked client"""
-        with patch('services.mcp_container_service.create_container_client_from_config'), \
-                patch('services.mcp_container_service.DockerContainerConfig'):
+        with patch('management.services.mcp.containers.create_container_client_from_config'), \
+                patch('management.services.mcp.containers.DockerContainerConfig'):
             manager = MCPContainerManager()
             manager.client = MagicMock()
             return manager
@@ -496,8 +499,8 @@ class TestGetContainerLogs:
     @pytest.fixture
     def mock_manager(self):
         """Create MCPContainerManager instance with mocked client"""
-        with patch('services.mcp_container_service.create_container_client_from_config'), \
-                patch('services.mcp_container_service.DockerContainerConfig'):
+        with patch('management.services.mcp.containers.create_container_client_from_config'), \
+                patch('management.services.mcp.containers.DockerContainerConfig'):
             manager = MCPContainerManager()
             manager.client = MagicMock()
             return manager
@@ -551,8 +554,8 @@ class TestStreamContainerLogs:
     @pytest.fixture
     def mock_manager(self):
         """Create MCPContainerManager instance with mocked client"""
-        with patch('services.mcp_container_service.create_container_client_from_config'), \
-                patch('services.mcp_container_service.DockerContainerConfig'):
+        with patch('management.services.mcp.containers.create_container_client_from_config'), \
+                patch('management.services.mcp.containers.DockerContainerConfig'):
             manager = MCPContainerManager()
             manager.client = MagicMock()
             manager.client.client = MagicMock()
@@ -1142,8 +1145,8 @@ class TestStreamContainerLogsKubernetes:
     def setup_k8s_patches(self):
         """Setup patches for Kubernetes mode - runs for each test"""
         self._patches = [
-            patch('services.mcp_container_service.IS_DEPLOYED_BY_KUBERNETES', True),
-            patch('services.mcp_container_service.KUBERNETES_NAMESPACE', 'test-namespace'),
+            patch('management.services.mcp.containers.IS_DEPLOYED_BY_KUBERNETES', True),
+            patch('management.services.mcp.containers.KUBERNETES_NAMESPACE', 'test-namespace'),
         ]
         for p in self._patches:
             p.start()
@@ -1154,8 +1157,8 @@ class TestStreamContainerLogsKubernetes:
     @pytest.fixture
     def mock_manager_k8s(self):
         """Create MCPContainerManager instance with mocked Kubernetes client"""
-        with patch('services.mcp_container_service.create_container_client_from_config'), \
-                patch('services.mcp_container_service.KubernetesContainerConfig'):
+        with patch('management.services.mcp.containers.create_container_client_from_config'), \
+                patch('management.services.mcp.containers.KubernetesContainerConfig'):
             manager = MCPContainerManager()
             manager.client = MagicMock()
             manager.client.core_v1 = MagicMock()
@@ -1410,11 +1413,58 @@ class TestLoadImageFromTarFile:
     @pytest.fixture
     def mock_manager(self):
         """Create MCPContainerManager instance with mocked client"""
-        with patch('services.mcp_container_service.create_container_client_from_config'), \
-                patch('services.mcp_container_service.DockerContainerConfig'):
+        with patch('management.services.mcp.containers.create_container_client_from_config'), \
+                patch('management.services.mcp.containers.DockerContainerConfig'):
             manager = MCPContainerManager()
             manager.client = MagicMock()
             return manager
+
+    @pytest.mark.asyncio
+    async def test_kubernetes_starts_with_approved_archive(self, mock_manager, monkeypatch, tmp_path):
+        archive = tmp_path / "image.tar"
+        archive.write_bytes(b"approved image archive")
+        approved_image = "registry.example.com/mcp/echo:v1"
+        monkeypatch.setattr("management.services.mcp.containers.IS_DEPLOYED_BY_KUBERNETES", True)
+        monkeypatch.setattr(
+            "management.services.mcp.containers.NEXENT_MCP_KUBERNETES_PRELOADED_IMAGES",
+            json.dumps({hashlib.sha256(archive.read_bytes()).hexdigest(): approved_image}),
+            raising=False,
+        )
+        mock_manager.start_mcp_container = AsyncMock()
+
+        await mock_manager.start_mcp_container_from_tar(str(archive), "echo", "tenant", "user")
+
+        assert mock_manager.start_mcp_container.await_args.kwargs["image"] == approved_image
+        mock_manager.client.client.images.load.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("approved_archives", "message"),
+        [
+            ("{}", "Kubernetes MCP image upload requires"),
+            ("{", "must be a JSON object"),
+            ("[]", "must be a JSON object"),
+            (json.dumps({"a" * 64: "registry.example.com/mcp/echo:v1"}), "archive is not approved"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_kubernetes_rejects_unapproved_archive(
+        self, mock_manager, monkeypatch, tmp_path, approved_archives, message,
+    ):
+        archive = tmp_path / "image.tar"
+        archive.write_bytes(b"unapproved image archive")
+        monkeypatch.setattr("management.services.mcp.containers.IS_DEPLOYED_BY_KUBERNETES", True)
+        monkeypatch.setattr(
+            "management.services.mcp.containers.NEXENT_MCP_KUBERNETES_PRELOADED_IMAGES",
+            approved_archives,
+            raising=False,
+        )
+        mock_manager.start_mcp_container = AsyncMock()
+
+        with pytest.raises(McpValidationError, match=message):
+            await mock_manager.start_mcp_container_from_tar(str(archive), "echo", "tenant", "user")
+
+        mock_manager.start_mcp_container.assert_not_awaited()
+        mock_manager.client.client.images.load.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_load_image_from_tar_file_success_with_tags(self, mock_manager):
@@ -1521,8 +1571,8 @@ class TestStartMCPContainerFromTar:
     @pytest.fixture
     def mock_manager(self):
         """Create MCPContainerManager instance with mocked client"""
-        with patch('services.mcp_container_service.create_container_client_from_config'), \
-                patch('services.mcp_container_service.DockerContainerConfig'):
+        with patch('management.services.mcp.containers.create_container_client_from_config'), \
+                patch('management.services.mcp.containers.DockerContainerConfig'):
             manager = MCPContainerManager()
             manager.client = MagicMock()
             return manager

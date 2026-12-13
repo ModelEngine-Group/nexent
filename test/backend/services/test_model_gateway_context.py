@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Regression tests for ``_config_to_context``: falsy-but-valid sampling values.
 
 The bridge coalesces per-call ``construct_extras`` with ``cfg``-level values
@@ -9,12 +10,12 @@ adapter falls back to the model's own default. These tests pin that behavior.
 import os
 import sys
 
-# backend/ on path so `services.model_gateway_service` imports cleanly.
+# backend/ on path so `management.services.model.adapter` imports cleanly.
 _BACKEND = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "backend"))
 if _BACKEND not in sys.path:
     sys.path.insert(0, _BACKEND)
 
-from services.model_gateway_service import _config_to_context  # noqa: E402
+from management.services.model.adapter import _config_to_context  # noqa: E402
 
 
 def _cfg(**over):
@@ -81,3 +82,9 @@ def test_per_call_override_wins_over_cfg():
     ctx = _config_to_context(_cfg(temperature=0.5), "llm", "llm", None,
                             model_name="m", temperature=0.2)
     assert ctx.temperature == 0.2
+
+
+def test_shared_adapter_preserves_catalog_identity_for_monitoring():
+    ctx = _config_to_context(_cfg(model_id=17), "embedding", "embedding", "tenant", model_name="embed")
+    assert ctx.catalog_model_id == 17
+    assert ctx.tenant_id == "tenant"

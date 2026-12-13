@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-CONFIG-CURRENT-VERSION-20261201
+  change_type: bugfix
+  bug_id: AGENT-CONFIG-CURRENT-VERSION-20261201
+  title: Display the published version beside the Agent editor title
+  description: Restore a persistent label for the Agent's active published version.
+  observed_behavior: The version name is absent from the title and the toolbar can show only the generic version-management tooltip.
+  expected_behavior: The title displays the active published version's name, falls back to its number when necessary, and omits the label for an unpublished Agent.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: The existing Agent-switch case covered version-detail query gating but did not check the title label.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-054]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [UT-FE-AUTO-583566BA85F098F1]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - frontend/tests/agentVersionSwitchGuard.test.ts
+      - frontend/tests/agentVersionRefresh.test.ts
+      - frontend/tests/component/agentVersionManagement.test.tsx
+    behaviors:
+      - Current-version detail is gated by the Agent switch and a positive published version number.
+      - The version-management panel receives the refreshed current release state.
+    reason: Preserve existing isolated guards and exercise rendered title states with the existing D1 page test.
+  notes: >-
+    SPEC ../nexent-doc/docs/Developing/dev-agent-config-visual-spacing/changes/dev-agent-current-version-label/design.md.
+    The existing D1 uses controlled data hooks with the real page composition and needs no external services.

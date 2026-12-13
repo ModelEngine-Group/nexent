@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import re
 import threading
@@ -7,6 +9,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from enum import Enum
 from typing import Any
+
+from nexent.core.agents.contracts.identity import root_clarification_allowed
+from nexent.core.agents.output.answer import EXECUTION_RECORD_TAGS, PublicTextFilter
 
 
 _NL2A_WRAPPER_PATTERN = re.compile(r"<nl2a>\s*(.*?)\s*</nl2a>", re.DOTALL)
@@ -26,10 +31,10 @@ _ANSI_ESCAPE_PATTERN = re.compile(
 _NL2AGENT_DRAFT_SYNC_FIELDS = frozenset(
     {
         "name",
+        "display_name",
         "description",
-        "duty_prompt",
-        "constraint_prompt",
-        "few_shots_prompt",
+        "enable_protocol_repair_retry",
+        "prompt",
         "greeting_message",
         "example_questions",
     }
@@ -42,8 +47,14 @@ class ProcessType(Enum):
     MODEL_OUTPUT_CODE = "model_output_code"  # model streaming output, code content
     MODEL_ATTEMPT_CONTROL = "model_attempt_control"  # hidden begin/rollback/commit boundary
 
+    MODEL_OUTPUT = "model_output"  # Ordered normal body from a native runtime
+    TOOL_RESULT = "tool_result"  # Exact resource observation, including errors
+    STEP_OBSERVATION = "step_observation"  # Public model-step metrics
+    RUN_TERMINAL = "run_terminal"  # Explicit public Agent result
+
     STEP_COUNT = "step_count"  # current step of agent
     PARSE = "parse"  # code parsing result
+    EXECUTION_RESULT = "execution_result"  # internal canonical execution record
     EXECUTION_LOGS = "execution_logs"  # code execution result
     AGENT_NEW_RUN = "agent_new_run"  # Agent basic information
     AGENT_FINISH = "agent_finish"  # sub-agent end of run mark, mainly used for front-end display
@@ -134,10 +145,16 @@ class MessageObserver:
     MAX_TOKEN_BUFFER_SIZE = 10
     MAX_PROTOCOL_LOOKAHEAD_CHARS = 32
 
+    @property
+    def turn_complete(self) -> bool:
+        """Whether a trusted interaction boundary gracefully ends this turn."""
+        return False
+
     def __init__(self, lang="zh", enable_nl2a_wrapper=False):
         # Unified output queue consumed by the agent streaming bridge.
         self.message_query = []
         self._message_query_lock = threading.Lock()
+        self._citation_indexes: dict[str, int] = {}
 
         # Control output language
         self.lang = lang
@@ -183,6 +200,57 @@ class MessageObserver:
         self._model_attempt_id: ContextVar[str | None] = ContextVar(
             "model_attempt_id", default=None
         )
+        self._step_outputs: dict[str | None, dict[str, Any]] = {}
+
+    def reserve_citations(self, tool_sign: str, count: int) -> int:
+        """Reserve unique citation indexes across tools sharing this run observer."""
+        with self._message_query_lock:
+            start = self._citation_indexes.get(tool_sign, 1)
+            self._citation_indexes[tool_sign] = start + count
+            return start
+
+    def _step_output(self) -> dict[str, Any]:
+        active = self._active_subagent()
+        key = active[0] if active else None
+        return self._step_outputs.setdefault(key, {})
+
+    def mark_direct_final_answer(self) -> None:
+        """Identify an untagged body as final after runtime classification."""
+        self._step_output()["reclassify_step"] = True
+
+    def mark_answer_fallback(self) -> None:
+        """Keep an empty-answer placeholder outside measured answer output."""
+        self._step_output()["answer_fallback"] = True
+
+    def complete_final_answer(self, agent_name: str, answer: str) -> None:
+        """Finalize the existing answer slot without appending its body twice."""
+        state = self._step_output()
+        streamed = "".join(state.get("answer", []))
+        if state.get("reclassify_step"):
+            streamed = "".join(state.get("body", []))
+        state["accepted_answer"] = answer
+        self._emit(
+            ProcessType.FINAL_ANSWER,
+            "" if streamed and streamed.strip() == answer.strip() else answer,
+            agent_name=agent_name,
+            metadata={
+                "answer_phase": "complete",
+                "reclassify_step": state.get("reclassify_step", False),
+                # Authoritative answer carried alongside the phase marker so
+                # consumers (evaluation, exports) never have to guess whether
+                # the content field holds the answer or an empty trailer.
+                "accepted_answer": answer,
+            },
+        )
+
+    def add_answer_preview(self, content: str, *, step_id: str) -> None:
+        """Append a sub-agent answer preview, resetting its slot on replacement."""
+        state = self._step_output()
+        if state.get("step_id") != step_id:
+            state["answer"] = []
+            state["step_id"] = step_id
+        state.setdefault("answer", []).append(content)
+        self._emit(ProcessType.FINAL_ANSWER, content, metadata={"answer_phase": "delta", "answer_preview": True})
 
     @property
     def token_buffer(self) -> deque:
@@ -299,6 +367,12 @@ class MessageObserver:
         explicit ``agent_id`` from the tool still wins.
         """
         active = self._active_subagent()
+        if process_type == ProcessType.HUMAN_INTERACTION and (
+            not root_clarification_allowed() or active is not None
+        ):
+            # Legacy Core paths can return missing inputs as child-task text,
+            # but must not publish a child form to the user-facing channel.
+            return
         if active is not None:
             active_invocation, active_agent_id, _active_agent_name = active
         else:
@@ -311,6 +385,22 @@ class MessageObserver:
             agent_id if explicit_agent_id else (agent_id or active_agent_id)
         )
         resolved_depth = depth if depth is not None else self._current_depth.get()
+        if process_type in {ProcessType.MODEL_OUTPUT_THINKING, ProcessType.MODEL_OUTPUT_CODE}:
+            state = self._step_output()
+            state.setdefault("body", []).append(str(content))
+        metadata = dict(metadata or {})
+        step_id = self._step_output().get("step_id")
+        if step_id:
+            metadata.setdefault("step_id", step_id)
+        if process_type in {ProcessType.FINAL_ANSWER, ProcessType.MODEL_OUTPUT}:
+            from nexent.monitor.agent_fact import record_agent_answer
+
+            state = self._step_output()
+            if not state.get("answer_fallback"):
+                answer = (
+                    state.get("accepted_answer", content) if metadata.get("answer_phase") == "complete" else content
+                )
+                record_agent_answer(answer, agent_id=resolved_agent_id, invocation_id=resolved_invocation)
         self._append_message(
             Message(
                 process_type,
@@ -328,6 +418,7 @@ class MessageObserver:
                         ProcessType.MODEL_OUTPUT_THINKING,
                         ProcessType.MODEL_OUTPUT_DEEP_THINKING,
                         ProcessType.MODEL_OUTPUT_CODE,
+                        ProcessType.FINAL_ANSWER,
                     }
                     else None
                 ),
@@ -338,9 +429,15 @@ class MessageObserver:
     def _reset_model_stream_state(self) -> None:
         self.token_buffer.clear()
         self.think_buffer.clear()
+        self._stream_state.public_model_filters = {}
         self.current_mode = ProcessType.MODEL_OUTPUT_THINKING
         self.in_think_mode = False
         self.legacy_code_fence_pending = False
+        self._stream_state.in_final_answer = False
+        self._step_output().pop("answer", None)
+        self._step_output().pop("body", None)
+        self._step_output().pop("accepted_answer", None)
+        self._step_output().pop("reclassify_step", None)
 
     def begin_model_attempt(self, attempt_id: str, attempt: int) -> None:
         self._reset_model_stream_state()
@@ -368,35 +465,69 @@ class MessageObserver:
         )
         self._model_attempt_id.set(None)
 
+    def _filter_model_text(self, channel, text):
+        filters = getattr(self._stream_state, "public_model_filters", None)
+        if filters is None:
+            filters = self._stream_state.public_model_filters = {}
+        if channel not in filters:
+            filters[channel] = PublicTextFilter(preserve_final=True, hidden_tags=EXECUTION_RECORD_TAGS)
+        return filters[channel].push(str(text))
+
     def add_model_new_token(self, new_token):
-        """Stream safe text immediately while retaining only incomplete protocol tags."""
+        """Remove internal records before the token can enter any public event."""
+        if new_token:
+            self._add_public_model_token(self._filter_model_text("body", new_token))
+
+    def _add_public_model_token(self, new_token):
+        """Stream visible text while retaining incomplete output protocol tags."""
         if not new_token:
             return
         pending = "".join(self.think_buffer) + str(new_token)
         self.think_buffer.clear()
         while pending:
-            marker = "</think>" if self.in_think_mode else "<think>"
-            marker_index = pending.find(marker)
+            think_marker = "</think>" if self.in_think_mode else "<think>"
+            markers = ("<final_answer>", "</final_answer>")
+            if not getattr(self._stream_state, "in_final_answer", False):
+                markers += (think_marker,)
+            lower = pending.lower()
+            found = [(lower.find(marker), marker) for marker in markers if lower.find(marker) >= 0]
+            marker_index, marker = min(found) if found else (-1, "")
             if marker_index >= 0:
                 before, pending = pending[:marker_index], pending[marker_index + len(marker):]
                 if before:
-                    if self.in_think_mode:
+                    if getattr(self._stream_state, "in_final_answer", False):
+                        self._emit_answer_delta(before)
+                    elif self.in_think_mode:
                         self._emit(ProcessType.MODEL_OUTPUT_DEEP_THINKING, before)
                     else:
                         self._process_normal_content(before)
-                self.in_think_mode = not self.in_think_mode
+                if marker == "<final_answer>":
+                    if self.token_buffer:
+                        self._emit(self.current_mode, "".join(self.token_buffer))
+                        self.token_buffer.clear()
+                    self._stream_state.in_final_answer = True
+                elif marker != "</final_answer>":
+                    self.in_think_mode = not self.in_think_mode
                 continue
 
-            suffix_length = self._marker_suffix_length(pending, marker)
+            suffix_length = max(self._marker_suffix_length(lower, item) for item in markers)
             safe_text = pending[:-suffix_length] if suffix_length else pending
             if safe_text:
-                if self.in_think_mode:
+                if getattr(self._stream_state, "in_final_answer", False):
+                    self._emit_answer_delta(safe_text)
+                elif self.in_think_mode:
                     self._emit(ProcessType.MODEL_OUTPUT_DEEP_THINKING, safe_text)
                 else:
                     self._process_normal_content(safe_text)
             if suffix_length:
                 self.think_buffer.append(pending[-suffix_length:])
             break
+
+    def _emit_answer_delta(self, content: str) -> None:
+        """Publish answer fragments in the same invocation and model attempt."""
+        state = self._step_output()
+        state.setdefault("answer", []).append(content)
+        self._emit(ProcessType.FINAL_ANSWER, content, metadata={"answer_phase": "delta"})
 
     @staticmethod
     def _marker_suffix_length(content: str, marker: str) -> int:
@@ -469,10 +600,20 @@ class MessageObserver:
         """
         send the remaining tokens in the double-ended queue
         """
+        filters = getattr(self._stream_state, "public_model_filters", {})
+        if "reasoning" in filters:
+            tail = filters["reasoning"].flush_visible_tail()
+            if tail:
+                self._emit(ProcessType.MODEL_OUTPUT_DEEP_THINKING, tail)
+        if "body" in filters:
+            self._add_public_model_token(filters["body"].flush_visible_tail())
+
         # Process the incomplete think marker as literal content at EOF.
         if self.think_buffer:
             think_buffer_text = ''.join(self.think_buffer)
-            if self.in_think_mode:
+            if getattr(self._stream_state, "in_final_answer", False):
+                self._emit_answer_delta(think_buffer_text)
+            elif self.in_think_mode:
                 self._emit(ProcessType.MODEL_OUTPUT_DEEP_THINKING, think_buffer_text)
             else:
                 self._process_normal_content(think_buffer_text)
@@ -558,9 +699,7 @@ class MessageObserver:
                     isinstance(field_name, str)
                     and field_name
                     in {
-                        "duty_prompt",
-                        "constraint_prompt",
-                        "few_shots_prompt",
+                        "prompt",
                         "greeting_message",
                         "example_questions",
                     }
@@ -575,7 +714,12 @@ class MessageObserver:
         return json.dumps(payload, ensure_ascii=False), visible_content
 
     def add_message(self, agent_name, process_type, content, **kwargs):
-        """add message to the queue"""
+        """Add a typed message to the queue."""
+        if process_type == ProcessType.STEP_COUNT:
+            state = self._step_output()
+            state.clear()
+            state["step_id"] = uuid.uuid4().hex
+            self._reset_model_stream_state()
         transformer = self.transformers.get(
             process_type, self.transformers[ProcessType.OTHER])
         formatted_content = transformer.transform(
@@ -651,11 +795,22 @@ class MessageObserver:
             agent_name=kwargs.get("agent_name"),
             explicit_agent_id=explicit_agent_id,
             metadata={
-                key: kwargs[key]
-                for key in ("error_code", "retryable")
-                if key in kwargs
+                **{key: kwargs[key] for key in ("error_code", "retryable") if key in kwargs},
+                **{key: value for key, value in (kwargs.get("runtime_envelope") or {}).items()
+                   if key in {"schema_version", "runtime_mode", "agent_core", "turn_id", "block_id", "sequence", "attempt_id",
+                              "phase", "local_call_id", "provider_call_id", "tool_call_id", "tool_name",
+                              "tool_arguments", "raw_arguments", "result", "is_error", "usage", "finish_reason",
+                              "source_protocol", "call_group_id", "call_index", "call_count", "parent_call_id",
+                              "step_number", "duration", "step_error", "status", "end_reason", "final_content",
+                              "final_block_ids", "error", "context_capacity", "step_id", "answer_phase",
+                              "answer_preview"}}
             },
         )
+
+    @property
+    def current_tool_call_id(self) -> str | None:
+        """Return the actual invocation in this execution context."""
+        return self._tool_call_id.get()
 
     @contextmanager
     def tool_call_context(self, tool_call_id: str):
@@ -700,6 +855,8 @@ class MessageObserver:
             "task": task if task is not None else "",
             "invocation_id": invocation_id,
         }
+        if stack:
+            payload_data["parent_invocation_id"] = stack[-1][0]
         if invocation_name is not None:
             payload_data["invocation_name"] = invocation_name
         payload_data.update({key: value for key, value in {
@@ -783,8 +940,9 @@ class MessageObserver:
         Handle reasoning content from the model with type MODEL_OUTPUT_DEEP_THINKING
         """
         if reasoning_content:
-            self._emit(
-                ProcessType.MODEL_OUTPUT_DEEP_THINKING, reasoning_content)
+            text = self._filter_model_text("reasoning", reasoning_content)
+            if text:
+                self._emit(ProcessType.MODEL_OUTPUT_DEEP_THINKING, text)
 
     def get_cached_message(self):
         with self._message_query_lock:
@@ -800,6 +958,9 @@ class MessageObserver:
                 except json.JSONDecodeError:
                     continue
                 if data.get("type") == ProcessType.FINAL_ANSWER.value:
+                    if data.get("answer_phase"):
+                        state = self._step_outputs.get(data.get("invocation_id"), {})
+                        return state.get("accepted_answer") or "".join(state.get("answer", [])) or data.get("content")
                     return data.get("content")
 
         return None

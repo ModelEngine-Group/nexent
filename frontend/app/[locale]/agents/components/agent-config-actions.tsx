@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { useState } from "react";
@@ -13,34 +15,57 @@ import {
   GitBranch,
   MoreHorizontal,
   Network,
+  LineChart,
+  Share2,
+  ClipboardCheck,
+  Send,
+  Settings2,
   Trash2,
 } from "lucide-react";
 
-import A2AServerSettingsPanel from "./a2a/A2AServerSettingsPanel";
+import A2AServerSettingsPanel from "@/components/agent/A2AServerSettingsPanel";
 import AgentCallRelationshipModal from "@/components/agent/AgentCallRelationshipModal";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { useAgentInfo } from "@/hooks/agent/useAgentInfo";
+import { getAgentDeleteErrorMessage } from "@/lib/agentDeleteError";
 import log from "@/lib/logger";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 import { a2aClientService } from "@/services/a2aService";
 import {
   deleteAgent,
   exportAgent,
+  generateUniqueCopyName,
   searchAgentInfo,
   updateAgentInfo,
   updateToolConfig,
 } from "@/services/agentConfigService";
 import { useAgentStore } from "@/stores/agentStore";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { RESOURCE_REPOSITORY_PERMISSION_ROUTE } from "@/const/resourceRepository";
+import { buildResourceRepositoryHref } from "@/lib/resourceRepositoryRoutes";
+import { getAgentUsageGuideAccess } from "@/lib/agentUsageGuide";
+import { useCreateAgentRepositoryListing } from "@/hooks/agentRepository/useAgentRepositoryListings";
+import { AgentApplyListingModal } from "@/components/agent/AgentApplyListingModal";
+import { AgentUsageGuideModal } from "@/components/agent/AgentUsageGuideModal";
+import type { Agent } from "@/types/agentConfig";
 
 export default function AgentConfigActions({
   agentId: agentIdProp,
+  agentName: agentNameProp,
+  agent,
   readOnly,
   variant = "buttons",
+  onConfigure,
+  onPublish,
   onManageVersions,
 }: {
   agentId?: number | null;
+  agentName?: string;
+  agent?: Agent;
   readOnly?: boolean;
-  variant?: "buttons" | "menu";
+  variant?: "buttons" | "menu" | "table";
+  onConfigure?: (agentId: number) => void;
+  onPublish?: (agentId: number) => void;
   onManageVersions?: (agentId: number) => void;
 }) {
   const { t } = useTranslation("common");
@@ -49,17 +74,44 @@ export default function AgentConfigActions({
   const queryClient = useQueryClient();
   const router = useRouter();
   const pathname = usePathname();
-  const { agentId: routeAgentId } = useParams<{ agentId?: string }>();
+  const { agentId: routeAgentId, locale } = useParams<{
+    agentId?: string;
+    locale?: string;
+  }>();
+  const { canAccessRoute } = useAuthorizationContext();
   const storeAgentId = useAgentStore((state) => state.agentId);
   const agentId = agentIdProp ?? storeAgentId;
   const editedAgent = useAgentStore((state) => state.editedAgent);
   const storeIsReadOnly = useAgentStore((state) => state.isReadOnly);
   const isReadOnly = readOnly ?? storeIsReadOnly;
   const reset = useAgentStore((state) => state.reset);
-  const agentName = editedAgent?.display_name || editedAgent?.name || "agent";
+  const agentName =
+    agentNameProp || editedAgent?.display_name || editedAgent?.name || "agent";
   const { agentInfo } = useAgentInfo(variant === "buttons" ? agentId : null);
   const [isRelationshipVisible, setIsRelationshipVisible] = useState(false);
   const [isA2ASettingsVisible, setIsA2ASettingsVisible] = useState(false);
+  const [repositoryDialog, setRepositoryDialog] = useState<
+    "apply" | "guide" | null
+  >(null);
+  const createListing = useCreateAgentRepositoryListing();
+  const versionNo = agent?.current_version_no ?? 0;
+  const canAccessRepository = canAccessRoute(
+    RESOURCE_REPOSITORY_PERMISSION_ROUTE
+  );
+  const canApply =
+    canAccessRepository &&
+    !isReadOnly &&
+    versionNo > 0 &&
+    agent?.latest_review?.status !== "pending_review";
+  const repositoryAgent =
+    agent && agentId !== null
+      ? {
+          ...agent,
+          agent_id: agentId,
+          name: agentName,
+          repository_info: agent.repository_info ?? [],
+        }
+      : null;
   const { data: a2aSettingsData, isLoading: isLoadingA2ASettings } = useQuery({
     queryKey: ["a2aServerSettings", agentId],
     queryFn: () => a2aClientService.getServerSettings(agentId!),
@@ -135,6 +187,7 @@ export default function AgentConfigActions({
       )
         .map((id: any) => Number(id))
         .filter((id: number) => Number.isFinite(id));
+      const subAgentRelations: Agent["sub_agent_relations"] = detail.sub_agent_relations;
       const modelIdsForCopy = (() => {
         if (detail.model_ids && detail.model_ids.length > 0) {
           return detail.model_ids;
@@ -143,12 +196,36 @@ export default function AgentConfigActions({
         return legacySingleId ? [legacySingleId] : undefined;
       })();
 
+      const baseCopyName = `${detail.name || "agent"}_copy`;
+      const baseCopyDisplayName = `${
+        detail.display_name || t("agentConfig.agents.defaultDisplayName")
+      }${t("agent.copySuffix")}`;
+      const copyNames = await generateUniqueCopyName(
+        baseCopyName,
+        baseCopyDisplayName
+      );
+
+      // Build skill_instances from source agent. Only carry config_values
+      // (which may hold secrets such as API keys) when the caller has EDIT
+      // permission on the source agent; read-only copies fall back to skill
+      // defaults so secrets are not persisted into the new agent.
+      const canEditSource = detail.permission === "EDIT";
+      const skillInstancesFromSource = (
+        Array.isArray(detail.skills) ? detail.skills : []
+      )
+        .map((skill: any) => ({
+          skill_id: Number(skill.skill_id ?? skill.id),
+          enabled: true,
+          config_values: canEditSource
+            ? (skill.config_values ?? undefined)
+            : undefined,
+        }))
+        .filter((inst) => Number.isFinite(inst.skill_id));
+
       const createResult = await updateAgentMutation.mutateAsync({
         agent_id: undefined,
-        name: `${detail.name || "agent"}_copy`,
-        display_name: `${
-          detail.display_name || t("agentConfig.agents.defaultDisplayName")
-        }${t("agent.copySuffix")}`,
+        name: copyNames.name,
+        display_name: copyNames.display_name,
         description: detail.description,
         author: detail.author,
         model_ids: modelIdsForCopy,
@@ -158,16 +235,25 @@ export default function AgentConfigActions({
         provide_run_summary: detail.provide_run_summary,
         enable_protocol_repair_retry:
           detail.enable_protocol_repair_retry ?? false,
+        enable_memory: detail.enable_memory ?? true,
         enabled: detail.enabled,
         business_description: detail.business_description,
-        duty_prompt: detail.duty_prompt,
-        constraint_prompt: detail.constraint_prompt,
-        few_shots_prompt: detail.few_shots_prompt,
+        prompt: detail.prompt,
         business_logic_model_name:
           detail.business_logic_model_name ?? undefined,
         business_logic_model_id: detail.business_logic_model_id ?? undefined,
         enabled_tool_ids: enabledToolIds,
+        skill_instances: skillInstancesFromSource,
         related_agent_ids: subAgentIds,
+        related_agents: subAgentIds.map((id) => {
+          const relation = subAgentRelations?.find(({ agent_id }) => agent_id === id);
+          return {
+            agent_id: id,
+            version_no: relation?.bound_version_no === undefined
+              ? (relation?.version_no ?? null)
+              : relation.bound_version_no,
+          };
+        }),
       });
 
       if (!createResult.success || !createResult.data?.agent_id) {
@@ -199,6 +285,10 @@ export default function AgentConfigActions({
       queryClient.invalidateQueries({ queryKey: ["agents"] });
       message.success(t("agentConfig.agents.copySuccess"));
 
+      if (!canEditSource && skillInstancesFromSource.length > 0) {
+        message.info(t("agentConfig.agents.copySkillConfigsSkipped"));
+      }
+
       if (unavailableTools.length > 0) {
         const names =
           unavailableToolNames.join(", ") ||
@@ -223,7 +313,11 @@ export default function AgentConfigActions({
     if (agentId === null) return;
 
     deleteAgentMutation.mutate(agentId, {
-      onSuccess: () => {
+      onSuccess: (result) => {
+        if (!result.success) {
+          message.error(getAgentDeleteErrorMessage(result.error, t));
+          return;
+        }
         message.success(
           t("businessLogic.config.error.agentDeleteSuccess", {
             name: agentName,
@@ -246,7 +340,82 @@ export default function AgentConfigActions({
   };
 
   const disabled = agentId === null;
-  const menuItems: MenuProps["items"] = [
+  const menuItems: NonNullable<MenuProps["items"]> = [];
+  if (onConfigure) {
+    menuItems.push({
+      key: "configure",
+      icon: <Settings2 className="size-3.5" />,
+      label: t("agentConfig.list.configure"),
+      disabled,
+      onClick: () => {
+        if (agentId !== null) onConfigure(agentId);
+      },
+    });
+  }
+  if (onPublish) {
+    menuItems.push({
+      key: "publish",
+      icon: <Send className="size-3.5" />,
+      label: t("agentConfig.list.publish"),
+      disabled: disabled || isReadOnly,
+      onClick: () => {
+        if (agentId !== null) onPublish(agentId);
+      },
+    });
+  }
+  if (onConfigure || onPublish) menuItems.push({ type: "divider" });
+  if (repositoryAgent) {
+    if (canApply) {
+      menuItems.push({
+        key: "applyListing",
+        icon: <Share2 className="size-3.5" />,
+        label: t("agentRepository.mine.menu.apply"),
+        onClick: () => setRepositoryDialog("apply"),
+      });
+    }
+    if (canAccessRepository && repositoryAgent.latest_review) {
+      const reviewId = repositoryAgent.latest_review.review_id;
+      menuItems.push({
+        key: "viewReview",
+        icon: <ClipboardCheck className="size-3.5" />,
+        label: t("resourceCenter.tab.review"),
+        onClick: () =>
+          router.push(
+            buildResourceRepositoryHref(locale || "en", {
+              tab: "review",
+              reviewId,
+            })
+          ),
+      });
+    }
+    if (versionNo > 0 && canAccessRoute("/evaluation")) {
+      menuItems.push({
+        key: "evaluate",
+        icon: <LineChart className="size-3.5" />,
+        label: t("agentRepository.mine.evaluate"),
+        onClick: () => {
+          const query = new URLSearchParams({
+            agent_ids: JSON.stringify([repositoryAgent.agent_id]),
+          });
+          router.push(`/${locale || "en"}/evaluation?${query}`);
+        },
+      });
+    }
+    if (
+      getAgentUsageGuideAccess({
+        currentVersionNo: versionNo,
+        permission: agent?.permission,
+      }).canOpen
+    ) {
+      menuItems.push({
+        key: "usageGuide",
+        icon: <Share2 className="size-3.5" />,
+        label: t("agentRepository.mine.menu.usageGuide"),
+        onClick: () => setRepositoryDialog("guide"),
+      });
+    }
+  }
+  menuItems.push(
     {
       key: "copy",
       icon: <Copy className="size-3.5" />,
@@ -299,18 +468,84 @@ export default function AgentConfigActions({
           }),
           onOk: handleDelete,
         }),
-    },
-  ];
+    }
+  );
+
+  const handleDeleteAction = () =>
+    confirm.confirm({
+      title: t("businessLogic.config.modal.deleteTitle"),
+      content: t("businessLogic.config.modal.deleteContent", {
+        name: agentName,
+      }),
+      onOk: handleDelete,
+    });
 
   return (
     <>
-      {variant === "menu" ? (
+      {repositoryAgent && repositoryDialog === "apply" && canApply && (
+        <AgentApplyListingModal
+          open
+          agent={repositoryAgent}
+          isSubmitting={createListing.isPending}
+          onClose={() => setRepositoryDialog(null)}
+          onSubmit={async (payload) => {
+            try {
+              await createListing.mutateAsync({
+                agentId: repositoryAgent.agent_id,
+                versionNo,
+                payload,
+              });
+              message.success(t("repository.mine.applySuccess"));
+              setRepositoryDialog(null);
+            } catch {
+              message.error(t("repository.mine.applyError"));
+            }
+          }}
+        />
+      )}
+      {repositoryAgent && repositoryDialog === "guide" && (
+        <AgentUsageGuideModal
+          open
+          agent={repositoryAgent}
+          locale={locale || "en"}
+          canAccessApiKeys={canAccessRoute("/users")}
+          onClose={() => setRepositoryDialog(null)}
+        />
+      )}
+      {variant === "table" ? (
+        <>
+          <button
+            type="button"
+            className="text-[var(--color-brand)] hover:text-[var(--color-brand-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={disabled || isReadOnly}
+            onClick={handleDeleteAction}
+          >
+            {t("agent.contextMenu.delete")}
+          </button>
+          <Dropdown
+            menu={{
+              items: menuItems?.filter(
+                (item) => item && (!("key" in item) || item.key !== "delete")
+              ),
+            }}
+            trigger={["click"]}
+          >
+            <Button
+              type="text"
+              size="small"
+              className="size-6 text-slate-400 hover:text-slate-600"
+              icon={<MoreHorizontal className="size-4" />}
+              aria-label={t("agentRepository.mine.menu.more")}
+            />
+          </Dropdown>
+        </>
+      ) : variant === "menu" ? (
         <Dropdown menu={{ items: menuItems }} trigger={["click"]}>
           <Button
             type="text"
             size="small"
-            className="size-8 text-slate-400 hover:text-slate-600"
-            icon={<MoreHorizontal className="size-4" />}
+            className="!size-8 !p-0 !text-[#191919]"
+            icon={<MoreHorizontal className="size-3" />}
             aria-label={t("agentRepository.mine.menu.more")}
           />
         </Dropdown>

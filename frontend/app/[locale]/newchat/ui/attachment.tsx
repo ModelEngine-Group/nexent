@@ -1,6 +1,8 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
-import { type FC, useState, useEffect } from "react";
+import { type FC, type ReactNode, useState, useEffect } from "react";
 import {
   ArchiveIcon,
   CodeIcon,
@@ -8,9 +10,11 @@ import {
   FileIcon,
   FileSpreadsheetIcon,
   FileTextIcon,
+  ImageIcon,
   MusicIcon,
   PlusIcon,
   PresentationIcon,
+  UploadIcon,
   VideoIcon,
   XIcon,
 } from "lucide-react";
@@ -21,15 +25,13 @@ import {
   type CompleteAttachment,
 } from "@assistant-ui/react";
 import { TooltipIconButton } from "./tooltip-icon-button";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader } from "@/components/ui/dialog";
 import { FilePreviewDrawer } from "@/components/common/filePreviewDrawer";
 import { storageService } from "@/services/storageService";
 import log from "@/lib/logger";
 import { type AttachmentType } from "../utils/attachment-type";
+import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 
 const useFileSrc = (file: File | undefined) => {
@@ -52,35 +54,78 @@ const useFileSrc = (file: File | undefined) => {
   return src;
 };
 
-const getFileIcon = (filename: string | undefined, contentType?: string) => {
+export const getFileIcon = (
+  filename: string | undefined,
+  contentType?: string
+) => {
   const ext = filename?.split(".").pop()?.toLowerCase() || "";
   const mimeType = contentType?.toLowerCase() || "";
 
-  if (["jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "ico"].includes(ext)) {
+  if (
+    ["jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "ico"].includes(ext)
+  ) {
     return null; // Will show thumbnail instead
   }
-  if (["doc", "docx", "odt", "rtf", "txt"].includes(ext) || mimeType.includes("word")) {
+  if (
+    ["doc", "docx", "odt", "rtf", "txt"].includes(ext) ||
+    mimeType.includes("word")
+  ) {
     return <FileTextIcon className="size-5" />;
   }
-  if (["xls", "xlsx", "csv", "ods"].includes(ext) || mimeType.includes("spreadsheet") || mimeType.includes("excel")) {
+  if (
+    ["xls", "xlsx", "csv", "ods"].includes(ext) ||
+    mimeType.includes("spreadsheet") ||
+    mimeType.includes("excel")
+  ) {
     return <FileSpreadsheetIcon className="size-5" />;
   }
-  if (["ppt", "pptx", "odp"].includes(ext) || mimeType.includes("presentation")) {
+  if (
+    ["ppt", "pptx", "odp"].includes(ext) ||
+    mimeType.includes("presentation")
+  ) {
     return <PresentationIcon className="size-5" />;
   }
   if (["pdf"].includes(ext) || mimeType.includes("pdf")) {
     return <FileTextIcon className="size-5" />;
   }
-  if (["zip", "rar", "7z", "tar", "gz"].includes(ext) || mimeType.includes("zip") || mimeType.includes("archive")) {
+  if (
+    ["zip", "rar", "7z", "tar", "gz"].includes(ext) ||
+    mimeType.includes("zip") ||
+    mimeType.includes("archive")
+  ) {
     return <ArchiveIcon className="size-5" />;
   }
-  if (["mp4", "avi", "mov", "wmv", "mkv", "webm"].includes(ext) || mimeType.includes("video")) {
+  if (
+    ["mp4", "avi", "mov", "wmv", "mkv", "webm"].includes(ext) ||
+    mimeType.includes("video")
+  ) {
     return <VideoIcon className="size-5" />;
   }
-  if (["mp3", "wav", "ogg", "flac", "aac", "m4a"].includes(ext) || mimeType.includes("audio")) {
+  if (
+    ["mp3", "wav", "ogg", "flac", "aac", "m4a"].includes(ext) ||
+    mimeType.includes("audio")
+  ) {
     return <MusicIcon className="size-5" />;
   }
-  if (["js", "ts", "jsx", "tsx", "py", "java", "cpp", "c", "h", "css", "html", "json", "xml", "yaml", "yml"].includes(ext)) {
+  if (
+    [
+      "js",
+      "ts",
+      "jsx",
+      "tsx",
+      "py",
+      "java",
+      "cpp",
+      "c",
+      "h",
+      "css",
+      "html",
+      "json",
+      "xml",
+      "yaml",
+      "yml",
+    ].includes(ext)
+  ) {
     return <CodeIcon className="size-5" />;
   }
 
@@ -118,7 +163,7 @@ interface AttachmentViewModel {
   download_url?: string;
 }
 
-const triggerUrlDownload = (url: string, filename: string) => {
+export const triggerUrlDownload = (url: string, filename: string) => {
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
@@ -145,15 +190,19 @@ const AttachmentPreview: FC<{
   const name = attachment.name || "Untitled";
   const contentType = attachment.contentType;
   const extension = name.split(".").pop()?.toLowerCase() || "";
+  const isHtml =
+    extension === "html" ||
+    extension === "htm" ||
+    contentType?.split(";")[0]?.trim().toLowerCase() === "text/html";
   const isImage =
     type === "image" ||
     contentType?.startsWith("image/") === true ||
     ["jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "ico"].includes(
-      extension,
+      extension
     );
   const isComposer = mode === "composer";
   const localImageUrl = useFileSrc(
-    isComposer && isImage ? attachment.file : undefined,
+    isComposer && isImage ? attachment.file : undefined
   );
   const objectName = attachment.object_name || "";
   const stablePreviewUrl = objectName
@@ -167,11 +216,18 @@ const AttachmentPreview: FC<{
     attachment.content?.[0]?.image ||
     attachment.content?.[0]?.data;
   const thumbnailUrl = isComposer ? localImageUrl : remoteFileUrl;
-  const canOpenRemotePreview = Boolean(objectName || attachment.preview_url);
+  const localHtmlFile = isComposer && isHtml ? attachment.file : undefined;
+  const canOpenLocalPreview = Boolean(localImageUrl || localHtmlFile);
+  const htmlPreviewUrl = isHtml
+    ? remoteFileUrl || attachment.download_url
+    : undefined;
+  const canOpenRemotePreview = Boolean(
+    objectName || attachment.preview_url || htmlPreviewUrl
+  );
 
   const handleCardClick = () => {
     if (isComposer) {
-      if (isImage && localImageUrl) setIsLocalPreviewOpen(true);
+      if (canOpenLocalPreview) setIsLocalPreviewOpen(true);
       return;
     }
     if (canOpenRemotePreview) setIsRemotePreviewOpen(true);
@@ -191,6 +247,97 @@ const AttachmentPreview: FC<{
     }
   };
 
+  if (isComposer) {
+    const fileSize = formatFileSize(attachment.file?.size ?? attachment.size);
+    const CardContent = canOpenLocalPreview ? "button" : "div";
+    return (
+      <>
+        <div className="flex w-60 max-w-full items-center gap-1 rounded-lg border border-[var(--color-border-separator)] bg-card p-2">
+          <CardContent
+            className={cn(
+              "flex min-w-0 flex-1 items-center gap-2 text-left",
+              canOpenLocalPreview &&
+                "rounded-base focus-visible:outline-2 focus-visible:outline-primary"
+            )}
+            type={canOpenLocalPreview ? "button" : undefined}
+            onClick={canOpenLocalPreview ? handleCardClick : undefined}
+            aria-label={
+              canOpenLocalPreview
+                ? t("chat.attachments.preview", { name })
+                : undefined
+            }
+          >
+            <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-base bg-brand-soft text-primary">
+              {isImage && thumbnailUrl ? (
+                <img
+                  src={thumbnailUrl}
+                  alt=""
+                  className="size-full object-cover"
+                />
+              ) : (
+                (getFileIcon(name, contentType) ?? (
+                  <ImageIcon className="size-5" />
+                ))
+              )}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span
+                className="block truncate text-sm font-medium leading-5 text-foreground"
+                title={name}
+              >
+                {name}
+              </span>
+              {fileSize && (
+                <span className="block text-xs leading-4 text-[var(--color-text-secondary)]">
+                  {fileSize}
+                </span>
+              )}
+            </span>
+          </CardContent>
+          <AttachmentPrimitive.Remove
+            type="button"
+            aria-label={t("chat.attachments.remove", { name })}
+            className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-base text-foreground hover:bg-accent"
+          >
+            <XIcon className="size-4" />
+          </AttachmentPrimitive.Remove>
+        </div>
+
+        {localHtmlFile ? (
+          <FilePreviewDrawer
+            open={isLocalPreviewOpen}
+            onClose={() => setIsLocalPreviewOpen(false)}
+            source="local"
+            file={localHtmlFile}
+          />
+        ) : (
+          <Dialog
+            open={isLocalPreviewOpen}
+            onOpenChange={setIsLocalPreviewOpen}
+          >
+            <DialogContent
+              className="flex max-h-[80vh] max-w-3xl flex-col p-0"
+              onOpenAutoFocus={(event) => event.preventDefault()}
+            >
+              <DialogHeader className="border-b px-4 py-3">
+                <h2 className="truncate text-base font-medium">{name}</h2>
+              </DialogHeader>
+              {localImageUrl && (
+                <div className="flex min-h-0 flex-1 items-center justify-center p-4">
+                  <img
+                    src={localImageUrl}
+                    alt={name}
+                    className="max-h-[calc(70vh-60px)] max-w-full object-contain"
+                  />
+                </div>
+              )}
+            </DialogContent>
+          </Dialog>
+        )}
+      </>
+    );
+  }
+
   return (
     <>
       <div className="group/attachment relative inline-flex">
@@ -207,7 +354,11 @@ const AttachmentPreview: FC<{
           }}
           role={isComposer && !isImage ? undefined : "button"}
           tabIndex={isComposer && !isImage ? undefined : 0}
-          aria-label={isComposer && !isImage ? undefined : t("chat.attachments.preview", { name })}
+          aria-label={
+            isComposer && !isImage
+              ? undefined
+              : t("chat.attachments.preview", { name })
+          }
         >
           <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-blue-100 text-blue-600 dark:bg-blue-900 dark:text-blue-300">
             {isImage && thumbnailUrl ? (
@@ -283,7 +434,7 @@ const AttachmentPreview: FC<{
           fileName={name}
           fileType={contentType || attachment.type}
           fileSize={attachment.size}
-          previewUrl={''}
+          previewUrl={htmlPreviewUrl}
           downloadUrl={attachment.download_url}
           onClose={() => setIsRemotePreviewOpen(false)}
         />
@@ -292,29 +443,56 @@ const AttachmentPreview: FC<{
   );
 };
 
-export const ComposerAddAttachment: FC = () => {
+interface ComposerAddAttachmentProps {
+  label?: string;
+  tooltip?: string;
+  icon?: ReactNode;
+  className?: string;
+}
+
+export const ComposerAddAttachment: FC<ComposerAddAttachmentProps> = ({
+  label,
+  tooltip,
+  icon,
+  className,
+}) => {
   const { t } = useTranslation();
 
   return (
     <ComposerPrimitive.AddAttachment asChild multiple>
-      <TooltipIconButton tooltip={t("chat.composer.addAttachment")}>
-        <PlusIcon className="size-4" />
-      </TooltipIconButton>
+      {label ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className={
+            className ??
+            "h-8 shrink-0 gap-1.5 px-2 text-base leading-6 text-foreground"
+          }
+        >
+          {icon ?? <UploadIcon className="size-4" />}
+          {label}
+        </Button>
+      ) : (
+        <TooltipIconButton
+          tooltip={tooltip ?? t("chat.composer.addAttachment")}
+          className={className}
+        >
+          {icon ?? <PlusIcon className="size-4" />}
+        </TooltipIconButton>
+      )}
     </ComposerPrimitive.AddAttachment>
   );
 };
 
-export const ComposerAttachments: FC = () => {
+export const ComposerAttachments: FC<{ className?: string }> = ({
+  className,
+}) => {
   return (
-    <div className="flex flex-wrap gap-2 px-2 py-1">
+    <div className={cn("flex min-w-0 flex-wrap gap-2", className)}>
       <ComposerPrimitive.Attachments>
         {({ attachment }) => {
-          return (
-            <AttachmentPreview
-              attachment={attachment}
-              mode="composer"
-            />
-          );
+          return <AttachmentPreview attachment={attachment} mode="composer" />;
         }}
       </ComposerPrimitive.Attachments>
     </div>
@@ -331,12 +509,7 @@ export const MessageAttachments: FC<{ align?: "start" | "end" }> = ({
       >
         <MessagePrimitive.Attachments>
           {({ attachment }) => {
-            return (
-              <AttachmentPreview
-                attachment={attachment}
-                mode="message"
-              />
-            );
+            return <AttachmentPreview attachment={attachment} mode="message" />;
           }}
         </MessagePrimitive.Attachments>
       </div>

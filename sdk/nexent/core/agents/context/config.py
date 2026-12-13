@@ -1,9 +1,11 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Configuration for context management and compression."""
 
 import logging
 from dataclasses import InitVar, dataclass, field
-from typing import Any, Callable, Dict, Mapping
+from typing import Any, Callable, Dict, Literal, Mapping
 
+from ...prompts import load_prompt
 from .policy import PolicyLayers
 
 
@@ -26,30 +28,18 @@ class ContextManagerConfig:
     # and are intentionally not retained as runtime attributes.
     soft_input_budget_tokens: InitVar[int | None] = None
     hard_input_budget_tokens: InitVar[int | None] = None
+    execution_history: Any = None
+    execution_result_role: Literal["assistant", "user"] = "assistant"
     keep_recent_steps: int = 4
     enable_long_term_memory_selection: bool = True
 
-    summary_system_prompt: str = (
-        "You are a conversation summarization assistant. Compress the following "
-        "conversation history into a structured Markdown summary, preserving all "
-        "key information: user's core requirements, completed work, important "
-        "findings and decisions, unresolved issues, pending items, next steps, "
-        "and context to preserve. "
-        "Output the summary as Markdown with a top-level heading "
-        "'# Compact Result of History' and one '## Section' heading per field. "
-        "Do not wrap the output in code fences."
-    )
+    summary_system_prompt: str = field(default_factory=lambda: load_prompt(
+        "en", "agent/context_summary",
+    )["system_prompt"])
 
-    incremental_summary_system_prompt: str = (
-        "You are a conversation summarization assistant updating an existing "
-        "structured summary. The input has two sections: '## Previous Summary' "
-        "(the prior compaction) and '## New Conversations' or '## New Steps' "
-        "(turns that occurred after the prior compaction). Produce an updated "
-        "Markdown summary that PRESERVES information from the previous summary "
-        "(do not drop it unless clearly obsolete), MERGES the new turns into "
-        "the appropriate sections, and KEEPS the same section headings. "
-        "Do not wrap the output in code fences."
-    )
+    incremental_summary_system_prompt: str = field(default_factory=lambda: load_prompt(
+        "en", "agent/context_summary",
+    )["incremental_system_prompt"])
 
     summary_json_schema: Dict[str, Any] = field(default_factory=lambda: {
         "task_overview": "User's core request and success criteria (<=150 words)",
@@ -73,6 +63,8 @@ class ContextManagerConfig:
     # Runtime-only notification used by the Agent stream. Candidate content is
     # never sent through this callback.
     history_summary_status_sink: Callable[[dict[str, Any]], Any] | None = None
+    defer_completed_turn_compaction: bool = False
+    pending_history_summary_message_id: int | None = None
 
     def __post_init__(
         self,

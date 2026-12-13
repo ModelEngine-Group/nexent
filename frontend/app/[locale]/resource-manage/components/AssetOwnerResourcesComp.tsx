@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import React from "react";
@@ -10,16 +12,16 @@ import { ASSET_OWNER_TENANT_ID } from "@/const/auth";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import UserList from "./resources/UserList";
 import ModelList from "./resources/ModelList";
-import { PlatformQuotaPanel } from "./resources/PlatformQuotaPanel";
+import TagList from "./resources/TagList";
+import { PlatformQuotaPanel } from "@/components/quota/PlatformQuotaPanel";
 import InvitationList from "./resources/InvitationList";
 import AgentList from "./resources/AgentList";
 import McpList from "./resources/McpList";
 import SkillList from "./resources/SkillList";
-import ProjectConfigTab from "./resources/projectConfig";
 
 export default function AssetOwnerResourcesComp() {
   const { t } = useTranslation("common");
-  const { enableAidpKnowledge } = useDeployment();
+  const { enableAidpKnowledge, enableInvitation } = useDeployment();
   const userListRefreshKey = 0;
   const invitationListRefreshKey = 0;
 
@@ -101,15 +103,26 @@ export default function AssetOwnerResourcesComp() {
                 children: <SkillList tenantId={ASSET_OWNER_TENANT_ID} />,
               },
               {
-                key: "invitations",
-                label: t("tenantResources.invitation.tab"),
-                children: (
-                  <InvitationList
-                    tenantId={ASSET_OWNER_TENANT_ID}
-                    refreshKey={invitationListRefreshKey}
-                  />
-                ),
+                key: "tags",
+                label: t("tenantResources.tabs.tags"),
+                children: <TagList tenantId={ASSET_OWNER_TENANT_ID} />,
               },
+              // Invitation tab is hidden when invitation registration is
+              // disabled by the ENABLE_INVITATION deployment flag.
+              ...(enableInvitation
+                ? [
+                    {
+                      key: "invitations",
+                      label: t("tenantResources.invitation.tab"),
+                      children: (
+                        <InvitationList
+                          tenantId={ASSET_OWNER_TENANT_ID}
+                          refreshKey={invitationListRefreshKey}
+                        />
+                      ),
+                    },
+                  ]
+                : []),
             ]}
           />
         </div>
@@ -118,7 +131,7 @@ export default function AssetOwnerResourcesComp() {
   );
 }
 
-<style jsx global>{`
+<style>{`
   .asset-owner-tabs .ant-tabs-content {
     width: 100%;
     height: 100%;
@@ -130,4 +143,4 @@ export default function AssetOwnerResourcesComp() {
   .asset-owner-tabs .ant-tabs-nav {
     flex-shrink: 0;
   }
-`}</style>
+`}</style>;

@@ -33,16 +33,19 @@ CoreAgent implements the ReAct framework's think-act-observe loop:
 4. **Repeat**: Continue thinking and executing based on observation results until task completion
 
 ### 🧩 Context Management
-Context management and compression are enabled via `AgentConfig.context_manager_config` (corresponding to `ContextManagerConfig`, see core/agents/context/config.py). Based on it, NexentAgent builds a `ContextManager` and a `ManagedContextRuntime`, which automatically compress long-conversation history and record metrics; the context runtime supports adaptive compression based on ContextItems, where compression output is a Markdown summary and executable output is rejected.
+Context management and compression are enabled via `AgentConfig.context_manager_config` (corresponding to `ContextManagerConfig`, see core/agents/context/config.py). Based on it, NexentAgent builds a `ContextManager` and a `ManagedContextRuntime`, which automatically compress long-conversation history and record metrics; the context runtime supports adaptive compression based on ContextItems, where compression output is a Markdown summary with code fences stripped.
 
 ### 🗺️ Planning Agent
 Supports plan-first-then-execute: CreatePlanTool / UpdatePlanStepTool generate and maintain a plan todo list (plan_repo.py), working with ParallelExecutorTool to concurrently dispatch multiple sub-agents.
 
 ### 📦 Sandbox
-Code execution uses the local LocalPythonExecutor by default (no sandbox). After configuring `SandboxConfig` (core/agents/sandbox.py) via `AgentConfig.sandbox_policy` / `AgentRunInfo.sandbox_config`, Docker/WASM-level sandbox isolation can be enabled; `scope` supports `session` (default: one container per run, destroyed when the run ends) and `system` (a system-level shared persistent container, with an independent kernel per run).
+Code execution uses the local LocalPythonExecutor by default (no sandbox). After configuring `SandboxConfig` (core/agents/sandbox/config.py) via `AgentConfig.sandbox_policy` / `AgentRunInfo.sandbox_config`, Docker/Kubernetes/WASM-level sandbox isolation can be enabled (`SandboxLevel`: local/docker/kubernetes/wasm; the `kubernetes` level requires `scope: system`); `scope` supports `session` (default: one container per run, destroyed when the run ends) and `system` (a system-level shared persistent container, with an independent kernel per run).
 
 ### 🛡️ Guardrail Safety Screening
 Built-in input/output content safety checkpoints (guardrail checkpoints) can block sensitive content.
+
+### ⚙️ Execution Mechanisms
+Beyond the ReAct loop, the smolagents core also provides: a clarification protocol (the `HUMAN_INTERACTION` step type, see prompt/clarification.py) that can pause a run to ask the user a question; an output protocol (`code_action` / `final_envelope`) controlling how the model returns results; a verification controller (`ProcessType.VERIFICATION`) for answer checking; an execution history with an auto-injected `read_execution_output` tool so generated code can read earlier step outputs; and a tool fastpath that short-circuits single-tool runs when enabled.
 
 ### 📡 MessageObserver - Streaming Message Processing
 Core implementation of the message observer pattern for handling Agent's streaming output:
@@ -69,13 +72,14 @@ Core usage examples now live in [Basic Usage](../basic-usage#using-agent_run-rec
 
 ### Agent Run Flowchart
 
-The following diagram shows the real call chain of `agent_run` (based on core/agents/run_agent.py, nexent_agent.py, core_agent.py):
+The following diagram shows the real call chain of `agent_run` (based on core/agents/orchestration/entry.py and orchestration/execution.py, core/agents/factory.py, and the smolagents implementation under core/agents/cores/smolagents/):
 
 ```mermaid
 sequenceDiagram
     participant U as User
     participant AR as agent_run async generator
-    participant TH as agent_run_thread thread
+    participant TH as Managed worker thread
+    participant FA as execute_adapter / AgentCoreFactory
     participant NA as NexentAgent
     participant CA as CoreAgent
     participant LLM as OpenAIModel
@@ -83,20 +87,23 @@ sequenceDiagram
     participant OB as MessageObserver
 
     U->>AR: Pass in AgentRunInfo
-    AR->>TH: Start background thread
-    TH->>NA: create_single_agent builds CoreAgent
-    TH->>NA: agent_run_with_observer starts execution
-    NA->>CA: run streams step-by-step execution
+    AR->>TH: ThreadManager.submit starts background thread (agent_run_thread)
+    TH->>FA: execute_adapter binds the run identity scope
+    FA->>FA: AgentCoreFactory.create dispatches by agent_config.agent_core (smolagents default, jiuwen optional)
+    FA->>NA: SmolagentsAdapter.run calls _run_smolagents (wraps MCP hosts in ManagedMCPToolCollection when configured)
+    NA->>CA: create_single_agent builds CoreAgent, then set_agent and add_history_to_agent
+    NA->>CA: agent_run_with_observer starts execution
     loop Each ReAct step
-        CA->>LLM: generate produces thinking and code
+        CA->>LLM: generate streams thinking and code
         LLM-->>OB: MODEL_OUTPUT_THINKING and MODEL_OUTPUT_CODE
-        CA->>CA: Parse code and send PARSE
-        CA->>TL: Execute python_interpreter or real tools
-        TL-->>OB: EXECUTION_LOGS, SEARCH_CONTENT, etc.
+        CA->>CA: Parse generated code and send PARSE
+        CA->>TL: Execute real tools or run generated code via the Python executor
+        TL-->>OB: SEARCH_CONTENT, PICTURE_WEB, CARD, etc.
+        CA-->>OB: EXECUTION_LOGS execution results
         CA->>CA: Observe results and decide next step
     end
-    CA-->>OB: Output FINAL_ANSWER
-    OB-->>AR: Cache message JSON strings
+    NA-->>OB: complete_final_answer emits FINAL_ANSWER
+    OB-->>AR: get_cached_message returns cached JSON strings
     AR-->>U: Yield event stream item by item
 ```
 
@@ -108,12 +115,13 @@ Nexent implements tool systems based on [Model Context Protocol (MCP)](https://g
 
 #### Developing New Tools:
 1. Implement logic in `backend/tool_collection/mcp/local_mcp_service.py`
-2. Register with `@mcp.tool()` decorator
+2. Register it on the `local_mcp_service` FastMCP instance with the `@local_mcp_service.tool(...)` decorator
 3. Restart MCP service
 
 #### Example:
 ```python
-@mcp.tool(name="my_tool", description="My custom tool")
+# local_mcp_service is created as: local_mcp_service = FastMCP("local")
+@local_mcp_service.tool(name="my_tool", description="My custom tool")
 def my_tool(param1: str, param2: int) -> str:
     # Implement tool logic
     return f"Processed result: {param1} {param2}"

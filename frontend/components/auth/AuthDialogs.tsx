@@ -1,3 +1,4 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
 import { useTranslation } from "react-i18next";
@@ -9,6 +10,7 @@ import Image from "next/image";
 
 import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import { useGlobalConfigStore } from "@/stores/global";
 import { publicAsset } from "@/lib/publicAsset";
 
@@ -35,6 +37,8 @@ export function AuthDialogs() {
     closeAuthzPromptModal,
   } = useAuthorizationContext();
 
+  const { enableInvitation } = useDeployment();
+
   return (
     <>
       {/* Login prompt dialog - shown when user is not authenticated */}
@@ -46,7 +50,7 @@ export function AuthDialogs() {
         closable
         width={480}
       >
-        <div className="relative bg-white p-4 rounded-2xl">
+        <div className="relative bg-white p-4 rounded-lg">
           {/* Logo */}
           <div className="flex justify-center mb-6">
             <Image
@@ -76,7 +80,7 @@ export function AuthDialogs() {
                 closeAuthPromptModal();
                 openLoginModal();
               }}
-              className="w-full h-12 rounded-lg font-medium flex items-center justify-center gap-2 shadow-sm"
+              className="w-full h-12 rounded-base font-medium flex items-center justify-center gap-2 shadow-sm"
               size="large"
               type="primary"
             >
@@ -84,19 +88,21 @@ export function AuthDialogs() {
               {t("page.loginPrompt.login")}
             </Button>
 
-            {/* Register button */}
-            <Button
-              onClick={() => {
-                closeAuthPromptModal();
-                openRegisterModal();
-              }}
-              type="default"
-              className="w-full h-12 border border-gray-300 rounded-lg font-medium flex items-center justify-center gap-2"
-              size="large"
-            >
-              <UserPlus className="h-5 w-5" />
-              {t("page.loginPrompt.register")}
-            </Button>
+            {/* Register button (hidden when invitation registration is disabled) */}
+            {enableInvitation && (
+              <Button
+                onClick={() => {
+                  closeAuthPromptModal();
+                  openRegisterModal();
+                }}
+                type="default"
+                className="w-full h-12 border border-gray-300 rounded-base font-medium flex items-center justify-center gap-2"
+                size="large"
+              >
+                <UserPlus className="h-5 w-5" />
+                {t("page.loginPrompt.register")}
+              </Button>
+            )}
           </div>
 
           {/* GitHub support */}

@@ -1,0 +1,5 @@
+managed_agent:
+  task: |-
+    {{task}}
+  report: |-
+    {{final_answer}}

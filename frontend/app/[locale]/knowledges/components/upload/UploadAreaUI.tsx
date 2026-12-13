@@ -1,8 +1,11 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import React from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
 import { NAME_CHECK_STATUS } from "@/const/agentConfig";
+import { KNOWLEDGE_BASE_MAX_FILE_SIZE_MB } from "@/const/knowledgeBase";
 import { Upload, Progress } from "antd";
 import { WarningFilled } from "@ant-design/icons";
 import { Inbox } from "lucide-react";
@@ -313,24 +316,26 @@ const UploadDropZone = ({
             </p>
             <p
               className={`ant-upload-text ${
-                isCreatingMode ? "!mb-1 text-sm" : "!mb-2 text-base"
+                isCreatingMode ? "!mb-1 !text-body-2" : "!mb-2 text-base"
               }`}
             >
               {t("knowledgeBase.upload.dragHint")}
             </p>
             <p
               className={`ant-upload-hint text-gray-500 ${
-                isCreatingMode ? "text-xs" : ""
+                isCreatingMode ? "!text-body-1" : ""
               }`}
             >
               {t("knowledgeBase.upload.supportedFormats")}
             </p>
             <p
               className={`ant-upload-hint text-gray-500 ${
-                isCreatingMode ? "!mt-0 text-xs" : "!mt-1"
+                isCreatingMode ? "!mt-0 !text-body-1" : "!mt-1"
               }`}
             >
-              {t("knowledgeBase.upload.fileSizeLimit")}
+              {t("knowledgeBase.upload.fileSizeLimit", {
+                limit: KNOWLEDGE_BASE_MAX_FILE_SIZE_MB,
+              })}
             </p>
           </div>
         </Dragger>

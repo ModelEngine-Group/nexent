@@ -1,4 +1,6 @@
-import { API_ENDPOINTS } from "./api";
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import { API_ENDPOINTS, fetchWithErrorHandling, toApiError } from "./api";
 import log from "@/lib/logger";
 import { getAuthHeaders } from "@/lib/auth";
 
@@ -25,14 +27,17 @@ export interface Agent {
   name: string;
   display_name?: string;
   description: string;
+  greeting_message?: string;
+  example_questions?: string[];
+  icon_url?: string;
   author?: string;
+  author_cas_username?: string | null;
   model_ids?: number[];
   model_names?: string[];
   model_name?: string;
+  tags?: string[];
   max_steps: number;
-  duty_prompt?: string;
-  constraint_prompt?: string;
-  few_shots_prompt?: string;
+  prompt?: string;
   parent_agent_id?: number;
   tenant_id: string;
   enabled: boolean;
@@ -50,10 +55,14 @@ export interface Agent {
   unavailable_reasons?: string[];
   tools: ToolInstance[];
   skills?: Array<{ skill_id: number; name?: string }>;
-  sub_agent_relations?: Array<{ agent_id: number; agent_name?: string }>;
+  sub_agent_relations?: Array<{
+    agent_id: number;
+    agent_name?: string;
+    version_no?: number | null;
+  }>;
 }
 
-export interface AgentVersion { 
+export interface AgentVersion {
   version_no: number;
   version_name: string;
   release_note: string;
@@ -168,7 +177,10 @@ export interface A2AAgentCard {
 export interface VersionPublishResponse {
   success: boolean;
   message: string;
-  data?: AgentVersion & { a2a_agent?: A2AAgentInfo; a2a_agent_card?: A2AAgentCard };
+  data?: AgentVersion & {
+    a2a_agent?: A2AAgentInfo;
+    a2a_agent_card?: A2AAgentCard;
+  };
 }
 
 /**
@@ -249,10 +261,13 @@ export async function fetchAgentVersion(
   versionNo: number
 ): Promise<FetchAgentVersionResult> {
   try {
-    const response = await fetch(API_ENDPOINTS.agent.versions.version(agentId, versionNo), {
-      method: "GET",
-      headers: getAuthHeaders(),
-    });
+    const response = await fetch(
+      API_ENDPOINTS.agent.versions.version(agentId, versionNo),
+      {
+        method: "GET",
+        headers: getAuthHeaders(),
+      }
+    );
     if (!response.ok) {
       throw new Error(`Request failed: ${response.status}`);
     }
@@ -385,7 +400,8 @@ export async function publishVersion(
     log.error("Failed to publish agent version:", error);
     return {
       success: false,
-      message: error instanceof Error ? error.message : "Failed to publish version",
+      message:
+        error instanceof Error ? error.message : "Failed to publish version",
     };
   }
 }
@@ -425,7 +441,8 @@ export async function rollbackVersion(
     log.error("Failed to rollback agent version:", error);
     return {
       success: false,
-      message: error instanceof Error ? error.message : "Failed to rollback version",
+      message:
+        error instanceof Error ? error.message : "Failed to rollback version",
     };
   }
 }
@@ -443,17 +460,20 @@ export async function compareVersions(
   versionNoB: number
 ): Promise<VersionCompareResponse> {
   try {
-    const response = await fetch(API_ENDPOINTS.agent.versions.compare(agentId), {
-      method: "POST",
-      headers: {
-        ...getAuthHeaders(),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        version_no_a: versionNoA,
-        version_no_b: versionNoB,
-      }),
-    });
+    const response = await fetch(
+      API_ENDPOINTS.agent.versions.compare(agentId),
+      {
+        method: "POST",
+        headers: {
+          ...getAuthHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          version_no_a: versionNoA,
+          version_no_b: versionNoB,
+        }),
+      }
+    );
 
     if (!response.ok) {
       throw new Error(`Request failed: ${response.status}`);
@@ -469,7 +489,8 @@ export async function compareVersions(
     log.error("Failed to compare agent versions:", error);
     return {
       success: false,
-      message: error instanceof Error ? error.message : "Failed to compare versions",
+      message:
+        error instanceof Error ? error.message : "Failed to compare versions",
     };
   }
 }
@@ -483,9 +504,18 @@ export async function compareVersions(
 export async function deleteVersion(
   agentId: number,
   versionNo: number
-): Promise<{ success: boolean; message: string }> {
+): Promise<{
+  success: boolean;
+  message: string;
+  errorCode?: string | number;
+  references?: {
+    agent_id: number;
+    version_no: number;
+    display_name?: string;
+  }[];
+}> {
   try {
-    const response = await fetch(
+    await fetchWithErrorHandling(
       API_ENDPOINTS.agent.versions.delete(agentId, versionNo),
       {
         method: "DELETE",
@@ -493,19 +523,20 @@ export async function deleteVersion(
       }
     );
 
-    if (!response.ok) {
-      throw new Error(`Request failed: ${response.status}`);
-    }
-
     return {
       success: true,
       message: "Version deleted successfully",
     };
   } catch (error) {
     log.error("Failed to delete agent version:", error);
+    const apiError = toApiError(error, "Failed to delete version");
     return {
       success: false,
-      message: error instanceof Error ? error.message : "Failed to delete version",
+      message: apiError.message,
+      errorCode: apiError.code,
+      references: Array.isArray(apiError.details?.references)
+        ? apiError.details.references
+        : undefined,
     };
   }
 }
@@ -549,7 +580,8 @@ export async function updateVersion(
     log.error("Failed to update agent version:", error);
     return {
       success: false,
-      message: error instanceof Error ? error.message : "Failed to update version",
+      message:
+        error instanceof Error ? error.message : "Failed to update version",
     };
   }
 }
