@@ -18,6 +18,7 @@ export type ModelSource =
   | "silicon"
   | "dashscope"
   | "tokenpony"
+  | "assetfeed"
   | "OpenAI-API-Compatible"
   | "modelengine"
   | "volcengine"

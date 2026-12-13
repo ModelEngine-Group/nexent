@@ -37,7 +37,8 @@ class OpenAICompatibleProvider(AbstractModelProvider):
             # Normalise the base URL: strip trailing slashes, ensure it ends
             # with the ``/models`` path.
             url = base_url.rstrip("/")
-            if not url.endswith("/models"):
+            # AssetFeed's base URL itself ends with /models; its list lives at /models/models.
+            if not url.endswith("/models") or url.endswith("assetfeed.com/api/v1/models"):
                 url = f"{url}/models"
 
             from nexent.core.model_service.connection_headers import connection_headers

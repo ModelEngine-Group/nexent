@@ -85,6 +85,10 @@ Use the same API key as LLMs but typically a different endpoint (often `/v1/embe
 
 Use the same API key as LLMs but typically a different endpoint (often `/v1/rerank`).
 
+#### AssetFeed Embedding and Rerank Models
+
+The built-in catalog lists two AssetFeed models for batch import: `assetfeed/assetfeed-embed-v1` (embedding, 1024 dimensions by default) and `assetfeed/assetfeed-rerank-v1` (rerank). Select **AssetFeed** as the provider and enter an API key from [AssetFeed API keys](https://assetfeed.com/api-keys?utm_source=modelengine-group-nexent&utm_medium=integration). You can try both models in the browser on the [embeddings page](https://assetfeed.com/models/embeddings?utm_source=modelengine-group-nexent&utm_medium=integration) and the [reranker page](https://assetfeed.com/models/reranker?utm_source=modelengine-group-nexent&utm_medium=integration). The endpoints are `https://api.assetfeed.com/api/v1/models/embeddings` and `https://api.assetfeed.com/api/v1/models/rerank`.
+
 ### Speech Models
 
 **Speech recognition (STT)** transcribes microphone input into chat text. **Speech synthesis (TTS)** reads assistant replies aloud. You can configure each model separately.

@@ -315,6 +315,26 @@
         }
       }
     },
+    "assetfeed": {
+      "display_name": "AssetFeed",
+      "base_url": "https://api.assetfeed.com/api/v1/models/",
+      "models": {
+        "assetfeed/assetfeed-embed-v1": {
+          "model_type": "embedding",
+          "display_name": "AssetFeed-Embed-v1",
+          "dimension": 1024,
+          "expected_chunk_size": 512,
+          "maximum_chunk_size": 1024,
+          "chunk_batch": 64,
+          "base_url_override": "https://api.assetfeed.com/api/v1/models/embeddings"
+        },
+        "assetfeed/assetfeed-rerank-v1": {
+          "model_type": "rerank",
+          "display_name": "AssetFeed-Rerank-v1",
+          "base_url_override": "https://api.assetfeed.com/api/v1/models/rerank"
+        }
+      }
+    },
     "openai": {
       "display_name": "OpenAI",
       "base_url": "https://api.openai.com/v1/",

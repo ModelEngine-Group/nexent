@@ -78,6 +78,18 @@ class TestModelCatalogLoaderSmoke:
                     else:
                         assert getattr(model_cfg, "model_type", None)
 
+    def test_assetfeed_embedding_and_rerank_entries(self):
+        from configs.model_catalog_loader import infer_provider_from_base_url, load_model_catalog
+
+        provider = load_model_catalog(force_reload=True)["providers"]["assetfeed"]
+        assert provider["base_url"] == "https://api.assetfeed.com/api/v1/models/"
+        embed = provider["models"]["assetfeed/assetfeed-embed-v1"]
+        rerank = provider["models"]["assetfeed/assetfeed-rerank-v1"]
+        assert embed.model_type == "embedding"
+        assert embed.dimension == 1024
+        assert rerank.model_type == "rerank"
+        assert infer_provider_from_base_url("https://api.assetfeed.com/api/v1/models") == "assetfeed"
+
     def test_openai_reasoning_presets_declare_supported_efforts(self):
         from configs.model_catalog_loader import get_model_profile
 
