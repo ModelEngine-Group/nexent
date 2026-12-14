@@ -52,18 +52,26 @@ def service(caplog):
     )
 
 
-def test_manual_audit_records_actor_scope_cutoff_and_actual_counts(service, caplog):
-    result = cleanup(service, ACTOR, 7)
+@pytest.mark.parametrize("days,cutoff", [(7, "2026-11-03T00:00:00Z"), (365, "2025-11-10T00:00:00Z")])
+def test_manual_audit_records_actor_scope_cutoff_and_actual_counts(service, caplog, days, cutoff):
+    result = cleanup(service, ACTOR, days)
     (event,) = audit_events(caplog)
     assert result["done"] and result["deleted_runs"] == 1
     assert event["source"] == "manual" and event["actor_id"] == "admin"
-    assert event["tenant_id"] == "tenant" and event["before_days"] == 7
-    assert event["cutoff_at"] == result["cutoff_at"] == "2026-11-03T00:00:00Z"
+    assert event["tenant_id"] == "tenant" and event["before_days"] == days
+    assert event["cutoff_at"] == result["cutoff_at"] == cutoff
     assert event["deleted_runs"] == 1 and event["deleted_bytes"] == 123
     assert event["scanned_runs"] == 2 and event["skipped_active"] == 1
     assert event["status"] == "success" and event["counts_complete"]
     assert event["error_code"] is None
     service.catalog.cleanup_candidates.assert_called_once_with("tenant", 0, limit=1001)
+
+
+def test_manual_cleanup_rejects_more_than_one_year_before_scanning(service):
+    with pytest.raises(QueryError, match="invalid_before_days"):
+        cleanup(service, ACTOR, 366)
+    service.catalog.cleanup_candidates.assert_not_called()
+    service.archive.store.cleanup.assert_not_called()
 
 
 @pytest.mark.parametrize(

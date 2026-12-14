@@ -305,3 +305,38 @@ def test_forward_emits_picture_messages_for_images():
         ind_aidp_search_tool_module.ProcessType.PICTURE_WEB,
         json.dumps({"images_url": ["/proxy/kb-1/p.png"]}, ensure_ascii=False),
     )
+
+
+@pytest.mark.parametrize("method", [
+    "doc_name",
+    "ontology_entity_enhance",
+    "ontology_rule_enhance",
+    "doc_name|ontology_rule_enhance",
+])
+def test_rerank_method_reaches_the_http_body(method):
+    tool = make_tool(rerank_method=method)
+    request = httpx.Request("POST", tool._retrieve_url())
+    tool._http_client = MagicMock()
+    tool._http_client.post.return_value = httpx.Response(200, request=request, json={"result": []})
+
+    tool._execute_request("question")
+    body = tool._http_client.post.call_args.kwargs["json"]
+
+    assert body["fusion_rerank_param"] == {"rerank_method": method}
+    assert "ontology_enhance_enable" not in body
+    assert "rule_enable" not in body
+
+
+def test_old_configuration_omits_enhancement_fields():
+    tool = make_tool()
+    body = tool._payload("question")
+    assert "fusion_rerank_param" not in body
+    assert tool.rerank_method == ""
+
+
+def test_rerank_method_works_with_reranking_disabled():
+    tool = make_tool(reranking_enable=False, rerank_method="ontology_entity_enhance")
+    body = tool._payload("question")
+    assert body["fusion_rerank_param"] == {
+        "rerank_method": "ontology_entity_enhance"
+    }

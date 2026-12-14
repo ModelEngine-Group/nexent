@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
-from contracts.constants.constants import ASSET_OWNER_SIGNUP_USE_OAUTH_DETAIL
+from contracts.constants.constants import ASSET_OWNER_SIGNUP_USE_OAUTH_DETAIL, INVITATION_REGISTRATION_DISABLED_DETAIL
 from contracts.errors.codes import ErrorCode
 from management.services.permission.identity.cas import build_logout_url, CasAuthenticationError
 from management.services.permission.identity.session import validate_token, get_session_by_authorization, extract_session_id_from_authorization, get_current_user_context, get_current_user_id, extract_bearer_token
@@ -87,6 +87,9 @@ async def signup(request: UserSignUpRequest, http_request: Request):
         detail = str(e)
         if detail == ASSET_OWNER_SIGNUP_USE_OAUTH_DETAIL:
             logging.warning("User registration rejected: asset owner invite requires OAuth")
+        elif detail == INVITATION_REGISTRATION_DISABLED_DETAIL:
+            logging.warning("User registration rejected: invitation registration is disabled")
+            raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=detail)
         else:
             logging.warning(f"User registration rejected by validation: {detail}")
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=detail)

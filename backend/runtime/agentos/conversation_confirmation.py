@@ -14,7 +14,12 @@ from contracts.errors.exceptions import (
 )
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
-from infrastructure.rdb.conversation_admission_state import PreparedTurnConflict, confirm_admitted_turn, reject_unconfirmed_turn
+from infrastructure.rdb.conversation_admission_state import (
+    PreparedTurn,
+    PreparedTurnConflict,
+    confirm_admitted_turn,
+    reject_unconfirmed_turn,
+)
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.resume import stop_run
@@ -32,7 +37,7 @@ async def _discard_unbound_run(reference, actor):
     )
 
 
-async def confirm_conversation(reference: AgentRunReference, actor: ServicePrincipal) -> AgentRunReference:
+async def confirm_conversation(reference: AgentRunReference, actor: ServicePrincipal) -> PreparedTurn:
     try:
         return await _confirm(reference, actor)
     except AdmissionScopeError as exc:
@@ -63,4 +68,4 @@ async def _confirm(reference, actor):
         ) from exc
     if confirmed is None:
         raise HTTPException(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"})
-    return confirmed.reference
+    return confirmed

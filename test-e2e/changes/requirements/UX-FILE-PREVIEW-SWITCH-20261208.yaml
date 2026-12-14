@@ -21,23 +21,23 @@ change:
     decision: add
     behaviors:
     - Only a case-insensitive "true" enables the switch; unset and other values disable it.
-    - The web startup script writes the switch into both locale configuration files and preserves existing keys.
+    - The management service injects the switch into the locale configuration files it serves and preserves other keys.
     - A non-image attachment in a sent message downloads on click when the switch is enabled; images and the disabled state keep the preview.
     - The artifacts panel hides the preview action for non-image entries when the switch is enabled.
     - Finishing a run does not auto-open the generated document when the switch is enabled.
     test_selectors:
     - frontend/tests/component/filePreviewPolicy.test.tsx
-    - frontend/tests/buildConfigFilePreview.test.mjs
     - frontend/tests/component/messageAttachmentDownload.test.tsx
     - frontend/tests/component/conversationArtifacts.test.tsx
     - frontend/tests/component/autoArtifactPreview.test.tsx
+    - test/backend/services/test_web_branding.py
     reason: >-
-      The switch adds deterministic branches inside existing frontend components and one startup-script key. Component tests
-      prove each branch at the same boundary, so no additional formal Case is needed. The knowledge-list and AIDP file-name
-      branches are inlined in their pages (a few lines each) and verified against the running web service instead; the
-      standard Compose deployment already passes .env to the web container through env_file, so no deployment script or
-      chart template changes.
+      The switch adds deterministic branches inside existing frontend components, and the management branding service injects
+      the key into the locale configuration it serves. Component tests prove each frontend branch at the same boundary and
+      the branding service tests prove the injection, so no additional formal Case is needed. The knowledge-list and AIDP
+      file-name branches are inlined in their pages (a few lines each); standard Compose passes .env to the management
+      container through env_file, so no deployment script or chart template changes.
   notes: >-
-    No formal Case is added or changed and no deployment file is modified; production-Compose and Kubernetes deployers pass
-    DISABLE_FILE_PREVIEW to the web container themselves when they need it. SPEC is
+    No formal Case is added or changed and no deployment file is modified; Kubernetes deployers pass DISABLE_FILE_PREVIEW to
+    the management service themselves when they need it. SPEC is
     nexent-doc/docs/Developing/ux-file-preview-download-switch.

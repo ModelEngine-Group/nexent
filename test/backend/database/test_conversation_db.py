@@ -43,6 +43,7 @@ sa_mod.asc = MagicMock(name="asc")
 sa_mod.desc = MagicMock(name="desc")
 sa_mod.func = MagicMock(name="func")
 sa_mod.select = MagicMock(name="select")
+sa_mod.literal_column = MagicMock(name="literal_column")
 sa_mod.text = MagicMock(name="text")
 sa_mod.String = MagicMock(name="String")
 sa_mod.cast = MagicMock(name="cast")
@@ -2022,12 +2023,14 @@ def test_get_conversation_list_page_supports_unpaginated_empty_result(
     session.execute.assert_called_once()
 
 
-@pytest.mark.parametrize("conversation_type, predicate", [
-    ("agent_chat", "is_not"),
-    ("workbench", "is_not"),
+@pytest.mark.parametrize("conversation_type, predicate, expected_calls", [
+    ("agent_chat", "is_not", 1),
+    # Workbench scope applies both is_workbench_history and
+    # ~is_standalone_nl2agent_history; each checks the config column.
+    ("workbench", "is_not", 2),
 ])
 def test_conversation_page_filters_origin_before_pagination(
-    monkeypatch, mock_session_ctx, conversation_type, predicate
+    monkeypatch, mock_session_ctx, conversation_type, predicate, expected_calls
 ):
     """The source predicate is applied in SQL so counts and pages stay scoped."""
     from management.db.conversation import repository as conversation_db
@@ -2063,7 +2066,9 @@ def test_conversation_page_filters_origin_before_pagination(
         limit=10, offset=5, conversation_type=conversation_type,
     )
 
-    getattr(column, predicate).assert_called_once_with(None)
+    predicate_mock = getattr(column, predicate)
+    assert predicate_mock.call_count == expected_calls
+    predicate_mock.assert_called_with(None)
     assert session.execute.call_count == 2
     assert result["items"] == []
     assert result["metadata"] == {

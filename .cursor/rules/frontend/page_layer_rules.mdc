@@ -1,6 +1,6 @@
 ---
 globs: frontend/app/**/*.tsx
-description: Page layer rules for Next.js App Router pages and layouts
+description: Page layer rules for React SPA routes and layouts
 ---
 
 # Shared project rules

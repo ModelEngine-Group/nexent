@@ -13,8 +13,9 @@ feature:
   business_rules:
   - rule_id: UX-FILE-PREVIEW-SWITCH-RULE-001
     description: >-
-      The switch value comes from the configuration the web container writes at startup. Only "true" (case-insensitive) enables
-      it; an unset or any other value disables it. Pages can read the value before their first render.
+      The switch value comes from the locale configuration the management service injects at read time. Only "true"
+      (case-insensitive) enables it; an unset or any other value disables it. Pages can read the value before their first
+      render.
   - rule_id: UX-FILE-PREVIEW-SWITCH-RULE-002
     description: >-
       When enabled, clicking a non-image attachment in a sent message downloads the file instead of opening a preview. Image
@@ -31,8 +32,8 @@ feature:
       stored object cannot be located shows a warning and starts no request.
   - rule_id: UX-FILE-PREVIEW-SWITCH-RULE-006
     description: >-
-      When enabled, clicking a file name in the AIDP knowledge file page downloads the file instead of opening the full-screen
-      preview.
+      When enabled, clicking a file name in the AIDP knowledge file page downloads the file instead of opening the file
+      detail view.
   - rule_id: UX-FILE-PREVIEW-SWITCH-RULE-007
     description: When the switch is disabled, every listed entry keeps its baseline behavior.
   required_test_stages: []
@@ -41,6 +42,6 @@ feature:
     - UX-FILE-PREVIEW-SWITCH-20261208
     spec_path: nexent-doc/docs/Developing/ux-file-preview-download-switch/proposal.md
     notes: >-
-      Proven by traditional frontend unit tests and a container check; no formal Case is added and no deployment file changes.
-      Existing journeys V5-PW-FILE-01, V5-PW-KB-LOCAL-01, V5-PW-KB-AIDP-01 and AIDP-FE-FILES-01 remain regression owners for
-      the default (disabled) behavior.
+      Proven by traditional frontend unit tests plus management service unit tests for the configuration injection; no formal
+      Case is added and no deployment file changes. Existing journeys V5-PW-FILE-01, V5-PW-KB-LOCAL-01, V5-PW-KB-AIDP-01 and
+      AIDP-FE-FILES-01 remain regression owners for the default (disabled) behavior.

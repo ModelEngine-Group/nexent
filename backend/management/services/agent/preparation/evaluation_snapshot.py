@@ -285,7 +285,8 @@ async def prepare_conversation_snapshot(
     before_message_index: int | None = None, new_conversation: bool = False,
     metadata_from_northbound: bool = False, workbench: "PreparedWorkbench | None" = None,
     native_knowledge: PreparedNativeKnowledge | None = None, owned_conversation: dict | None = None,
-    preserve_shared_reasoning: bool = False, automation_confirmation: bool = False,
+    preserve_shared_reasoning: bool = False, northbound_run: bool = False,
+    automation_confirmation: bool = False,
 ) -> PreparedAgentRun | None:
     """Compile a conversation bound to an owned row or an internal reserved sequence value."""
     from management.services.agent.preparation.run import create_agent_run_info
@@ -411,7 +412,8 @@ async def prepare_conversation_snapshot(
         requested_output_tokens=request.requested_output_tokens, tool_params=request.tool_params,
         conversation_id=reference.conversation_id, context_policy=request.context_policy,
         enable_automation_tool=request.enable_automation_tool, enable_planning=bool(request.enable_plan),
-        prepared_conversation=scope, memory_query_deadline=memory_query_deadline, **compile_options,
+        prepared_conversation=scope, northbound_run=northbound_run,
+        memory_query_deadline=memory_query_deadline, **compile_options,
     )
     if snapshot is not None and metadata_from_northbound and request.metadata is not None:
         from management.services.agent.mcp_passthrough import prepare_bound_mcp_header_metadata

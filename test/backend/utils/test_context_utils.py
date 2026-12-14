@@ -129,7 +129,7 @@ def test_authorized_context_snapshot_ignores_unpaired_assistant_history():
 
 
 def test_empty_inputs_do_not_emit_empty_resource_sections():
-    items = build_context_inputs()
+    items = normalize_context_inputs(build_context_inputs())
 
     assert [item.id for item in items] == [
         "system:header",

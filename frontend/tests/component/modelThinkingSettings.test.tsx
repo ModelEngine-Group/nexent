@@ -64,6 +64,7 @@ it("prefills the declared budget and respects its domain", () => {
   render(
     <App>
       <ModelThinkingSettings
+        layout="panel"
         rules={[
           toggleRule,
           {
@@ -88,6 +89,7 @@ it("prefills the declared budget and respects its domain", () => {
   expect(
     screen.getByRole("spinbutton", { name: "modelProfile.thinkingDegree" })
   ).toHaveValue("4096");
+  expect(screen.getByText("Tokens", { exact: true })).toBeVisible();
   expect(screen.getByRole("spinbutton")).toHaveAttribute(
     "aria-valuemin",
     "128"
@@ -161,10 +163,10 @@ function showThinking(
   return changed;
 }
 
-it("UI-THINKING-09 prefers effort when both modes are supported and materializes low in the draft", () => {
+it("UI-THINKING-09 prefers effort when both modes are supported and leaves the degree unset", () => {
   const changed = showThinking();
-  expect(screen.getByText("低")).toBeInTheDocument();
-  expect(changed).toHaveBeenCalledWith("reasoning_effort", "low");
+  expect(screen.getByText(/modelProfile\.thinkingEffortChoices/)).toBeInTheDocument();
+  expect(changed).not.toHaveBeenCalled();
   expect(
     screen.queryByText("modelProfile.thinkingModeOption.default")
   ).not.toBeInTheDocument();
@@ -198,22 +200,23 @@ it("UI-THINKING-09 preserves saved effort over experience defaults", () => {
   expect(changed).not.toHaveBeenCalled();
 });
 
-it("UI-THINKING-09 fills half the declared budget limit before the output limit", () => {
-  const changed = showThinking({ rules: [budget], outputLimit: 16000 });
-  expect(screen.getByRole("spinbutton")).toHaveValue("40960");
-  expect(changed).toHaveBeenCalledWith("reasoning_budget_tokens", 40960);
+it("UI-THINKING-09 shows the declared budget range without setting a value", () => {
+  const changed = showThinking({ rules: [budget] });
+  expect(screen.getByRole("spinbutton")).toHaveValue("");
+  expect(screen.getByText(/modelProfile\.thinkingBudgetRange/)).toBeVisible();
+  expect(changed).not.toHaveBeenCalled();
 });
 
-it("UI-THINKING-09 uses half the output limit when the budget limit is missing", () => {
+it("UI-THINKING-09 shows only the declared budget minimum", () => {
   const changed = showThinking({
     rules: [
       toggleRule,
       { ...budget, schema: { type: "integer", minimum: 128 } },
     ],
-    outputLimit: 16001,
   });
-  expect(screen.getByRole("spinbutton")).toHaveValue("8000");
-  expect(changed).toHaveBeenCalledWith("reasoning_budget_tokens", 8000);
+  expect(screen.getByRole("spinbutton")).toHaveValue("");
+  expect(screen.getByText(/modelProfile\.thinkingBudgetMinimum/)).toBeVisible();
+  expect(changed).not.toHaveBeenCalled();
 });
 
 it("UI-THINKING-09 respects the declared budget minimum", () => {
@@ -223,7 +226,8 @@ it("UI-THINKING-09 respects the declared budget minimum", () => {
       { ...budget, schema: { type: "integer", minimum: 1024, maximum: 1600 } },
     ],
   });
-  expect(changed).toHaveBeenCalledWith("reasoning_budget_tokens", 1024);
+  expect(screen.getByRole("spinbutton")).toHaveAttribute("aria-valuemin", "1024");
+  expect(changed).not.toHaveBeenCalled();
 });
 
 it("UI-THINKING-09 does not invent a budget without either limit", () => {

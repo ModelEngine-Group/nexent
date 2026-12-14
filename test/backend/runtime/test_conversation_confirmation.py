@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from datetime import datetime, timezone
 from unittest.mock import call
 
 import pytest
@@ -43,3 +44,23 @@ async def test_changed_turn_stops_the_unbound_run_and_releases_its_claim(mocker)
         call("agentos-reject-unbound-turn", confirmation.reject_unconfirmed_turn, _REFERENCE, "owner", "tenant",
              lane="control-io", owner="runtime"),
     ]
+
+
+async def test_confirm_preserves_the_persisted_source_message_and_assistant_receipt(mocker):
+    receipt = confirmation.PreparedTurn(
+        reference=_REFERENCE, user_id="owner", tenant_id="tenant", message_index=3,
+        assistant_message_id=74, staged_at=datetime(2026, 12, 8, tzinfo=timezone.utc),
+        source_user_message_id=73,
+    )
+    execute = mocker.patch.object(confirmation, "run_blocking", return_value=receipt)
+    stop = mocker.patch.object(confirmation, "stop_run")
+
+    confirmed = await confirmation.confirm_conversation(_REFERENCE, _ACTOR)
+
+    assert confirmed is receipt
+    assert confirmed.source_user_message_id == 73 and confirmed.assistant_message_id == 74
+    execute.assert_awaited_once_with(
+        "agentos-confirm-prepared-turn", confirmation.confirm_admitted_turn, _REFERENCE, "owner", "tenant",
+        lane="control-io", owner="runtime",
+    )
+    stop.assert_not_awaited()

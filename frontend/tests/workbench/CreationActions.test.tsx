@@ -1,7 +1,8 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
+import { renderWithRouter as render } from "../renderWithRouter";
 import userEvent from "@testing-library/user-event";
 import { CreationActions } from "@/features/workbench/components/CreationActions";
 

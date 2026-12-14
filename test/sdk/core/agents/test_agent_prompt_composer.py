@@ -492,3 +492,19 @@ def test_scheduled_task_internal_tool_appears_in_the_allowed_inventory():
     assert "tool:search" in ids
     assert "system:automation_tool_policy" in ids
     assert "create_scheduled_task_proposal" in tools
+
+@pytest.mark.parametrize("language", ["zh", "en"])
+@pytest.mark.parametrize("role", ["manager", "managed"])
+def test_portable_prompt_bundle_defers_core_protocol_to_the_adapter(language, role):
+    bundle = AgentPromptBundle.from_resource(role=role, language=language, portable=True)
+    composer = AgentPromptComposer(bundle)
+    items = composer.compose_context_inputs(
+        prompt="Keep this business instruction", language=language, is_manager=role == "manager",
+        enable_planning=True, verification_enabled=True,
+    )
+    by_id = {item.id: item for item in items}
+    assert "Keep this business instruction" in by_id["system:duty"].content["text"]
+    assert ("system:manager_orchestration" in by_id) is (role == "manager")
+    assert not {"system:execution_flow", "system:code_norms", "system:final_answer_guidance",
+                "system:self_verification_guidance"}.intersection(by_id)
+    assert set(composer.portable_stage_templates()) == {f"{role}_agent"}

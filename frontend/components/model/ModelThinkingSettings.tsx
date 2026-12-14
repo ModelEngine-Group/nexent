@@ -3,9 +3,9 @@
 "use client";
 
 import { useEffect } from "react";
-import { Form, Select, Switch } from "antd";
+import { Form, Select, Switch, Tooltip } from "antd";
 import { parameterIsActive } from "@/lib/modelParameterLayers";
-import { ModelParameterField } from "./ModelParameterField";
+import { ModelParameterField, ThinkingDegreeHint } from "./ModelParameterField";
 import { useTranslation } from "react-i18next";
 import type {
   ModelParameterRule,
@@ -73,17 +73,18 @@ export function enabledThinkingEffort(
   const value =
     defaults.reasoning_effort ?? rule.fixed_value ?? rule.default_value;
   if (value !== undefined && value !== "none") return value;
-  return thinkingDegreePrefill(
-    { ...rule, default_value: undefined, fixed_value: undefined },
-    "effort"
+  const choices = Array.isArray(rule.schema.enum) ? rule.schema.enum : [];
+  return ["low", "minimal", "medium", "high", "xhigh", "max"].find((choice) =>
+    choices.includes(choice)
   );
 }
+
 export function detectThinkingMode(
   rules: ModelParameterRule[],
   values: Record<string, unknown>
 ): ThinkingDegreeMode {
-  if (values.reasoning_effort !== undefined) return "effort";
-  if (values.reasoning_budget_tokens !== undefined) return "budget_tokens";
+  if (values.reasoning_effort != null) return "effort";
+  if (values.reasoning_budget_tokens != null) return "budget_tokens";
   if (rules.some((rule) => rule.key === "reasoning_effort")) return "effort";
   if (rules.some((rule) => rule.key === "reasoning_budget_tokens"))
     return "budget_tokens";
@@ -122,7 +123,6 @@ export function ModelThinkingSettings({
   defaults = {},
   mode,
   pending = false,
-  outputLimit,
   prefillReady = true,
   declaredControlsOnly = false,
   reasoningSupported = false,
@@ -137,7 +137,6 @@ export function ModelThinkingSettings({
   defaults?: Record<string, unknown>;
   mode?: ThinkingDegreeMode;
   pending?: boolean;
-  outputLimit?: number | null;
   prefillReady?: boolean;
   declaredControlsOnly?: boolean;
   reasoningSupported?: boolean;
@@ -151,8 +150,22 @@ export function ModelThinkingSettings({
   const effective = { ...defaults, ...values };
   const state = thinkingDisplayState(rules, effective, reasoningSupported);
   const { toggle, enabled } = state;
+  const toggleLocked =
+    state.alwaysOn ||
+    (canDisable === false && enabled) ||
+    toggle?.editable === false ||
+    (declaredControlsOnly && !toggle && !state.offEffort) ||
+    state.offEffort?.editable === false ||
+    (!!state.offEffort &&
+      declaredControlsOnly &&
+      !state.offEffort.allowed_scopes.includes("conversation"));
+  const overrideMode = detectThinkingMode([], values);
   const selectedMode =
-    mode && mode !== "default" ? mode : detectThinkingMode(rules, effective);
+    mode && mode !== "default"
+      ? mode
+      : overrideMode === "default"
+        ? detectThinkingMode(rules, effective)
+        : overrideMode;
   const key =
     selectedMode === "effort" ? "reasoning_effort" : "reasoning_budget_tokens";
   const rule = rules.find((item) => item.key === key) ?? {
@@ -182,14 +195,6 @@ export function ModelThinkingSettings({
       declaredDegrees.some((item) => item.key === thinkingDegreeKeys[index]) ||
       (!declaredControlsOnly && !declaredDegrees.length && !state.alwaysOn)
   );
-  const currentValue = effective[key];
-  const prefill =
-    currentValue !== undefined
-      ? currentValue
-      : prefillReady
-        ? thinkingDegreePrefill(rule, selectedMode, outputLimit)
-        : (rule?.fixed_value ?? rule?.default_value);
-
   useEffect(() => {
     if (!prefillReady) return;
     if (
@@ -205,64 +210,61 @@ export function ModelThinkingSettings({
       onModeChange("effort");
       return;
     }
-    if (
-      enabled &&
-      modes.length > 0 &&
-      !pending &&
-      selectedMode !== "default" &&
-      currentValue === undefined &&
-      prefill !== undefined
-    )
-      onValueChange(key, prefill);
   }, [
     enabled,
     pending,
     selectedMode,
     toggle?.source?.ref,
-    key,
-    currentValue,
-    prefill,
-    onValueChange,
     onModeChange,
     prefillReady,
     declaredControlsOnly,
     state.alwaysOn,
-    modes.length,
   ]);
   return (
     <div
       className={
         layout === "panel"
-          ? "grid grid-cols-1 items-start gap-x-3 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)]"
+          ? "grid grid-cols-1 items-start gap-x-3 gap-y-1.5 pb-3 [&>.ant-form-item]:!mb-0 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)]"
           : "grid grid-cols-1 items-start gap-x-4 sm:grid-cols-3"
       }
     >
       <Form.Item label={t("modelProfile.thinkingToggle")}>
         <div className="flex min-h-8 items-center">
-          <Switch
-            aria-label={t("modelProfile.thinkingToggle")}
-            checked={enabled}
-            disabled={
-              state.alwaysOn ||
-              (canDisable === false && enabled) ||
-              pending ||
-              toggle?.editable === false ||
-              (declaredControlsOnly && !toggle && !state.offEffort) ||
-              state.offEffort?.editable === false ||
-              (!!state.offEffort &&
-                declaredControlsOnly &&
-                !state.offEffort.allowed_scopes.includes("conversation"))
+          <Tooltip
+            title={
+              toggleLocked &&
+              t(
+                enabled
+                  ? "modelProfile.thinkingLockedOn"
+                  : "modelProfile.thinkingLockedOff"
+              )
             }
-            onChange={(enabled) => {
-              if (state.offEffort) {
-                const value = enabled
-                  ? enabledThinkingEffort(state.offEffort, defaults)
-                  : "none";
-                if (value !== undefined)
-                  onValueChange("reasoning_effort", value);
-              } else onToggle(enabled);
-            }}
-          />
+            trigger={["hover", "focus"]}
+          >
+            <span
+              className={
+                toggleLocked
+                  ? "inline-flex cursor-not-allowed [&>button]:pointer-events-none"
+                  : "inline-flex"
+              }
+              tabIndex={toggleLocked ? 0 : undefined}
+            >
+              <Switch
+                aria-label={t("modelProfile.thinkingToggle")}
+                checked={enabled}
+                disabled={toggleLocked || pending}
+                onChange={(enabled) => {
+                  if (state.offEffort) {
+                    const value = enabled
+                      ? enabledThinkingEffort(state.offEffort, defaults)
+                      : "none";
+                    if (value !== undefined)
+                      onValueChange("reasoning_effort", value);
+                  } else onToggle(enabled);
+                }}
+              />
+            </span>
+          </Tooltip>
         </div>
       </Form.Item>
       {(enabled || !!state.offEffort) && modes.length > 0 && (
@@ -284,16 +286,26 @@ export function ModelThinkingSettings({
             </div>
           </Form.Item>
           {selectedMode !== "default" && (
-            <ModelParameterField
-              label={t("modelProfile.thinkingDegree")}
-              rule={rule}
-              values={{ [key]: prefill }}
-              pending={pending || fixed}
-              scope={declaredControlsOnly ? "conversation" : "outlet"}
-              hideReset
-              onChange={onValueChange}
-              onReset={(field) => onValueChange(field, undefined)}
-            />
+            <>
+              <ModelParameterField
+                label={t("modelProfile.thinkingDegree")}
+                rule={rule}
+                values={values}
+                fallbackValues={defaults}
+                pending={pending || fixed}
+                scope={declaredControlsOnly ? "conversation" : "outlet"}
+                hideThinkingHint={layout === "panel"}
+                onChange={onValueChange}
+                onReset={(field) => onValueChange(field, undefined)}
+              />
+              {layout === "panel" && (
+                <ThinkingDegreeHint
+                  rule={rule}
+                  value={effective[key]}
+                  className="sm:col-span-2 sm:col-start-2"
+                />
+              )}
+            </>
           )}
         </>
       )}
@@ -301,7 +313,7 @@ export function ModelThinkingSettings({
         !declaredControlsOnly &&
         !declaredDegrees.length &&
         !state.alwaysOn && (
-          <p className="col-span-full text-xs text-muted-foreground">
+          <p className="col-span-full pt-2 text-xs text-muted-foreground">
             {t("modelProfile.manualThinkingHint")}
           </p>
         )}

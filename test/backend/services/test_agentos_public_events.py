@@ -12,7 +12,7 @@ from starlette.responses import StreamingResponse
 from contracts.agentos import AgentResume, CompatibilityConversationRun
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from management.services.agent import agentos_events as public_events
-from management.services.agent import runtime_client
+from management.services.agent import prepared_turn, runtime_client
 
 
 CURSOR = AgentResume(conversation_id=42, run_id="a" * 32, after_event_id=f"{'a' * 32}:1")
@@ -91,6 +91,7 @@ async def test_prepared_native_clarification_keeps_the_persisted_unit_identity()
 
 @pytest.mark.asyncio
 async def test_native_cursor_resume_restores_tool_pairing_without_republishing_prefix(mocker):
+    mocker.patch.object(prepared_turn, "read_turn_metrics", return_value=True)
     mocker.patch.object(runtime_client, "NEXENT_AGENT_CORE", "jiuwen")
     source = response(
         observer(2, native("tool_result", 2, content="", local_call_id="call", result="found")),
@@ -172,6 +173,7 @@ async def test_interrupted_native_stream_keeps_derived_step_and_thinking_at_one_
 
 @pytest.mark.asyncio
 async def test_public_resume_adapts_only_prepared_frames_and_retains_the_cursor(mocker):
+    read_metrics = mocker.patch.object(prepared_turn, "read_turn_metrics", return_value=True)
     mocker.patch.object(runtime_client, "NEXENT_AGENT_CORE", "smolagents")
     legacy = b"event: stream_status\ndata: old\n\n"
     event = observer(2, {"type": "final_answer", "content": "answer"})
@@ -188,6 +190,7 @@ async def test_public_resume_adapts_only_prepared_frames_and_retains_the_cursor(
     )
     assert [call.args for call in resume.await_args_list] == [
         (CURSOR, "actor", "tenant")]
+    read_metrics.assert_called_once_with(CURSOR, "actor", "tenant")
 
 
 @pytest.mark.asyncio
@@ -500,3 +503,24 @@ async def test_background_recovers_only_matching_completed_run_after_lost_respon
     client.inspect_run.assert_awaited_once_with(
         AgentRunLookup(run_id=CURSOR.run_id, conversation_id=CURSOR.conversation_id), "actor", "tenant",
     )
+
+
+@pytest.mark.asyncio
+async def test_ready_summary_uses_legacy_card_status_before_model_output():
+    request = CURSOR.model_copy(update={"after_event_id": None})
+    summary = {"status": "ready", "display_id": "recovery:a", "display_scope": "run",
+               "summary": {"markdown": "Earlier messages"}}
+    source = response(
+        observer(1, {"type": "history_summary", "content": json.dumps(summary)}),
+        observer(2, {"type": "model_output_thinking", "content": "Answering"}),
+        observer(3, {"type": "history_summary", "content": json.dumps({**summary, "status": "idle"})}),
+        terminal(4, "failed"),
+    )
+
+    output = public_events.present_public_resume(source, request, "actor")
+    messages = [json.loads(line[6:]) for frame in [frame async for frame in output.body_iterator]
+                for line in frame.splitlines() if line.startswith(b"data: ")][:-1]
+
+    assert [item["type"] for item in messages] == ["history_summary", "model_output_thinking", "history_summary"]
+    assert json.loads(messages[0]["content"]) == {**summary, "status": "accepted", "provisional": True}
+    assert json.loads(messages[2]["content"])["status"] == "idle"

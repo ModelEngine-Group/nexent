@@ -10,6 +10,7 @@ import pytest
 
 from contracts.agentos import AgentRunReference
 from contracts.conversation import MessageSource
+from contracts.turn_metrics import PENDING_TURN_METRICS
 from management.services.agent import prepared_projection, prepared_turn
 from runtime.agentos import prepared_run
 from ..app.test_agentos_prepared_run import ACTOR, payload, runtime
@@ -79,7 +80,7 @@ async def test_execution_fact_gets_real_unit_index_and_commits_without_public_ss
 
     units = capture.persist.call_args.kwargs["message_units"]
     assert capture.persist.call_args.kwargs["assistant_message_id"] == 4242
-    assert [unit["type"] for unit in units] == ["execution_result", "final_answer"]
+    assert [unit["type"] for unit in units] == ["execution_result", "final_answer", PENDING_TURN_METRICS]
     fact = units[0]
     assert (fact["unit_index"], fact["invocation_id"], fact["tool_call_id"]) == (0, invocation, "actual-call")
     assert json.loads(fact["unit_content"]) == {"content": "<OUTPUT>masked *** result</OUTPUT>", "summary": "safe summary"}
@@ -87,6 +88,7 @@ async def test_execution_fact_gets_real_unit_index_and_commits_without_public_ss
     assert observed["key"].encode() not in b"".join(capture.frames)
     assert b"agentos_execution_fact" in b"".join(capture.frames)
     assert b"agentos_execution" not in public and b"masked *** result" not in public
+    assert PENDING_TURN_METRICS.encode() not in public
     assert b'"content":"done"' in public
     record = observed["record"]
     assert record.reference.endswith("/execution:1")
@@ -103,7 +105,9 @@ async def test_unregistered_or_repeated_execution_key_cannot_create_public_facts
 
     public = await capture.run(source)
 
-    assert [unit["type"] for unit in capture.persist.call_args.kwargs["message_units"]] == ["execution_result", "final_answer"]
+    assert [unit["type"] for unit in capture.persist.call_args.kwargs["message_units"]] == [
+        "execution_result", "final_answer", PENDING_TURN_METRICS,
+    ]
     assert b"unknown-key" not in b"".join(capture.frames)
     assert b"only once" not in public
 

@@ -328,5 +328,29 @@ def read_historical_context_in_session(
             **{key: value for key, value in summary_payload.items()
                if key not in {"structured_source_proofs", "execution_sources"}},
         }
-    return {"history_summary": summary_result, "conversation_turns": turns,
-            "current_user_message_index": before_message_index}
+    snapshot = {"history_summary": summary_result, "conversation_turns": turns,
+                "current_user_message_index": before_message_index}
+    if messages and turns:
+        previous = max(messages, key=lambda message: (message.message_index, message.message_id))
+        if (previous.message_role == "assistant" and previous.status == "completed"
+                and previous.message_id == turns[-1]["assistant_message_id"]):
+            pending = session.scalar(select(ConversationMessageUnit.unit_id).where(
+                ConversationMessageUnit.message_id == previous.message_id,
+                ConversationMessageUnit.conversation_id == conversation_id,
+                ConversationMessageUnit.unit_type == "history_summary_pending",
+                ConversationMessageUnit.unit_status == "completed",
+                ConversationMessageUnit.delete_flag == "N",
+            ).limit(1))
+            if pending is not None:
+                snapshot["pending_history_summary_message_id"] = previous.message_id
+    if summary_result and summary_result.get("display_in_next_turn") is True:
+        intervening_user = session.scalar(select(ConversationMessage.message_id).where(
+            ConversationMessage.conversation_id == conversation_id,
+            ConversationMessage.message_role == "user",
+            ConversationMessage.message_index > boundary_index,
+            ConversationMessage.message_index < before_message_index,
+            ConversationMessage.delete_flag == "N",
+        ).limit(1))
+        if intervening_user is None:
+            snapshot["display_previous_summary"] = True
+    return snapshot

@@ -8,7 +8,7 @@ import { SkillFileCard } from "@/app/newchat/ui/skill-file-card";
 vi.mock("@/components/common/markdownRenderer", () => ({
   MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div>,
 }));
-vi.mock("@/app/agents/components/capability/SkillCodePreview", () => ({
+vi.mock("@/components/skill/SkillCodePreview", () => ({
   SkillCodePreview: ({ code }: { code: string }) => <pre>{code}</pre>,
 }));
 

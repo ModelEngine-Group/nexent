@@ -149,7 +149,7 @@ describe("tenant cleanup schedule", () => {
       expect(screen.getByText("trajectory.scheduleTime")).toBeVisible()
     );
   });
-  it.each(["1", "30"])("saves boundary %s days", async (value) => {
+  it.each(["1", "365"])("saves boundary %s days", async (value) => {
     open();
     fireEvent.change(await screen.findByRole("spinbutton"), {
       target: { value },
@@ -164,7 +164,7 @@ describe("tenant cleanup schedule", () => {
       expect.any(AbortSignal)
     );
   });
-  it.each(["0", "31"])("blocks invalid %s days", async (value) => {
+  it.each(["0", "366"])("blocks invalid %s days", async (value) => {
     open();
     fireEvent.change(await screen.findByRole("spinbutton"), {
       target: { value },

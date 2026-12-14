@@ -158,7 +158,8 @@ def test_runtime_capture_has_no_periodic_maintenance(tmp_path, mocker):
 
 
 @pytest.mark.asyncio
-async def test_workers_register_maintenance_and_projections_in_ops_manager(mocker):
+@pytest.mark.parametrize("redis_url", [None, "redis://trajectory-test"], ids=["scan-only", "subscribed"])
+async def test_workers_register_maintenance_and_projections_in_ops_manager(mocker, redis_url):
     from ops.services.trajectory import lifecycle
 
     processor = Mock()
@@ -166,8 +167,10 @@ async def test_workers_register_maintenance_and_projections_in_ops_manager(mocke
     mocker.patch.object(
         lifecycle, "create_maintenance_processor", return_value=processor
     )
-    mocker.patch.object(lifecycle, "ExecutionRepository")
-    mocker.patch.object(lifecycle, "SummaryWorker", return_value=summary)
+    mocker.patch.object(lifecycle.config, "REDIS_BACKEND_URL", redis_url)
+    repository = mocker.patch.object(lifecycle, "ExecutionRepository").return_value
+    subscriber_factory = mocker.patch.object(lifecycle, "PublicationSubscriber")
+    summary_factory = mocker.patch.object(lifecycle, "SummaryWorker", return_value=summary)
     mocker.patch.object(lifecycle, "StatisticsWorker", return_value=statistics)
     manager = Mock(run=AsyncMock())
     manager.register_service.side_effect = [
@@ -176,6 +179,13 @@ async def test_workers_register_maintenance_and_projections_in_ops_manager(mocke
     ]
     workers = lifecycle.TrajectoryWorkers()
     workers.start(manager)
+    if redis_url is None:
+        subscriber_factory.assert_not_called()
+        subscriber = None
+    else:
+        subscriber_factory.assert_called_once_with(redis_url)
+        subscriber = subscriber_factory.return_value
+    summary_factory.assert_called_once_with(processor.store, repository, subscriber=subscriber)
     processor.start.assert_called_once()
     assert processor.start.call_args.args[0] is manager
     specs = [call.args[0] for call in manager.register_service.call_args_list]

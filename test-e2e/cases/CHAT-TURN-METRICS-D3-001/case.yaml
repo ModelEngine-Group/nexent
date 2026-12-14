@@ -1,0 +1,72 @@
+{
+  "schema_version": "1.0",
+  "stage": "D3",
+  "module": "CHAT-MESSAGE",
+  "case": {
+    "case_id": "CHAT-TURN-METRICS-D3-001",
+    "feature_id": "CHAT-TURN-METRICS",
+    "requirement_ids": [
+      "CHAT-TURN-METRICS-20261207"
+    ],
+    "business_rule_ids": [
+      "CHAT-TURN-METRICS-RULE-001"
+    ],
+    "title": "Conversation turn metrics runtime and provider coverage",
+    "type": "AGENT-IT",
+    "priority": "P1",
+    "status": "active",
+    "automation": "automated",
+    "objective": "Each reported physical attempt contributes once; unknown usage stays unknown, embedding is excluded and actual compaction and context use remain separate.",
+    "preconditions": [
+      "Use an isolated authorized conversation and a controlled provider or browser fixture."
+    ],
+    "test_data": {
+      "profile": "mock"
+    },
+    "steps": [
+      {
+        "order": 1,
+        "action": "Execute both available root cores through a controlled provider, including delegation, summary, retries, missing usage, and embedding.",
+        "expected": "Each reported physical attempt contributes once; unknown usage stays unknown, embedding is excluded and actual compaction and context use remain separate."
+      }
+    ],
+    "expected_results": [
+      "Each reported physical attempt contributes once; unknown usage stays unknown, embedding is excluded and actual compaction and context use remain separate."
+    ],
+    "forbidden_side_effects": [
+      "No duplicate or cross-run metrics and no invented missing data."
+    ],
+    "integration_boundary": [
+      "Both product cores, model protocol and persisted conversation projection"
+    ],
+    "observations": [
+      "Physical provider requests and saved metrics"
+    ],
+    "cleanup": [
+      "Release only the owned provider and conversation resources."
+    ],
+    "acceptance": [
+      {
+        "id": "AC-01",
+        "description": "Each reported physical attempt contributes once; unknown usage stays unknown, embedding is excluded and actual compaction and context use remain separate.",
+        "steps": [
+          1
+        ],
+        "expected_results": [
+          1
+        ],
+        "forbidden_side_effects": [
+          1
+        ]
+      }
+    ],
+    "execution": {
+      "profiles": [
+        {
+          "name": "mock",
+          "required_services": []
+        }
+      ]
+    }
+  }
+}

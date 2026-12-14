@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Check persisted Gateway and Web logs and rotation in both Docker deployments."""
+"""Check persistent log mounts and rotation settings in both Compose deployments."""
 
 import json
 import os
@@ -78,7 +78,6 @@ def test_rendered_application_log_configuration(tmp_path, compose_filename, comp
             },
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15, check=False,
         )
-
     assert not directory.exists()
     assert result.returncode == 0, result.stderr
     service = json.loads(result.stdout)["services"][f"nexent-{component}"]
@@ -88,11 +87,17 @@ def test_rendered_application_log_configuration(tmp_path, compose_filename, comp
     assert mount["type"] == "bind"
     assert mount["source"] == str(root_dir / "logs")
     assert not mount.get("read_only", False)
-    log_dir = service["environment"].get(f"{component.upper()}_LOG_DIR")
-    assert log_dir == f"{LOG_ROOT}/{component}"
+    log_dir = f"{LOG_ROOT}/{component}"
+    if component == "gateway":
+        assert service["environment"].get("GATEWAY_LOG_DIR") == log_dir
+    else:
+        assert "WEB_LOG_DIR" not in service["environment"]
     assert service["logging"] == CONSOLE_POLICY
-    file_rotation = {name: service["environment"].get(name) for name in FILE_ROTATION_DEFAULTS}
-    assert file_rotation == (FILE_ROTATION_DEFAULTS | rotation_overrides)
+    expected_rotation = FILE_ROTATION_DEFAULTS | rotation_overrides
+    file_rotation = {
+        name: value for name, value in service["environment"].items() if name in FILE_ROTATION_DEFAULTS
+    }
+    assert file_rotation == expected_rotation
     variant = compose_filename.removesuffix(".yml").replace(".", "-")
     profile = "overrides" if rotation_overrides else "defaults"
     write_case_evidence(f"app-log-persistence-{variant}-{component}-{profile}", {

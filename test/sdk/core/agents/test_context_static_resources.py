@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """D1 contracts for SDK-owned static context prose."""
 
 import pytest
@@ -63,6 +65,6 @@ def test_ut_sdk_fps_015_runtime_policies_are_localized(language):
 
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_ut_sdk_fps_017_role_resources_do_not_restore_legacy_memory_guidance(language):
+    assert "memory_guidance" not in load_prompt(language, "agent/common_system")["system_sections"]
     for role in ("agent_manager", "agent_worker"):
-        sections = load_prompt(language, f"agent/{role}")["system_sections"]
-        assert "memory_guidance" not in sections
+        assert "system_sections" not in load_prompt(language, f"agent/{role}")

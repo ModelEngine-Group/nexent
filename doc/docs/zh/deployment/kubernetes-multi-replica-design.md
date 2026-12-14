@@ -189,7 +189,7 @@
 第一阶段不启用 autoscaling/HPA，也不引入 PDB、topology spread、affinity、nodeSelector、tolerations 等调度增强项。`web`、`config`、`runtime` 和 `northbound` chart 只保留最小手工多副本配置：
 
 - `replicaCount`
-- `strategy`
+- Web 固定使用 `Recreate`。其他服务按各自 chart 配置 `strategy`。
 
 涉及 chart：
 
@@ -202,7 +202,14 @@
 
 - `templates/deployment.yaml`
 
-最小配置示例：
+Web 在父 chart 中配置副本数：
+
+```yaml
+nexent-web:
+  replicaCount: 2
+```
+
+以下为采用滚动更新的服务的子 chart 配置示例：
 
 ```yaml
 replicaCount: 2
@@ -218,7 +225,7 @@ strategy:
 
 - 默认仍然 `replicaCount: 1`，避免破坏现有安装。
 - 生产示例 values 中仅 `nexent-web`、`nexent-config`、`nexent-runtime` 和 `nexent-northbound` 配置 `replicaCount: 2`。
-- `web`、`config`、`runtime` 和 `northbound` Deployment 渲染出上述 RollingUpdate 策略。
+- Web Deployment 渲染出 `Recreate`。同一时间所有 Web 副本使用相同的镜像、协议和路径前缀。其他服务的更新策略单独验证。
 - 第一阶段不渲染 `HorizontalPodAutoscaler`，也不新增 `autoscaling.*` values；自动扩缩容作为二期能力单独设计。
 - 第一阶段不新增 PDB、topology spread、affinity、nodeSelector、tolerations；这些调度增强项如有需要放到后续生产增强阶段。
 
@@ -226,15 +233,15 @@ strategy:
 
 确认并补充 `global.sharedStorage.mode` 的生产使用说明：
 
-- `local`: 当前默认，单节点/开发使用，保留 `hostPath`。
-- `dynamic`: 使用 StorageClass 动态创建 PVC。
+- `local`: 单节点开发环境使用 `hostPath`。
+- `dynamic`: 新部署的默认模式，使用 StorageClass 动态创建 PVC。
 - `existing`: 使用用户提供的 PVC。
 
 第一阶段要求：
 
 - `config`、`runtime` 和 `northbound` 多副本生产示例必须使用 `existing` 或 `dynamic`。
 - 如果 `config`、`runtime` 或 `northbound` 副本数大于 1 且共享 PVC access mode 不是 `ReadWriteMany`，安装文档必须给出明显 warning；Helm 模板阻断可作为后续增强。
-- `local + ReadWriteOnce` 文档标注为不支持跨节点多副本；如果只在单节点开发环境验证，可以保留当前默认值。
+- `local` 的日志目录在节点上，各 Pod 必须位于同一节点。多节点 Web 部署使用支持实际跨节点读写的共享文件系统。
 
 需要修改：
 
@@ -583,24 +590,18 @@ Redis channel：
 
 现状：
 
-- `frontend/server.js` 将 `/api/agent/run`、`/api/agent/stop`、`/api/conversation/`、`/api/share/`、`/api/memory/`、`/api/file/storage` 等代理到 runtime。
-- `/api/voice/` WebSocket upgrade 代理到 runtime。
-- 其他 `/api` 代理到 config。
-- `nexent-web` 不挂载共享 PVC，主要状态来自浏览器 cookie、后端服务和对象存储。
+- Nginx 提供 Vite 构建的静态页面，将浏览器 API 和语音 WebSocket 转给 Gateway。Gateway 校验会话，并按登记的路由选择 Management、Runtime 或 Ops。
+- Web 的会话由 Gateway 校验。所有 Web 副本通过 Gateway 访问同一 Management，由 Management 读写项目品牌文件。
+- 每个 Web Pod 将日志卷的 `web/<Pod UID>/` 挂到容器的 `/mnt/nexent-data/logs/web`。访问、错误和 crond 日志及各自的归档、轮转状态均由该 Pod 独占。轮转只需通知本 Pod 的 Nginx 重新打开文件。跨节点部署要求日志卷支持实际的多节点读写，本地卷仅限单节点。
 
-第一阶段改造：
+多副本部署的第一阶段改造包括以下工作。
 
-- 为 `nexent-web` Deployment 增加最小 RollingUpdate 策略。
-- 确认 Node proxy 对 SSE 不 buffer。
-- 增加代理超时配置，避免长时间 agent run 被 web 层中断。
-- Web Pod 重启或滚动更新导致 SSE 断开时，前端应能重新连接；恢复语义由 runtime Redis stream/DB 兜底。
-- Web 不保存关键服务端状态，不要求 sticky session。
+- 同版本、同配置可运行多个固定 Web 副本。Pod 模板更新使用 `Recreate`，先终止所有旧 Pod，待新 Pod 就绪后恢复入口，期间页面和 API 不可用，已有长连接会断开。若滚动切换协议，Service 可能把请求发到使用另一种协议的 Pod。即便协议相同，不同镜像也可能缺少对方页面引用的带哈希静态资源。
+- Nginx 关闭代理响应缓冲，流式接口可逐段返回。根据上游最长空闲时间设置 `PROXY_TIMEOUT_MS` 和 `SSE_PROXY_TIMEOUT_MS`。
+- Web Pod 重启导致 SSE 断开后，验证客户端能重新连接，并通过 Runtime 的 Redis 流或数据库恢复会话。
+- 验证浏览器在不同 Web 副本间切换后仍能使用原会话，无需启用粘性会话。
 
-建议配置：
-
-- `PROXY_TIMEOUT_MS`
-- `PROXY_WS_TIMEOUT_MS`
-- `SSE_PROXY_TIMEOUT_MS`
+**验收进度。** `DEPLOY-WEB-STATIC-D5-001` 已用两个本地 Nginx 容器验证并发轮转和替换后的历史读取。真实 Kubernetes Pod 替换及跨节点 RWX 日志读写仍待实测。双 Web 的品牌并发保存、跨实例会话和 HTTP/SSE/WebSocket 由 `NEXENT-WEB-CONFIG-D3-001` 跟踪，当前为 `blocked`，仍缺固定脚本、执行绑定和隔离环境准备。
 
 Ingress：
 
@@ -676,7 +677,7 @@ Web 主要影响：
 
 - 多个 Web Pod 会增加到 runtime/config Service 的并发代理连接数。
 - SSE/WebSocket 长连接会占用 Web Pod 连接和内存资源。
-- Web Pod 滚动更新会断开该 Pod 上的长连接，依赖前端重连和 runtime resume 保证体验。
+- Web 更新会断开全部长连接，需在新 Pod 就绪后验证前端重连和 Runtime 会话恢复。
 
 Config 主要影响：
 
@@ -721,7 +722,7 @@ Northbound 主要影响：
 1. 发布 web/config Helm 策略、config 迁移并发保护、runtime/northbound Redis 状态改造代码，但 `replicaCount` 仍保持 1。
 2. 单副本下验证 Web 代理、config CRUD、config migration、agent run、SSE resume、stop、preprocess cancel、northbound 幂等、northbound 限流。
 3. 确认生产环境 Redis 可用，且 config/runtime/northbound 使用的共享存储不是跨节点 `local + ReadWriteOnce`。
-4. 开启 `nexent-web` 多副本，设置 `replicaCount: 2` 和 RollingUpdate 策略，验证登录、页面访问、SSE/WebSocket 代理。
+4. 为 `nexent-web` 设置 `replicaCount: 2`，验证两个副本的登录、页面、SSE/WebSocket 代理和各自的日志轮转。
 5. 开启 `nexent-config` 多副本，设置 `replicaCount: 2` 和 RollingUpdate 策略，验证迁移互斥、配置写入、单副本 MCP refresh。
 6. 开启 `nexent-northbound` 多副本，设置 `replicaCount: 2` 和 RollingUpdate 策略。
 7. 开启 `nexent-runtime` 多副本，设置 `replicaCount: 2` 和 RollingUpdate 策略。
@@ -742,8 +743,8 @@ Northbound 主要影响：
 
 | 模块 | 工作内容 | 预估 |
 | --- | --- | --- |
-| Helm 多副本模板 | web/config/runtime/northbound 手工 replicaCount、RollingUpdate、生产存储限制说明 | 2-3 人日 |
-| Web 多副本 | 代理超时、SSE/WebSocket 不 buffer、滚动更新断连恢复验证 | 1-2 人日 |
+| Helm 多副本模板 | 手工 replicaCount、各服务更新策略及生产存储限制 | 2-3 人日 |
+| Web 多副本 | 代理超时、流式响应、各 Pod 日志轮转及维护后重新连接 | 1-2 人日 |
 | Config 多副本 | 启动迁移互斥、共享存储写入确认、MCP 单副本刷新兼容 | 3-5 人日 |
 | Runtime 分布式状态 | Redis stream、run owner、cancel、resume、stop、TTL | 8-12 人日 |
 | Northbound 分布式控制 | Redis 幂等、限流、异常降级策略 | 2-3 人日 |
@@ -843,7 +844,7 @@ Northbound 主要影响：
 
 - stop 请求跨 Pod 生效小于 2 秒。
 - SSE resume 在 Redis 状态未过期时成功率 100%。
-- web 滚动更新期间长连接可重连，普通页面/API 可用。
+- Web 更新期间先关闭旧入口；新 Pod 就绪后页面和 API 恢复，客户端可重新建立长连接。
 - config 滚动更新期间普通 API 可用，迁移不会并发失败。
 - northbound 幂等键并发抢占成功率符合预期，重复执行次数为 0。
 - 滚动更新期间普通 API 错误率不超过预设阈值。
@@ -924,7 +925,7 @@ Pod 被删除时，正在运行的 agent 无法真正从中间继续推理，只
 内容：
 
 - 为 `nexent-web`、`nexent-config`、`nexent-runtime` 和 `nexent-northbound` 新增 Helm 最小多副本字段。
-- 为 web/config/runtime/northbound Deployment 增加 RollingUpdate 策略配置。
+- Web 使用 `Recreate`。其他 Deployment 的更新策略按各自设计配置。
 - 新增四个服务的多副本文档和 values 示例。
 - 明确内置状态组件、mcp、data-process 第一阶段保持单副本。
 - 新增 `backend/services/runtime_state_service.py` 基础封装。
@@ -933,7 +934,7 @@ Pod 被删除时，正在运行的 agent 无法真正从中间继续推理，只
 
 - 单副本行为不变。
 - web/config/runtime/northbound 可渲染多副本 manifests。
-- 生产示例只包含这四个服务的 `replicaCount: 2` 和 RollingUpdate 策略。
+- 生产示例中这四个服务的目标副本数为 2，Web 保留 `Recreate`。
 
 预估：3-4 人日。
 
@@ -942,7 +943,7 @@ Pod 被删除时，正在运行的 agent 无法真正从中间继续推理，只
 内容：
 
 - Web proxy SSE/WebSocket timeout 和不 buffer 确认。
-- Web 滚动更新断线重连验证。
+- 验证 Web 重建后页面恢复和长连接重连。
 - Config 启动迁移拆 Job 或加数据库锁。
 - Config 多 Pod 下配置读写一致性验证。
 - Config 到单副本 MCP 的 refresh 兼容验证。
@@ -995,7 +996,7 @@ Pod 被删除时，正在运行的 agent 无法真正从中间继续推理，只
 验收：
 
 - web/config/runtime/northbound 多副本部署完成全链路 smoke test。
-- 滚动更新期间核心功能可用。
+- 对采用滚动更新的服务检查更新期间的可用性。Web 在维护窗口结束后恢复服务。
 
 预估：5-8 人日。
 
@@ -1008,7 +1009,7 @@ Pod 被删除时，正在运行的 agent 无法真正从中间继续推理，只
 - Redis 运行状态服务。
 - Runtime SSE/resume/stop 分布式化。
 - Northbound 分布式幂等与限流。
-- Web/config/runtime/northbound Helm 手工多副本 values 示例和 RollingUpdate 策略配置。
+- 各服务的 Helm 固定副本数示例和对应更新策略。
 
 文档交付：
 

@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: JIUWEN-RUNTIME-METADATA-20261207
+  change_type: bugfix
+  bug_id: JIUWEN-RUNTIME-METADATA-20261207
+  title: Restore business metadata in Jiuwen chat
+  description: Reuse the existing user-message metadata renderer in the Jiuwen model context.
+  observed_behavior: Jiuwen drops the request metadata snapshot while assembling the current user message.
+  expected_behavior: The current user message exposes filtered business metadata for tool argument selection.
+    Reserved MCP headers remain scoped to the configured endpoint.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: Existing resource round trips prove MCP arguments and hidden caller identity but supply no chat metadata.
+  feature_contract_changed: false
+  affected_features:
+    existing: [JIUWEN-RESOURCES]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [JIUWEN-RESOURCES-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Render ordinary fields on the current message under either context policy.
+    - Filter reserved fields recursively and preserve the source snapshot.
+    - Clear the rendered fragment when the snapshot is empty.
+    reason: Isolate the Jiuwen context regression while keeping the shared Smolagents rendering contract covered.
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_context.py::test_runtime_metadata_is_scoped_to_the_current_model_message
+    - test/sdk/core/agents/test_core_agent.py::test_run_with_metadata_injects_untrusted_metadata_block
+  notes: Extends the existing Jiuwen resource and Northbound MCP header specifications.
+    The D3 fixture owns both loopback MCP endpoints and the model endpoint and releases them with the run.

@@ -11,6 +11,7 @@ from starlette.responses import StreamingResponse
 from contracts.agentos import EVENT_ID_PATTERN, REPLAY_COUNT_HEADER, AgentResume
 from contracts.constants.constants import LANGUAGE, SAFE_AGENT_STREAM_ERROR_MESSAGE, STREAM_STATUS_EVENT
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
+from contracts.turn_metrics import PENDING_TURN_METRICS, TURN_METRICS
 from infrastructure.agent_output.artifacts import is_run_output_object
 from infrastructure.agent_output.stream import AssistantMessageProjection, ClosingStreamingResponse
 from infrastructure.agent_output.nexent_output import NexentOutputAdapter
@@ -80,7 +81,7 @@ async def _present_observer(data, request, user_id, sign_outputs):
     payload = json.loads(data[6:])
     if not isinstance(payload, dict) or payload.get("type") == "skill_artifact":
         raise ValueError("Unsupported AgentOS observer data")
-    if payload.get("type") == "execution_result":
+    if payload.get("type") in {"execution_result", PENDING_TURN_METRICS}:
         return None, False
     if payload.get("type") != "file_artifact":
         return data, payload.get("type") == "error"
@@ -104,6 +105,11 @@ def knowledge_scope_event_content(resolved) -> dict:
                 "disabled": resolved.aidp_disabled,
                 "kds_ids": resolved.aidp_kds_ids,
                 "display_names": resolved.aidp_display_names,
+                **(
+                    {"metadata_filter": resolved.aidp_metadata_filter}
+                    if resolved.aidp_metadata_filter.get("enabled")
+                    else {}
+                ),
             },
         },
         "warnings": resolved.warnings,
@@ -122,6 +128,19 @@ def debug_preparation_events(prepared) -> list[dict]:
     if prepared.knowledge is not None:
         events.append({"type": "knowledge_scope_resolved", "content": knowledge_scope_event_content(prepared.knowledge)})
     return events
+
+
+def _public_summary_event(event):
+    """Translate an uncommitted summary into the established card display status."""
+    if event.get("type") != "history_summary":
+        return event
+    try:
+        summary = json.loads(event.get("content", ""))
+    except (TypeError, ValueError):
+        return event
+    if not isinstance(summary, dict) or summary.get("status") != "ready":
+        return event
+    return {**event, "content": json.dumps({**summary, "status": "accepted", "provisional": True}, ensure_ascii=False)}
 
 
 def present_ephemeral_stream(
@@ -145,7 +164,9 @@ def present_ephemeral_stream(
                     continue
                 try:
                     event = json.loads(frame[6:])
-                    if not isinstance(event, dict) or event.get("type") in {"skill_artifact", "execution_result"}:
+                    if not isinstance(event, dict) or event.get("type") in {
+                        "skill_artifact", "execution_result", PENDING_TURN_METRICS,
+                    }:
                         continue
                     if event.get("type") == "file_artifact":
                         for output in _output_artifacts(event.get("content"), user_id, run_id):
@@ -154,7 +175,8 @@ def present_ephemeral_stream(
                 except (TypeError, ValueError):
                     continue
                 for projected in native_output.push(event):
-                    yield frame + b"\n\n" if projected is event else _public_sse(projected)
+                    public = _public_summary_event(projected)
+                    yield frame + b"\n\n" if public is event else _public_sse(public)
 
         for projected in native_output.close():
             yield _public_sse(projected)
@@ -331,8 +353,8 @@ def _project_observer(data, native_output):
     payload = json.loads(data[6:])
     if not isinstance(payload, dict):
         raise ValueError("Invalid AgentOS observer data")
-    return [(data if event is payload else _public_sse(event)[:-2], event)
-            for event in native_output.push(payload)]
+    events = (_public_summary_event(event) for event in native_output.push(payload))
+    return [(data if event is payload else _public_sse(event)[:-2], event) for event in events]
 
 
 def _public_group(data, cursor=None):
@@ -400,6 +422,9 @@ def present_public_resume(
                             status = None
                         confirmed = await on_terminal() if on_terminal is not None else None
                         terminal_seen = status in {"completed", "failed", "stopped"}
+                        if isinstance(confirmed, dict):
+                            yield _public_sse({"type": TURN_METRICS, "content": confirmed})
+                            confirmed = True
                         close_status = status if terminal_seen and (on_terminal is None or confirmed is True) else "failed"
                         projected = [(_public_sse(event)[:-2], event) for event in native_output.close(close_status)]
                         rendered = await render(projected)

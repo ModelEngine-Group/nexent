@@ -43,7 +43,7 @@ case:
     action: 执行最小真实 Smoke：登录→真实 LLM Chat；如本用例涉及 KB 再执行一次真实 Embedding 检索。
     expected: 基础 Journey 可跑。
   - order: 7
-    action: 检查持久化数据和 schema version，确认重启/升级不会丢数据；并核对 project-config 遗留迁移（nexent-web 内 modelengine-logo/locales）在全新安装中被保留或由镜像默认值接管。
+    action: 检查持久化数据和 schema version，确认重启/升级不会丢数据。
     expected: 基础 Journey 可跑。
   - order: 8
     action: 保存安装日志、容器/Pod状态、migration输出和Smoke结果到当次 run 目录。

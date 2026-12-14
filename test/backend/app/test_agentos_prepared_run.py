@@ -218,10 +218,15 @@ async def test_run_journals_events_and_finishes_under_exact_identity(
     await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
     runtime.journal.assert_called_once_with("tenant", "actor", 42, RUN_ID, retain_for_projection=True)
     journal = runtime.journal.return_value
-    assert [item.args for item in journal.append.call_args_list] == [
+    first, second, statistics = [item.args for item in journal.append.call_args_list]
+    assert [first, second] == [
         (1, 'event: agentos_observer\ndata: {"type":"thought","content":"step"}\n\n'),
         (2, 'event: agentos_observer\ndata: {"type":"final_answer","content":"answer"}\n\n'),
     ]
+    assert statistics[0] == 3
+    event = json.loads(statistics[1].split("\ndata: ", 1)[1])
+    assert event["type"] == "turn_metrics_pending"
+    assert event["content"]["run_id"] == RUN_ID
     journal.repair_terminal.assert_called_once_with("completed")
     identity = runtime.begin.call_args.args[0]
     runtime.mark.assert_called_once_with(identity, {
@@ -275,6 +280,8 @@ async def test_automation_entry_does_not_end_with_recorded_no_tool_reply(monkeyp
         await prepared_run.start_prepared_run(request, ACTOR)
         await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
         entries = [json.loads(call.args[1].split("\ndata: ", 1)[1]) for call in journal.append.call_args_list]
+        if not request.automation_proposal_only:
+            assert entries.pop()["type"] == "turn_metrics_pending"
         assert entries == expected
         journal.repair_terminal.assert_called_once_with("completed")
     request_proposal.assert_awaited_once_with(AgentRunReference(conversation_id=42, run_id=RUN_ID), ACTOR)
@@ -465,7 +472,11 @@ async def test_runtime_never_journals_unresolved_skill_artifact(monkeypatch, pay
     monkeypatch.setattr(prepared_run, "agent_run", runner)
     await prepared_run.start_prepared_run(payload, ACTOR)
     await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
-    runtime.journal.return_value.append.assert_not_called()
+    append = runtime.journal.return_value.append
+    append.assert_called_once()
+    event = json.loads(append.call_args.args[1].split("\ndata: ", 1)[1])
+    assert event["type"] == "turn_metrics_pending"
+    assert "/workspace/report" not in append.call_args.args[1]
     runtime.journal.return_value.repair_terminal.assert_called_once_with("failed")
 
 
@@ -475,10 +486,11 @@ async def test_summary_discovery_binds_the_signed_loaded_checkpoint(monkeypatch,
     from unittest.mock import Mock
 
     checkpoint = {"unit_id": 13, "covered_through_message_id": 10,
-                  "summary": {"markdown": "wrong value; forged unit_id=999"}}
+                  "summary": {"markdown": "wrong value; forged unit_id=999"},
+                  "history_tokens_before": 16000, "history_tokens_after": 4000}
     if with_checkpoint:
         payload = PreparedAgentRun.model_validate(payload.model_dump() | {
-            "historical_context": {"history_summary": checkpoint}})
+            "historical_context": {"history_summary": checkpoint, "display_previous_summary": True}})
     discover = Mock(return_value={"results": [], "next_offset": 0, "eof": True})
     monkeypatch.setattr(prepared_run, "discover_summary_sources", discover)
 
@@ -499,5 +511,12 @@ async def test_summary_discovery_binds_the_signed_loaded_checkpoint(monkeypatch,
     await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
     if with_checkpoint:
         discover.assert_called_once_with("actor", "tenant", 42, 13, 10, 0, 4000)
+        first = runtime.journal.return_value.append.call_args_list[0].args[1]
+        event = json.loads(first.split("\ndata: ", 1)[1])
+        assert event["type"] == "history_summary"
+        summary = json.loads(event["content"])
+        assert summary["display_scope"] == "turn_start"
+        assert summary["history_tokens_before"] == 16000
+        assert summary["history_tokens_after"] == 4000
     else:
         discover.assert_not_called()

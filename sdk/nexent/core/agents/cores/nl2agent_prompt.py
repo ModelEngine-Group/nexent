@@ -41,11 +41,14 @@ def nl2agent_protocol(
     if not isinstance(names, dict):
         return None
 
-    template = load_prompt("zh" if language == "zh" else "en", "core/nl2agent")
+    language = "zh" if language == "zh" else "en"
+    core = "jiuwen" if mode == "native" else mode
+    template = load_prompt(language, f"cores/{core}/nl2agent")
     if mode == "native":
         sections = (template["native"], render_prompt_text(template["native_examples"], names))
     else:
-        sections = (template["text"], template[f"{mode}_final"], render_prompt_text(template["text_examples"], names))
+        shared = load_prompt(language, "cores/shared/nl2agent")
+        sections = (shared["text"], template[f"{mode}_final"], render_prompt_text(shared["text_examples"], names))
     return ContextItemInput(
         id="system:nl2agent_protocol",
         type=ContextItemType.SYSTEM,

@@ -83,3 +83,5 @@ def test_ut_be_fps_003_sdk_package_data_covers_yaml_resources():
     patterns = config["tool"]["setuptools"]["package-data"]["nexent.core.prompts"]
     assert "zh/*/*.yaml" in patterns
     assert "en/*/*.yaml" in patterns
+    assert "zh/cores/*/*.yaml" in patterns
+    assert "en/cores/*/*.yaml" in patterns

@@ -74,4 +74,4 @@ backend/.venv/bin/python -m pytest test/sdk/core/agents/test_clarification_proto
 backend/.venv/bin/python -m pytest test/backend/database/test_conversation_history_stopped.py test/backend/app/test_agent_legacy_fields.py -q
 ```
 
-在 frontend 目录中可执行 `node --experimental-strip-types --test tests/humanClarification.test.ts tests/ordinarySend.test.ts tests/reasoningAccumulator.test.ts`、`npm run type-check` 和 `npm run build`。浏览器测试需先以 `pnpm exec next dev --hostname 127.0.0.1 --port 3100` 启动页面，再执行 `pnpm exec playwright test e2e/clarification-message.spec.ts --workers=1`；测试使用本机 Chrome，并拦截业务 API，避免写入实际服务。
+在 frontend 目录中可执行 `node --experimental-strip-types --test tests/humanClarification.test.ts tests/ordinarySend.test.ts tests/reasoningAccumulator.test.ts`、`npm run type-check` 和 `npm run build`。浏览器测试需先以 `npm run dev -- --host 127.0.0.1 --port 3100` 启动页面，再执行 `npx playwright test e2e/clarification-message.spec.ts --workers=1`；测试使用本机 Chrome，并拦截业务 API，避免写入实际服务。

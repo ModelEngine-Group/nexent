@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID
 
+from .trajectory_bodies import BLOCK_ID, compact_request, prune_blocks, write_blocks
 from .trajectory_io import (
     Directory,
     TrajectoryConflict,
@@ -112,10 +113,10 @@ class TrajectoryFileStore:
         if initialize_storage:
             self.provision(self.root, storage_mode=self.storage_mode)
 
-    def notify(self, identity):
+    def notify(self, identity, trajectory_id):
         if self.on_publish is not None:
             try:
-                self.on_publish(identity)
+                self.on_publish(identity, trajectory_id)
             except Exception:  # noqa: BLE001 - A failed wakeup is repaired by periodic reconciliation.
                 logger.warning("trajectory.summary_notification_deferred", exc_info=False)
 
@@ -239,6 +240,11 @@ class TrajectoryFileStore:
                     or run["business_status"] not in {"running", "completed", "failed", "cancelled", "interrupted"}
                 ):
                     raise TrajectoryCorrupt("Trajectory execution confirmation is invalid")
+                blocks = run.get("body_blocks", [])
+                if not isinstance(blocks, list) or any(
+                    not isinstance(key, str) or not BLOCK_ID.fullmatch(key) for key in blocks
+                ):
+                    raise TrajectoryCorrupt("Invalid trajectory body block index")
             except (KeyError, TypeError, ValueError) as error:
                 raise TrajectoryCorrupt("Trajectory execution metadata is invalid") from error
 
@@ -452,6 +458,7 @@ class TrajectoryFileStore:
                     logger.warning("trajectory.orphan_cleanup_deferred", exc_info=False)
             if removed:
                 os.fsync(directory.fd)
+            prune_blocks(directory, meta["runs"], deadline=time.monotonic() + 0.05)
         return removed
 
     @staticmethod
@@ -503,7 +510,7 @@ class TrajectoryFileStore:
                     self._publish(meta, run, "interrupted", run["last_durable_at"] or run["started_at"])
                     self._save_manifest(directory, meta)
 
-        self.notify(identity)
+        self.notify(identity, trajectory_id)
 
     def _publish(self, meta, run, status, finished_at):
         if run["cleanup_reason"] or run["capture_state"] in {"expired", "corrupt"}:
@@ -532,7 +539,6 @@ class TrajectoryFileStore:
         delete_limit=100,
         lock_held=False,
         deadline=None,
-        force_reason=None,
         scheduled=False,
     ):
         """Clean bounded batches without waiting for a session or execution lock."""
@@ -548,10 +554,11 @@ class TrajectoryFileStore:
         ):
             try:
                 self._cleanup_runs(
-                    identity, result, before_days=before_days, now=now,
+                    identity, result, now=now,
                     cutoff=cutoff_at or now - timedelta(days=days), after_turn=after_turn,
                     scan_limit=min(1000, scan_limit), delete_limit=min(100, delete_limit),
-                    deadline=deadline, force_reason=force_reason, scheduled=scheduled,
+                    deadline=deadline,
+                    cleanup_reason="manual" if before_days is not None and not scheduled else "retention",
                 )
             except TrajectoryConflict as error:
                 if "locked" not in str(error):
@@ -563,8 +570,8 @@ class TrajectoryFileStore:
         return result
 
     def _cleanup_runs(
-        self, identity, result, *, before_days, now, cutoff, after_turn,
-        scan_limit, delete_limit, deadline, force_reason, scheduled,
+        self, identity, result, *, now, cutoff, after_turn,
+        scan_limit, delete_limit, deadline, cleanup_reason,
     ):
         def exhausted():
             return deadline is not None and time.monotonic() >= deadline
@@ -587,37 +594,29 @@ class TrajectoryFileStore:
                     break
                 result["scanned_runs"] += 1
                 last_turn = run["turn_no"]
-                if (not run["finished_at"] or run["publication_no"] is None) and force_reason != "conversation_deleted":
+                retention_start = run["finished_at"] if run["publication_no"] is not None else None
+                if not retention_start and run["capture_state"] == "expired" and run.get("cleanup_reason"):
+                    # Older versions could mark an unpublished run before its writer released the file.
+                    retention_start = run.get("cleanup_marked_at")
+                if not retention_start:
                     result["skipped_active"] += 1
                     continue
-                expires = None
-                if run["finished_at"] and run["expires_at"]:
-                    expires = min(
-                        parse_time(run["expires_at"]),
-                        parse_time(run["finished_at"]) + timedelta(days=self.retention_days),
-                    )
-                    if timestamp(expires) != run["expires_at"]:
-                        run["expires_at"] = timestamp(expires)
-                        changed = True
-                eligible = (
-                    bool(force_reason)
-                    or (not scheduled and expires is not None and expires <= now)
-                    or (before_days is not None and parse_time(run["finished_at"]) <= cutoff)
-                )
-                if not run["cleanup_reason"] and eligible:
+                if parse_time(retention_start) > cutoff:
+                    continue
+                if not run["cleanup_reason"]:
                     run.update(
                         capture_state="expired",
-                        cleanup_reason=force_reason or ("manual" if before_days is not None and not scheduled else "retention"),
+                        cleanup_reason=cleanup_reason,
                         cleanup_marked_at=timestamp(now),
                     )
                     meta["cleanup_version"] += 1
                     meta["had_expired_history"] = True
-                    meta["had_manual_cleanup"] |= before_days is not None and not scheduled
+                    meta["had_manual_cleanup"] |= cleanup_reason == "manual"
                     meta["expired_execution_count"] += 1
                     meta["earliest_expired_at"] = meta["earliest_expired_at"] or timestamp(now)
                     meta["latest_expired_at"] = timestamp(now)
                     changed = True
-                if run["cleanup_reason"] and not run["file_deleted_at"]:
+                if not run["file_deleted_at"]:
                     targets.append((run["turn_no"], run["trajectory_id"], run["confirmed_bytes"]))
             if changed:
                 self._save_manifest(directory, meta)
@@ -646,6 +645,7 @@ class TrajectoryFileStore:
                         os.unlink(f"{trajectory_id}.otlp.jsonl", dir_fd=directory.fd)
                         os.fsync(directory.fd)
                         run["file_deleted_at"] = timestamp(now)
+                        run.pop("body_blocks", None)
                         self._save_manifest(directory, meta)
                         result["deleted_runs"] += 1
                         result["deleted_bytes"] += size
@@ -656,7 +656,9 @@ class TrajectoryFileStore:
                 with self._session(identity, blocking=False) as directory:
                     meta = directory.read_json("meta.json")
                     os.fsync(directory.fd)
-                    self._run(meta, trajectory_id)["file_deleted_at"] = timestamp(now)
+                    run = self._run(meta, trajectory_id)
+                    run["file_deleted_at"] = timestamp(now)
+                    run.pop("body_blocks", None)
                     self._save_manifest(directory, meta)
                     unresolved.discard(turn)
             except OSError:
@@ -672,6 +674,7 @@ class TrajectoryFileStore:
             return
         with self._session(identity, blocking=False) as directory:
             meta = directory.read_json("meta.json")
+            result["deleted_bytes"] += prune_blocks(directory, meta["runs"], deadline=deadline)
             retained = [
                 run for run in meta["runs"]
                 if not run["file_deleted_at"] or parse_time(run["file_deleted_at"]) + timedelta(days=7) > now
@@ -816,10 +819,15 @@ class RunWriter:
             os.lseek(self.fd, expected_offset, os.SEEK_SET)
             size = expected_offset
             try:
+                pending_blocks = {}
+                compacted = False
                 for request in selected:
                     for resource in request["resourceSpans"]:
                         for scope in resource["scopeSpans"]:
                             for span in scope["spans"]:
+                                blocks, has_recipe = compact_request(span)
+                                pending_blocks.update(blocks)
+                                compacted |= has_recipe
                                 seq += 1
                                 span["attributes"].append(
                                     {"key": "nexent.export_seq", "value": {"intValue": str(seq)}}
@@ -831,6 +839,9 @@ class RunWriter:
                     write_all(self.fd, b"\n")
                     self._hash.update(b"\n")
                     size += 1
+                if compacted:
+                    write_blocks(directory, pending_blocks)
+                    run["body_blocks"] = sorted(set(run.get("body_blocks", [])) | pending_blocks.keys())
                 os.fsync(self.fd)
                 receipt = {"batch_id": batch_id, "confirmed_bytes": size, "confirmed_sha256": self._hash.hexdigest()}
                 run.update(
@@ -909,7 +920,7 @@ class RunWriter:
             self.store._publish(meta, run, status, timestamp(finished_at or self.store.clock()))
             self.store._save_manifest(directory, meta)
 
-        self.store.notify(self.identity)
+        self.store.notify(self.identity, self.trajectory_id)
 
     def mark_incomplete(self, reason: str):
         if not re.fullmatch(r"[a-z_]{1,64}", reason):

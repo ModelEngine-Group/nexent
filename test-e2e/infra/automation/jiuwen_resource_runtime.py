@@ -16,6 +16,9 @@ from unittest.mock import Mock
 
 import httpx
 
+from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
+from infrastructure.mcp_header_passthrough import apply_bound_mcp_headers
+
 if sys.platform == "win32":
     for folder in ("pywin32_system32", "win32", "win32/lib"):
         sys.path.append(str(Path(httpx.__file__).resolve().parents[1] / folder))
@@ -158,14 +161,27 @@ async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal",
     })
     manager.start()
     profile = profile_for(url, protocol)
+    hosts = [mcp_url or url + "/mcp"]
+    runtime_metadata = {}
+    if scenario == "metadata":
+        primary = url + "/mcp"
+        hosts = [{"url": primary, "bypass_proxy": True}, {"url": url + "/other-mcp", "bypass_proxy": True}]
+        metadata = {
+            "project_id": "fixture-project-007",
+            "_mcp_headers_by_server": {primary: {"X-Trace-ID": "fixture-scoped-header"}},
+        }
+        apply_bound_mcp_headers(hosts, metadata, passthrough_allowed=True, agent_id=7, run_id="fixture")
+        runtime_metadata = strip_reserved_runtime_metadata_fields(metadata)
     info = AgentRunInfo(
         query="Run the authorized resource chain" + (" BLOCK_MCP_MARKER" if scenario in {"timeout", "cancel"}
                                                      else " PARALLEL_MARKER" if scenario == "parallel" else "")
-              + (" NATIVE_FILE_MARKER" if docker_sandbox and protocol == "native" else ""),
+              + (" NATIVE_FILE_MARKER" if docker_sandbox and protocol == "native" else "")
+              + (" METADATA_MCP_MARKER" if scenario == "metadata" else ""),
         observer=MessageObserver(lang="en"), stop_event=threading.Event(), thread_manager=manager,
         tenant_id="spike-tenant", user_context={"user_id": "captured-user"},
         sandbox_config=sandbox, workspace_path=str(tmp_path / "run") if docker_sandbox else None,
-        mcp_host=[mcp_url or url + "/mcp"], mcp_request_timeout_seconds=5, mcp_close_timeout_seconds=2,
+        mcp_host=hosts, runtime_metadata=runtime_metadata,
+        mcp_request_timeout_seconds=5, mcp_close_timeout_seconds=2,
         mcp_tool_timeout_seconds=.4 if scenario == "timeout" else 10,
         model_config_list=[ModelConfig(cite_name="fixture", model_name=profile.identity.request_model_id,
             url=profile.connection.base_url, api_key="fixture-only", resolved_profile=profile)],
