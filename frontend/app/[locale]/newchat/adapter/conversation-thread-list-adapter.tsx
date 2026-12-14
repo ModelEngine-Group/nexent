@@ -1469,7 +1469,8 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           ...(msg.role === "user" && typeof msg.message_index === "number"
             ? { historicalMessageIndex: msg.message_index }
             : {}),
-          ...(createdAt ? { databaseCreateTime: createdAt.getTime() } : {}),
+          // The runtime assigns a local timestamp when a saved message has none.
+          databaseCreateTime: createdAt?.getTime() ?? null,
         },
       };
 

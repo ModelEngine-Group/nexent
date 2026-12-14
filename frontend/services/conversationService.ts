@@ -5,6 +5,7 @@ import type { ClarificationResponse } from "@/types/clarification";
 import { API_ENDPOINTS, ApiError, fetchWithErrorHandling } from "./api";
 
 import { chatConfig } from "@/const/chatConfig";
+import { ErrorCode } from "@/const/errorCode";
 import { getConversationResourceLimitMessage } from "@/const/errorMessageI18n";
 import type {
   ApiMessageAnnotation,
@@ -1592,6 +1593,16 @@ export const conversationService = {
       return response.body.getReader();
     } catch (error: any) {
       if (error instanceof ApiError) {
+        if (
+          params.is_debug &&
+          (error.code === 403 || error.code === ErrorCode.FORBIDDEN)
+        ) {
+          throw new ApiError(
+            error.code,
+            translate("agent.debug.permissionDenied"),
+            error.details
+          );
+        }
         if (error.code === "THREAD_POOL_CAPACITY_FULL") {
           throw new ApiError(error.code, translate("chat.threadPoolCapacityFull"), error.details);
         }

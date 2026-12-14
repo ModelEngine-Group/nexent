@@ -1548,7 +1548,7 @@ export default function ToolConfigModal({
       // Use selectedTool if available, otherwise use tool
       const toolToSave = selectedTool || tool;
       if (!toolToSave) {
-        message.error("No tool selected");
+        message.error(t("toolConfig.message.noToolSelected"));
         return;
       }
 
