@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from management.services.configuration.web_branding import BrandingStore, upload_limit
+from management.services.configuration.web_branding import BrandingStore, configured_store, upload_limit
 
 
 PNG = bytes.fromhex("89504e470d0a1a0a") + b"image"
@@ -200,6 +200,21 @@ def test_admin_save_cannot_override_the_file_preview_flag(store, tmp_path):
     store.publish({"zh": {"DISABLE_FILE_PREVIEW": True}, "en": {}}, {})
     assert config(store, ZH)["DISABLE_FILE_PREVIEW"] is False
     assert json.loads((tmp_path / ZH).read_text())["DISABLE_FILE_PREVIEW"] is False
+
+
+def test_configured_store_wires_the_file_preview_flag(monkeypatch, tmp_path):
+    import contracts.constants.environment as environment
+
+    monkeypatch.setattr(environment, "DISABLE_FILE_PREVIEW", True)
+    monkeypatch.setattr(environment, "FILE_UPLOAD_SIZE_LIMIT", "30")
+    monkeypatch.setattr(environment, "PROJECT_CONFIG_DIR", tmp_path)
+    wired = configured_store()
+    assert wired.disable_preview is True
+    assert wired.limit == 30
+    assert wired.root == tmp_path.resolve()
+
+    monkeypatch.setattr(environment, "DISABLE_FILE_PREVIEW", False)
+    assert configured_store().disable_preview is False
 
 
 @pytest.mark.parametrize("invalid", [b"{", b"[]", b"\xff"])
