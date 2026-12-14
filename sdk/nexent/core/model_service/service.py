@@ -157,15 +157,34 @@ class _Call:
             },
             provider=self.profile.identity.provider_id,
         )
-        if tracker is not None:
-            self.token_tracker = tracker
-            self.first_token_received = False
+        self.token_tracker = tracker if tracker is not None else self.monitoring.create_token_tracker(
+            self.profile.identity.request_model_id, self.capture.logical_span,
+        )
+        self.first_token_received = False
         return prepared
 
     def _dispatch_attempt(self):
         register_attempt((self.request.request_id, self.attempt))
         self.capture.bind_observation(self.observation)
         self.observation.dispatch()
+
+    def decoder_request(self) -> ModelRequest:
+        """Only the per-attempt decoder sees this callback, never the wire request."""
+        request = self.request.model_copy()
+        request._on_stream_output = self.observe_output
+        return request
+
+    def observe_output(self, basis: str) -> None:
+        if self.observation is not None:
+            self.observation.content()
+        if self.first_token_received:
+            return
+        self.first_token_received = True
+        try:
+            self.token_tracker.record_first_token(basis=basis)
+        except Exception:
+            # Telemetry errors must not become protocol failures or trigger another request.
+            logger.warning("event=model_first_token_recording_failed")
 
     def event(self, event):
         self.check()
@@ -175,11 +194,7 @@ class _Call:
         elif event.type == "tool_call_delta" and event.tool_call_delta.arguments_delta:
             basis = "tool_delta"
         if basis is not None:
-            if self.observation is not None:
-                self.observation.content()
-            if not self.first_token_received:
-                self.token_tracker.record_first_token(basis=basis)
-                self.first_token_received = True
+            self.observe_output(basis)
         elif event.type == "usage":
             if self.observation is not None:
                 self.observation.observe_usage(event.usage)
@@ -449,7 +464,6 @@ class ModelService:
                 "model.provider": call.profile.identity.provider_id,
             },
         ) as span:
-            call.token_tracker = self._monitoring.create_token_tracker(call.profile.identity.request_model_id, span)
             call.capture = ModelAttemptSession(
                 self._monitoring, call.profile.identity.request_model_id, span,
                 call.request.request_id, call.policy.max_attempts,
@@ -658,7 +672,9 @@ class ModelService:
                     call.wait(pending_delay)
                 with (self._permit(call) as scope, call.observe_attempt(),
                       call.sender.stream(call.wire_request(), scope=scope) as frames):
-                    for event in call.adapter.decode_stream(call.capture.frames(frames), call.request, call.profile):
+                    for event in call.adapter.decode_stream(
+                        call.capture.frames(frames), call.decoder_request(), call.profile,
+                    ):
                         message_id = event.message_id
                         call.capture.event(event)
                         self._check_empty_response(call, event, empty_response_policy)
@@ -686,7 +702,7 @@ class ModelService:
                 async with (self._apermit(call), _observe_async(call),
                             call.sender.astream(call.wire_request(), scope=call.scope) as frames):
                     async for event in call.adapter.adecode_stream(
-                        call.capture.aframes(frames), call.request, call.profile,
+                        call.capture.aframes(frames), call.decoder_request(), call.profile,
                     ):
                         message_id = event.message_id
                         call.capture.event(event)

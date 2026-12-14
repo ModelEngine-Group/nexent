@@ -6,12 +6,17 @@ import json
 from uuid import uuid4
 
 from nexent.core.model_service.adapters.openai_chat import (
-    ModelAdapterError, OpenAIChatAdapter, _usage, parse_json, record_openai_usage,
+    ModelAdapterError,
+    OpenAIChatAdapter,
+    _usage,
+    parse_json,
+    record_openai_usage,
 )
 from nexent.core.model_service.contracts import ModelEvent, ModelRequest, ToolCallDelta
 from nexent.core.model_service.http_contracts import RawHttpResponse
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 from nexent.core.model_service.sse import SSEEvent
+from nexent.monitor.first_token import has_reasoning_output
 
 
 class OpenAIStreamDecoder:
@@ -224,6 +229,11 @@ class OpenAIStreamDecoder:
                 if not isinstance(finish, str) or not finish.strip():
                     self._fail("MODEL_RESPONSE_INVALID")
                 self._finish = finish
+            # Do not promote provider-specific fields to visible output or change retry eligibility.
+            observe = self._request._on_stream_output
+            if unknown and observe is not None and has_reasoning_output(unknown):
+                if not (delta.get("content") or delta.get("reasoning_content") or delta.get("refusal")):
+                    observe("reasoning")
             return events
         except ModelAdapterError:
             self._closed = True

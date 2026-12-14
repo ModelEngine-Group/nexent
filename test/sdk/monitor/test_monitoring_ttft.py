@@ -81,6 +81,8 @@ def test_completion_without_output_keeps_ttft_unknown(clock):
     ({'content': ' '}, 'content'),
     ({'reasoning_content': '思考'}, 'reasoning'),
     ({'reasoning': 'thought'}, 'reasoning'),
+    ({'reasoning_details': [{'type': 'reasoning.text', 'text': 'thought'}]}, 'reasoning'),
+    ({'reasoning_details': [SimpleNamespace(type='reasoning.summary', summary='summary')]}, 'reasoning'),
     ({'tool_calls': [SimpleNamespace(function=SimpleNamespace(arguments='{'))]}, 'tool_delta'),
 ])
 def test_client_ignores_empty_chunks_and_times_first_semantic_delta(clock, monkeypatch, delta, basis):
@@ -146,6 +148,13 @@ def test_non_streaming_ttft_is_unknown(clock, monkeypatch):
     ({'choices': [{'delta': {}}, {'delta': {'reasoning_content': '思考'}}]}, 'reasoning'),
     ({'choices': [{'delta': {'reasoning': '', 'reasoning_content': 'thought'}}]}, 'reasoning'),
     ({'choices': [{'delta': {'content': 3, 'reasoning_content': {}}}]}, None),
+    ({'choices': [{'delta': {'reasoning_details': [
+        None, {'type': 'reasoning.text', 'text': ''}, {'type': 'reasoning.summary', 'summary': 2},
+        {'type': 'reasoning.encrypted', 'data': 'opaque', 'text': 'ignore'}, {'signature': 'metadata'},
+    ]}}]}, None),
+    ({'choices': [{'delta': {'reasoning_details': 'invalid'}}]}, None),
+    ({'choices': [{'delta': {'reasoning_details': [{'type': 'reasoning.text', 'text': 'thought'}]}}]}, 'reasoning'),
+    ({'choices': [{'delta': {'reasoning_details': [{'type': 'reasoning.summary', 'summary': 'summary'}]}}]}, 'reasoning'),
 ])
 def test_semantic_chunk_variants(raw, expected):
     from sdk.nexent.monitor.first_token import stream_token_basis
