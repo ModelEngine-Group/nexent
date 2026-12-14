@@ -1436,7 +1436,7 @@ class TestKernelGatewayConfiguration:
 class TestDockerRecovery:
     """Recovery of a system-scoped Docker container across runtime restarts."""
 
-    def test_recover_running_named_container(self, monkeypatch):
+    def test_recover_running_named_container(self, monkeypatch, docker_system_inspect):
         pm = SandboxPoolManager.get_instance()
         logger = sandbox_module.logging.getLogger("test_sandbox")
         cfg = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM)
@@ -1467,6 +1467,7 @@ class TestDockerRecovery:
         monkeypatch.setitem(sys.modules, "docker", docker_module)
         monkeypatch.setitem(sys.modules, "requests", requests_module)
 
+        docker_system_inspect(container)
         recovered = pm._recover_docker_container(cfg, logger, host_tools_exist=False)
 
         assert recovered is not None
@@ -1539,7 +1540,7 @@ class TestDockerRecovery:
             ("https://nexent-runtime-sandbox:8888/api/kernels", {"timeout": 1})
         ]
 
-    def test_recovery_rejects_container_without_nexent_network(self, monkeypatch):
+    def test_recovery_rejects_container_without_nexent_network(self, monkeypatch, docker_system_inspect):
         pm = SandboxPoolManager.get_instance()
         logger = sandbox_module.logging.getLogger("test_sandbox")
         cfg = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM)
@@ -1558,7 +1559,10 @@ class TestDockerRecovery:
         ))
         monkeypatch.setitem(sys.modules, "docker", docker_module)
 
-        assert pm._recover_docker_container(cfg, logger, host_tools_exist=False) is None
+        docker_system_inspect(container)
+        monkeypatch.setattr(sandbox_module, "_is_containerized_runtime", lambda: True)
+        with pytest.raises(sandbox_module.SandboxBackendUnavailableError, match="network"):
+            pm._recover_docker_container(cfg, logger, host_tools_exist=False)
 
     def test_recovery_rejects_container_with_wrong_workspace_mount(self, monkeypatch):
         pm = SandboxPoolManager.get_instance()
@@ -1592,7 +1596,8 @@ class TestDockerRecovery:
         ))
         monkeypatch.setitem(sys.modules, "docker", docker_module)
 
-        assert pm._recover_docker_container(cfg, logger, host_tools_exist=False) is None
+        with pytest.raises(sandbox_module.SandboxBackendUnavailableError, match="workspace"):
+            pm._recover_docker_container(cfg, logger, host_tools_exist=False)
 
 
 class TestPoolManagerLogic:
@@ -1721,6 +1726,7 @@ class TestPoolManagerLogic:
 
         monkeypatch.setattr(pm, "_build_executor", lambda *args, **kwargs: owner)
         monkeypatch.setattr(pm, "_recover_docker_container", lambda *args: None)
+        monkeypatch.setattr(pm, "_remove_stale_docker_containers", MagicMock())
         lease_timeouts = []
 
         def create_lease(*args, **kwargs):
@@ -3378,8 +3384,8 @@ class TestRecoverDockerContainer:
 
         assert result is None
 
-    def test_recovery_skips_wrong_label(self, monkeypatch):
-        """Should skip containers without the correct Nexent label."""
+    def test_recovery_rejects_wrong_label(self, monkeypatch):
+        """An unrelated container with the reserved name cannot be replaced."""
         pm = SandboxPoolManager.get_instance()
         logger = sandbox_module.logging.getLogger("test")
         cfg = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM)
@@ -3400,12 +3406,12 @@ class TestRecoverDockerContainer:
         ))
         monkeypatch.setitem(sys.modules, "docker", docker_module)
 
-        result = pm._recover_docker_container(cfg, logger, host_tools_exist=False)
-
-        assert result is None
+        with pytest.raises(sandbox_module.SandboxBackendUnavailableError, match="ownership"):
+            pm._recover_docker_container(cfg, logger, host_tools_exist=False)
+        container.remove.assert_not_called()
 
     def test_recovery_fails_gracefully_on_exception(self, monkeypatch):
-        """Should return None on unexpected exceptions during recovery."""
+        """A failed inspection cannot establish that a sandbox is absent."""
         pm = SandboxPoolManager.get_instance()
         logger = sandbox_module.logging.getLogger("test")
         cfg = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM)
@@ -3413,11 +3419,10 @@ class TestRecoverDockerContainer:
         docker_module = SimpleNamespace(from_env=MagicMock(side_effect=Exception("docker error")))
         monkeypatch.setitem(sys.modules, "docker", docker_module)
 
-        result = pm._recover_docker_container(cfg, logger, host_tools_exist=False)
+        with pytest.raises(sandbox_module.SandboxBackendUnavailableError):
+            pm._recover_docker_container(cfg, logger, host_tools_exist=False)
 
-        assert result is None
-
-    def test_recovery_skips_when_no_port_mapping(self, monkeypatch):
+    def test_recovery_skips_when_no_port_mapping(self, monkeypatch, docker_system_inspect):
         """Should skip containers without proper port mapping on host runtime."""
         pm = SandboxPoolManager.get_instance()
         logger = sandbox_module.logging.getLogger("test")
@@ -3440,9 +3445,9 @@ class TestRecoverDockerContainer:
         monkeypatch.setitem(sys.modules, "docker", docker_module)
         monkeypatch.setattr(sandbox_module, "_is_containerized_runtime", lambda: False)
 
-        result = pm._recover_docker_container(cfg, logger, host_tools_exist=False)
-
-        assert result is None
+        docker_system_inspect(container)
+        with pytest.raises(sandbox_module.SandboxBackendUnavailableError):
+            pm._recover_docker_container(cfg, logger, host_tools_exist=False)
 
 
 class TestRemoveStaleDockerContainers:
@@ -3458,6 +3463,7 @@ class TestRemoveStaleDockerContainers:
         stale_container.labels = {"com.nexent.sandbox": "runtime", sandbox_module.TLS_LABEL: sandbox_module.TLS_VERSION}
         stale_container.name = sandbox_module.SANDBOX_CONTAINER_NAME
         stale_container.short_id = "stale123"
+        stale_container.status = "exited"
         stale_container.attrs = {"NetworkSettings": {"Ports": {}}}
         stale_container.remove = MagicMock()
 
@@ -3470,7 +3476,7 @@ class TestRemoveStaleDockerContainers:
 
         pm._remove_stale_docker_containers(cfg, logger)
 
-        stale_container.remove.assert_called_once_with(force=True)
+        stale_container.remove.assert_called_once_with()
 
     def test_handles_removal_exception_gracefully(self, monkeypatch):
         """Should handle container removal failures gracefully."""
@@ -3482,6 +3488,7 @@ class TestRemoveStaleDockerContainers:
         stale_container.labels = {"com.nexent.sandbox": "runtime", sandbox_module.TLS_LABEL: sandbox_module.TLS_VERSION}
         stale_container.name = sandbox_module.SANDBOX_CONTAINER_NAME
         stale_container.short_id = "stale456"
+        stale_container.status = "exited"
         stale_container.attrs = {"NetworkSettings": {"Ports": {}}}
         stale_container.remove.side_effect = Exception("remove failed")
 
@@ -3492,9 +3499,9 @@ class TestRemoveStaleDockerContainers:
         )
         monkeypatch.setitem(sys.modules, "docker", docker_module)
 
-        pm._remove_stale_docker_containers(cfg, logger)
-
-        stale_container.remove.assert_called_once()
+        with pytest.raises(sandbox_module.SandboxBackendUnavailableError):
+            pm._remove_stale_docker_containers(cfg, logger)
+        stale_container.remove.assert_called_once_with()
 
     def test_handles_docker_exception_gracefully(self, monkeypatch):
         """Should handle docker module exceptions gracefully."""
@@ -3507,7 +3514,8 @@ class TestRemoveStaleDockerContainers:
         )
         monkeypatch.setitem(sys.modules, "docker", docker_module)
 
-        pm._remove_stale_docker_containers(cfg, logger)
+        with pytest.raises(sandbox_module.SandboxBackendUnavailableError):
+            pm._remove_stale_docker_containers(cfg, logger)
 
 
 class TestAcquireSharedDockerKernel:
@@ -3542,6 +3550,7 @@ class TestAcquireSharedDockerKernel:
 
         monkeypatch.setattr(pm, "_build_executor", mock_build_executor)
         monkeypatch.setattr(pm, "_recover_docker_container", mock_recover)
+        monkeypatch.setattr(pm, "_remove_stale_docker_containers", MagicMock())
         monkeypatch.setattr(pm, "_is_alive", lambda _owner: True)
         monkeypatch.setattr(
             sandbox_module,
@@ -4362,6 +4371,7 @@ class TestPoolManagerMultipleSystemContainers:
 
         monkeypatch.setattr(pm, "_build_executor", mock_build_executor)
         monkeypatch.setattr(pm, "_recover_docker_container", lambda *args: None)
+        monkeypatch.setattr(pm, "_remove_stale_docker_containers", MagicMock())
         monkeypatch.setattr(
             sandbox_module,
             "_DockerKernelLease",
@@ -4403,6 +4413,7 @@ class TestPoolManagerMultipleSystemContainers:
 
         monkeypatch.setattr(pm, "_build_executor", build_owner)
         monkeypatch.setattr(pm, "_recover_docker_container", lambda *args: None)
+        monkeypatch.setattr(pm, "_remove_stale_docker_containers", MagicMock())
         monkeypatch.setattr(pm, "_is_alive", lambda _owner: True)
         monkeypatch.setattr(sandbox_module, "_DockerKernelLease", create_lease)
         monkeypatch.setattr(
@@ -4609,6 +4620,7 @@ class TestAcquireSharedDockerKernelHostTools:
             return ex
 
         monkeypatch.setattr(pm, "_recover_docker_container", mock_recover)
+        monkeypatch.setattr(pm, "_remove_stale_docker_containers", MagicMock())
         monkeypatch.setattr(pm, "_build_executor", mock_build)
         monkeypatch.setattr(pm, "_is_alive", lambda _owner: True)
         monkeypatch.setattr(
@@ -5258,7 +5270,9 @@ class TestTargetedSandboxCoverage:
                 return winner
 
         pool._system_containers = RacingContainers()
-        monkeypatch.setattr(pool, "_recover_docker_container", MagicMock(return_value=built))
+        monkeypatch.setattr(pool, "_recover_docker_container", MagicMock(return_value=None))
+        monkeypatch.setattr(pool, "_remove_stale_docker_containers", MagicMock())
+        monkeypatch.setattr(pool, "_build_executor", MagicMock(return_value=built))
         monkeypatch.setattr(pool, "_is_alive", lambda _owner: True)
         monkeypatch.setattr(
             sandbox_module,
@@ -5359,7 +5373,7 @@ class TestTargetedSandboxCoverage:
 
         assert result is local
 
-    def test_recovery_tries_next_connection_host(self, monkeypatch):
+    def test_recovery_tries_next_connection_host(self, monkeypatch, docker_system_inspect):
         pool = SandboxPoolManager.get_instance()
         container = MagicMock()
         container.name = sandbox_module.SANDBOX_CONTAINER_NAME
@@ -5377,6 +5391,7 @@ class TestTargetedSandboxCoverage:
         monkeypatch.setitem(sys.modules, "requests", SimpleNamespace(get=get))
         monkeypatch.setattr(sandbox_module, "_is_containerized_runtime", lambda: True)
         monkeypatch.setattr(sandbox_module, "_sandbox_connection_hosts", lambda item: ["first", "second"])
+        docker_system_inspect(container)
 
         recovered = pool._recover_docker_container(
             SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM), MagicMock(), False
@@ -5384,7 +5399,7 @@ class TestTargetedSandboxCoverage:
 
         assert recovered.host == "second"
 
-    def test_recovery_returns_none_when_all_connection_hosts_fail(self, monkeypatch):
+    def test_recovery_preserves_owner_when_all_connection_hosts_fail(self, monkeypatch, docker_system_inspect):
         pool = SandboxPoolManager.get_instance()
         container = MagicMock()
         container.name = sandbox_module.SANDBOX_CONTAINER_NAME
@@ -5399,9 +5414,11 @@ class TestTargetedSandboxCoverage:
         monkeypatch.setattr(sandbox_module, "_is_containerized_runtime", lambda: True)
         monkeypatch.setattr(sandbox_module, "_sandbox_connection_hosts", lambda item: ["only"])
 
-        assert pool._recover_docker_container(
-            SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM), MagicMock(), False
-        ) is None
+        docker_system_inspect(container)
+        with pytest.raises(sandbox_module.SandboxBackendUnavailableError):
+            pool._recover_docker_container(
+                SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM), MagicMock(), False
+            )
 
     def test_preserves_unrelated_container_using_image_and_port(self, monkeypatch):
         pool = SandboxPoolManager.get_instance()

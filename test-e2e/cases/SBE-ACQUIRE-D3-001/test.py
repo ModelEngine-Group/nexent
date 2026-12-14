@@ -51,7 +51,7 @@ def owned_pool(monkeypatch):
 
 
 def owned_containers(client, prefix):
-    return [container for container in client.containers.list(all=True)
+    return [container for container in client.containers.list(all=True, filters={"name": prefix})
             if container.name.startswith(prefix + "-")]
 
 
@@ -275,3 +275,82 @@ def test_legacy_workspace_requirement_rejects_unmounted_system_owner(owned_pool,
             pass
         assert [container.id for container in owned_containers(client, prefix)] == [owner.container.id]
         assert kernel_ids(owner) == set()
+
+
+@pytest.fixture
+def recovery_config(owned_pool, tmp_path):
+    return sandbox.SandboxConfig(
+        level=sandbox.SandboxLevel.DOCKER, scope=sandbox.SandboxScope.SYSTEM, docker_image=owned_pool[2],
+        failure_policy="error", network_disabled=False, timeout_seconds=30, workspace_mode="bind",
+        container_workspace_root="/mnt/nexent/workdir", extra_kwargs={"workspace_root": str(tmp_path)},
+    )
+
+
+def test_new_pool_preserves_system_kernel(owned_pool, recovery_config, tmp_path):
+    pool, client, image, prefix = owned_pool
+    with pool.acquire_environment(recovery_config, LOGGER) as lease:
+        owner = lease.connection
+        kernel = pool.acquire(recovery_config, LOGGER)
+        try:
+            kernel.run_code_raise_errors("recovery_marker = 4605")
+            original = {kernel.kernel_id}
+            assert kernel_ids(owner) == original
+            for changes in (
+                {"extra_kwargs": {"workspace_root": str(tmp_path / "other")}},
+                {"memory_limit_mb": 4096}, {"cpu_quota": 0.5}, {"docker_image": image + "-other"},
+            ):
+                fresh = sandbox.SandboxPoolManager()
+                try:
+                    for acquire in (fresh.acquire_environment, fresh.acquire):
+                        with pytest.raises(sandbox.SandboxBackendUnavailableError):
+                            acquire(replace(recovery_config, **changes), LOGGER)
+                        assert not fresh._system_containers
+                        assert not fresh._environment_leases and not fresh._executors
+                finally:
+                    fresh.shutdown(LOGGER)
+                assert [item.id for item in owned_containers(client, prefix)] == [owner.container.id]
+                assert lease.connection is owner
+                assert kernel_ids(owner) == original
+                assert kernel.run_code_raise_errors("print(recovery_marker)").logs.strip() == "4605"
+        finally:
+            pool.release(kernel, LOGGER)
+
+
+def test_new_pool_preserves_kernel_free_exec(owned_pool, recovery_config):
+    pool, client, _, _ = owned_pool
+    with pool.acquire_environment(recovery_config, LOGGER) as lease:
+        owner = lease.connection
+        assert kernel_ids(owner) == set()
+        exec_id = client.api.exec_create(
+            owner.container.id, ["python", "-u", "-c", "import time; print('ready'); time.sleep(4); print('done')"],
+        )["Id"]
+        stream = client.api.exec_start(exec_id, stream=True)
+        fresh = sandbox.SandboxPoolManager()
+        try:
+            assert b"ready" in next(stream)
+            assert client.api.exec_inspect(exec_id)["Running"]
+            with pytest.raises(sandbox.SandboxBackendUnavailableError, match="workspace"):
+                fresh.acquire_environment(replace(recovery_config, container_workspace_root="/mnt/other"), LOGGER)
+            assert not fresh._system_containers
+            assert lease.connection is owner
+            assert b"done" in b"".join(stream)
+            assert client.api.exec_inspect(exec_id)["ExitCode"] == 0
+            assert kernel_ids(owner) == set()
+        finally:
+            stream.close()
+            fresh.shutdown(LOGGER)
+
+
+def test_new_pool_recovers_matching_system(owned_pool, recovery_config):
+    pool, _, _, _ = owned_pool
+    with pool.acquire_environment(recovery_config, LOGGER) as first:
+        generation = first.generation
+    # Simulate a departed Runtime without invoking its destructive pool shutdown.
+    pool._system_containers.pop(recovery_config.docker_image).tls_client.close()
+    fresh = sandbox.SandboxPoolManager()
+    try:
+        with fresh.acquire_environment(recovery_config, LOGGER) as recovered:
+            assert recovered.generation == generation
+            assert kernel_ids(recovered.connection) == set()
+    finally:
+        fresh.shutdown(LOGGER)

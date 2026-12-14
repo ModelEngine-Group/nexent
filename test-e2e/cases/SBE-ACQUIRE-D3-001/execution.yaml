@@ -19,3 +19,4 @@ acceptance_bindings:
   AC-04: [test_running_exec_keeps_its_session_until_exit_is_confirmed]
   AC-05: [test_shutdown_reclaims_outstanding_session_kernel]
   AC-06: [test_legacy_workspace_requirement_rejects_unmounted_system_owner]
+  AC-07: [test_new_pool_preserves_system_kernel, test_new_pool_preserves_kernel_free_exec, test_new_pool_recovers_matching_system]

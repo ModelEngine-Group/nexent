@@ -197,7 +197,9 @@ def test_sandbox_archive_pull_reports_transfer_failure_only_in_strict_mode(tmp_p
         ({}, False, False),
     ],
 )
-def test_recovery_checks_deployment_bind_mount(mocker, mount_update, workspace_label_matches, expected):
+def test_recovery_checks_deployment_bind_mount(
+    mocker, mount_update, workspace_label_matches, expected, docker_system_inspect, tmp_path,
+):
     manager = object.__new__(sandbox.SandboxPoolManager)
     source = '/srv/nexent-data/agent-workspace'
     target = '/mnt/nexent/workdir'
@@ -205,6 +207,11 @@ def test_recovery_checks_deployment_bind_mount(mocker, mount_update, workspace_l
         level=sandbox.SandboxLevel.DOCKER, scope=sandbox.SandboxScope.SYSTEM,
         docker_workspace_source=source, extra_kwargs={'workspace_root': target},
     )
+    if tmp_path.drive:
+        # A native Windows Runtime needs an explicit POSIX container target.
+        config.workspace_mode = 'bind'
+        config.container_workspace_root = target
+        config.extra_kwargs['workspace_root'] = str(tmp_path)
     container = Mock(
         status='running',
         short_id='sandbox-id',
@@ -226,13 +233,14 @@ def test_recovery_checks_deployment_bind_mount(mocker, mount_update, workspace_l
     tls = mocker.patch.object(sandbox, 'load_container_tls')
     tls.return_value.http.get.return_value.json.return_value = []
 
-    recovered = manager._recover_docker_container(config, logging.getLogger('test'), host_tools_exist=False)
-
+    docker_system_inspect(container)
     if expected:
+        recovered = manager._recover_docker_container(config, logging.getLogger('test'), host_tools_exist=False)
         assert recovered.container is container
         tls.assert_called_once_with(container)
     else:
-        assert recovered is None
+        with pytest.raises(sandbox.SandboxBackendUnavailableError, match="workspace"):
+            manager._recover_docker_container(config, logging.getLogger('test'), host_tools_exist=False)
         tls.assert_not_called()
 
 

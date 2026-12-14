@@ -1621,6 +1621,27 @@ def _matches_docker_workspace(owner, previous: SandboxConfig, requested: Sandbox
     return identity == _docker_workspace_identity(requested)
 
 
+_DOCKER_CPU_PERIOD = 100_000
+_STOPPED_DOCKER_STATES = {"exited", "dead"}
+
+
+def _validate_recovered_docker_config(container, config: SandboxConfig) -> None:
+    """Check the persisted container before trusting any settings from this request."""
+    attrs = container.attrs
+    if (attrs.get("Config") or {}).get("Image") != config.docker_image:
+        raise SandboxBackendUnavailableError("Running SYSTEM sandbox image reference differs; container preserved")
+    # A mutable tag can now point at a different image. Only resolve it locally.
+    image_id = attrs.get("Image")
+    if not image_id or image_id != container.client.images.get(config.docker_image).id:
+        raise SandboxBackendUnavailableError("Running SYSTEM sandbox image ID differs; container preserved")
+    host = attrs.get("HostConfig") or {}
+    if host.get("Memory") != config.memory_limit_mb * 1024**2:
+        raise SandboxBackendUnavailableError("Running SYSTEM sandbox memory limit differs; container preserved")
+    if (host.get("CpuPeriod") != _DOCKER_CPU_PERIOD
+            or host.get("CpuQuota") != int(config.cpu_quota * _DOCKER_CPU_PERIOD)):
+        raise SandboxBackendUnavailableError("Running SYSTEM sandbox CPU limit differs; container preserved")
+
+
 class _RecoveredDockerExecutor:
     """Minimal Docker executor facade for a container owned by another runtime."""
 
@@ -2603,10 +2624,11 @@ class SandboxPoolManager:
     @staticmethod
     def _check_docker_environment_config(owner, config: SandboxConfig) -> None:
         previous = getattr(owner, "_nexent_sandbox_config", None)
+        if isinstance(previous, SandboxConfig) and not _matches_docker_workspace(owner, previous, config):
+            raise SandboxBackendUnavailableError("Docker sandbox workspace changed; container preserved")
         if not isinstance(previous, SandboxConfig) or (
             previous.docker_image != config.docker_image
             or previous.scope != config.scope
-            or not _matches_docker_workspace(owner, previous, config)
             or previous.network_disabled != config.network_disabled
             or previous.memory_limit_mb != config.memory_limit_mb
             or previous.cpu_quota != config.cpu_quota
@@ -2672,12 +2694,8 @@ class SandboxPoolManager:
         def get_existing_owner() -> Any:
             with self._lock:
                 owner = self._system_containers.get(pool_key)
-                if owner is not None:
-                    previous = getattr(owner, "_nexent_sandbox_config", None)
-                    if isinstance(previous, SandboxConfig) and not _matches_docker_workspace(
-                        owner, previous, config,
-                    ):
-                        raise RuntimeError("System sandbox workspace changed; restart runtime before reuse")
+                if isinstance(getattr(owner, "_nexent_sandbox_config", None), SandboxConfig):
+                    self._check_docker_environment_config(owner, config)
                 return owner
 
         self._check_system_startup_cancelled(cancellation_scope)
@@ -2702,6 +2720,7 @@ class SandboxPoolManager:
                 logger_,
                 host_tools_exist,
             )
+            recovered = owner is not None
             if owner is None:
                 self._remove_stale_docker_containers(config, logger_)
                 owner = self._build_executor(
@@ -2714,12 +2733,14 @@ class SandboxPoolManager:
                     cancellation_scope is not None and cancellation_scope.stop_event.is_set()
                 )
                 existing = owner if cancelled else self._system_containers.setdefault(pool_key, owner)
-            if cancelled:
-                # This owner has not been published; no other run can lease it.
-                self._destroy_executor(owner, logger_)
-                raise FuturesCancelledError("System sandbox startup cancelled before publication")
-            if existing is not owner:
-                self._destroy_executor(owner, logger_)
+            if cancelled or existing is not owner:
+                # An unpublished recovery may still serve work from the previous Runtime.
+                if recovered:
+                    owner.tls_client.close()
+                else:
+                    self._destroy_executor(owner, logger_)
+                if cancelled:
+                    raise FuturesCancelledError("System sandbox startup cancelled before publication")
                 owner = existing
             return owner
         finally:
@@ -3049,7 +3070,7 @@ class SandboxPoolManager:
 
             client = docker.from_env()
             containers = [
-                item for item in client.containers.list(all=True)
+                item for item in client.containers.list(all=True, filters={"name": SANDBOX_CONTAINER_NAME})
                 if item.name == SANDBOX_CONTAINER_NAME
             ]
             if not containers:
@@ -3059,23 +3080,21 @@ class SandboxPoolManager:
             container = containers[0]
             container.reload()
             labels = container.labels or {}
-            if labels.get("com.nexent.sandbox") != "runtime":
-                logger_.warning("Ignoring unrelated container named %s", SANDBOX_CONTAINER_NAME)
-                return None
+            if container.name != SANDBOX_CONTAINER_NAME or labels.get("com.nexent.sandbox") != "runtime":
+                raise SandboxBackendUnavailableError("Cannot confirm SYSTEM sandbox ownership; container preserved")
             require_tls_container(container)
-            if container.status != "running":
-                logger_.warning("Persisted sandbox container is not running (status=%s)", container.status)
+            if container.status in _STOPPED_DOCKER_STATES:
                 return None
+            if container.status != "running":
+                raise SandboxBackendUnavailableError("Cannot confirm SYSTEM sandbox state; container preserved")
 
             workspace_identity = _docker_workspace_identity(config)
             workspace_mount = workspace_identity[1]
-            mounts = container.attrs.get("Mounts") or []
+            mounts = container.attrs["Mounts"]
             if isinstance(workspace_mount, DockerWorkspaceMount):
-                if labels.get("com.nexent.workspace") != workspace_mount.mount_id or not any(
+                matches = labels.get("com.nexent.workspace") == workspace_mount.mount_id and any(
                     workspace_mount.matches_mount(mount) for mount in mounts
-                ):
-                    logger_.warning("Persisted sandbox bind workspace does not match configuration")
-                    return None
+                )
             elif workspace_mount is not None:
                 source, target = workspace_mount
                 if Path(source).is_absolute():
@@ -3086,18 +3105,22 @@ class SandboxPoolManager:
                         mount.get("Type") == "volume"
                         and mount.get("Name") == source
                         and mount.get("Destination") == target
-                        and mount.get("RW") is not False
+                        and mount.get("RW") is True
                         for mount in mounts
                     )
-                if not matches:
-                    logger_.warning("Persisted sandbox legacy workspace does not match configuration")
-                    return None
+            else:
+                matches = mounts == [] and "com.nexent.workspace" not in labels
+            if not matches:
+                raise SandboxBackendUnavailableError(
+                    "Running SYSTEM sandbox workspace does not match configuration; container preserved. "
+                    "Drain active runs and explicitly stop it before recreating."
+                )
+            _validate_recovered_docker_config(container, config)
 
             networks = (container.attrs.get("NetworkSettings") or {}).get("Networks") or {}
             containerized_runtime = _is_containerized_runtime()
             if containerized_runtime and SANDBOX_NETWORK_NAME not in networks:
-                logger_.warning("Persisted sandbox container is not attached to network %s", SANDBOX_NETWORK_NAME)
-                return None
+                raise SandboxBackendUnavailableError("Missing SYSTEM sandbox control network; container preserved")
 
             connection_port = SANDBOX_JUPYTER_PORT if containerized_runtime else _published_sandbox_port(container)
             try:
@@ -3138,7 +3161,7 @@ class SandboxPoolManager:
                 tls_client=tls_client,
             )
             tls_client = None
-            recovered._nexent_sandbox_config = config
+            recovered._nexent_sandbox_config = replace(config, extra_kwargs=dict(config.extra_kwargs))
             recovered._nexent_workspace_identity = workspace_identity
             recovered._nexent_kernel_count = len(kernels)
             logger_.info(
@@ -3148,11 +3171,12 @@ class SandboxPoolManager:
                 len(kernels),
             )
             return recovered
-        except (SandboxTLSMigrationRequired, SandboxTLSRecoveryError):
+        except (SandboxTLSMigrationRequired, SandboxTLSRecoveryError, SandboxBackendUnavailableError):
             raise
         except Exception as exc:
-            logger_.warning("Persisted Docker sandbox recovery failed: %s", exc)
-            return None
+            raise SandboxBackendUnavailableError(
+                "Cannot verify persisted Docker SYSTEM sandbox; container preserved"
+            ) from exc
         finally:
             if tls_client is not None:
                 tls_client.close()
@@ -3163,24 +3187,23 @@ class SandboxPoolManager:
             import docker
 
             client = docker.from_env()
-            containers = []
-            for container in client.containers.list(all=True):
+            for container in client.containers.list(all=True, filters={"name": SANDBOX_CONTAINER_NAME}):
+                if container.name != SANDBOX_CONTAINER_NAME:
+                    continue
                 container.reload()
                 if container.name == SANDBOX_CONTAINER_NAME and (container.labels or {}).get(
                     "com.nexent.sandbox"
                 ) == "runtime":
                     require_tls_container(container)
-                    containers.append(container)
-            for container in containers:
-                try:
-                    container.remove(force=True)
+                    if container.status not in _STOPPED_DOCKER_STATES:
+                        raise SandboxBackendUnavailableError("SYSTEM sandbox is not stopped; container preserved")
+                    # Docker refuses a non-forced removal if the container restarted after inspect.
+                    container.remove()
                     logger_.info("Removed stale persisted sandbox container %s", container.short_id)
-                except Exception as exc:
-                    logger_.warning("Failed to remove stale sandbox container: %s", exc)
-        except SandboxTLSMigrationRequired:
+        except (SandboxTLSMigrationRequired, SandboxBackendUnavailableError):
             raise
         except Exception as exc:
-            logger_.debug("Could not inspect stale sandbox containers: %s", exc)
+            raise SandboxBackendUnavailableError("Cannot safely clear the stopped SYSTEM sandbox") from exc
 
     def _build_session_docker_executor(
         self,
@@ -3469,7 +3492,7 @@ class SandboxPoolManager:
                 tls_client=tls_client,
             )
             tls_client = None
-            executor._nexent_sandbox_config = config
+            executor._nexent_sandbox_config = replace(config, extra_kwargs=dict(config.extra_kwargs))
             executor._nexent_workspace_identity = workspace_identity
             logger_.info(
                 "Sandbox CREATED scope=system container_id=%s (url=%s, network=%s)",
@@ -3523,8 +3546,8 @@ class SandboxPoolManager:
         container_run_kwargs = {
             "log_config": log_config,
             "mem_limit": f"{config.memory_limit_mb}m",
-            "cpu_period": 100000,
-            "cpu_quota": int(config.cpu_quota * 100000),
+            "cpu_period": _DOCKER_CPU_PERIOD,
+            "cpu_quota": int(config.cpu_quota * _DOCKER_CPU_PERIOD),
             "network_disabled": (
                 config.network_disabled and not host_tools_exist
                 if config.scope != SandboxScope.SYSTEM
@@ -3610,8 +3633,8 @@ class SandboxPoolManager:
                         logger_,
                         session_container_group,
                     )
-            executor._nexent_sandbox_config = config  # store for pool bookkeeping
             if config.scope == SandboxScope.SESSION:
+                executor._nexent_sandbox_config = config
                 executor._cancellation_scope = cancellation_scope
             executor._nexent_backend = "docker"
             logger_.debug(
