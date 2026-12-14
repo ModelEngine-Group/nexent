@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useContext, useEffect, type ReactNode } from "react";
 import { ConfigProvider, App } from "antd";
 import antdEnUs from "antd/locale/en_US";
 import antdZhCn from "antd/locale/zh_CN";
@@ -10,6 +10,7 @@ import "dayjs/locale/zh-cn";
 import { useTranslation } from "react-i18next";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
+import { NotFoundRouteContext } from "@/lib/notFoundRoute";
 
 import {
   AuthenticationProvider,
@@ -38,6 +39,7 @@ function AppReadyWrapper({ children }: { children?: ReactNode }) {
   const { isDeploymentReady, isSpeedMode } = useDeployment();
   const auth = useAuthenticationContext();
   const authz = useAuthorizationContext();
+  const isNotFound = useContext(NotFoundRouteContext);
   useSessionManager(authz.user);
 
   // In speed mode, skip auth checks since authentication is bypassed
@@ -59,7 +61,7 @@ function AppReadyWrapper({ children }: { children?: ReactNode }) {
   const isUserOperating = auth.isLoginModalOpen || auth.isRegisterModalOpen;
 
   // Only show FullScreenLoading during initial load, not during user operations
-  if (isAppReady || isUserOperating) {
+  if (isNotFound || isAppReady || isUserOperating) {
     return <>{children}</>;
   }
 

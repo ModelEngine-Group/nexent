@@ -18,6 +18,8 @@ from contracts.errors.exceptions import (
 from contracts.northbound_chat import NorthboundChatPreparation, NorthboundChatRequest
 from gateway.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
+from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
+from runtime.agentos.capacity import runtime_capacity_response
 from runtime.agentos.northbound_ingress import run_northbound_chat, stop_northbound_chat
 
 router = APIRouter(prefix="/nb/v1/chat")
@@ -51,6 +53,8 @@ async def run_chat(
         return await run_northbound_chat(
             NorthboundChatPreparation(chat=chat, idempotency_key=idempotency_key), actor, request_id, token_id,
         )
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+        return runtime_capacity_response(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeUpstreamError as exc:
@@ -75,6 +79,8 @@ async def stop_chat_stream(
             pass
     try:
         return await stop_northbound_chat(conversation_id, actor, request_id, token_id, metadata)
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+        return runtime_capacity_response(exc)
     except NorthboundStopInProgressError:
         return JSONResponse(
             status_code=409,

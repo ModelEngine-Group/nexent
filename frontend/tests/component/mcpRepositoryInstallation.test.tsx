@@ -33,16 +33,16 @@ describe("MCP repository installation identity", () => {
     },
   );
 
-  it("preserves name matching for a legacy local service without a source", () => {
+  it("does not fall back to a name when the repository publication has an ID", () => {
     expect(
       isCommunityMcpInstalled(listing, [{ name: "vis", permission: "EDIT" }]),
-    ).toBe(true);
+    ).toBe(false);
   });
 
-  it("preserves name matching when the repository card has no source identity", () => {
+  it("uses name matching only when both records have no source identity", () => {
     expect(
       isCommunityMcpInstalled({ name: "vis" }, [
-        { communityId: 41, name: "vis", permission: "EDIT" },
+        { name: "vis", permission: "EDIT" },
       ]),
     ).toBe(true);
   });

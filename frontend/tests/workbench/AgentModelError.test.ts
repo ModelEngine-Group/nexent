@@ -118,6 +118,52 @@ it("preserves unrelated error messages from the request interceptor", async () =
   });
 });
 
+it.each([
+  ["zh", "您没有权限调试此智能体。"],
+  ["en", "You do not have permission to debug this agent."],
+])("localizes a debug permission denial in %s", async (language, message) => {
+  await i18next.changeLanguage(language);
+  fetchMock.mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        detail: "You do not have permission to debug this draft",
+      }),
+      { status: 403 }
+    )
+  );
+  await expect(
+    conversationService.runAgent({ query: "hello", history: [], is_debug: true })
+  ).rejects.toMatchObject({ code: 403, message });
+});
+
+it("localizes structured debug permission errors and keeps their details", async () => {
+  const details = { agent_id: 7 };
+  fetchMock.mockResolvedValue(
+    new Response(
+      JSON.stringify({ code: "000202", message: "Forbidden", details }),
+      { status: 403 }
+    )
+  );
+  await expect(
+    conversationService.runAgent({ query: "hello", history: [], is_debug: true })
+  ).rejects.toMatchObject({
+    code: "000202",
+    message: "您没有权限调试此智能体。",
+    details,
+  });
+});
+
+it("preserves other debug errors", async () => {
+  fetchMock.mockResolvedValue(
+    new Response(JSON.stringify({ detail: "Invalid debug request" }), {
+      status: 422,
+    })
+  );
+  await expect(
+    conversationService.runAgent({ query: "hello", history: [], is_debug: true })
+  ).rejects.toMatchObject({ code: 422, message: "Invalid debug request" });
+});
+
 it("explains missing context window capacity without exposing provider internals", async () => {
   await i18next.changeLanguage("zh");
   fetchMock.mockResolvedValue(
@@ -166,24 +212,28 @@ it.each([
   }
 );
 
-it("retains the successful streaming response", async () => {
-  fetchMock.mockResolvedValue(
-    new Response("data: hello\n\n", {
-      headers: { "Content-Type": "text/event-stream" },
-    })
-  );
-  const reader = await conversationService.runAgent({
-    query: "hello",
-    history: [],
-  });
-  expect("type" in reader).toBe(false);
-  if (!("type" in reader)) {
-    expect(new TextDecoder().decode((await reader.read()).value)).toBe(
-      "data: hello\n\n"
+it.each([false, true])(
+  "retains the successful streaming response with is_debug=%s",
+  async (isDebug) => {
+    fetchMock.mockResolvedValue(
+      new Response("data: hello\n\n", {
+        headers: { "Content-Type": "text/event-stream" },
+      })
     );
-    await reader.cancel();
+    const reader = await conversationService.runAgent({
+      query: "hello",
+      history: [],
+      is_debug: isDebug,
+    });
+    expect("type" in reader).toBe(false);
+    if (!("type" in reader)) {
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe(
+        "data: hello\n\n"
+      );
+      await reader.cancel();
+    }
   }
-});
+);
 
 it.each([
   [

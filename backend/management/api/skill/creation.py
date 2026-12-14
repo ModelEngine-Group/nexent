@@ -79,7 +79,7 @@ async def open_nl2skill_response(request, actor: ServicePrincipal, user_language
     except (RuntimeCapacityExceededError, RuntimeQueueTimeoutError) as exc:
         return JSONResponse(
             status_code=HTTPStatus.TOO_MANY_REQUESTS,
-            content={"message": {"code": "RUNTIME_CAPACITY_EXCEEDED", "retryable": True}},
+            content={"message": {"code": exc.code, "message": str(exc), "retryable": True}},
             headers={"Retry-After": str(exc.retry_after_seconds)},
         )
     except RuntimeCoordinationUnavailableError:
