@@ -67,10 +67,12 @@ interface MemberRow {
  * Column-filter predicates, shared by the antd onFilter callbacks and the
  * component-side visibility chain so both always agree on which rows show.
  */
-function matchesEmail(row: MemberRow, keyword: string): boolean {
-  return (row.user.username ?? "")
-    .toLowerCase()
-    .includes(keyword.trim().toLowerCase());
+function matchesKeyword(row: MemberRow, keyword: string): boolean {
+  const needle = keyword.trim().toLowerCase();
+  return (
+    (row.user.username ?? "").toLowerCase().includes(needle) ||
+    (row.user.cas_username ?? "").toLowerCase().includes(needle)
+  );
 }
 
 function matchesRoles(row: MemberRow, roles: string[]): boolean {
@@ -106,7 +108,7 @@ const { Text } = Typography;
 const ADD_MEMBERS_MODAL_WIDTH = 720;
 
 /**
- * Width of the search boxes, in px.
+ * Width of the add-member dialog's search box, in px.
  *
  * Inline rather than a Tailwind `w-*` class: antd injects
  * `.ant-input-search { width: 100% }` through cssinjs without a cascade layer,
@@ -130,8 +132,9 @@ const SEARCH_BOX_WIDTH = 320;
  * through a child department are read-only, since the add/remove endpoints
  * act on this group's own membership rows.
  *
- * A search box filters the rows by email or name on the client, and the
- * email/role/group column headers add controlled filters on top. The bulk
+ * The email column header carries a keyword filter that matches email or
+ * name (including the CAS name), case-insensitively; the role and group
+ * headers add multi-select filters on the same single layer. The bulk
  * selection only acts on rows every filter leaves visible, so a hidden row is
  * never removed by accident.
  *
@@ -176,11 +179,10 @@ export default function GroupMembersPanel({
   const [memberPageSize, setMemberPageSize] = useTablePageSize(
     "resource-manage.group-members"
   );
-  // Search over the aggregated subtree rows by email or name (client-side).
-  const [memberSearch, setMemberSearch] = useState("");
   // Column-header filters, controlled (filteredValue + Table onChange) so the
   // component can apply the same predicates antd runs inside the Table and
-  // keep the visibility chain below in sync with what the table shows.
+  // keep the visibility chain below in sync with what the table shows. The
+  // email filter is the table's only keyword search: it matches email or name.
   const [emailFilter, setEmailFilter] = useState("");
   const [roleFilter, setRoleFilter] = useState<string[]>([]);
   const [groupFilter, setGroupFilter] = useState<number[]>([]);
@@ -211,7 +213,6 @@ export default function GroupMembersPanel({
   if (prevMemberGroupId !== group.group_id) {
     setPrevMemberGroupId(group.group_id);
     setMemberPage(1);
-    setMemberSearch("");
     setEmailFilter("");
     setRoleFilter([]);
     setGroupFilter([]);
@@ -281,40 +282,30 @@ export default function GroupMembersPanel({
   useEffect(() => {
     onSubtreeMemberCount?.(group.group_id, memberRows.length);
   }, [group.group_id, memberRows.length, onSubtreeMemberCount]);
-  // Search filters the aggregated rows by email or name, case-insensitively;
-  // the subtree scope and the per-user deduplication are unchanged.
-  const filteredMemberRows = useMemo(() => {
-    const keyword = memberSearch.trim().toLowerCase();
-    if (!keyword) return memberRows;
-    return memberRows.filter(
-      ({ user }) =>
-        user.username?.toLowerCase().includes(keyword) ||
-        user.cas_username?.toLowerCase().includes(keyword)
-    );
-  }, [memberRows, memberSearch]);
-  // Column-header filters stack on top of the search box. The same predicates
-  // antd applies inside the Table are applied here, so the selection
-  // intersection, the page clamp and the total all see exactly the rows the
-  // table shows: a row hidden by a column filter but still ticked must never
-  // be removed by the bulk action.
-  const columnFilteredMemberRows = useMemo(
+  // The column-header filters are the table's only visibility layer. The same
+  // predicates antd applies inside the Table are applied here, so the
+  // selection intersection, the page clamp and the total all see exactly the
+  // rows the table shows: a row hidden by a column filter but still ticked
+  // must never be removed by the bulk action. The subtree scope and the
+  // per-user deduplication are unchanged.
+  const filteredMemberRows = useMemo(
     () =>
-      filteredMemberRows.filter(
+      memberRows.filter(
         (row) =>
-          (!emailFilter || matchesEmail(row, emailFilter)) &&
+          (!emailFilter || matchesKeyword(row, emailFilter)) &&
           (roleFilter.length === 0 || matchesRoles(row, roleFilter)) &&
           (groupFilter.length === 0 || matchesGroups(row, groupFilter))
       ),
-    [filteredMemberRows, emailFilter, roleFilter, groupFilter]
+    [memberRows, emailFilter, roleFilter, groupFilter]
   );
   const visibleMemberIds = useMemo(
-    () => new Set(columnFilteredMemberRows.map((row) => row.user.id)),
-    [columnFilteredMemberRows]
+    () => new Set(filteredMemberRows.map((row) => row.user.id)),
+    [filteredMemberRows]
   );
-  // A search or a column filter can hide rows that were ticked earlier. The
-  // bulk action only touches rows the reader can still see, so a hidden
-  // selection is never removed by accident; clearing the filters brings the
-  // selection back.
+  // A column filter can hide rows that were ticked earlier. The bulk action
+  // only touches rows the reader can still see, so a hidden selection is
+  // never removed by accident; clearing the filters brings the selection
+  // back.
   const effectiveSelectedMemberIds = selectedMemberIds.filter((id) =>
     visibleMemberIds.has(id)
   );
@@ -351,7 +342,7 @@ export default function GroupMembersPanel({
   /**
    * Capture the controlled column-filter state from the Table. Pagination
    * changes fire this too, carrying the unchanged filters; only an actual
-   * filter change restarts the page, like the search box does.
+   * filter change restarts the page.
    */
   const handleTableChange: NonNullable<TableProps<MemberRow>["onChange"]> = (
     _pagination,
@@ -497,8 +488,8 @@ export default function GroupMembersPanel({
    */
   const handleBatchRemove = () => {
     // The selection as the confirmation describes it, taken when the dialog
-    // opens rather than when it is confirmed. Only rows the search leaves
-    // visible are actionable.
+    // opens rather than when it is confirmed. Only rows the column filters
+    // leave visible are actionable.
     const removingIds = [...effectiveSelectedMemberIds];
     confirm({
       title: t("tenantResources.groups.batchRemoveConfirm", {
@@ -583,7 +574,8 @@ export default function GroupMembersPanel({
         width: "34%",
         // Controlled keyword filter (antd getColumnSearchProps pattern): the
         // draft lives in antd's selectedKeys until confirm() hands it to the
-        // Table onChange, which stores it in emailFilter.
+        // Table onChange, which stores it in emailFilter. It matches email or
+        // name (including the CAS name), so the placeholder says both.
         filteredValue: emailFilter ? [emailFilter] : null,
         filterDropdown: ({
           setSelectedKeys,
@@ -599,7 +591,7 @@ export default function GroupMembersPanel({
               prefix={
                 <Search size={14} className="text-gray-400" aria-hidden />
               }
-              placeholder={t("tenantResources.groups.filterEmailPlaceholder")}
+              placeholder={t("tenantResources.groups.searchEmailOrName")}
               value={(selectedKeys[0] as string) ?? ""}
               onChange={(event) =>
                 setSelectedKeys(event.target.value ? [event.target.value] : [])
@@ -628,7 +620,7 @@ export default function GroupMembersPanel({
             style={{ color: filtered ? token.colorPrimary : undefined }}
           />
         ),
-        onFilter: (value, record) => matchesEmail(record, String(value)),
+        onFilter: (value, record) => matchesKeyword(record, String(value)),
         render: (_: unknown, record) => record.user.username || "-",
       },
       ...(showCasName
@@ -824,19 +816,16 @@ export default function GroupMembersPanel({
   );
 
   // Clamp the controlled page so rows removed by a batch action or hidden by
-  // the search or the column filters can never leave the table parked on a
-  // page that no longer exists; the page count follows the rows left visible
-  // by every filter and the chosen size.
+  // the column filters can never leave the table parked on a page that no
+  // longer exists; the page count follows the rows left visible by every
+  // filter and the chosen size.
   const memberPageCount = Math.max(
     1,
-    Math.ceil(columnFilteredMemberRows.length / memberPageSize)
+    Math.ceil(filteredMemberRows.length / memberPageSize)
   );
   const currentMemberPage = Math.min(memberPage, memberPageCount);
   const hasActiveMemberFilters =
-    memberSearch.trim() !== "" ||
-    emailFilter !== "" ||
-    roleFilter.length > 0 ||
-    groupFilter.length > 0;
+    emailFilter !== "" || roleFilter.length > 0 || groupFilter.length > 0;
 
   return (
     <div className="flex flex-col gap-3">
@@ -891,41 +880,32 @@ export default function GroupMembersPanel({
           }
         />
       )}
-      <div className="flex items-center justify-between gap-3">
-        <Input.Search
-          allowClear
-          style={{ width: SEARCH_BOX_WIDTH }}
-          placeholder={t("tenantResources.groups.searchEmailOrName")}
-          value={memberSearch}
-          onChange={(event) => {
-            setMemberPage(1);
-            setMemberSearch(event.target.value);
-          }}
-        />
-        {canManage && !selectMode && (
-          <div className="flex shrink-0 items-center gap-2">
-            <Button
-              icon={<ListChecks className="h-4 w-4" />}
-              onClick={() => setSelectMode(true)}
-            >
-              {t("tenantResources.groups.memberBatchMode")}
-            </Button>
-            <Button
-              type="primary"
-              icon={<Plus className="h-4 w-4" />}
-              onClick={() => {
-                setSelectedUserIds([]);
-                setTargetGroupIds([group.group_id]);
-                setUserSearch("");
-                setUserPage(1);
-                setAddOpen(true);
-              }}
-            >
-              {t("tenantResources.groups.addMember")}
-            </Button>
-          </div>
-        )}
-      </div>
+      {/* The keyword search lives in the email column's filter dropdown, so
+          the toolbar only carries the management buttons and disappears
+          entirely in batch mode, keeping the action bar close to the table. */}
+      {canManage && !selectMode && (
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            icon={<ListChecks className="h-4 w-4" />}
+            onClick={() => setSelectMode(true)}
+          >
+            {t("tenantResources.groups.memberBatchMode")}
+          </Button>
+          <Button
+            type="primary"
+            icon={<Plus className="h-4 w-4" />}
+            onClick={() => {
+              setSelectedUserIds([]);
+              setTargetGroupIds([group.group_id]);
+              setUserSearch("");
+              setUserPage(1);
+              setAddOpen(true);
+            }}
+          >
+            {t("tenantResources.groups.addMember")}
+          </Button>
+        </div>
+      )}
       {ownMembersQuery?.isError && (
         <Alert
           type="error"
@@ -944,7 +924,7 @@ export default function GroupMembersPanel({
         rowKey={(record) => record.user.id}
         size="small"
         loading={subtreeLoading}
-        dataSource={columnFilteredMemberRows}
+        dataSource={filteredMemberRows}
         columns={columns}
         onChange={handleTableChange}
         rowSelection={

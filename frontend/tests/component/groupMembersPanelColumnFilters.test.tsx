@@ -140,9 +140,7 @@ describe("member table column filters", () => {
 
     openFilter(container, 0);
     fireEvent.change(
-      screen.getByPlaceholderText(
-        "tenantResources.groups.filterEmailPlaceholder"
-      ),
+      screen.getByPlaceholderText("tenantResources.groups.searchEmailOrName"),
       { target: { value: "ALICE" } }
     );
     fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
@@ -219,9 +217,7 @@ describe("member table column filters", () => {
     // The email column filter hides bob; the bar must only count alice.
     openFilter(container, 0);
     fireEvent.change(
-      screen.getByPlaceholderText(
-        "tenantResources.groups.filterEmailPlaceholder"
-      ),
+      screen.getByPlaceholderText("tenantResources.groups.searchEmailOrName"),
       { target: { value: "alice" } }
     );
     fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
@@ -256,9 +252,7 @@ describe("member table column filters", () => {
     await screen.findAllByText("alice@test");
     openFilter(container, 0);
     fireEvent.change(
-      screen.getByPlaceholderText(
-        "tenantResources.groups.filterEmailPlaceholder"
-      ),
+      screen.getByPlaceholderText("tenantResources.groups.searchEmailOrName"),
       { target: { value: "alice" } }
     );
     fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));

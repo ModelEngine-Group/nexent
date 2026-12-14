@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { message } from "antd";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -76,15 +76,15 @@ vi.mock("@/services/groupService", async (importOriginal) => ({
   removeUserFromGroup: vi.fn(),
 }));
 
-function renderPanel() {
-  return render(
+function panelElement(group: Group) {
+  return (
     <QueryClientProvider
       client={
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
       <GroupMembersPanel
-        group={VIEWED_GROUP}
+        group={group}
         tenantId="tenant"
         canManage
         flatGroups={[VIEWED_GROUP, CHILD_GROUP]}
@@ -94,10 +94,27 @@ function renderPanel() {
   );
 }
 
-function searchBox(): HTMLElement {
-  return screen.getByPlaceholderText(
-    "tenantResources.groups.searchEmailOrName"
+function renderPanel(group: Group = VIEWED_GROUP) {
+  return render(panelElement(group));
+}
+
+/** Open the email column's filter dropdown (the first filter trigger). */
+function openEmailFilter(container: HTMLElement) {
+  const triggers = container.querySelectorAll(".ant-table-filter-trigger");
+  fireEvent.click(triggers[0]);
+}
+
+/**
+ * The keyword search lives in the email column's filter dropdown: type a
+ * keyword and confirm it, the same semantics the old top search box had.
+ */
+function applyEmailFilter(container: HTMLElement, keyword: string) {
+  openEmailFilter(container);
+  fireEvent.change(
+    screen.getByPlaceholderText("tenantResources.groups.searchEmailOrName"),
+    { target: { value: keyword } }
   );
+  fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
 }
 
 function confirmation(): Confirmation {
@@ -124,17 +141,22 @@ beforeEach(() => {
   window.localStorage.clear();
 });
 
-describe("member table search", () => {
+describe("member table keyword search via the email column filter", () => {
   it("filters the subtree rows by email, case-insensitively", async () => {
-    renderPanel();
+    const { container } = renderPanel();
     await screen.findAllByText("alice@test");
     // The unfiltered table lists the whole subtree, deduplicated.
     expect(screen.getByText("dave@test")).toBeInTheDocument();
+    // The standalone search box above the table is gone; the keyword input
+    // only exists inside the email column's filter dropdown.
+    expect(
+      screen.queryByPlaceholderText("tenantResources.groups.searchEmailOrName")
+    ).toBeNull();
 
-    fireEvent.change(searchBox(), { target: { value: "ALICE" } });
+    applyEmailFilter(container, "ALICE");
 
+    await waitFor(() => expect(screen.queryByText("bob@test")).toBeNull());
     expect(screen.getByText("alice@test")).toBeInTheDocument();
-    expect(screen.queryByText("bob@test")).toBeNull();
     expect(screen.queryByText("carol@test")).toBeNull();
     expect(screen.queryByText("dave@test")).toBeNull();
     expect(
@@ -145,28 +167,28 @@ describe("member table search", () => {
   });
 
   it("also matches the CAS name", async () => {
-    renderPanel();
+    const { container } = renderPanel();
     await screen.findAllByText("alice@test");
 
-    fireEvent.change(searchBox(), { target: { value: "张三" } });
+    applyEmailFilter(container, "张三");
 
+    await waitFor(() => expect(screen.queryByText("alice@test")).toBeNull());
     expect(screen.getByText("carol@test")).toBeInTheDocument();
-    expect(screen.queryByText("alice@test")).toBeNull();
   });
 
   it("shows the search empty state when nothing matches", async () => {
-    renderPanel();
+    const { container } = renderPanel();
     await screen.findAllByText("alice@test");
 
-    fireEvent.change(searchBox(), { target: { value: "nobody" } });
+    applyEmailFilter(container, "nobody");
 
     expect(
-      screen.getByText("tenantResources.groups.noMemberSearchResults")
+      await screen.findByText("tenantResources.groups.noMemberSearchResults")
     ).toBeInTheDocument();
   });
 
-  it("never batch-removes a row the search hides", async () => {
-    renderPanel();
+  it("never batch-removes a row the keyword filter hides", async () => {
+    const { container } = renderPanel();
     await screen.findAllByText("alice@test");
     fireEvent.click(
       screen.getByRole("button", {
@@ -182,8 +204,8 @@ describe("member table search", () => {
       translation("tenantResources.groups.selectedMemberCount", { count: 2 })
     );
 
-    // The search hides bob; the bar must only count the visible alice.
-    fireEvent.change(searchBox(), { target: { value: "alice" } });
+    // The keyword filter hides bob; the bar must only count the visible alice.
+    applyEmailFilter(container, "alice");
     await screen.findByText(
       translation("tenantResources.groups.selectedMemberCount", { count: 1 })
     );
@@ -208,5 +230,56 @@ describe("member table search", () => {
 
     expect(removeMembers).toHaveBeenCalledTimes(1);
     expect(removeMembers.mock.calls[0][1]).toEqual(["alice"]);
+  });
+
+  it("restores the hidden selection when the keyword filter is cleared", async () => {
+    const { container } = renderPanel();
+    await screen.findAllByText("alice@test");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "tenantResources.groups.memberBatchMode",
+      })
+    );
+    const rowCheckboxes = await screen.findAllByRole("checkbox", {
+      name: "Select row",
+    });
+    fireEvent.click(rowCheckboxes[0]);
+    fireEvent.click(rowCheckboxes[1]);
+    await screen.findByText(
+      translation("tenantResources.groups.selectedMemberCount", { count: 2 })
+    );
+
+    applyEmailFilter(container, "alice");
+    await screen.findByText(
+      translation("tenantResources.groups.selectedMemberCount", { count: 1 })
+    );
+
+    // Reset inside the dropdown clears the keyword; the hidden tick returns.
+    openEmailFilter(container);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "tenantResources.groups.filterReset",
+      })
+    );
+    await screen.findByText(
+      translation("tenantResources.groups.selectedMemberCount", { count: 2 })
+    );
+    expect(screen.getByText("bob@test")).toBeInTheDocument();
+  });
+
+  it("clears the keyword filter when the viewed group changes", async () => {
+    const { container, rerender } = renderPanel();
+    await screen.findAllByText("alice@test");
+    applyEmailFilter(container, "alice");
+    await waitFor(() => expect(screen.queryByText("bob@test")).toBeNull());
+
+    // Switch to the child group: its member must show unfiltered.
+    rerender(panelElement(CHILD_GROUP));
+
+    await screen.findAllByText("dave@test");
+    expect(screen.queryByText("alice@test")).toBeNull();
+    expect(
+      container.querySelectorAll(".ant-table-filter-trigger.active").length
+    ).toBe(0);
   });
 });
