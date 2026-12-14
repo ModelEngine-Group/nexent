@@ -7,9 +7,29 @@ import type {
   AgentMonitoringMetric,
   AgentMonitoringRankings,
   AgentMonitoringSelection,
+  AgentMonitoringStatus,
   AgentMonitoringSummary,
   AgentMonitoringTrends,
 } from "@/types/agentMonitoring";
+
+export async function getAgentMonitoringStatuses(
+  tenantId: string,
+  signal: AbortSignal
+): Promise<AgentMonitoringStatus[]> {
+  const params = new URLSearchParams({
+    tenant_id: tenantId,
+    monitoring_status_only: "true",
+  });
+  const response = await fetchWithAuth(
+    `${API_ENDPOINTS.agent.list}?${params}`,
+    { signal }
+  );
+  const payload = await response.json();
+  if (!Array.isArray(payload?.data)) {
+    throw new Error("Agent monitoring statuses are unavailable");
+  }
+  return payload.data;
+}
 
 async function readAgentMonitoring<T>(
   endpoint: string,

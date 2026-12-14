@@ -8,7 +8,7 @@ This guide helps developers quickly understand Nexent's code structure, service 
 
 ```text
 nexent/
-├── frontend/          # Web application (Next.js + TypeScript)
+├── frontend/          # Web application (React, TypeScript, Vite)
 ├── backend/           # Gateway, Management, Runtime, and Ops services (FastAPI + Python)
 ├── sdk/nexent/        # Agent runtime framework and data-processing capabilities
 ├── infrastructure/    # Shared technical adapters
@@ -57,7 +57,7 @@ Backend exceptions follow the same boundary: the service layer raises domain exc
 
 ### Frontend Technology Stack
 
-- **Framework**: Next.js 16 (App Router)
+- **Build and routing** — Vite builds the static application. React Router handles navigation in the browser.
 - **Language**: TypeScript
 - **UI**: React, Tailwind CSS, Ant Design
 - **Chat UI**: Assistant UI

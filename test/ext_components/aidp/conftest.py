@@ -189,7 +189,7 @@ def aidp_grant_db(monkeypatch, tmp_path):
             if db_session is None:
                 session.close()
 
-    def role_of(user_id, tenant_id):
+    def role_of(user_id, tenant_id, **_):
         return database.roles.get((user_id, tenant_id), ())
 
     monkeypatch.setattr(aidp_permission_service, "get_db_session", session_scope)

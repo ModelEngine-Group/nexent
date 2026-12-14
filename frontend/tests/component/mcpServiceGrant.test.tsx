@@ -16,8 +16,8 @@ import { App } from "antd";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import zh from "@/public/locales/zh/common.json";
-import AddMcpServiceLocalSection from "@/app/mcp-space/components/add/local/AddMcpServiceLocalSection";
-import McpServiceDetailModal from "@/app/mcp-space/components/McpServiceDetailModal";
+import AddMcpServiceLocalSection from "@/app/resource-space/mcp/components/add/local/AddMcpServiceLocalSection";
+import McpServiceDetailModal from "@/app/resource-space/mcp/components/McpServiceDetailModal";
 import { useMcpAddLocal } from "@/hooks/mcpTools/useMcpAddLocal";
 import { useMcpServiceDetail } from "@/hooks/mcpTools/useMcpServiceDetail";
 import {
@@ -74,6 +74,9 @@ vi.mock("@/services/resourceGrantService", async (importOriginal) => ({
 vi.mock("@/services/groupService", () => ({
   fetchGroupTree: mocks.fetchGroupTree,
 }));
+vi.mock("@/hooks/permission/usePermission", () => ({
+  usePermission: () => ({ isReady: true, can: () => true }),
+}));
 vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
@@ -107,13 +110,13 @@ vi.mock("@/hooks/useTagManagement", () => ({
   useTagDefinitions: () => ({ data: [] }),
   useTagLibraries: () => ({ data: [] }),
 }));
-vi.mock("@/app/mcp-space/components/shared/ContainerPortField", () => ({
+vi.mock("@/app/resource-space/mcp/components/shared/ContainerPortField", () => ({
   default: () => null,
 }));
-vi.mock("@/app/mcp-space/components/shared/JsonPreviewModal", () => ({
+vi.mock("@/app/resource-space/mcp/components/shared/JsonPreviewModal", () => ({
   default: () => null,
 }));
-vi.mock("@/app/mcp-space/components/PublishConfirmModal", () => ({
+vi.mock("@/app/resource-space/mcp/components/PublishConfirmModal", () => ({
   default: () => null,
 }));
 
@@ -231,6 +234,7 @@ async function check(groupName: string) {
 // accessible name. A draft that is tenant-wide shows no group tree until the
 // group scope is picked.
 async function openGrantEditor(name = t("resourceGrant.edit")) {
+  await goToGrantStep();
   const button = screen.getByRole("button", { name });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
@@ -258,7 +262,7 @@ function expectNoGrant(payload: Record<string, unknown>) {
 
 function fillRemoteLinkForm() {
   fireEvent.change(
-    screen.getByPlaceholderText(t("mcpConfig.addServer.namePlaceholder")),
+    screen.getByPlaceholderText(t("mcpTools.addModal.namePlaceholder")),
     { target: { value: "granted-svc" } }
   );
   fireEvent.change(
@@ -276,11 +280,10 @@ const BASE_DRAFT: LocalAddMcpDraft = {
 };
 
 describe("adding an MCP service", () => {
-  it.each(["mcpConfig.addServer.title", "mcpConfig.openApiToMcp.title"])(
-    "offers the shared grant field on the %s tab instead of the group controls",
-    async (tab) => {
-      show(<AddMcpServiceLocalSection active onAdded={vi.fn()} />);
-      fireEvent.click(screen.getByText(t(tab)));
+  it("offers the shared grant field in the authorization step", async () => {
+      show(<AddMcpServiceLocalSection active onClose={vi.fn()} onAdded={vi.fn()} />);
+      fillRemoteLinkForm();
+      await goToGrantStep();
 
       expect(await screen.findByText(t("resourceGrant.title"))).toBeVisible();
       const editor = screen.getByRole("button", {
@@ -296,14 +299,14 @@ describe("adding an MCP service", () => {
       expect(
         screen.queryByText(t("mcpTools.detail.groupPermissionUnsupported"))
       ).not.toBeInTheDocument();
-    }
-  );
+  });
 
   it("sends no grant and no legacy group fields when none was set", async () => {
-    show(<AddMcpServiceLocalSection active onAdded={vi.fn()} />);
+    show(<AddMcpServiceLocalSection active onClose={vi.fn()} onAdded={vi.fn()} />);
     fillRemoteLinkForm();
+    await goToGrantStep();
     fireEvent.click(
-      screen.getByRole("button", { name: t("mcpTools.addModal.saveAndAdd") })
+      screen.getByRole("button", { name: t("common.confirm") })
     );
 
     await waitFor(() =>
@@ -315,11 +318,11 @@ describe("adding an MCP service", () => {
   });
 
   it("sends the grant confirmed in the shared dialog with the new service", async () => {
-    show(<AddMcpServiceLocalSection active onAdded={vi.fn()} />);
+    show(<AddMcpServiceLocalSection active onClose={vi.fn()} onAdded={vi.fn()} />);
     fillRemoteLinkForm();
     await openGrantEditor();
     await check("内科");
-    fireEvent.click(screen.getByRole("button", { name: label("确定") }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: label("确定") }));
     expect(
       await screen.findByText(
         "已授权 1 个用户组：内科（可编辑 0 个，可查看 1 个）"
@@ -327,7 +330,7 @@ describe("adding an MCP service", () => {
     ).toBeVisible();
 
     fireEvent.click(
-      screen.getByRole("button", { name: t("mcpTools.addModal.saveAndAdd") })
+      screen.getByRole("button", { name: t("common.confirm") })
     );
     await waitFor(() =>
       expect(mocks.addMcpToolService).toHaveBeenCalledTimes(1)
@@ -450,7 +453,15 @@ const SERVICE: McpServiceItem = {
 };
 const TENANT_WIDE: GrantDraft = { scope: "all", items: [], action: "edit" };
 
+async function goToGrantStep() {
+  const next = screen.queryByRole("button", { name: t("mcpTools.addModal.next") });
+  if (!next) return;
+  fireEvent.click(next);
+  await waitFor(() => expect(screen.queryByRole("button", { name: t("mcpTools.addModal.next") })).not.toBeInTheDocument());
+}
+
 async function saveService() {
+  await goToGrantStep();
   fireEvent.click(
     screen.getByRole("button", { name: t("mcpTools.detail.save") })
   );

@@ -114,6 +114,10 @@ RUN --mount=type=bind,from=builder,source=/usr/local/bin/uv,target=/tmp/uv \
 
 FROM management-base AS management
 
+COPY frontend/public/modelengine-logo.png frontend/public/modelengine-logo2.png /opt/frontend/public/
+COPY frontend/public/locales/zh/custom.json /opt/frontend/public/locales/zh/
+COPY frontend/public/locales/en/custom.json /opt/frontend/public/locales/en/
+
 ENV NEXENT_SQL_STARTUP_MODE=migrate
 COPY deploy/sql/tools/supabase_to_postgres /opt/deploy/sql/tools/supabase_to_postgres
 COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migrations/v2.9.0_merged_migrations.sql
@@ -167,6 +171,7 @@ COPY backend/ext_components/aidp/consts /opt/backend/ext_components/aidp/consts
 COPY backend/ext_components/aidp/database /opt/backend/ext_components/aidp/database
 COPY backend/ext_components/aidp/services/__init__.py \
     backend/ext_components/aidp/services/aidp_access_service.py \
+    backend/ext_components/aidp/services/aidp_client.py \
     backend/ext_components/aidp/services/aidp_permission_service.py \
     backend/ext_components/aidp/services/aidp_service.py /opt/backend/ext_components/aidp/services/
 COPY backend/http/client.py backend/http/logging.py /opt/backend/http/

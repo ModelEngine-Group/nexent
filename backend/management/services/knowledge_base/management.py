@@ -360,6 +360,8 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
             knowledge_name = knowledge_name.strip()
             if not knowledge_name:
                 raise ValueError("Knowledge base name is required")
+            if len(knowledge_name) > 100:
+                raise ValueError("Knowledge base name must not exceed 100 characters")
             if embedding_model_id is None:
                 raise ValueError("embedding_model_id is required")
 
@@ -388,6 +390,8 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
                 "embedding_model_id": embedding_model_id,
             }
 
+            if has_any_role(user_role, {"USER"}) and not has_any_role(user_role, {"DEV", "ADMIN", "SU", "ASSET_OWNER"}):
+                grant, ingroup_permission, group_ids = None, PERMISSION_PRIVATE, None
             if grant is not None:
                 knowledge_data["grant"] = grant
             elif ingroup_permission is None and group_ids is None:
@@ -400,6 +404,14 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
                 knowledge_data["preserve_source_file"] = preserve_source_file
             if quota_limit_bytes is not None:
                 knowledge_data["quota_limit_bytes"] = quota_limit_bytes
+
+            saved_permission = knowledge_data.get("ingroup_permission")
+            saved_group_ids = knowledge_data.get("group_ids") or []
+            if saved_permission == PERMISSION_PRIVATE:
+                saved_group_ids = []
+            elif saved_permission and not saved_group_ids:
+                default_group_id = group_service.get_tenant_default_group_id(tenant_id)
+                saved_group_ids = [default_group_id] if default_group_id else []
 
             record_info = create_knowledge_record(knowledge_data)
             index_name = record_info["index_name"]
@@ -437,6 +449,9 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
                 "model_type": model.get("model_type"),
                 "knowledge_id": record_info["knowledge_id"],
                 "name": record_info.get("knowledge_name", knowledge_name),
+                "ingroup_permission": saved_permission,
+                "group_ids": saved_group_ids,
+                "preserve_source_file": knowledge_data.get("preserve_source_file", True),
             }
         except AppException:
             # Preserve structured resource-limit errors for the application layer.
@@ -457,9 +472,10 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
         quota_limit_bytes: Any = _QUOTA_LIMIT_UNSET,
         user_role: Optional[str] = None,
         grant: KnowledgeBaseGrantRequest | None = None,
+        preserve_source_file: Optional[bool] = None,
     ) -> bool:
         """
-        Update knowledge base information (name, group permission, group assignments).
+        Partially update knowledge base settings.
 
         Args:
             index_name: Internal index name of the knowledge base
@@ -469,8 +485,9 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
             tenant_id: ID of the tenant (optional, for validation)
             user_id: ID of the user making the update
             quota_limit_bytes: New soft quota in bytes; None removes the quota
-            user_role: Caller role.
             grant: Complete replacement when supplied.
+            preserve_source_file: Whether to retain original files.
+            user_role: Caller role.
 
         Returns:
             bool: Whether the update was successful
@@ -487,6 +504,29 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
                 f"Invalid ingroup_permission. Must be one of: {valid_permissions}"
             )
 
+        if has_any_role(user_role, {"USER"}) and not has_any_role(user_role, {"DEV", "ADMIN", "SU", "ASSET_OWNER"}):
+            record = get_knowledge_record({"index_name": index_name})
+            if not record:
+                raise ValueError(f"Knowledge base '{index_name}' not found")
+            if (
+                str(record.get("ingroup_permission") or "").upper()
+                != PERMISSION_PRIVATE
+            ):
+                raise PermissionError(
+                    "USER role can only manage PRIVATE personal knowledge bases"
+                )
+            if (
+                ingroup_permission is not None
+                and str(ingroup_permission).upper() != PERMISSION_PRIVATE
+            ):
+                raise PermissionError(
+                    "USER role cannot turn a personal knowledge base into a shared knowledge base"
+                )
+            if group_ids is not None or (grant is not None and grant.items):
+                raise PermissionError(
+                    "USER role cannot assign groups to a personal knowledge base"
+                )
+
         # Build update data for database
         update_data = {
             "index_name": index_name,
@@ -496,6 +536,9 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
             update_data["grant"] = grant
 
         if knowledge_name is not None:
+            knowledge_name = knowledge_name.strip()
+            if not knowledge_name or len(knowledge_name) > 100:
+                raise ValueError("Knowledge base name must contain 1 to 100 characters")
             update_data["knowledge_name"] = knowledge_name
 
         if ingroup_permission is not None:
@@ -507,6 +550,8 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
 
         if quota_limit_bytes is not _QUOTA_LIMIT_UNSET:
             update_data["quota_limit_bytes"] = quota_limit_bytes
+        if preserve_source_file is not None:
+            update_data["preserve_source_file"] = preserve_source_file
 
         # Call database update function
         result = update_knowledge_record(update_data)
@@ -646,6 +691,8 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
         keyword: str | None,
         sources: List[str] | None,
         models: List[str] | None,
+        *,
+        search_summary: bool = True,
     ) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
         """Apply list filters and optional pagination to ordered visible records."""
         facets = {
@@ -674,6 +721,15 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
                 not normalized_keyword
                 or normalized_keyword in str(record.get("knowledge_name") or "").lower()
                 or normalized_keyword in str(record.get("description") or "").lower()
+                or (
+                    search_summary
+                    and normalized_keyword in (
+                        str(record.get("knowledge_describe") or "")
+                        .replace("<p>", "")
+                        .replace("</p>", " ")
+                        .lower()
+                    )
+                )
                 or normalized_keyword in str(record.get("nickname") or "").lower()
             )
             and (
@@ -822,6 +878,7 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
                 keyword=keyword,
                 sources=sources,
                 models=models,
+                search_summary=not inventory_read,
             )
         )
 
@@ -880,6 +937,10 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
                             "name": index_name,
                             # User-facing knowledge base name from PostgreSQL (fallback to index_name)
                             "display_name": record.get("knowledge_name", index_name),
+                            **(
+                                {"description": record.get("knowledge_describe")}
+                                if not inventory_read else {}
+                            ),
                             "permission": record["permission"],
                             "group_ids": record["group_ids"],
                             # knowledge source and ingroup permission from DB record

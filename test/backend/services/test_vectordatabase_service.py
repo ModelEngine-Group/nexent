@@ -844,10 +844,13 @@ class TestElasticSearchService(unittest.TestCase):
         call_kwargs = mock_create_knowledge.call_args[0][0]
         self.assertEqual(call_kwargs["ingroup_permission"], "EDIT")
         self.assertEqual(call_kwargs["group_ids"], [1, 2, 3])
+        self.assertEqual(result["ingroup_permission"], "EDIT")
+        self.assertEqual(result["group_ids"], [1, 2, 3])
 
     @patch('management.services.knowledge_base.management.get_embedding_model_by_id')
     @patch('management.services.knowledge_base.management.create_knowledge_record')
-    def test_create_knowledge_base_with_partial_group_permissions(self, mock_create_knowledge, mock_get_embedding):
+    @patch('management.services.knowledge_base.management.group_service.get_tenant_default_group_id', return_value=12)
+    def test_create_knowledge_base_with_partial_group_permissions(self, mock_default_group, mock_create_knowledge, mock_get_embedding):
         """
         Test create_knowledge_base with only ingroup_permission (no group_ids).
 
@@ -873,6 +876,8 @@ class TestElasticSearchService(unittest.TestCase):
         )
 
         self.assertEqual(result["status"], "success")
+        self.assertEqual(result["group_ids"], [12])
+        mock_default_group.assert_called_once_with("tenant-1")
         mock_create_knowledge.assert_called_once()
         # Parameters are passed as positional argument (knowledge_data dict), not keyword args
         call_kwargs = mock_create_knowledge.call_args[0][0]
@@ -1301,7 +1306,8 @@ class TestElasticSearchService(unittest.TestCase):
         mock_get_knowledge.return_value = [
             {"index_name": "index1",
              "embedding_model_name": "test-model", "group_ids": "1,2", "knowledge_sources": "elasticsearch",
-             "ingroup_permission": "EDIT", "tenant_id": "test_tenant", "preserve_source_file": False},
+             "ingroup_permission": "EDIT", "tenant_id": "test_tenant", "preserve_source_file": False,
+             "knowledge_describe": "<p>Saved summary for index 1</p>"},
             {"index_name": "index2", "embedding_model_name": "test-model",
              "group_ids": "", "created_by": "test_user", "knowledge_sources": "elasticsearch", "ingroup_permission": "READ_ONLY",
              "tenant_id": "test_tenant"}
@@ -1328,6 +1334,8 @@ class TestElasticSearchService(unittest.TestCase):
         assert [row["index_name"] for row in projection.call_args.args[0]] == ["index1", "index2"]
         assert projection.call_args.kwargs["resource_type"] == "knowledge_base"
         assert all(row["tags"] == ["Catalog tag"] for row in result["indices_info"])
+        assert result["indices_info"][0]["description"] == "<p>Saved summary for index 1</p>"
+        assert result["indices_info"][1]["description"] is None
 
         # Verify group_ids are included and correctly parsed
         self.assertEqual(result["indices_info"][0]["group_ids"], [1, 2])
@@ -1342,6 +1350,13 @@ class TestElasticSearchService(unittest.TestCase):
         self.mock_vdb_core.get_indices_detail.assert_called_once_with(
             ["index1", "index2"])
         mock_get_knowledge.assert_called_once_with("test_tenant")
+
+        inventory = ElasticSearchService.list_indices(
+            pattern="*", include_stats=True, target_tenant_id="test_tenant",
+            user_id="test_user", vdb_core=self.mock_vdb_core, inventory_read=True,
+        )
+        assert inventory["indices_info"]
+        assert all("description" not in row for row in inventory["indices_info"])
 
     @patch('management.services.knowledge_base.management.query_group_ids_by_user_in_tenant')
     @patch('management.services.knowledge_base.management.get_user_tenant_by_user_id')
@@ -3767,7 +3782,8 @@ class TestElasticSearchService(unittest.TestCase):
             mock_cluster.return_value = {"doc1": 0}  # clusters
             mock_summarize.return_value = {
                 0: "Test cluster summary"}  # cluster_summaries
-            mock_merge.return_value = "Final merged summary"  # final_summary
+            summary = '第一段\n"quoted" \\ paths'
+            mock_merge.return_value = summary
             mock_get_model_internal.return_value = {
                 'api_key': 'test_api_key',
                 'base_url': 'https://api.test.com',
@@ -3785,23 +3801,18 @@ class TestElasticSearchService(unittest.TestCase):
                     tenant_id="test_tenant"
                 )
 
-                # Consume part of the stream to trigger the generator function
-                generator = result.body_iterator
-                # Get at least one item from the generator to trigger execution
-                try:
-                    async for item in generator:
-                        break  # Just get one item to trigger execution
-                except StopAsyncIteration:
-                    pass
+                frames = [
+                    json.loads(frame.removeprefix("data: "))
+                    async for frame in result.body_iterator
+                ]
+                return result, frames
 
-                return result
-
-            result = asyncio.run(run_test())
+            result, frames = asyncio.run(run_test())
 
             # Assert
             self.assertIsInstance(result, StreamingResponse)
-            # Basic functionality test - just verify the response is correct type
-            # The detailed function calls are tested in their own unit tests
+            assert frames[-1] == {"status": "completed"}
+            assert "".join(frame["message"] for frame in frames[:-1]) == summary
 
     def test_summary_index_name_no_tenant_id(self):
         """
@@ -4210,6 +4221,24 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertNotIn("ingroup_permission", call_args)
         self.assertNotIn("group_ids", call_args)
         self.assertNotIn("quota_limit_bytes", call_args)
+        self.assertNotIn("preserve_source_file", call_args)
+
+    @patch('management.services.knowledge_base.management.update_knowledge_record')
+    def test_update_knowledge_base_source_retention(self, mock_update_record):
+        """A retention update writes the boolean without changing other settings."""
+        mock_update_record.return_value = True
+        for preserve_source_file in (False, True):
+            mock_update_record.reset_mock()
+            assert self.es_service.update_knowledge_base(
+                index_name="test_index",
+                user_id="test_user",
+                preserve_source_file=preserve_source_file,
+            )
+            mock_update_record.assert_called_once_with({
+                "index_name": "test_index",
+                "updated_by": "test_user",
+                "preserve_source_file": preserve_source_file,
+            })
 
     @patch('management.services.knowledge_base.management.update_knowledge_record')
     def test_update_knowledge_base_clear_quota(self, mock_update_record):
@@ -4373,23 +4402,70 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertNotIn("ingroup_permission", call_args)
         self.assertNotIn("group_ids", call_args)
 
-    @patch('management.services.knowledge_base.management.update_knowledge_record', return_value=True)
-    def test_update_knowledge_base_user_can_assign_groups(self, mock_update_record):
-        result = self.es_service.update_knowledge_base(
-            index_name="test_index", ingroup_permission="EDIT", group_ids=[10],
-            user_id="test_user", user_role="USER",
-        )
-        self.assertTrue(result)
-        payload = mock_update_record.call_args.args[0]
-        self.assertEqual(payload["ingroup_permission"], "EDIT")
-        self.assertEqual(payload["group_ids"], "10")
+    @patch('management.services.knowledge_base.management.update_knowledge_record')
+    @patch('management.services.knowledge_base.management.get_knowledge_record')
+    def test_update_knowledge_base_user_cannot_make_private_shared(
+        self, mock_get_record, mock_update_record
+    ):
+        """A USER changing a PRIVATE KB to EDIT is rejected."""
+        mock_get_record.return_value = {
+            "index_name": "test_index",
+            "ingroup_permission": "PRIVATE",
+            "created_by": "test_user",
+        }
 
-    @patch('management.services.knowledge_base.management.update_knowledge_record', return_value=False)
-    def test_update_knowledge_base_user_missing_record(self, mock_update_record):
-        self.assertFalse(self.es_service.update_knowledge_base(
-            index_name="missing", knowledge_name="New Name", user_id="test_user", user_role="USER",
-        ))
-        mock_update_record.assert_called_once()
+        with self.assertRaises(PermissionError) as context:
+            self.es_service.update_knowledge_base(
+                index_name="test_index",
+                ingroup_permission="EDIT",
+                user_id="test_user",
+                user_role="USER",
+            )
+
+        self.assertIn("cannot turn a personal knowledge base", str(context.exception))
+        mock_update_record.assert_not_called()
+
+    @patch('management.services.knowledge_base.management.update_knowledge_record')
+    @patch('management.services.knowledge_base.management.get_knowledge_record')
+    def test_update_knowledge_base_user_cannot_assign_groups(
+        self, mock_get_record, mock_update_record
+    ):
+        """A USER assigning groups to a PRIVATE KB is rejected."""
+        mock_get_record.return_value = {
+            "index_name": "test_index",
+            "ingroup_permission": "PRIVATE",
+            "created_by": "test_user",
+        }
+
+        with self.assertRaises(PermissionError) as context:
+            self.es_service.update_knowledge_base(
+                index_name="test_index",
+                group_ids=[10],
+                user_id="test_user",
+                user_role="USER",
+            )
+
+        self.assertIn("cannot assign groups", str(context.exception))
+        mock_update_record.assert_not_called()
+
+    @patch('management.services.knowledge_base.management.update_knowledge_record')
+    @patch('management.services.knowledge_base.management.get_knowledge_record')
+    def test_update_knowledge_base_user_missing_record_raises(
+        self, mock_get_record, mock_update_record
+    ):
+        """A USER updating a missing KB gets a not-found error."""
+        mock_get_record.return_value = None
+
+        with self.assertRaises(ValueError) as context:
+            self.es_service.update_knowledge_base(
+                index_name="missing",
+                knowledge_name="New Name",
+                user_id="test_user",
+                user_role="USER",
+            )
+
+        self.assertIn("not found", str(context.exception))
+        mock_update_record.assert_not_called()
 
     @patch('management.services.knowledge_base.service.get_knowledge_record')
     def test_get_summary(self, mock_get_record):
@@ -8343,7 +8419,7 @@ def test_resolve_knowledge_base_permission_private_dev_creator_ignores_groups(mo
     )
 
 
-def test_create_knowledge_base_user_can_supply_group_grants(monkeypatch):
+def test_create_knowledge_base_user_gets_private_knowledge_base(monkeypatch):
     model = {
         "model_id": 1,
         "model_name": "embedding-model",
@@ -8385,19 +8461,25 @@ def test_create_knowledge_base_user_can_supply_group_grants(monkeypatch):
 
     assert result["status"] == "success"
     data = create_record.call_args.args[0]
-    assert data["ingroup_permission"] == "EDIT"
-    assert data["group_ids"] == [1, 2]
+    assert data["ingroup_permission"] == "PRIVATE"
+    assert not data.get("group_ids")
+    assert not data.get("grant")
     vdb_core.create_index.assert_called_once_with("7-abc", embedding_dim=128)
 
 
-def test_update_knowledge_base_user_passes_authorized_shared_update(monkeypatch):
-    update_record = MagicMock(return_value=True)
-    monkeypatch.setattr("management.services.knowledge_base.management.update_knowledge_record", update_record)
-
-    assert ElasticSearchService.update_knowledge_base(
-        index_name="shared-kb", knowledge_name="renamed", user_id="user-1", user_role="USER",
+def test_update_knowledge_base_user_rejects_shared_record(monkeypatch):
+    monkeypatch.setattr(
+        "management.services.knowledge_base.management.get_knowledge_record",
+        lambda _filters: {"ingroup_permission": "EDIT"},
     )
-    assert update_record.call_args.args[0]["knowledge_name"] == "renamed"
+
+    with pytest.raises(PermissionError, match="only manage PRIVATE"):
+        ElasticSearchService.update_knowledge_base(
+            index_name="shared-kb",
+            knowledge_name="renamed",
+            user_id="user-1",
+            user_role="USER",
+        )
 
 
 @pytest.mark.parametrize("permission", ["EDIT", "CREATOR"])
@@ -8552,6 +8634,32 @@ def test_prepare_indices_page_requires_limit_when_pagination_is_enabled():
             sources=None,
             models=None,
         )
+
+
+@pytest.mark.parametrize(
+    ("keyword", "search_summary", "expected"),
+    [
+        (" workflow ", True, ["kb-1"]),
+        ("workflow", False, []),
+        ("<p>", True, []),
+    ],
+)
+def test_prepare_indices_page_searches_authorized_summary_text(keyword, search_summary, expected):
+    records, page = ElasticSearchService._prepare_indices_page(
+        visible_knowledgebases=[
+            {"index_name": "kb-1", "knowledge_describe": "<p>Approval Workflow</p>"},
+            {"index_name": "kb-2", "knowledge_describe": None},
+        ],
+        pagination_enabled=True,
+        offset=0,
+        limit=10,
+        keyword=keyword,
+        sources=None,
+        models=None,
+        search_summary=search_summary,
+    )
+    assert [record["index_name"] for record in records] == expected
+    assert page["total"] == len(expected)
 
 
 def test_apply_read_only_returns_unchanged_result_without_indices_info():

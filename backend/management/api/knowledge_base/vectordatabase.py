@@ -279,11 +279,11 @@ async def delete_index(
 async def update_index(
     index_name: str = Path(..., description="Name of the index to update"),
     request: Dict[str, Any] = Body(
-        ..., description="Update payload with knowledge_name, grant, and/or tenant_id"
+        ..., description="Update payload for knowledge base metadata, access settings, quota, and source retention"
     ),
     authorization: Optional[str] = Header(None),
 ):
-    """Update knowledge base information (name, group permission, group assignments)."""
+    """Partially update knowledge base settings."""
     try:
         user_id, auth_tenant_id, user_role = get_current_user_context(authorization)
         # Use explicit tenant_id if provided, otherwise fall back to auth tenant_id
@@ -307,6 +307,11 @@ async def update_index(
         if "quota_limit_bytes" in request:
             update_kwargs["quota_limit_bytes"] = request["quota_limit_bytes"]
         update_kwargs.update(_knowledge_grant_payload(request))
+        if "preserve_source_file" in request:
+            preserve_source_file = request["preserve_source_file"]
+            if not isinstance(preserve_source_file, bool):
+                raise ValueError("preserve_source_file must be a boolean")
+            update_kwargs["preserve_source_file"] = preserve_source_file
 
         result = ElasticSearchService.update_knowledge_base(**update_kwargs)
 
@@ -317,6 +322,8 @@ async def update_index(
             )
         else:
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=f"Knowledge base '{index_name}' not found")
+    except PermissionError as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
     except (ValueError, ValidationError) as exc:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
     except HTTPException:

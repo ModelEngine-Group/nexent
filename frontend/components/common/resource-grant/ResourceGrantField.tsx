@@ -6,6 +6,8 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Flex, Modal, Spin } from "antd";
 import { useTranslation } from "react-i18next";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { hasRole } from "@/lib/roles";
 import { fetchGroupTree } from "@/services/groupService";
 import {
   getGrantConfig,
@@ -33,6 +35,10 @@ export function ResourceGrantField({
   help,
 }: ResourceGrantFieldProps) {
   const { t } = useTranslation("common");
+  const { user } = useAuthorizationContext();
+  const personalKnowledgeOnly =
+    (resourceType === "kb" || resourceType === "aidp_kb") &&
+    hasRole(user, "USER") && !hasRole(user, "DEV", "ADMIN", "SU", "ASSET_OWNER");
   const [open, setOpen] = useState(false);
   const existing = useQuery({
     queryKey: resourceType === "model"
@@ -59,7 +65,7 @@ export function ResourceGrantField({
     retry: false,
   });
   const readOnly =
-    !onChange ||
+    personalKnowledgeOnly || !onChange ||
     (resourceType === "skill" &&
       !!resourceId &&
       existing.data?.can_manage_grants !== true);
@@ -104,6 +110,7 @@ export function ResourceGrantField({
   const failed = existingError || (needsConfig && config.isError);
   const loading =
     !failed && (Boolean(resourceId && !draft) || (needsConfig && !config.data));
+  if (personalKnowledgeOnly && !resourceId) return null;
   return (
     <div>
       <div className="mb-1 font-medium">{t("resourceGrant.title")}</div>

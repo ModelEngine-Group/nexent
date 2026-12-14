@@ -1,0 +1,107 @@
+schema_version: '1.0'
+change:
+  change_id: GROUP-HIERARCHY-20261210
+  change_type: requirement
+  requirement_id: GROUP-HIERARCHY-20261210
+  title: Group hierarchy review round 3 (member limit, name rules and serialized group writes)
+  description: Address the third review of the multi-level user group hierarchy. A user group
+    now holds at most MAX_GROUP_MEMBERS direct members; the limit is a new key of the managed
+    system configuration and is seeded by a versioned migration. Group names are trimmed,
+    limited to 100 characters and may not contain the path separator, on the request models
+    and inside the tenant lock. A cascade batch delete collects its subtrees under the tenant
+    lock, a batch move reports only rejected groups as failed, and the group tables receive
+    the indexes of their hierarchy and membership lookups.
+  affected_features:
+    existing: [GROUP-TREE-API, GROUP-TREE-UI, SYSTEM-CONFIGURATION]
+    added: []
+    modified: [GROUP-TREE-API, GROUP-TREE-UI, SYSTEM-CONFIGURATION]
+    retired: []
+  affected_cases:
+    existing: [SYS-CONFIG-MANAGEMENT-D2-001, SYS-CONFIG-HOT-REFRESH-D3-001, SYS-CONFIG-JOURNEY-D4-001, GROUP-TREE-UI-TAB-D4-001]
+    added: []
+    modified: [SYS-CONFIG-MANAGEMENT-D2-001, SYS-CONFIG-HOT-REFRESH-D3-001, SYS-CONFIG-JOURNEY-D4-001, GROUP-TREE-UI-TAB-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Refuse the member that would take a group past MAX_GROUP_MEMBERS with the standard
+      resource-limit answer, allow the member that exactly fills it, read the configured
+      limit instead of a fixed number, and count the members inside the tenant lock.
+    - Keep a membership request from exceeding the limit when two requests race for the last
+      place, and unbind a membership whose add is in flight when its group is cascade-deleted
+      (opt-in real PostgreSQL tests, RUN_POSTGRES_INTEGRATION=1).
+    - Refuse a complete member list longer than the limit before any membership changes, and
+      carry the code and details of the limit on the failed row of a batch member add.
+    - Answer a refused member write with HTTP 429 and the resource-limit payload on the
+      single-group member endpoints and on group creation with initial members.
+    - Validate MAX_GROUP_MEMBERS as a positive integer, seed its catalog default once without
+      overwriting a saved value, and keep the seed of the bundle and of later migrations
+      equal to the catalog.
+    - Collect the subtrees of a cascade batch delete only after the tenant lock is held, re-read
+      the roots under it, and lock every tenant of an SU selection in one fixed order.
+    - Let a failure that is not a rejection of one group leave batch_move_groups and reach the
+      API layer, which logs its traceback and answers 500.
+    - Trim a group name, keep it to 100 characters and refuse the path separator on the create
+      and update request models and inside the tenant lock of the write.
+    - Localize the member limit message and the copy of its setting in both languages, and name
+      the limit when the add-member dialog meets a full group.
+    - Apply the group name rules in the create drawer, the rename dialog and the create form of
+      the Users tab, and send the trimmed name.
+    - Offer the move-to-top-level choice in the single-group move dialog and send a null parent
+      for it.
+    - Mark the group tree and the member lists as outdated after a user is deleted or a user's
+      groups are changed on the Users tab; re-read them when the Groups tab is activated or its
+      refresh button is pressed.
+    - Show the direct member count and, for a group with child groups, the member total
+      including them.
+    - Show the CAS name column of the member table, the add-member dialog and the create drawer
+      only when CAS sign-in is enabled.
+    reason: The boundary, error and concurrency rules of the member limit, the cascade lock and
+      the name rules are isolated branch and transaction behaviour that unit tests state
+      directly. The opt-in real-PostgreSQL tests add the proof that a mock session cannot give,
+      that a second writer waits for the advisory lock and then reads what the first committed.
+      Creating a thousand live members or changing the shared configuration of a deployed stack
+      is not a stable formal Case, so none is added; the GROUP-TREE-API D2/D3/D5 Cases are
+      unchanged. The three SYSTEM-CONFIGURATION Cases that state the number of managed
+      settings are modified because the catalog now holds nineteen keys.
+    test_selectors:
+    - test/backend/configuration/test_catalog.py
+    - test/backend/configuration/test_migration.py
+    - test/backend/configuration/test_group_member_limit_migration.py
+    - test/backend/ops/test_system_configurations.py
+    - test/backend/database/test_group_db_member_limit.py
+    - test/backend/database/test_group_db_concurrency_postgres.py
+    - test/backend/database/test_group_db_hierarchy_lock.py
+    - test/backend/database/test_group_db_name_rules.py
+    - test/backend/database/test_group_indexes_migration.py
+    - test/backend/services/test_group_member_limit.py
+    - test/backend/services/test_group_batch_move_errors.py
+    - test/backend/contracts/test_group_name_rules.py
+    - test/backend/app/test_group_app_member_limit.py
+    - test/backend/app/test_group_app_batch_move_errors.py
+    - test/backend/app/test_group_app_name_rules.py
+    - frontend/tests/component/groupMemberLimitMessage.test.tsx
+    - frontend/tests/component/groupMembersPanelMemberLimit.test.tsx
+    - frontend/tests/component/groupMoveModalTopLevel.test.tsx
+    - frontend/tests/component/groupNameRules.test.tsx
+    - frontend/tests/component/userListGroupRefresh.test.tsx
+    - frontend/tests/component/groupListMemberCounts.test.tsx
+    - frontend/tests/component/casNameColumn.test.tsx
+  notes: >-
+    Formal proof assessment. No new Feature or Case is added. GROUP-TREE-API gains RULE-010 for
+    the member limit and RULE-003/RULE-007/RULE-004 are aligned with it and with the name rules;
+    its D2/D3/D5 Cases keep their contracts and their blocked status (the deployed stack is not
+    available here), and the limit, the cascade lock and the name rules are proven by the
+    traditional UT listed above, as the tenant group limit already is. GROUP-TREE-UI stays a
+    manual browser acceptance: RULE-001..005 and the expected results of its manual Case
+    GROUP-TREE-UI-TAB-D4-001 follow the refresh button, the subtree member total, the name
+    rules, the move-to-top-level choice and the CAS-dependent name column, and the component
+    tests of those behaviours are listed above. The manual Case was updated but not executed;
+    no browser session was available. SYSTEM-CONFIGURATION
+    changes only in the number of managed settings: D2 answers nineteen entries, D3 finds
+    nineteen active keys after the migrations, and the D4 journey mocks nineteen parameters.
+    Those three Cases were modified and validated statically; D2 was executed in process. The
+    D3 real-database Case and the D4 browser journey need infrastructure that this environment
+    does not have and were not executed; the seed migration itself was executed on a disposable
+    PostgreSQL by its traditional UT. The historical change record SYSTEM-CONFIGURATION-20261123
+    keeps its wording because it describes the catalog as it was then.

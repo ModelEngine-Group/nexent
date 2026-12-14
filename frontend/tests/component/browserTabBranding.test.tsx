@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { act, render, screen, waitFor } from "@testing-library/react";
-import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import I18nProviderWrapper from "@/components/providers/I18nProviderWrapper";
 import { useGlobalConfigStore } from "@/stores/global";
@@ -36,13 +35,6 @@ vi.mock("@/app/i18n", async () => {
     },
   };
 });
-vi.mock("@/components/providers/rootProvider", () => ({
-  RootProvider: () => null,
-}));
-vi.mock("@/components/providers/deploymentProvider", () => ({
-  DeploymentProvider: () => null,
-}));
-vi.mock("@/app/layout.client", () => ({ ClientLayout: () => null }));
 
 beforeEach(() => {
   document.head.querySelectorAll("title").forEach((title) => title.remove());
@@ -209,20 +201,6 @@ it("retains the configured title across login content and sidebar route transiti
   expect(document.head.querySelectorAll("title")).toHaveLength(1);
 });
 
-it("renders a blank title on the server before branding is available", () => {
-  const html = renderToString(
-    <I18nProviderWrapper locale="zh">Ready</I18nProviderWrapper>
-  );
-  expect(html).toContain("<title></title>");
-  expect(html).not.toContain("Nexent");
-  const document = new DOMParser().parseFromString(html, "text/html");
-  const icons = document.head.querySelectorAll('link[rel*="icon"]');
-  expect(icons).toHaveLength(3);
-  for (const icon of icons)
-    expect(icon.getAttribute("href")).toMatch(/^data:image\/svg\+xml,/);
-  expect(html).not.toContain("modelengine-logo.png");
-});
-
 it("leaves the title blank while branding is delayed, then displays the loaded name", async () => {
   let release!: () => void;
   fixtures.loading = new Promise<void>((resolve) => {
@@ -295,16 +273,3 @@ it("keeps missing, empty or whitespace names blank and treats markup as text", a
   expect(document.title).toBe("<b>Care & Health</b>");
   expect(document.head.querySelector("title b")).toBeNull();
 });
-
-it.each(["zh", "en"])(
-  "omits competing title and icon declarations from %s route metadata",
-  async (locale) => {
-    const { generateMetadata } = await import("@/app/layout");
-    const metadata = await generateMetadata({
-      params: Promise.resolve({ locale }),
-    });
-    expect(metadata).not.toHaveProperty("title");
-    expect(metadata).not.toHaveProperty("icons");
-    expect(metadata.description).toBeTruthy();
-  }
-);

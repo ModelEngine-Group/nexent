@@ -6,6 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/services/api";
@@ -19,7 +20,8 @@ const fixtures = vi.hoisted(() => ({
   updateUser: vi.fn(),
   updateGroup: vi.fn(),
   updateMembers: vi.fn(),
-  addUserToGroups: vi.fn(async () => []),
+  addUser: vi.fn(),
+  addUsers: vi.fn(),
   getGroupGrants: vi.fn(async () => [
     {
       resource_type: "kb",
@@ -49,6 +51,13 @@ const fixtures = vi.hoisted(() => ({
       group_ids: [],
     },
   ],
+}));
+// These scenarios run in a CAS deployment, which is what decides whether the
+// tables of the group pages carry a "Name" column at all.
+vi.mock("@/services/casService", () => ({
+  casService: {
+    getConfig: vi.fn(async () => ({ enabled: true, login_mode: "button" })),
+  },
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => ({
@@ -156,7 +165,10 @@ vi.mock("@/services/groupService", async (importOriginal) => ({
   createGroup: vi.fn(),
   updateGroup: fixtures.updateGroup,
   deleteGroup: vi.fn(),
-  addUserToGroups: fixtures.addUserToGroups,
+  addUserToGroup: fixtures.addUser,
+  // GroupMembersPanel adds a user to several groups in one call and receives
+  // one result row per group; UserList still uses the single-group function.
+  addUserToGroups: fixtures.addUsers,
   removeUserFromGroup: vi.fn(),
   getGroupMembers: vi.fn(async () => [fixtures.users[0]]),
   updateGroupMembers: fixtures.updateMembers,
@@ -170,7 +182,23 @@ beforeEach(() => {
   fixtures.provider = "cas";
   fixtures.viewerId = "viewer";
   vi.clearAllMocks();
+  fixtures.addUsers.mockImplementation(
+    async (userId: string, groupIds: number[]) =>
+      groupIds.map((groupId) => ({
+        group_id: groupId,
+        user_id: userId,
+        group_user_id: 1,
+        already_member: false,
+      }))
+  );
 });
+// The resource components mark shared queries as outdated through the query client.
+function renderInClient(ui: ReactElement) {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>
+  );
+}
+
 function groupView() {
   return render(
     <QueryClientProvider client={new QueryClient()}>
@@ -180,7 +208,7 @@ function groupView() {
 }
 describe("resource identity operations", () => {
   it("keeps user search and rows visible in read-only mode", () => {
-    render(<UserList tenantId="tenant" readOnly />);
+    renderInClient(<UserList tenantId="tenant" readOnly />);
 
     expect(
       screen.getByPlaceholderText("tenantResources.users.searchUsernameOrEmail")
@@ -198,7 +226,7 @@ describe("resource identity operations", () => {
     fixtures.viewerId = "a";
     const detail = "Cannot remove the last active tenant administrator";
     fixtures.updateUser.mockRejectedValueOnce(new ApiError(409, detail));
-    render(<UserList tenantId="tenant" />);
+    renderInClient(<UserList tenantId="tenant" />);
     fireEvent.click(
       within(screen.getAllByRole("row")[1]).getAllByRole("button")[0]
     );
@@ -214,7 +242,7 @@ describe("resource identity operations", () => {
     "refreshes the current identity only when saving that viewer's own roles (%s)",
     async (viewerId) => {
       fixtures.viewerId = viewerId;
-      render(<UserList tenantId="tenant" />);
+      renderInClient(<UserList tenantId="tenant" />);
       fireEvent.click(
         within(screen.getAllByRole("row")[1]).getAllByRole("button")[0]
       );
@@ -235,7 +263,7 @@ describe("resource identity operations", () => {
   );
 
   it("shows names in user rows, edit and confirmation but saves original user ID and role", async () => {
-    render(<UserList tenantId="tenant" />);
+    renderInClient(<UserList tenantId="tenant" />);
     expect(
       screen.getByRole("columnheader", { name: "common.username" })
     ).toBeInTheDocument();
@@ -267,7 +295,7 @@ describe("resource identity operations", () => {
   });
   it("retains local email display", () => {
     fixtures.provider = "local";
-    render(<UserList tenantId="tenant" />);
+    renderInClient(<UserList tenantId="tenant" />);
     expect(
       screen.getByRole("columnheader", { name: "common.email" })
     ).toBeInTheDocument();
@@ -308,22 +336,31 @@ describe("resource identity operations", () => {
       screen.getByRole("button", { name: "tenantResources.groups.addMember" })
     );
     const dialog = await screen.findByRole("dialog");
-    fireEvent.change(
-      within(dialog).getByPlaceholderText(
-        "tenantResources.groups.searchEmailOrName"
-      ),
-      { target: { value: "b@test" } }
+    // The dialog opens with the viewed group as its only target, so that
+    // group's own member is already covered and hidden; only the other
+    // same-named user is offered.
+    expect(within(dialog).queryByText("a@test")).toBeNull();
+    expect(within(dialog).getByText("b@test")).toBeInTheDocument();
+    // The picker filters by email.
+    const search = within(dialog).getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "nobody@test" } });
+    expect(within(dialog).queryByText("b@test")).toBeNull();
+    fireEvent.change(search, { target: { value: "b@test" } });
+    expect(within(dialog).getByText("b@test")).toBeInTheDocument();
+    // The picker is a table, so a row is chosen with its checkbox rather than
+    // by clicking the CAS display name.
+    fireEvent.click(
+      within(dialog).getByRole("checkbox", { name: "Select row" })
     );
-    const option = await within(dialog).findByRole("row", { name: /b@test/ });
-    expect(within(option).getByText("同名用户")).toBeInTheDocument();
-    expect(within(dialog).queryByRole("row", { name: /a@test/ })).toBeNull();
-    fireEvent.click(within(option).getByRole("checkbox"));
     fireEvent.click(
       within(dialog).getByRole("button", { name: "common.confirm" })
     );
     await waitFor(() =>
-      expect(fixtures.addUserToGroups).toHaveBeenCalledWith("b", [7])
+      expect(fixtures.addUsers).toHaveBeenCalledWith("b", [7])
     );
+    // One request for the user and every target group, not one per group.
+    expect(fixtures.addUsers).toHaveBeenCalledTimes(1);
+    expect(fixtures.addUser).not.toHaveBeenCalled();
   });
   it("lists direct grants in the selected group's grant tab", async () => {
     groupView();

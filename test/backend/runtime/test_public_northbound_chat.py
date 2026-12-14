@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, sentinel
+from unittest.mock import AsyncMock, Mock, sentinel
 from uuid import UUID
 
 import pytest
@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from starlette.responses import JSONResponse, StreamingResponse
 
+from backend.http.server.exception_handlers import register_exception_handlers
 from contracts.agentos import (
     AgentActiveRun,
     AgentResume,
@@ -24,6 +25,8 @@ from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPrepara
 from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
 from gateway.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.rdb import conversation_message_write
+from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
 from runtime.agentos import northbound_ingress
 from runtime.api import northbound_chat
 
@@ -66,6 +69,56 @@ def test_both_northbound_paths_require_runtime_api_key_and_forward_request(clien
         NorthboundChatPreparation(chat=NorthboundChatRequest.model_validate(body), idempotency_key="one"),
         ACTOR, "request-123", 17,
     )
+
+
+@pytest.mark.parametrize("prefix", ["/nb/v1/chat", "/api/nb/v1/chat"])
+@pytest.mark.parametrize(
+    ("conversation_id", "resource", "scope", "message"),
+    [
+        pytest.param(
+            None, "conversations", "user",
+            "You have reached your conversation limit (1). Delete an existing conversation before creating a new one.",
+            id="conversation-count",
+        ),
+        pytest.param(
+            42, "conversation_turns", "conversation",
+            "This conversation has reached its turn limit (1). Start a new conversation to continue.",
+            id="turn-count",
+        ),
+    ],
+)
+def test_northbound_run_explains_conversation_quota(client, mocker, prefix, conversation_id, resource, scope, message):
+    register_exception_handlers(client.app)
+    snapshot = DEFAULT_CATALOG.build_snapshot({
+        **DEFAULT_CATALOG.defaults, "MAX_CONVERSATION_TURNS": 1, "MAX_CONVERSATIONS_PER_USER": 1,
+    })
+    mocker.patch.object(conversation_message_write, "get_config_snapshot", return_value=snapshot)
+    session = Mock()
+    session.scalar.return_value = 1
+
+    async def prepare(payload, actor):
+        if payload.chat.conversation_id is None:
+            conversation_message_write.enforce_user_conversation_limit(session, actor.user_id)
+        else:
+            conversation_message_write.enforce_conversation_turn_limit(
+                session, payload.chat.conversation_id, "user", actor.user_id,
+            )
+
+    mocker.patch.object(northbound_ingress, "prepare_northbound_chat", side_effect=prepare)
+    start = mocker.patch.object(northbound_ingress, "open_staged_conversation")
+    path = prefix + "/run"
+    response = client.post(
+        path, json={"agent_name": "agent", "query": "hello", "conversation_id": conversation_id},
+        headers=headers("POST", path),
+    )
+
+    assert response.status_code == 429
+    assert response.json() == {
+        "code": "120104", "message": message,
+        "details": {"resource": resource, "scope": scope, "limit": 1, "current_count": 1},
+    }
+    assert "conversation_id" not in response.headers
+    start.assert_not_awaited()
 
 
 @pytest.mark.parametrize("prefix", ["/nb/v1/chat", "/api/nb/v1/chat"])

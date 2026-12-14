@@ -26,6 +26,7 @@ import AidpResizableTitle from "@/ext_components/aidp/pages/knowledge-list/AidpR
 import {
   AIDP_DETAIL_PAGE_SIZE,
   TASK_COLUMN_MIN_WIDTHS,
+  documentStatusMeta,
   formatDetailDateTime,
   formatFailureTaskDateTime,
   formatFileSize,
@@ -120,7 +121,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
       setTaskParams((current) =>
         current.keyword === keyword ? current : { ...current, keyword, page: 1 }
       );
-    }, 250);
+    }, 300);
     return () => window.clearTimeout(timer);
   }, [taskKeyword]);
 
@@ -164,10 +165,16 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     async (task: AidpDocumentItem) => {
       if (!task.file_uuid) return;
       setRetryingFileUuid(task.file_uuid);
+      const onlyRetryGraph = documentStatusMeta(task.status)?.code === 5;
       try {
         const result = await aidpKnowledgeService.retryUploadTasks(
           knowledgeBaseId,
-          [task.file_uuid]
+          [
+            {
+              file_uuid: task.file_uuid,
+              only_retry_graph: onlyRetryGraph,
+            },
+          ]
         );
         if (result.summary.failed > 0) {
           const first = result.failed_list[0];
@@ -230,7 +237,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
       dataIndex: "file_size",
       key: "file_size",
       width: 80,
-      render: (value?: number) => formatFileSize(value),
+      render: (value?: number | string) => formatFileSize(value),
     },
     {
       title: t("aidpKnowledge.detailUpdateTime"),
@@ -252,26 +259,13 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
       filterMultiple: false,
       filteredValue: [taskStatus],
       render: (status: AidpDocumentItem["status"]) => {
-        const code = statusCode(status);
-        const labelKeys: Record<number, string> = {
-          1: "aidpKnowledge.taskSuccess",
-          2: "aidpKnowledge.taskExtracting",
-          3: "aidpKnowledge.taskFailed",
-          4: "aidpKnowledge.taskQueued",
-          5: "aidpKnowledge.taskGraphFailed",
-        };
-        const dotColor =
-          code === 1
-            ? "bg-green-500"
-            : code === 3 || code === 5
-              ? "bg-red-500"
-              : code === 4
-                ? "bg-gray-400"
-                : "bg-blue-500";
+        const meta = documentStatusMeta(status);
         return (
           <span className="inline-flex items-center gap-2 whitespace-nowrap text-gray-700">
-            <i className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`} />
-            {code && labelKeys[code] ? t(labelKeys[code]) : (status ?? UNKNOWN)}
+            <i
+              className={`h-2 w-2 shrink-0 rounded-full ${meta?.dotClass ?? "bg-gray-400"}`}
+            />
+            {meta?.labelKey ? t(meta.labelKey) : (status ?? UNKNOWN)}
           </span>
         );
       },

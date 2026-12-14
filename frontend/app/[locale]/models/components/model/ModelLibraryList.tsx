@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Checkbox } from "antd";
 import {
@@ -96,6 +96,9 @@ const STATUS_FALLBACK_LABELS: Record<string, string> = {
 export function ModelLibraryList({
   models,
   defaultSlotMap,
+  actions,
+  onDeleteSelected,
+  deleting,
   onCheck,
   onEdit,
   onDelete,
@@ -103,6 +106,9 @@ export function ModelLibraryList({
   models: ModelOption[];
   /** displayName -> slot keys this model occupies (drives the 默认 badge). */
   defaultSlotMap: Record<string, string[]>;
+  actions?: ReactNode;
+  onDeleteSelected: (models: ModelOption[]) => void;
+  deleting?: boolean;
   onCheck: (
     displayName: string,
     modelType: ModelType,
@@ -116,7 +122,6 @@ export function ModelLibraryList({
   const [typeFilter, setTypeFilter] = useState<ModelType | "all">("all");
   const [sourceFilter, setSourceFilter] = useState<ModelSource | "all">("all");
   const [page, setPage] = useState(1);
-  const [batchSelectionOpen, setBatchSelectionOpen] = useState(false);
   const [selectedKeys, setSelectedKeys] = useState(() => new Set<string>());
   const [batchChecking, setBatchChecking] = useState(false);
   const batchController = useRef<AbortController | null>(null);
@@ -193,11 +198,7 @@ export function ModelLibraryList({
   }
 
   async function checkSelected() {
-    if (
-      !batchSelectionOpen ||
-      batchController.current ||
-      checkable.length === 0
-    ) {
+    if (deleting || batchController.current || checkable.length === 0) {
       return;
     }
     const controller = new AbortController();
@@ -213,11 +214,6 @@ export function ModelLibraryList({
       batchController.current = null;
       if (!controller.signal.aborted) setBatchChecking(false);
     }
-  }
-
-  function closeBatchSelection() {
-    setSelectedKeys(new Set());
-    setBatchSelectionOpen(false);
   }
 
   // Measure the scroll viewport, the first rendered row, and the (desktop
@@ -251,6 +247,52 @@ export function ModelLibraryList({
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col gap-4">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-baseline gap-2">
+          <h3 className="text-base font-semibold text-foreground">
+            {t("modelConfig.section.modelLibrary")}
+          </h3>
+          <span className="text-xs text-muted-foreground">
+            {t("modelConfig.section.modelLibraryHint")}
+          </span>
+          <Badge variant="secondary" className="tabular-nums text-[10px] font-normal">
+            {models.length}
+          </Badge>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {actions}
+          {selected.length > 0 && (
+            <>
+              <Can permission="model:delete">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="text-destructive hover:text-destructive"
+                  disabled={batchChecking || deleting}
+                  onClick={() => onDeleteSelected(selected)}
+                >
+                  <Trash2 className="size-4" />
+                  {t("common.delete", { defaultValue: "删除" })}
+                </Button>
+              </Can>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={batchChecking || deleting || checkable.length === 0}
+                aria-busy={batchChecking}
+                onClick={checkSelected}
+              >
+                {batchChecking ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <ShieldCheck className="size-4" />
+                )}
+                {t("modelConfig.list.checkSelected", { defaultValue: "检测" })}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
       {/* ---------- Toolbar (fixed) ---------- */}
       <div className="flex shrink-0 flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
@@ -324,17 +366,13 @@ export function ModelLibraryList({
           className="hidden items-center gap-3 border-b bg-secondary/50 px-4 py-2.5 text-xs font-medium text-muted-foreground md:flex"
         >
           <div className="flex w-64 shrink-0 items-center gap-2">
-            {batchSelectionOpen && (
-              <Checkbox
-                aria-label={t("modelConfig.list.selectPage")}
-                disabled={batchChecking || paged.length === 0}
-                checked={paged.length > 0 && selectedOnPage === paged.length}
-                indeterminate={
-                  selectedOnPage > 0 && selectedOnPage < paged.length
-                }
-                onChange={(event) => selectModels(paged, event.target.checked)}
-              />
-            )}
+            <Checkbox
+              aria-label={t("modelConfig.list.selectPage")}
+              disabled={batchChecking || deleting || paged.length === 0}
+              checked={paged.length > 0 && selectedOnPage === paged.length}
+              indeterminate={selectedOnPage > 0 && selectedOnPage < paged.length}
+              onChange={(event) => selectModels(paged, event.target.checked)}
+            />
             {t("modelConfig.table.col.model", { defaultValue: "模型" })}
           </div>
           <span className="w-40 shrink-0">
@@ -358,12 +396,8 @@ export function ModelLibraryList({
               model={m}
               isDefault={!!(defaultSlotMap[m.displayName] || []).length}
               selected={selectedKeys.has(modelKey(m))}
-              selectionDisabled={batchChecking}
-              onSelect={
-                batchSelectionOpen
-                  ? (checked) => selectModels([m], checked)
-                  : undefined
-              }
+              selectionDisabled={batchChecking || !!deleting}
+              onSelect={(checked) => selectModels([m], checked)}
               onCheck={() => void onCheck(m.displayName, m.type)}
               onEdit={() => onEdit(m)}
               onDelete={() => onDelete(m)}
@@ -388,7 +422,7 @@ export function ModelLibraryList({
       </div>
 
       {/* ---------- Pagination (fixed) ---------- */}
-      {(filtered.length > 0 || batchSelectionOpen) && (
+      {(filtered.length > 0 || selected.length > 0) && (
         <div className="flex shrink-0 flex-col items-center justify-between gap-3 sm:flex-row">
           <div className="flex flex-wrap items-center gap-3">
             <p className="text-xs text-muted-foreground">
@@ -399,53 +433,16 @@ export function ModelLibraryList({
                 defaultValue: `共 ${filtered.length} 个模型，第 ${page}/${totalPages} 页`,
               })}
             </p>
-            {batchSelectionOpen ? (
-              <>
-                <span
-                  className="text-sm text-muted-foreground"
-                  aria-live="polite"
-                >
-                  {t("modelConfig.addDialog.selectedCount", {
-                    selectedCount: selected.length,
-                    defaultValue: `已选 ${selected.length} 个模型`,
-                  })}
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={batchChecking || checkable.length === 0}
-                  aria-busy={batchChecking}
-                  onClick={checkSelected}
-                >
-                  {batchChecking ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <ShieldCheck className="size-4" />
-                  )}
-                  {t("modelConfig.list.startBatchCheck", {
-                    defaultValue: "开始检测",
-                  })}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={batchChecking}
-                  onClick={closeBatchSelection}
-                >
-                  {t("common.cancel", { defaultValue: "取消" })}
-                </Button>
-              </>
-            ) : (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setBatchSelectionOpen(true)}
+            {selected.length > 0 && (
+              <span
+                className="text-sm text-muted-foreground"
+                aria-live="polite"
               >
-                <ShieldCheck className="size-4" />
-                {t("modelConfig.addDialog.batchCheck", {
-                  defaultValue: "批量检测",
+                {t("modelConfig.addDialog.selectedCount", {
+                  selectedCount: selected.length,
+                  defaultValue: `已选 ${selected.length} 个模型`,
                 })}
-              </Button>
+              </span>
             )}
           </div>
           <div className="flex items-center gap-1">
@@ -501,7 +498,7 @@ function ModelRow({
   isDefault: boolean;
   selected: boolean;
   selectionDisabled: boolean;
-  onSelect?: (checked: boolean) => void;
+  onSelect: (checked: boolean) => void;
   onCheck: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -521,17 +518,15 @@ function ModelRow({
     >
       {/* Model name */}
       <div className="flex min-w-0 items-center gap-2 md:w-64 md:shrink-0">
-        {onSelect && (
-          <Checkbox
-            aria-label={t("modelConfig.list.selectModel", {
-              name: model.displayName || model.name,
-              defaultValue: `选择 ${model.displayName || model.name}`,
-            })}
-            checked={selected}
-            disabled={selectionDisabled}
-            onChange={(event) => onSelect(event.target.checked)}
-          />
-        )}
+        <Checkbox
+          aria-label={t("modelConfig.list.selectModel", {
+            name: model.displayName || model.name,
+            defaultValue: `选择 ${model.displayName || model.name}`,
+          })}
+          checked={selected}
+          disabled={selectionDisabled}
+          onChange={(event) => onSelect(event.target.checked)}
+        />
         <div className="flex min-w-0 flex-col">
           <span className="flex min-w-0 items-center gap-2">
             <span

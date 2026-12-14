@@ -822,6 +822,26 @@ class TestGroupMove:
             assert response.status_code == HTTPStatus.BAD_REQUEST
             assert "Cannot move a group under itself or its descendants" in response.json()["detail"]
 
+    def test_move_group_rejected_with_payload(self):
+        """Test a structured move rejection is returned as the JSON body, like single delete"""
+        payload = {
+            "reason": "SIBLING_NAME_DUPLICATE",
+            "message": "Group name 'G' already exists under this parent",
+        }
+        error = ValidationError(payload["message"])
+        error.payload = payload
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.move_group') as mock_move:
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_move.side_effect = error
+
+            response = client.put(
+                "/groups/7/parent", json={"parent_group_id": 5}, headers={"Authorization": "Bearer token"}
+            )
+
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            assert response.json() == payload
+
     def test_move_group_unexpected_error(self):
         """Test move with unexpected error"""
         with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
@@ -1496,6 +1516,40 @@ class TestGroupBatchDelete:
 
             assert response.status_code == HTTPStatus.UNAUTHORIZED
 
+    def test_batch_delete_groups_validation_error(self):
+        """A validation error from the service is a 400 carrying its reason"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.side_effect = ValidationError("group_ids is required for batch deletion")
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [5]},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            assert "group_ids is required for batch deletion" in response.json()["detail"]
+
+    def test_batch_delete_groups_unexpected_error(self):
+        """An unexpected failure is a generic 500 that leaks no internal message"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.side_effect = Exception("Database connection failed")
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [5]},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+            assert response.json()["detail"] == "Failed to delete groups"
+
 
 class TestGroupBatchMove:
     """Test the batch move endpoint"""
@@ -1617,3 +1671,54 @@ class TestGroupBatchMove:
             )
 
             assert response.status_code == HTTPStatus.UNAUTHORIZED
+
+    def test_batch_move_groups_not_found(self):
+        """An unknown operator is rejected before any group is looked up"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.side_effect = NotFoundException("User user-123 not found")
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5], "parent_group_id": 9},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.NOT_FOUND
+            assert "User user-123 not found" in response.json()["detail"]
+
+    def test_batch_move_groups_validation_error(self):
+        """A validation error from the service is a 400 carrying its reason"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.side_effect = ValidationError("group_ids is required for batch moving")
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5], "parent_group_id": 9},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            assert "group_ids is required for batch moving" in response.json()["detail"]
+
+    def test_batch_move_groups_unexpected_error(self):
+        """An unexpected failure is a generic 500 that leaks no internal message"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.side_effect = Exception("Database connection failed")
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5], "parent_group_id": 9},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+            assert response.json()["detail"] == "Failed to move groups"

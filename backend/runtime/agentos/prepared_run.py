@@ -222,6 +222,18 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
             checkpoint.unit_id, checkpoint.covered_through_message_id,
         ) if checkpoint is not None else None))
         info.observer.execution_history = history
+        if (checkpoint is not None and payload.historical_context.display_previous_summary is True
+                and not payload.automation_proposal_only):
+            index += 1
+            await _append_event(journal, index, "agentos_observer", {
+                "type": "history_summary",
+                "content": json.dumps({
+                    "status": "accepted", "summary": checkpoint.summary,
+                    "covered_through_message_id": checkpoint.covered_through_message_id,
+                    "display_id": f"checkpoint:{checkpoint.unit_id}", "display_scope": "turn_start",
+                    **checkpoint.model_dump(include={"history_tokens_before", "history_tokens_after"}, exclude_none=True),
+                }, ensure_ascii=False),
+            })
         with agent_monitoring_context(metadata):
             stream = (
                 _automation_proposal_chunks(info, payload, actor)

@@ -34,6 +34,10 @@ vi.mock("@/services/resourceGrantService", async (importOriginal) => ({
   getResourceGrants: mocks.getResourceGrants,
   getGroupGrants: mocks.getGroupGrants,
 }));
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({ user: undefined }),
+}));
+
 vi.mock("@/services/groupService", () => ({
   fetchGroupTree: mocks.fetchGroupTree,
 }));

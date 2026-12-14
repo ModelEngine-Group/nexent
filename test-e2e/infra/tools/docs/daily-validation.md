@@ -131,7 +131,11 @@ The freshly synchronized worker verifies its inherited locks and revision before
 checking owner exit, complete backup index/checksums, exact
 owned paths, Local baseline and absence of unrelated configuration edits. A failed
 check prevents recovery, deployment and Case execution; it does not undo the code
-update or delete any marker. Legacy journals require a terminal prior-batch receipt.
+update or delete any marker. If execution aborts before Local restoration, the
+campaign records that abort before starting restoration. When restoration is
+interrupted, the next Daily can use that record after verifying the recorded
+owner has exited. A stale `RUNNING` status without abort evidence still blocks
+automatic recovery. Legacy journals require a terminal prior-batch receipt.
 The worker saves the old journal and current configuration privately under
 `runtime/daily-recovery/`, then restores only the four owned configuration files.
 It can also revalidate a before-image already prepared by an older supervisor
@@ -139,7 +143,7 @@ without creating another backup. Prior reports, original backups and
 business data/volumes remain intact. Historical business-result files are not
 deployment-recovery authority and may be missing or damaged without blocking a
 validated redeploy. Their original evidence remains untouched. Active locks,
-validated configuration backups and the prior owner's terminal status
+validated configuration backups and prior-batch terminal or abort evidence
 remain mandatory. The legacy `recovery_cases` catalog field is optional and no longer
 participates in scheduling or Case-reference validation.
 
@@ -153,11 +157,23 @@ before starting a fresh launcher. Do not delete recovery markers to force an upg
 The old journal remains pending through synchronization, asset validation and
 doctor. A new deployment campaign then adopts responsibility with its own backup
 and pending journal. It builds/deploys the latest synchronized revision, requires
-preflight and runtime-mode verification before starting ordinary Cases. Final Local
-restoration, service readiness and deployment-mode checks must pass before clearing
-that campaign's unchanged journal. Business Cases are never recovery gates: they run
-once in their normal group, and FAIL/TIMEOUT/CLEANUP_FAILED remains a failed result
-without suppressing independent Cases. A fault-injection pending journal is retained
+preflight and runtime-mode verification before starting ordinary Cases. The Web
+readiness probe checks HTTP, while mode verification checks Gateway and the
+Management and Runtime containers that consume the mode settings. A build failure
+before deployment skips Local recovery when no previous recovery was adopted.
+A failed initial deployment without a mode change restores its backed-up config
+and retains its journal for the next verified deployment. After a mode switch or
+adoption of an earlier recovery, Local restoration, service readiness and
+deployment-mode checks must pass before clearing the unchanged journal.
+Reports preserve the primary failure and record any separate recovery failure.
+Jiuwen and TFP use the same environment recovery checks. Verify the restored
+Core and any changed workspace mounts, then finish managed fixture cleanup.
+Only planned dual-Core roundtrip Cases run their declared restore-local phase.
+Run `PW-KB-LOCAL-01` once in its ordinary D4 group when selected. Its result
+and `DERIVED_VIEW_STALE` warnings stay in the campaign report without gating
+the deployment switch or Local recovery.
+FAIL/TIMEOUT/CLEANUP_FAILED remains a failed result without suppressing independent
+Cases. A fault-injection pending journal is retained
 as evidence, not used as an admission or continuation gate by the launcher, Case
 coordinator or deployment campaign. It does not block build, redeploy, later groups
 or completion of Local configuration restoration. Existing service/mode preflight
@@ -307,6 +323,5 @@ longer schedules extra startup/finalization business tests or makes them a gate.
 
 The `tfp` profile switches the Runtime sandbox and monitoring configuration for
 `TFP-D3-001` and `TFP-D4-001` only. See the [TFP fixture setup](../../automation/shared/tool_fastpath_fixture.md)
-for machine-local inputs. After a TFP switch, `PW-KB-LOCAL-01` verifies restored
-Local knowledge access in a separate evidence directory. This verification
-completes TFP restoration and does not add a duplicate row to the batch.
+for machine-local inputs. Verify the original workspace mount and monitoring
+configuration on return to Local without adding business Cases to the batch.

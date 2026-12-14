@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: NL2AGENT-EXA-RECOMMENDATION-CONFIG-20261209
+  change_type: bugfix
+  bug_id: NL2AGENT-EXA-RECOMMENDATION-CONFIG-20261209
+  title: Configure a recommended Exa Skill before binding
+  description: Preserve the Skill schema in the recommendation service and let users configure the recommended Skill before binding it.
+  observed_behavior: Runtime drops the persisted Exa schema when the local Skill directory is missing. Recommendation mode also omits the configuration control.
+  expected_behavior: The user can fill the required API Key on the recommendation card and carry the local draft into binding. Only binding persists the value.
+  escaped_stage: D1
+  coverage_gap:
+    type: missing_assertion
+    description: Existing binding cases exercised configuration within the binding card without checking a configuration draft carried from a recommendation card.
+  feature_contract_changed: true
+  affected_features:
+    existing: [WB-CONTROLS]
+    added: []
+    modified: [F-045]
+    retired: []
+  affected_cases:
+    existing: [WB-SKILL-SUMMARY-D2-001]
+    added: []
+    modified: [NL2A-RESOURCE-D1-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Runtime retains required Skill schema and defaults when its local directory is missing.
+    - A local Skill's available YAML takes priority and a removed schema clears its fields.
+    reason: Exercise the real Runtime catalog with controlled local storage.
+    test_selectors:
+    - test/backend/runtime/test_nl2agent_catalog.py::test_creator_catalog_reads_skill_schema_from_its_available_source
+  notes: >-
+    The Agent configuration regression remains covered through the real mount HTTP endpoint.
+    The recommendation action carries card identity only; the in-session draft uses the existing guarded card migration.

@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from sqlalchemy import case, func, or_, text, update
 
+from contracts.identity import normalize_group_name
 from infrastructure.rdb import account_access
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.client import get_db_session
@@ -116,18 +117,7 @@ def query_groups_by_tenant(
 
 
 def query_group_tree(tenant_id: str) -> List[Dict[str, Any]]:
-    """
-    Return all active groups of a tenant ordered by create_time ascending.
-
-    Rows include parent_group_id and group_path so callers can assemble the
-    full tree from a single query.
-
-    Args:
-        tenant_id (str): Tenant ID
-
-    Returns:
-        List[Dict[str, Any]]: All active group records of the tenant
-    """
+    """Return all active groups of a tenant ordered by create_time, with parent and path."""
     with get_db_session() as session:
         rows = (
             session.query(TenantGroupInfo)
@@ -138,6 +128,31 @@ def query_group_tree(tenant_id: str) -> List[Dict[str, Any]]:
         return [as_dict(record) for record in rows]
 
 
+def _lock_tenant_groups(session, tenant_id: str) -> None:
+    """Take the tenant-wide advisory lock held until the transaction ends."""
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
+        {"lock_key": f"tenant-group-limit:{tenant_id}"},
+    )
+
+
+def _active_roots(session, group_ids: List[int]) -> List[Any]:
+    """Return the active rows among the requested group IDs."""
+    return (
+        session.query(TenantGroupInfo)
+        .filter(TenantGroupInfo.group_id.in_(group_ids), TenantGroupInfo.delete_flag == "N")
+        .all()
+    )
+
+
+def _normalize_group_name(group_name: Any) -> str:
+    """Return the trimmed group name, or raise the validation error of a group write."""
+    try:
+        return normalize_group_name(group_name)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+
+
 def add_group(
     tenant_id: str,
     group_name: str,
@@ -146,37 +161,13 @@ def add_group(
     parent_group_id: Optional[int] = None,
     db_session=None,
 ) -> int:
-    """
-    Add a new group under an optional parent, guarded by the tenant lock.
+    """Add a group under an optional parent; hierarchy checks run inside the tenant lock.
 
-    All hierarchy checks run inside the existing tenant advisory lock so
-    concurrent writers cannot race past them. When db_session is provided the
-    caller owns the transaction (used to create a group and bind its initial
-    members atomically); otherwise this function owns the session lifecycle.
-    Callers that omit parent_group_id keep the legacy top-level behavior.
-
-    Args:
-        tenant_id (str): Tenant ID
-        group_name (str): Group name
-        group_description (Optional[str]): Group description
-        created_by (Optional[str]): Created by user
-        parent_group_id (Optional[int]): Parent group ID; None creates a top-level group
-        db_session: Optional caller-owned transaction
-
-    Returns:
-        int: Created group ID
-
-    Raises:
-        NotFoundException: When the parent group does not exist
-        ValidationError: When the parent belongs to another tenant, a sibling
-            name duplicates, or the hierarchy would exceed MAX_GROUP_LEVEL
-        TenantResourceLimitError: When the tenant group limit is reached
+    With db_session the caller owns the transaction; otherwise this function owns it.
     """
     with get_db_session(db_session) if db_session is not None else get_db_session() as session:
-        session.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
-            {"lock_key": f"tenant-group-limit:{tenant_id}"},
-        )
+        _lock_tenant_groups(session, tenant_id)
+        group_name = _normalize_group_name(group_name)
         parent_path = "/"
         if parent_group_id is not None:
             parent = (
@@ -195,13 +186,9 @@ def add_group(
             raise ValidationError(f"Group hierarchy cannot exceed {MAX_GROUP_LEVEL} levels")
         group_count = (
             session.query(TenantGroupInfo)
-            .filter(
-                getattr(TenantGroupInfo, "tenant_id", None) == tenant_id,
-                getattr(TenantGroupInfo, "delete_flag", None) == "N",
-            )
+            .filter(TenantGroupInfo.tenant_id == tenant_id, TenantGroupInfo.delete_flag == "N")
             .count()
         )
-        group_count = group_count if isinstance(group_count, int) else 0
         limit = get_config_snapshot().get("MAX_GROUPS_PER_TENANT")
         if group_count >= limit:
             error = TenantResourceLimitError(f"Tenant group limit reached: maximum {limit} groups per tenant")
@@ -226,30 +213,13 @@ def add_group(
 
 
 def modify_group(group_id: int, updates: Dict[str, Any], updated_by: Optional[str] = None) -> bool:
-    """
-    Modify group information
-
-    Renaming takes the tenant advisory lock and re-checks sibling name
-    uniqueness inside it so concurrent renames cannot collide. Updates that
-    only touch the description keep the lock-free path.
-
-    Args:
-        group_id (int): Group ID
-        updates (Dict[str, Any]): Fields to update
-        updated_by (Optional[str]): Updated by user
-
-    Returns:
-        bool: Whether update was successful
-
-    Raises:
-        ValidationError: When the new name duplicates a sibling under the same parent
-    """
+    """Modify group information; renames check name rules and sibling uniqueness under the tenant lock."""
     with get_db_session() as session:
         update_data = updates.copy()
         if updated_by:
             update_data["updated_by"] = updated_by
 
-        if update_data.get("group_name"):
+        if "group_name" in update_data:
             group = (
                 session.query(TenantGroupInfo)
                 .filter(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
@@ -257,10 +227,8 @@ def modify_group(group_id: int, updates: Dict[str, Any], updated_by: Optional[st
             )
             if group is None:
                 return False
-            session.execute(
-                text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
-                {"lock_key": f"tenant-group-limit:{group.tenant_id}"},
-            )
+            _lock_tenant_groups(session, group.tenant_id)
+            update_data["group_name"] = _normalize_group_name(update_data["group_name"])
             if _sibling_name_exists(
                 session, group.tenant_id, update_data["group_name"], group.parent_group_id, exclude_group_id=group_id
             ):
@@ -275,31 +243,12 @@ def modify_group(group_id: int, updates: Dict[str, Any], updated_by: Optional[st
 
 
 def move_group_subtree(group_id: int, new_parent_id: Optional[int], updated_by: Optional[str] = None) -> int:
-    """
-    Move a group and its active subtree under a new parent in one transaction.
+    """Move a group and its active subtree under a new parent in one transaction under the tenant lock.
 
-    All checks run inside the tenant advisory lock: the new parent must exist
-    in the same tenant, the target may not be the group itself or one of its
-    descendants, no sibling under the new parent may share the group name, and
-    the relocated subtree must stay within MAX_GROUP_LEVEL. A single UPDATE
-    then replaces the path prefix of the group and all active (delete_flag='N')
-    descendants and sets the group's own parent_group_id. Soft-deleted rows
-    keep their old paths because every read path filters them out.
-
-    Args:
-        group_id (int): Group to move
-        new_parent_id (Optional[int]): New parent group ID; None moves to top level
-        updated_by (Optional[str]): User performing the move
-
-    Returns:
-        int: Number of active rows whose path was updated (self plus descendants)
-
-    Raises:
-        NotFoundException: When the group or the new parent does not exist
-        ValidationError: On cross-tenant parent, cycle, sibling name duplicate,
-            or a move that would exceed the level limit
+    One UPDATE rewrites the path prefix of all active descendants; soft-deleted rows keep their paths.
     """
     with get_db_session() as session:
+        # First read only learns the tenant for the lock key.
         group = (
             session.query(TenantGroupInfo)
             .filter(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
@@ -308,10 +257,11 @@ def move_group_subtree(group_id: int, new_parent_id: Optional[int], updated_by: 
         if group is None:
             raise NotFoundException(f"Group {group_id} not found")
         tenant_id = group.tenant_id
-        session.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
-            {"lock_key": f"tenant-group-limit:{tenant_id}"},
-        )
+        _lock_tenant_groups(session, tenant_id)
+        # Re-read after the lock: decide on the committed path, not the snapshot above.
+        session.refresh(group)
+        if group.delete_flag != "N":
+            raise NotFoundException(f"Group {group_id} not found")
         old_path = group.group_path or f"/{group_id}/"
         new_parent_path = "/"
         if new_parent_id is not None:
@@ -368,18 +318,11 @@ def move_group_subtree(group_id: int, new_parent_id: Optional[int], updated_by: 
         return updated_count
 
 
-def remove_group(group_id: int, updated_by: Optional[str] = None) -> bool:
-    """
-    Remove group (soft delete) and all its user relationships
-
-    Args:
-        group_id (int): Group ID
-        updated_by (Optional[str]): Updated by user
-
-    Returns:
-        bool: Whether removal was successful
-    """
-    with get_db_session() as session:
+def remove_group(
+    group_id: int, updated_by: Optional[str] = None, db_session=None
+) -> bool:
+    """Soft delete a group and all its user memberships; db_session lets the caller own the transaction."""
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         update_data: Dict[str, Any] = {"delete_flag": "Y"}
         if updated_by:
             update_data["updated_by"] = updated_by
@@ -403,37 +346,61 @@ def remove_group(group_id: int, updated_by: Optional[str] = None) -> bool:
         return True
 
 
+def remove_empty_group(group_id: int, updated_by: Optional[str] = None) -> Dict[str, Any]:
+    """Soft delete a group only while it has no active children and no members, checked under the tenant lock."""
+    with get_db_session() as session:
+        # The lock is keyed by tenant, so the row is read once before locking.
+        group = (
+            session.query(TenantGroupInfo)
+            .filter(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
+            .first()
+        )
+        if group is None:
+            raise NotFoundException(f"Group {group_id} not found")
+        _lock_tenant_groups(session, group.tenant_id)
+        # Decide on the row as committed before the lock was granted.
+        session.refresh(group)
+        if group.delete_flag != "N":
+            raise NotFoundException(f"Group {group_id} not found")
+        child_count = (
+            session.query(TenantGroupInfo)
+            .filter(TenantGroupInfo.parent_group_id == group_id, TenantGroupInfo.delete_flag == "N")
+            .count()
+        )
+        if child_count > 0:
+            return {"deleted": False, "child_count": child_count, "member_count": 0}
+        member_count = (
+            session.query(TenantGroupUser)
+            .filter(TenantGroupUser.group_id == group_id, TenantGroupUser.delete_flag == "N")
+            .count()
+        )
+        if member_count > 0:
+            return {"deleted": False, "child_count": 0, "member_count": member_count}
+        if not remove_group(group_id, updated_by, db_session=session):
+            # Removed between the check and the update by a writer that takes
+            # no tenant lock, such as the tenant cascade.
+            raise NotFoundException(f"Group {group_id} not found")
+        return {"deleted": True, "child_count": 0, "member_count": 0}
+
+
 def remove_group_subtrees(group_ids: List[int], updated_by: Optional[str] = None) -> Dict[str, Any]:
-    """
-    Soft delete several groups together with their whole active subtrees.
+    """Cascade soft delete of the requested roots and their active subtrees in one transaction.
 
-    Unlike remove_group this never rejects a group for still having children or
-    members: callers asked for a cascade delete, so descendants are collected by
-    path prefix and every membership row of the collected groups is unbound in
-    the same transaction. Rows of a soft-deleted ancestor that already sit under
-    a deleted path stay untouched because only active (delete_flag='N') rows are
-    read and written.
-
-    Args:
-        group_ids (List[int]): Root group IDs to delete; descendants follow
-        updated_by (Optional[str]): Updated by user
-
-    Returns:
-        Dict[str, Any]: deleted_group_ids (every group removed, roots first),
-            deleted_count and unbound_member_count
-
-    Raises:
-        NotFoundException: When none of the requested groups is active
+    Multi-tenant selections lock every tenant in a fixed order; memberships of all collected groups are unbound.
     """
     if not group_ids:
         return {"deleted_group_ids": [], "deleted_count": 0, "unbound_member_count": 0}
 
     with get_db_session() as session:
-        roots = (
-            session.query(TenantGroupInfo)
-            .filter(TenantGroupInfo.group_id.in_(group_ids), TenantGroupInfo.delete_flag == "N")
-            .all()
-        )
+        # The locks are keyed by tenant, so the roots are read once before
+        # locking. Only tenant_id is taken from this first read.
+        roots = _active_roots(session, group_ids)
+        if not roots:
+            raise NotFoundException("None of the requested groups were found")
+        for tenant_id in sorted({root.tenant_id for root in roots}):
+            _lock_tenant_groups(session, tenant_id)
+        # Re-read the roots now that the locks are held.
+        roots = _active_roots(session, group_ids)
         if not roots:
             raise NotFoundException("None of the requested groups were found")
 
@@ -445,7 +412,7 @@ def remove_group_subtrees(group_ids: List[int], updated_by: Optional[str] = None
             session.query(TenantGroupInfo)
             .filter(
                 TenantGroupInfo.delete_flag == "N",
-                TenantGroupInfo.group_id.in_(group_ids) | subtree_filter,
+                subtree_filter,
             )
             .all()
         )
@@ -484,24 +451,106 @@ def remove_group_subtrees(group_ids: List[int], updated_by: Optional[str] = None
         }
 
 
+def group_member_limit_error(current_count: int, limit: int) -> TenantResourceLimitError:
+    """Build the structured rejection raised when a group cannot take another member."""
+    return TenantResourceLimitError(
+        f"Group member limit reached: maximum {limit} members per group",
+        resource="group_members",
+        scope="group",
+        limit=limit,
+        current_count=current_count,
+    )
+
+
 def add_user_to_group(group_id: int, user_id: str, created_by: Optional[str] = None, db_session=None) -> int:
-    """
-    Add user to group
-
-    Args:
-        group_id (int): Group ID
-        user_id (str): User ID
-        created_by (Optional[str]): Created by user
-        db_session: Optional caller-owned transaction, such as API-only batch creation
-
-    Returns:
-        int: Created group user ID
-    """
+    """Add one user; MAX_GROUP_MEMBERS is checked inside the tenant advisory lock."""
+    limit = get_config_snapshot().get("MAX_GROUP_MEMBERS")
     with get_db_session(db_session) if db_session is not None else get_db_session() as session:
+        # First read only learns the tenant for the lock key.
+        group = (
+            session.query(TenantGroupInfo)
+            .filter(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
+            .first()
+        )
+        if group is None:
+            raise NotFoundException(f"Group {group_id} not found")
+        _lock_tenant_groups(session, group.tenant_id)
+        # Re-read after the lock: the group may have been deleted while waiting.
+        session.refresh(group)
+        if group.delete_flag != "N":
+            raise NotFoundException(f"Group {group_id} not found")
+        member_count = (
+            session.query(TenantGroupUser)
+            .filter(TenantGroupUser.group_id == group_id, TenantGroupUser.delete_flag == "N")
+            .count()
+        )
+        if member_count >= limit:
+            raise group_member_limit_error(member_count, limit)
         group_user = TenantGroupUser(group_id=group_id, user_id=user_id, created_by=created_by, updated_by=created_by)
         session.add(group_user)
         session.flush()  # To get the ID
         return group_user.group_user_id
+
+
+def replace_group_members(group_id: int, user_ids: List[str], operator_id: Optional[str] = None) -> Dict[str, int]:
+    """Set the member list to exactly user_ids in one transaction under the tenant lock.
+
+    The limit is judged by the requested list length, so a full group can swap members.
+    """
+    limit = get_config_snapshot().get("MAX_GROUP_MEMBERS")
+    target_user_ids = set(user_ids)
+    with get_db_session() as session:
+        # First read only learns the tenant for the lock key.
+        group = (
+            session.query(TenantGroupInfo)
+            .filter(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
+            .first()
+        )
+        if group is None:
+            raise NotFoundException(f"Group {group_id} not found")
+        _lock_tenant_groups(session, group.tenant_id)
+        # Re-read after the lock: the group may have been deleted while waiting.
+        session.refresh(group)
+        if group.delete_flag != "N":
+            raise NotFoundException(f"Group {group_id} not found")
+
+        # Judge the requested list before any write; a refused list changes nothing.
+        if len(target_user_ids) > limit:
+            raise group_member_limit_error(len(target_user_ids), limit)
+
+        current_user_ids = {
+            row[0]
+            for row in session.query(TenantGroupUser.user_id)
+            .filter(TenantGroupUser.group_id == group_id, TenantGroupUser.delete_flag == "N")
+            .all()
+        }
+        users_to_add = target_user_ids - current_user_ids
+        users_to_remove = current_user_ids - target_user_ids
+
+        removed_count = 0
+        if users_to_remove:
+            update_data: Dict[str, Any] = {"delete_flag": "Y"}
+            if operator_id:
+                update_data["updated_by"] = operator_id
+            removed_count = (
+                session.query(TenantGroupUser)
+                .filter(
+                    TenantGroupUser.group_id == group_id,
+                    TenantGroupUser.user_id.in_(list(users_to_remove)),
+                    TenantGroupUser.delete_flag == "N",
+                )
+                .update(update_data, synchronize_session=False)
+            )
+
+        for user_id in users_to_add:
+            session.add(
+                TenantGroupUser(
+                    group_id=group_id, user_id=user_id, created_by=operator_id, updated_by=operator_id
+                )
+            )
+        session.flush()
+
+        return {"added_count": len(users_to_add), "removed_count": removed_count}
 
 
 def remove_user_from_group(group_id: int, user_id: str, updated_by: Optional[str] = None) -> bool:
@@ -532,6 +581,28 @@ def remove_user_from_group(group_id: int, user_id: str, updated_by: Optional[str
         )
 
         return result > 0
+
+
+def remove_users_from_group(
+    group_id: int, user_ids: List[str], updated_by: Optional[str] = None
+) -> int:
+    """Soft delete only the memberships named in user_ids; other members are neither read nor changed."""
+    if not user_ids:
+        return 0
+    with get_db_session() as session:
+        update_data: Dict[str, Any] = {"delete_flag": "Y"}
+        if updated_by:
+            update_data["updated_by"] = updated_by
+
+        return (
+            session.query(TenantGroupUser)
+            .filter(
+                TenantGroupUser.group_id == group_id,
+                TenantGroupUser.user_id.in_(user_ids),
+                TenantGroupUser.delete_flag == "N",
+            )
+            .update(update_data, synchronize_session=False)
+        )
 
 
 def query_group_users(group_id: int) -> List[Dict[str, Any]]:
@@ -643,18 +714,7 @@ def query_groups_by_users(user_ids: List[str]) -> Dict[str, List[str]]:
 
 
 def query_group_ids_by_users(user_ids: List[str]) -> Dict[str, List[int]]:
-    """
-    Batch query direct-membership group IDs for multiple users.
-
-    Uses the same join as query_groups_by_users so names and IDs stay
-    consistent for the same membership rows.
-
-    Args:
-        user_ids: List of user IDs
-
-    Returns:
-        Dict mapping user_id -> list of group IDs
-    """
+    """Batch query direct-membership group IDs, using the same join as query_groups_by_users."""
     if not user_ids:
         return {}
 
@@ -718,69 +778,6 @@ def count_users_by_group_ids(group_ids: List[int]) -> Dict[int, int]:
         return {group_id: count for group_id, count in rows}
 
 
-def count_group_users(group_id: int) -> int:
-    """
-    Count users in a group
-
-    Args:
-        group_id (int): Group ID
-
-    Returns:
-        int: Number of users in the group
-    """
-    with get_db_session() as session:
-        result = (
-            session.query(TenantGroupUser)
-            .filter(TenantGroupUser.group_id == group_id, TenantGroupUser.delete_flag == "N")
-            .count()
-        )
-
-        return result
-
-
-def count_active_children(group_id: int) -> int:
-    """
-    Count active direct child groups of a group.
-
-    Args:
-        group_id (int): Parent group ID
-
-    Returns:
-        int: Number of active (delete_flag='N') direct children
-    """
-    with get_db_session() as session:
-        return (
-            session.query(TenantGroupInfo)
-            .filter(TenantGroupInfo.parent_group_id == group_id, TenantGroupInfo.delete_flag == "N")
-            .count()
-        )
-
-
-def remove_group_users(group_id: int, removed_by: Optional[str] = None) -> int:
-    """
-    Remove all users from a group (soft delete all group-user relationships)
-
-    Args:
-        group_id (int): Group ID
-        removed_by (Optional[str]): User who performed the removal
-
-    Returns:
-        int: Number of group memberships removed
-    """
-    with get_db_session() as session:
-        update_data: Dict[str, Any] = {"delete_flag": "Y"}
-        if removed_by:
-            update_data["updated_by"] = removed_by
-
-        result = (
-            session.query(TenantGroupUser)
-            .filter(TenantGroupUser.group_id == group_id, TenantGroupUser.delete_flag == "N")
-            .update(update_data, synchronize_session=False)
-        )
-
-        return result
-
-
 def remove_user_from_all_groups(user_id: str, removed_by: str) -> int:
     """
     Remove user from all groups (soft delete)
@@ -808,33 +805,6 @@ def remove_user_from_all_groups(user_id: str, removed_by: str) -> int:
         return result
 
 
-def check_group_name_exists(tenant_id: str, group_name: str, exclude_group_id: Optional[int] = None) -> bool:
-    """
-    Check if a group with the given name already exists in the tenant
-
-    Args:
-        tenant_id (str): Tenant ID
-        group_name (str): Group name to check
-        exclude_group_id (Optional[int]): Group ID to exclude (for update operations)
-
-    Returns:
-        bool: True if group name exists, False otherwise
-    """
-    with get_db_session() as session:
-        query = session.query(TenantGroupInfo).filter(
-            TenantGroupInfo.tenant_id == tenant_id,
-            TenantGroupInfo.group_name == group_name,
-            TenantGroupInfo.delete_flag == "N",
-        )
-
-        # Exclude specific group ID for update operations
-        if exclude_group_id is not None:
-            query = query.filter(TenantGroupInfo.group_id != exclude_group_id)
-
-        result = query.first()
-        return result is not None
-
-
 def _sibling_name_exists(
     session,
     tenant_id: str,
@@ -842,13 +812,7 @@ def _sibling_name_exists(
     parent_group_id: Optional[int],
     exclude_group_id: Optional[int] = None,
 ) -> bool:
-    """
-    Check name uniqueness among active groups sharing the same parent.
-
-    Runs on the caller's session so the check can share the tenant advisory
-    lock with the surrounding write. parent_group_id=None matches top-level
-    groups (parent_group_id IS NULL).
-    """
+    """Check name uniqueness among active siblings on the caller's session, sharing the tenant lock."""
     query = session.query(TenantGroupInfo).filter(
         TenantGroupInfo.tenant_id == tenant_id,
         TenantGroupInfo.group_name == group_name,
@@ -861,25 +825,3 @@ def _sibling_name_exists(
     if exclude_group_id is not None:
         query = query.filter(TenantGroupInfo.group_id != exclude_group_id)
     return query.first() is not None
-
-
-def check_sibling_name_exists(
-    tenant_id: str,
-    group_name: str,
-    parent_group_id: Optional[int],
-    exclude_group_id: Optional[int] = None,
-) -> bool:
-    """
-    Check if a group name already exists under the same parent.
-
-    Args:
-        tenant_id (str): Tenant ID
-        group_name (str): Group name to check
-        parent_group_id (Optional[int]): Parent group ID; None checks top-level groups
-        exclude_group_id (Optional[int]): Group ID to exclude (for update operations)
-
-    Returns:
-        bool: True if a sibling with the same name exists, False otherwise
-    """
-    with get_db_session() as session:
-        return _sibling_name_exists(session, tenant_id, group_name, parent_group_id, exclude_group_id)

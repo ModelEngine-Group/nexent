@@ -155,6 +155,7 @@ class MockSkillInfo:
         self.config_schemas = kwargs.get('config_schemas', {})
         self.config_values = kwargs.get('config_values', {})
         self.source = kwargs.get('source', 'custom')
+        self.source_repository_id = kwargs.get('source_repository_id')
         self.group_ids = kwargs.get('group_ids', '')
         self.ingroup_permission = kwargs.get('ingroup_permission')
         self.created_by = kwargs.get('created_by', 'creator1')
@@ -1236,6 +1237,40 @@ class TestListSkillPermissionSummaries:
         }]
 
 
+@pytest.mark.parametrize("tenant_id", ["tenant1", None])
+def test_get_skill_visibility_metadata_selects_only_tenant(mocker, mock_session, tenant_id):
+    from sqlalchemy import column
+
+    from management.db.skill import repository
+
+    session, query = mock_session
+    model = types.SimpleNamespace(
+        skill_name=column("skill_name"),
+        tenant_id=column("tenant_id"),
+        delete_flag=column("delete_flag"),
+    )
+    mocker.patch.object(repository, "SkillInfo", model)
+    mocker.patch.object(
+        repository, "get_db_session", return_value=MagicMock(__enter__=MagicMock(return_value=session))
+    )
+    tool_ids = mocker.patch.object(repository, "_get_tool_ids")
+    query.filter.return_value.first.return_value = (
+        types.SimpleNamespace(tenant_id=tenant_id) if tenant_id is not None else None
+    )
+
+    assert repository.get_skill_visibility_metadata("demo", "tenant1") == (
+        {"tenant_id": "tenant1"} if tenant_id is not None else None
+    )
+    session.query.assert_called_once_with(model.tenant_id)
+    predicates = query.filter.call_args.args
+    assert [str(predicate.compile(compile_kwargs={"literal_binds": True})) for predicate in predicates] == [
+        "skill_name = 'demo'",
+        "tenant_id = 'tenant1'",
+        "delete_flag != 'Y'",
+    ]
+    tool_ids.assert_not_called()
+
+
 # ===== get_skill_by_name Tests =====
 
 class TestGetSkillByName:
@@ -1429,7 +1464,8 @@ class TestCreateSkill:
         result = create_skill(skill_data, 'tenant1')
 
         session.add.assert_called()
-        session.commit.assert_called()
+        mock_ctx.__exit__.assert_called_once_with(None, None, None)
+        session.commit.assert_not_called()
 
     def test_create_skill_truncates_description_to_database_limit(self, monkeypatch, mock_session):
         """Long third-party descriptions must not make skill uploads fail."""
@@ -1533,7 +1569,8 @@ class TestCreateSkill:
         assert len(relations) == 3
         assert all(relation.created_by == 'installer' for relation in relations)
         assert all(relation.updated_by == 'installer' for relation in relations)
-        session.commit.assert_called()
+        mock_ctx.__exit__.assert_called_once_with(None, None, None)
+        session.commit.assert_not_called()
 
 
 # ===== update_skill Tests =====
@@ -1902,6 +1939,7 @@ class TestDeleteSkill:
         assert result is True
         assert skill_to_delete.delete_flag == 'Y'
         assert skill_to_delete.updated_by == 'deleter1'
+        mock_ctx.__exit__.assert_called_once_with(None, None, None)
         mock_filter.with_for_update.assert_called_once()
         retire.assert_called_once_with(
             5, 'tenant1', user_id='deleter1', db_session=session, include_pending_review=True

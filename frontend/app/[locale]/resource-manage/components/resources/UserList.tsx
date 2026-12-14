@@ -16,8 +16,15 @@ import { UserIdentityInput } from "@/components/auth/UserIdentityInput";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 
-import React, { useMemo, useState, useEffect, useRef } from "react";
+import React, {
+  useMemo,
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+} from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Table,
   Button,
@@ -35,6 +42,7 @@ import { useUserList } from "@/hooks/user/useUserList";
 import { useGroupList } from "@/hooks/group/useGroupList";
 import { useGroupTree } from "@/hooks/group/useGroupTree";
 import { buildDisplayNameMap } from "@/hooks/group/groupDisplay";
+import { groupNameRules, trimGroupName } from "@/hooks/group/groupNameRules";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import {
@@ -79,6 +87,7 @@ export default function UserList({
   const { confirm } = useConfirmModal();
   const { t } = useTranslation("common");
   const displayName = useUserDisplayName();
+  const queryClient = useQueryClient();
   const { user, refetch: refreshAuthorization } = useAuthorizationContext();
 
   // Pagination state
@@ -110,6 +119,14 @@ export default function UserList({
     () => new Set(groupTreeFlat.map((group) => group.group_id)),
     [groupTreeFlat]
   );
+
+  // A removed user or a changed membership also changes what the Groups tab
+  // shows: the member count of every group in the tree and the member lists.
+  // Those are separate queries that this tab's own refetch does not touch.
+  const invalidateGroupQueries = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ["group-tree"] });
+    queryClient.invalidateQueries({ queryKey: ["group-members"] });
+  }, [queryClient]);
 
   // Reset page to 1 when tenantId changes
   useEffect(() => {
@@ -193,6 +210,7 @@ export default function UserList({
       await deleteUser(id.toString());
       message.success(t("tenantResources.users.deleted"));
       refetch();
+      invalidateGroupQueries();
     } catch (error) {
       showUserError(error, "tenantResources.users.deleteFailed");
     }
@@ -225,10 +243,16 @@ export default function UserList({
           (id) => !selectedGroupIds.includes(id) && liveGroupIds.has(id)
         );
 
-        await Promise.all([
-          ...toAdd.map((gid) => addUserToGroup(gid, eu.id)),
-          ...toRemove.map((gid) => removeUserFromGroup(gid, eu.id)),
-        ]);
+        try {
+          // Add first: a full target group refuses the addition and the user keeps every old group.
+          await Promise.all(toAdd.map((gid) => addUserToGroup(gid, eu.id)));
+          await Promise.all(
+            toRemove.map((gid) => removeUserFromGroup(gid, eu.id))
+          );
+        } finally {
+          // Requests may have changed a membership; refresh the Groups tab counts.
+          invalidateGroupQueries();
+        }
 
         message.success(t("tenantResources.users.updated"));
       }
@@ -252,7 +276,8 @@ export default function UserList({
       if (!tenantId) throw new Error("No tenant selected");
 
       const groupData: CreateGroupRequest = {
-        group_name: values.name,
+        // The name is sent in the form the backend stores it.
+        group_name: trimGroupName(values.name),
         group_description: values.description,
       };
 
@@ -536,12 +561,7 @@ export default function UserList({
           <Form.Item
             name="name"
             label={t("tenantResources.groups.name")}
-            rules={[
-              {
-                required: true,
-                message: t("tenantResources.groups.enterName"),
-              },
-            ]}
+            rules={groupNameRules(t)}
           >
             <Input placeholder={t("tenantResources.groups.enterName")} />
           </Form.Item>

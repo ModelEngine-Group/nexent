@@ -17,3 +17,4 @@ preparation:
   anchors: false
   special_assets: false
   d4_groups: []
+notes: Each timezone variant creates a unique PostgreSQL schema and drops it at teardown.

@@ -268,43 +268,45 @@ def test_create_group_hierarchy_rejections_propagate(mock_get_user, mock_add_gro
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Rename scoped to siblings
+# Rename: the sibling check belongs to modify_group, inside the tenant lock
 # ──────────────────────────────────────────────────────────────────────────────
 
 @patch(f'{SERVICE}.modify_group')
-@patch(f'{SERVICE}.check_sibling_name_exists')
 @patch(f'{SERVICE}.query_groups')
 @patch(f'{SERVICE}.get_user_tenant_by_user_id')
-def test_update_group_same_parent_duplicate_rejected(mock_get_user, mock_query, mock_check, mock_modify, admin_user):
+def test_update_group_same_parent_duplicate_rejected(mock_get_user, mock_query, mock_modify, admin_user):
+    """The rejection comes from the locked check in modify_group and reaches the caller unchanged."""
     mock_get_user.return_value = admin_user
     mock_query.return_value = {"group_id": 12, "tenant_id": "t1", "parent_group_id": 5}
-    mock_check.return_value = True
+    mock_modify.side_effect = ValidationError("Group name 'Dup' already exists under this parent")
 
     with pytest.raises(ValidationError, match="already exists under this parent"):
         update_group(12, {"group_name": "Dup"}, "admin-1")
 
-    mock_check.assert_called_once_with("t1", "Dup", 5, exclude_group_id=12)
-    mock_modify.assert_not_called()
+    mock_modify.assert_called_once_with(group_id=12, updates={"group_name": "Dup"}, updated_by="admin-1")
 
 
 @patch(f'{SERVICE}.modify_group')
-@patch(f'{SERVICE}.check_sibling_name_exists')
 @patch(f'{SERVICE}.query_groups')
 @patch(f'{SERVICE}.get_user_tenant_by_user_id')
-def test_update_group_name_under_different_parent_allowed(mock_get_user, mock_query, mock_check, mock_modify, admin_user):
-    """The check is scoped to the group's own parent, so other parents' names do not block."""
+def test_update_group_name_under_different_parent_allowed(mock_get_user, mock_query, mock_modify, admin_user):
+    """A name that no sibling under the group's own parent uses is written."""
     mock_get_user.return_value = admin_user
     mock_query.return_value = {"group_id": 12, "tenant_id": "t1", "parent_group_id": 5}
-    mock_check.return_value = False
     mock_modify.return_value = True
 
     assert update_group(12, {"group_name": "Nursing"}, "admin-1") is True
-    mock_check.assert_called_once_with("t1", "Nursing", 5, exclude_group_id=12)
+    mock_modify.assert_called_once_with(group_id=12, updates={"group_name": "Nursing"}, updated_by="admin-1")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Move
 # ──────────────────────────────────────────────────────────────────────────────
+
+def _tenant_group(group_id, group_path, tenant_id="t1"):
+    """Build a group row of the mocked caller's tenant."""
+    return {"group_id": group_id, "group_path": group_path, "tenant_id": tenant_id}
+
 
 @patch(f'{SERVICE}.query_groups')
 @patch(f'{SERVICE}.move_group_subtree')
@@ -312,7 +314,7 @@ def test_update_group_name_under_different_parent_allowed(mock_get_user, mock_qu
 def test_move_group_success(mock_get_user, mock_move, mock_query, admin_user):
     mock_get_user.return_value = admin_user
     mock_move.return_value = 3
-    mock_query.return_value = {"group_id": 5, "group_path": "/2/5/"}
+    mock_query.return_value = _tenant_group(5, "/2/5/")
 
     result = move_group(5, 2, "admin-1")
 
@@ -326,12 +328,38 @@ def test_move_group_success(mock_get_user, mock_move, mock_query, admin_user):
 def test_move_group_to_top_level(mock_get_user, mock_move, mock_query, admin_user):
     mock_get_user.return_value = admin_user
     mock_move.return_value = 1
-    mock_query.return_value = {"group_id": 5, "group_path": "/5/"}
+    mock_query.return_value = _tenant_group(5, "/5/")
 
     result = move_group(5, None, "admin-1")
 
     assert result["parent_group_id"] is None
     mock_move.assert_called_once_with(group_id=5, new_parent_id=None, updated_by="admin-1")
+
+
+@patch(f'{SERVICE}.move_group_subtree')
+@patch(f'{SERVICE}.query_groups')
+@patch(f'{SERVICE}.get_user_tenant_by_user_id')
+def test_move_group_group_not_found(mock_get_user, mock_query, mock_move, admin_user):
+    """A missing group is rejected before the hierarchy code runs."""
+    mock_get_user.return_value = admin_user
+    mock_query.return_value = None
+
+    with pytest.raises(NotFoundException, match="Group 5 not found"):
+        move_group(5, 2, "admin-1")
+
+    mock_move.assert_not_called()
+
+
+@patch(f'{SERVICE}.move_group_subtree')
+@patch(f'{SERVICE}.get_user_tenant_by_user_id')
+def test_move_group_operator_not_found(mock_get_user, mock_move):
+    """An unknown operator is rejected before any hierarchy lookup or write."""
+    mock_get_user.return_value = None
+
+    with pytest.raises(NotFoundException, match="User admin-1 not found"):
+        move_group(5, 2, "admin-1")
+
+    mock_move.assert_not_called()
 
 
 @pytest.mark.parametrize("error, match", [
@@ -340,10 +368,12 @@ def test_move_group_to_top_level(mock_get_user, mock_move, mock_query, admin_use
     (ValidationError("Group name 'G' already exists under this parent"), "already exists under this parent"),
     (ValidationError("Move would exceed the 5-level limit"), "exceed the 5-level limit"),
 ])
+@patch(f'{SERVICE}.query_groups')
 @patch(f'{SERVICE}.move_group_subtree')
 @patch(f'{SERVICE}.get_user_tenant_by_user_id')
-def test_move_group_rejections_propagate(mock_get_user, mock_move, admin_user, error, match):
+def test_move_group_rejections_propagate(mock_get_user, mock_move, mock_query, admin_user, error, match):
     mock_get_user.return_value = admin_user
+    mock_query.return_value = _tenant_group(5, "/5/")
     mock_move.side_effect = error
 
     with pytest.raises(type(error), match=match):
@@ -354,33 +384,34 @@ def test_move_group_rejections_propagate(mock_get_user, mock_move, admin_user, e
 # Delete checks
 # ──────────────────────────────────────────────────────────────────────────────
 
-@patch(f'{SERVICE}.remove_group')
-@patch(f'{SERVICE}.count_active_children')
+def _locked_delete(**outcome):
+    """Outcome of remove_empty_group; a delete succeeds unless told otherwise."""
+    return {"deleted": True, "child_count": 0, "member_count": 0, **outcome}
+
+
+@patch(f'{SERVICE}.remove_empty_group')
 @patch(f'{SERVICE}.query_groups')
 @patch(f'{SERVICE}.get_user_tenant_by_user_id')
-def test_delete_group_with_children_rejected(mock_get_user, mock_query, mock_children, mock_remove, admin_user):
+def test_delete_group_with_children_rejected(mock_get_user, mock_query, mock_remove_empty, admin_user):
     mock_get_user.return_value = admin_user
     mock_query.return_value = {"group_id": 5, "tenant_id": "t1"}
-    mock_children.return_value = 2
+    mock_remove_empty.return_value = _locked_delete(deleted=False, child_count=2)
 
     with pytest.raises(ValidationError) as exc_info:
         delete_group(5, "admin-1")
 
     assert exc_info.value.payload == {"reason": "HAS_CHILDREN", "message": "Delete or move child groups first"}
-    mock_remove.assert_not_called()
+    mock_remove_empty.assert_called_once_with(group_id=5, updated_by="admin-1")
 
 
-@patch(f'{SERVICE}.remove_group')
 @patch(f'{SERVICE}.get_group_users')
-@patch(f'{SERVICE}.count_group_users')
-@patch(f'{SERVICE}.count_active_children')
+@patch(f'{SERVICE}.remove_empty_group')
 @patch(f'{SERVICE}.query_groups')
 @patch(f'{SERVICE}.get_user_tenant_by_user_id')
-def test_delete_group_with_members_rejected(mock_get_user, mock_query, mock_children, mock_count, mock_members, mock_remove, admin_user):
+def test_delete_group_with_members_rejected(mock_get_user, mock_query, mock_remove_empty, mock_members, admin_user):
     mock_get_user.return_value = admin_user
     mock_query.return_value = {"group_id": 5, "tenant_id": "t1"}
-    mock_children.return_value = 0
-    mock_count.return_value = 3
+    mock_remove_empty.return_value = _locked_delete(deleted=False, member_count=3)
     mock_members.return_value = [
         {"id": "u1", "username": "Zhang Wei"},
         {"id": "u2", "username": "Li Na"},
@@ -392,23 +423,21 @@ def test_delete_group_with_members_rejected(mock_get_user, mock_query, mock_chil
 
     payload = exc_info.value.payload
     assert payload["reason"] == "HAS_MEMBERS"
+    # The count is the one taken inside the lock, not the length of the name list.
     assert payload["member_count"] == 3
     assert payload["member_names"] == ["Zhang Wei", "Li Na", "u3@example.com"]
     assert "Group still has 3 members" in payload["message"]
-    mock_remove.assert_not_called()
+    mock_members.assert_called_once_with(5)
 
 
-@patch(f'{SERVICE}.remove_group')
 @patch(f'{SERVICE}.get_group_users')
-@patch(f'{SERVICE}.count_group_users')
-@patch(f'{SERVICE}.count_active_children')
+@patch(f'{SERVICE}.remove_empty_group')
 @patch(f'{SERVICE}.query_groups')
 @patch(f'{SERVICE}.get_user_tenant_by_user_id')
-def test_delete_group_member_names_capped_at_five(mock_get_user, mock_query, mock_children, mock_count, mock_members, mock_remove, admin_user):
+def test_delete_group_member_names_capped_at_five(mock_get_user, mock_query, mock_remove_empty, mock_members, admin_user):
     mock_get_user.return_value = admin_user
     mock_query.return_value = {"group_id": 5, "tenant_id": "t1"}
-    mock_children.return_value = 0
-    mock_count.return_value = 7
+    mock_remove_empty.return_value = _locked_delete(deleted=False, member_count=7)
     mock_members.return_value = [{"id": f"u{i}", "username": f"Name {i}"} for i in range(7)]
 
     with pytest.raises(ValidationError) as exc_info:
@@ -419,20 +448,16 @@ def test_delete_group_member_names_capped_at_five(mock_get_user, mock_query, moc
     assert payload["member_names"] == [f"Name {i}" for i in range(5)]
 
 
-@patch(f'{SERVICE}.remove_group')
-@patch(f'{SERVICE}.count_group_users')
-@patch(f'{SERVICE}.count_active_children')
+@patch(f'{SERVICE}.remove_empty_group')
 @patch(f'{SERVICE}.query_groups')
 @patch(f'{SERVICE}.get_user_tenant_by_user_id')
-def test_delete_empty_group_succeeds(mock_get_user, mock_query, mock_children, mock_count, mock_remove, admin_user):
+def test_delete_empty_group_succeeds(mock_get_user, mock_query, mock_remove_empty, admin_user):
     mock_get_user.return_value = admin_user
     mock_query.return_value = {"group_id": 5, "tenant_id": "t1"}
-    mock_children.return_value = 0
-    mock_count.return_value = 0
-    mock_remove.return_value = True
+    mock_remove_empty.return_value = _locked_delete()
 
     assert delete_group(5, "admin-1") is True
-    mock_remove.assert_called_once_with(group_id=5, updated_by="admin-1")
+    mock_remove_empty.assert_called_once_with(group_id=5, updated_by="admin-1")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

@@ -91,13 +91,20 @@ for mod in (_db_pkg, _db_client):
     sys.modules[mod.__name__] = mod
 
 # Production modules under test
-from ext_components.aidp.apps import aidp_mgmt_app
+from ext_components.aidp.apps import (
+    aidp_chunk_routes,
+    aidp_mgmt_app,
+    aidp_mgmt_common,
+    aidp_sensitive_word_routes,
+    aidp_summary_routes,
+)
 from ext_components.aidp.apps.aidp_mgmt_app import (  # noqa: E402
     CreateKbRequest,
     SetPermissionRequest,
     UpdateKbRequest,
     aidp_mgmt_router,
 )
+from ext_components.aidp.consts.aidp_exceptions import AidpSensitiveWordError  # noqa: E402
 from backend.http.server.app_factory import register_exception_handlers
 
 SERVER_URL = "http://aidp.example.com:30081"
@@ -108,9 +115,11 @@ TENANT_ID = "tenant-test"
 _DIRECTLY_ASSIGNED_HELPERS = ("require_permission", "_get_user_role")
 
 
-def test_knowledge_base_api_models_do_not_expose_safety_guard():
+def test_knowledge_base_api_models_expose_the_sensitive_intercept_toggle():
     for model in (CreateKbRequest, UpdateKbRequest, SetPermissionRequest):
         assert "sensitive_intercept_enalbe" not in model.model_fields
+    assert CreateKbRequest.model_fields["sensitive_intercept_enable"].default == 0
+    assert "sensitive_intercept_enable" in UpdateKbRequest.model_fields
 
 
 @pytest.mark.parametrize("settings", [
@@ -238,10 +247,12 @@ def configure_aidp_constants(monkeypatch, _isolated_imports):
 
     monkeypatch.setattr(aidp_mgmt_app, "AIDP_SERVER_URL", SERVER_URL)
     monkeypatch.setattr(aidp_mgmt_app, "AIDP_API_KEY", API_KEY)
+    monkeypatch.setattr(aidp_mgmt_common, "AIDP_SERVER_URL", SERVER_URL)
+    monkeypatch.setattr(aidp_mgmt_common, "AIDP_API_KEY", API_KEY)
 
     # Default: auth succeeds with the standard test user/tenant.
     monkeypatch.setattr(
-        aidp_mgmt_app.auth_utils_module, "get_current_user_id",
+        aidp_mgmt_common.auth_utils_module, "get_current_user_id",
         lambda *_a, **_kw: (USER_ID, TENANT_ID),
     )
     # Several tests replace these names by direct assignment. The stubs are
@@ -256,8 +267,11 @@ def configure_aidp_constants(monkeypatch, _isolated_imports):
 
 
 def _build_app() -> FastAPI:
+    from ext_components.aidp.apps.aidp_ontology_app import aidp_ontology_router
+
     app = FastAPI()
     app.include_router(aidp_mgmt_router)
+    app.include_router(aidp_ontology_router)
     register_exception_handlers(app)
     return app
 
@@ -322,12 +336,12 @@ class TestAuthRequired:
             from fastapi import HTTPException
             raise HTTPException(status_code=401, detail="bad")
 
-        original = aidp_mgmt_app.auth_utils_module.get_current_user_id
-        aidp_mgmt_app.auth_utils_module.get_current_user_id = _raise
+        original = aidp_mgmt_common.auth_utils_module.get_current_user_id
+        aidp_mgmt_common.auth_utils_module.get_current_user_id = _raise
         try:
             response = client.get("/aidp-mgmt/knowledge-bases")
         finally:
-            aidp_mgmt_app.auth_utils_module.get_current_user_id = original
+            aidp_mgmt_common.auth_utils_module.get_current_user_id = original
         assert response.status_code == HTTPStatus.UNAUTHORIZED
 
     def test_missing_auth_for_set_permission_returns_401(self):
@@ -339,15 +353,15 @@ class TestAuthRequired:
         def _raise(*_a, **_kw):
             raise HTTPException(status_code=401, detail="bad")
 
-        original = aidp_mgmt_app.auth_utils_module.get_current_user_id
-        aidp_mgmt_app.auth_utils_module.get_current_user_id = _raise
+        original = aidp_mgmt_common.auth_utils_module.get_current_user_id
+        aidp_mgmt_common.auth_utils_module.get_current_user_id = _raise
         try:
             response = client.patch(
                 "/aidp-mgmt/aidp-permissions/kb-1",
                 json={"ingroup_permission": "READ_ONLY", "group_ids": [1]},
             )
         finally:
-            aidp_mgmt_app.auth_utils_module.get_current_user_id = original
+            aidp_mgmt_common.auth_utils_module.get_current_user_id = original
         assert response.status_code == HTTPStatus.UNAUTHORIZED
 
 
@@ -819,6 +833,8 @@ class TestListKnowledgeBases:
             "created_at": "2026-01-01T00:00:00Z",
             "create_time": 1767225600,
             "caption_enable": 0,
+            "bind_lib_type": None,
+            "bind_lib_id": None,
             "document_count": 8,
             "permission": "EDIT",
         }
@@ -1088,7 +1104,7 @@ class TestAidpDocumentFileOperations:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/documents/remove",
                 headers=_bearer(),
-                json={"file_uuids": ["uuid-1"]},
+                json={"retry_file_info": [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in ["uuid-1"]]},
             )
 
         assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
@@ -1443,7 +1459,7 @@ class TestAuthEdgeCases:
         from contracts.errors.exceptions import UnauthorizedError
 
         monkeypatch.setattr(
-            aidp_mgmt_app.auth_utils_module, "get_current_user_id",
+            aidp_mgmt_common.auth_utils_module, "get_current_user_id",
             lambda *_a, **_kw: (_ for _ in ()).throw(
                 UnauthorizedError("invalid token")
             ),
@@ -1457,7 +1473,7 @@ class TestAuthEdgeCases:
         from ext_components.aidp.apps import aidp_mgmt_app
 
         monkeypatch.setattr(
-            aidp_mgmt_app.auth_utils_module, "get_current_user_id",
+            aidp_mgmt_common.auth_utils_module, "get_current_user_id",
             lambda *_a, **_kw: ("user-1", ""),
         )
         client = _client()
@@ -1550,15 +1566,14 @@ class TestListKbsActiveStatus:
 
 
 class TestCreateKnowledgeBaseEdgeCases:
-    def test_create_keeps_the_grant_of_an_ordinary_user(self):
-        """The role of the caller no longer decides which grants a new knowledge base gets."""
+    def test_create_keeps_ordinary_user_knowledge_base_private(self):
+        """Personal knowledge bases created by regular users have no grants."""
         client = _client()
         from ext_components.aidp.apps import aidp_mgmt_app
         from ext_components.aidp.services import aidp_permission_service
 
         with patch.object(aidp_mgmt_app, "create_aidp_kb_impl", return_value={"kds_id": "kb-user"}), \
-             patch.object(aidp_permission_service, "_get_user_role",
-                          side_effect=AssertionError("the role must not be looked up")), \
+             patch.object(aidp_mgmt_app, "get_user_role_by_tenant", return_value="USER"), \
              patch.object(aidp_permission_service, "_validate_group_ids_strict",
                           side_effect=lambda g, t: list(g)), \
              patch.object(aidp_permission_service.aidp_permission_db,
@@ -1574,7 +1589,7 @@ class TestCreateKnowledgeBaseEdgeCases:
             )
 
         assert response.status_code == HTTPStatus.OK
-        assert mock_create.call_args.kwargs["grants"] == [(1, "edit")]
+        assert mock_create.call_args.kwargs["grants"] == []
 
     def test_create_prefers_the_grant_field_over_the_deprecated_fields(self):
         client = _client()
@@ -2460,12 +2475,12 @@ class TestUploadTaskRetryEndpoint:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": [file_uuid]},
+                json={"retry_file_info": [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in [file_uuid]]},
             )
 
         assert response.status_code == HTTPStatus.OK
         assert response.json() == upstream_result
-        retry_docs.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", [file_uuid])
+        retry_docs.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in [file_uuid]])
 
     def test_retry_requires_edit_permission(self, aidp_grant_db):
         """A view grant gives read access, which does not satisfy the EDIT requirement."""
@@ -2485,7 +2500,7 @@ class TestUploadTaskRetryEndpoint:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": ["00000000-0000-4000-8000-000000000003"]},
+                json={"retry_file_info": [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in ["00000000-0000-4000-8000-000000000003"]]},
             )
         assert response.status_code == HTTPStatus.FORBIDDEN
         retry_docs.assert_not_called()
@@ -2499,7 +2514,7 @@ class TestUploadTaskRetryEndpoint:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": ["00000000-0000-4000-8000-000000000003"]},
+                json={"retry_file_info": [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in ["00000000-0000-4000-8000-000000000003"]]},
             )
         assert response.status_code == HTTPStatus.OK
         retry_docs.assert_called_once()
@@ -2518,11 +2533,11 @@ class TestUploadTaskRetryEndpoint:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": [first, second, first]},
+                json={"retry_file_info": [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in [first, second, first]]},
             )
 
         assert response.status_code == HTTPStatus.OK
-        retry_docs.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", [first, second])
+        retry_docs.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in [first, second]])
 
     def test_retry_rejects_empty_uuid_list(self):
         client = _client()
@@ -2533,7 +2548,7 @@ class TestUploadTaskRetryEndpoint:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": []},
+                json={"retry_file_info": [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in []]},
             )
         assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
 
@@ -2551,7 +2566,7 @@ class TestUploadTaskRetryEndpoint:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": ["00000000-0000-4000-8000-000000000003"]},
+                json={"retry_file_info": [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in ["00000000-0000-4000-8000-000000000003"]]},
             )
 
         assert response.status_code == HTTPStatus.OK
@@ -2863,7 +2878,8 @@ def test_cleanup_document_assignments_delegates_to_tag_management(monkeypatch):
     """The delete flow keeps document assignment usage in sync."""
 
     sentinel = MagicMock()
-    monkeypatch.setattr(aidp_mgmt_app, "TagManagementService", sentinel)
+    from importlib import import_module
+    monkeypatch.setattr(import_module("management.services.tag.library"), "TagManagementService", sentinel)
 
     aidp_mgmt_app._cleanup_document_assignments_for_deleted_knowledge_base(
         "tenant-1", "kb-9", "user-1"
@@ -2993,8 +3009,7 @@ class TestSetPermissionBlankName:
                 json={"ingroup_permission": "PRIVATE", "name": "   "},
             )
 
-        assert response.status_code == HTTPStatus.BAD_REQUEST
-        assert "blank" in response.json()["message"]
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
         mock_save.assert_not_called()
 
 
@@ -3143,7 +3158,7 @@ class TestGrantRoutes:
         aidp_grant_db.group(7, tenant_id=OTHER_TENANT)
         aidp_grant_db.member(MEMBER, 1)
         for user_id in (USER_ID, MEMBER, STRANGER):
-            aidp_grant_db.role(user_id, "USER", tenant_id=TENANT_ID)
+            aidp_grant_db.role(user_id, "DEV" if user_id == USER_ID else "USER", tenant_id=TENANT_ID)
 
         fake = _FakeAidp(aidp_grant_db.grants)
         monkeypatch.setattr(aidp_mgmt_app, "create_aidp_kb_impl", fake.create)
@@ -3166,7 +3181,7 @@ class TestGrantRoutes:
         from ext_components.aidp.apps import aidp_mgmt_app
 
         monkeypatch.setattr(
-            aidp_mgmt_app.auth_utils_module, "get_current_user_id",
+            aidp_mgmt_common.auth_utils_module, "get_current_user_id",
             lambda *args, **kwargs_: (user_id, TENANT_ID),
         )
         return getattr(_client(), method)(f"/aidp-mgmt{url}", headers=_bearer(), **kwargs)

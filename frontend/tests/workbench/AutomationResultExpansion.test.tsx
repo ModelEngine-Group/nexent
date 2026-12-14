@@ -1,12 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { renderWithRouter as render } from "../renderWithRouter";
 import { beforeEach, expect, it, vi } from "vitest";
 import { message } from "antd";
 import AgentTasksPage from "@/app/agent-tasks/page";
@@ -19,7 +14,8 @@ const t = (key: string) => key;
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t, i18n: { language: "en" } }),
 }));
-vi.mock("next/navigation", () => ({
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
   useRouter: () => ({ push: vi.fn() }),
   useParams: () => ({ locale: "en" }),
 }));

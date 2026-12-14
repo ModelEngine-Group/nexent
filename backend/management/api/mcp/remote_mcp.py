@@ -1,6 +1,4 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.errors.exceptions import AppException, MCPConnectionError, MCPNameIllegal, MCPContainerError, McpNotFoundError, McpValidationError, McpNameConflictError, McpPortConflictError, UnauthorizedError, TenantResourceLimitError
-from contracts.tool import MCPConfigRequest, AddMcpServiceRequest, AddContainerMcpServiceRequest, UpdateMcpServiceRequest, EnableMcpServiceRequest, DisableMcpServiceRequest, HealthcheckMcpServiceRequest, TestMcpConnectionRequest, ListMcpServicesQuery
 import logging
 import json
 import asyncio
@@ -485,6 +483,8 @@ async def delete_mcp_by_id(
         )
     except McpNotFoundError as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))
+    except ForbiddenError as e:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(e))
     except Exception as e:
         logger.error(f"Failed to delete MCP service: {e}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to delete MCP service")
@@ -578,14 +578,17 @@ async def get_mcp_list(
 
         if authorized_tenant := resource_read_tenant(http_request, shared=True):
             remote_mcp_list = await get_remote_mcp_server_list(
-                tenant_id=authorized_tenant, is_need_auth=False,
+                tenant_id=authorized_tenant, is_need_auth=False, include_author=True,
             )
             for record in remote_mcp_list:
                 record.update(permission="READ_ONLY", registry_json=None, config_json=None, shared_fields=None)
         else:
             remote_mcp_list = await get_remote_mcp_server_list(
-                tenant_id=effective_tenant_id, user_id=user_id, is_need_auth=True,
+                tenant_id=effective_tenant_id, user_id=user_id, is_need_auth=True, include_author=True,
             )
+
+        from management.services.repository.reviews import attach_latest_reviews
+        attach_latest_reviews(remote_mcp_list, "mcp", "mcp_id", user_id, effective_tenant_id)
 
         return JSONResponse(
             status_code=HTTPStatus.OK,

@@ -37,10 +37,31 @@ SKILL_GUIDANCE = (
 )
 
 COMMON_BEHAVIOR_GUIDANCE = CURRENT_TASK_GUIDANCE + "\n\n" + RESOURCE_GUIDANCE
-CORE_PROTOCOL_SYSTEM_IDS = frozenset({
+# Compatibility for signed Run snapshots compiled before portable prompts.
+_LEGACY_CORE_PROTOCOL_SYSTEM_IDS = frozenset({
     "system:execution_flow", "system:code_norms", "system:restricted_python_execution",
-    "system:final_answer_guidance", "system:clarification_protocol",
+    "system:final_answer_guidance", "system:clarification_protocol", "system:self_verification_guidance",
 })
+_AUTOMATION_POLICY_ID = "system:automation_tool_policy"
+
+
+def automation_tool_policy_item(language, execution=""):
+    """Build the business policy, optionally completed by the current adapter."""
+    policy = load_prompt(language, "agent/automation_tool_policy")["policy"]
+    return ContextItemInput(
+        id=_AUTOMATION_POLICY_ID, type=ContextItemType.SYSTEM,
+        content={"text": f"{policy}\n\n{execution}" if execution else policy},
+        source=("agent_prompt:automation_tool_policy",), priority=95,
+        metadata={"authority": "platform", "layout_order": 34},
+    )
+
+
+def with_automation_tool_policy(items, language, execution):
+    """Replace any saved platform policy using the current tool availability."""
+    projected = [item for item in items if item.id != _AUTOMATION_POLICY_ID]
+    if execution is not None:
+        projected.append(automation_tool_policy_item(language, execution))
+    return projected
 
 
 def common_behavior_guidance(language="en", *, skills_available=False, is_subagent=None):
@@ -74,5 +95,5 @@ def business_system_instructions(instructions, items, language="en", *, is_subag
     """Project shared authorized business/system sections without executable Core syntax."""
     return [instructions or "", *(
         item.content.get("text", "") for item in with_common_behavior(items, language, is_subagent=is_subagent)
-        if item.type == ContextItemType.SYSTEM and item.id not in CORE_PROTOCOL_SYSTEM_IDS
+        if item.type == ContextItemType.SYSTEM and item.id not in _LEGACY_CORE_PROTOCOL_SYSTEM_IDS
     )]

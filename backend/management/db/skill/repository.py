@@ -390,6 +390,7 @@ def _to_dict(skill: SkillInfo, *, include_content: bool = True) -> Dict[str, Any
         "config_schemas": skill.config_schemas,
         "config_values": skill.config_values,
         "source": skill.source,
+        "source_repository_id": skill.source_repository_id,
         "group_ids": convert_string_to_list(skill.group_ids),
         "ingroup_permission": skill.ingroup_permission,
         "created_by": skill.created_by,
@@ -515,6 +516,17 @@ def list_skill_access_summaries(tenant_id: str, skill_ids: List[int]) -> List[Di
         ]
 
 
+def get_skill_visibility_metadata(skill_name: str, tenant_id: str) -> Optional[Dict[str, Any]]:
+    """Return only the tenant of an active Skill in the requested scope."""
+    with get_db_session() as session:
+        row = (
+            session.query(SkillInfo.tenant_id)
+            .filter(SkillInfo.skill_name == skill_name, SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag != "Y")
+            .first()
+        )
+        return {"tenant_id": row.tenant_id} if row is not None else None
+
+
 def get_skill_by_name(skill_name: str, tenant_id: str) -> Optional[Dict[str, Any]]:
     """Get skill by name within a tenant.
 
@@ -630,6 +642,7 @@ def create_skill(skill_data: Dict[str, Any], tenant_id: str, *, grant_items=None
             config_schemas=_params_value_for_db(row_data.get("config_schemas")),
             config_values=_params_value_for_db(row_data.get("config_values")),
             source=row_data.get("source", "custom"),
+            source_repository_id=row_data.get("source_repository_id"),
             group_ids=(
                 convert_list_to_string(row_data.get("group_ids"))
                 if isinstance(row_data.get("group_ids"), list)
@@ -670,7 +683,6 @@ def create_skill(skill_data: Dict[str, Any], tenant_id: str, *, grant_items=None
                 items=grant_items,
             )
 
-        session.commit()
 
         result = _to_dict(skill)
         result["tool_ids"] = tool_ids

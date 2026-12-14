@@ -4,7 +4,7 @@
 
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Modal, Typography, message } from "antd";
+import { Alert, Checkbox, Modal, Typography, message } from "antd";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { getDescendantIds } from "@/hooks/group/groupDisplay";
 import { moveGroup, type Group } from "@/services/groupService";
@@ -21,7 +21,12 @@ const { Text } = Typography;
 /**
  * Move dialog with a single-select group tree. The moving group, its whole
  * subtree and its current parent are disabled; backend rejections are shown
- * inside the dialog. Moving to top level is available via drag to blank area.
+ * inside the dialog.
+ *
+ * Moving to top level is an explicit checkbox, the same control the batch
+ * move dialog uses: the backend accepts a null parent, and "no parent" must
+ * not depend on clearing the field, which would be indistinguishable from
+ * "nothing selected yet" and would leave the OK button without a rule.
  */
 export default function GroupMoveModal({
   group,
@@ -31,6 +36,7 @@ export default function GroupMoveModal({
 }: GroupMoveModalProps) {
   const { t } = useTranslation("common");
   const [newParentId, setNewParentId] = useState<number | null>(null);
+  const [toTopLevel, setToTopLevel] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -54,12 +60,14 @@ export default function GroupMoveModal({
     return labels;
   }, [group, t]);
 
+  const canSubmit = toTopLevel || newParentId != null;
+
   const handleOk = async () => {
-    if (!group || newParentId == null) return;
+    if (!group || !canSubmit) return;
     setSubmitting(true);
     setError(null);
     try {
-      await moveGroup(group.group_id, newParentId);
+      await moveGroup(group.group_id, toTopLevel ? null : newParentId);
       message.success(t("tenantResources.groups.moved"));
       onMoved(group.group_id);
       onClose();
@@ -85,13 +93,16 @@ export default function GroupMoveModal({
       okText={t("common.confirm")}
       cancelText={t("common.cancel")}
       confirmLoading={submitting}
-      okButtonProps={{ disabled: newParentId == null }}
+      okButtonProps={{ disabled: !canSubmit }}
       width={560}
       destroyOnHidden
     >
       <Text type="secondary" className="mb-3 block text-xs">
         {t("tenantResources.groups.moveHint")}
       </Text>
+      <div className="mb-1 text-sm">
+        {t("tenantResources.groups.parentGroup")}
+      </div>
       <GroupTreeSelect
         groups={groups}
         value={newParentId}
@@ -103,7 +114,18 @@ export default function GroupMoveModal({
         disabledLabels={disabledLabels}
         placeholder={t("tenantResources.groups.selectParent")}
         allowClear={false}
+        disabled={toTopLevel}
       />
+      <Checkbox
+        className="mt-3"
+        checked={toTopLevel}
+        onChange={(event) => {
+          setError(null);
+          setToTopLevel(event.target.checked);
+        }}
+      >
+        {t("tenantResources.groups.batchMoveToTopLevel")}
+      </Checkbox>
       {error && (
         <Alert className="mt-3" type="error" showIcon message={error} />
       )}

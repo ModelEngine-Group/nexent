@@ -2,9 +2,9 @@
 
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
@@ -22,6 +22,7 @@ import { UserIdentity } from "@/components/auth/UserIdentity";
 import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import SelectionActionBar from "./SelectionActionBar";
+import { useCasEnabled } from "@/hooks/auth/useCasEnabled";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useUserList } from "@/hooks/user/useUserList";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
@@ -34,8 +35,8 @@ import { roleLabelKey } from "@/lib/roles";
 import {
   addUserToGroups,
   getGroupMembers,
+  removeGroupMembers,
   removeUserFromGroup,
-  updateGroupMembers,
   type Group,
 } from "@/services/groupService";
 import type { User } from "@/services/userService";
@@ -68,6 +69,11 @@ interface GroupMembersPanelProps {
   onSelectGroup?: (groupId: number) => void;
   /** Notify the owner to refresh tree counts and user rows after a change. */
   onChanged: () => void;
+  /**
+   * Report how many distinct members the selected group and its child groups
+   * hold, once the member lists have been read.
+   */
+  onSubtreeMemberCount?: (groupId: number, count: number) => void;
 }
 
 const { Text } = Typography;
@@ -128,9 +134,12 @@ export default function GroupMembersPanel({
   flatGroups,
   onSelectGroup,
   onChanged,
+  onSubtreeMemberCount,
 }: GroupMembersPanelProps) {
   const { t } = useTranslation("common");
   const displayName = useUserDisplayName();
+  // The "Name" column shows a CAS name; without CAS sign-in there is none.
+  const showCasName = useCasEnabled();
   const { confirm } = useConfirmModal();
   const queryClient = useQueryClient();
   const [addOpen, setAddOpen] = useState(false);
@@ -227,6 +236,9 @@ export default function GroupMembersPanel({
     });
     return Array.from(byUser.values());
   }, [subtreeMembersQuery, subtreeGroupIds, group.group_id]);
+  useEffect(() => {
+    onSubtreeMemberCount?.(group.group_id, memberRows.length);
+  }, [group.group_id, memberRows.length, onSubtreeMemberCount]);
   // Disambiguated labels: two departments may share a name under different
   // parents, and a bare name would make the tags ambiguous.
   const displayNameMap = useMemo(
@@ -238,12 +250,39 @@ export default function GroupMembersPanel({
     () => new Set(members.map((member) => member.id)),
     [members]
   );
+  // Members of the one target group, when exactly one is picked. The viewed
+  // group's request is reused when it is that target; another target shares
+  // the "group-members" cache entry of the subtree requests above.
+  const soleTargetId = targetGroupIds.length === 1 ? targetGroupIds[0] : null;
+  const soleTargetIsViewedGroup = soleTargetId === group.group_id;
+  const soleTargetMembersQuery = useQuery({
+    queryKey: ["group-members", soleTargetId],
+    queryFn: () => getGroupMembers(soleTargetId!),
+    enabled: soleTargetId !== null && !soleTargetIsViewedGroup,
+  });
+  const soleTargetMemberIds = useMemo(() => {
+    // No target picked: the dialog cannot be submitted then, so the list keeps
+    // hiding the viewed group's own members until a target is chosen.
+    if (soleTargetId === null) return memberIds;
+    if (soleTargetIsViewedGroup) return memberIds;
+    // Until the target's members are known, hiding the viewed group's members
+    // would hide the wrong people and offer the ones already in the target.
+    // Hide nobody and let the list settle when the request answers.
+    const targetMembers = soleTargetMembersQuery.data;
+    if (!targetMembers) return new Set<string>();
+    return new Set(targetMembers.map((member) => member.id));
+  }, [
+    soleTargetId,
+    soleTargetIsViewedGroup,
+    soleTargetMembersQuery.data,
+    memberIds,
+  ]);
   // While every target group already contains a user, that user is already
   // fully covered and is hidden. As soon as one extra group is picked the
   // filter must relax to "not in every target", otherwise the users this
   // dialog exists to move would disappear the moment a second group is added.
   const fullyCoveredIds = useMemo(() => {
-    if (targetGroupIds.length <= 1) return memberIds;
+    if (targetGroupIds.length <= 1) return soleTargetMemberIds;
     const covered = new Set<string>();
     for (const user of allUsers) {
       const userGroups = new Set(user.group_ids ?? []);
@@ -252,7 +291,7 @@ export default function GroupMembersPanel({
       }
     }
     return covered;
-  }, [allUsers, memberIds, targetGroupIds]);
+  }, [allUsers, soleTargetMemberIds, targetGroupIds]);
   const availableUsers = useMemo(
     () => allUsers.filter((user) => !fullyCoveredIds.has(user.id)),
     [allUsers, fullyCoveredIds]
@@ -280,18 +319,27 @@ export default function GroupMembersPanel({
    *
    * The backend endpoint is user-centric (1 user -> N groups) and reports a
    * per-group `error` row instead of failing the whole call, so the users are
-   * looped here and the failed rows of all users are counted together.
+   * looped here and the failed rows of all users are counted together. A
+   * group that is full is a resource limit: its message names the limit, so
+   * it is shown instead of the bare count of failed additions.
    */
   const handleAdd = async () => {
     if (selectedUserIds.length === 0 || targetGroupIds.length === 0) return;
     setSubmitting(true);
     try {
       let failed = 0;
+      let limitMessage: string | null = null;
       for (const userId of selectedUserIds) {
         const results = await addUserToGroups(userId, targetGroupIds);
-        failed += results.filter((item) => Boolean(item.error)).length;
+        for (const item of results) {
+          if (!item.error) continue;
+          failed += 1;
+          limitMessage = limitMessage || getTenantResourceLimitMessage(item, t);
+        }
       }
-      if (failed > 0) {
+      if (limitMessage) {
+        message.error(limitMessage);
+      } else if (failed > 0) {
         message.warning(
           t("tenantResources.groups.batchAddPartialFailed", { count: failed })
         );
@@ -316,19 +364,20 @@ export default function GroupMembersPanel({
   /**
    * Unbind every selected member from this group in one request.
    *
-   * PUT /groups/{id}/members replaces the whole direct-member list, so sending
-   * the remaining ids removes the selection atomically instead of firing one
-   * DELETE per row.
+   * Only the selected user IDs are sent. The members shown in the table are a
+   * snapshot from when it was loaded, so they must not be used to work out
+   * who stays: someone else may have added or removed a member since then.
+   * Replacing the whole member list with the snapshot minus the selection
+   * would remove the one who was added and add back the one who was removed.
    */
   const handleBatchRemove = () => {
-    const removingIds = new Set(selectedMemberIds);
-    const remainingIds = members
-      .filter((member) => !removingIds.has(member.id))
-      .map((member) => member.id);
+    // The selection as the confirmation describes it, taken when the dialog
+    // opens rather than when it is confirmed.
+    const removingIds = [...selectedMemberIds];
     confirm({
       title: t("tenantResources.groups.batchRemoveConfirm", {
         name: group.group_name,
-        count: selectedMemberIds.length,
+        count: removingIds.length,
       }),
       content: "",
       okText: t("common.confirm"),
@@ -336,12 +385,26 @@ export default function GroupMembersPanel({
       onOk: async () => {
         setRemoving(true);
         try {
-          await updateGroupMembers(group.group_id, remainingIds);
-          message.success(
-            t("tenantResources.groups.batchRemoveDone", {
-              count: selectedMemberIds.length,
-            })
-          );
+          const {
+            removed_count: removedCount,
+            requested_count: requestedCount,
+          } = await removeGroupMembers(group.group_id, removingIds);
+          // The count comes from the backend: a selected member whom someone
+          // else already removed is not counted, and is not restored.
+          if (removedCount < requestedCount) {
+            message.info(
+              t("tenantResources.groups.batchRemovePartiallyDone", {
+                removed: removedCount,
+                skipped: requestedCount - removedCount,
+              })
+            );
+          } else {
+            message.success(
+              t("tenantResources.groups.batchRemoveDone", {
+                count: removedCount,
+              })
+            );
+          }
           setSelectedMemberIds([]);
           await refreshMembers();
           onChanged();
@@ -394,14 +457,21 @@ export default function GroupMembersPanel({
         width: "34%",
         render: (_: unknown, record) => record.user.username || "-",
       },
-      {
-        title: t("tenantResources.groups.memberName"),
-        key: "cas_username",
-        width: "10%",
-        render: (_: unknown, record) => (
-          <UserIdentity casUsername={record.user.cas_username} fallback="-" />
-        ),
-      },
+      ...(showCasName
+        ? [
+            {
+              title: t("tenantResources.groups.memberName"),
+              key: "cas_username",
+              width: "10%",
+              render: (_: unknown, record) => (
+                <UserIdentity
+                  casUsername={record.user.cas_username}
+                  fallback="-"
+                />
+              ),
+            } as ColumnsType<MemberRow>[number],
+          ]
+        : []),
       {
         title: t("tenantResources.users.role"),
         key: "role",
@@ -503,7 +573,15 @@ export default function GroupMembersPanel({
         : []),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, canManage, group.group_id, displayName, displayNameMap, onSelectGroup]
+    [
+      t,
+      canManage,
+      group.group_id,
+      displayName,
+      displayNameMap,
+      onSelectGroup,
+      showCasName,
+    ]
   );
 
   // Picker columns: same fields as the member table minus the row actions.
@@ -515,15 +593,19 @@ export default function GroupMembersPanel({
         key: "username",
         render: (value: string) => value || "-",
       },
-      {
-        title: t("tenantResources.groups.memberName"),
-        dataIndex: "cas_username",
-        key: "cas_username",
-        width: "22%",
-        render: (value: string | null | undefined) => (
-          <UserIdentity casUsername={value} fallback="-" />
-        ),
-      },
+      ...(showCasName
+        ? [
+            {
+              title: t("tenantResources.groups.memberName"),
+              dataIndex: "cas_username",
+              key: "cas_username",
+              width: "22%",
+              render: (value: string | null | undefined) => (
+                <UserIdentity casUsername={value} fallback="-" />
+              ),
+            } as ColumnsType<User>[number],
+          ]
+        : []),
       {
         title: t("tenantResources.users.role"),
         dataIndex: "role",
@@ -540,7 +622,7 @@ export default function GroupMembersPanel({
         ),
       },
     ],
-    [t]
+    [t, showCasName]
   );
 
   const hasSelection = selectedMemberIds.length > 0;

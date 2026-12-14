@@ -38,7 +38,27 @@ from runtime.agentos.conversation_ingress import (
     resume_cursorless_conversation,
 )
 
+from runtime.agentos.first_conversation import first_submission_status, is_first_key, open_first_conversation
+
 router = APIRouter(prefix="/agent", route_class=ConversationRunRoute)
+
+
+@router.get("/run/submission")
+async def read_first_submission(
+    idempotency_key: Annotated[str, Header(pattern=IDEMPOTENCY_KEY_PATTERN)],
+):
+    identity = trusted_identity()
+    if identity is None or identity["kind"] != "session":
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    if not is_first_key(idempotency_key):
+        raise HTTPException(status_code=404, detail={"code": "AGENTOS_SUBMISSION_NOT_FOUND"})
+    receipt = await first_submission_status(
+        ServicePrincipal(identity["user_id"], identity["tenant_id"]), idempotency_key,
+    )
+    return JSONResponse(
+        {key: receipt[key] for key in ("conversation_id", "run_id", "status", "title") if key in receipt},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.post("/run")
@@ -85,6 +105,8 @@ async def run_conversation(
         )
         if agent_request.is_debug:
             return await open_debug_conversation(payload, actor, request, conversation_id)
+        if is_first_key(idempotency_key):
+            return await open_first_conversation(payload, agent_request, actor)
         return await open_conversation(payload, actor)
     except AgentNotFoundError as exc:
         return JSONResponse(status_code=404, content=domain_error_body(exc, get_request_id(request)))

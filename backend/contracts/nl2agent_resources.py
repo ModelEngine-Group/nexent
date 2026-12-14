@@ -125,6 +125,7 @@ class ResourceLinkRequest(ResourceCardAction):
     candidate_ref: Identifier | None = None
     resource_type: Literal["skill", "mcp_server", "tool"]
     resource_id: int = Field(strict=True, gt=0)
+    user_confirmed: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def validate_link_target(self):
@@ -132,4 +133,8 @@ class ResourceLinkRequest(ResourceCardAction):
             raise ValueError("Exactly one requirement_id or client_key is required")
         if self.candidate_ref is not None and self.requirement_id is None:
             raise ValueError("A recommendation requires a confirmed requirement")
+        if self.user_confirmed and (
+            self.requirement_id is None or self.candidate_ref is not None or self.resource_type == "tool"
+        ):
+            raise ValueError("User-confirmed coverage requires a Skill or MCP for an existing requirement")
         return self

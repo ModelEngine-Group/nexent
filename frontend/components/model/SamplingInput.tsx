@@ -29,6 +29,7 @@ export function SamplingInput({
   disabled,
   className,
   showAllowedRange = false,
+  allowClear = false,
   onChange,
   onCommit,
 }: {
@@ -40,6 +41,7 @@ export function SamplingInput({
   disabled?: boolean;
   className?: string;
   showAllowedRange?: boolean;
+  allowClear?: boolean;
   onChange: (value: number | null) => void;
   onCommit?: (value: number | null) => void;
 }) {
@@ -94,7 +96,13 @@ export function SamplingInput({
                 : t("modelProfile.serviceSamplingDefault")
           }
           disabled={disabled}
+          allowClear={allowClear && { label: t("modelProfile.clearParameter") }}
           status={invalid ? "error" : undefined}
+          onClear={() => {
+            edited.current = false;
+            onChange(null);
+            onCommit?.(null);
+          }}
           onInput={(text) => {
             // Numeric drafts may be outside the stepper range, such as a
             // manually entered Top P below 0.01 or a value needing repair.

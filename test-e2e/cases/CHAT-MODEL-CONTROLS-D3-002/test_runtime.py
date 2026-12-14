@@ -8,10 +8,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor, CancelledError, wait
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from sqlalchemy import select, update, func
 
 from management.db.models import ModelRecord, ConversationRecord, ConversationMessage
+from model_controls.api import install_fixture_gateway_session
 from model_controls.runtime import runtime_fixture
+from runtime.api import conversation_run as public_runtime_api
 
 pytestmark = [pytest.mark.case_id("CHAT-MODEL-CONTROLS-D3-002"), pytest.mark.stage("D3")]
 PATHS = [("/api/agent/run", False), ("/api/agent/run", True),
@@ -25,9 +29,60 @@ def runtime(monkeypatch):
         yield fixture
 
 
+@pytest.fixture(params=["runtime", "management"])
+def retry_runtime(request, runtime, monkeypatch):
+    if request.param == "management":
+        yield runtime
+        return
+
+    app = FastAPI()
+    install_fixture_gateway_session(app, runtime.storage["owner"], runtime.storage["tenant"])
+    app.include_router(public_runtime_api.router, prefix="/api")
+    monkeypatch.setattr(public_runtime_api, "ENABLE_AGENT_WORKBENCH", True)
+    with TestClient(app) as client:
+        monkeypatch.setattr(runtime, "client", client)
+        yield runtime
+
+
 def counts(runtime):
     with runtime.storage["sessions"]() as session:
         return tuple(session.scalar(select(func.count()).select_from(table)) for table in (ConversationRecord, ConversationMessage))
+
+
+@pytest.mark.parametrize("workbench", [False, True], ids=["agent-chat", "workbench"])
+def test_first_completed_turn_acknowledges_the_retry_source(retry_runtime, workbench):
+    path = "/api/agent/run"
+    first = retry_runtime.post(path, workbench=workbench, version_no=0)
+    assert first.status_code == 200, first.text
+    conversation_id = int(first.headers["conversation_id"])
+    source_id = int(first.headers["X-User-Message-Id"])
+    source_index = int(first.headers["X-User-Message-Index"])
+    assert source_index == 0
+
+    retry_fields = {
+        "conversation_id": conversation_id,
+        "retry_user_message_id": source_id,
+        "retry_message_index": source_index,
+    }
+    if workbench:
+        retry_fields["expected_workbench_config_version"] = int(first.headers["X-Workbench-Config-Version"])
+    retried = retry_runtime.post(path, workbench=workbench, version_no=0, **retry_fields)
+    assert retried.status_code == 200, retried.text
+    for header in ("conversation_id", "X-User-Message-Id", "X-User-Message-Index"):
+        assert retried.headers[header] == first.headers[header]
+
+    with retry_runtime.storage["sessions"]() as session:
+        messages = session.scalars(
+            select(ConversationMessage).where(
+                ConversationMessage.conversation_id == conversation_id,
+                ConversationMessage.delete_flag == "N",
+            ).order_by(ConversationMessage.message_index, ConversationMessage.message_id)
+        ).all()
+        assert [(row.message_role, row.message_index, row.status) for row in messages] == [
+            ("user", 0, "completed"), ("assistant", 1, "completed"), ("assistant", 1, "completed"),
+        ]
+        assert messages[0].message_id == source_id
+        assert messages[1].message_id != messages[2].message_id
 
 
 def test_unavailable_and_stream_failure_never_fall_back(runtime):

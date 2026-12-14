@@ -2,7 +2,10 @@
 
 "use client";
 
-import { formatNl2AgentActionSummary } from "../ui/nl2agent-action-summary";
+import {
+  formatNl2AgentActionSummary,
+  isCoverageRefreshAction,
+} from "../ui/nl2agent-action-summary";
 import { outputStatus } from "@/lib/nexentOutputStatus";
 import type { NexentOutputStatus } from "@/types/nexentOutput";
 
@@ -540,7 +543,9 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
               {
                 prompt_generation: action.action === "cancel" ? "Prompt replacement cancelled" : "Prompt application confirmed",
               };
-            text = summaries[action.subtype] || formatNl2AgentActionSummary(action.subtype);
+            text = isCoverageRefreshAction(action)
+              ? ""
+              : summaries[action.subtype] || formatNl2AgentActionSummary(action.subtype);
           }
         } catch {
           // Ordinary user text is not a structured card action.
@@ -1221,17 +1226,26 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
             continue;
           }
 
-          if (part.type === "history_summary") {
+          if (
+            part.type === "history_summary" ||
+            part.type === "history_summary_display"
+          ) {
             flushReasoning();
             try {
               const payload = JSON.parse(part.content || "{}");
-              if (payload && typeof payload === "object") {
-                content.push({
-                  type: "data",
-                  name: "history-summary",
-                  data: { ...payload, status: "accepted" },
-                });
-              }
+              if (
+                !payload ||
+                typeof payload !== "object" ||
+                payload.display_in_next_turn === true
+              )
+                continue;
+              const card = {
+                type: "data",
+                name: "history-summary",
+                data: { ...payload, status: "accepted" },
+              };
+              if (payload.display_scope === "turn_start") content.unshift(card);
+              else content.push(card);
             } catch {
               log.warn("[history-adapter] Failed to parse history summary");
             }
@@ -1305,7 +1319,16 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
 
         if (content.length === 0) {
           const fallbackText = messageParts
-            .filter((part) => !["skill_file_uploads", "nl2a_state", "nl2a"].includes(part.type))
+            .filter(
+              (part) =>
+                ![
+                  "skill_file_uploads",
+                  "nl2a_state",
+                  "nl2a",
+                  "history_summary",
+                  "history_summary_display",
+                ].includes(part.type)
+            )
             .map((part) => part.content)
             .join("\n");
           if (fallbackText) content.push({ type: "text", text: fallbackText });
@@ -1400,7 +1423,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       // An NL2Agent turn may consist only of an interactive card boundary.
       // Keep the message so its restored metadata can render the card.
       if (
-        (historicalNl2a || historicalWorkflowStates.length > 0 ||
+        (historicalCardAction || historicalNl2a || historicalWorkflowStates.length > 0 ||
           (msg.role === "assistant" && msg.status === "streaming")) &&
         content.length === 0
       ) {

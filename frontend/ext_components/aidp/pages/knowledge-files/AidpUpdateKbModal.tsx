@@ -93,15 +93,15 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
     submittingRef.current = true;
     setValidating(true);
     try {
-      const values = await form.validateFields();
+      const values = form.getFieldsValue();
 
       const name =
         mode === "metadata"
-          ? values.name.trim()
+          ? (values.name || "").trim()
           : knowledgeBase.kds_name.trim();
       const description =
         mode === "metadata"
-          ? values.description?.trim() || ""
+          ? (values.description || "").trim()
           : (knowledgeBase.description || "").trim();
       const nameChanged =
         mode === "metadata" && name !== knowledgeBase.kds_name.trim();
@@ -117,6 +117,18 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
         form.resetFields();
         onSuccess(knowledgeBase);
         return;
+      }
+
+      // Validate only fields the user actually changed. Historical KB names
+      // may not match today's naming rule; an unrelated permission edit must
+      // not be blocked by re-validating the untouched name.
+      const fieldsToValidate: string[] = [];
+      if (mode === "metadata") {
+        if (nameChanged) fieldsToValidate.push("name");
+        if (descriptionChanged) fieldsToValidate.push("description");
+      }
+      if (fieldsToValidate.length) {
+        await form.validateFields(fieldsToValidate);
       }
 
       // Omitted metadata fields must never trigger an upstream AIDP request.

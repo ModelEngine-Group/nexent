@@ -11,16 +11,20 @@ import asyncio
 import json
 import logging
 import uuid
+from contextlib import aclosing
 from copy import deepcopy
 from dataclasses import dataclass
 from threading import Event, Lock
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 from urllib.parse import urlparse
 
 import httpx
 
 from nexent.core.agent_names import allocate_external_agent_names
+from nexent.core.agents.output.answer import normalize_public_answer
+from nexent.core.agents.resources.a2a_preview import A2AAnswerPreview
 from nexent.core.concurrency import ManagedTaskSpec, RunCancellationScope, get_current_thread_manager
+from nexent.core.utils.observer import ProcessType
 
 
 # Protocol type constants (must match backend/management/db/a2a/repository.py definitions)
@@ -100,6 +104,19 @@ class A2AAgentInfo:
         if self.custom_headers:
             headers.update(self.custom_headers)
         return headers
+
+    def supports_streaming(self) -> bool:
+        if self.transport_type != "http-streaming" or self.protocol_type not in {PROTOCOL_JSONRPC, PROTOCOL_HTTP_JSON}:
+            return False
+        card = self.raw_card or {}
+        capabilities = card.get("capabilities") or {}
+        if "streaming" in capabilities:
+            return capabilities["streaming"] is True
+        return any(
+            interface.get("protocolBinding") == self.protocol_type
+            and (interface.get("capabilities") or {}).get("streaming") is True
+            for interface in card.get("supportedInterfaces") or []
+        )
 
     def get_skills_description(self) -> str:
         """Generate a description with capabilities from raw_card."""
@@ -282,15 +299,8 @@ class ExternalA2AAgentProxy:
 
         # HTTP+JSON protocol requires /message:send or /message:stream path
         if protocol_type == "HTTP+JSON":
-            # Check if URL already contains the full path (avoid duplicate)
-            if streaming:
-                if "/message:stream" not in base_url:
-                    return f"{base_url}/message:stream"
-                return base_url
-            else:
-                if "/message:send" not in base_url:
-                    return f"{base_url}/message:send"
-                return base_url
+            base_url = base_url.removesuffix("/message:send").removesuffix("/message:stream")
+            return f"{base_url}/message:{'stream' if streaming else 'send'}"
 
         # JSONRPC and other protocols use base URL directly
         return base_url
@@ -377,7 +387,9 @@ class ExternalA2AAgentProxy:
         self,
         query: str,
         history: Optional[List[Dict[str, str]]] = None,
-        context: Optional[Dict[str, Any]] = None
+        context: Optional[Dict[str, Any]] = None,
+        *,
+        on_preview: Optional[Callable[[str], None]] = None,
     ) -> str:
         """Synchronous wrapper for calling external A2A agent.
 
@@ -387,22 +399,20 @@ class ExternalA2AAgentProxy:
             query: The user query.
             history: Optional conversation history.
             context: Optional context metadata.
+            on_preview: Receives the current text when a remote artifact changes.
 
         Returns:
             Extracted text response from the external agent.
         """
         async def execute():
             async with self as proxy:
+                if self.agent_info.supports_streaming():
+                    return await proxy._collect_streaming_answer(query, history, context, on_preview)
                 response = await proxy.call(query, history, context)
                 return proxy.extract_text_from_response(response)
 
         def run_in_new_loop():
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                return loop.run_until_complete(execute())
-            finally:
-                loop.close()
+            return asyncio.run(execute())
 
         try:
             asyncio.get_running_loop()
@@ -428,7 +438,7 @@ class ExternalA2AAgentProxy:
                 timeout=self.agent_info.timeout,
             )
 
-    TERMINAL_STATE_KEYWORDS = frozenset(("COMPLETED", "FAILED", "CANCELED"))
+    TERMINAL_STATE_KEYWORDS = frozenset(("COMPLETED", "FAILED", "CANCELED", "REJECTED"))
 
     def _build_request_body(
         self,
@@ -443,7 +453,7 @@ class ExternalA2AAgentProxy:
             return {
                 "jsonrpc": "2.0",
                 "id": 1,
-                "method": "SendMessage",
+                "method": "SendStreamingMessage",
                 "params": payload
             }
         return payload
@@ -462,8 +472,9 @@ class ExternalA2AAgentProxy:
                 logger.warning(f"Failed to parse SSE data: {data_str}")
                 continue
             yield event
-            if "statusUpdate" in event:
-                state = event["statusUpdate"].get("status", {}).get("state", "")
+            result = event.get("result", event)
+            if "statusUpdate" in result:
+                state = result["statusUpdate"].get("status", {}).get("state", "")
                 if any(kw in state for kw in self.TERMINAL_STATE_KEYWORDS):
                     break
 
@@ -509,9 +520,10 @@ class ExternalA2AAgentProxy:
                     timeout=self.agent_info.timeout
                 ) as response:
                     response.raise_for_status()
-                    async for event in self._iter_sse_events(response):
-                        received_event_count += 1
-                        yield event
+                    async with aclosing(self._iter_sse_events(response)) as events:
+                        async for event in events:
+                            received_event_count += 1
+                            yield event
 
         except (httpx.TimeoutException, TimeoutError) as e:
             _log_timeout_once(
@@ -534,6 +546,38 @@ class ExternalA2AAgentProxy:
             yield {"statusUpdate": {"status": {"state": "TASK_STATE_FAILED", "message": f"HTTP {e.response.status_code}"}}}
         finally:
             self._deactivate_call(token)
+
+    async def _collect_streaming_answer(self, query, history, context, on_preview):
+        """Return one successful answer while publishing any artifact updates."""
+        artifacts = {}
+        async with aclosing(self.call_streaming(query, history, context)) as events:
+            async for frame in events:
+                if "error" in frame:
+                    raise RuntimeError("Remote agent returned a streaming error")
+                event = frame.get("result", frame)
+                if "artifactUpdate" in event:
+                    update = event["artifactUpdate"]
+                    artifact = update["artifact"]
+                    key = artifact["artifactId"]
+                    fragment = "".join(part.get("text", "") for part in artifact.get("parts", []))
+                    artifacts[key] = (artifacts.get(key, "") if update.get("append") else "") + fragment
+                    if on_preview is not None:
+                        on_preview("".join(artifacts.values()))
+                    continue
+                if text := self._extract_text_from_message_object(event.get("message") or {}):
+                    return text
+                status_update = event.get("statusUpdate") or event.get("task") or {}
+                state = status_update.get("status", {}).get("state", "").removeprefix("TASK_STATE_")
+                if state == "COMPLETED":
+                    for artifact in status_update.get("artifacts", []):
+                        artifacts[artifact["artifactId"]] = "".join(
+                            part.get("text", "") for part in artifact.get("parts", [])
+                        )
+                    return ("".join(artifacts.values()) or self._find_text_in_status_message(status_update)
+                            or "No response received")
+                if state in self.TERMINAL_STATE_KEYWORDS:
+                    raise RuntimeError(f"Remote agent did not complete ({state})")
+        raise RuntimeError("Remote agent stream ended before completion")
 
     def _find_agent_text_in_messages(self, result: Dict[str, Any]) -> Optional[str]:
         """Extract text from result.messages where role is ROLE_AGENT."""
@@ -904,7 +948,6 @@ class ExternalA2AAgentWrapper:
             else stop_event or Event()
         )
         self.observer = observer
-        self._proxy: Optional[ExternalA2AAgentProxy] = None
         self._runtime_metadata: Dict[str, Any] = {}
         self._user_context: Dict[str, Any] = deepcopy(user_context or {})
         # Required by smolagents for managed agents
@@ -941,19 +984,16 @@ class ExternalA2AAgentWrapper:
         Returns:
             The external agent's response as string.
         """
-        if not self._proxy:
-            self._proxy = ExternalA2AAgentProxy(
-                self.agent_info,
-                stop_event=self.stop_event,
-                cancellation_scope=self.cancellation_scope,
-            )
-
         history = kwargs.get("history", [])
         query = task or kwargs.get("query", "")
 
         if not query:
             return "Error: No task provided"
 
+        proxy = ExternalA2AAgentProxy(
+            self.agent_info, stop_event=self.stop_event, cancellation_scope=self.cancellation_scope,
+        )
+        streaming = self.agent_info.supports_streaming()
         try:
             context = self.get_runtime_metadata()
             # ``user_context`` is reserved for the authenticated snapshot.
@@ -961,12 +1001,13 @@ class ExternalA2AAgentWrapper:
             context.pop("user_context", None)
             if self._user_context:
                 context["user_context"] = deepcopy(self._user_context)
-            result = self._proxy.sync_call(
-                query,
-                history,
-                context=context,
-            )
-            return result
+            if not streaming:
+                return proxy.sync_call(query, history, context=context)
+            preview = A2AAnswerPreview(self._publish_preview)
+            answer = normalize_public_answer(proxy.sync_call(query, history, context=context, on_preview=preview.update))
+            if self.observer is not None:
+                self.observer.complete_final_answer(self.display_name, answer)
+            return answer
         except Exception as e:
             if _is_timeout_error(e):
                 _log_timeout_once(
@@ -976,8 +1017,14 @@ class ExternalA2AAgentWrapper:
                     phase="sync_bridge",
                 )
             else:
-                logger.error(f"External A2A agent '{self.name}' call failed: {e}")
+                logger.error("External A2A agent '%s' call failed (%s)", self.name, type(e).__name__)
+            if streaming and self.observer is not None:
+                self.observer.add_message(self.display_name, ProcessType.ERROR, "A2A request failed")
             return f"Error: {str(e)}"
+
+    def _publish_preview(self, text, step_id):
+        if self.observer is not None:
+            self.observer.add_answer_preview(text, step_id=step_id)
 
     def run(self, task: str = None, **kwargs) -> str:
         """Run external agent and return result (alias for __call__).

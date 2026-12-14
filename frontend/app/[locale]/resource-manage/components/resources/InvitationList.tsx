@@ -3,7 +3,7 @@
 
 import { getRoleColor } from "@/lib/auth";
 import log from "@/lib/logger";
-import { hasRole, roleLabelKey } from "@/lib/roles";
+import { roleLabelKey } from "@/lib/roles";
 import { isSessionExpired } from "@/const/errorCode";
 import { ApiError } from "@/services/api";
 
@@ -19,7 +19,6 @@ import {
   Select,
   message,
   Tag,
-  Pagination,
   Collapse,
   DatePicker,
   Progress,
@@ -53,13 +52,15 @@ import {
   CircleSlash,
 } from "lucide-react";
 import { formatDate } from "@/lib/date";
-import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import {
   ASSET_OWNER_INVITE_CODE_TYPE,
   ASSET_OWNER_TENANT_ID,
 } from "@/const/auth";
 
 const { Panel } = Collapse;
+
+/** Stable stand-in for a list that has not been fetched, so memoized dependents do not recompute. */
+const EMPTY_INVITATIONS: Invitation[] = [];
 
 export default function InvitationList({
   tenantId,
@@ -72,10 +73,6 @@ export default function InvitationList({
 }) {
   const { confirm } = useConfirmModal();
   const { t } = useTranslation("common");
-  const { user } = useAuthorizationContext();
-  const userRole = user?.roles ?? user?.role;
-  const isAdminRole = hasRole(userRole, "ADMIN");
-  const isSuperAdmin = hasRole(userRole, "SU");
   const isAssetOwnerInviteContext = tenantId === ASSET_OWNER_TENANT_ID;
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -103,11 +100,13 @@ export default function InvitationList({
   }, [refreshKey, tenantId, refetch]);
 
   // Fetch the group tree for selection and disambiguated display names.
-  const { flat: groups } = useGroupTree(
-    isAssetOwnerInviteContext ? null : tenantId
-  );
+  const {
+    flat: groups,
+    isSuccess: groupsLoaded,
+    isError: groupsLoadFailed,
+  } = useGroupTree(isAssetOwnerInviteContext ? null : tenantId);
 
-  const invitations = data?.items || [];
+  const invitations = data?.items ?? EMPTY_INVITATIONS;
 
   const openCreate = async () => {
     setEditingInvitation(null);
@@ -225,11 +224,23 @@ export default function InvitationList({
       }
       setModalVisible(false);
       refetch();
-    } catch (error: any) {
-      if (error?.errorFields) return;
+    } catch (error: unknown) {
+      // Ant Design rejects with { errorFields } when a form rule fails; the
+      // field messages are already shown next to the inputs.
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "errorFields" in error
+      ) {
+        return;
+      }
+      const errorCode =
+        typeof error === "object" && error !== null && "code" in error
+          ? Number((error as { code: unknown }).code)
+          : NaN;
       const failureKey = editingInvitation
         ? "tenantResources.invitation.updateFailed"
-        : Number(error?.code) === 409
+        : errorCode === 409
           ? "tenantResources.invitation.alreadyExists"
           : "tenantResources.invitation.createFailed";
       showInvitationError(error, failureKey);
@@ -251,8 +262,14 @@ export default function InvitationList({
     () => new Set(groups.map((group) => group.group_id)),
     [groups]
   );
+  // `groups` is also empty while the tree is still loading or when the request
+  // failed, and in those states it says nothing about which groups are alive.
+  // Prune only after the tree was fetched: filtering on an unloaded tree would
+  // strip every group from the invitation without the user asking for it.
   const toLiveGroupIds = (groupIds?: number[] | null) =>
-    (groupIds ?? []).filter((id) => liveGroupIds.has(id));
+    groupsLoaded
+      ? (groupIds ?? []).filter((id) => liveGroupIds.has(id))
+      : (groupIds ?? []);
 
   // Get group display names for invitation
   const getGroupNames = (groupIds?: number[]) => {
@@ -464,6 +481,10 @@ export default function InvitationList({
         ),
       },
     ],
+    // The row handlers are re-created on every render but read only the group
+    // names, the translation function and stable request helpers, so tracking
+    // them here would rebuild the columns on every render for no gain.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [groupDisplayNameMap, readOnly, t]
   );
   const visibleColumns = readOnly
@@ -674,6 +695,12 @@ export default function InvitationList({
             <Form.Item
               name="group_ids"
               label={t("tenantResources.invitation.groupNames")}
+              validateStatus={groupsLoadFailed ? "warning" : undefined}
+              help={
+                groupsLoadFailed
+                  ? t("tenantResources.invitation.loadGroupsFailed")
+                  : undefined
+              }
             >
               <GroupTreeSelect
                 multiple

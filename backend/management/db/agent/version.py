@@ -217,15 +217,16 @@ def query_version_lists(
         return result
 
 
-def query_agent_snapshots(versions: Dict[int, int], tenant_id: str) -> dict:
+def query_agent_snapshots(versions: Dict[int, int], tenant_id: str, *, include_shared: bool = True) -> dict:
     """Load selected Agent, tool and relation snapshots with the existing predicates."""
     if not versions:
         return {}
 
+    tenants = (tenant_id, ASSET_OWNER_TENANT_ID) if include_shared else (tenant_id,)
     with get_db_session() as session:
         agents = session.query(AgentInfo).filter(
             tuple_(AgentInfo.agent_id, AgentInfo.version_no).in_(list(versions.items())),
-            AgentInfo.tenant_id.in_((tenant_id, ASSET_OWNER_TENANT_ID)), AgentInfo.delete_flag == "N",
+            AgentInfo.tenant_id.in_(tenants), AgentInfo.delete_flag == "N",
         ).all()
         keys = [(row.agent_id, row.version_no, row.tenant_id) for row in agents]
         result = {row.agent_id: (as_dict(row), [], []) for row in agents}

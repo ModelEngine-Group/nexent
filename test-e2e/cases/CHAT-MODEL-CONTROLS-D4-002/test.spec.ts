@@ -136,6 +136,7 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
     await page.setViewportSize(viewport);
     state.omitEffortDefault = true;
     state.omitSamplingDefaults = true;
+    const compactWidths: number[] = [];
     const requestCount = state.requests.length;
     const preferenceWrites: string[] = [];
     page.on("request", request => {
@@ -145,36 +146,68 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
       }
     });
 
-    for (const [locale, choice, fallback, resetEffort, advanced, tempLabel, resetSampling, topPRange] of [
-      ["zh", "极高", "服务默认", "继承 Agent / 出口配置", "高级设置", "温度", "恢复默认", "0–1，不可为 0"],
-      ["en", "Extra high", "Service default", /Inherit Agent/, "Advanced settings", "Temperature", "Restore defaults", "0–1, excluding 0"],
+    for (const [locale, shortChoice, choice, fallback, clearLabel, effortLabel, advanced, tempLabel, topPRange] of [
+      ["zh", "低", "极高", "默认", "清除", "思考强度", "高级设置", "温度", "0–1，不可为 0"],
+      ["en", "Low", "Extra high", "Default", "Clear", "Thinking intensity", "Advanced settings", "Temperature", "0–1, excluding 0"],
     ] as const) {
       await page.goto(`${root}/${locale}/workbench`);
       await expect(input(page)).toBeVisible();
       await chooseModel(page, "Effort B");
       await openControls(page);
       const menu = settings(page);
+      await expectWithinViewport(menu, viewport.width, viewport.height);
+      const compactWidth = (await menu.boundingBox())!.width;
+      compactWidths.push(compactWidth);
+      expect(compactWidth).toBeLessThan(300);
       const toggle = menu.getByRole("switch");
       await expect(toggle).toBeEnabled();
       if ((await toggle.getAttribute("aria-checked")) !== "true") await toggle.click();
       const select = menu.locator(".ant-select");
       const popup = page.locator("[data-model-effort-popup]");
+      await expect(select).toBeVisible();
+      expect((await menu.boundingBox())!.width).toBeCloseTo(compactWidth, 0);
+      const label = menu.getByText(effortLabel, { exact: true });
+      await expectReadableLabel(menu, effortLabel);
+      expect(await label.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getClientRects().length;
+      })).toBe(1);
+      await select.click();
+      await popup.getByText(shortChoice, { exact: true }).click();
+      await expectReadableLabel(select, shortChoice);
+      await expect(select.getByText(shortChoice, { exact: true })).toHaveCSS("text-align", "right");
+      const clearEffort = select.getByRole("button", { name: clearLabel });
+      await select.hover();
+      await expect.poll(async () => {
+        const clear = (await clearEffort.boundingBox())!;
+        const textRight = await select.getByText(shortChoice, { exact: true }).evaluate((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          return range.getBoundingClientRect().right;
+        });
+        return clear.x - textRight;
+      }).toBeGreaterThanOrEqual(2);
       await select.click();
       await expectReadableLabel(popup, choice);
       await popup.getByText(choice, { exact: true }).click();
       await expectReadableLabel(select, choice);
       await expect.poll(async () => (await select.boundingBox())?.width ?? Infinity).toBeLessThanOrEqual(128);
       await expect(trigger(page)).toContainText(choice);
-      await menu.getByRole("button", { name: resetEffort }).click();
+      const selectRight = (await select.boundingBox())!;
+      await select.hover();
+      await clearEffort.click();
       await expect(trigger(page)).toContainText(fallback);
       await page.keyboard.press("Escape");
       await openControls(page);
       await expectReadableLabel(select, fallback);
+      const restoredSelect = (await select.boundingBox())!;
+      expect(Math.abs(restoredSelect.x + restoredSelect.width - selectRight.x - selectRight.width)).toBeLessThanOrEqual(1);
 
       await menu.getByRole("button", { name: advanced, exact: true }).click();
       const panel = page.getByRole("region", { name: advanced, exact: true });
       const temperature = panel.getByRole("spinbutton", { name: tempLabel, exact: true });
-      const restore = panel.getByRole("button", { name: resetSampling, exact: true });
+      const clearSampling = panel.getByRole("button", { name: clearLabel, exact: true });
       await expectWithinViewport(panel, viewport.width, viewport.height);
       for (const [field, placeholder] of [
         [temperature, "0–2"],
@@ -191,18 +224,132 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
           return context.measureText(element.placeholder).width <= available;
         })).toBe(true);
       }
-      await expectWithinViewport(restore, viewport.width, viewport.height);
       await temperature.press("ArrowUp");
       await expect(temperature).not.toHaveValue("");
-      await restore.click();
+      await temperature.hover();
+      await clearSampling.click();
       await expect(temperature).toHaveValue("");
       await page.keyboard.press("Escape");
       await expect(panel).not.toBeVisible();
       await select.click();
       await expect(popup.getByText(choice, { exact: true })).toBeVisible();
     }
+
+    let previousWidth = Math.max(...compactWidths);
+    for (const name of ["Effort B Extended Reasoning Model", `Effort B ${"Extended ".repeat(24)}Model`]) {
+      state.effortModelName = name;
+      await page.goto(`${root}/zh/workbench`);
+      await openControls(page);
+      const menu = settings(page);
+      await expectWithinViewport(menu, viewport.width, viewport.height);
+      await expect(menu.getByTitle(name, { exact: true })).toBeVisible();
+      const width = (await menu.boundingBox())!.width;
+      expect(width).toBeGreaterThan(previousWidth);
+      expect(width).toBeLessThanOrEqual(320);
+      previousWidth = width;
+    }
+    await expect.poll(() => settings(page).getByTitle(state.effortModelName, { exact: true }).evaluate(label =>
+      label.scrollWidth > label.clientWidth
+    )).toBe(true);
+
+    await page.goto(`${root}/zh/workbench`);
+    await chooseModel(page, "Budget B");
+    await openControls(page);
+    const menu = settings(page);
+    await expect(menu.getByRole("switch")).toBeEnabled();
+    const budgetMenuWidth = (await menu.boundingBox())!.width;
+    await menu.getByRole("switch").click();
+    const budget = menu.getByRole("spinbutton", { name: "思考预算", exact: true });
+    await expect(budget).toHaveValue("2048");
+    expect((await menu.boundingBox())!.width).toBeCloseTo(budgetMenuWidth, 0);
+    const unit = menu.getByText("Tokens", { exact: true });
+    await expect(unit).toBeVisible();
+    const budgetLabel = menu.getByText("思考预算", { exact: true });
+    expect(await budgetLabel.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getClientRects().length;
+    })).toBe(1);
+    const budgetControl = budget.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' ant-input-number ')][1]");
+    const actions = budgetControl.locator(".ant-input-number-actions");
+    await expect(actions).toBeVisible();
+    await expect(actions).toHaveCSS("opacity", "1");
+    expect((await actions.boundingBox())!.width).toBeGreaterThan(20);
+    expect((await budgetControl.boundingBox())!.width).toBeGreaterThan(96);
+    const numberBox = (await budgetControl.boundingBox())!;
+    expect((await unit.boundingBox())!.x).toBeGreaterThan(numberBox.x + numberBox.width);
+    await expect(budget).toHaveCSS("text-align", "right");
+    await expect(budget).toHaveAttribute("placeholder", "默认");
+    await expect(menu.getByText(/可填 \d+–\d+ Tokens/)).toHaveCount(0);
+    const clearBudget = budgetControl.getByRole("button", { name: "清除" });
+    const expectBudgetTextFits = async (nextControl: Locator) => {
+      await expect.poll(async () => {
+        const nextX = (await nextControl.boundingBox())?.x;
+        return nextX !== undefined && await budget.evaluate((input: HTMLInputElement, edge) => {
+          const style = getComputedStyle(input);
+          const context = document.createElement("canvas").getContext("2d")!;
+          context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          const textWidth = Math.max(
+            context.measureText(input.value).width,
+            context.measureText("262144").width, // Qwen3.8's upper budget limit.
+          );
+          const rightPadding = parseFloat(style.paddingRight);
+          return textWidth <= input.clientWidth - parseFloat(style.paddingLeft) - rightPadding &&
+            input.getBoundingClientRect().right - rightPadding <= edge;
+        }, nextX);
+      }).toBe(true);
+    };
+    await expectBudgetTextFits(actions);
+    await budget.selectText();
+    await budget.pressSequentially("3072", { delay: 40 });
+    await expect(budget).toHaveValue("3072");
+    await expect(budget).toBeFocused();
+    await expect(trigger(page)).toContainText("2048 Tokens");
+    await budget.press("Tab");
+    await expect(trigger(page)).toContainText("3072 Tokens");
+    await expectBudgetTextFits(clearBudget);
+    await expectWithinViewport(menu, viewport.width, viewport.height);
+    expect((await menu.boundingBox())!.width).toBeLessThanOrEqual(320);
+    await budget.hover();
+    await clearBudget.click();
+    await expect(budget).toHaveValue("2048");
+    await expectBudgetTextFits(actions);
+    await budget.selectText();
+    await budget.pressSequentially("4096");
+    await budget.press("Enter");
+    await expect(trigger(page)).toContainText("4096 Tokens");
+    await budget.selectText();
+    await budget.pressSequentially("5120");
+    await input(page).click({ position: { x: 8, y: 8 } });
+    await expect(trigger(page)).toContainText("5120 Tokens");
+    await openControls(page);
+    await actions.locator(".ant-input-number-action-up").click();
+    await expect(trigger(page)).toContainText("5121 Tokens");
+    await budget.selectText();
+    await budget.pressSequentially("200001");
+    await budget.press("Enter");
+    await expect(trigger(page)).toContainText("200001 Tokens");
+    await expectBudgetTextFits(clearBudget);
+    for (const [shorthand, tokens] of [["10K", "10000"], ["1m", "1000000"]]) {
+      await budget.selectText();
+      await budget.pressSequentially(shorthand);
+      await budget.press("Enter");
+      await expect(budget).toHaveAttribute("aria-valuenow", tokens);
+      await expect(budget).toHaveValue(shorthand.toUpperCase());
+      await expect(trigger(page)).toContainText(`${shorthand.toUpperCase()} Tokens`);
+    }
+    await budget.fill("2M");
+    await budget.press("Enter");
+    await expect(page.getByText(/请输入模型允许范围内的整数预算/)).toBeVisible();
+    await expect(budget).toHaveValue("1M");
+
     expect(state.requests).toHaveLength(requestCount);
     expect(preferenceWrites).toEqual([]);
+    await budget.fill("10K");
+    await budget.press("Enter");
+    await expect(trigger(page)).toContainText("10K Tokens");
+    const request = await send(page, state, "Check budget shorthand");
+    expect(request.explicit.reasoning_budget_tokens).toBe(10000);
   });
   for (const id of contract.expectedIds("assertions")) await contract.assertion(id, async () => {
     const retries = state.requests.filter(({ body }) => body.query === "Retry on selected A");

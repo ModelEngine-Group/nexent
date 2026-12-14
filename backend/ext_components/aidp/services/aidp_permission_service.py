@@ -456,8 +456,10 @@ def filter_accessible_kds(
     kds_ids: Sequence[str],
     user_id: str,
     tenant_id: str,
+    *,
+    required: str = REQUIRE_READ,
 ) -> list[str]:
-    """Preserve ``kds_ids`` order while dropping IDs the user cannot read."""
+    """Preserve ``kds_ids`` order while dropping IDs below ``required``."""
     if not kds_ids:
         return []
     rows = aidp_permission_db.list_all_permissions_by_tenant(tenant_id=tenant_id)
