@@ -1546,7 +1546,7 @@ async def _assert_resume_over_signed_http(monkeypatch):
         def run_state(self):
             return "2-0", "running", False
 
-        def wait(self, after_id):
+        async def wait(self, after_id):
             reads.append(after_id)
             return [
                 ("3-0", {"kind": "chunk", "data": "data: live\n\n"}),
