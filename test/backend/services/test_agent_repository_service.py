@@ -1827,6 +1827,7 @@ def test_import_agent_from_repository_rejects_non_shared_listing_before_snapshot
                     agent_repository_id=42,
                     tenant_id="tenant_target",
                     authorization="Bearer token",
+                    user_id="target-user",
                 )
             )
 
