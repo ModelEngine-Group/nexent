@@ -16,8 +16,15 @@ import { UserIdentityInput } from "@/components/auth/UserIdentityInput";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 
-import React, { useMemo, useState, useEffect, useRef } from "react";
+import React, {
+  useMemo,
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+} from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Table,
   Button,
@@ -33,6 +40,10 @@ import { Edit, Trash2 } from "lucide-react";
 import { ColumnsType } from "antd/es/table";
 import { useUserList } from "@/hooks/user/useUserList";
 import { useGroupList } from "@/hooks/group/useGroupList";
+import { useGroupTree } from "@/hooks/group/useGroupTree";
+import { buildDisplayNameMap } from "@/hooks/group/groupDisplay";
+import { groupNameRules, trimGroupName } from "@/hooks/group/groupNameRules";
+import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import {
   updateUser,
@@ -76,6 +87,7 @@ export default function UserList({
   const { confirm } = useConfirmModal();
   const { t } = useTranslation("common");
   const displayName = useUserDisplayName();
+  const queryClient = useQueryClient();
   const { user, refetch: refreshAuthorization } = useAuthorizationContext();
 
   // Pagination state
@@ -91,6 +103,30 @@ export default function UserList({
     groupIds: groupFilters,
   });
   const { data: groupsData } = useGroupList(tenantId);
+  // Tree data drives the edit picker and the disambiguated group column.
+  const { flat: groupTreeFlat } = useGroupTree(tenantId);
+  const groupDisplayNameMap = useMemo(
+    () => buildDisplayNameMap(groupTreeFlat),
+    [groupTreeFlat]
+  );
+  // Membership rows can still carry IDs of groups deleted after the row was
+  // written. The picker drops them from its value, so the submitted selection
+  // never contains them either; keep the previous side of the diff on the same
+  // footing, otherwise the stale ID lands in `toRemove` and the membership
+  // endpoint answers 404 for a group that no longer exists, failing the whole
+  // save.
+  const liveGroupIds = useMemo(
+    () => new Set(groupTreeFlat.map((group) => group.group_id)),
+    [groupTreeFlat]
+  );
+
+  // A removed user or a changed membership also changes what the Groups tab
+  // shows: the member count of every group in the tree and the member lists.
+  // Those are separate queries that this tab's own refetch does not touch.
+  const invalidateGroupQueries = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ["group-tree"] });
+    queryClient.invalidateQueries({ queryKey: ["group-members"] });
+  }, [queryClient]);
 
   // Reset page to 1 when tenantId changes
   useEffect(() => {
@@ -117,9 +153,6 @@ export default function UserList({
   const users = data?.users || [];
   const total = data?.total || 0;
   const groups = groupsData?.groups || [];
-  // Refs to break stale closures inside useMemo([]) handlers below
-  const groupsRef = useRef(groups);
-  groupsRef.current = groups;
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const editingUserRef = useRef(editingUser);
   editingUserRef.current = editingUser;
@@ -162,13 +195,12 @@ export default function UserList({
       return;
     }
     setEditingUser(u);
-    const currentGroupIds = groupsRef.current
-      .filter((g) => u.group_names?.includes(g.group_name))
-      .map((g) => g.group_id);
+    // Memberships are ID-driven: duplicate names under different parents
+    // must not be resolved by name matching.
     form.setFieldsValue({
       username: u.username,
       roles: u.roles ?? [u.role],
-      group_ids: currentGroupIds,
+      group_ids: u.group_ids ?? [],
     });
     setModalVisible(true);
   };
@@ -178,6 +210,7 @@ export default function UserList({
       await deleteUser(id.toString());
       message.success(t("tenantResources.users.deleted"));
       refetch();
+      invalidateGroupQueries();
     } catch (error) {
       showUserError(error, "tenantResources.users.deleteFailed");
     }
@@ -199,23 +232,27 @@ export default function UserList({
         await updateUser(eu.id.toString(), updateData);
         if (eu.id === user?.id) await refreshAuthorization();
 
-        // Sync group membership changes
+        // Sync group membership changes against the backend-provided IDs.
         const selectedGroupIds: number[] = values.group_ids || [];
-        const previousGroupIds = groupsRef.current
-          .filter((g) => eu.group_names?.includes(g.group_name))
-          .map((g) => g.group_id);
+        const previousGroupIds = eu.group_ids ?? [];
 
         const toAdd = selectedGroupIds.filter(
-          (id) => !previousGroupIds.includes(id)
+          (id) => !previousGroupIds.includes(id) && liveGroupIds.has(id)
         );
         const toRemove = previousGroupIds.filter(
-          (id) => !selectedGroupIds.includes(id)
+          (id) => !selectedGroupIds.includes(id) && liveGroupIds.has(id)
         );
 
-        await Promise.all([
-          ...toAdd.map((gid) => addUserToGroup(gid, eu.id)),
-          ...toRemove.map((gid) => removeUserFromGroup(gid, eu.id)),
-        ]);
+        try {
+          // Add first: a full target group refuses the addition and the user keeps every old group.
+          await Promise.all(toAdd.map((gid) => addUserToGroup(gid, eu.id)));
+          await Promise.all(
+            toRemove.map((gid) => removeUserFromGroup(gid, eu.id))
+          );
+        } finally {
+          // Requests may have changed a membership; refresh the Groups tab counts.
+          invalidateGroupQueries();
+        }
 
         message.success(t("tenantResources.users.updated"));
       }
@@ -239,7 +276,8 @@ export default function UserList({
       if (!tenantId) throw new Error("No tenant selected");
 
       const groupData: CreateGroupRequest = {
-        group_name: values.name,
+        // The name is sent in the form the backend stores it.
+        group_name: trimGroupName(values.name),
         group_description: values.description,
       };
 
@@ -292,16 +330,27 @@ export default function UserList({
       },
       {
         title: t("tenantResources.users.userGroup"),
-        dataIndex: "group_names",
-        key: "group_names",
-        render: (groupNames: string[] | undefined) => {
-          if (!groupNames || groupNames.length === 0) {
+        dataIndex: "group_ids",
+        key: "group_ids",
+        render: (groupIds: number[] | undefined) => {
+          if (!groupIds || groupIds.length === 0) {
+            return "-";
+          }
+          // A membership row may still reference a group deleted later;
+          // showing its raw ID would leak an internal identifier instead of a
+          // name the reader can recognise, so unresolved IDs are dropped. An
+          // entirely unresolved row falls back to "-" rather than an empty cell.
+          const resolved = groupIds.flatMap((id) => {
+            const name = groupDisplayNameMap.get(id);
+            return name ? [{ id, name }] : [];
+          });
+          if (resolved.length === 0) {
             return "-";
           }
           return (
             <div className="flex flex-wrap gap-1">
-              {groupNames.map((name) => (
-                <Tag key={name} color="geekblue">
+              {resolved.map(({ id, name }) => (
+                <Tag key={id} color="geekblue">
                   {name}
                 </Tag>
               ))}
@@ -358,7 +407,7 @@ export default function UserList({
         width: "30%",
       },
     ],
-    [displayName, t, user?.id]
+    [displayName, t, user?.id, groupDisplayNameMap]
   );
   const visibleColumns = readOnly
     ? columns.filter((column) => column.key !== "actions")
@@ -490,14 +539,10 @@ export default function UserList({
             name="group_ids"
             label={t("tenantResources.users.userGroup")}
           >
-            <Select
-              mode="multiple"
-              showSearch={{ optionFilterProp: "label" }}
-              placeholder={t("tenantResources.groups.selectUsers")}
-              options={groups.map((g) => ({
-                label: g.group_name,
-                value: g.group_id,
-              }))}
+            <GroupTreeSelect
+              multiple
+              groups={groupTreeFlat}
+              placeholder={t("tenantResources.groups.selectGroup")}
             />
           </Form.Item>
         </Form>
@@ -516,12 +561,7 @@ export default function UserList({
           <Form.Item
             name="name"
             label={t("tenantResources.groups.name")}
-            rules={[
-              {
-                required: true,
-                message: t("tenantResources.groups.enterName"),
-              },
-            ]}
+            rules={groupNameRules(t)}
           >
             <Input placeholder={t("tenantResources.groups.enterName")} />
           </Form.Item>
