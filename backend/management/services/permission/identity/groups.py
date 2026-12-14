@@ -70,6 +70,24 @@ def _require_caller_tenant(tenant_id: str, user_info: Dict[str, Any]) -> None:
         raise NotFoundException(f"Tenant {tenant_id} not found")
 
 
+def _require_members_in_tenant(user_ids: List[str], tenant_id: str) -> None:
+    """Require every requested member to hold an active relationship with the group's tenant.
+
+    An unknown ID is refused the same way as a foreign one, so a membership row can
+    never outlive its user or cross a tenant boundary.
+    """
+    for member_id in dict.fromkeys(user_ids):
+        if not get_user_tenant_in_tenant(member_id, tenant_id):
+            raise ValidationError(f"User {member_id} does not belong to tenant {tenant_id}")
+
+
+def _require_group_management_role(user_info: Dict[str, Any]) -> None:
+    """Membership writes are administrative; a plain member role may not perform them."""
+    user_role = roles_from_record(user_info)
+    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+        raise UnauthorizedError(f"User role {user_role} not authorized to manage group memberships")
+
+
 def _require_groups_in_tenant(group_ids: List[int], user_info: Dict[str, Any]) -> None:
     """Require every requested group to exist in the caller's tenant before anything is written."""
     if _is_platform_admin(user_info):
@@ -545,16 +563,23 @@ def add_user_to_single_group(group_id: int, user_id: str, current_user_id: str) 
     Raises:
         NotFoundException: When user or group not found
         UnauthorizedError: When user doesn't have permission
+        ValidationError: When the member does not belong to the group's tenant
     """
     # Check current user permission
     user_info = get_user_tenant_by_user_id(current_user_id)
     if not user_info:
         raise UnauthorizedError(f"User {current_user_id} not found")
 
+    _require_group_management_role(user_info)
+
     # Check if group exists
     group = query_groups(group_id)
     if not group:
         raise NotFoundException(f"Group {group_id} not found")
+
+    # An ADMIN may only change the members of a group of their own tenant.
+    _require_group_in_tenant(group, user_info)
+    _require_members_in_tenant([user_id], group["tenant_id"])
 
     # Check if user is already in group
     if check_user_in_group(user_id, group_id):
@@ -602,14 +627,15 @@ def remove_user_from_single_group(group_id: int, user_id: str, current_user_id: 
     if not user_info:
         raise UnauthorizedError(f"User {current_user_id} not found")
 
-    user_role = roles_from_record(user_info)
-    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
-        raise UnauthorizedError(f"User role {user_role} not authorized to manage group memberships")
+    _require_group_management_role(user_info)
 
     # Check if group exists
     group = query_groups(group_id)
     if not group:
         raise NotFoundException(f"Group {group_id} not found")
+
+    # An ADMIN may only change the members of a group of their own tenant.
+    _require_group_in_tenant(group, user_info)
 
     # Remove user from group
     success = remove_user_from_group(
@@ -732,14 +758,17 @@ def update_group_members(group_id: int, user_ids: List[str], current_user_id: st
         raise UnauthorizedError(f"User {current_user_id} not found")
 
     # Memberships are written by one call, so authorize the caller here.
-    user_role = roles_from_record(user_info)
-    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
-        raise UnauthorizedError(f"User role {user_role} not authorized to manage group memberships")
+    _require_group_management_role(user_info)
 
     # Check if group exists
     group = query_groups(group_id)
     if not group:
         raise NotFoundException(f"Group {group_id} not found")
+
+    # An ADMIN may only change the members of a group of their own tenant.
+    _require_group_in_tenant(group, user_info)
+    # Judge the whole list before the write so a refused list changes nothing.
+    _require_members_in_tenant(user_ids, group["tenant_id"])
 
     written = replace_group_members(group_id, user_ids, operator_id=current_user_id)
 

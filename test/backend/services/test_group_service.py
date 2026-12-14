@@ -86,6 +86,19 @@ def _default_member_limit(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _default_tenant_membership(monkeypatch):
+    """Requested members belong to the group's tenant unless a test says otherwise.
+
+    The membership tenant check reads the database; these service tests assert
+    orchestration, so the lookup is answered locally and stays overridable.
+    """
+    monkeypatch.setattr(
+        "management.services.permission.identity.groups.get_user_tenant_in_tenant",
+        lambda user_id, tenant_id: {"user_id": user_id, "tenant_id": tenant_id},
+    )
+
+
 @pytest.fixture
 def fake_sessions():
     """Capture sessions opened by the service and mirror get_db_session semantics.
@@ -893,7 +906,9 @@ def test_update_group_members_success(
 ):
     """Test successfully updating group members"""
     mock_get_user.return_value = mock_user_info
-    mock_query_groups.return_value = {"group_id": 123, "group_name": "Test Group"}
+    mock_query_groups.return_value = {
+        "group_id": 123, "group_name": "Test Group", "tenant_id": "test_tenant",
+    }
 
     # Target members: user2, user3 (remove user1, add user3)
     mock_replace_members.return_value = {"added_count": 1, "removed_count": 1}
@@ -927,7 +942,9 @@ def test_update_group_members_counts_a_repeated_user_once(
 ):
     """Naming the same user twice does not use up two places."""
     mock_get_user.return_value = mock_user_info
-    mock_query_groups.return_value = {"group_id": 123, "group_name": "Test Group"}
+    mock_query_groups.return_value = {
+        "group_id": 123, "group_name": "Test Group", "tenant_id": "test_tenant",
+    }
     mock_replace_members.return_value = {"added_count": 2, "removed_count": 0}
 
     result = update_group_members(
@@ -972,7 +989,9 @@ def test_update_group_members_reports_the_limit_of_the_requested_list(
 ):
     """A list the database layer refuses is not turned into a partial result."""
     mock_get_user.return_value = mock_user_info
-    mock_query_groups.return_value = {"group_id": 123, "group_name": "Test Group"}
+    mock_query_groups.return_value = {
+        "group_id": 123, "group_name": "Test Group", "tenant_id": "test_tenant",
+    }
     mock_replace_members.side_effect = TenantResourceLimitError(
         "Group member limit reached: maximum 2 members per group",
         resource="group_members",
