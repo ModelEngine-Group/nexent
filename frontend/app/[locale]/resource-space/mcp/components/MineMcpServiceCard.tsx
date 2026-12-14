@@ -77,7 +77,7 @@ export default function MineMcpServiceCard({
   onViewReviewProgress,
   onHealthCheck,
 }: MineMcpServiceCardProps) {
-  const { t } = useTranslation(["common", "resourceMcp"]);
+  const { t } = useTranslation("common");
   const presentation = useRepositoryPresentation();
   const repositoryCard = presentation?.layout === "cards";
   const service = item.service;
@@ -88,7 +88,7 @@ export default function MineMcpServiceCard({
   const localService = isLocal ? item.service : null;
   const isEnabled = localService?.enabled === McpServiceStatus.ENABLED;
   const localStatusLabel = !localService
-    ? t("resourceMcp:notInstalled")
+    ? t("mcpTools.status.notInstalled")
     : t(isEnabled ? "mcpTools.mine.enabled" : "mcpTools.status.disabled");
   const reviewStatus = onlineService?.reviewStatus || service.reviewStatus;
   const isPending = reviewStatus === "pending";

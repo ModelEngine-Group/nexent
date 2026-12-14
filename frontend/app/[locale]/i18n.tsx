@@ -7,8 +7,6 @@ import log from "@/lib/logger";
 import { brandingAsset } from "@/lib/publicAsset";
 import agentImportEn from "@/components/agent/locales/en.json";
 import agentImportZh from "@/components/agent/locales/zh.json";
-import resourceMcpEn from "./resource-space/mcp/components/locales/en.json";
-import resourceMcpZh from "./resource-space/mcp/components/locales/zh.json";
 
 type LocalePath = "en" | "zh";
 type ReplacementEntry = { pattern: string; str: string };
@@ -21,12 +19,10 @@ const resources = {
   en: {
     common: {},
     agentImport: agentImportEn,
-    resourceMcp: resourceMcpEn,
   },
   zh: {
     common: {},
     agentImport: agentImportZh,
-    resourceMcp: resourceMcpZh,
   },
 }
 
@@ -181,7 +177,7 @@ if (!i18n.isInitialized) {
     resources: resources,
     lng: "zh", // default language
     fallbackLng: "en",
-    ns: ["common", "agentImport", "resourceMcp"],
+    ns: ["common", "agentImport"],
     defaultNS: "common",
     interpolation: {
       escapeValue: false,

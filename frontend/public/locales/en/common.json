@@ -3521,6 +3521,7 @@
   "mcpTools.service.deleted": "Service deleted",
   "mcpTools.service.defaultName": "MCP Service",
   "mcpTools.status.disabled": "Disabled",
+  "mcpTools.status.notInstalled": "Not Installed",
   "mcpTools.source.local": "Local",
   "mcpTools.source.registry": "MCP Registry",
   "mcpTools.source.community": "Community Market",

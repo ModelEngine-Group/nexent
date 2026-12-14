@@ -112,7 +112,7 @@ export default function AgentImportWizard({
   agentDisplayName,
   agentDescription,
 }: AgentImportWizardProps) {
-  const { t } = useTranslation(["common", "agentImport", "resourceMcp"]);
+  const { t } = useTranslation(["common", "agentImport"]);
   const { message } = App.useApp();
   const queryClient = useQueryClient();
 
@@ -1924,7 +1924,7 @@ export default function AgentImportWizard({
                           color="default"
                           className="inline-flex items-center gap-1 text-xs"
                         >
-                          {t("resourceMcp:notInstalled", "Not Installed")}
+                          {t("mcpTools.status.notInstalled")}
                         </Tag>
                       )}
                     </div>

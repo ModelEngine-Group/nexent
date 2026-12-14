@@ -3398,6 +3398,7 @@
   "mcpTools.service.deleted": "服务已删除",
   "mcpTools.service.defaultName": "MCP 服务",
   "mcpTools.status.disabled": "未启用",
+  "mcpTools.status.notInstalled": "未安装",
   "mcpTools.source.local": "自定义",
   "mcpTools.source.registry": "外部市场",
   "mcpTools.source.community": "社区市场",

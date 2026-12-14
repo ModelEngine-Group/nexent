@@ -81,7 +81,7 @@ export function MyMcp({
   onToggled: (mcpId: number) => Promise<void>;
   tagRefreshKeys?: Record<number, number>;
 }) {
-  const { t } = useTranslation(["common", "resourceMcp"]);
+  const { t } = useTranslation("common");
   const { message, modal } = App.useApp();
   const toggle = useMcpServiceToggle();
   const queryClient = useQueryClient();
@@ -754,7 +754,7 @@ export function MyMcp({
                     </span>
                   ) : (
                     <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
-                      {t("resourceMcp:notInstalled")}
+                      {t("mcpTools.status.notInstalled")}
                     </span>
                   )}
                   <span
