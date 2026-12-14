@@ -90,19 +90,7 @@ def probe(monkeypatch, outlet_database):
     monkeypatch.setattr(model_service.ModelService, "astream", stream)
     db, _ = outlet_database
     db.update_model_outlet_connectivity = Mock()
-    from contracts.agentos import ModelAdministrationOperation
     from gateway.identity.context import identity_context
-    from management.clients.agentos import AgentOSClient
-    from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
-    from runtime.model.profile_probe import probe_model_profile
-
-    async def command(_client, operation, payload, user_id, tenant_id):
-        assert operation is ModelAdministrationOperation.PROFILE_PROBE
-        assert (user_id, tenant_id) == ("probe-owner", "tenant")
-        captured = ResolvedModelProfile.model_validate(payload.profile)
-        return await probe_model_profile(captured, payload.api_key, http_headers=payload.http_headers)
-
-    monkeypatch.setattr(AgentOSClient, "model_command", command)
     token = identity_context.set({"user_id": "probe-owner", "tenant_id": "tenant"})
     try:
         yield profile, loader, invoke, db.update_model_outlet_connectivity

@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """
-Unit tests for backend/http/mcp_service.py
+Unit tests for backend/mcp/launcher.py
 Tests MCP service for OpenAPI service registration and management.
 """
 
@@ -125,7 +125,7 @@ sys.modules['tool_collection'] = types.ModuleType("tool_collection")
 sys.modules['tool_collection.mcp'] = types.ModuleType("tool_collection.mcp")
 sys.modules['tool_collection.mcp.local_mcp_service'] = stub_local_mcp
 
-# Stub logging.config so that mcp_service.py line 22
+# Stub logging.config for launcher initialization
 #   logging.config.dictConfig(get_uvicorn_logging_config(...))
 # does not fail when it tries to call dictConfig on a real dict.
 # Must stub both sys.modules AND patch the logging module's .config attribute.
@@ -204,7 +204,7 @@ sys.modules['mcpadapt'] = stub_mcpadapt
 sys.modules['mcpadapt.smolagents_adapter'] = stub_mcpadapt.smolagents_adapter
 
 # Import the module under test
-from backend.http import mcp_service
+from backend.mcp import launcher as mcp_service
 
 # Update module-level references to use our mocks
 mcp_service.MCPTool = MockMCPTool
@@ -1321,7 +1321,7 @@ class TestRunMcpServerWithManagement:
         assert callable(mcp_service.run_mcp_server_with_management)
 
     @patch.object(Thread, 'start')
-    @patch('backend.http.mcp_service.uvicorn')
+    @patch('backend.mcp.launcher.uvicorn')
     def test_starts_fastapi_server(self, mock_uvicorn, mock_thread_start):
         """Test that function starts FastAPI server in thread"""
         # Reset global state
@@ -1338,7 +1338,7 @@ class TestRunMcpServerWithManagement:
             pass
 
     @patch.object(Thread, 'start')
-    @patch('backend.http.mcp_service.uvicorn')
+    @patch('backend.mcp.launcher.uvicorn')
     @patch.object(mcp_service, 'nexent_mcp')
     def test_run_mcp_server_calls_nexent_run(self, mock_nexent_mcp, mock_uvicorn, mock_thread_start):
         """Test that run_mcp_server_with_management calls nexent_mcp.run"""
@@ -1353,7 +1353,7 @@ class TestRunMcpServerWithManagement:
             pass
 
     @patch.object(Thread, 'start')
-    @patch('backend.http.mcp_service.uvicorn')
+    @patch('backend.mcp.launcher.uvicorn')
     def test_run_mcp_server_with_management_thread_creation(self, mock_uvicorn, mock_thread_start):
         """Test that function creates a daemon thread for FastAPI server"""
         mcp_service._mcp_management_app = None
@@ -1620,7 +1620,7 @@ def test_run_mcp_server_with_management_starts_and_cleans_up_services():
 
 
     @patch.object(Thread, 'start')
-    @patch('backend.http.mcp_service.uvicorn')
+    @patch('backend.mcp.launcher.uvicorn')
     def test_run_mcp_server_with_management_creates_new_event_loop(self, mock_uvicorn, mock_thread_start):
         """Test that FastAPI server thread creates a new event loop"""
         import asyncio

@@ -9,13 +9,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.agentos import ModelAdministrationOperation
 from contracts.model import ModelOutletValidationRequest
-from management.clients.agentos import AgentOSClient
 from management.services.model import profiles as service
 from nexent.core.model_service.concurrency import model_concurrency_limiter
-from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
-from runtime.model.profile_probe import probe_model_profile
 from shared.model_service_profiles import resolved_profile_for_test
 
 pytestmark = [pytest.mark.case_id("MODEL-PROBE-D3-001"), pytest.mark.stage("D3")]
@@ -55,16 +51,6 @@ async def test_abandoned_probe(monkeypatch, abandonment):
     monkeypatch.setattr(concurrency, "run_blocking", read_boundary)
     write = Mock()
     monkeypatch.setattr(outlets, "update_model_outlet_connectivity", write)
-
-    async def dispatch(_client, operation, payload, user_id, tenant_id):
-        assert operation == ModelAdministrationOperation.PROFILE_PROBE
-        assert (user_id, tenant_id) == ("controlled-actor", "controlled-tenant")
-        return await probe_model_profile(
-            ResolvedModelProfile.model_validate(payload.profile), payload.api_key,
-            http_headers=payload.http_headers,
-        )
-
-    monkeypatch.setattr(AgentOSClient, "model_command", dispatch)
 
     async def disconnected():
         if received.is_set() and abandonment == "checker_error":

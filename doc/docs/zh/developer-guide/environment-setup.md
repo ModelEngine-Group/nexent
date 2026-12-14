@@ -126,22 +126,20 @@ source backend/.venv/Scripts/activate
 
 ```bash
 export PYTHONPATH="$PWD/backend"
-python -m backend.http.mcp_service
-python -m backend.http.data_process_service
-python -m backend.http.config_service
-python -m backend.http.runtime_service
-python -m backend.http.gateway_service
-python -m backend.http.ops_service
+python -m backend.mcp.launcher
+python -m management.launcher
+python -m runtime.launcher
+python -m gateway.launcher
+python -m ops.launcher
 ```
 
 | 服务 | 主要职责 |
 | --- | --- |
-| `mcp_service.py` | 内置工具与 MCP 工具接口 |
-| `data_process_service.py` | 文档解析、分片和向量化任务 |
-| `config_service.py` | 模型、智能体、知识库和资源配置接口 |
-| `runtime_service.py` | 智能体运行与流式问答 |
-| `gateway_service.py` | 面向外部系统的北向 API |
-| `ops_service.py` | 运维接口：健康检查、系统配置、访问控制和监控（默认端口 5016） |
+| `backend.mcp.launcher` | 内置工具与 MCP 工具接口 |
+| `management.launcher` | 模型、智能体、知识库和资源配置接口 |
+| `runtime.launcher` | 智能体运行与流式问答 |
+| `gateway.launcher` | 面向外部系统的北向 API |
+| `ops.launcher` | 监控、轨迹与运维配置 |
 
 ```mermaid
 flowchart LR

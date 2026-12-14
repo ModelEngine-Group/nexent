@@ -63,7 +63,13 @@ def update_legacy_llm_outlet(record, changes, user_id, tenant_id):
         config = ModelConfig(cite_name=profile.identity.display_name, model_name=profile.identity.request_model_id,
             url=profile.connection.base_url, max_output_tokens=changes.get("max_output_tokens"),
             max_tokens=changes.get("max_tokens"))
-        values["max_output_tokens"] = config.max_output_tokens
+        combined_window = changes.get("context_window_tokens", profile.capabilities.context.combined_window)
+        if config.max_output_tokens is not None or config.max_tokens is None:
+            values["max_output_tokens"] = config.max_output_tokens
+        elif config.max_tokens != combined_window:
+            values["max_output_tokens"] = max(config.max_tokens, 1)
+        # A legacy client may echo the combined window in max_tokens. Omit that
+        # echo from the output budget patch; max_output_tokens is unambiguous.
     patch = {"expected_revision": changes.get("config_revision", profile.config_revision), "parameter_values": values}
     for field in ("display_name", "api_key"):
         if field in changes:

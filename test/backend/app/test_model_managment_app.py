@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from fastapi import FastAPI
 from http import HTTPStatus
 
-from contracts.errors.exceptions import ModelProviderError, RuntimeUpstreamError, TokenExpiredError
+from contracts.errors.exceptions import ModelProviderError, TokenExpiredError
 
 # Add project root to sys.path so that the top-level `backend` package is importable
 PROJECT_ROOT = os.path.join(os.path.dirname(__file__), "../../..")
@@ -907,8 +907,8 @@ async def test_verify_model_config_failure_with_error(client, auth_header, sampl
 async def test_temporary_healthcheck_maps_invalid_runtime_configuration(client, auth_header, sample_model_data, mocker):
     """A rejected probe configuration is a client error at the public endpoint."""
     command = mocker.patch(
-        "management.services.model.commands.AgentOSClient.model_command",
-        side_effect=RuntimeUpstreamError(400, b'{"code": "MODEL_INVALID_CONFIGURATION"}', {}),
+        "management.services.model.commands.health.verify_model_config_connectivity",
+        side_effect=ValueError("invalid provider configuration"),
     )
     response = client.post(
         "/model/temporary_healthcheck",

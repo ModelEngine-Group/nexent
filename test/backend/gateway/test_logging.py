@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.http import gateway_service
+from gateway import launcher
 from gateway import access_log
 from gateway.configuration import GatewaySettings
 
@@ -82,13 +82,13 @@ import logging
 import sys
 
 sys.path[:0] = sys.argv[1:3]
-from backend.http import gateway_service
+from gateway import launcher
 from gateway.access_log import request_context, request_log_context
 
-gateway_service.create_gateway_app = lambda **kwargs: object()
+launcher.create_gateway_app = lambda **kwargs: object()
 
 def run(app, **kwargs):
-    gateway_service.uvicorn.Config(app, **kwargs)
+    launcher.uvicorn.Config(app, **kwargs)
     logging.getLogger("gateway").info({APP_MESSAGE!r})
     logging.getLogger("uvicorn.error").error({ERROR_MESSAGE!r})
     request_log_context.set(request_context({ACCESS_PATH!r}, {{b"x-request-id": b"test-request-id"}}))
@@ -98,8 +98,8 @@ def run(app, **kwargs):
     logging.getLogger("uvicorn.error").info('%s - "WebSocket %s" [accepted]', "client", "/voice?token=voice-secret")
     logging.getLogger("httpx").info("HTTP GET https://upstream/api?ticket=httpx-secret")
 
-gateway_service.uvicorn.run = run
-gateway_service.main()
+launcher.uvicorn.run = run
+launcher.main()
 """
     env = {**os.environ, "GATEWAY_AUTH_ENABLED": "false", "GATEWAY_LOG_DIR": str(log_dir)}
     result = subprocess.run(
@@ -137,13 +137,13 @@ def gateway_loggers(monkeypatch):
             "uvicorn.access": logging.Logger("uvicorn.access", logging.INFO),
         }
         with monkeypatch.context() as patch:
-            patch.setattr(gateway_service, "logging", SimpleNamespace(
+            patch.setattr(launcher, "logging", SimpleNamespace(
                 config=SimpleNamespace(dictConfig=lambda config: None),
                 getLogger=loggers.__getitem__,
                 Formatter=logging.Formatter,
             ))
             try:
-                gateway_service.configure_logging(GatewaySettings(log_dir=str(log_dir), **options))
+                launcher.configure_logging(GatewaySettings(log_dir=str(log_dir), **options))
                 handler = next((h for h in root.handlers if isinstance(h, TimedRotatingFileHandler)), None)
                 yield app, handler, console
             finally:

@@ -183,7 +183,7 @@ if sys.platform == 'win32':
     platform.uname()
 sys.meta_path.insert(0, BusinessImportGuard())
 sys.addaudithook(audit)
-runpy.run_module('backend.http.ops_service', run_name='__main__')
+runpy.run_module('ops.launcher', run_name='__main__')
 '''
     opener = build_opener(ProxyHandler({}))
     for attempt in range(2):

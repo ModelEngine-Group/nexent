@@ -30,7 +30,8 @@ def lifecycle(monkeypatch):
     state = MagicMock()
     creator_state = MagicMock()
     recovery = SimpleNamespace(recover_northbound_tasks=MagicMock(),
-                               schedule_interrupted_upload_cleanup=AsyncMock())
+                               schedule_interrupted_upload_cleanup=AsyncMock(),
+                               schedule_source_reconciliation=AsyncMock())
     monkeypatch.setitem(sys.modules, "management.thread_management", SimpleNamespace(config_thread_manager=manager))
     monkeypatch.setitem(sys.modules, "nexent.core.concurrency", concurrency)
     monkeypatch.setitem(sys.modules, "infrastructure.redis.run_state", SimpleNamespace(
@@ -39,6 +40,7 @@ def lifecycle(monkeypatch):
     monkeypatch.setitem(sys.modules, "management.api.northbound", SimpleNamespace(router=APIRouter(), a2a_router=APIRouter()))
     monkeypatch.setitem(sys.modules, "backend.http.server.app_factory", SimpleNamespace(create_app=lambda **kw: FastAPI()))
     monkeypatch.setitem(sys.modules, "management.recovery", recovery)
+    monkeypatch.setitem(sys.modules, "management.services.file.source_recovery", recovery)
     config = SimpleNamespace(start_system_configuration=AsyncMock(),
                              stop_system_configuration=AsyncMock())
     monkeypatch.setitem(sys.modules, "infrastructure.system_configuration.runtime", config)
@@ -61,6 +63,7 @@ async def test_management_owns_recovery_and_releases_cleanup_tasks(lifecycle):
         return task
 
     recovery.schedule_interrupted_upload_cleanup.side_effect = schedule
+    recovery.schedule_source_reconciliation.side_effect = schedule
     app = FastAPI()
 
     async def start_configuration(run_io):
@@ -80,6 +83,10 @@ async def test_management_owns_recovery_and_releases_cleanup_tasks(lifecycle):
         recovery.recover_northbound_tasks.assert_called_once_with()
         assert [call.args[0] for call in recovery.schedule_interrupted_upload_cleanup.await_args_list] == [
             "nexent-config", "nexent-northbound"]
+        assert manager.run.await_args.args[1].owner == "management.api.northbound_application"
+    assert [call.args[0] for call in recovery.schedule_source_reconciliation.await_args_list] == [
+        "nexent-config", "nexent-northbound"]
+    assert len(tasks) == 4 and all(task.cancelled() for task in tasks)
     module.stop_system_configuration.assert_awaited_once_with()
     assert all(task.cancelled() for task in tasks)
     manager.shutdown.assert_awaited_once_with(timeout=module.RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
@@ -101,6 +108,7 @@ async def test_startup_or_request_failure_always_closes_management_manager(lifec
         return task
 
     recovery.schedule_interrupted_upload_cleanup.side_effect = schedule
+    recovery.schedule_source_reconciliation.side_effect = schedule
     if failure == "configuration":
         module.start_system_configuration.side_effect = RuntimeError("configuration failed")
     if failure == "recovery":

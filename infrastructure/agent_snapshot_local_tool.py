@@ -17,7 +17,7 @@ from infrastructure.local_tool_execution import (
 from infrastructure.local_tool_overrides import seal_tool_overrides
 from infrastructure.rdb.local_tool_records import read_shared_aidp_catalog_tool, read_workbench_scoped_aidp_tool
 from infrastructure.rdb.model_bindings import get_bound_model
-from infrastructure.rdb.model_records import get_model_records
+from infrastructure.rdb.execution_models import get_model_records
 from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID, scoped_shared_aidp_revision
 from nexent.core.agents.contracts.config import ToolConfig
 

@@ -167,7 +167,7 @@ class TestMainServiceModuleIntegration:
             ) as mock_get_config, patch(
                 'backend.http.logging.configure_elasticsearch_logging'
             ) as mock_configure_es, patch('uvicorn.run') as mock_uvicorn_run:
-                runpy.run_module("backend.http.runtime_service", run_name="__main__")
+                runpy.run_module("runtime.launcher", run_name="__main__")
         finally:
             # The executed module reconfigures the root logger; restore it so
             # this test does not leak logging state into the rest of the suite.

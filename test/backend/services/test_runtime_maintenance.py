@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from infrastructure.rdb import client
-from management import maintenance
+from management.maintenance import runtime as maintenance
 
 
 @pytest.fixture
@@ -271,7 +271,7 @@ def test_maintenance_module_requires_explicit_namespace_and_release(monkeypatch,
     monkeypatch.setattr(sys, "argv", ["maintenance"])
 
     with pytest.raises(SystemExit) as error:
-        runpy.run_path(maintenance.__file__, run_name="__main__")
+        runpy.run_module("management.maintenance", run_name="__main__")
 
     assert error.value.code == 2
     assert "the following arguments are required: --namespace, --release" in capsys.readouterr().err

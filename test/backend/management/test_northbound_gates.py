@@ -8,6 +8,8 @@ parameter lock on file download (redirect must not pass), the multi-segment
 object name routing, and the stream pass-through exemption.
 """
 
+from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -358,15 +360,22 @@ def test_file_download_stream_closes_body_when_a_read_fails(gate_client, monkeyp
 @pytest.fixture()
 def kb_ledger(monkeypatch):
     """Drive the real storage-object resolver with a controlled ledger."""
-    from management.services.knowledge_base import storage as kb_storage
+    from management.services.file import access
 
-    monkeypatch.setattr(kb_storage, "MINIO_DEFAULT_BUCKET", "test-bucket")
+    monkeypatch.setattr("management.services.knowledge_base.source_reference.MINIO_DEFAULT_BUCKET", "test-bucket")
     state = {"ledger": None, "knowledge": None}
-    monkeypatch.setattr(
-        kb_storage, "get_storage_object_by_identity",
-        lambda bucket_name, object_name: state["ledger"],
-    )
-    monkeypatch.setattr(kb_storage, "get_knowledge_record", lambda query: state["knowledge"])
+
+    def port(key):
+        def query(dataset, request, page, *, context):
+            return SimpleNamespace(items=[state[key]] if state[key] else [], next_cursor=None)
+        return SimpleNamespace(query=query)
+
+    @contextmanager
+    def ports(actor, *, context):
+        assert (actor.user_id, actor.tenant_id) == ("user-1", "tenant-1")
+        yield port("knowledge"), port("ledger"), None
+
+    monkeypatch.setattr(access, "document_quota_ports", ports)
     return state
 
 

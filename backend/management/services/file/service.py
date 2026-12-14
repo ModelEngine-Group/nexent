@@ -1,43 +1,58 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import asyncio
+from contracts.file_types import get_content_type
+from infrastructure.system_configuration.runtime import get_config_snapshot
 import logging
-
-from management.services.file.preview import build_preview_pdf_object_key
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
+from time import monotonic
+from uuid import uuid4
 from typing import Dict, List, Optional, Tuple
 
 import httpx
+from contracts.constants.constants import (
+    ASSET_OWNER_ATTACHMENTS_PREFIX,
+    ASSET_OWNER_TENANT_ID,
+    MODEL_CONFIG_MAPPING,
+)
+from contracts.constants.environment import MAX_KNOWLEDGE_FILE_SIZE_BYTES, UPLOAD_FOLDER
+from contracts.object_tickets import InvalidObjectTicket, issue_download_url
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import (
+    AppException,
+    FileTooLargeException,
+    NotFoundException,
+)
+from contracts.errors.ingestion import ingestion_error_fields
 from fastapi import UploadFile
+from management.db.file.attachment import (
+    generate_object_name,
+    get_file_size_from_minio_strict,
+    get_file_stream_raw,
+    get_file_url,
+    upload_fileobj,
+)
+from management.db.model.repository import get_model_by_model_id
+from management.services.configuration.tenant.settings import tenant_config_manager
+from management.services.file.source_upload import upload_knowledge_source
+from management.services.file.upload_admission import admit_knowledge_uploads, update_upload_record
+from management.services.file.upload_context import resolve_upload_context
+from management.services.knowledge_base.usage_cache import invalidate_usage_cache
+from management.services.model.names import get_model_name_from_config
 from nexent import MessageObserver
 from nexent.core.concurrency import run_blocking
 from nexent.core.models import OpenAILongContextModel
 from nexent.multi_modal.utils import parse_s3_url
+from nexent.storage.errors import OutcomeUnknown, ScopeDenied, StorageError
+from nexent.storage.models import OperationContext
 
-from contracts.constants.constants import ASSET_OWNER_ATTACHMENTS_PREFIX, ASSET_OWNER_TENANT_ID
-from contracts.constants.environment import DATA_PROCESS_SERVICE, UPLOAD_FOLDER
-from infrastructure.system_configuration.runtime import get_config_snapshot
-from contracts.constants.constants import FILE_PREVIEW_SIZE_LIMIT, MAX_CONCURRENT_UPLOADS, OFFICE_MIME_TYPES
-from contracts.constants.constants import MODEL_CONFIG_MAPPING
-from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, FileTooLargeException, NotFoundException, OfficeConversionException, UnsupportedFileTypeException
-from management.db.file.attachment import copy_file, delete_file, file_exists, generate_object_name, get_content_type, get_file_range, get_file_size_from_minio, get_file_size_from_minio_strict, get_file_stream, get_file_stream_raw, get_file_url, list_files, upload_fileobj
-from management.db.knowledge_base.file_lifecycle import create_file_records, transition_file_record
-from management.db.model.repository import get_model_by_model_id
-from management.services.knowledge_base.service import ElasticSearchService, get_vector_db_core
-from management.services.configuration.tenant.settings import tenant_config_manager
-from management.services.model.names import get_model_name_from_config
-from management.services.file.upload import save_upload_file
-from contracts.errors.ingestion import ingestion_error_fields
+from infrastructure.attachment_inventory import attachment_inventory_port
 from infrastructure.trace.knowledge import trace_knowledge_operation
-
 
 # Create upload directory
 upload_dir = Path(UPLOAD_FOLDER)
 upload_dir.mkdir(exist_ok=True)
-upload_semaphore = asyncio.Semaphore(MAX_CONCURRENT_UPLOADS)
 
 # Per-file locks prevent duplicate conversions of the same file
 
@@ -237,6 +252,7 @@ async def upload_files_impl(
     user_id: Optional[str] = None,
     uploader_tenant_id: Optional[str] = None,
     upload_owner_service: Optional[str] = None,
+    lifecycle_file_ids: list[str] | None = None,
 ) -> tuple:
     """
     Upload files to local storage or MinIO based on destination.
@@ -249,6 +265,7 @@ async def upload_files_impl(
         user_id: User ID for attachment path isolation
         uploader_tenant_id: Uploader tenant ID (ASSET_OWNER uses dedicated prefix)
         upload_owner_service: Service responsible for recovering interrupted uploads
+        lifecycle_file_ids: Trusted IDs reserved by local binding. Otherwise, KB uploads get new IDs before admission.
 
     Returns:
         UploadFilesResult: Three-item tuple-compatible result with quota metadata
@@ -258,25 +275,33 @@ async def upload_files_impl(
     errors = []
     quota_status = None
     lifecycle_records = []
+    if not file:
+        return UploadFilesResult([], [], [])
+    if destination == "local" and index_name:
+        await _validate_knowledge_file_sizes(file)
+        from functools import partial
+
+        from management.services.file.local_knowledge_source import (
+            upload_local_knowledge_files,
+        )
+
+        from infrastructure.agentos_identity import ServicePrincipal
+
+        return await upload_local_knowledge_files(
+            file, actor=ServicePrincipal(user_id, uploader_tenant_id), root=upload_dir,
+            uploader=partial(upload_files_impl, destination="minio", folder=folder, index_name=index_name,
+                             user_id=user_id, uploader_tenant_id=uploader_tenant_id, upload_owner_service=upload_owner_service),
+        )
     if destination == "local":
         if _is_knowledge_base_upload(folder, index_name):
             await _validate_knowledge_file_sizes(file)
-        async with upload_semaphore:
-            for f in file:
-                if not f:
-                    continue
+        from management.services.file.staged_local_source import (
+            upload_staged_local_files,
+        )
 
-                safe_filename = os.path.basename(f.filename or "")
-                upload_path = upload_dir / safe_filename
-                absolute_path = upload_path.absolute()
+        from infrastructure.agentos_identity import ServicePrincipal
 
-                # Save file
-                if await save_upload_file(f, upload_path):
-                    uploaded_filenames.append(safe_filename)
-                    uploaded_file_paths.append(str(absolute_path))
-                    logger.info(f"Successfully saved file: {safe_filename}")
-                else:
-                    errors.append(f"Failed to save file: {f.filename}")
+        return await upload_staged_local_files(file, ServicePrincipal(user_id, uploader_tenant_id), upload_dir)
 
     elif destination == "minio":
         if _is_knowledge_base_upload(folder, index_name):
@@ -284,9 +309,21 @@ async def upload_files_impl(
         actual_folder = resolve_minio_upload_folder(
             folder, user_id, uploader_tenant_id)
 
-        from management.services.knowledge_base.storage import resolve_storage_context
+        from infrastructure.agentos_identity import ServicePrincipal
 
-        storage_context = resolve_storage_context(index_name, uploader_tenant_id)
+        actor = ServicePrincipal(user_id, uploader_tenant_id) if index_name and uploader_tenant_id else None
+        storage_context = await resolve_upload_context(index_name, actor) if actor else None
+        if index_name and _is_knowledge_base_upload(folder, index_name) and storage_context is None:
+            raise ScopeDenied()
+        if lifecycle_file_ids is not None:
+            import re
+
+            if (not storage_context or len(lifecycle_file_ids) != len(file)
+                    or any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value) for value in lifecycle_file_ids)
+                    or len(set(lifecycle_file_ids)) != len(lifecycle_file_ids)):
+                from nexent.storage.errors import InvalidInput
+
+                raise InvalidInput()
         lifecycle_records_by_index = {}
         if storage_context:
             lifecycle_record_indices = []
@@ -299,6 +336,7 @@ async def upload_files_impl(
                     original_filename, prefix=actual_folder)
                 lifecycle_record_indices.append(file_index)
                 lifecycle_record_specs.append({
+                    "file_id": lifecycle_file_ids[file_index] if lifecycle_file_ids is not None else uuid4().hex,
                     "tenant_id": storage_context.tenant_id,
                     "knowledge_id": storage_context.knowledge_id,
                     "index_name": storage_context.index_name,
@@ -316,41 +354,35 @@ async def upload_files_impl(
                 # Lifecycle persistence is a required upload precondition. The
                 # repository creates the whole batch in one transaction; any
                 # database error must stop before MinIO is touched.
-                lifecycle_records = create_file_records(lifecycle_record_specs)
+                from infrastructure.agentos_identity import ServicePrincipal
+
+                lifecycle_records = await admit_knowledge_uploads(
+                    lifecycle_record_specs, actor=actor,
+                )
                 if len(lifecycle_records) != len(lifecycle_record_indices):
                     raise RuntimeError("Lifecycle record batch creation returned an incomplete result")
                 lifecycle_records_by_index = dict(
                     zip(lifecycle_record_indices, lifecycle_records))
         quota_service = None
         if storage_context:
-            from management.services.knowledge_base.quota import QuotaService
+            from management.services.file.upload_quota import UploadQuota
 
             total_file_size = await _get_complete_upload_batch_size(file)
-            quota_service = QuotaService(storage_context.tenant_id, user_id)
+            quota_service = UploadQuota(actor, storage_context)
             try:
-                quota_status = quota_service.check_hard_limit(
-                    total_file_size,
-                    index_name=storage_context.index_name,
-                )
-                if (
-                    getattr(storage_context, "ingroup_permission", None) == "PRIVATE"
-                    and user_id
-                ):
-                    quota_service.check_personal_user_quota(
-                        user_id,
-                        total_file_size,
-                    )
+                quota_status = await quota_service.before(total_file_size)
             except Exception as quota_exc:
                 error_fields = ingestion_error_fields(quota_exc, "QUOTA")
                 for record in lifecycle_records_by_index.values():
-                    transition_file_record(
+                    await update_upload_record(
                         record["file_id"],
                         status="FAILED",
                         stage="QUOTA",
                         **error_fields,
                         error_stage="QUOTA",
-                        failed_at=datetime.utcnow(),
-                        updated_by=user_id,
+                        expected_statuses=("UPLOADING",),
+                        failed_at=datetime.now(timezone.utc).isoformat(),
+                        actor=actor,
                     )
                 raise
 
@@ -365,44 +397,50 @@ async def upload_files_impl(
         successful_lifecycle_records = []
         for file_index, result in enumerate(minio_results):
             record = lifecycle_records_by_index.get(file_index)
-            file_id = result.get("file_id") or (record or {}).get("file_id")
+            file_id = (record or {}).get("file_id")
             if result.get("success"):
-                uploaded_filenames.append(result.get("file_name"))
-                uploaded_file_paths.append(result.get("object_name"))
                 if file_id:
-                    updated_record = transition_file_record(
+                    updated_record = await update_upload_record(
                         file_id,
                         status="UPLOADED",
                         stage="UPLOAD",
                         object_name=result.get("object_name"),
                         file_size=result.get("file_size"),
-                        uploaded_at=datetime.utcnow(),
+                        uploaded_at=datetime.now(timezone.utc).isoformat(),
                         expected_statuses=("UPLOADING",),
-                        updated_by=user_id,
+                        actor=actor,
                     )
                     if updated_record:
                         lifecycle_records_by_index[file_index] = updated_record
                         record = updated_record
+                    elif not record or record.get("status") != "UPLOADED":
+                        errors.append(
+                            f"Failed to upload {result.get('file_name')}: "
+                            "Upload state changed before completion"
+                        )
+                        continue
                     if record and file_id:
                         # ``uploaded_filenames`` only contains successful uploads. Keep
                         # the corresponding lifecycle records in the same success order
                         # so a partial batch cannot update the wrong file name.
                         successful_lifecycle_records.append(record)
+                uploaded_filenames.append(result.get("file_name"))
+                uploaded_file_paths.append(result.get("object_name"))
             else:
                 file_name = result.get('file_name')
                 error_msg = result.get('error', 'Unknown error')
                 errors.append(f"Failed to upload {file_name}: {error_msg}")
-                if file_id:
+                if file_id and not result.get("outcome_unknown"):
                     error_fields = ingestion_error_fields(result, "UPLOAD")
-                    updated_record = transition_file_record(
+                    updated_record = await update_upload_record(
                         file_id,
                         status="FAILED",
                         stage="UPLOAD",
                         **error_fields,
                         error_stage="UPLOAD",
-                        failed_at=datetime.utcnow(),
+                        failed_at=datetime.now(timezone.utc).isoformat(),
                         expected_statuses=("UPLOADING",),
-                        updated_by=user_id,
+                        actor=actor,
                     )
                     if updated_record:
                         lifecycle_records_by_index[file_index] = updated_record
@@ -410,8 +448,13 @@ async def upload_files_impl(
         # Resolve filename conflicts against existing KB documents by renaming (e.g., name -> name_1)
         if index_name:
             try:
-                vdb_core = get_vector_db_core()
-                existing = await ElasticSearchService.list_files(index_name, include_chunks=False, vdb_core=vdb_core)
+                from management.services.knowledge_base.file_listing import (
+                    list_knowledge_files,
+                )
+
+                from infrastructure.agentos_identity import ServicePrincipal
+
+                existing = await list_knowledge_files(index_name, ServicePrincipal(user_id, uploader_tenant_id))
                 existing_files = existing.get(
                     "files", []) if isinstance(existing, dict) else []
                 # list_files merges durable lifecycle rows, including this
@@ -457,11 +500,11 @@ async def upload_files_impl(
                     if not record.get("file_id") or current_filename is None or current_filename == effective_filename:
                         continue
                     try:
-                        updated_record = transition_file_record(
+                        updated_record = await update_upload_record(
                             record["file_id"],
                             original_filename=effective_filename,
                             expected_statuses=("UPLOADED",),
-                            updated_by=user_id,
+                            actor=actor,
                         )
                         if updated_record:
                             record.update(updated_record)
@@ -479,55 +522,30 @@ async def upload_files_impl(
                     f"Failed to resolve filename conflicts for index '{index_name}': {str(e)}")
 
         if storage_context and uploaded_file_paths:
-            from management.services.knowledge_base.storage import (
-                commit_uploaded_object,
+            from management.services.file.object_deletion import (
                 compensate_uploaded_objects,
             )
 
             try:
-                for object_name in uploaded_file_paths:
-                    committed = commit_uploaded_object(
-                        context=storage_context,
-                        object_name=object_name,
-                        created_by=user_id,
-                    )
-                    if committed:
-                        for record in lifecycle_records_by_index.values():
-                            if record.get("object_name") == object_name and committed.get("storage_object_id"):
-                                updated_record = transition_file_record(
-                                    record["file_id"],
-                                    storage_object_id=committed["storage_object_id"],
-                                    expected_statuses=("UPLOADED",),
-                                    updated_by=user_id,
-                                )
-                                if updated_record:
-                                    record.update(updated_record)
-                                break
-                quota_service.invalidate_usage_cache(storage_context.tenant_id)
-                quota_status = quota_service.check_hard_limit_post_write(
-                    0,
-                    index_name=storage_context.index_name,
-                )
+                invalidate_usage_cache(storage_context.tenant_id)
+                quota_status = await quota_service.after()
             except Exception as exc:
                 error_fields = ingestion_error_fields(exc, "STORAGE_COMMIT")
                 for record in lifecycle_records_by_index.values():
                     if record.get("status") in {"UPLOADING", "UPLOADED"}:
-                        transition_file_record(
+                        await update_upload_record(
                             record["file_id"],
                             status="FAILED",
                             stage="STORAGE_COMMIT",
                             **error_fields,
                             error_stage="STORAGE_COMMIT",
-                            failed_at=datetime.utcnow(),
+                            failed_at=datetime.now(timezone.utc).isoformat(),
                             expected_statuses=("UPLOADING", "UPLOADED"),
-                            updated_by=user_id,
+                            actor=actor,
                         )
-                compensate_uploaded_objects(
-                    context=storage_context,
-                    object_names=uploaded_file_paths,
-                    updated_by=user_id,
-                )
-                quota_service.invalidate_usage_cache(storage_context.tenant_id)
+                await compensate_uploaded_objects(storage_context, uploaded_file_paths,
+                    actor)
+                invalidate_usage_cache(storage_context.tenant_id)
                 raise
     else:
         raise Exception("Invalid destination. Must be 'local' or 'minio'.")
@@ -570,22 +588,24 @@ async def upload_to_minio(
             # Read file content
             file_content = await f.read()
 
-            # Convert file content to BytesIO object
-            file_obj = BytesIO(file_content)
-
             # Store original filename before upload
             original_filename = f.filename or ""
 
-            # Upload file
-            upload_kwargs = {
-                "file_obj": file_obj,
-                "file_name": original_filename,
-                "prefix": actual_folder,
-                "file_size": len(file_content),
-            }
-            if lifecycle_record and lifecycle_record.get("object_name"):
-                upload_kwargs["object_name"] = lifecycle_record["object_name"]
-            result = upload_fileobj(**upload_kwargs)
+            if lifecycle_record:
+                content_type = get_content_type(original_filename)
+                await upload_knowledge_source(lifecycle_record, file_content, content_type)
+                result = {
+                    "success": True, "file_name": original_filename,
+                    "object_name": lifecycle_record["object_name"], "file_size": len(file_content),
+                    "content_type": content_type,
+                    "upload_time": datetime.now().isoformat(),  # noqa: DTZ005 - Preserve the existing result format.
+                    "url": f"/{lifecycle_record['bucket_name']}/{lifecycle_record['object_name']}",
+                }
+            else:
+                result = await run_blocking(
+                    "attachment-upload", upload_fileobj, file_obj=BytesIO(file_content), file_name=original_filename,
+                    prefix=actual_folder, file_size=len(file_content), lane="file-upload", owner="management.file",
+                )
 
             # Preserve original filename in result (upload_fileobj uses it for object name generation)
             result["original_file_name"] = original_filename
@@ -596,6 +616,13 @@ async def upload_to_minio(
             await f.seek(0)
             results.append(result)
 
+        except OutcomeUnknown:
+            logger.warning("knowledge_source_upload_outcome_unknown file_id=%s", (lifecycle_record or {}).get("file_id"))
+            results.append({
+                "success": False, "file_name": f.filename, "original_file_name": f.filename,
+                "file_id": (lifecycle_record or {}).get("file_id"), "outcome_unknown": True,
+                "error_code": "SOURCE_UPLOAD_OUTCOME_UNKNOWN", "error": "Source upload requires reconciliation",
+            })
         except Exception as e:
             # Log single file upload failure but continue processing other files
             logger.error(
@@ -611,15 +638,42 @@ async def upload_to_minio(
 
 
 async def get_file_url_impl(object_name: str, expires: int, *, external: bool = False):
-    result = get_file_url(object_name=object_name, expires=expires, external=external)
-    if not result["success"]:
-        # Typed domain exception: the shared northbound registry maps it to
-        # 404 (presigned signing never validates existence, so absence is
-        # indistinguishable from an operational failure here — report the
-        # contract's not-found wording either way).
-        raise NotFoundException(
-            f"File does not exist or cannot be accessed: {result.get('error', 'Unknown error')}")
-    return result
+    if external:
+        result = await run_blocking(
+            "sign-partner-download-url", get_file_url, lane="control-io", owner="config",
+            object_name=object_name, expires=expires, external=True,
+        )
+        if not result["success"]:
+            raise NotFoundException("File does not exist or cannot be accessed: Download link unavailable")
+        return result
+    try:
+        url = issue_download_url(object_name, expires)
+    except InvalidObjectTicket:
+        raise RuntimeError("File does not exist or cannot be accessed: Download link unavailable") from None
+    return {"success": True, "object_name": object_name, "expires_in": expires,
+            "url": url}
+
+
+def _list_attachment_files(prefix: str, limit: int | None) -> list[dict]:
+    context = OperationContext(f'attachment-list-{uuid4().hex}', monotonic() + 5)
+    try:
+        inventory = attachment_inventory_port()
+        try:
+            entries = inventory.first_page(prefix, limit=1000, context=context)
+        finally:
+            inventory.close()
+    except StorageError as error:
+        logger.warning("attachment_list_unavailable operation_id=%s error_type=%s",
+                       context.operation_id, type(error).__name__)
+        return []
+    items = []
+    for entry in entries[:limit] if limit else entries:
+        row = {
+            "key": entry.key, "size": entry.size, "last_modified": entry.last_modified,
+            "content_type": get_content_type(entry.key),
+        }
+        items.append(row)
+    return items
 
 
 async def get_file_stream_raw_impl(object_name: str):
@@ -653,84 +707,12 @@ async def get_file_stream_raw_impl(object_name: str):
     return body, get_content_type(object_name)
 
 
-async def get_file_stream_impl(object_name: str):
-    file_stream = get_file_stream(object_name=object_name)
-    if file_stream is None:
-        # The legacy read helper collapses missing keys and operational errors.
-        # Confirm absence without treating denied/unavailable storage as a 404.
-        if get_file_size_from_minio_strict(object_name) is None:
-            raise NotFoundException("Storage object does not exist")
-        raise Exception("File not found or failed to read from storage")
-    content_type = get_content_type(object_name)
-    return file_stream, content_type
-
-
-async def delete_file_impl(
-    object_name: str,
-    tenant_id: Optional[str] = None,
-    updated_by: Optional[str] = None,
-):
-    """Delete a storage object and reconcile a tenant-owned KB ledger row."""
-    reference = None
-    ledger_record = None
-    if tenant_id:
-        from management.db.knowledge_base.storage_object import get_storage_object
-        from management.services.knowledge_base.storage import resolve_storage_reference
-
-        reference = resolve_storage_reference(object_name)
-        if reference:
-            is_kb_source_path = reference.object_name.startswith((
-                "knowledge_base/",
-                f"{ASSET_OWNER_ATTACHMENTS_PREFIX}/",
-            ))
-            ledger_record = get_storage_object(
-                tenant_id=tenant_id,
-                bucket_name=reference.bucket_name,
-                object_name=reference.object_name,
-            )
-            if is_kb_source_path and ledger_record is None:
-                raise PermissionError(
-                    "The knowledge-base source object is not owned by the caller's tenant"
-                )
-
-    if reference:
-        result = await run_blocking(
-            "delete-storage-file",
-            delete_file,
-            lane="control-io",
-            owner="config",
-            object_name=reference.object_name,
-            bucket=reference.bucket_name,
-        )
-    else:
-        result = await run_blocking(
-            "delete-storage-file",
-            delete_file,
-            object_name=object_name,
-            lane="control-io",
-            owner="config",
-        )
-    if not result["success"]:
-        raise Exception(
-            f"File does not exist or deletion failed: {result.get('error', 'Unknown error')}")
-
-    if ledger_record and reference:
-        from management.services.knowledge_base.storage import release_storage_charge
-
-        release_storage_charge(
-            tenant_id=tenant_id,
-            bucket_name=reference.bucket_name,
-            object_name=reference.object_name,
-            updated_by=updated_by,
-        )
-    return result
 
 
 async def list_files_impl(prefix: str, limit: Optional[int] = None):
-    files = list_files(prefix=prefix)
-    if limit:
-        files = files[:limit]
-    return files
+    return await run_blocking(
+        "attachment-list", _list_attachment_files, prefix, limit, lane="control-io", owner="management.file",
+    )
 
 
 
@@ -741,10 +723,6 @@ async def list_files_impl(prefix: str, limit: Optional[int] = None):
 
 
 
-
-from management.services.model.media import (
-    get_llm_model,
-)
 
 from management.services.file.access import (
     check_file_access,
@@ -752,12 +730,6 @@ from management.services.file.access import (
     validate_s3_url_access,
     validate_urls_access,
 )
-
-from management.services.file.preview import (
-    resolve_preview_file,
-    get_preview_stream,
-    _is_pdf_cache_valid,
-    _convert_office_to_cached_pdf,
-    _conversion_locks,
-    _conversion_locks_guard,
+from management.services.model.media import (
+    get_llm_model,
 )

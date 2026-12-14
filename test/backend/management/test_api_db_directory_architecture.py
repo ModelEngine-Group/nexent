@@ -23,7 +23,7 @@ def test_obsolete_implementation_packages_are_empty(legacy):
     assert not list((BACKEND / legacy).glob("*.py"))
 
 
-@pytest.mark.parametrize("service", ["management", "runtime", "data_process"])
+@pytest.mark.parametrize("service", ["management", "runtime"])
 def test_business_api_modules_are_importable_packages(service):
     api = BACKEND / service / "api"
     assert (api / "__init__.py").is_file()
@@ -36,6 +36,8 @@ def test_business_api_modules_are_importable_packages(service):
         classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
         if path == BACKEND / "runtime/api/exception_handler.py":
             assert classes == {"ExceptionHandlerMiddleware"}
+        elif path == BACKEND / "management/api/file/http.py":
+            assert classes == {"ObjectStreamingResponse"}
         else:
             assert not classes, path
 

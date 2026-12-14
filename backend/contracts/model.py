@@ -8,7 +8,10 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt, model_validator
+from nexent_agentos.settings import (
+    WorkbenchGenerationConfig as WorkbenchGenerationConfig,
+)
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from enum import Enum
 
 
@@ -95,23 +98,6 @@ ProfileKey = tuple[str, str]
 CapabilityProfileLike = Any
 
 
-class WorkbenchGenerationConfig(BaseModel):
-    """Provider-neutral generation settings persisted with the conversation."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    deep_thinking: bool = False
-    thinking_effort: Literal[
-        "auto", "none", "minimal", "low", "medium", "high", "xhigh", "max"
-    ] = "low"
-    reasoning_budget_tokens: Optional[StrictInt] = Field(default=None, ge=0)
-    temperature: Optional[float] = Field(
-        default=None, ge=0, le=2, strict=True, allow_inf_nan=False
-    )
-    top_p: Optional[float] = Field(
-        default=None, ge=0, le=1, strict=True, allow_inf_nan=False
-    )
-    requested_output_tokens: Optional[int] = Field(default=None, gt=0)
 
 
 class CapacitySuggestionMatchKind(str, Enum):

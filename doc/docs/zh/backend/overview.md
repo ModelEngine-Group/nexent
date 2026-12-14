@@ -81,12 +81,15 @@ backend/
 │   └── ...
 ├── consts/                       # 常量定义（const.py 环境变量唯一来源 / model.py）
 ├── prompts/                      # 提示词模板
+├── management/launcher.py
+├── runtime/launcher.py
+├── gateway/launcher.py
+├── ops/launcher.py
+├── mcp/launcher.py
 ├── http/
-│   ├── gateway_service.py
-│   ├── config_service.py
-│   ├── runtime_service.py
-│   ├── data_process_service.py
-│   └── mcp_service.py
+│   ├── client.py
+│   ├── logging.py
+│   └── server/
 └── pyproject.toml                # Python 依赖（uv 管理，uv sync 安装）
 ```
 
@@ -208,7 +211,6 @@ sequenceDiagram
 - **nexent-runtime**: 运行态服务 (端口 5014)
 - **nexent-mcp**: MCP 服务 (SSE 端口 5011，管理 API 端口 5015)
 - **nexent-northbound**: 北向开放 API 服务 (端口 5013)
-- **nexent-data-process**: 数据处理服务 (端口 5012)
 - **nexent-postgresql**: 数据库 (端口 5434)
 - **nexent-elasticsearch**: 搜索引擎 (端口 9210)
 - **nexent-minio**: 对象存储 (端口 9010)
@@ -230,11 +232,11 @@ uv sync --extra data-process --extra test
 在仓库根目录执行以下命令。
 ```bash
 export PYTHONPATH="$PWD/backend"
-python -m backend.http.gateway_service
-python -m backend.http.data_process_service   # 数据处理服务
-python -m backend.http.config_service         # 编辑态服务
-python -m backend.http.runtime_service        # 运行态服务
-python -m backend.http.mcp_service            # MCP服务
+python -m gateway.launcher
+python -m ops.launcher
+python -m management.launcher         # 编辑态服务
+python -m runtime.launcher        # 运行态服务
+python -m backend.mcp.launcher            # MCP服务
 ```
 
 ## 性能和可扩展性

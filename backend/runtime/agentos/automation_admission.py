@@ -52,7 +52,7 @@ from infrastructure.rdb.automation_messages import (
     create_run_message,
 )
 from infrastructure.rdb.conversation_admission_state import read_automation_conversation
-from infrastructure.rdb.model_records import get_model_by_model_id
+from infrastructure.rdb.execution_models import get_model_by_model_id
 
 
 async def prepare_manual_admission(task_id: int, actor: ServicePrincipal) -> AutomationManualAdmission:

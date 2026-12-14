@@ -2,6 +2,7 @@
 
 "use client";
 
+import { knowledgeImageRequest } from "@/lib/knowledgeReference";
 import { getAidpImageMarkerKey, getSourceLabel } from "@/lib/source";
 
 import "@assistant-ui/react-markdown/styles/dot.css";
@@ -357,14 +358,18 @@ const VerifiedMarkdownImage: FC<React.ComponentProps<"img">> = ({
         : undefined);
     if (!image) return null;
     return (
-      <figure className="my-4 overflow-hidden rounded-xl border bg-muted/20">
+      <span
+        role="figure"
+        className="my-4 block overflow-hidden rounded-xl border bg-muted/20"
+      >
         <AuthenticatedImage
           src={image.url}
+          knowledgeReference={knowledgeImageRequest(image)}
           alt={alt || image.title}
           className="max-h-[32rem] w-full cursor-zoom-in object-contain"
           preview
         />
-      </figure>
+      </span>
     );
   }
 
@@ -381,7 +386,10 @@ const VerifiedMarkdownImage: FC<React.ComponentProps<"img">> = ({
     (imageSrc && isLocalStorageObjectUrl(imageSrc) ? imageSrc : undefined);
   if (verifiedImageUrl) {
     return (
-      <figure className="my-4 overflow-hidden rounded-xl border bg-muted/20">
+      <span
+        role="figure"
+        className="my-4 block overflow-hidden rounded-xl border bg-muted/20"
+      >
         <AuthenticatedImage
           src={verifiedImageUrl}
           alt={alt || trustedImage?.title}
@@ -389,7 +397,7 @@ const VerifiedMarkdownImage: FC<React.ComponentProps<"img">> = ({
           preview
           proxy={Boolean(trustedImage)}
         />
-      </figure>
+      </span>
     );
   }
 

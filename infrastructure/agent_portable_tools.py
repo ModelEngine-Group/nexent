@@ -86,6 +86,7 @@ def compile_portable_tool_records(
     records: list[dict], *, agent_id: int, version_no: int, tenant_id: str, user_id: str,
     agent_name: str | None, language: str, tool_params: ToolParamsRequest | dict | None = None,
     runtime_knowledge_tools: list[dict] | None = None, authorized_knowledge_tools: dict | None = None,
+    prepare_knowledge=True,
 ) -> list[ToolConfig]:
     """Compile existing tools without creating model, storage, or vector clients."""
     overrides = _get_agent_tool_overrides(_normalize_tool_params_request(tool_params), agent_name)
@@ -154,7 +155,7 @@ def compile_portable_tool_records(
         if EvaluationAnalysisTool.for_class_name(class_name) is not None:
             if not prepare_analysis_tool(tool, tenant_id):
                 raise ValidationError(f"Unsupported analysis tool configuration: {identifier}")
-        elif class_name == "KnowledgeBaseSearchTool":
+        elif class_name == "KnowledgeBaseSearchTool" and prepare_knowledge:
             paths = (override or {}).get("document_paths") or (overrides.get("knowledge_base_search") or {}).get("document_paths")
             if not prepare_knowledge_search(tool, user_id, tenant_id, paths):
                 raise ValidationError(f"Unsupported knowledge search tool configuration: {identifier}")

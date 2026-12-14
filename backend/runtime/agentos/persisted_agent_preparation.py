@@ -103,7 +103,7 @@ from infrastructure.rdb.agent_snapshot_records import (
 from infrastructure.rdb.agent_tool_records import read_agent_tools
 from infrastructure.rdb.knowledge_search_records import read_knowledge_search_records
 from infrastructure.rdb.model_bindings import get_bound_model
-from infrastructure.rdb.model_records import get_model_by_model_id
+from infrastructure.rdb.execution_models import get_model_by_model_id
 from infrastructure.rdb.skill_execution_records import read_bound_skills
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from infrastructure.workbench_plan import (

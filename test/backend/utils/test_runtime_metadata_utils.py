@@ -182,13 +182,13 @@ def test_ut_be_pass_005_accepts_values_at_the_size_limit():
 def test_ut_be_pass_004_blank_header_key_is_never_allowed():
     # The public validator rejects blank keys earlier; the predicate must stay
     # safe on its own for any future caller.
-    from contracts import runtime_metadata as module
+    from nexent_agentos import runtime_metadata as module
 
     assert module._is_passthrough_header_allowed("   ") is False
 
 
 def test_validate_runtime_metadata_wraps_serialization_failures(monkeypatch):
-    from contracts import runtime_metadata as module
+    from nexent_agentos import runtime_metadata as module
 
     def _raise_type_error(_value):
         raise TypeError("not serializable")

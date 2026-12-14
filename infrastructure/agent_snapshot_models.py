@@ -14,7 +14,7 @@ from infrastructure.agent_model_overrides import (
 )
 from infrastructure.rdb.agent_model_overrides import read_agent_model_overrides
 from infrastructure.rdb.model_bindings import get_bound_model
-from infrastructure.rdb.model_records import get_model_by_model_id, get_model_records
+from infrastructure.rdb.execution_models import get_model_by_model_id, get_model_records
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 from nexent.core.model_service.profiles.runtime_parameters import merge_agent_parameters, merge_runtime_parameters
 

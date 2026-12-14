@@ -53,7 +53,6 @@ global:
   deploymentComponents:
     infrastructure: false
     application: true
-    data-process: true
     terminal: false
     monitoring: false
   portPolicy: "development"
@@ -142,8 +141,6 @@ nexent-gateway:
 nexent-web:
   enabled: true
   replicaCount: 1
-nexent-data-process:
-  enabled: true
 nexent-openssh:
   enabled: false
 nexent-monitoring:

@@ -13,7 +13,7 @@ SPLIT_MODULES = (
         "management.services.file.service", "management.services.file.access",
         "management.services.file.preview", "management.services.file.image_proxy",
         "management.services.file.upload", "management.services.model.media",
-        "infrastructure.office_conversion",
+        "infrastructure.file_processing.conversion",
     ),
     (
         "management.services.permission.identity.session", "management.services.permission.identity.northbound",
@@ -31,14 +31,6 @@ SPLIT_MODULES = (
         "service", "health", "provisioning", "registration", "tools", "common")),
     tuple("management.services.tool." + name for name in (
         "configuration", "discovery", "validation", "common")) + ("management.services.mcp.openapi",),
-    (
-        "management.services.knowledge_base.quota",
-        "management.services.knowledge_base.quota_common",
-        "management.services.knowledge_base.usage",
-        "management.services.configuration.platform.capacity",
-        "management.services.configuration.tenant.quotas",
-        "management.services.configuration.user.quotas",
-    ),
 )
 
 

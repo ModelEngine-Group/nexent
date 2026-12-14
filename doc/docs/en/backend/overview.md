@@ -81,12 +81,15 @@ backend/
 │   └── ...
 ├── consts/                       # Constants definition (const.py is the single source of environment variables / model.py)
 ├── prompts/                      # Prompt templates
+├── management/launcher.py
+├── runtime/launcher.py
+├── gateway/launcher.py
+├── ops/launcher.py
+├── mcp/launcher.py
 ├── http/
-│   ├── gateway_service.py
-│   ├── config_service.py
-│   ├── runtime_service.py
-│   ├── data_process_service.py
-│   └── mcp_service.py
+│   ├── client.py
+│   ├── logging.py
+│   └── server/
 └── pyproject.toml                # Python dependencies (managed with uv; install with uv sync)
 ```
 
@@ -208,7 +211,6 @@ sequenceDiagram
 - **nexent-runtime**: Runtime service (port 5014)
 - **nexent-mcp**: MCP service (SSE port 5011, management API port 5015)
 - **nexent-northbound**: Northbound open API service (port 5013)
-- **nexent-data-process**: Data processing service (port 5012)
 - **nexent-postgresql**: Database (port 5434)
 - **nexent-elasticsearch**: Search engine (port 9210)
 - **nexent-minio**: Object storage (port 9010)
@@ -230,11 +232,11 @@ uv sync --extra data-process --extra test
 Run these commands from the repository root.
 ```bash
 export PYTHONPATH="$PWD/backend"
-python -m backend.http.gateway_service
-python -m backend.http.data_process_service   # Data processing service
-python -m backend.http.config_service         # Config service
-python -m backend.http.runtime_service        # Runtime service
-python -m backend.http.mcp_service            # MCP service
+python -m gateway.launcher
+python -m ops.launcher
+python -m management.launcher         # Config service
+python -m runtime.launcher        # Runtime service
+python -m backend.mcp.launcher            # MCP service
 ```
 
 ## Performance and Scalability

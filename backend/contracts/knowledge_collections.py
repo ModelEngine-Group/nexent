@@ -1,0 +1,30 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Compatibility exports for the AgentOS v1 package."""
+
+from nexent_agentos.knowledge_collections import (
+    CollectionSetup as CollectionSetup,
+    Contract as Contract,
+    KnowledgeCollectionAuthorization as KnowledgeCollectionAuthorization,
+    KnowledgeCollectionDescription as KnowledgeCollectionDescription,
+    KnowledgeCollectionEnsure as KnowledgeCollectionEnsure,
+    KnowledgeCollectionEnsured as KnowledgeCollectionEnsured,
+    KnowledgeCollectionGrant as KnowledgeCollectionGrant,
+    KnowledgeCollectionLookup as KnowledgeCollectionLookup,
+    KnowledgeCollectionMetrics as KnowledgeCollectionMetrics,
+    KnowledgeCollectionStatus as KnowledgeCollectionStatus,
+    KnowledgeCollectionUsage as KnowledgeCollectionUsage,
+    KnowledgeCollectionsAuthorization as KnowledgeCollectionsAuthorization,
+    KnowledgeCollectionsDescribe as KnowledgeCollectionsDescribe,
+    KnowledgeCollectionsDescribed as KnowledgeCollectionsDescribed,
+    KnowledgeCollectionsGrant as KnowledgeCollectionsGrant,
+    KnowledgeCollectionsUsage as KnowledgeCollectionsUsage,
+    KnowledgeCollectionsUsageResult as KnowledgeCollectionsUsageResult,
+    KnowledgeListStatisticsRequest as KnowledgeListStatisticsRequest,
+    KnowledgeSearchAuthorization as KnowledgeSearchAuthorization,
+    KnowledgeUntrackedSourceDelete as KnowledgeUntrackedSourceDelete,
+    KnowledgeUntrackedSourceDeleted as KnowledgeUntrackedSourceDeleted,
+    KnowledgeUsageMetrics as KnowledgeUsageMetrics,
+    KnowledgeVectorMedia as KnowledgeVectorMedia,
+    ModelVersion as ModelVersion,
+    PinnedKnowledgeCollections as PinnedKnowledgeCollections,
+)

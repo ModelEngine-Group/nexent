@@ -1,7 +1,7 @@
 # Nexent operations backend
 
-The operations backend runs in its own process and container using the shared
-backend image. It owns historical trajectory queries, retrieval, administrator
+The operations backend runs in its own process and image. It owns historical
+trajectory queries, retrieval, administrator
 cleanup settings and background summary/statistics maintenance. Runtime retains
 Agent execution, capture identity, file writing and conversation-deletion hooks.
 
@@ -13,13 +13,11 @@ Use the existing Python 3.11 backend environment. From the repository root,
 with both the root and `backend/` on `PYTHONPATH`:
 
 ```shell
-bash deploy/common/start-ops.sh python -m backend.http.ops_service
+bash deploy/common/start-ops.sh python -m ops.launcher
 ```
 
 Compose and Helm use this module command through `start-ops.sh`, which
-initializes Ops storage when monitoring is enabled. Running
-`backend/http/ops_service.py` as a script places its directory first on Python's
-import path, where the shared `logging.py` shadows the standard library.
+initializes Ops storage before launching the service.
 
 The listener binds to `0.0.0.0`; `OPS_PORT` defaults to `5016`. Configuration
 reads remain centralized in `contracts/constants/environment.py`. Set
@@ -435,7 +433,7 @@ uses a per-pod log directory to avoid concurrent rotation.
 
 ## Code boundaries
 
-- `backend/http/ops_service.py`: launcher.
+- `backend/ops/launcher.py`: launcher.
 - `ops/api/`: HTTP routes and application composition.
 - `ops/services/trajectory/`: query parsing, file retrieval and maintenance orchestration.
 - `ops/db/trajectory/`: authorized catalogs, list/statistics SQL and cleanup configuration.

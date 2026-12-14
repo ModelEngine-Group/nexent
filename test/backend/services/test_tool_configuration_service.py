@@ -356,6 +356,7 @@ setattr(sys.modules['nexent.vector_database'], 'elasticsearch_core',
 
 # Mock nexent.storage module and its submodules
 sys.modules['nexent.storage'] = _create_package_mock('nexent.storage')
+sys.modules['nexent.storage'].__path__ = [str(SDK_ROOT / 'nexent' / 'storage')]
 storage_factory_module = types.ModuleType(
     'nexent.storage.storage_client_factory')
 storage_config_module = types.ModuleType('nexent.storage.minio_config')
@@ -2916,424 +2917,6 @@ class TestLoadLastToolConfigImpl:
             await validate_tool_impl(request, "tenant1")
 
 
-class TestValidateLocalToolKnowledgeBaseSearch:
-    """Test cases for _validate_local_tool function with knowledge_base_search tool"""
-
-    @patch_import_context('management.services.tool.configuration.get_knowledge_name_map_by_index_names')
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    @patch_import_context('management.services.tool.configuration.get_embedding_model_by_index_name')
-    @patch_import_context('management.services.tool.configuration.get_vector_db_core')
-    def test_validate_local_tool_knowledge_base_search_success(self, mock_get_vector_db_core, mock_get_embedding_model_by_index_name,
-                                                               mock_signature, mock_get_class, mock_get_knowledge_map):
-        """Test successful knowledge_base_search tool validation with proper dependencies"""
-        # Mock tool class
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "knowledge base search result"
-        mock_tool_class.return_value = mock_tool_instance
-
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature for knowledge_base_search tool
-        mock_sig = Mock()
-        mock_index_names_param = Mock()
-        mock_index_names_param.default = ["default_index"]
-
-        mock_sig.parameters = {
-            'self': Mock(),
-            'index_names': mock_index_names_param,
-            'vdb_core': Mock(),
-            'embedding_model': Mock()
-        }
-        mock_signature.return_value = mock_sig
-
-        # Mock knowledge base dependencies - get_embedding_model_by_index_name returns tuple
-        mock_get_embedding_model_by_index_name.return_value = ("mock_embedding_model", 123, {})
-        mock_vdb_core = Mock()
-        mock_get_vector_db_core.return_value = mock_vdb_core
-
-        # Mock knowledge name map to return empty dict for this test
-        mock_get_knowledge_map.return_value = {}
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            "knowledge_base_search",
-            {"query": "test query"},
-            {"index_names": ["test_index"]},
-            "tenant1",
-            "user1"
-        )
-
-        assert result == "knowledge base search result"
-        mock_get_class.assert_called_once_with("knowledge_base_search")
-
-        # Verify get_embedding_model_by_index_name was called with correct params
-        mock_get_embedding_model_by_index_name.assert_called_once_with("tenant1", "test_index")
-
-        # Embedding model is resolved through get_embedding_model_by_index_name for this path.
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    @patch_import_context('management.services.tool.configuration.get_embedding_model_by_index_name')
-    @patch_import_context('management.services.tool.configuration.get_vector_db_core')
-    @patch_import_context('management.services.tool.configuration.get_knowledge_name_map_by_index_names')
-    def test_validate_local_tool_knowledge_base_search_multimodal(
-            self,
-            mock_get_knowledge_map,
-            mock_get_vector_db_core,
-            mock_get_embedding_model_by_index_name,
-            mock_signature,
-            mock_get_class):
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "knowledge base search result"
-        mock_tool_class.return_value = mock_tool_instance
-        mock_get_class.return_value = mock_tool_class
-
-        mock_sig = Mock()
-        mock_index_names_param = Mock()
-        mock_index_names_param.default = ["default_index"]
-        mock_sig.parameters = {
-            'self': Mock(),
-            'index_names': mock_index_names_param,
-            'vdb_core': Mock(),
-            'embedding_model': Mock()
-        }
-        mock_signature.return_value = mock_sig
-
-        mock_get_embedding_model_by_index_name.return_value = ("mock_embedding_model", 123, {})
-        mock_get_vector_db_core.return_value = Mock()
-        mock_get_knowledge_map.return_value = {}
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            "knowledge_base_search",
-            {"query": "test query"},
-            {"index_names": ["test_index"], "multimodal": True},
-            "tenant1",
-            "user1"
-        )
-
-        assert result == "knowledge base search result"
-        mock_get_embedding_model_by_index_name.assert_called_once_with("tenant1", "test_index")
-
-    @patch_import_context('management.services.tool.configuration.get_knowledge_name_map_by_index_names')
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.get_embedding_model_by_index_name')
-    @patch_import_context('management.services.tool.configuration.get_vector_db_core')
-    def test_validate_local_tool_knowledge_base_search_with_display_name_mapping(
-            self, mock_get_vector_db_core, mock_get_embedding_model_by_index_name, mock_get_class, mock_get_knowledge_map):
-        """Test knowledge_base_search tool with display_name_to_index_map parameter"""
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "mapped knowledge result"
-        mock_tool_class.return_value = mock_tool_instance
-        mock_get_class.return_value = mock_tool_class
-
-        mock_get_embedding_model_by_index_name.return_value = ("mock_embedding_model", 123, {})
-        mock_vdb_core = Mock()
-        mock_get_vector_db_core.return_value = mock_vdb_core
-
-        # Mock the knowledge name map for display_name to index_name mapping
-        mock_get_knowledge_map.return_value = {
-            "test_index_1": "Display Knowledge 1",
-            "test_index_2": "Display Knowledge 2"
-        }
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            "knowledge_base_search",
-            {"query": "test query"},
-            {"index_names": ["test_index_1", "test_index_2"]},
-            "tenant1",
-            "user1"
-        )
-
-        assert result == "mapped knowledge result"
-
-        # Verify tool class was called exactly once
-        assert mock_tool_class.call_count == 1, f"Expected 1 call, got {mock_tool_class.call_count}"
-
-        # Get the actual call arguments
-        actual_call = mock_tool_class.call_args
-        actual_kwargs = actual_call.kwargs if actual_call.kwargs else actual_call[1]
-
-        # Verify each expected parameter
-        assert actual_kwargs.get("index_names") == ["test_index_1", "test_index_2"]
-        assert actual_kwargs.get("vdb_core") == mock_vdb_core
-        assert actual_kwargs.get("embedding_model") == "mock_embedding_model"
-        assert actual_kwargs.get("rerank_model") is None
-        assert actual_kwargs.get("display_name_to_index_map") == {
-            "Display Knowledge 1": "test_index_1",
-            "Display Knowledge 2": "test_index_2"
-        }
-
-        # Verify get_embedding_model_by_index_name was called with first index
-        mock_get_embedding_model_by_index_name.assert_called_once_with("tenant1", "test_index_1")
-
-        # Verify knowledge name map was called with index_names
-        mock_get_knowledge_map.assert_called_once_with(
-            ["test_index_1", "test_index_2"],
-            tenant_id="tenant1",
-        )
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_knowledge_base_search_missing_tenant_id(self, mock_signature, mock_get_class):
-        """Test knowledge_base_search tool validation when tenant_id is missing - should raise exception"""
-        mock_tool_class = Mock()
-        mock_get_class.return_value = mock_tool_class
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        # New implementation requires tenant_id and index_names
-        with pytest.raises(ToolExecutionException,
-                           match="Embedding model is required for knowledge_base_search but index_names or tenant_id is missing"):
-            _validate_local_tool(
-                "knowledge_base_search",
-                {"query": "test query"},
-                {"index_names": ["test_index"]},
-                None,  # Missing tenant_id
-                "user1"
-            )
-
-    @patch_import_context('management.services.tool.configuration.get_knowledge_name_map_by_index_names')
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.get_embedding_model_by_index_name')
-    @patch_import_context('management.services.tool.configuration.get_vector_db_core')
-    def test_validate_local_tool_knowledge_base_search_missing_user_id(self, mock_get_vector_db_core,
-                                                                       mock_get_embedding_model_by_index_name,
-                                                                       mock_get_class, mock_get_knowledge_map):
-        """Test knowledge_base_search tool validation when user_id is missing - should still succeed"""
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "knowledge base search result"
-        mock_tool_class.return_value = mock_tool_instance
-        mock_get_class.return_value = mock_tool_class
-
-        mock_get_embedding_model_by_index_name.return_value = ("mock_embedding_model", 123, {})
-        mock_get_vector_db_core.return_value = Mock()
-        mock_get_knowledge_map.return_value = {}
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        # knowledge_base_search doesn't require user_id in current implementation
-        result = _validate_local_tool(
-            "knowledge_base_search",
-            {"query": "test query"},
-            {"index_names": ["test_index"]},
-            "tenant1",
-            None  # Missing user_id
-        )
-
-        assert result == "knowledge base search result"
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_knowledge_base_search_missing_both_ids(self, mock_signature, mock_get_class):
-        """Test knowledge_base_search tool validation when both tenant_id and user_id are missing - should raise exception"""
-        mock_tool_class = Mock()
-        mock_get_class.return_value = mock_tool_class
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        # New implementation requires tenant_id and index_names
-        with pytest.raises(ToolExecutionException,
-                           match="Embedding model is required for knowledge_base_search but index_names or tenant_id is missing"):
-            _validate_local_tool(
-                "knowledge_base_search",
-                {"query": "test query"},
-                {"index_names": ["test_index"]},
-                None,  # Missing tenant_id
-                None   # Missing user_id
-            )
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_knowledge_base_search_empty_knowledge_list(self, mock_signature, mock_get_class):
-        """Test knowledge_base_search tool validation with empty knowledge list - should raise exception"""
-        # Mock tool class
-        mock_tool_class = Mock()
-        mock_get_class.return_value = mock_tool_class
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        # New implementation requires index_names to be non-empty
-        with pytest.raises(ToolExecutionException,
-                           match="Embedding model is required for knowledge_base_search but index_names or tenant_id is missing"):
-            _validate_local_tool(
-                "knowledge_base_search",
-                {"query": "test query"},
-                {"index_names": []},  # Empty index_names
-                "tenant1",
-                "user1"
-            )
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    @patch_import_context('management.services.tool.configuration.get_embedding_model_by_index_name')
-    @patch_import_context('management.services.tool.configuration.get_vector_db_core')
-    @patch_import_context('management.services.tool.configuration.get_knowledge_name_map_by_index_names')
-    def test_validate_local_tool_knowledge_base_search_execution_error(self, mock_get_knowledge_map,
-                                                                       mock_get_vector_db_core,
-                                                                       mock_get_embedding_model_by_index_name,
-                                                                       mock_signature,
-                                                                       mock_get_class):
-        """Test knowledge_base_search tool validation when execution fails"""
-        # Mock tool class
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.side_effect = Exception(
-            "Knowledge base search failed")
-        mock_tool_class.return_value = mock_tool_instance
-
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature for knowledge_base_search tool
-        mock_sig = Mock()
-        mock_index_names_param = Mock()
-        mock_index_names_param.default = ["default_index"]
-        mock_sig.parameters = {
-            'self': Mock(),
-            'index_names': mock_index_names_param,
-            'vdb_core': Mock(),
-            'embedding_model': Mock()
-        }
-        mock_signature.return_value = mock_sig
-
-        # Mock knowledge base dependencies - get_embedding_model_by_index_name returns tuple
-        mock_get_embedding_model_by_index_name.return_value = ("mock_embedding_model", 123, {})
-        mock_vdb_core = Mock()
-        mock_get_vector_db_core.return_value = mock_vdb_core
-        mock_get_knowledge_map.return_value = {}
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        with pytest.raises(ToolExecutionException,
-                           match="Local tool knowledge_base_search validation failed: Knowledge base search failed"):
-            _validate_local_tool(
-                "knowledge_base_search",
-                {"query": "test query"},
-                {"index_names": ["test_index"]},
-                "tenant1",
-                "user1"
-            )
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    @patch_import_context('management.services.tool.configuration.get_embedding_model_by_index_name')
-    def test_validate_local_tool_knowledge_base_search_no_embedding_model(self, mock_get_embedding_model_by_index_name,
-                                                                          mock_signature, mock_get_class):
-        """Test knowledge_base_search tool validation when embedding model not found - should raise exception"""
-        mock_tool_class = Mock()
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature
-        mock_sig = Mock()
-        mock_sig.parameters = {}
-        mock_signature.return_value = mock_sig
-
-        # Mock get_embedding_model_by_index_name returns None (no embedding model found)
-        mock_get_embedding_model_by_index_name.return_value = (None, None, {})
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        with pytest.raises(ToolExecutionException,
-                           match="No embedding model found for index 'test_index'. Please configure an embedding model for this knowledge base"):
-            _validate_local_tool(
-                "knowledge_base_search",
-                {"query": "test query"},
-                {"index_names": ["test_index"]},
-                "tenant1",
-                "user1"
-            )
-
-        # Verify get_embedding_model_by_index_name was called
-        mock_get_embedding_model_by_index_name.assert_called_once_with("tenant1", "test_index")
-
-    @patch_import_context('management.services.tool.configuration.get_knowledge_name_map_by_index_names')
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    @patch_import_context('management.services.tool.configuration.get_embedding_model_by_index_name')
-    @patch_import_context('management.services.tool.configuration.get_vector_db_core')
-    @patch_import_context('management.services.tool.configuration.get_rerank_model')
-    def test_validate_local_tool_knowledge_base_search_with_rerank(self, mock_get_rerank_model,
-                                                                    mock_get_vector_db_core,
-                                                                    mock_get_embedding_model_by_index_name,
-                                                                    mock_signature,
-                                                                    mock_get_class,
-                                                                    mock_get_knowledge_map):
-        """Test knowledge_base_search tool validation with rerank enabled"""
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "knowledge base search result with rerank"
-        mock_tool_class.return_value = mock_tool_instance
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature
-        mock_sig = Mock()
-        mock_sig.parameters = {}
-        mock_signature.return_value = mock_sig
-
-        # Mock knowledge base dependencies
-        mock_get_embedding_model_by_index_name.return_value = ("mock_embedding_model", 123, {})
-        mock_vdb_core = Mock()
-        mock_get_vector_db_core.return_value = mock_vdb_core
-        mock_get_knowledge_map.return_value = {}
-
-        # Mock rerank model
-        mock_rerank_model = Mock()
-        mock_get_rerank_model.return_value = mock_rerank_model
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            "knowledge_base_search",
-            {"query": "test query"},
-            {"index_names": ["test_index"], "rerank": True, "rerank_model_name": "rerank_model"},
-            "tenant1",
-            "user1"
-        )
-
-        assert result == "knowledge base search result with rerank"
-
-        # Verify rerank model was fetched
-        mock_get_rerank_model.assert_called_once_with(tenant_id="tenant1", model_name="rerank_model")
-
-        # Verify tool class was called with rerank_model
-        call_kwargs = mock_tool_class.call_args.kwargs
-        assert call_kwargs['rerank_model'] == mock_rerank_model
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_knowledge_base_search_missing_index_names_key(self, mock_signature, mock_get_class):
-        """Test knowledge_base_search tool validation when index_names key is missing - should raise exception"""
-        mock_tool_class = Mock()
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature
-        mock_sig = Mock()
-        mock_sig.parameters = {}
-        mock_signature.return_value = mock_sig
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        # instantiation_params doesn't have 'index_names' key - defaults to []
-        with pytest.raises(ToolExecutionException,
-                           match="Embedding model is required for knowledge_base_search but index_names or tenant_id is missing"):
-            _validate_local_tool(
-                "knowledge_base_search",
-                {"query": "test query"},
-                {},  # No index_names key
-                "tenant1",
-                "user1"
-            )
-
-
 class TestValidateLocalToolAnalyzeImage:
     """Test cases for _validate_local_tool with analyze_image tool."""
 
@@ -3784,119 +3367,6 @@ class TestValidateLocalToolRAGFlowSearch:
         assert call_kwargs["highlight"] is False
 
 
-class TestValidateLocalToolAnalyzeTextFile:
-    """Test cases for _validate_local_tool function with analyze_text_file tool"""
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    @patch_import_context('management.services.tool.configuration.get_llm_adapter')
-    @patch_import_context('management.services.tool.configuration.minio_client')
-    @patch_import_context('management.services.tool.configuration.DATA_PROCESS_SERVICE', "http://data-process-service")
-    def test_validate_local_tool_analyze_text_file_success(self, mock_minio_client, mock_get_llm_model,
-                                                           mock_signature, mock_get_class):
-        """Test successful analyze_text_file tool validation with proper dependencies"""
-        # Mock tool class
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "analyze text file result"
-        mock_tool_class.return_value = mock_tool_instance
-
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature for analyze_text_file tool
-        mock_sig = Mock()
-        mock_sig.parameters = {
-            'self': Mock(),
-            'llm_model': Mock(),
-            'storage_client': Mock(),
-            'data_process_service_url': Mock()
-        }
-        mock_signature.return_value = mock_sig
-
-        # Mock dependencies
-        mock_llm_model = Mock()
-        mock_get_llm_model.return_value = mock_llm_model
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            "analyze_text_file",
-            {"input": "test input"},
-            {"param": "config"},
-            "tenant1",
-            "user1"
-        )
-
-        assert result == "analyze text file result"
-        mock_get_class.assert_called_once_with("analyze_text_file")
-
-        # Verify analyze_text_file specific parameters were passed
-        mock_tool_class.assert_called_once()
-        call_kwargs = mock_tool_class.call_args.kwargs
-        assert 'llm_model' in call_kwargs
-        assert 'storage_client' in call_kwargs
-        assert 'data_process_service_url' in call_kwargs
-        assert call_kwargs['data_process_service_url'] == "http://data-process-service"
-        assert 'validate_url_access' in call_kwargs
-        assert callable(call_kwargs['validate_url_access'])
-        mock_tool_instance.forward.assert_called_once_with(input="test input")
-
-        # Verify service calls
-        mock_get_llm_model.assert_called_once_with("tenant1", None, modality="llm_long_context")
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    def test_validate_local_tool_analyze_text_file_missing_tenant_id(self, mock_get_class):
-        """Test analyze_text_file tool validation when tenant_id is missing"""
-        mock_tool_class = Mock()
-        mock_get_class.return_value = mock_tool_class
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        with pytest.raises(ToolExecutionException,
-                           match="Tenant ID and User ID are required for analyze_text_file validation"):
-            _validate_local_tool(
-                "analyze_text_file",
-                {"input": "test input"},
-                {"param": "config"},
-                None,  # Missing tenant_id
-                "user1"
-            )
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    def test_validate_local_tool_analyze_text_file_missing_user_id(self, mock_get_class):
-        """Test analyze_text_file tool validation when user_id is missing"""
-        mock_tool_class = Mock()
-        mock_get_class.return_value = mock_tool_class
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        with pytest.raises(ToolExecutionException,
-                           match="Tenant ID and User ID are required for analyze_text_file validation"):
-            _validate_local_tool(
-                "analyze_text_file",
-                {"input": "test input"},
-                {"param": "config"},
-                "tenant1",
-                None  # Missing user_id
-            )
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    def test_validate_local_tool_analyze_text_file_missing_both_ids(self, mock_get_class):
-        """Test analyze_text_file tool validation when both tenant_id and user_id are missing"""
-        mock_tool_class = Mock()
-        mock_get_class.return_value = mock_tool_class
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        with pytest.raises(ToolExecutionException,
-                           match="Tenant ID and User ID are required for analyze_text_file validation"):
-            _validate_local_tool(
-                "analyze_text_file",
-                {"input": "test input"},
-                {"param": "config"},
-                None,  # Missing tenant_id
-                None   # Missing user_id
-            )
 
 
 class TestGetLlmModel:
@@ -4230,13 +3700,14 @@ class TestGetLocalToolsDescriptionZh:
         assert inputs["limit"]["description_zh"] == "最大结果数"
 
     @patch_import_context('management.services.tool.catalog.get_local_tools_classes')
-    def test_returns_empty_dict_when_no_tools(self, mock_get_classes):
-        """Test that function returns empty dict when no tools available."""
+    def test_keeps_runtime_knowledge_tool_when_no_local_classes(self, mock_get_classes):
+        """The native knowledge tool is declared independently of SDK classes."""
         mock_get_classes.return_value = []
 
         result = self.get_local_tools_description_zh()
 
-        assert result == {}
+        assert set(result) == {"knowledge_base_search"}
+        assert "query" in result["knowledge_base_search"]["inputs"]
 
     @patch_import_context('management.services.tool.catalog.get_local_tools_classes')
     def test_handles_tool_without_description_zh(self, mock_get_classes):
@@ -4299,8 +3770,8 @@ class TestGetLocalToolsDescriptionZhCoverage:
         from management.services.tool.configuration import get_local_tools
         result = get_local_tools()
 
-        assert len(result) == 1
-        tool_info = result[0]
+        assert {tool.name for tool in result} == {"test_tool_zh", "knowledge_base_search"}
+        tool_info = next(tool for tool in result if tool.name == "test_tool_zh")
         assert tool_info.description_zh == "测试工具"
 
         # Check params have description_zh from init_param_descriptions
@@ -4336,8 +3807,9 @@ class TestGetLocalToolsDescriptionZhCoverage:
         from management.services.tool.configuration import get_local_tools
         result = get_local_tools()
 
-        assert len(result) == 1
-        params = result[0].params
+        assert {tool.name for tool in result} == {"test_tool_no_param_zh", "knowledge_base_search"}
+        tool_info = next(tool for tool in result if tool.name == "test_tool_no_param_zh")
+        params = tool_info.params
         param1 = next((p for p in params if p["name"] == "param1"), None)
         assert param1 is not None
         assert param1["description_zh"] is None
@@ -4363,9 +3835,10 @@ class TestGetLocalToolsDescriptionZhCoverage:
         from management.services.tool.configuration import get_local_tools
         result = get_local_tools()
 
-        assert len(result) == 1
+        assert {tool.name for tool in result} == {"test_tool_non_dict", "knowledge_base_search"}
+        tool_info = next(tool for tool in result if tool.name == "test_tool_non_dict")
         import json
-        inputs = json.loads(result[0].inputs)
+        inputs = json.loads(tool_info.inputs)
         assert inputs == {"query": "string"}
 
     @patch_import_context('management.services.tool.configuration.get_local_tools_classes')
@@ -5270,38 +4743,6 @@ class TestValidateLocalToolMonitoring:
         mock_op.assert_called_once_with(
             "tool_validation", display_name="VLM-Model")
 
-    @patch_import_context('management.services.tool.configuration.set_monitoring_operation')
-    @patch_import_context('management.services.tool.configuration.set_monitoring_context')
-    @patch_import_context('management.services.tool.configuration.minio_client')
-    @patch_import_context('management.services.tool.configuration.DATA_PROCESS_SERVICE', "http://svc")
-    @patch_import_context('management.services.tool.configuration.get_llm_adapter')
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_analyze_text_file_sets_monitoring_context(
-            self, mock_signature, mock_get_class, mock_get_llm_model,
-            mock_minio_client, mock_ctx, mock_op):
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "ok"
-        mock_tool_class.return_value = mock_tool_instance
-        mock_get_class.return_value = mock_tool_class
-        mock_llm = Mock(display_name="LLM-Model")
-        mock_get_llm_model.return_value = mock_llm
-        mock_sig = Mock()
-        mock_sig.parameters = {
-            'llm_model': Mock(), 'storage_client': Mock(),
-            'data_process_service_url': Mock(),
-        }
-        mock_signature.return_value = mock_sig
-
-        from management.services.tool.configuration import _validate_local_tool
-        _validate_local_tool(
-            "analyze_text_file", {"input": "text"}, {"param": "c"},
-            "tenant1", "user1")
-
-        mock_ctx.assert_called_once_with(tenant_id="tenant1")
-        mock_op.assert_called_once_with(
-            "tool_validation", display_name="LLM-Model")
 
 
 class TestValidateToolImplBranches:

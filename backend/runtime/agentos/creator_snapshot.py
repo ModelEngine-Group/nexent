@@ -18,7 +18,7 @@ from infrastructure.agent_snapshot_input import build_evaluation_input
 from infrastructure.nl2agent_draft_validation import Nl2AgentDraftSaveError, _parse_nl2agent_card_action_agent_id
 from infrastructure.rdb.creator_access import has_agent_creation_confirmation
 from infrastructure.rdb.model_bindings import get_bound_model
-from infrastructure.rdb.model_records import get_model_by_model_id, get_model_records, get_resolved_model_record
+from infrastructure.rdb.execution_models import get_model_by_model_id, get_model_records, get_resolved_model_record
 from infrastructure.redis.nl2agent_state import ResourceScope
 from runtime.agentos.nl2agent_prompt import bound_resources_context
 

@@ -14,7 +14,6 @@ on:
     paths:
       - 'backend/gateway/**'
       - 'backend/__init__.py'
-      - 'backend/http/gateway_service.py'
       - 'infrastructure/__init__.py'
       - 'infrastructure/rdb/__init__.py'
       - 'infrastructure/rdb/identity.py'
@@ -26,7 +25,6 @@ on:
     paths:
       - 'backend/gateway/**'
       - 'backend/__init__.py'
-      - 'backend/http/gateway_service.py'
       - 'infrastructure/__init__.py'
       - 'infrastructure/rdb/__init__.py'
       - 'infrastructure/rdb/identity.py'
@@ -57,4 +55,4 @@ jobs:
       - name: Verify launcher and identity repository imports
         run: |
           docker run --rm --network none --entrypoint python "$GATEWAY_IMAGE" \
-            -c 'import backend.http.gateway_service; from infrastructure.rdb.identity import IdentityRepository'
+            -c 'import gateway.launcher; from infrastructure.rdb.identity import IdentityRepository'

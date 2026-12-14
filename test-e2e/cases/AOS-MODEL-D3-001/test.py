@@ -12,18 +12,17 @@ from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
-from pydantic import BaseModel
+from pydantic import ValidationError
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
 
-from contracts.agentos import ChatInvocation, ChatMessage, ChatOptions, EmbeddingInvocation, ModelAdministrationOperation
+from contracts.agentos import ChatInvocation, ChatMessage, ChatOptions, EmbeddingInvocation
 from contracts.constants import environment
-from contracts.model_administration import ModelHealthcheck, ModelRegistration, ModelTenantDeactivation
-from contracts.errors.exceptions import RuntimeUpstreamError
+from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from gateway.identity.middleware import GatewayIdentityMiddleware
 from management.clients.agentos import AgentOSClient
-from management.clients.model import embed_query_in_worker, invoke_chat_prompt_in_worker
+from management.clients.model import embed_query_in_worker, invoke_chat_prompt, invoke_chat_prompt_in_worker
 from management.services.memory.extraction import AgentOSMemoryExtractionModel
 from management.services.memory.embedding import embed_memory_text
 from nexent.memory.embedding_model import EmbeddingModelInfo
@@ -34,8 +33,7 @@ from nexent.core.concurrency import (
 from infrastructure.model_adapter import get_adapter_from_config
 from runtime.agentos.middleware import AgentOSMiddleware
 from runtime.agentos.model import create_model_router
-from runtime.agentos.model_administration import create_model_administration_router
-from runtime.model import health, registry
+from management.services.model import commands, health, registry
 from runtime.model.service import ModelService
 
 @contextmanager
@@ -116,7 +114,9 @@ async def test_agentos_model_over_http(monkeypatch, managed_provider_threads):
             "update_time": "2026-11-09T00:00:00",
         }
 
-        def lookup(model_id, tenant_id):
+        def lookup(model_id, actor, *, context):
+            context.remaining()
+            tenant_id = actor.tenant_id
             if tenant_id != "tenant-a":
                 return None
             if model_id == 11:
@@ -161,19 +161,18 @@ async def test_agentos_model_over_http(monkeypatch, managed_provider_threads):
             checked_keys.append(api_key)
             return {"ok": True, "error": None}
 
-        monkeypatch.setattr("runtime.agentos.model_administration.deactivate_tenant_models", retire_tenant)
-        monkeypatch.setattr("infrastructure.rdb.outlets.create_resolved_model_record", insert)
+        monkeypatch.setattr(commands, "retire_models", retire_tenant)
+        monkeypatch.setattr("management.db.model.outlets.create_resolved_model_record", insert)
         monkeypatch.setattr("infrastructure.rdb.outlets.update_model_outlet_connectivity", lambda *args: None)
         monkeypatch.setattr(registry, "get_created_model_ids", created_ids)
         monkeypatch.setattr(registry, "get_models_by_display_name", lambda *args: [])
         monkeypatch.setattr(health, "get_model_by_display_name", load_saved)
-        monkeypatch.setattr("runtime.model.profile_probe.probe_model_profile", probe_saved)
+        monkeypatch.setattr("management.services.model.profile_probe.probe_model_profile", probe_saved)
 
         app = FastAPI(root_path="/api")
         app.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
         app.add_middleware(AgentOSMiddleware)
         app.include_router(create_model_router(ModelService(lookup, get_adapter_from_config)))
-        app.include_router(create_model_administration_router())
 
         with serve(app) as runtime_url:
             agentos = AgentOSClient(runtime_url, lambda **kwargs: httpx.AsyncClient(trust_env=False, **kwargs))
@@ -241,38 +240,26 @@ async def test_agentos_model_over_http(monkeypatch, managed_provider_threads):
             with monkeypatch.context() as memory_patches:
                 await _assert_memory_write_uses_signed_embedding(memory_patches, memory_model)
 
-            registration = ModelRegistration(
-                model_name="new-model", model_type="llm", base_url=record["base_url"], api_key="test-registration-key",
+        # The Runtime HTTP listener is closed. Administration must work independently.
+        with pytest.raises(RuntimeServiceUnavailableError):
+            await invoke_chat_prompt(model_id=11, system_prompt="system", user_prompt="offline",
+                                     user_id="user-a", tenant_id="tenant-a")
+        registration = dict(model_name="new-model", model_type="llm", base_url=record["base_url"],
+                            api_key="test-registration-key")
+        assert await commands.create_model_for_tenant(
+            "user-a", "tenant-a", registration, skip_default_backfill=True,
+        ) == {"auto_configured_defaults": []}
+        assert records[("tenant-a", "new-model")]["created_by"] == "user-a"
+        result = await commands.check_model_connectivity("new-model", "tenant-a", "llm", user_id="user-a")
+        assert result == {"connectivity": True, "model_name": "new-model"}
+        with pytest.raises(LookupError):
+            await commands.check_model_connectivity("new-model", "tenant-b", "llm", user_id="user-b")
+        with pytest.raises(ValidationError):
+            await commands.create_model_for_tenant(
+                "user-b", "tenant-b", {**registration, "tenant_id": "tenant-a"},
             )
-            assert await agentos.model_command(
-                ModelAdministrationOperation.REGISTER, registration, "user-a", "tenant-a",
-            ) == [12]
-            assert records[("tenant-a", "new-model")]["created_by"] == "user-a"
-            request = ModelHealthcheck(display_name="new-model", model_type="llm")
-            result = await agentos.model_command(
-                ModelAdministrationOperation.HEALTHCHECK, request, "user-a", "tenant-a",
-            )
-            assert result == {"connectivity": True, "model_name": "new-model"}
-            with pytest.raises(RuntimeUpstreamError) as failure:
-                await agentos.model_command(ModelAdministrationOperation.HEALTHCHECK, request, "user-b", "tenant-b")
-            assert failure.value.status_code == 404
-
-            class ForgedRegistration(BaseModel):
-                model_name: str = "forged"
-                model_type: str = "llm"
-                tenant_id: str = "tenant-a"
-
-            with pytest.raises(RuntimeUpstreamError) as failure:
-                await agentos.model_command(
-                    ModelAdministrationOperation.REGISTER, ForgedRegistration(), "user-b", "tenant-b",
-                )
-            assert failure.value.status_code == 422
-
-            cleanup = ModelTenantDeactivation()
-            for expected in (1, 0):
-                assert await agentos.model_command(
-                    ModelAdministrationOperation.DEACTIVATE_TENANT, cleanup, "user-a", "tenant-a",
-                ) == expected
+        for expected in (1, 0):
+            assert await commands.deactivate_tenant_models("user-a", "tenant-a") == expected
 
     assert set(records) == {("tenant-a", "new-model"), ("tenant-b", "other-model")}
     assert retired == {("tenant-a", "new-model")}

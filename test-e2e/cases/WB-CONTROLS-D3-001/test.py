@@ -17,7 +17,7 @@ from infrastructure.rdb import workbench_skill_records
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
 from infrastructure.skill_execution import capture_skill_files
 from management.services.agent import workbench
-from management.services.agent.preparation.evaluation_snapshot import _export_resource
+from infrastructure.agent_snapshot import _export_resource
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
 from runtime.agentos import prepared_evaluation, prepared_skills

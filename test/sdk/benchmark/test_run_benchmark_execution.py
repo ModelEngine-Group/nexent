@@ -520,7 +520,7 @@ sub_agents: []
     monkeypatch.setattr(
         agent_runner,
         "build_tools_from_yaml",
-        lambda tools_yaml: [configured_tool],
+        lambda tools_yaml, *, text_cleanser: [configured_tool] if callable(text_cleanser) else [],
     )
     monkeypatch.setattr(
         agent_runner,

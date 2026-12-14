@@ -9,13 +9,7 @@ import logging
 from http import HTTPStatus
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Path, Query
-from fastapi.responses import JSONResponse
-
 from contracts.constants.constants import (
-    ASSET_OWNER_TENANT_ID,
-    PERSONAL_KB_CAPACITY_MANAGE_PERMISSION,
-    PERSONAL_KB_CAPACITY_READ_PERMISSION,
     QUOTA_PAYLOAD_DESCRIPTION,
     TARGET_TENANT_ID_DESCRIPTION,
 )
@@ -24,17 +18,40 @@ from contracts.errors.exceptions import (
     PlatformQuotaConflictError,
     TokenExpiredError,
 )
-from contracts.roles import has_any_role, roles_from_record
-from management.services.permission.identity.session import authenticate, get_current_user_id
-from management.services.knowledge_base.quota_formatting import bytes_to_readable
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.services.permission.identity.session import authenticate, get_current_user_id
-from permissions.depends import require
+from contracts.roles import has_any_role
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Path, Query
+from fastapi.responses import JSONResponse
+from management.services.knowledge_base.inventory import (
+    knowledge_listing_operation,
+    list_knowledge_indices,
+)
+from management.services.knowledge_base.personal_capacity import personal_self_capacity
+from management.services.knowledge_base.personal_capacity_access import (
+    PersonalQuotaDenied,
+)
+from management.services.knowledge_base.personal_capacity_management import (
+    personal_capacity_operation,
+)
+from management.services.knowledge_base.personal_quota_configuration import (
+    InvalidPersonalQuotaPayload,
+    personal_quota_configuration,
+)
+from management.services.knowledge_base.platform_quota import PlatformQuotaOverview
+from management.services.knowledge_base.quota_read import read_tenant_quota
+from management.services.knowledge_base.quota_usage import TenantQuotaUsage
+from management.services.knowledge_base.quota_write import (
+    InvalidQuotaWarning,
+    QuotaWriteDenied,
+    write_quota,
+)
+from management.services.permission.identity.session import (
+    authenticate,
+    get_current_user_id,
+)
+from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 from permissions.models import CurrentUser
-from permissions.tenant_scope import resolve_personal_target_tenant
-from management.services.knowledge_base.quota import QuotaService
-from management.services.knowledge_base.quota_formatting import bytes_to_readable
-from management.services.knowledge_base.service import ElasticSearchService, get_vector_db_core
+
+from infrastructure.agentos_identity import ServicePrincipal
 
 logger = logging.getLogger(__name__)
 
@@ -59,54 +76,9 @@ def _platform_quota_conflict_response(exc: PlatformQuotaConflictError) -> JSONRe
 # ── Role Helpers ────────────────────────────────────────────────────────
 
 
-def _get_user_role(authorization: Optional[str]) -> str:
-    """Extract user role from the authorization token."""
-    if not authorization:
-        return "USER"
-    try:
-        user_id, _ = get_current_user_id(authorization)
-        user_info = get_user_tenant_by_user_id(user_id)
-        return roles_from_record(user_info)
-    except Exception:
-        return "USER"
-
-
-def _require_admin_or_su(authorization: Optional[str]) -> str:
-    """Require ADMIN, SU, or ASSET_OWNER role. Returns the role string."""
-    role = _get_user_role(authorization)
-    if not has_any_role(role, {'SU','ADMIN','ASSET_OWNER'}):
-        raise HTTPException(
-            status_code=HTTPStatus.FORBIDDEN,
-            detail="This operation requires ADMIN, SU, or ASSET_OWNER role",
-        )
-    return role
-
-
-def _require_platform_quota_manager(authorization: Optional[str]) -> str:
-    """Require a role that can manage platform-level quotas."""
-    role = _get_user_role(authorization)
-    if not has_any_role(role, {'SU','ASSET_OWNER'}):
-        raise HTTPException(
-            status_code=HTTPStatus.FORBIDDEN,
-            detail="This operation requires SU or ASSET_OWNER role",
-        )
-    return role
-
-
-def _get_manageable_index_names(tenant_id: str, user_id: str) -> set[str]:
-    """Return KB index names the current user can manage."""
-
-    result = ElasticSearchService.list_indices(
-        pattern="*",
-        include_stats=False,
-        target_tenant_id=tenant_id,
-        user_id=user_id,
-        vdb_core=get_vector_db_core(),
-    )
-    if not isinstance(result, dict):
-        return set()
-    permissions = result.get("index_permissions", {})
-    return {index_name for index_name, permission in permissions.items() if permission in ("EDIT", "CREATOR")}
+async def _get_manageable_index_names(tenant_id, user_id, actor_tenant_id, *, context):
+    result = await list_knowledge_indices(ServicePrincipal(user_id, actor_tenant_id), tenant_id, context=context)
+    return {name for name, permission in result.get('index_permissions', {}).items() if permission in ('EDIT', 'CREATOR')}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -115,7 +87,7 @@ def _get_manageable_index_names(tenant_id: str, user_id: str) -> set[str]:
 
 
 @tenant_quota_router.get("/{tenant_id}/quota")
-def get_tenant_quota(
+async def get_tenant_quota(
     tenant_id: str = Path(..., description="Tenant ID"),
     authorization: Optional[str] = Header(None),
 ):
@@ -125,42 +97,33 @@ def get_tenant_quota(
     """
     try:
         user_id, auth_tenant_id = get_current_user_id(authorization)
-        # Use auth tenant_id if accessing own tenant; SU can see any
-        role = _get_user_role(authorization)
-        if not has_any_role(role, {'SU','ASSET_OWNER'}) and tenant_id != auth_tenant_id:
-            raise HTTPException(
-                status_code=HTTPStatus.FORBIDDEN,
-                detail="Cannot access quota config for another tenant",
-            )
-
-        service = QuotaService(tenant_id, user_id)
-        hard_limit = service.get_hard_limit()
-        warning_config = service.get_warning_config()
-        summary = service.get_quota_summary()
+        result = await read_tenant_quota(tenant_id, ServicePrincipal(user_id, auth_tenant_id))
 
         return JSONResponse(
             status_code=HTTPStatus.OK,
-            content={
-                **hard_limit,
-                **warning_config,
-                "summary": summary,
-            },
+            content=result,
         )
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN,
+                            detail="Cannot access quota config for another tenant") from exc
     except HTTPException:
         raise
     except TokenExpiredError as exc:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                            detail=f"Error getting quota config: {exc}") from None
     except Exception as exc:
         logger.exception("Error getting tenant quota for %s", tenant_id)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error getting quota config: {str(exc)}",
+            detail=f"Error getting quota config: {exc!s}",
         )
 
 
 @tenant_quota_router.put("/{tenant_id}/quota")
-def update_tenant_quota(
+async def update_tenant_quota(
     tenant_id: str = Path(..., description="Tenant ID"),
     payload: Dict[str, Any] = Body(..., description="Quota config payload"),
     authorization: Optional[str] = Header(None),
@@ -172,73 +135,17 @@ def update_tenant_quota(
     """
     try:
         user_id, auth_tenant_id = get_current_user_id(authorization)
-        role = _require_admin_or_su(authorization)
-
-        # Non-SU users can only modify their own tenant
-        if not has_any_role(role, {'SU','ASSET_OWNER'}) and tenant_id != auth_tenant_id:
-            raise HTTPException(
-                status_code=HTTPStatus.FORBIDDEN,
-                detail="Cannot modify quota config for another tenant",
-            )
-
-        service = QuotaService(tenant_id, user_id)
-
-        # Apply hard limit
-        hard_limit_gb = payload.get("hard_limit_gb")
-        hard_limit_mb = payload.get("hard_limit_mb")
-
-        if hard_limit_gb is not None or hard_limit_mb is not None:
-            # Check if hard limit is editable (task 9.6)
-            hard_limit_info = service.get_hard_limit()
-            if not hard_limit_info.get("hard_limit_editable", True):
-                # Only allow SU to modify SU-set limits
-                if not has_any_role(role, {'SU','ASSET_OWNER'}):
-                    raise HTTPException(
-                        status_code=HTTPStatus.FORBIDDEN,
-                        detail="Tenant hard quota is managed by the platform administrator",
-                    )
-
-            # SU sets tenant hard limit → mark as non-editable for tenant admin
-            if has_any_role(role, {'SU','ASSET_OWNER'}):
-                QuotaService.set_tenant_hard_limit(
-                    tenant_id,
-                    limit_gb=hard_limit_gb,
-                    limit_mb=hard_limit_mb,
-                    su_user_id=user_id,
-                )
-            else:
-                service.set_hard_limit(
-                    limit_gb=hard_limit_gb,
-                    limit_mb=hard_limit_mb,
-                )
-
-        # Apply warning config
-        warning_enabled = payload.get("warning_enabled")
-        warning_pct = payload.get("warning_threshold_pct")
-        critical_pct = payload.get("critical_threshold_pct")
-
-        if any(v is not None for v in [warning_enabled, warning_pct, critical_pct]):
-            try:
-                service.set_warning_config(
-                    enabled=warning_enabled,
-                    warning_pct=warning_pct,
-                    critical_pct=critical_pct,
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
-
-        # Return updated config
-        updated_hard_limit = service.get_hard_limit()
-        updated_warning = service.get_warning_config()
+        result = await write_quota('update', tenant_id, ServicePrincipal(user_id, auth_tenant_id), payload)
 
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content={
-                **updated_hard_limit,
-                **updated_warning,
+                **result,
                 "message": "Quota configuration updated successfully",
             },
         )
+    except InvalidQuotaWarning as exc:
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc)) from exc
     except PlatformQuotaConflictError as exc:
         return _platform_quota_conflict_response(exc)
     except HTTPException:
@@ -246,16 +153,26 @@ def update_tenant_quota(
     except TokenExpiredError as exc:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
+    except QuotaWriteDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="This operation requires current authorized membership") from exc
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+            detail=f"Error updating quota config: {exc!s}",
+        )
+
     except Exception as exc:
         logger.exception("Error updating tenant quota for %s", tenant_id)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error updating quota config: {str(exc)}",
+            detail=f"Error updating quota config: {exc!s}",
         )
 
 
 @tenant_quota_router.delete("/{tenant_id}/quota")
-def delete_tenant_quota(
+async def delete_tenant_quota(
     tenant_id: str = Path(..., description="Tenant ID"),
     authorization: Optional[str] = Header(None),
 ):
@@ -265,16 +182,7 @@ def delete_tenant_quota(
     """
     try:
         user_id, auth_tenant_id = get_current_user_id(authorization)
-        role = _require_admin_or_su(authorization)
-
-        if not has_any_role(role, {'SU','ASSET_OWNER'}) and tenant_id != auth_tenant_id:
-            raise HTTPException(
-                status_code=HTTPStatus.FORBIDDEN,
-                detail="Cannot modify quota config for another tenant",
-            )
-
-        service = QuotaService(tenant_id, user_id)
-        service.delete_hard_limit()
+        await write_quota('remove', tenant_id, ServicePrincipal(user_id, auth_tenant_id), {})
 
         return JSONResponse(
             status_code=HTTPStatus.OK,
@@ -287,16 +195,26 @@ def delete_tenant_quota(
     except TokenExpiredError as exc:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
+    except QuotaWriteDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="This operation requires current authorized membership") from exc
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+            detail=f"Error deleting quota config: {exc!s}",
+        )
+
     except Exception as exc:
         logger.exception("Error deleting tenant quota for %s", tenant_id)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error deleting quota config: {str(exc)}",
+            detail=f"Error deleting quota config: {exc!s}",
         )
 
 
 @tenant_quota_router.get("/{tenant_id}/quota/usage")
-def get_tenant_quota_usage(
+async def get_tenant_quota_usage(
     tenant_id: str = Path(..., description="Tenant ID"),
     force_refresh: bool = Query(False, description="Bypass cache and recompute usage"),
     detail: bool = Query(False, description="Include per-KB breakdown"),
@@ -306,24 +224,22 @@ def get_tenant_quota_usage(
     Get tenant storage usage with optional per-KB breakdown.
     Accessible to any authenticated tenant user.
     """
+    auth_tenant_id = None
     try:
         user_id, auth_tenant_id = get_current_user_id(authorization)
-        role = _get_user_role(authorization)
-        if not has_any_role(role, {'SU','ASSET_OWNER'}) and tenant_id != auth_tenant_id:
-            raise HTTPException(
-                status_code=HTTPStatus.FORBIDDEN,
-                detail="Cannot access usage data for another tenant",
-            )
-
-        service = QuotaService(tenant_id, user_id)
-        usage = service.get_usage(force_refresh=force_refresh, detail=detail)
-        if detail and has_any_role(role, {'USER','DEV'}):
-            manageable_index_names = _get_manageable_index_names(tenant_id, user_id)
-            usage["breakdown"] = [
-                item for item in usage.get("breakdown", []) if item.get("index_name") in manageable_index_names
-            ]
-
-        return JSONResponse(status_code=HTTPStatus.OK, content=usage)
+        async with knowledge_listing_operation() as context:
+            role, usage = await TenantQuotaUsage().read(tenant_id, ServicePrincipal(user_id, auth_tenant_id),
+                force_refresh=force_refresh, detail=detail, context=context)
+            if detail and has_any_role(role, {'USER','DEV'}):
+                manageable_index_names = await _get_manageable_index_names(tenant_id, user_id, auth_tenant_id, context=context)
+                usage['breakdown'] = [item for item in usage.get('breakdown', []) if item.get('index_name') in manageable_index_names]
+            return JSONResponse(status_code=HTTPStatus.OK, content=usage)
+    except ScopeDenied as exc:
+        message = ("Cannot access usage data for another tenant" if auth_tenant_id is not None and tenant_id != auth_tenant_id
+                   else "No permission to list knowledge bases")
+        raise HTTPException(status_code=403, detail=message) from exc
+    except (TimeoutError, DeadlineExceeded):
+        return JSONResponse(status_code=504, content={"message": "Knowledge base list timed out"})
     except HTTPException:
         raise
     except TokenExpiredError as exc:
@@ -333,7 +249,7 @@ def get_tenant_quota_usage(
         logger.exception("Error getting usage for tenant %s", tenant_id)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error getting usage data: {str(exc)}",
+            detail=f"Error getting usage data: {exc!s}",
         )
 
 
@@ -343,7 +259,7 @@ def get_tenant_quota_usage(
 
 
 @platform_quota_router.get("/overview")
-def get_platform_overview(
+async def get_platform_overview(
     authorization: Optional[str] = Header(None),
 ):
     """
@@ -351,26 +267,31 @@ def get_platform_overview(
     Restricted to SU and ASSET_OWNER roles.
     """
     try:
-        _require_platform_quota_manager(authorization)
-        user_id, _ = get_current_user_id(authorization)
-
-        overview = QuotaService.get_platform_overview(ASSET_OWNER_TENANT_ID)
+        user_id, tenant_id = get_current_user_id(authorization)
+        async with knowledge_listing_operation() as context:
+            overview = await PlatformQuotaOverview().read(ServicePrincipal(user_id, tenant_id), context=context)
         return JSONResponse(status_code=HTTPStatus.OK, content=overview)
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN,
+                            detail="This operation requires SU or ASSET_OWNER role") from exc
+    except (TimeoutError, DeadlineExceeded):
+        return JSONResponse(status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                            content={"message": "Error getting platform overview: operation timed out"})
     except HTTPException:
         raise
     except TokenExpiredError as exc:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
-    except Exception as exc:
+    except Exception:
         logger.exception("Error getting platform overview")
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error getting platform overview: {str(exc)}",
+            detail="Error getting platform overview",
         )
 
 
 @platform_quota_router.put("/capacity")
-def set_platform_capacity(
+async def set_platform_capacity(
     payload: Dict[str, Any] = Body(..., description="Capacity payload"),
     authorization: Optional[str] = Header(None),
 ):
@@ -379,11 +300,8 @@ def set_platform_capacity(
     Restricted to SU and ASSET_OWNER roles.
     """
     try:
-        _require_platform_quota_manager(authorization)
-        user_id, _ = get_current_user_id(authorization)
-
-        capacity_gb = payload.get("capacity_gb")
-        result = QuotaService.set_platform_capacity(capacity_gb, ASSET_OWNER_TENANT_ID, user_id)
+        user_id, auth_tenant_id = get_current_user_id(authorization)
+        result = await write_quota('capacity', None, ServicePrincipal(user_id, auth_tenant_id), payload)
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content={**result, "message": "Platform capacity updated successfully"},
@@ -395,16 +313,26 @@ def set_platform_capacity(
     except TokenExpiredError as exc:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
+    except QuotaWriteDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="This operation requires current authorized membership") from exc
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+            detail=f"Error setting platform capacity: {exc!s}",
+        )
+
     except Exception as exc:
         logger.exception("Error setting platform capacity")
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error setting platform capacity: {str(exc)}",
+            detail=f"Error setting platform capacity: {exc!s}",
         )
 
 
 @platform_quota_router.delete("/capacity")
-def delete_platform_capacity(
+async def delete_platform_capacity(
     authorization: Optional[str] = Header(None),
 ):
     """
@@ -412,10 +340,8 @@ def delete_platform_capacity(
     Restricted to SU and ASSET_OWNER roles.
     """
     try:
-        _require_platform_quota_manager(authorization)
-        user_id, _ = get_current_user_id(authorization)
-
-        QuotaService.set_platform_capacity(None, ASSET_OWNER_TENANT_ID, user_id)
+        user_id, auth_tenant_id = get_current_user_id(authorization)
+        await write_quota('capacity', None, ServicePrincipal(user_id, auth_tenant_id), {})
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content={"message": "Platform capacity removed successfully"},
@@ -425,16 +351,26 @@ def delete_platform_capacity(
     except TokenExpiredError as exc:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
+    except QuotaWriteDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="This operation requires current authorized membership") from exc
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+            detail=f"Error deleting platform capacity: {exc!s}",
+        )
+
     except Exception as exc:
         logger.exception("Error deleting platform capacity")
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error deleting platform capacity: {str(exc)}",
+            detail=f"Error deleting platform capacity: {exc!s}",
         )
 
 
 @platform_quota_router.put("/tenants/{tenant_id}")
-def set_tenant_hard_quota(
+async def set_tenant_hard_quota(
     tenant_id: str = Path(..., description="Target tenant ID"),
     payload: Dict[str, Any] = Body(..., description="Quota payload"),
     authorization: Optional[str] = Header(None),
@@ -444,17 +380,8 @@ def set_tenant_hard_quota(
     Restricted to SU and ASSET_OWNER roles.
     """
     try:
-        _require_platform_quota_manager(authorization)
-        user_id, _ = get_current_user_id(authorization)
-
-        hard_limit_gb = payload.get("hard_limit_gb")
-        hard_limit_mb = payload.get("hard_limit_mb")
-        result = QuotaService.set_tenant_hard_limit(
-            tenant_id,
-            limit_gb=hard_limit_gb,
-            limit_mb=hard_limit_mb,
-            su_user_id=user_id,
-        )
+        user_id, auth_tenant_id = get_current_user_id(authorization)
+        result = await write_quota('hard', tenant_id, ServicePrincipal(user_id, auth_tenant_id), payload)
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content={
@@ -470,16 +397,26 @@ def set_tenant_hard_quota(
     except TokenExpiredError as exc:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
+    except QuotaWriteDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="This operation requires current authorized membership") from exc
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+            detail=f"Error setting tenant hard quota: {exc!s}",
+        )
+
     except Exception as exc:
         logger.exception("Error setting tenant hard quota for %s", tenant_id)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error setting tenant hard quota: {str(exc)}",
+            detail=f"Error setting tenant hard quota: {exc!s}",
         )
 
 
 @platform_quota_router.delete("/tenants/{tenant_id}")
-def delete_tenant_hard_quota(
+async def delete_tenant_hard_quota(
     tenant_id: str = Path(..., description="Target tenant ID"),
     authorization: Optional[str] = Header(None),
 ):
@@ -488,10 +425,8 @@ def delete_tenant_hard_quota(
     Restricted to SU and ASSET_OWNER roles.
     """
     try:
-        _require_platform_quota_manager(authorization)
-        user_id, _ = get_current_user_id(authorization)
-
-        QuotaService.delete_tenant_hard_limit(tenant_id, user_id)
+        user_id, auth_tenant_id = get_current_user_id(authorization)
+        await write_quota('remove-platform', tenant_id, ServicePrincipal(user_id, auth_tenant_id), {})
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content={
@@ -504,11 +439,24 @@ def delete_tenant_hard_quota(
     except TokenExpiredError as exc:
         logger.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
+    except QuotaWriteDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="This operation requires current authorized membership") from exc
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+            detail=f"Error deleting tenant hard quota: {exc!s}",
+        )
+
+
+# Personal KB capacity endpoints
+
     except Exception as exc:
         logger.exception("Error deleting tenant hard quota for %s", tenant_id)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error deleting tenant hard quota: {str(exc)}",
+            detail=f"Error deleting tenant hard quota: {exc!s}",
         )
 
 
@@ -516,29 +464,33 @@ def delete_tenant_hard_quota(
 
 
 @personal_quota_router.get("/me")
-def get_personal_self_capacity(
+async def get_personal_self_capacity(
     current_user: CurrentUser = Depends(authenticate),
 ):
     """Return the current user's own personal KB capacity."""
     try:
-        service = QuotaService(current_user.tenant_id, current_user.user_id)
-        data = service.get_personal_self_capacity(current_user.user_id)
+        data = await personal_self_capacity(ServicePrincipal(current_user.user_id, current_user.tenant_id))
         return JSONResponse(status_code=HTTPStatus.OK, content=data)
     except AppException:
         raise
     except HTTPException:
         raise
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Cannot access personal KB capacity") from exc
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                            detail=f"Error getting personal KB capacity: {exc!s}") from None
     except Exception as exc:
         logger.exception("Error getting current user's personal KB capacity")
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error getting personal KB capacity: {str(exc)}",
+            detail=f"Error getting personal KB capacity: {exc!s}",
         )
 
 
 @personal_quota_router.get("/users")
-def list_personal_capacity_users(
-    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_READ_PERMISSION, alternative="resource.inventory:read")),
+async def list_personal_capacity_users(
+    current_user: CurrentUser = Depends(authenticate),
     tenant_id: Optional[str] = Query(None, description=TARGET_TENANT_ID_DESCRIPTION),
     page: int = Query(1, ge=1, description="Page number starting from 1"),
     page_size: int = Query(20, ge=1, le=100, description="Page size from 1 to 100"),
@@ -551,120 +503,96 @@ def list_personal_capacity_users(
 ):
     """List personal KB storage aggregated by user."""
     try:
-        if sort_by not in {
-            "user_name",
-            "kb_count",
-            "total_bytes",
-            "quota_limit_bytes",
-            "usage_rate",
-        }:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail=("sort_by must be one of user_name, kb_count, total_bytes, quota_limit_bytes, usage_rate"),
-            )
-        if sort_order.lower() not in {"asc", "desc"}:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail="sort_order must be asc or desc",
-            )
-        target_tenant_id = resolve_personal_target_tenant(current_user, tenant_id)
-        service = QuotaService(target_tenant_id, current_user.user_id)
-        data = service.list_personal_capacity_users(
-            page=page,
-            page_size=page_size,
-            sort_by=sort_by,
-            sort_order=sort_order,
-            keyword=keyword,
-        )
+        target_tenant_id = tenant_id or current_user.tenant_id
+        actor = ServicePrincipal(current_user.user_id, current_user.tenant_id)
+        data = await personal_capacity_operation('users', target_tenant_id, actor, options={
+            "page": page, "page_size": page_size, "sort_by": sort_by, "sort_order": sort_order, "keyword": keyword})
         return JSONResponse(status_code=HTTPStatus.OK, content=data)
     except HTTPException:
         raise
     except AppException:
         raise
+    except PersonalQuotaDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Cannot access personal KB capacity") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc)) from exc
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Error listing personal KB capacity: {exc!s}") from None
     except Exception as exc:
-        logger.exception("Error listing personal KB capacity users")
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error listing personal KB capacity: {str(exc)}",
-        )
-
+        logger.exception("Error listing personal KB capacity")
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Error listing personal KB capacity: {exc!s}")
 
 @personal_quota_router.get("/users/{user_id}/kbs")
-def get_personal_capacity_kbs(
+async def get_personal_capacity_kbs(
     user_id: str = Path(..., description="User ID"),
-    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_READ_PERMISSION, alternative="resource.inventory:read")),
+    current_user: CurrentUser = Depends(authenticate),
     tenant_id: Optional[str] = Query(None, description=TARGET_TENANT_ID_DESCRIPTION),
     page: int = Query(1, ge=1, description="Page number starting from 1"),
     page_size: int = Query(20, ge=1, le=100, description="Page size from 1 to 100"),
 ):
     """List a user's personal KB records with storage details."""
     try:
-        target_tenant_id = resolve_personal_target_tenant(current_user, tenant_id)
-        service = QuotaService(target_tenant_id, current_user.user_id)
-        data = service.get_personal_kb_details(
-            user_id,
-            page=page,
-            page_size=page_size,
-        )
+        target_tenant_id = tenant_id or current_user.tenant_id
+        actor = ServicePrincipal(current_user.user_id, current_user.tenant_id)
+        data = await personal_capacity_operation('details', target_tenant_id, actor, subject=user_id,
+            options={"page": page, "page_size": page_size})
         return JSONResponse(status_code=HTTPStatus.OK, content=data)
     except HTTPException:
         raise
     except AppException:
         raise
+    except PersonalQuotaDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Cannot access personal KB capacity") from exc
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Error getting personal KB details: {exc!s}") from None
     except Exception as exc:
-        logger.exception("Error getting personal KB details for user %s", user_id)
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error getting personal KB details: {str(exc)}",
-        )
-
+        logger.exception("Error getting personal KB details")
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Error getting personal KB details: {exc!s}")
 
 @personal_quota_router.get("/summary")
-def get_personal_capacity_summary(
-    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_READ_PERMISSION, alternative="resource.inventory:read")),
+async def get_personal_capacity_summary(
+    current_user: CurrentUser = Depends(authenticate),
     tenant_id: Optional[str] = Query(None, description=TARGET_TENANT_ID_DESCRIPTION),
 ):
     """Return aggregate personal KB capacity stats for a tenant."""
     try:
-        target_tenant_id = resolve_personal_target_tenant(current_user, tenant_id)
-        service = QuotaService(target_tenant_id, current_user.user_id)
-        data = service.get_personal_capacity_summary()
+        target_tenant_id = tenant_id or current_user.tenant_id
+        actor = ServicePrincipal(current_user.user_id, current_user.tenant_id)
+        data = await personal_capacity_operation('summary', target_tenant_id, actor)
         return JSONResponse(status_code=HTTPStatus.OK, content=data)
     except HTTPException:
         raise
     except AppException:
         raise
+    except PersonalQuotaDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Cannot access personal KB capacity") from exc
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Error getting personal KB capacity summary: {exc!s}") from None
     except Exception as exc:
         logger.exception("Error getting personal KB capacity summary")
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error getting personal KB capacity summary: {str(exc)}",
-        )
-
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Error getting personal KB capacity summary: {exc!s}")
 
 @personal_quota_router.put("/users/{user_id}/quota")
-def set_personal_user_quota(
+async def set_personal_user_quota(
     user_id: str = Path(..., description="User ID"),
     payload: Dict[str, Any] = Body(..., description=QUOTA_PAYLOAD_DESCRIPTION),
-    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_MANAGE_PERMISSION)),
+    current_user: CurrentUser = Depends(authenticate),
     tenant_id: Optional[str] = Query(None, description=TARGET_TENANT_ID_DESCRIPTION),
 ):
     """Set or clear a user's personal KB quota."""
     try:
-        target_tenant_id = resolve_personal_target_tenant(current_user, tenant_id)
+        target_tenant_id = tenant_id or current_user.tenant_id
         quota_limit_bytes = payload.get("quota_limit_bytes")
         unlimited = bool(payload.get("unlimited", False))
-        if quota_limit_bytes is None and not unlimited:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail="Provide quota_limit_bytes or unlimited=true",
-            )
-        service = QuotaService(target_tenant_id, current_user.user_id)
-        result = service.set_personal_user_quota(
-            user_id,
-            quota_limit_bytes=quota_limit_bytes,
-            unlimited=unlimited,
-        )
+        result = await personal_quota_configuration('user-write', target_tenant_id,
+            ServicePrincipal(current_user.user_id, current_user.tenant_id),
+            {'subject_user_id': user_id, 'quota_limit_bytes': quota_limit_bytes, 'unlimited': unlimited})
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
     except AppException:
         raise
@@ -672,73 +600,84 @@ def set_personal_user_quota(
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
     except HTTPException:
         raise
+    except PersonalQuotaDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Cannot access personal KB capacity") from exc
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                            detail=f"Error setting personal KB quota: {exc!s}") from None
     except Exception as exc:
         logger.exception("Error setting personal KB quota")
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error setting personal KB quota: {str(exc)}",
+            detail=f"Error setting personal KB quota: {exc!s}",
         )
 
 
 @personal_quota_router.get("/default-quota")
-def get_personal_default_quota(
-    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_READ_PERMISSION, alternative="resource.inventory:read")),
+async def get_personal_default_quota(
+    current_user: CurrentUser = Depends(authenticate),
     tenant_id: Optional[str] = Query(None, description=TARGET_TENANT_ID_DESCRIPTION),
 ):
     """Get the tenant default personal KB quota."""
     try:
-        target_tenant_id = resolve_personal_target_tenant(current_user, tenant_id)
-        service = QuotaService(target_tenant_id, current_user.user_id)
-        quota_limit_bytes = service.get_personal_default_quota()
-        return JSONResponse(
-            status_code=HTTPStatus.OK,
-            content={
-                "quota_limit_bytes": quota_limit_bytes,
-                "quota_limit_readable": bytes_to_readable(quota_limit_bytes),
-                "unlimited": quota_limit_bytes is None,
-            },
-        )
-    except HTTPException:
-        raise
-    except AppException:
-        raise
-    except Exception as exc:
-        logger.exception("Error getting personal KB default quota")
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error getting personal KB default quota: {str(exc)}",
-        )
-
-
-@personal_quota_router.put("/default-quota")
-def set_personal_default_quota(
-    payload: Dict[str, Any] = Body(..., description=QUOTA_PAYLOAD_DESCRIPTION),
-    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_MANAGE_PERMISSION)),
-    tenant_id: Optional[str] = Query(None, description=TARGET_TENANT_ID_DESCRIPTION),
-):
-    """Set or clear the tenant default personal KB quota."""
-    try:
-        target_tenant_id = resolve_personal_target_tenant(current_user, tenant_id)
-        quota_limit_bytes = payload.get("quota_limit_bytes")
-        unlimited = bool(payload.get("unlimited", False))
-        if quota_limit_bytes is None and not unlimited:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail="Provide quota_limit_bytes or unlimited=true",
-            )
-        service = QuotaService(target_tenant_id, current_user.user_id)
-        result = service.set_personal_default_quota(
-            quota_limit_bytes=quota_limit_bytes,
-            unlimited=unlimited,
-        )
+        target_tenant_id = tenant_id or current_user.tenant_id
+        result = await personal_quota_configuration('read', target_tenant_id,
+            ServicePrincipal(current_user.user_id, current_user.tenant_id))
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
     except HTTPException:
         raise
     except AppException:
         raise
+    except InvalidPersonalQuotaPayload as exc:
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc)) from exc
+    except PersonalQuotaDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Cannot access personal KB capacity") from exc
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                            detail=f"Error getting personal KB default quota: {exc!s}") from None
+    except Exception as exc:
+        logger.exception("Error getting personal KB default quota")
+        raise HTTPException(
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+            detail=f"Error getting personal KB default quota: {exc!s}",
+        )
+
+
+@personal_quota_router.put("/default-quota")
+async def set_personal_default_quota(
+    payload: Dict[str, Any] = Body(..., description=QUOTA_PAYLOAD_DESCRIPTION),
+    current_user: CurrentUser = Depends(authenticate),
+    tenant_id: Optional[str] = Query(None, description=TARGET_TENANT_ID_DESCRIPTION),
+):
+    """Set or clear the tenant default personal KB quota."""
+    try:
+        target_tenant_id = tenant_id or current_user.tenant_id
+        quota_limit_bytes = payload.get("quota_limit_bytes")
+        unlimited = bool(payload.get("unlimited", False))
+        result = await personal_quota_configuration('write', target_tenant_id,
+            ServicePrincipal(current_user.user_id, current_user.tenant_id),
+            {'quota_limit_bytes': quota_limit_bytes, 'unlimited': unlimited})
+        return JSONResponse(status_code=HTTPStatus.OK, content=result)
+    except HTTPException:
+        raise
+    except AppException:
+        raise
+    except InvalidPersonalQuotaPayload as exc:
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc)) from exc
+    except PersonalQuotaDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
+    except ScopeDenied as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Cannot access personal KB capacity") from exc
+    except (TimeoutError, DeadlineExceeded) as exc:
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                            detail=f"Error setting personal KB default quota: {exc!s}") from None
     except Exception as exc:
         logger.exception("Error setting personal KB default quota")
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=f"Error setting personal KB default quota: {str(exc)}",
+            detail=f"Error setting personal KB default quota: {exc!s}",
         )

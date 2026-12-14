@@ -12,7 +12,6 @@ dependencies.
 """
 import asyncio
 import atexit
-import asyncio
 import importlib.util
 from unittest.mock import AsyncMock, patch, Mock, MagicMock
 import os
@@ -154,6 +153,9 @@ class TestConfigAppRouterConfiguration:
             "management.api.knowledge_base.idata": {"router": APIRouter()},
             "management.api.knowledge_base.ragflow": {"router": APIRouter()},
             "management.api.file.file_management": {"file_management_config_router": APIRouter()},
+            "management.api.file.knowledge_content": {"router": APIRouter()},
+            "management.api.file.agentos_cleanse": {"create_file_cleanse_router": lambda: APIRouter()},
+            "management.api.knowledge_base.agentos_authorization": {"create_knowledge_authorization_router": lambda: APIRouter()},
             "management.api.file.image": {"router": APIRouter()},
             "management.api.file.storage": {"router": APIRouter()},
             "management.api.conversation.conversation_management": {"router": APIRouter()},
@@ -264,10 +266,13 @@ class TestConfigAppRouterConfiguration:
         concurrency_module.ManagedTaskSpec = ManagedTaskSpec
         concurrency_module.ManagerState = manager_state
 
-        async def invoke_blocking(_name, operation, *args, **kwargs):
+        async def invoke_blocking(_name, operation, *args, lane=None, owner=None, **kwargs):
             return operation(*args, **kwargs)
 
         concurrency_module.run_blocking = AsyncMock(side_effect=invoke_blocking)
+        repository = types.ModuleType("management.db.model.repository")
+        repository.fail_detecting_models_on_startup = MagicMock()
+        monkeypatch.setitem(sys.modules, repository.__name__, repository)
         migration = types.ModuleType("management.services.model.outlet_migration")
         migration.migrate_legacy_outlets = MagicMock(return_value={"migrated": 2, "failed": 1})
         monkeypatch.setitem(sys.modules, migration.__name__, migration)
@@ -355,7 +360,44 @@ class TestConfigAppRouterConfiguration:
         ))
         renew_leases = MagicMock()
         monkeypatch.setitem(sys.modules, "infrastructure.rdb.agent_execution", types.SimpleNamespace(
-            renew_execution_leases=renew_leases,
+            renew_execution_leases=renew_leases, recover_management_creators=MagicMock(),
+        ))
+
+        ingestion_events = []
+
+        @asynccontextmanager
+        async def cleansing_lifespan(app):
+            ingestion_events.append("cleanse-start")
+            try:
+                yield
+            finally:
+                ingestion_events.append("cleanse-stop")
+
+        @asynccontextmanager
+        async def ingestion_lifespan(app):
+            ingestion_events.append("ingestion-start")
+            try:
+                yield
+            finally:
+                ingestion_events.append("ingestion-stop")
+
+        monkeypatch.setitem(sys.modules, "management.services.file.cleanse_lifespan", types.SimpleNamespace(
+            cleanse_lifespan=cleansing_lifespan,
+        ))
+        monkeypatch.setitem(sys.modules, "management.services.knowledge_base.ingestion_dispatch", types.SimpleNamespace(
+            ingestion_lifespan=ingestion_lifespan,
+        ))
+
+        @asynccontextmanager
+        async def summary_lifespan(app):
+            ingestion_events.append("summary-start")
+            try:
+                yield
+            finally:
+                ingestion_events.append("summary-stop")
+
+        monkeypatch.setitem(sys.modules, "management.services.knowledge_base.summary_dispatch", types.SimpleNamespace(
+            summary_lifespan=summary_lifespan,
         ))
 
         module_path = Path(backend_dir) / 'management' / 'api' / 'application.py'
@@ -405,8 +447,13 @@ class TestConfigAppRouterConfiguration:
 
         shutdown_creators.assert_awaited_once_with(timeout=1)
         assert config_app.app.lifespan is config_app.config_lifespan
+        assert ingestion_events == ["cleanse-start", "ingestion-start", "summary-start", "summary-stop", "ingestion-stop", "cleanse-stop"]
         migration.migrate_legacy_outlets.assert_called_once_with()
-        concurrency_module.run_blocking.assert_awaited_once_with(
+        if recovery_mode == "startup":
+            repository.fail_detecting_models_on_startup.assert_called_once()
+        else:
+            repository.fail_detecting_models_on_startup.assert_not_called()
+        concurrency_module.run_blocking.assert_awaited_with(
             "model-outlet-upgrade", migration.migrate_legacy_outlets
         )
         recover_config_tasks.assert_called_once_with()

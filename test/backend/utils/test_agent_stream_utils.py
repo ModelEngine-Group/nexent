@@ -14,6 +14,15 @@ from infrastructure.agent_output import stream as agent_stream_utils
 from management.services.agent import artifacts as agent_artifacts_backend
 
 
+@pytest.fixture(autouse=True)
+def run_skill_upload_without_live_manager():
+    async def invoke(_name, fn, *args, lane, owner, **kwargs):
+        assert lane == "file-upload"
+        return fn(*args, **kwargs)
+    with patch.object(agent_artifacts_backend, "run_blocking", side_effect=invoke):
+        yield
+
+
 def test_rollback_removes_only_failed_attempt_and_preserves_list_identity():
     accepted = {"type": "final_answer", "_attempt_id": "accepted", "content": "Result"}
     sibling = {"type": "model_output_thinking", "content": "Unrelated"}
@@ -41,8 +50,8 @@ def test_answer_fragments_do_not_merge_across_type_attempt_invocation_or_step(ch
 
 def test_failed_presigned_url_lookup_keeps_uploaded_file_metadata(mocker):
     uploads = [{"object_name": "outputs/result.txt", "url": "stored", "size": 10}]
-    mocker.patch.object(artifact_signing.minio_client, "get_file_url", side_effect=RuntimeError("Storage unavailable"))
-    log = mocker.patch.object(artifact_signing.logger, "exception")
+    mocker.patch.object(artifact_signing, "issue_download_url", side_effect=artifact_signing.InvalidObjectTicket)
+    log = mocker.patch.object(artifact_signing.logger, "warning")
     result = agent_artifacts_backend.enrich_file_uploads_with_presigned_urls(uploads)
     assert result == uploads and result[0] is not uploads[0]
     assert "presigned_url" not in result[0]
@@ -113,12 +122,8 @@ class TestSerialization:
         uploads = [{"object_name": "outputs/chart.png", "url": "s3://nexent/outputs/chart.png"}]
 
         with patch.object(
-            artifact_signing.minio_client,
-            "get_file_url",
-            return_value=(True, "https://minio/signed"),
-        ), patch.object(
             artifact_signing,
-            "build_attachment_proxy_url",
+            "issue_download_url",
             return_value="https://api/file/fetch?signed",
         ):
             result = agent_artifacts_backend.enrich_file_uploads_with_presigned_urls(uploads)
@@ -129,7 +134,7 @@ class TestSerialization:
     def test_preserves_existing_presigned_url(self):
         uploads = [{"object_name": "outputs/chart.png", "presigned_url": "existing"}]
 
-        with patch.object(artifact_signing.minio_client, "get_file_url") as get_file_url:
+        with patch.object(artifact_signing, "issue_download_url") as get_file_url:
             result = agent_artifacts_backend.enrich_file_uploads_with_presigned_urls(uploads)
 
         assert result[0]["presigned_url"] == "existing"

@@ -100,6 +100,14 @@ def describe_local_tools(tools_classes: list[type]) -> dict:
             "params": init_params_list,
             "inputs": inputs_complete
         }
+    from contracts.knowledge_tool import knowledge_tool_info
+
+    definition = knowledge_tool_info()
+    result[definition.name] = {
+        "description_zh": definition.description_zh,
+        "params": [{"name": item["name"], "description_zh": None} for item in definition.params],
+        "inputs": json.loads(definition.inputs),
+    }
     return result
 
 

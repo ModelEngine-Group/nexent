@@ -57,14 +57,13 @@ def official_fastpath_tools(
 ) -> dict[str, Any]:
     """Bind exact official implementations created through trusted factory sources."""
     from nexent.core.ext_components.aidp.aidp_search_tool import AidpSearchTool
-    from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
     from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
     from nexent.core.tools.read_skill_md_tool import ReadSkillMdTool
 
     implementations = {
-        cls.__name__: cls for cls in (KnowledgeBaseSearchTool, ReadSkillMdTool, ReadSkillConfigTool, AidpSearchTool)
+        cls.__name__: cls for cls in (ReadSkillMdTool, ReadSkillConfigTool, AidpSearchTool)
     }
-    unknown = set(allowed_classes) - implementations.keys()
+    unknown = set(allowed_classes) - set(OFFICIAL_FASTPATH_TOOL_CLASSES)
     if unknown:
         raise ValueError(f"Unknown official fast-path tool classes: {', '.join(sorted(unknown))}")
     return {
@@ -72,7 +71,10 @@ def official_fastpath_tools(
         for config, tool in zip(configurations, tools, strict=True)
         if config.source in {"local", "builtin"}
         and config.class_name in allowed_classes
-        and type(tool) is implementations[config.class_name]
+        and type(tool) is (
+            getattr(config, "_knowledge_tool_class", None) if config.class_name == "KnowledgeBaseSearchTool"
+            else implementations[config.class_name]
+        )
     }
 
 

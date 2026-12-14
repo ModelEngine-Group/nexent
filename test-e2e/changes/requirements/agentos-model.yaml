@@ -43,7 +43,8 @@ change:
     - test/backend/app/test_conversation_management_app.py
     - test/backend/services/test_evaluation_set_service.py
     - test/backend/test_document_vector_utils.py
-    - test/backend/services/test_auto_summary_scheduler.py
+    - test/backend/services/test_knowledge_summary_dispatch.py
+    - test/backend/services/test_knowledge_summary_coordinator.py
     - test/backend/adapters/test_jiuwen_sdk_adapter.py
     - test/backend/services/test_agent_evaluation_service.py
     - test/backend/services/test_agent_automation_intent_analyzer.py
