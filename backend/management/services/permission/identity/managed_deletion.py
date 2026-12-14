@@ -114,10 +114,13 @@ def _load_personal_kbs(tenant_id, user_ids, *, preview=False):
     try:
         rows = list_personal_knowledge_bases(tenant_id, user_ids, use_aidp=ENABLE_AIDP_KNOWLEDGE)
         if ENABLE_AIDP_KNOWLEDGE and preview and rows:
-            from management.services.knowledge_base.providers.shared_aidp import list_existing_aidp_kb_ids
+            from management.services.knowledge_base.providers.shared_aidp import list_existing_aidp_kb_names
 
-            existing_ids = list_existing_aidp_kb_ids()
-            return [row for row in rows if row["resource_id"] in existing_ids]
+            names = list_existing_aidp_kb_names()
+            return [
+                {**row, "name": names[row["resource_id"]] or row.get("name")}
+                for row in rows if row["resource_id"] in names
+            ]
         return rows
     except Exception:
         logger.warning("Could not identify personal knowledge bases for tenant %s", tenant_id, exc_info=True)
@@ -128,10 +131,21 @@ def preview_managed_deletion(actor_id: str, tenant_id: str, user_ids: list[str])
     user_ids = _selected_ids(user_ids)
     check_managed_user_scope(get_user_tenant_by_user_id(actor_id), tenant_id)
     rows = _load_personal_kbs(tenant_id, user_ids, preview=True)
+    by_owner: dict[str, list[dict[str, str]]] = {}
+    for row in rows or ():
+        resource_id = row["resource_id"]
+        by_owner.setdefault(row["owner_id"], []).append({
+            "id": resource_id,
+            "name": row.get("name") or resource_id,
+        })
     return {
         "user_count": len(user_ids),
-        "personal_kb_owner_count": len({row["owner_id"] for row in rows}) if rows is not None else None,
+        "personal_kb_owner_count": len(by_owner) if rows is not None else None,
         "personal_kb_count": len(rows) if rows is not None else None,
+        "personal_knowledge_bases": [
+            {"owner_id": owner_id, "knowledge_bases": by_owner[owner_id]}
+            for owner_id in user_ids if owner_id in by_owner
+        ] if rows is not None else None,
     }
 
 

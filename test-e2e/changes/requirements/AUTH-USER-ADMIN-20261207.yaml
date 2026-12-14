@@ -32,6 +32,8 @@ change:
     - Password reset authentication, role scope, policy and password generation.
     - Batch preconditions, tenant lock conflict, rollback and best-effort personal
       knowledge cleanup.
+    - Deletion preview groups private knowledge bases by owner, preserves counts,
+      and distinguishes an empty list from unavailable provider data.
     reason: Existing local account and Gateway tests predate account restrictions
       and managed batch lifecycle. D2 and D3 verify real PostgreSQL and service boundaries.
     test_selectors:

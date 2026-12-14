@@ -170,6 +170,12 @@ export interface UserDeletionPreview {
   user_count: number;
   personal_kb_owner_count: number | null;
   personal_kb_count: number | null;
+  personal_knowledge_bases?:
+    | {
+        owner_id: string;
+        knowledge_bases: { id: string; name: string }[];
+      }[]
+    | null;
 }
 
 export async function previewUserDeletion(

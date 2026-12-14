@@ -646,8 +646,7 @@ export default function UserProfileComp() {
         classNames={{
           header:
             "!mb-5 !border-b !border-[var(--color-border-separator)] !pb-4",
-          footer:
-            "!mt-5 !border-t !border-[var(--color-border-separator)] !pt-4",
+          footer: "!mt-5 !pt-4",
         }}
       >
         {passwordError && (

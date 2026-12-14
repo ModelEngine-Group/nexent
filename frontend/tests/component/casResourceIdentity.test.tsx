@@ -10,6 +10,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/services/api";
 import UserList from "../../app/[locale]/resource-manage/components/resources/UserList";
+import UserImportDrawer from "../../app/[locale]/resource-manage/components/resources/UserImportDrawer";
 import GroupList from "../../app/[locale]/resource-manage/components/resources/GroupList";
 import ApiKeyList from "../../app/[locale]/resource-manage/components/resources/ApiKeyList";
 const fixtures = vi.hoisted(() => ({
@@ -21,6 +22,9 @@ const fixtures = vi.hoisted(() => ({
   updateMembers: vi.fn(),
   previewDeletion: vi.fn(),
   deleteUsers: vi.fn(),
+  previewImport: vi.fn(),
+  executeImport: vi.fn(),
+  downloadImport: vi.fn(),
   verifyReset: vi.fn(),
   generateReset: vi.fn(),
   completeReset: vi.fn(),
@@ -143,6 +147,12 @@ vi.mock("@/services/userService", () => ({
   generateResetPassword: fixtures.generateReset,
   resetUserPassword: fixtures.completeReset,
 }));
+vi.mock("@/services/userImportService", () => ({
+  previewUserImport: fixtures.previewImport,
+  executeUserImport: fixtures.executeImport,
+  closeUserImport: vi.fn(async () => undefined),
+  downloadUserImportWorkbook: fixtures.downloadImport,
+}));
 vi.mock("@/services/groupService", () => ({
   createGroup: vi.fn(),
   updateGroup: fixtures.updateGroup,
@@ -171,6 +181,104 @@ function groupView() {
   );
 }
 describe("resource identity operations", () => {
+  it("places the import warning before the preview and moves the result hint to password help", async () => {
+    const user = {
+      line: 2,
+      email: "import@example.test",
+      name: "Import user",
+      roles: "USER",
+      groups: "",
+    };
+    fixtures.previewImport
+      .mockResolvedValueOnce({
+        batch_id: "invalid",
+        summary: { problem: 1 },
+        rows: [
+          { ...user, action: "problem", issues: [{ code: "password_weak" }] },
+        ],
+      })
+      .mockResolvedValueOnce({
+        batch_id: "valid",
+        summary: { problem: 0 },
+        rows: [{ ...user, action: "create" }],
+      });
+    fixtures.executeImport.mockResolvedValueOnce({
+      summary: { create: 1, update: 0 },
+      rows: [{ ...user, action: "create" }],
+      result_available: true,
+    });
+    fixtures.downloadImport
+      .mockRejectedValueOnce(
+        new ApiError("batch_unavailable", "expired preview")
+      )
+      .mockRejectedValueOnce(
+        new ApiError("batch_unavailable", "expired result")
+      );
+    render(
+      <UserImportDrawer
+        tenantId="tenant"
+        onClose={vi.fn()}
+        onImported={vi.fn()}
+      />
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    const upload = () =>
+      fireEvent.change(document.querySelector('input[type="file"]')!, {
+        target: { files: [new File(["fixture"], "users.xlsx")] },
+      });
+    upload();
+    const warning = await dialog.findByText(
+      "tenantResources.userImport.resolveProblems"
+    );
+    expect(
+      warning.compareDocumentPosition(dialog.getByRole("table")) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      dialog.getByRole("button", { name: "tenantResources.userImport.confirm" })
+    ).toBeDisabled();
+    fireEvent.click(
+      dialog.getByRole("button", {
+        name: "tenantResources.userImport.downloadProblems",
+      })
+    );
+    await dialog.findByText(
+      "tenantResources.userImport.error.batch_unavailable"
+    );
+
+    fireEvent.click(
+      dialog.getByRole("button", {
+        name: "tenantResources.userImport.uploadAgain",
+      })
+    );
+    await dialog.findByText("tenantResources.userImport.dropFile");
+    upload();
+    const confirm = await dialog.findByRole("button", {
+      name: "tenantResources.userImport.confirm",
+    });
+    fireEvent.click(confirm);
+    const help = await dialog.findByRole("button", {
+      name: "tenantResources.userImport.resultHint",
+    });
+    expect(help.closest("th")).toHaveTextContent(
+      "tenantResources.userImport.password"
+    );
+    expect(
+      dialog.queryByText("tenantResources.userImport.resultHint")
+    ).toBeNull();
+    fireEvent.click(
+      dialog.getByRole("button", {
+        name: "tenantResources.userImport.download",
+      })
+    );
+    await dialog.findByText(
+      "tenantResources.userImport.error.result_unavailable"
+    );
+    expect(
+      dialog.queryByText("tenantResources.userImport.error.batch_unavailable")
+    ).toBeNull();
+  });
+
   it.each([
     ["cas", "tenantResources.users.searchUsernameOrEmail"],
     ["local", "tenantResources.users.searchPlaceholder"],
@@ -236,7 +344,7 @@ describe("resource identity operations", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows unavailable knowledge counts and still lets the administrator confirm deletion", async () => {
+  it("shows unavailable knowledge details and still lets the administrator confirm deletion", async () => {
     fixtures.previewDeletion.mockResolvedValueOnce({
       user_count: 1,
       personal_kb_count: null,
@@ -253,19 +361,11 @@ describe("resource identity operations", () => {
 
     const dialog = within(await screen.findByRole("dialog"));
     await dialog.findByText(
-      "tenantResources.users.personalKnowledgeCountUnavailable"
+      "tenantResources.users.personalKnowledgeDetailsUnavailable"
     );
     expect(
-      dialog.getByText("tenantResources.users.deletionUsers").nextElementSibling
-    ).toHaveTextContent(/^1$/);
-    expect(
-      dialog.getByText("tenantResources.users.deletionOwners")
-        .nextElementSibling
-    ).toHaveTextContent("—");
-    expect(
-      dialog.getByText("tenantResources.users.deletionKnowledgeBases")
-        .nextElementSibling
-    ).toHaveTextContent("—");
+      dialog.getByText("tenantResources.users.deletionUserCount:1")
+    ).toBeInTheDocument();
     const confirm = dialog.getByRole("button", { name: "common.delete" });
     expect(confirm).toBeEnabled();
     expect(fixtures.deleteUsers).not.toHaveBeenCalled();
@@ -275,11 +375,46 @@ describe("resource identity operations", () => {
     );
   });
 
-  it("shows the selected users separately from personal knowledge base owners and totals", async () => {
+  it("shows just the selected user count when no personal knowledge bases will be removed", async () => {
+    render(<UserList tenantId="tenant" />);
+    fireEvent.click(
+      within(screen.getAllByRole("row")[1]).getByRole("checkbox")
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "tenantResources.users.batchDelete" })
+    );
+
+    const dialog = within(await screen.findByRole("dialog"));
+    await waitFor(() =>
+      expect(
+        dialog.getByRole("button", { name: "common.delete" })
+      ).toBeEnabled()
+    );
+    expect(
+      dialog.getByText("tenantResources.users.deletionUserCount:1")
+    ).toBeInTheDocument();
+    expect(
+      dialog.queryByText("tenantResources.users.deletionNoPersonalKnowledge")
+    ).not.toBeInTheDocument();
+    expect(
+      dialog.queryByRole("heading", {
+        name: "tenantResources.users.deletionKnowledgeBases",
+      })
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the selected user count and groups personal knowledge bases by user", async () => {
     fixtures.previewDeletion.mockResolvedValueOnce({
       user_count: 2,
-      personal_kb_count: 3,
-      personal_kb_owner_count: 1,
+      personal_kb_count: 2,
+      personal_kb_owner_count: 2,
+      personal_knowledge_bases: [
+        { owner_id: "a", knowledge_bases: [{ id: "kb-a", name: "Notes" }] },
+        {
+          owner_id: "b",
+          knowledge_bases: [{ id: "kb-b", name: "References" }],
+        },
+      ],
     });
     render(<UserList tenantId="tenant" />);
     const [, first, second] = screen.getAllByRole("row");
@@ -292,18 +427,39 @@ describe("resource identity operations", () => {
     const dialog = within(await screen.findByRole("dialog"));
     await dialog.findByText("tenantResources.users.deletionImpactHint");
     expect(
-      dialog.getByText("tenantResources.users.deletionUsers").nextElementSibling
-    ).toHaveTextContent(/^2$/);
+      dialog.getByText("tenantResources.users.deletionUserCount:2")
+    ).toBeInTheDocument();
     expect(
-      dialog.getByText("tenantResources.users.deletionOwners")
-        .nextElementSibling
-    ).toHaveTextContent(/^1$/);
+      dialog.getByText("同名用户 (a@test)").nextElementSibling
+    ).toHaveTextContent("Notes");
     expect(
-      dialog.getByText("tenantResources.users.deletionKnowledgeBases")
-        .nextElementSibling
-    ).toHaveTextContent(/^3$/);
+      dialog.getByText("同名用户 (b@test)").nextElementSibling
+    ).toHaveTextContent("References");
     expect(fixtures.previewDeletion).toHaveBeenCalledWith("tenant", ["a", "b"]);
     expect(fixtures.deleteUsers).not.toHaveBeenCalled();
+  });
+
+  it("lists a single user's personal knowledge bases without a user count", async () => {
+    fixtures.previewDeletion.mockResolvedValueOnce({
+      user_count: 1,
+      personal_kb_count: 1,
+      personal_kb_owner_count: 1,
+      personal_knowledge_bases: [
+        { owner_id: "a", knowledge_bases: [{ id: "kb-a", name: "Notes" }] },
+      ],
+    });
+    render(<UserList tenantId="tenant" />);
+    fireEvent.click(
+      within(screen.getAllByRole("row")[1]).getByRole("button", {
+        name: "common.delete",
+      })
+    );
+
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText("Notes")).toBeInTheDocument();
+    expect(
+      dialog.queryByText("tenantResources.users.deletionUserCount:1")
+    ).not.toBeInTheDocument();
   });
 
   it.each(["manual", "generated"])(
@@ -467,20 +623,26 @@ describe("resource identity operations", () => {
     );
     fireEvent.click(within(row).getByRole("button", { name: "common.delete" }));
     const dialog = await screen.findByRole("dialog");
-    await within(dialog).findByText("tenantResources.users.deletionImpactHint");
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole("button", { name: "common.delete" })
+      ).toBeEnabled()
+    );
+    expect(
+      within(dialog).getByText("tenantResources.users.deletionConfirmSingle")
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText(
+        "tenantResources.users.deletionNoPersonalKnowledge"
+      )
+    ).not.toBeInTheDocument();
     expect(within(dialog).getByText("同名用户")).toBeInTheDocument();
     expect(
-      within(dialog).getByText("tenantResources.users.deletionUsers")
-        .nextElementSibling
-    ).toHaveTextContent(/^1$/);
+      within(dialog).queryByText("tenantResources.users.deletionUserCount:1")
+    ).not.toBeInTheDocument();
     expect(
-      within(dialog).getByText("tenantResources.users.deletionOwners")
-        .nextElementSibling
-    ).toHaveTextContent(/^0$/);
-    expect(
-      within(dialog).getByText("tenantResources.users.deletionKnowledgeBases")
-        .nextElementSibling
-    ).toHaveTextContent(/^0$/);
+      within(dialog).queryByText("tenantResources.users.deletionKnowledgeBases")
+    ).not.toBeInTheDocument();
     fireEvent.click(
       within(dialog).getByRole("button", { name: "common.cancel" })
     );

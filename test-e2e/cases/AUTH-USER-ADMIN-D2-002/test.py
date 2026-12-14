@@ -92,6 +92,12 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
                    (:offset + 4, :tenant, :prefix || '-kb-private-two', :second, :second, 'N', 'PRIVATE', '')
         """), params)
         db.execute(text("""
+            UPDATE nexent.knowledge_record_t
+            SET knowledge_name = CASE WHEN index_name = :prefix || '-kb-private'
+                THEN 'Search notes' ELSE 'Search references' END
+            WHERE index_name IN (:prefix || '-kb-private', :prefix || '-kb-private-two')
+        """), params)
+        db.execute(text("""
             INSERT INTO nexent.aidp_kb_permission_t
                 (tenant_id, kb_id, owner_user_id, ingroup_permission, group_ids, resource_status, delete_flag)
             VALUES (:tenant, :prefix || '-aidp-private', :first, 'PRIVATE', '[]'::jsonb, 'ACTIVE', 'N'),
@@ -110,12 +116,25 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
 
     monkeypatch.setattr(managed_deletion, "ENABLE_AIDP_KNOWLEDGE", use_aidp)
     fetch_catalog = Mock(return_value={"value": [
-        {"kds_id": f"{prefix}-aidp-private"}, {"id": f"{prefix}-aidp-private-two"},
+        {"kds_id": f"{prefix}-aidp-private", "kds_name": "Catalog notes"},
+        {"id": f"{prefix}-aidp-private-two", "name": "Catalog references"},
         {"kds_id": f"{prefix}-aidp-legacy-shared"}, {"kds_id": f"{prefix}-aidp-unified-shared"},
     ]})
     monkeypatch.setattr(shared_aidp.aidp_service, "fetch_all_aidp_knowledge_bases_impl", fetch_catalog)
     preview = user_admin.post(BATCH + "/preview", headers=headers, json=selection(first, second))
-    assert preview.json()["data"] == {"user_count": 2, "personal_kb_owner_count": 2, "personal_kb_count": 2}
+    source = "aidp" if use_aidp else "kb"
+    title = "Catalog" if use_aidp else "Search"
+    assert preview.json()["data"] == {
+        "user_count": 2,
+        "personal_kb_owner_count": 2,
+        "personal_kb_count": 2,
+        "personal_knowledge_bases": [
+            {"owner_id": first, "knowledge_bases": [{"id": f"{prefix}-{source}-private", "name": f"{title} notes"}]},
+            {"owner_id": second, "knowledge_bases": [
+                {"id": f"{prefix}-{source}-private-two", "name": f"{title} references"},
+            ]},
+        ],
+    }
     if use_aidp:
         fetch_catalog.assert_called_once()
         fetch_catalog.side_effect = RuntimeError("AIDP catalog unavailable")
@@ -123,6 +142,7 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
         assert unavailable.status_code == 200
         assert unavailable.json()["data"] == {
             "user_count": 2, "personal_kb_owner_count": None, "personal_kb_count": None,
+            "personal_knowledge_bases": None,
         }
     else:
         fetch_catalog.assert_not_called()

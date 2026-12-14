@@ -3,7 +3,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Download } from "lucide-react";
+import { CircleHelp, Download } from "lucide-react";
 import {
   Alert,
   Button,
@@ -12,6 +12,7 @@ import {
   Steps,
   Table,
   Tag,
+  Tooltip,
   Typography,
   Upload,
 } from "antd";
@@ -79,17 +80,21 @@ export default function UserImportDrawer({
     };
   }, [tenantId]);
 
-  const run = async (action: () => Promise<void>) => {
+  const run = async (
+    action: () => Promise<void>,
+    batchUnavailableKey = "batch_unavailable"
+  ) => {
     setBusy(true);
     setError("");
     try {
       await action();
     } catch (cause) {
       const code = cause instanceof ApiError ? String(cause.code) : "";
+      const detail = code === "batch_unavailable" ? batchUnavailableKey : code;
       const key =
         code === "USER_BULK_OPERATION_RUNNING"
           ? "tenantResources.users.bulkOperationRunning"
-          : prefix + (errors.has(code) ? `error.${code}` : "error.generic");
+          : prefix + (errors.has(code) ? `error.${detail}` : "error.generic");
       setError(t(key));
     } finally {
       setBusy(false);
@@ -97,14 +102,17 @@ export default function UserImportDrawer({
   };
 
   const download = (kind: "template" | "problems" | "result") =>
-    run(async () => {
-      await downloadUserImportWorkbook(
-        tenantId,
-        kind,
-        kind === "template" ? undefined : preview?.batch_id
-      );
-      if (kind === "result") setDownloaded(true);
-    });
+    run(
+      async () => {
+        await downloadUserImportWorkbook(
+          tenantId,
+          kind,
+          kind === "template" ? undefined : preview?.batch_id
+        );
+        if (kind === "result") setDownloaded(true);
+      },
+      kind === "result" ? "result_unavailable" : undefined
+    );
 
   const reset = (close: boolean) =>
     run(async () => {
@@ -209,7 +217,22 @@ export default function UserImportDrawer({
     },
     groupColumn,
     {
-      title: t(prefix + "password"),
+      title: (
+        <span className="inline-flex items-center gap-1">
+          {t(prefix + "password")}
+          <Tooltip
+            title={t(prefix + "resultHint")}
+            trigger={["hover", "focus"]}
+          >
+            <Button
+              type="text"
+              size="small"
+              icon={<CircleHelp size={16} aria-hidden />}
+              aria-label={t(prefix + "resultHint")}
+            />
+          </Tooltip>
+        </span>
+      ),
       dataIndex: "password",
       render: (password: string) =>
         password ? (
@@ -289,7 +312,7 @@ export default function UserImportDrawer({
           items={["upload", "check", "result"].map((key) => ({
             title: t(prefix + key),
           }))}
-          className="max-w-lg"
+          className="w-full"
         />
       </div>
       {error && (
@@ -301,7 +324,7 @@ export default function UserImportDrawer({
         />
       )}
       {step === 0 && (
-        <div className="max-w-3xl">
+        <div>
           <Typography.Paragraph type="secondary" className="max-w-prose">
             {t(prefix + "uploadHint")}
           </Typography.Paragraph>
@@ -351,8 +374,8 @@ export default function UserImportDrawer({
         </div>
       )}
       {step === 1 && preview && (
-        <>
-          <div className="mb-4 flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-base border border-[var(--color-border-separator)] px-3 py-2 text-body-2 tabular-nums">
+        <div className="flex flex-col gap-4">
+          <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-base border border-[var(--color-border-separator)] px-3 py-2 text-body-2 tabular-nums">
             <span>
               <Trans
                 t={t}
@@ -385,6 +408,13 @@ export default function UserImportDrawer({
               </Button>
             )}
           </div>
+          {preview.summary.problem > 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              title={t(prefix + "resolveProblems")}
+            />
+          )}
           <Table
             size="small"
             rowKey="line"
@@ -393,12 +423,7 @@ export default function UserImportDrawer({
             pagination={{ hideOnSinglePage: true }}
             scroll={{ x: 620 }}
           />
-          {preview.summary.problem > 0 && (
-            <Typography.Paragraph type="secondary" style={{ marginTop: 12 }}>
-              {t(prefix + "resolveProblems")}
-            </Typography.Paragraph>
-          )}
-        </>
+        </div>
       )}
       {result && (
         <>
@@ -420,17 +445,14 @@ export default function UserImportDrawer({
             pagination={{ hideOnSinglePage: true }}
             scroll={{ x: 620 }}
           />
-          <Alert
-            style={{ marginTop: 12 }}
-            type="warning"
-            showIcon
-            title={t(
-              prefix +
-                (result.result_available === false
-                  ? "error.batch_unavailable"
-                  : "resultHint")
-            )}
-          />
+          {result.result_available === false && (
+            <Alert
+              className="mt-3"
+              type="warning"
+              showIcon
+              title={t(prefix + "error.result_unavailable")}
+            />
+          )}
         </>
       )}
     </Drawer>

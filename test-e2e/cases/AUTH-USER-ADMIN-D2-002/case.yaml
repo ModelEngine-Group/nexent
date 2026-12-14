@@ -28,14 +28,16 @@ case:
     expected: The transaction restores all affected account and relationship rows.
   - order: 3
     action: Preview and delete the same selection in Elasticsearch and AIDP deployments.
-    expected: Each deployment counts and cleans up only its own ungranted personal
-      knowledge bases. AIDP preview failure returns unknown counts. Individual cleanup
+    expected: Each deployment counts and lists its own ungranted personal knowledge
+      bases by owner and name, and cleans up those same bases. AIDP preview failure
+      returns unknown counts and an unavailable list. Individual cleanup
       errors after commit do not stop subsequent cleanup. Shared resources stay untouched.
   expected_results: &id001
   - The selection is rejected without changes for each invalid operation.
   - The transaction restores all affected account and relationship rows.
-  - Each deployment counts and cleans up only its own ungranted personal knowledge
-    bases. AIDP preview failure returns unknown counts. Individual cleanup errors
+  - Each deployment counts and lists its own ungranted personal knowledge bases
+    by owner and name, and cleans up those same bases. AIDP preview failure returns
+    unknown counts and an unavailable list. Individual cleanup errors
     after commit do not stop subsequent cleanup. Shared resources stay untouched.
   forbidden_side_effects:
   - Existing data outside the synthetic fixture must stay untouched.

@@ -15,6 +15,7 @@ import { Layout, Spin } from "antd";
 import { SideNavigation } from "@/components/navigation/SideNavigation";
 import { SIDER_CONFIG } from "@/const/layoutConstants";
 import { AuthDialogs } from "@/components/auth/AuthDialogs";
+import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { getEffectiveRoutePath } from "@/lib/auth";
@@ -40,6 +41,7 @@ export function ClientLayout({ children }: { children: ReactNode }) {
     [router]
   );
   const { isAuthorized, user } = useAuthorizationContext();
+  const { isLoginModalOpen } = useAuthenticationContext();
   const { isSpeedMode } = useDeployment();
   const [sidebarPinned, setSidebarPinned] = useState(false);
   const sidebarWidth = sidebarPinned ? 240 : SIDER_CONFIG.WIDTH;
@@ -144,20 +146,22 @@ export function ClientLayout({ children }: { children: ReactNode }) {
         }}
       >
         <Content ref={contentRef} style={contentStyle}>
-          <RouteTransitionContent
-            pendingPath={isNavigating ? targetPath : null}
-          >
-            {isHomePage ||
-            isOAuthCompletePage ||
-            isSharePage ||
-            isAuthorized ? (
-              children
-            ) : (
-              <div className="flex h-full w-full items-center justify-center">
-                <Spin />
-              </div>
-            )}
-          </RouteTransitionContent>
+          <div hidden={isLoginModalOpen} className="h-full min-h-0">
+            <RouteTransitionContent
+              pendingPath={isNavigating ? targetPath : null}
+            >
+              {isHomePage ||
+              isOAuthCompletePage ||
+              isSharePage ||
+              isAuthorized ? (
+                children
+              ) : (
+                <div className="flex h-full w-full items-center justify-center">
+                  <Spin />
+                </div>
+              )}
+            </RouteTransitionContent>
+          </div>
         </Content>
       </Layout>
 

@@ -88,6 +88,7 @@ export default function UserList({
   const [deletion, setDeletion] = useState<{
     userIds: string[];
     singleUserName?: string;
+    ownerLabels?: Record<string, string>;
   } | null>(null);
   const [resetTarget, setResetTarget] = useState<User | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -546,7 +547,27 @@ export default function UserList({
                       type="text"
                       className={styles.selectionDelete}
                       icon={<Trash2 size={14} aria-hidden />}
-                      onClick={() => setDeletion({ userIds: selectedIds })}
+                      onClick={() =>
+                        setDeletion({
+                          userIds: selectedIds,
+                          ownerLabels: Object.fromEntries(
+                            users
+                              .filter(({ id }) => selectedIds.includes(id))
+                              .map((record) => {
+                                const email = record.email || record.username;
+                                const name =
+                                  record.display_name ||
+                                  displayName(record.cas_username, email);
+                                return [
+                                  record.id,
+                                  email && name !== email
+                                    ? `${name} (${email})`
+                                    : name,
+                                ];
+                              })
+                          ),
+                        })
+                      }
                     >
                       {t("tenantResources.users.batchDelete")}
                     </Button>
@@ -609,6 +630,7 @@ export default function UserList({
           tenantId={tenantId}
           userIds={deletion.userIds}
           singleUserName={deletion.singleUserName}
+          ownerLabels={deletion.ownerLabels}
           onCancel={() => setDeletion(null)}
           onDeleted={handleDeleted}
         />

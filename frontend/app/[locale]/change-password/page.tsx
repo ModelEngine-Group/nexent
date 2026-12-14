@@ -3,7 +3,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Alert, Button, Card, Form, Input, Spin, Typography } from "antd";
+import { Alert, Button, Form, Input, Modal, Spin, Typography } from "antd";
 import { LockKeyhole } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -74,25 +74,26 @@ export default function RequiredPasswordChangePage() {
   };
 
   return (
-    <main
-      className="flex min-h-full w-full items-center justify-center bg-[var(--color-bg-1)] px-4 py-6 sm:py-10"
-      aria-labelledby="password-change-title"
+    <Modal
+      title={
+        <div className="text-center text-xl font-bold mt-3">
+          {t("profile.changePassword")}
+        </div>
+      }
+      open
+      width={420}
+      centered
+      closable={false}
+      keyboard={false}
+      mask={{ closable: false }}
+      footer={null}
     >
-      <Card
-        className="w-full max-w-[420px]"
-        classNames={{ body: "!p-6 sm:!p-8" }}
-      >
-        <header className="mb-6 text-center">
-          <h1
-            id="password-change-title"
-            className="mb-2 text-xl font-bold text-[var(--color-text-primary)]"
-          >
-            {t("profile.changePassword")}
-          </h1>
+      <div className="relative bg-white p-4 rounded-lg">
+        <div className="my-2 text-center">
           <Typography.Text type="secondary">
             {t("auth.requiredPasswordChange")}
           </Typography.Text>
-        </header>
+        </div>
         {!user?.mustChangePassword ? (
           authorizationError && isAuthenticated ? (
             <Alert
@@ -123,7 +124,7 @@ export default function RequiredPasswordChangePage() {
             <Form<PasswordValues>
               layout="vertical"
               size="large"
-              className="[&_.ant-form-item-label]:!pb-1"
+              className="mt-6"
               onFinish={submit}
               disabled={submitting}
             >
@@ -214,7 +215,7 @@ export default function RequiredPasswordChangePage() {
             </Form>
           </>
         )}
-      </Card>
-    </main>
+      </div>
+    </Modal>
   );
 }

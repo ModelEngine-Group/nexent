@@ -118,43 +118,66 @@
   background: var(--color-error-subtler);
 }
 
-.deletionImpact {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.deletionSummary {
   margin: 0;
-  overflow: hidden;
+  color: var(--color-text-primary);
+  font-weight: 500;
+}
+
+.deletionDetails {
+  overflow-wrap: anywhere;
   border: 1px solid var(--color-border-separator);
   border-radius: var(--radius-lg);
 }
 
-.deletionImpact > div {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 12px 8px;
-  text-align: center;
-}
-
-.deletionImpact > div + div {
-  border-inline-start: 1px solid var(--color-border-separator);
-}
-
-.deletionImpact dt {
-  color: var(--palette-gray-70);
-  font-size: 13px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-.deletionImpact dd {
-  order: -1;
+.deletionDetailsHeading {
   margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--color-bg-1);
   color: var(--color-text-primary);
-  font-size: 24px;
+  font-size: inherit;
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
+}
+
+.deletionGroup {
+  padding: 10px 14px;
+}
+
+.deletionGroup + .deletionGroup {
+  border-top: 1px solid var(--color-border-separator-subtle);
+}
+
+.deletionOwner,
+.deletionItems > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.deletionOwner {
+  margin: 0 0 6px;
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+
+.deletionItems {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.deletionOwner + .deletionItems {
+  padding-inline-start: 24px;
+}
+
+.deletionOwner > svg,
+.deletionItems > li > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--color-icon-secondary);
 }
 
 .deletionNote {
@@ -169,6 +192,12 @@
   flex-shrink: 0;
   margin-top: 3px;
   color: var(--color-info-primary);
+}
+
+.deletionImpact {
+  padding: 10px 14px;
+  border-top: 1px solid var(--color-border-separator-subtle);
+  font-size: var(--font-body-1);
 }
 
 @media (max-width: 575px) {

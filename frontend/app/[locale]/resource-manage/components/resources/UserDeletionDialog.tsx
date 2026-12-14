@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from "react";
 import { Alert, Modal, Spin } from "antd";
-import { Info, Trash2 } from "lucide-react";
+import { Database, Info, Trash2, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError } from "@/services/api";
@@ -27,6 +27,7 @@ interface Props {
   tenantId: string;
   userIds: string[];
   singleUserName?: string;
+  ownerLabels?: Record<string, string>;
   onCancel: () => void;
   onDeleted: (userIds: string[]) => void;
 }
@@ -37,6 +38,7 @@ export default function UserDeletionDialog({
   tenantId,
   userIds,
   singleUserName,
+  ownerLabels,
   onDeleted,
   onCancel,
 }: Props) {
@@ -46,22 +48,11 @@ export default function UserDeletionDialog({
   const [error, setError] = useState("");
   const [rejected, setRejected] = useState<RejectedUser[]>([]);
   const userCount = preview?.user_count ?? userIds.length;
-  const personalKnowledgeCount = preview?.personal_kb_count;
-  const personalKnowledgeOwners = preview?.personal_kb_owner_count;
+  const isBatch = singleUserName === undefined;
   const counting = preview === undefined;
-  const hasKnowledgeCounts =
-    personalKnowledgeCount != null && personalKnowledgeOwners != null;
-  const impact = [
-    { label: "deletionUsers", value: userCount },
-    {
-      label: "deletionOwners",
-      value: hasKnowledgeCounts ? personalKnowledgeOwners : null,
-    },
-    {
-      label: "deletionKnowledgeBases",
-      value: hasKnowledgeCounts ? personalKnowledgeCount : null,
-    },
-  ];
+  const owners =
+    preview?.personal_knowledge_bases ??
+    (preview?.personal_kb_count === 0 ? [] : null);
   const title = t(
     translation +
       (singleUserName === undefined ? "batchDeleteTitle" : "deleteUser")
@@ -147,29 +138,57 @@ export default function UserDeletionDialog({
       cancelText={t("common.cancel")}
     >
       <div className={dialog.stack}>
-        <dl className={dialog.deletionImpact} aria-live="polite">
-          {impact.map(({ label, value }) => (
-            <div key={label}>
-              <dt>{t(translation + label)}</dt>
-              <dd>{value ?? "—"}</dd>
+        <div className={dialog.stack} aria-live="polite">
+          <p className={dialog.deletionSummary}>
+            {isBatch
+              ? t(translation + "deletionUserCount", { count: userCount })
+              : t(translation + "deletionConfirmSingle")}
+          </p>
+          {counting ? (
+            <div className={dialog.deletionNote} role="status">
+              <Spin size="small" />
+              {t(translation + "countingPersonalKnowledge")}
             </div>
-          ))}
-        </dl>
-        {counting || hasKnowledgeCounts ? (
-          <div className={dialog.deletionNote} role="status">
-            {counting ? <Spin size="small" /> : <Info size={16} aria-hidden />}
-            {t(
-              translation +
-                (counting ? "countingPersonalKnowledge" : "deletionImpactHint")
-            )}
-          </div>
-        ) : (
-          <Alert
-            type="warning"
-            showIcon
-            title={t(translation + "personalKnowledgeCountUnavailable")}
-          />
-        )}
+          ) : owners === null ? (
+            <Alert
+              type="warning"
+              showIcon
+              title={t(translation + "personalKnowledgeDetailsUnavailable")}
+            />
+          ) : (
+            owners.length > 0 && (
+              <section className={dialog.deletionDetails}>
+                <h3 className={dialog.deletionDetailsHeading}>
+                  {t(translation + "deletionKnowledgeBases")}
+                </h3>
+                {owners.map(({ owner_id, knowledge_bases }) => (
+                  <div key={owner_id} className={dialog.deletionGroup}>
+                    {isBatch && (
+                      <p className={dialog.deletionOwner}>
+                        <UserRound size={16} aria-hidden />
+                        {ownerLabels?.[owner_id] || owner_id}
+                      </p>
+                    )}
+                    <ul className={dialog.deletionItems} role="list">
+                      {knowledge_bases.map(({ id, name }) => (
+                        <li key={id}>
+                          <Database size={16} aria-hidden />
+                          {name}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+                <p
+                  className={`${dialog.deletionNote} ${dialog.deletionImpact}`}
+                >
+                  <Info size={16} aria-hidden />
+                  {t(translation + "deletionImpactHint")}
+                </p>
+              </section>
+            )
+          )}
+        </div>
         {error && (
           <Alert
             type="error"

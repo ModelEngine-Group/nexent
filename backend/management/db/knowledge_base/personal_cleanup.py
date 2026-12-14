@@ -22,7 +22,11 @@ def list_personal_knowledge_bases(tenant_id: str, user_ids: list[str], *, use_ai
     # Legacy writers can still add group access after the one-time backfill.
     # Do not delete a knowledge base shared through either representation.
     query = text(f"""
-        SELECT DISTINCT personal.resource_type, personal.resource_id, personal.owner_id
+        SELECT personal.resource_type, personal.resource_id, personal.owner_id,
+            MAX(COALESCE(
+                NULLIF(personal.record->>'knowledge_name', ''),
+                NULLIF(personal.record->>'kds_name', '')
+            )) AS name
         FROM ({source}) AS personal
         WHERE (
             UPPER(COALESCE(personal.record->>'ingroup_permission', 'READ_ONLY')) = 'PRIVATE'
@@ -35,7 +39,8 @@ def list_personal_knowledge_bases(tenant_id: str, user_ids: list[str], *, use_ai
                 AND grant_record.resource_id = personal.resource_id
                 AND grant_record.delete_flag = 'N'
         )
-        ORDER BY personal.resource_type, personal.resource_id
+        GROUP BY personal.resource_type, personal.resource_id, personal.owner_id
+        ORDER BY personal.resource_type, personal.resource_id, personal.owner_id
     """)
     with get_db_session() as session:
         return [dict(row) for row in session.execute(query, {"tenant_id": tenant_id, "user_ids": user_ids}).mappings()]

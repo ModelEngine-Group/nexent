@@ -22,10 +22,14 @@ def get_bound_agents(kds_ids: list[str], *, tenant_id: str) -> dict:
     return {"agents": query_knowledge_binding_agents(kds_ids=kds_ids, tenant_id=tenant_id)}
 
 
-def list_existing_aidp_kb_ids() -> set[str]:
-    """Read the upstream catalog for a managed deletion preview."""
+def list_existing_aidp_kb_names() -> dict[str, str | None]:
+    """Read knowledge base IDs and names from the upstream deletion preview catalog."""
     catalog = aidp_service.fetch_all_aidp_knowledge_bases_impl(AIDP_SERVER_URL, AIDP_API_KEY)
-    return {str(kb_id) for row in catalog["value"] if (kb_id := row.get("kds_id") or row.get("id"))}
+    return {
+        str(kb_id): row.get("kds_name") or row.get("name")
+        for row in catalog["value"]
+        if (kb_id := row.get("kds_id") or row.get("id"))
+    }
 
 
 def delete_aidp_kb_impl(
