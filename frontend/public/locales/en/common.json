@@ -8806,5 +8806,19 @@
   "tenantResources.groups.cascadeConfirmCheckboxChildrenOnly_other": "I understand {{count}} child groups will be deleted as well",
   "tenantResources.groups.cascadeConfirmCheckboxMembersOnly_one": "I understand {{count}} member binding will be unbound",
   "tenantResources.groups.cascadeConfirmCheckboxMembersOnly_other": "I understand {{count}} member bindings will be unbound",
-  "tenantResources.groups.cascadeConfirmCheckboxGeneric": "I understand this group and its child groups will be deleted and the related member bindings unbound"
+  "tenantResources.groups.cascadeConfirmCheckboxGeneric": "I understand this group and its child groups will be deleted and the related member bindings unbound",
+  "tenantResources.groups.batchDeleteConfirmQuestion_one": "Delete the selected group? Once deleted, its access to resources stops taking effect, but the resources themselves are not deleted.",
+  "tenantResources.groups.batchDeleteConfirmQuestion_other": "Delete the selected groups? Once deleted, their access to resources stops taking effect, but the resources themselves are not deleted.",
+  "tenantResources.groups.batchDeleteSelectedLabel": "Selected groups",
+  "tenantResources.groups.batchDeleteSelectedCount_one": "{{count}} group",
+  "tenantResources.groups.batchDeleteSelectedCount_other": "{{count}} groups",
+  "tenantResources.groups.batchDeleteConfirmSelected_one": "{{count}} group",
+  "tenantResources.groups.batchDeleteConfirmSelected_other": "{{count}} groups",
+  "tenantResources.groups.batchDeleteConfirmChildren_one": "{{count}} child group",
+  "tenantResources.groups.batchDeleteConfirmChildren_other": "{{count}} child groups",
+  "tenantResources.groups.batchDeleteConfirmMembers_one": "{{count}} member binding",
+  "tenantResources.groups.batchDeleteConfirmMembers_other": "{{count}} member bindings",
+  "tenantResources.groups.batchDeleteConfirmCheckbox": "I understand {{selected}} will be deleted (including {{descendants}}) and {{members}} will be unbound",
+  "tenantResources.groups.batchDeleteConfirmCheckboxChildrenOnly": "I understand {{selected}} will be deleted (including {{descendants}})",
+  "tenantResources.groups.batchDeleteConfirmCheckboxMembersOnly": "I understand {{selected}} will be deleted and {{members}} will be unbound"
 }
