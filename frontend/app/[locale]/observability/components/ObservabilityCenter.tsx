@@ -354,6 +354,7 @@ export function ObservabilityCenter({ user }: { user: User }) {
       key: "started_at",
       width: 180,
       sorter: true,
+      sortDirections: ["ascend", "descend", "ascend"],
       sortOrder: sortOrder("started_at"),
       render: (_, row) => formatTraceTime(row.started_at),
     },

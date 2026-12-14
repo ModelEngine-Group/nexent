@@ -119,6 +119,19 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     const timeHeader = table.getByRole("columnheader", {
       name: /最后执行时间/,
     });
+    await expect(timeHeader).toHaveAttribute("aria-sort", "descending");
+    await expect.poll(() => selected("conversation_id")).toEqual(["9223372036854775806"]);
+    for (const order of ["asc", "desc"]) {
+      await timeHeader.getByText("最后执行时间", { exact: true }).click();
+      await expect.poll(() => selected("sort_order")).toEqual([order]);
+      expect(selected("sort_by")).toEqual(["started_at"]);
+      expect(selected("conversation_id")).toEqual(["9223372036854775806"]);
+      expect(selected("page")).toEqual(["1"]);
+      await expect(timeHeader).toHaveAttribute(
+        "aria-sort",
+        order === "asc" ? "ascending" : "descending",
+      );
+    }
     await page.getByRole("button", { name: "筛选开始时间" }).click();
     await page.getByPlaceholder("开始日期").click();
     const startDay = page.locator(".ant-picker-cell-in-view[title]").first();
