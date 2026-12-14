@@ -2,6 +2,7 @@
 
 "use client";
 
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import dynamic from "next/dynamic";
 import React, { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -55,11 +56,12 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
   kdsId,
   file,
   canEdit,
-  summaryEnabled = false,
+  summaryEnabled: kbSummaryEnabled = false,
   summaryPreview = false,
   binding,
   onBack,
 }) => {
+  const { aidpPocMode } = useDeployment();
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [downloading, setDownloading] = useState(false);
@@ -69,6 +71,7 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
   const [requestedTab, setRequestedTab] = useState<"summary" | "chunks">(
     "summary"
   );
+  const summaryEnabled = aidpPocMode && kbSummaryEnabled;
   const activeTab = summaryEnabled ? requestedTab : "chunks";
 
   const loadOriginal = useCallback(
@@ -122,7 +125,7 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
       }}
     >
       <div className={styles.shell}>
-        <div className={styles.split}>
+        <div className={styles.split} data-preview={aidpPocMode}>
           <div className={styles.readerHeader}>
             <Button
               type="text"
@@ -142,40 +145,44 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
                 aria-label={t("aidpKnowledge.download")}
               />
             </Tooltip>
-            <Tooltip title={t("aidpKnowledge.chunkFullscreenPreview")}>
-              <Button
-                type="text"
-                icon={<ExpandOutlined />}
-                onClick={() => setFullscreenOpen(true)}
-                aria-label={t("aidpKnowledge.chunkFullscreenPreview")}
-              />
-            </Tooltip>
+            {aidpPocMode && (
+              <Tooltip title={t("aidpKnowledge.chunkFullscreenPreview")}>
+                <Button
+                  type="text"
+                  icon={<ExpandOutlined />}
+                  onClick={() => setFullscreenOpen(true)}
+                  aria-label={t("aidpKnowledge.chunkFullscreenPreview")}
+                />
+              </Tooltip>
+            )}
           </div>
-          <div className={styles.previewPane}>
-            <div className={styles.readerContent}>
-              {/* The preview keeps its own loading/error/format handling; inline
+          {aidpPocMode && (
+            <div className={styles.previewPane}>
+              <div className={styles.readerContent}>
+                {/* The preview keeps its own loading/error/format handling; inline
               mode only removes the drawer chrome so it fills this column. */}
-              <FilePreviewDrawer
-                open
-                source="remote"
-                objectName={file.file_uuid}
-                fileName={file.file_name}
-                fileType={file.file_type}
-                fileSize={
-                  typeof file.file_size === "string"
-                    ? Number(file.file_size)
-                    : file.file_size
-                }
-                previewUrl={previewUrl}
-                loadOriginal={loadOriginal}
-                pdfRenderer={AidpPdfViewer}
-                rawStream
-                presentation="inline"
-                previewContext="knowledgeBase"
-                onClose={() => undefined}
-              />
+                <FilePreviewDrawer
+                  open
+                  source="remote"
+                  objectName={file.file_uuid}
+                  fileName={file.file_name}
+                  fileType={file.file_type}
+                  fileSize={
+                    typeof file.file_size === "string"
+                      ? Number(file.file_size)
+                      : file.file_size
+                  }
+                  previewUrl={previewUrl}
+                  loadOriginal={loadOriginal}
+                  pdfRenderer={AidpPdfViewer}
+                  rawStream
+                  presentation="inline"
+                  previewContext="knowledgeBase"
+                  onClose={() => undefined}
+                />
+              </div>
             </div>
-          </div>
+          )}
           <div className={styles.panelPane}>
             <div className={styles.tabRow} role="tablist">
               {summaryEnabled && (
@@ -221,7 +228,7 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
           </div>
         </div>
 
-        {fullscreenOpen && (
+        {aidpPocMode && fullscreenOpen && (
           <FilePreviewDrawer
             open
             source="remote"

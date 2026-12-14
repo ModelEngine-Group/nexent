@@ -6,10 +6,18 @@ from http import HTTPStatus
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 
+from contracts.constants.environment import (
+    AIDP_POC_MODE,
+    APP_VERSION,
+    DEPLOYMENT_VERSION,
+    ENABLE_AGENT_WORKBENCH,
+    ENABLE_AIDP_KNOWLEDGE,
+    ENABLE_INVITATION,
+    HIDE_HOME_PAGE,
+    NEXENT_AGENT_CORE,
+)
 from management.api.configuration.resource_denylist import router as resource_denylist_router
 
-from contracts.constants.environment import APP_VERSION, DEPLOYMENT_VERSION, ENABLE_AIDP_KNOWLEDGE, ENABLE_AGENT_WORKBENCH, ENABLE_INVITATION, HIDE_HOME_PAGE
-from contracts.constants.environment import NEXENT_AGENT_CORE
 
 logger = logging.getLogger("tenant_config_app")
 router = APIRouter(prefix="/tenant_config")
@@ -31,6 +39,7 @@ def get_deployment_version():
                 "app_version": APP_VERSION,
                 "agent_core": NEXENT_AGENT_CORE,
                 "enable_aidp_knowledge": ENABLE_AIDP_KNOWLEDGE,
+                "aidp_poc_mode": ENABLE_AIDP_KNOWLEDGE and AIDP_POC_MODE,
                 "enable_agent_workbench": ENABLE_AGENT_WORKBENCH,
                 "enable_invitation": ENABLE_INVITATION,
                 "hide_home_page": HIDE_HOME_PAGE,

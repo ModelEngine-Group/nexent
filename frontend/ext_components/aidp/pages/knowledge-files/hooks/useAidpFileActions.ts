@@ -47,32 +47,11 @@ export const useAidpFileActions = (
     modal,
     currentPath,
     setCurrentPath,
-    globalKeywordInput,
-    setGlobalKeywordInput,
-    globalKeyword,
-    setGlobalKeyword,
-    folderKeywordInput,
-    setFolderKeywordInput,
-    folderKeyword,
-    setFolderKeyword,
-    folderSearchOpen,
-    setFolderSearchOpen,
-    pageParams,
-    setPageParams,
-    searchPageParams,
-    setSearchPageParams,
-    selectedFileKeys,
+    setActivePage,
     setSelectedFileKeys,
-    columnWidths,
-    setColumnWidths,
-    treeReloadToken,
-    importState,
-    setImportState,
     folderNameDialog,
     setFolderNameDialog,
-    folderNameSaving,
     setFolderNameSaving,
-    folderNameError,
     setFolderNameError,
     folderMoveTarget,
     setFolderMoveTarget,
@@ -80,52 +59,22 @@ export const useAidpFileActions = (
     setFileMoveRequest,
     fileRenameTarget,
     setFileRenameTarget,
-    fileRenameSaving,
     setFileRenameSaving,
-    retryingFileUuid,
-    setRetryingFileUuid,
-    deleteConfirmOpen,
     setDeleteConfirmOpen,
-    metadataFile,
-    setMetadataFile,
-    metadataSubmitting,
-    setMetadataSubmitting,
-    bindingQuery,
-    odId,
-    metadataSchemaQuery,
-    metadataFields,
-    moveFailures,
     setMoveFailures,
-    deleteFailures,
     setDeleteFailures,
     movingFileUuids,
     setMovingFileUuids,
     dragOverFolderKey,
     setDragOverFolderKey,
-    breadcrumbDropPath,
     setBreadcrumbDropPath,
-    dialogOpen,
-    treeQuery,
-    folders,
-    files,
-    fileTotal,
-    loading,
-    fileError,
-    globalSearchActive,
-    searchQuery,
-    searchFiles,
+    flatListActive,
     displayedFiles,
-    displayedTotal,
-    displayedLoading,
-    displayedError,
     refreshAll,
     openFolder,
-    openImport,
-    rows,
     selectedFileUuids,
     fileNameByUuid,
     permissionsForFile,
-    selectedFileItems,
     selectedDeletableUuids,
     selectedMovableUuids,
   } = state;
@@ -159,18 +108,8 @@ export const useAidpFileActions = (
       aidpKnowledgeService.deleteFolder(knowledgeBase.kds_id, folderPath),
   });
   const createFolderMutation = useMutation({
-    mutationFn: ({
-      parentPath,
-      name,
-    }: {
-      parentPath: string;
-      name: string;
-    }) =>
-      aidpKnowledgeService.createFolder(
-        knowledgeBase.kds_id,
-        parentPath,
-        name
-      ),
+    mutationFn: ({ parentPath, name }: { parentPath: string; name: string }) =>
+      aidpKnowledgeService.createFolder(knowledgeBase.kds_id, parentPath, name),
   });
   const renameFolderMutation = useMutation({
     mutationFn: ({
@@ -211,17 +150,13 @@ export const useAidpFileActions = (
   });
   const renameFileMutation = useMutation({
     mutationFn: ({ fileUuid, name }: { fileUuid: string; name: string }) =>
-      aidpKnowledgeService.renameFile(
-        knowledgeBase.kds_id,
-        fileUuid,
-        name
-      ),
+      aidpKnowledgeService.renameFile(knowledgeBase.kds_id, fileUuid, name),
   });
 
   const performFileMove = useCallback(
     async (fileUuids: string[], targetFolder: string) => {
       if (fileUuids.length === 0) return;
-      if (!globalSearchActive && targetFolder === currentPath) {
+      if (!flatListActive && targetFolder === currentPath) {
         message.info(t("aidpKnowledge.fileMoveSameFolder"));
         return;
       }
@@ -306,7 +241,7 @@ export const useAidpFileActions = (
     [
       currentPath,
       fileNameByUuid,
-      globalSearchActive,
+      flatListActive,
       i18n.language,
       knowledgeBase.kds_id,
       message,
@@ -477,17 +412,11 @@ export const useAidpFileActions = (
   const stepBackIfPageEmptied = useCallback(
     (deletedCount: number) => {
       if (deletedCount <= 0 || deletedCount < displayedFiles.length) return;
-      if (globalSearchActive) {
-        setSearchPageParams((current) =>
-          current.page > 1 ? { ...current, page: current.page - 1 } : current
-        );
-      } else {
-        setPageParams((current) =>
-          current.page > 1 ? { ...current, page: current.page - 1 } : current
-        );
-      }
+      setActivePage((current) =>
+        current.page > 1 ? { ...current, page: current.page - 1 } : current
+      );
     },
-    [displayedFiles.length, globalSearchActive]
+    [displayedFiles.length, setActivePage]
   );
 
   const handleDeleteFile = useCallback(
@@ -936,7 +865,6 @@ export const useAidpFileActions = (
     },
     [fileRenameTarget, knowledgeBase.kds_id, message, refreshAll, t]
   );
-
 
   return {
     performFileMove,

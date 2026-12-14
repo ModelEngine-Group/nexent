@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { App, Button, Drawer, Input, Tooltip } from "antd";
 import { DeleteOutlined, FolderOpenOutlined } from "@ant-design/icons";
 
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import UploadFileIcon from "@/components/upload-center/UploadFileIcon";
 
 import { AIDP_ACCEPT_STRING } from "@/ext_components/aidp/features/file-import/uploadConstants";
@@ -13,6 +14,7 @@ import type { AidpKnowledgeBaseItem } from "@/ext_components/aidp/shared/types/k
 import {
   AIDP_UPLOAD_CAPABILITIES,
   aidpUploadTransport,
+  aidpFlatUploadTransport,
 } from "@/ext_components/aidp/shared/services/aidpUploadCenterAdapter";
 import {
   collectDroppedFiles,
@@ -51,9 +53,7 @@ const SelectionRow: React.FC<{
         <Tooltip title={row.relativePath}>
           <div className={styles.fileName}>{row.relativePath}</div>
         </Tooltip>
-        <div className={styles.fileDetail}>
-          {formatFileSize(row.file.size)}
-        </div>
+        <div className={styles.fileDetail}>{formatFileSize(row.file.size)}</div>
       </div>
       <Button
         className={styles.deleteButton}
@@ -78,6 +78,9 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
   const { t, i18n } = useTranslation();
   const { message } = App.useApp();
   const { enqueue } = useUploadCenter();
+  const { aidpPocMode } = useDeployment();
+  const transport = aidpPocMode ? aidpUploadTransport : aidpFlatUploadTransport;
+  const { supportsTargetFolder } = transport.capabilities;
   const [rows, setRows] = useState<AidpDroppedFile[]>([]);
   const [targetFolder, setTargetFolder] = useState("/");
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -157,7 +160,13 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
   }, [onClose, replaceRows]);
 
   const handleImport = useCallback(() => {
-    const folder = normalizeFolderPath(targetFolder);
+    if (
+      !supportsTargetFolder &&
+      rowsRef.current.some((row) => row.relativePath.includes("/"))
+    ) {
+      message.warning(t("aidpKnowledge.folderUploadUnsupported"));
+      return;
+    }
     enqueue({
       files: rowsRef.current.map((row) => ({
         file: row.file,
@@ -166,11 +175,13 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
       context: {
         knowledgeBaseId: knowledgeBase.kds_id,
         knowledgeBaseName: knowledgeBase.kds_name,
-        targetFolder: folder,
+        targetFolder: supportsTargetFolder
+          ? normalizeFolderPath(targetFolder)
+          : undefined,
         language: i18n.language,
         translate: t,
       },
-      transport: aidpUploadTransport,
+      transport,
       sourceLabel:
         rowsRef.current.length === 1
           ? rowsRef.current[0].relativePath
@@ -183,6 +194,9 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
     onClose();
   }, [
     enqueue,
+    message,
+    supportsTargetFolder,
+    transport,
     i18n.language,
     knowledgeBase.kds_id,
     knowledgeBase.kds_name,
@@ -262,39 +276,42 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
             setDragOver(false);
             void collectDroppedFiles(event.dataTransfer)
               .then(addFiles)
-              .catch(() =>
-                message.error(t("aidpKnowledge.importReadFailed"))
-              );
+              .catch(() => message.error(t("aidpKnowledge.importReadFailed")));
           }}
         >
           <div className={styles.importIntro}>
             {t("aidpKnowledge.importDescription")}
           </div>
 
-          <div className={styles.targetSection}>
-            <label className={styles.targetLabel} htmlFor="aidp-target-folder">
-              <span className={styles.required}>*</span>
-              {t("aidpKnowledge.uploadTargetLabel")}
-            </label>
-            <div className={styles.targetRow}>
-              <Input
-                id="aidp-target-folder"
-                value={targetFolder}
-                onChange={(event) => setTargetFolder(event.target.value)}
-                onBlur={() =>
-                  setTargetFolder((current) => normalizeFolderPath(current))
-                }
-                placeholder="/"
-              />
-              <Button
-                autoInsertSpace={false}
-                icon={<FolderOpenOutlined />}
-                onClick={() => setPickerOpen(true)}
+          {supportsTargetFolder && (
+            <div className={styles.targetSection}>
+              <label
+                className={styles.targetLabel}
+                htmlFor="aidp-target-folder"
               >
-                {t("aidpKnowledge.browseFolder")}
-              </Button>
+                <span className={styles.required}>*</span>
+                {t("aidpKnowledge.uploadTargetLabel")}
+              </label>
+              <div className={styles.targetRow}>
+                <Input
+                  id="aidp-target-folder"
+                  value={targetFolder}
+                  onChange={(event) => setTargetFolder(event.target.value)}
+                  onBlur={() =>
+                    setTargetFolder((current) => normalizeFolderPath(current))
+                  }
+                  placeholder="/"
+                />
+                <Button
+                  autoInsertSpace={false}
+                  icon={<FolderOpenOutlined />}
+                  onClick={() => setPickerOpen(true)}
+                >
+                  {t("aidpKnowledge.browseFolder")}
+                </Button>
+              </div>
             </div>
-          </div>
+          )}
 
           <div className={styles.uploadSection}>
             <Button
@@ -341,18 +358,20 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
         </div>
       </Drawer>
 
-      <AidpFolderPickerModal
-        open={pickerOpen}
-        knowledgeBaseId={knowledgeBase.kds_id}
-        rootLabel={knowledgeBase.kds_name}
-        title={t("aidpKnowledge.uploadTargetPickerTitle")}
-        initialPath={targetFolder}
-        onCancel={() => setPickerOpen(false)}
-        onSelect={(path) => {
-          setTargetFolder(path);
-          setPickerOpen(false);
-        }}
-      />
+      {supportsTargetFolder && (
+        <AidpFolderPickerModal
+          open={pickerOpen}
+          knowledgeBaseId={knowledgeBase.kds_id}
+          rootLabel={knowledgeBase.kds_name}
+          title={t("aidpKnowledge.uploadTargetPickerTitle")}
+          initialPath={targetFolder}
+          onCancel={() => setPickerOpen(false)}
+          onSelect={(path) => {
+            setTargetFolder(path);
+            setPickerOpen(false);
+          }}
+        />
+      )}
     </>
   );
 };

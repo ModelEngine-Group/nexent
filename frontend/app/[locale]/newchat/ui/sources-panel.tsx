@@ -2,6 +2,7 @@
 
 "use client";
 
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import {
   memo,
   useEffect,
@@ -493,6 +494,7 @@ const SourceListItem = memo(function SourceListItem({
   const itemRef = useRef<HTMLLIElement>(null);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const { aidpPocMode } = useDeployment();
   const isAidp = isAidpSource(item);
   const sourceLabel = getSourceLabel(item, {
     knowledgeBase: t("chat.sources.knowledgeBase"),
@@ -596,7 +598,7 @@ const SourceListItem = memo(function SourceListItem({
     [citationContext, retrievalHighlightTerms, item.text, selected]
   );
   const previewUrl = isAidp
-    ? aidpFileIdentity
+    ? aidpPocMode && aidpFileIdentity
       ? aidpKnowledgeService.getPreviewUrl(
           aidpFileIdentity.kdsId,
           aidpFileIdentity.fileUuid

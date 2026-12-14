@@ -22,6 +22,7 @@ interface DeploymentContextType {
   appVersion: string;
   deploymentVersion: string;
   enableAidpKnowledge: boolean;
+  aidpPocMode: boolean;
   enableAgentWorkbench: boolean;
   enableInvitation: boolean;
   invitationState: InvitationState;
@@ -36,6 +37,7 @@ const DeploymentContext = createContext<DeploymentContextType>({
   appVersion: APP_VERSION,
   deploymentVersion: "",
   enableAidpKnowledge: false,
+  aidpPocMode: false,
   enableAgentWorkbench: false,
   enableInvitation: false,
   invitationState: "unknown",
@@ -48,6 +50,7 @@ interface DeploymentVersionResponse {
   deployment_version: string;
   app_version: string;
   enable_aidp_knowledge?: boolean;
+  aidp_poc_mode?: boolean;
   enable_agent_workbench?: boolean;
   enable_invitation?: boolean;
   hide_home_page?: boolean;
@@ -120,6 +123,7 @@ export function DeploymentProvider({ children }: { children: ReactNode }) {
         appVersion: authenticatedDeployment?.app_version || APP_VERSION,
         deploymentVersion: authenticatedDeployment?.deployment_version ?? "",
         enableAidpKnowledge,
+        aidpPocMode: authenticatedDeployment?.aidp_poc_mode === true,
         enableAgentWorkbench:
           authenticatedDeployment?.enable_agent_workbench ?? false,
         enableInvitation: invitationState === "enabled",

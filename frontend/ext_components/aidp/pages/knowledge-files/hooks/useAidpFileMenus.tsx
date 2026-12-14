@@ -31,14 +31,8 @@ import {
   withResizableHeaders,
 } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpKnowledgeDetailUtils";
 import log from "@/lib/logger";
-import {
-  hasAidpFileMoveDrag,
-  readAidpFileMoveDrag,
-} from "@/ext_components/aidp/pages/knowledge-files/utils/aidpFileDrag";
-import {
-  folderPathSegments,
-  parentFolderPath,
-} from "@/ext_components/aidp/pages/knowledge-files/utils/aidpFolderUtils";
+import { hasAidpFileMoveDrag } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpFileDrag";
+import { folderPathSegments } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpFolderUtils";
 import {
   FILE_COLUMN_MIN_WIDTHS,
   localizedFailureReason,
@@ -61,48 +55,16 @@ export const useAidpFileMenus = (
     t,
     i18n,
     message,
-    modal,
     currentPath,
-    setCurrentPath,
-    globalKeywordInput,
-    setGlobalKeywordInput,
-    globalKeyword,
-    setGlobalKeyword,
-    folderKeywordInput,
-    setFolderKeywordInput,
-    folderKeyword,
-    setFolderKeyword,
-    folderSearchOpen,
-    setFolderSearchOpen,
-    pageParams,
-    setPageParams,
-    searchPageParams,
-    setSearchPageParams,
-    selectedFileKeys,
-    setSelectedFileKeys,
     columnWidths,
     setColumnWidths,
-    treeReloadToken,
-    importState,
-    setImportState,
-    folderNameDialog,
     setFolderNameDialog,
-    folderNameSaving,
-    setFolderNameSaving,
-    folderNameError,
-    setFolderNameError,
-    folderMoveTarget,
     setFolderMoveTarget,
-    fileMoveRequest,
     setFileMoveRequest,
     fileRenameTarget,
     setFileRenameTarget,
-    fileRenameSaving,
-    setFileRenameSaving,
     retryingFileUuid,
     setRetryingFileUuid,
-    deleteConfirmOpen,
-    setDeleteConfirmOpen,
     metadataFile,
     setMetadataFile,
     batchMetadataFiles,
@@ -111,65 +73,21 @@ export const useAidpFileMenus = (
     setMetadataDeleteFiles,
     tagEditFiles,
     setTagEditFiles,
-    metadataSubmitting,
     setMetadataSubmitting,
-    bindingQuery,
     odId,
-    metadataSchemaQuery,
     metadataFields,
     tagOptions,
-    moveFailures,
-    setMoveFailures,
-    deleteFailures,
-    setDeleteFailures,
-    movingFileUuids,
-    setMovingFileUuids,
-    dragOverFolderKey,
-    setDragOverFolderKey,
     breadcrumbDropPath,
     setBreadcrumbDropPath,
-    dialogOpen,
-    treeQuery,
-    folders,
-    files,
-    fileTotal,
-    loading,
-    fileError,
-    globalSearchActive,
-    searchQuery,
-    searchFiles,
-    displayedFiles,
-    displayedTotal,
-    displayedLoading,
-    displayedError,
     refreshAll,
     openFolder,
-    openImport,
-    rows,
-    selectedFileUuids,
-    fileNameByUuid,
     permissionsForFile,
-    selectedFileItems,
-    selectedDeletableUuids,
-    selectedMovableUuids,
   } = state;
   const {
-    performFileMove,
-    handleFileDragStart,
-    handleFileDragEnd,
     handleInternalMoveDrop,
-    handleFolderRowDragOver,
-    handleFolderRowDragLeave,
-    getTableRowProps,
     handleDownload,
-    stepBackIfPageEmptied,
     handleDeleteFile,
-    handleBatchDeleteFiles,
     handleDeleteFolder,
-    submitFolderName,
-    handleMoveFolder,
-    handleMoveFile,
-    handleRenameFile,
   } = actions;
 
   const retryUploadMutation = useMutation({
@@ -400,8 +318,7 @@ export const useAidpFileMenus = (
               type="button"
               disabled={
                 !record.file.file_uuid ||
-                !folderTreeStatusMeta(record.file.status)?.permissions
-                  .canPreview
+                !permissionsForFile(record.file)?.canPreview
               }
               data-aidp-file-name="true"
               className="flex max-w-full items-center gap-2 truncate text-left text-blue-600 hover:text-blue-700 hover:underline disabled:cursor-default disabled:text-gray-500 disabled:no-underline"
@@ -507,9 +424,7 @@ export const useAidpFileMenus = (
             </Button>
           );
         }
-        const permissions = folderTreeStatusMeta(
-          record.file.status
-        )?.permissions;
+        const permissions = permissionsForFile(record.file);
         const menuItems = fileMenuItems(record.file);
         return (
           <div className="flex items-center gap-2 whitespace-nowrap">

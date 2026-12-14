@@ -6646,6 +6646,7 @@
   "aidpKnowledge.fileRenameSuccess": "File renamed",
   "aidpKnowledge.fileRenameFailed": "Failed to rename file",
   "aidpKnowledge.folderPickerPlaceholder": "Select a destination folder",
+  "aidpKnowledge.folderUploadUnsupported": "This AIDP version only accepts individual files. Select files instead of folders.",
   "aidpKnowledge.uploadTargetLabel": "Knowledge base folder",
   "aidpKnowledge.uploadTargetHint": "Files are uploaded to this folder. Selecting a folder keeps its internal hierarchy; empty folders are not created by a file upload.",
   "aidpKnowledge.uploadTargetPickerTitle": "Select upload folder",

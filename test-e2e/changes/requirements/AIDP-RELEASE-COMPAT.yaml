@@ -1,0 +1,27 @@
+schema_version: '1.0'
+change:
+  change_id: AIDP-RELEASE-COMPAT
+  change_type: requirement
+  requirement_id: AIDP-RELEASE-COMPAT
+  title: AIDP 正式版与 POC 知识库兼容
+  description: 默认使用平铺列表及普通上传，通过部署开关启用目录、文件预览、文件摘要和敏感词库，引用下载继续按实际定位字段判断。
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-111]
+    retired: []
+  affected_cases:
+    existing: [AIDP-FE-GRAPH-01, AIDP-FE-LIST-01, UT-FE-AUTO-BA4BBC902BC06BE6, API-AUTO-FECE331C989B771F]
+    added: []
+    modified: [AIDP-FE-FILES-01]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 既有配置与文件检索用例缺少部署开关和可选字段缺失场景。
+    behaviors:
+    - 缺省及关闭 AIDP 时不开启 POC，显式 POC 与默认正式版可区分。
+    - 检索缺少文件定位、文件地址或元数据时仍保留有效文本。
+    test_selectors:
+    - test/backend/app/test_tenant_config_app.py::TestTenantConfigApp
+    - test/backend/ext_components/aidp/test_aidp_service_fusion.py::TestChunkSearchImpl
+    - test/ext_components/aidp/test_aidp_search_tool.py::TestAidpFileIdentityAndNorthboundDownload

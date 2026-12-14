@@ -1,8 +1,22 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import os
 from pathlib import Path
+
 from dotenv import load_dotenv
-from ..configuration import _build_otlp_headers, _require_choice, _require_positive, _resolve_app_version, parse_agent_core, parse_port, parse_positive_float, parse_positive_int, parse_similarity_threshold, validate_deployment_version
+
+from ..configuration import (
+    _build_otlp_headers,
+    _require_choice,
+    _require_positive,
+    _resolve_app_version,
+    parse_agent_core,
+    parse_port,
+    parse_positive_float,
+    parse_positive_int,
+    parse_similarity_threshold,
+    validate_deployment_version,
+)
+
 
 # Environment initialization
 # Repository-root callers import this module through the backend namespace.
@@ -227,6 +241,7 @@ IS_SPEED_MODE = False
 
 # AIDP Knowledge Base configuration
 ENABLE_AIDP_KNOWLEDGE = os.getenv('ENABLE_AIDP_KNOWLEDGE', 'false').lower() in ('true', '1', 'yes', 'on')
+AIDP_POC_MODE = os.getenv('AIDP_POC_MODE', 'false').strip().lower() == 'true'
 
 # Defaults are on so a fresh deployment lands on the Agent Workbench with the
 # standalone Home page hidden. Set either variable to a falsey value to opt out.

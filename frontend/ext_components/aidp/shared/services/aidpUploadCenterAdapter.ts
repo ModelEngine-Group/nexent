@@ -159,9 +159,12 @@ const uploadBatch = async (
       reason
     );
   const createDirectory = batch.mode === "create" && Boolean(batch.directory);
-  const targetFolder = createDirectory
-    ? (context.targetFolder ?? "/")
-    : joinFolderPath(context.targetFolder ?? "/", batch.directory);
+  // Missing means a flat upload. An explicit "/" is a POC upload to the root.
+  const targetFolder = context.targetFolder;
+  const destination =
+    targetFolder && !createDirectory
+      ? joinFolderPath(targetFolder, batch.directory)
+      : targetFolder;
   const relativePaths =
     createDirectory || batch.directory === ""
       ? files.map((file) => file.relativePath)
@@ -173,10 +176,7 @@ const uploadBatch = async (
       files.map((file) => file.file),
       onProgress,
       signal,
-      {
-        targetFolder,
-        relativePaths,
-      }
+      destination ? { targetFolder: destination, relativePaths } : undefined
     );
   } catch (error) {
     if (signal.aborted) throw error;
@@ -236,4 +236,13 @@ export const aidpUploadTransport: UploadTransport = {
   capabilities: AIDP_UPLOAD_CAPABILITIES,
   validateFiles,
   uploadBatch,
+};
+
+export const aidpFlatUploadTransport: UploadTransport = {
+  ...aidpUploadTransport,
+  capabilities: {
+    ...AIDP_UPLOAD_CAPABILITIES,
+    supportsTargetFolder: false,
+    supportsRelativePaths: false,
+  },
 };

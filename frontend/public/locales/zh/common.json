@@ -6575,6 +6575,7 @@
   "aidpKnowledge.fileRenameSuccess": "文件已重命名",
   "aidpKnowledge.fileRenameFailed": "文件重命名失败",
   "aidpKnowledge.folderPickerPlaceholder": "请选择目标目录",
+  "aidpKnowledge.folderUploadUnsupported": "当前 AIDP 版本不支持上传文件夹，请选择文件上传。",
   "aidpKnowledge.uploadTargetLabel": "选择知识库目录",
   "aidpKnowledge.uploadTargetHint": "文件将上传到该目录；选择文件夹时保留其内部层级。空文件夹不会随文件上传创建。",
   "aidpKnowledge.uploadTargetPickerTitle": "选择上传目录",

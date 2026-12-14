@@ -288,6 +288,9 @@ def search_aidp_chunks_impl(
 
     chunks: List[Dict[str, Any]] = []
     for hit in records:
+        metadata = hit.get("metadata")
+        if not isinstance(metadata, dict):
+            metadata = {}
         chunks.append(
             {
                 # ``kds_list`` plus the exact original_file_name condition
@@ -297,11 +300,11 @@ def search_aidp_chunks_impl(
                 "chunk_text": hit["text"],
                 "chunk_type": hit["chunk_type"].upper(),
                 "file_name": hit["title"],
-                "file_url": hit["file_url"],
+                "file_url": hit.get("file_url") or "",
                 "page_ids": hit["pages"],
                 "metadata": {
                     key: value
-                    for key, value in hit["metadata"].items()
+                    for key, value in metadata.items()
                     if not key.startswith("_")
                 },
                 "score": hit["score"],

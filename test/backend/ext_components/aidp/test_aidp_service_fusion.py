@@ -144,6 +144,23 @@ class TestFusionSearchImpl:
 class TestChunkSearchImpl:
     """The dedicated chunk search path reuses the SDK payload builder."""
 
+    @pytest.mark.parametrize("optional, expected_metadata", [
+        ({}, {}),
+        ({"metadata": None, "file_url": None}, {}),
+        ({"metadata": "unavailable"}, {}),
+        ({"metadata": {"topic": "A"}}, {"topic": "A"}),
+    ])
+    def test_hit_without_file_locator_still_returns_text(self, chunk_service, monkeypatch, optional, expected_metadata):
+        hit = {"id": 1, "text": "match", "title": "old.txt", "chunk_type": "text", "pages": [], "score": 0.8}
+        monkeypatch.setattr(chunk_service, "_request_aidp_json", lambda *a, **kw: {"result": [{**hit, **optional}]})
+
+        result = chunk_service.search_aidp_chunks_impl(SERVER_URL, API_KEY, "kb", "old.txt", "match")
+        assert result["total_count"] == 1
+        row = result["value"][0]
+        assert row["chunk_text"] == "match"
+        assert row["file_url"] == ""
+        assert row["metadata"] == expected_metadata
+
     def test_builds_file_name_condition_and_maps_hits(
         self, chunk_service, monkeypatch
     ):

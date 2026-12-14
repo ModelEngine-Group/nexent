@@ -7,8 +7,10 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { App } from "antd";
 
-import type { AidpDocumentItem, AidpFolderFileItem } from "@/ext_components/aidp/shared/types/management";
-import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
+import type {
+  AidpDocumentItem,
+  AidpFolderFileItem,
+} from "@/ext_components/aidp/shared/types/management";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import {
@@ -17,7 +19,7 @@ import {
   useOntologyMetadataSchema,
 } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpChunkMetadata";
 import { useAidpFolderTree } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpFolderTree";
-import { useAidpIngestedFileSearch } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpIngestedFileSearch";
+import { useAidpFlatFiles } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpFlatFiles";
 import type { AidpFolderNodeTarget } from "@/ext_components/aidp/pages/knowledge-files/components/AidpFolderTree";
 import {
   AIDP_DETAIL_PAGE_SIZE,
@@ -30,19 +32,33 @@ import type {
   FileDeleteFailure,
   FileMoveFailure,
   FileMoveRequest,
+  FileTablePage,
   FileTableRecord,
   FolderNameDialog,
   FolderTableRow,
   FileTableRow,
 } from "../components/AidpKnowledgeFilesPanel.types";
 
+const EMPTY_PAGE: FileTablePage = {
+  folders: [],
+  files: [],
+  total: 0,
+  totalReliable: true,
+};
+
 type StateProps = Pick<
   AidpKnowledgeFilesPanelProps,
-  "knowledgeBase" | "onFolderChange" | "initialPath" | "pollingPaused" | "onFilesChanged"
+  | "knowledgeBase"
+  | "withFolders"
+  | "onFolderChange"
+  | "initialPath"
+  | "pollingPaused"
+  | "onFilesChanged"
 >;
 
 export const useAidpFilesPanelState = ({
   knowledgeBase,
+  withFolders,
   onFolderChange,
   initialPath = "/",
   pollingPaused = false,
@@ -142,60 +158,46 @@ export const useAidpFilesPanelState = ({
     onFolderChange(currentPath);
   }, [currentPath, initialPath, onFolderChange]);
 
+  // Global search uses the flat API even on a deployment with folders.
+  const flatListActive = !withFolders || globalKeyword.length > 0;
+  const activePage = flatListActive ? searchPageParams : pageParams;
+  const setActivePage = flatListActive ? setSearchPageParams : setPageParams;
   const treeQuery = useAidpFolderTree(
     knowledgeBase.kds_id,
     currentPath,
     pageParams.page,
     pageParams.pageSize,
     folderKeyword,
+    !flatListActive,
     pollingPaused || dialogOpen
   );
-  const folders = useMemo(
-    () => treeQuery.data?.folders ?? [],
-    [treeQuery.data]
-  );
-  const files = useMemo(
-    () => treeQuery.data?.files.value ?? [],
-    [treeQuery.data]
-  );
-  const fileTotal = treeQuery.data?.files.total ?? files.length;
-  const loading = treeQuery.isFetching;
-  const fileError = treeQuery.isError
-    ? getAidpErrorMessage(
-        treeQuery.error,
-        t,
-        t("aidpKnowledge.detailFilesLoadFailed")
-      )
-    : undefined;
-
-  const globalSearchActive = globalKeyword.trim().length > 0;
-  const searchQuery = useAidpIngestedFileSearch(
+  const flatQuery = useAidpFlatFiles(
     knowledgeBase.kds_id,
     searchPageParams.page,
     searchPageParams.pageSize,
     globalKeyword,
+    flatListActive,
     pollingPaused || dialogOpen
   );
-  const searchFiles = useMemo(
-    () => searchQuery.data?.value ?? [],
-    [searchQuery.data]
-  );
-  const displayedFiles = globalSearchActive ? searchFiles : files;
-  const displayedTotal = globalSearchActive
-    ? (searchQuery.data?.total_count ?? searchFiles.length)
-    : fileTotal;
-  const displayedLoading = globalSearchActive
-    ? searchQuery.isFetching
-    : loading;
-  const displayedError = globalSearchActive
-    ? searchQuery.isError
-      ? getAidpErrorMessage(
-          searchQuery.error,
-          t,
-          t("aidpKnowledge.detailFilesLoadFailed")
-        )
-      : undefined
-    : fileError;
+  const activeQuery = flatListActive ? flatQuery : treeQuery;
+  const {
+    folders,
+    files: displayedFiles,
+    total: displayedTotal,
+    totalReliable,
+    hasMore: hasNextPage,
+  } = activeQuery.data ?? EMPTY_PAGE;
+  const hasMore = totalReliable
+    ? activePage.page * activePage.pageSize < displayedTotal
+    : Boolean(hasNextPage);
+  const displayedLoading = activeQuery.isFetching;
+  const displayedError = activeQuery.isError
+    ? getAidpErrorMessage(
+        activeQuery.error,
+        t,
+        t("aidpKnowledge.detailFilesLoadFailed")
+      )
+    : undefined;
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -287,7 +289,7 @@ export const useAidpFilesPanelState = ({
 
   const rows = useMemo<FileTableRecord[]>(() => {
     const folderRows: FolderTableRow[] =
-      !globalSearchActive && pageParams.page === 1 && !folderKeyword.trim()
+      activePage.page === 1 && !folderKeyword.trim()
         ? folders.map((folder) => {
             const path = joinFolderPath(currentPath, folder.folder_name);
             return {
@@ -305,21 +307,15 @@ export const useAidpFilesPanelState = ({
       file,
     }));
     return [...folderRows, ...fileRows];
-  }, [
-    currentPath,
-    displayedFiles,
-    folders,
-    folderKeyword,
-    globalSearchActive,
-    pageParams.page,
-  ]);
+  }, [currentPath, displayedFiles, folders, folderKeyword, activePage.page]);
 
   const hasContent = rows.length > 0;
   const showEmptyState =
     !displayedLoading &&
     !displayedError &&
     !hasContent &&
-    (globalSearchActive ? searchQuery.isSuccess : treeQuery.isSuccess);
+    activePage.page === 1 &&
+    activeQuery.isSuccess;
 
   const selectedFileUuids = useMemo(() => {
     const selected = new Set(selectedFileKeys);
@@ -343,9 +339,19 @@ export const useAidpFilesPanelState = ({
   );
 
   const permissionsForFile = useCallback(
-    (file: AidpFolderFileItem) =>
-      folderTreeStatusMeta(file.status)?.permissions ?? null,
-    []
+    (file: AidpFolderFileItem) => {
+      const permissions = folderTreeStatusMeta(file.status)?.permissions;
+      if (!permissions) return null;
+      return withFolders
+        ? permissions
+        : {
+            ...permissions,
+            canRename: false,
+            canMove: false,
+            canDownload: true,
+          };
+    },
+    [withFolders]
   );
 
   const selectedFileItems = useMemo(
@@ -390,10 +396,10 @@ export const useAidpFilesPanelState = ({
     setFolderKeyword,
     folderSearchOpen,
     setFolderSearchOpen,
-    pageParams,
-    setPageParams,
-    searchPageParams,
-    setSearchPageParams,
+    activePage,
+    setActivePage,
+    totalReliable,
+    hasMore,
     selectedFileKeys,
     setSelectedFileKeys,
     columnWidths,
@@ -445,15 +451,7 @@ export const useAidpFilesPanelState = ({
     breadcrumbDropPath,
     setBreadcrumbDropPath,
     dialogOpen,
-    treeQuery,
-    folders,
-    files,
-    fileTotal,
-    loading,
-    fileError,
-    globalSearchActive,
-    searchQuery,
-    searchFiles,
+    flatListActive,
     displayedFiles,
     displayedTotal,
     displayedLoading,
