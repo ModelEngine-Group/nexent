@@ -2018,8 +2018,15 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     monkeypatch.setattr(prepared_run, "load_prepared_run", hydrate)
     monkeypatch.setattr(prepared_run, "agent_run", runner)
     monkeypatch.setattr(resume, "conversation_belongs_to", owns)
+    async def prepared_io(task, function, *args, lane, owner, **kwargs):
+        finalizing = task in {"agentos-prepared-finish", "agentos-prepared-reject"}
+        assert lane == ("run-finalization" if finalizing else "control-io")
+        assert owner == "runtime"
+        return function(*args, **kwargs)
+
+    monkeypatch.setattr(prepared_run, "run_blocking", prepared_io)
+    monkeypatch.setattr(resume, "_control_io", control_io)
     for module in (prepared_run, resume):
-        monkeypatch.setattr(module, "_control_io", control_io)
         monkeypatch.setattr(module, "runtime_state_service", SimpleNamespace(enabled=True))
         monkeypatch.setattr(module, "RunJournal", Journal)
 
@@ -3369,7 +3376,8 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
             reserve.side_effect = ephemeral.AgentRunConcurrencyExceededError
             overloaded = await runtime_client.forward_a2a_run(request, actor.user_id, actor.tenant_id)
             assert overloaded.status_code == 429 and overloaded.headers["Retry-After"] == "1"
-            assert "RUNTIME_CAPACITY_FULL" in b"".join([chunk async for chunk in overloaded.body_iterator]).decode()
+            error = json.loads(b"".join([chunk async for chunk in overloaded.body_iterator]))
+            assert error["code"] == "THREAD_POOL_CAPACITY_FULL" and error["retryable"] is True
             assert len(executions) == 2 and released.call_count == 2
 
             reserve.side_effect = None
