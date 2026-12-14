@@ -44,6 +44,32 @@ def test_execution_core_is_scoped_to_the_agent(manifest, recorded, expected):
     assert [node["attributes"].get("nexent.core_type") for node in nodes] == [expected, None, "smolagents"]
 
 
+@pytest.mark.parametrize("origin", ["attribute", "status", "event"])
+def test_historical_root_recovers_explicit_timeout_without_raw_message(origin):
+    message = "Error in agent_run_thread: MCP connection timed out after 10 seconds"
+    root = span("root", **{"nexent.business_status": "failed", "agent.language": "zh"})
+    root["status"] = {"code": 2, "message": "private-value"}
+    field = {"key": "error.message", "value": {"stringValue": message}}
+    if origin == "attribute":
+        root["attributes"].append(field)
+    elif origin == "event":
+        root["events"] = [{"name": "agent.run.error", "attributes": [field]}]
+    else:
+        root["status"]["message"] = message
+    nodes, _, _ = build_nodes(request(root), conversation_id="123")
+    node, = nodes
+    assert "MCP" in node["failure_reason"] and "连接超时" in node["failure_reason"]
+    assert "private-value" not in str(node)
+    assert node["model_call_count"] == node["tool_call_count"] == 0
+
+
+def test_agent_failure_is_not_inferred_from_duration_or_raw_exception():
+    root = span("root", **{"nexent.business_status": "failed", "error.message": "private-value",
+                           "error.type": "ValueError", "nexent.duration_ms": "10060"})
+    nodes, _, _ = build_nodes(request(root), conversation_id="123")
+    assert "failure_reason" not in nodes[0]
+
+
 def test_failed_model_keeps_safe_reason_and_partial_output():
     failed = span(
         "failed", "root", "LLM",

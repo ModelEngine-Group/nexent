@@ -2,17 +2,22 @@
 """Read startup failures from the archive produced by the normal Runtime entrypoints."""
 
 import asyncio
+import io
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
 from opentelemetry.sdk.trace import TracerProvider
-from shared.trajectory_exchange import Catalog
 
-from contracts.agentos import AgentRunReference, CompatibilityConversationRun, PreparedAgentRun
+from contracts.agentos import (
+    AgentRunReference,
+    CompatibilityConversationRun,
+    PreparedAgentRun,
+)
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import RunIdentity
 from infrastructure.rdb.conversation_admission_state import SavedUserTurn
@@ -20,15 +25,31 @@ from infrastructure.rdb.first_conversation_submission import FirstTurnJob
 from infrastructure.trace.trajectory_execution import execution_observer
 from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
 from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
+from nexent.consts.mcp_errors import MCPConnectionTimeoutError
+from nexent.core.agents.contracts.config import AgentConfig
+from nexent.core.agents.contracts.run import AgentRunInfo
+from nexent.core.agents.cores.smolagents import runner
+from nexent.core.agents.orchestration.entry import agent_run
 from nexent.core.concurrency import LanePolicy, ManagedThreadSpec, ThreadManager
-from nexent.core.concurrency.context import clear_default_thread_manager, set_default_thread_manager
+from nexent.core.concurrency.context import (
+    clear_default_thread_manager,
+    set_default_thread_manager,
+)
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
-from nexent.monitor import MonitoringConfig, get_agent_monitoring_context, get_monitoring_manager
+from nexent.core.utils.observer import MessageObserver
+from nexent.monitor import (
+    AgentRunMetadata,
+    MonitoringConfig,
+    agent_monitoring_context,
+    get_agent_monitoring_context,
+    get_monitoring_manager,
+)
 from ops.services.trajectory.access import Actor
+from ops.services.trajectory.exchange import export_conversation, import_archive
 from ops.services.trajectory.primitives import ReferenceStore
 from ops.services.trajectory.service import TrajectoryService
 from runtime.agentos import first_conversation, prepared_run
-
+from shared.trajectory_exchange import Catalog
 
 pytestmark = [pytest.mark.case_id("CHAT-TRAJECTORY-STARTUP-FAILURE-D3-001"), pytest.mark.stage("D3")]
 OWNER = ServicePrincipal("owner", "source")
@@ -57,7 +78,7 @@ def archive(tmp_path, monkeypatch):
         ))
         monkeypatch.setattr(manager, "_tracer", tracer.get_tracer("startup-failure-case"))
         threads = ThreadManager("startup-failure-case", {
-            lane: LanePolicy(lane, 2, 8) for lane in ("control-io", "background-service")
+            lane: LanePolicy(lane, 2, 8) for lane in ("control-io", "background-service", "agent-run")
         })
         threads.start()
         set_default_thread_manager(threads)
@@ -129,3 +150,41 @@ def test_preparation_failures_publish_separate_readable_turns(archive, monkeypat
     files = list(directory.rglob("*.otlp.jsonl"))
     assert len(files) == len(runs)
     assert all(PRIVATE_DETAIL.encode() not in path.read_bytes() for path in files)
+
+
+def test_worker_failure_before_first_model_call(archive, monkeypatch):
+    directory, processor, registration = archive
+    collection = Mock(side_effect=MCPConnectionTimeoutError(PRIVATE_DETAIL))
+    monkeypatch.setattr(runner, "ManagedMCPToolCollection", collection)
+    info = AgentRunInfo(
+        query="test", observer=MessageObserver(lang="zh"), stop_event=Event(),
+        agent_config=AgentConfig(name="worker", model_name="model", description="test", tools=[], agent_id=7),
+        model_config_list=[], mcp_host=["https://example.invalid/mcp"], conversation_id=123, user_id="owner",
+    )
+
+    async def consume():
+        with agent_monitoring_context(AgentRunMetadata(
+            agent_id=7, tenant_id=OWNER.tenant_id, user_id=OWNER.user_id, conversation_id=123, language="zh",
+        )):
+            async for _ in agent_run(info):
+                pass
+
+    asyncio.run(consume())
+    assert info.attempt_outcome == "failed" and processor.force_flush(5000)
+    collection.assert_called_once()
+    registration.begin.assert_called_once()
+    reader = TrajectoryFileStore(directory, authorize=lambda _: None)
+    run, = reader.manifest(IDENTITY)["runs"]
+    assert run["business_status"] == "failed" and run["capture_state"] == "ready"
+    service = TrajectoryService(reader, Catalog(), ReferenceStore())
+    admin = Actor("admin", OWNER.tenant_id, "OPS")
+    online = service.snapshot(admin, IDENTITY.conversation_id, run["trajectory_id"])
+    exported = export_conversation(service, admin, IDENTITY.conversation_id)
+    imported, = import_archive(io.BytesIO(exported))["pages"]
+    for snapshot in (online, imported["snapshot"]):
+        node, = snapshot["nodes"]
+        assert node["kind"] == "agent" and node["status"] == "failed"
+        assert "MCP" in node["failure_reason"] and "连接超时" in node["failure_reason"]
+        assert node["model_call_count"] == node["tool_call_count"] == 0
+        assert node["output"]["text"] is None
+    assert all(PRIVATE_DETAIL.encode() not in path.read_bytes() for path in directory.rglob("*.otlp.jsonl"))

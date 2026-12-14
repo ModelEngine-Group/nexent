@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-ROOT-FAILURE-20261214
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-ROOT-FAILURE-20261214
+  title: 智能体在第一次模型调用前失败时显示原因
+  description: 覆盖已进入工作线程的异常和失败终态，安全读取历史诊断并在详情提示原因缺失。
+  observed_behavior: 一轮只有失败的智能体根节点，模型和工具调用均为零，右侧只有输入和空输出。
+  expected_behavior: 失败节点显示已记录或能可靠识别的原因，未知原因明确提示，不回显原始异常和地址。
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: 既有启动失败用例只覆盖工作线程提交前，未验证工作线程内的失败与无子节点的详情。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-JIUWEN-IO-D3-001]
+    added: []
+    modified: [CHAT-TRAJECTORY-STARTUP-FAILURE-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/sdk/core/model_service/test_run_capture.py
+    - test/backend/services/trajectory/test_nodes.py
+    - frontend/tests/component/trajectoryDisplay.test.tsx
+    - frontend/tests/component/trajectoryToolArgumentRejection.test.tsx
+    behaviors:
+    - 验证抛出异常与终态失败的分类、敏感信息隔离、历史归档及取消行为。
+    - 验证详情区分明确原因和原因缺失，并保留工具参数诊断优先级。
+    reason: UT 验证各类输入边界，D3 核对真实工作线程、归档发布、冷读和 ZIP 读取。
+  notes: >-
+    可观测性域负责，复用 chat-local-file-trajectory 的 AC-STARTUP-FAILURE-01 和 AC-STARTUP-FAILURE-02。
+    两个 D3 复用独占临时目录和受管线程，关闭处理器和客户端后验证释放，不需要共享资源或部署。

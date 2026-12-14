@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from nexent.core.agents.contracts.output import RunResult
 
 from .agent_core import CORE_PACKAGES, recorded_core
+from .agent_failure import worker_failure_reason
 from .duration import duration_attributes
 from .local_content import local_capture_enabled, local_content_value, safe_local_content, set_local_span_content
 from .tool_arguments import TOOL_ARGUMENT_REASON_CODES, valid_diagnostic_name
@@ -100,16 +101,23 @@ def capture_run_input(manager, span, *, query, agent_config, model_configs, hist
         _gap(span, 'input')
 
 
-def capture_run_result(manager, span, *, outcome, result=None):
+def capture_run_result(manager, span, *, outcome, result=None, failure=None, lang="en"):
     """Record the worker outcome and the explicit public answer from the completed run."""
-    if not local_capture_enabled(manager) or span is None:
+    local = local_capture_enabled(manager)
+    if span is None or (not local and outcome != "failed"):
         return
     status = {'stopped': 'cancelled', 'completed': 'completed', 'failed': 'failed'}.get(outcome, 'interrupted')
     try:
         attributes = {'nexent.business_status': status, 'nexent.cancelled': status == 'cancelled'}
-        if status == 'failed' and isinstance(result, RunResult) and result.status == 'failed':
-            error = result.error
-            if (error is not None and error.category == 'INVALID_TOOL_ARGUMENTS' and error.scope == 'protocol'
+        if status == 'failed':
+            error = result.error if isinstance(result, RunResult) and result.status == 'failed' else None
+            try:
+                reason = worker_failure_reason(failure, error, lang)
+                if reason:
+                    attributes['nexent.agent.failure_reason'] = reason
+            except Exception:
+                _gap(span, 'agent.failure_reason')
+            if (local and error is not None and error.category == 'INVALID_TOOL_ARGUMENTS' and error.scope == 'protocol'
                     and error.message_source == 'system' and error.diagnostic_code in TOOL_ARGUMENT_REASON_CODES
                     and valid_diagnostic_name(error.request_id)):
                 attributes.update({

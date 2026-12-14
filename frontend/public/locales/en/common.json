@@ -7577,6 +7577,7 @@
   "trajectory.reasoning": "Model reasoning",
   "trajectory.output": "Output",
   "trajectory.failureReason": "Failure reason",
+  "trajectory.agentFailureNoCalls": "No failure reason, model calls or tool calls were recorded for this turn. Check the Runtime logs using the conversation ID and start time.",
   "trajectory.failureReasonMissing": "No failure reason was recorded.",
   "trajectory.argumentRejection.title": "Tool argument validation failed",
   "trajectory.argumentRejection.notExecuted": "{{reason}} This tool call was not executed.",

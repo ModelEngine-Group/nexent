@@ -20,8 +20,12 @@ case:
   - order: 1
     action: 在同一授权会话分别触发首轮后台任务准备失败和已接收运行的准备失败；刷盘后使用新的存储和查询对象读取两个轮次。
     expected: 依序得到两个不同的终态执行，每轮有唯一失败根节点，根节点的安全失败原因指明准备阶段与已知错误码，归属于本会话及智能体。
+  - order: 2
+    action: 让 SDK 工作线程在首次模型请求前发生 MCP 连接超时，再从新建 Ops 服务冷读并核对导入快照。
+    expected: 同轮只有一个失败根节点，明确说明 MCP 连接超时，模型与工具计数为零，没有伪造输出或泄露异常原文。
   expected_results:
   - 两次归档都可读，根节点状态为失败，失败原因分别定位首轮准备和运行资源准备。两个轮次独立发布。
+  - 已启动工作线程的失败保留可识别的安全原因，在线与导入读取一致。
   forbidden_side_effects:
   - 每次只有实际发生的失败根节点；不写入故障依赖的原始敏感消息。
   - 关闭用例自有的处理器和工作线程，释放临时目录。
@@ -30,6 +34,11 @@ case:
     description: 两次工作线程启动前的准备失败均能在原会话按轮次冷读，每次只发布一个标明准备阶段及安全错误码的失败根节点。
     steps: [1]
     expected_results: [1]
+    forbidden_side_effects: [1, 2]
+  - id: AC-02
+    description: SDK 工作线程运行失败在根节点保留安全原因，无需存在模型或工具节点。
+    steps: [2]
+    expected_results: [2]
     forbidden_side_effects: [1, 2]
   source:
     spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md

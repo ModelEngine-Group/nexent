@@ -10,8 +10,12 @@ from dataclasses import replace
 from uuid import uuid4
 
 from nexent.consts.mcp_errors import (
-    classify_mcp_failure, describe_exception_leaf, find_mcp_server_url,
-    is_mcp_connection_timeout_error, is_mcp_timeout_error, mcp_failure_message,
+    classify_mcp_failure,
+    describe_exception_leaf,
+    find_mcp_server_url,
+    is_mcp_connection_timeout_error,
+    is_mcp_timeout_error,
+    mcp_failure_message,
 )
 from nexent.core.agents.contracts.adapter import ModelOutputProtocolExhaustedError
 from nexent.core.agents.contracts.run import AgentRunInfo
@@ -237,6 +241,7 @@ def agent_run_thread(agent_run_info: AgentRunInfo):
     agent_run_info.run_timing = timing
     with manager.start_agent_run(metadata, run_timing=timing) as span:
         observation = AgentRunObservation.from_context(get_agent_monitoring_context())
+        failure = None
         try:
             emit_preparation(agent_run_info)
             if local_capture_enabled(manager):
@@ -248,11 +253,16 @@ def agent_run_thread(agent_run_info: AgentRunInfo):
                     app_version=(metadata.extra_metadata or {}).get("app_version"),
                 )
             _agent_run_thread(agent_run_info, observation=observation)
+        except Exception as error:
+            failure = error
+            agent_run_info.attempt_outcome = "failed"
+            raise
         finally:
             try:
                 capture_run_result(
                     manager, span, outcome=getattr(agent_run_info, "attempt_outcome", None),
-                    result=getattr(agent_run_info, "run_result", None),
+                    result=getattr(agent_run_info, "run_result", None), failure=failure,
+                    lang=metadata.language or getattr(getattr(agent_run_info, "observer", None), "lang", "en"),
                 )
             finally:
                 result = timing.finish()

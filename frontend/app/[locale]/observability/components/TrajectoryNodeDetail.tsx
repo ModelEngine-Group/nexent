@@ -107,9 +107,11 @@ export function TrajectoryNodeDetail({
   const rejection = node.tool_argument_rejection;
   const showFailure =
     failed &&
-    (node.kind === "tool" ||
-      node.kind === "model" ||
-      (node.kind === "agent" && node.failure_reason));
+    (node.kind === "tool" || node.kind === "model" || node.kind === "agent");
+  const noAgentCalls =
+    node.kind === "agent" &&
+    node.model_call_count === 0 &&
+    node.tool_call_count === 0;
   return (
     <div
       className="trajectory-node-detail"
@@ -227,7 +229,12 @@ export function TrajectoryNodeDetail({
                 <RejectedToolCall rejection={rejection} />
               ) : (
                 <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                  {node.failure_reason || t("trajectory.failureReasonMissing")}
+                  {node.failure_reason?.trim() ||
+                    t(
+                      noAgentCalls
+                        ? "trajectory.agentFailureNoCalls"
+                        : "trajectory.failureReasonMissing"
+                    )}
                 </div>
               )
             }

@@ -227,7 +227,7 @@ describe("trajectory body default format", () => {
 describe("documented execution information", () => {
   it.each([
     ["failed", "Model configuration unavailable", true],
-    ["failed", undefined, false],
+    ["cancelled", undefined, false],
     ["completed", "previous failure", false],
   ] as const)(
     "shows only a recorded failure reason for a %s agent",
@@ -244,6 +244,32 @@ describe("documented execution information", () => {
       );
       if (visible) expect(screen.getByRole("alert")).toHaveTextContent(reason!);
       else expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    }
+  );
+
+  it.each([
+    [0, 0, "trajectory.agentFailureNoCalls"],
+    [null, null, "trajectory.failureReasonMissing"],
+    [1, 0, "trajectory.failureReasonMissing"],
+  ] as const)(
+    "explains missing Agent diagnostics with %s model and %s tool calls",
+    (models, tools, expected) => {
+      render(
+        <TrajectoryNodeDetail
+          node={traceNode({
+            kind: "agent",
+            status: "failed",
+            model_call_count: models,
+            tool_call_count: tools,
+          })}
+          conversationId="1"
+          cache={new BodyCache()}
+          onParent={vi.fn()}
+          onLoaded={vi.fn()}
+        />,
+        { wrapper }
+      );
+      expect(screen.getByRole("alert")).toHaveTextContent(expected);
     }
   );
 

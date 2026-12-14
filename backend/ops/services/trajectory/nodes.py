@@ -6,15 +6,15 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
+from infrastructure.trace.trajectory_bodies import body_locations
 from infrastructure.trace.trajectory_io import TrajectoryCorrupt
 from infrastructure.trace.trajectory_reader import TEXT_REFERENCE_BYTES, Text
 from nexent.monitor.agent_core import recorded_core
+from nexent.monitor.agent_failure import known_failure, known_mcp_message
 from nexent.monitor.agent_version import valid_agent_version
 
 from .argument_rejections import attach_argument_rejections
 from .code_nodes import simplify_code_nodes
-from infrastructure.trace.trajectory_bodies import body_locations
-
 from .primitives import finite_number
 
 BODY_FIELDS = {
@@ -120,9 +120,29 @@ def _agent_display_name(attrs):
     return value.strip() if isinstance(value, str) else ""
 
 
-def _failure_reason(kind, attrs, span_status):
+def _legacy_agent_reason(span, attrs):
+    """Recognize explicit historical markers without returning arbitrary span text."""
+    lang = "zh" if str(attrs.get("agent.language", "")).lower().startswith("zh") else "en"
+    reason = known_failure(attrs.get("error.type"), lang)
+    if reason:
+        return reason
+    messages = [attrs.get("error.message"), span.get("status", {}).get("message")]
+    for event in span.get("events", []):
+        if event.get("name") in ("agent.run.error", "exception"):
+            fields = attributes(event.get("attributes", []))
+            name = fields.get("exception.type") or fields.get("error.type")
+            if isinstance(name, str) and (reason := known_failure(name.rsplit(".", 1)[-1], lang)):
+                return reason
+            messages.append(fields.get("exception.message") or fields.get("error.message"))
+    for message in messages:
+        if reason := known_mcp_message(message, lang):
+            return reason
+    return None
+
+
+def _failure_reason(kind, attrs, span):
     """Expose a bounded diagnostic independently of input and output bodies."""
-    candidates = [span_status.get("message"), attrs.get("error.type")]
+    candidates = [span.get("status", {}).get("message"), attrs.get("error.type")]
     if kind == "model":
         encoded = attrs.get("nexent.error")
         if isinstance(encoded, str) and (
@@ -139,7 +159,7 @@ def _failure_reason(kind, attrs, span_status):
                 ] + candidates
     elif kind == "agent":
         # Older agent exceptions can contain provider or workspace details.
-        candidates = [attrs.get("nexent.preparation.failure_reason")]
+        candidates = [attrs.get("nexent.preparation.failure_reason"), attrs.get("nexent.agent.failure_reason")]
     else:
         candidates.insert(0, attrs.get("error.message"))
     for value in candidates:
@@ -151,7 +171,7 @@ def _failure_reason(kind, attrs, span_status):
         ):
             return reason[: FAILURE_REASON_LIMIT - 1].rstrip() + "…"
         return reason
-    return None
+    return _legacy_agent_reason(span, attrs) if kind == "agent" else None
 
 
 def _defer_attribute_previews(items):
@@ -413,7 +433,7 @@ def build_nodes(
             },
         }
         if kind in ("agent", "model", "tool") and status in ("failed", "error"):
-            failure_reason = _failure_reason(kind, attrs, span_status)
+            failure_reason = _failure_reason(kind, attrs, span)
             if failure_reason is not None:
                 node["failure_reason"] = failure_reason
         if kind == "phase" and span.get("name") == "memory.prepare":

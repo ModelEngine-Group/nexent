@@ -65,6 +65,45 @@ def test_run_core_package_version(monkeypatch, core, package):
     assert values["nexent.core_version"] == f"{package}-version"
 
 
+@pytest.mark.parametrize(("category", "label"), [
+    ("JIUWEN_CONFIGURATION_INVALID", "配置"),
+    ("JIUWEN_PREPARATION_FAILED", "资源准备"),
+    ("MODEL_TIMEOUT", "超时"),
+    ("MODEL_AUTHENTICATION_ERROR", "认证"),
+])
+def test_failed_run_keeps_controlled_terminal_reason(category, label):
+    from nexent.core.agents.contracts.output import RunResult
+    from nexent.core.model_service.contracts import ModelError
+
+    error = ModelError(category=category, scope="protocol", safe_message="private-value", request_id="request",
+                       retryable=False, parameter_name="private-value", message_source="provider")
+    result = RunResult(turn_id="turn", status="failed", end_reason=category, error=error)
+    span = Mock()
+    capture_run_result(manager(), span, outcome="failed", result=result, lang="zh")
+    attrs = span.set_attributes.call_args.args[0]
+    assert label in attrs["nexent.agent.failure_reason"]
+    assert "private-value" not in str(attrs)
+
+
+@pytest.mark.parametrize("outcome", ["completed", "stopped", None])
+def test_nonfailed_run_does_not_reuse_exception(outcome):
+    span = Mock()
+    capture_run_result(manager(), span, outcome=outcome, failure=TimeoutError("unused"))
+    assert "nexent.agent.failure_reason" not in span.set_attributes.call_args.args[0]
+
+
+def test_mcp_failure_preserves_cause_without_exposing_server_or_credentials():
+    from nexent.consts.mcp_errors import MCPConnectionFailure
+
+    failure = MCPConnectionFailure("https://private-value", "sse")
+    failure.__cause__ = ConnectionRefusedError("private-value")
+    span = Mock()
+    capture_run_result(manager(), span, outcome="failed", failure=ExceptionGroup("group", [failure]), lang="zh")
+    attrs = span.set_attributes.call_args.args[0]
+    assert "连接被拒绝" in attrs["nexent.agent.failure_reason"]
+    assert "private-value" not in str(attrs)
+
+
 def test_root_input_keeps_query_separate_from_authorized_snapshot():
     span = Mock()
     agent = AgentConfig(
@@ -258,3 +297,65 @@ def test_agent_input_preserves_query_without_unwrapping_user_json(query):
     snapshot = json.loads(values["nexent.local.nexent.run.snapshot"])
     assert "query" not in snapshot
     assert snapshot["context"]["history"][0]["content"] == "old question"
+
+
+@pytest.mark.parametrize("sink", ["otlp", "local_file"])
+@pytest.mark.parametrize("raised", [False, True])
+def test_worker_failure_marks_exported_root_and_event_without_private_text(monkeypatch, sink, raised):
+    from contextlib import nullcontext
+
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+    from opentelemetry.trace import StatusCode
+
+    from nexent.core.agents.contracts.output import RunResult
+    from nexent.core.model_service.contracts import ModelError
+    from nexent.monitor import (
+        AgentRunMetadata,
+        MonitoringConfig,
+        get_monitoring_manager,
+    )
+
+    provider = TracerProvider(shutdown_on_exit=False)
+    exporter = InMemorySpanExporter()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    configured = get_monitoring_manager()
+    config = MonitoringConfig(
+        enable_telemetry=True, provider=sink, local_span_processor=Mock() if sink == "local_file" else None,
+    )
+    monkeypatch.setattr(configured, "_config", config)
+    monkeypatch.setattr(configured, "_tracer", provider.get_tracer("agent-failure"))
+    error = ModelError(category="JIUWEN_PREPARATION_FAILED", safe_message="private-value", scope="protocol",
+                       retryable=False, request_id="request")
+    result = RunResult(turn_id="turn", status="failed", end_reason=error.category, error=error)
+    try:
+        expected = pytest.raises(ValueError) if raised else nullcontext()
+        with expected, configured.start_agent_run(AgentRunMetadata(agent_id=1)) as span:
+            if raised:
+                failure = ValueError("private-value")
+                failure.__cause__ = RuntimeError("private-value")
+                capture_run_result(configured, span, outcome="failed", failure=failure, lang="zh")
+                raise failure
+            capture_run_result(configured, span, outcome="failed", result=result, lang="zh")
+        root, = exporter.get_finished_spans()
+        assert root.status.status_code == StatusCode.ERROR
+        assert [event.name for event in root.events] == ["agent.run.started", "agent.run.error"]
+        assert ("RuntimeError" if raised else "资源准备") in root.status.description
+        assert root.status.description == root.events[-1].attributes["error.message"]
+        assert root.status.description == root.attributes["nexent.agent.failure_reason"]
+        assert "private-value" not in root.to_json()
+    finally:
+        provider.shutdown()
+
+
+def test_diagnostic_error_does_not_hide_failed_outcome(monkeypatch):
+    monkeypatch.setattr("nexent.monitor.run_capture.worker_failure_reason", Mock(side_effect=ValueError("private")))
+    span = Mock()
+    capture_run_result(manager(), span, outcome="failed", failure=RuntimeError("private"))
+    attrs = {key: value for call in span.set_attributes.call_args_list for key, value in call.args[0].items()}
+    assert attrs["nexent.business_status"] == "failed"
+    assert attrs["nexent.trajectory.gap"] is True
+    assert "private" not in str(attrs)

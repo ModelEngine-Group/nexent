@@ -7574,6 +7574,7 @@
   "trajectory.reasoning": "模型思考",
   "trajectory.output": "输出",
   "trajectory.failureReason": "失败原因",
+  "trajectory.agentFailureNoCalls": "本轮未记录失败原因，也没有模型或工具调用记录。请按会话 ID 和开始时间查看 Runtime 日志。",
   "trajectory.failureReasonMissing": "未记录失败原因。",
   "trajectory.argumentRejection.title": "工具参数校验失败",
   "trajectory.argumentRejection.notExecuted": "{{reason}}本次工具调用未执行。",

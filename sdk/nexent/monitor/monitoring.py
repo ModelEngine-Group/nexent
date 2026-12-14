@@ -39,7 +39,6 @@ import functools
 import inspect
 import json
 import logging
-import os
 import threading
 import time
 from collections import deque
@@ -538,6 +537,16 @@ class MonitoringConfig:
         )
 
 
+def _agent_failure_message(span):
+    """Use only controlled diagnostics when a worker reports a business failure."""
+    attrs = getattr(span, "attributes", None) or {}
+    if (attrs.get("nexent.business_status") == "failed"
+            and attrs.get(OPENINFERENCE_SPAN_KIND) == OPENINFERENCE_SPAN_KIND_AGENT):
+        return (attrs.get("nexent.preparation.failure_reason")
+                or attrs.get("nexent.agent.failure_reason") or "Agent failed")
+    return None
+
+
 class MonitoringManager:
     """Singleton monitoring manager for the entire SDK."""
 
@@ -996,11 +1005,14 @@ class MonitoringManager:
                             self.add_span_event(f"{operation_name}.started")
                             try:
                                 yield span
-                                self.add_span_event(f"{operation_name}.completed")
+                                if reason := _agent_failure_message(span):
+                                    self.add_span_event(f"{operation_name}.error", {"error.message": reason})
+                                else:
+                                    self.add_span_event(f"{operation_name}.completed")
                             except Exception as error:
                                 self.add_span_event(f"{operation_name}.error", {
                                     "error.type": type(error).__name__,
-                                    "error.message": str(error),
+                                    "error.message": _agent_failure_message(span) or str(error),
                                 })
                                 raise
                 finally:
@@ -1085,16 +1097,23 @@ class MonitoringManager:
             attributes=span_attrs,
             start_time=start_time,
             **({"end_on_exit": False} if run_timing is not None else {}),
+            **({"record_exception": False, "set_status_on_exception": False}
+               if span_kind == OPENINFERENCE_SPAN_KIND_AGENT else {}),
         ) as span:
             try:
                 yield span
             except Exception as e:
-                span.set_status(Status(StatusCode.ERROR, str(e)))
+                reason = _agent_failure_message(span) or str(e)
+                span.set_status(Status(StatusCode.ERROR, reason))
                 span.set_attribute("error.type", type(e).__name__)
-                span.set_attribute("error.message", str(e))
+                span.set_attribute("error.message", reason)
                 raise
             else:
-                span.set_status(Status(StatusCode.OK))
+                if reason := _agent_failure_message(span):
+                    span.set_status(Status(StatusCode.ERROR, reason))
+                    span.set_attribute("error.message", reason)
+                else:
+                    span.set_status(Status(StatusCode.OK))
             finally:
                 if run_timing is not None:
                     result = run_timing.finish()
