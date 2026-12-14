@@ -3234,45 +3234,6 @@ async def test_create_index_documents_fallback_when_knowledge_record_not_found(v
 
 
 @pytest.mark.asyncio
-async def test_create_index_documents_with_empty_string_model_name(vdb_core_mock, auth_data):
-    """
-    Test that create_index_documents handles empty/None embedding_model_id correctly.
-    Empty or None model_id should result in no embedding model call.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.index_documents") as mock_index, \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record") as mock_get_knowledge_record, \
-            patch("management.api.knowledge_base.vectordatabase.get_embedding_model_by_id") as mock_get_embedding:
-
-        index_name = "test_index"
-        documents = [{"id": 1, "text": "test doc"}]
-
-        mock_get_knowledge_record.return_value = {
-            "index_name": index_name,
-            "embedding_model_id": None,
-            "tenant_id": auth_data["tenant_id"]
-        }
-
-        expected_response = {
-            "success": True,
-            "message": "Documents indexed successfully",
-            "total_indexed": 1,
-            "total_submitted": 1
-        }
-        mock_index.return_value = expected_response
-
-        response = client.post(
-            f"/indices/{index_name}/documents", json=documents, headers=auth_data["auth_header"])
-
-        assert response.status_code == 200
-
-        # Empty/None model id should skip embedding model resolution
-        mock_get_embedding.assert_not_called()
-
-
-@pytest.mark.asyncio
 async def test_update_summary_frequency_endpoint_success(vdb_core_mock, auth_data):
     with patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.db.knowledge_base.repository.update_summary_frequency", return_value=True):

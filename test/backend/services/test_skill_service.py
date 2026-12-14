@@ -2880,25 +2880,6 @@ class TestUploadZipFiles:
             with patch('builtins.open', mock_open()):
                 service._upload_zip_files(zip_buffer.getvalue(), "nested", "nested", tenant_id=None)
 
-    def test_upload_zip_handles_nested_directories(self, mocker):
-        import zipfile
-        zip_buffer = io.BytesIO()
-        with zipfile.ZipFile(zip_buffer, 'w') as zf:
-            zf.writestr("nested/file1.txt", "content1")
-            zf.writestr("nested/file2.txt", "content2")
-
-        mock_manager = MagicMock()
-        mock_manager.local_skills_dir = TEST_LOCAL_SKILLS_DIR
-        mock_manager.resolve_tenant_dir.return_value = TEST_LOCAL_SKILLS_DIR
-
-        service = SkillService()
-        service.skill_manager = mock_manager
-
-        with patch('os.makedirs'):
-            with patch('builtins.open', mock_open()):
-                service._upload_zip_files(zip_buffer.getvalue(), "nested", "nested", tenant_id=None)
-
-
 # ===== Find ZIP Member Tests =====
 class TestFindZipMemberConfigYamlEdgeCases:
     """Test _find_zip_member_config_yaml edge cases."""

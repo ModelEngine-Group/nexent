@@ -1210,30 +1210,6 @@ class TestAliSTTModelStreamingSession:
         with patch("websockets.connect", return_value=mock_connect):
             await ali_model.start_streaming_session(mock_ws_client)
 
-    @pytest.mark.asyncio
-    async def test_start_streaming_session_client_disconnect(self, ali_model):
-        """Test when client disconnects during streaming."""
-        mock_ws_client = AsyncMock()
-        mock_ws_client.receive_bytes = AsyncMock(side_effect=[
-            _MockConnectionClosed(1000, "Client closed")
-        ])
-        mock_ws_client.send_json = AsyncMock()
-
-        mock_ws_server = AsyncMock()
-        mock_ws_server.recv = AsyncMock(side_effect=[
-            json.dumps({"type": "session.created", "session": {"id": "sess_123"}}),
-            json.dumps({"type": "session.updated"}),
-        ])
-        mock_ws_server.send = AsyncMock()
-
-        mock_connect = MagicMock()
-        mock_connect.__aenter__ = AsyncMock(return_value=mock_ws_server)
-        mock_connect.__aexit__ = AsyncMock(return_value=None)
-
-        with patch("websockets.connect", return_value=mock_connect):
-            await ali_model.start_streaming_session(mock_ws_client)
-
-
 class TestAliSTTModelAdditionalCoverage:
     """Additional tests for full coverage."""
 

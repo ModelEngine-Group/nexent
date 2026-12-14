@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from pathlib import Path
 from xml.etree import ElementTree
 
 import coverage
@@ -41,17 +42,22 @@ def miniature_project(tmp_path, monkeypatch):
         destination = tmp_path / path
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(source, encoding="utf-8")
+    plugin = Path(run_all_test.__file__).with_name("ut_batch_plugin.py")
+    (tmp_path / "test" / "__init__.py").touch()
+    (tmp_path / "test" / plugin.name).write_bytes(plugin.read_bytes())
     monkeypatch.chdir(tmp_path)
     for variable in ("COVERAGE_RCFILE", "COVERAGE_PROCESS_START", "PYTEST_ADDOPTS", "UT_EXPECTED_COVERAGE_START"):
         monkeypatch.delenv(variable, raising=False)
     return tmp_path
 
 
-def _run_miniature_suite(project, output, *, config=None, unexecuted_files=None):
+def _run_miniature_suite(project, output, *, config=None, unexecuted_files=None, batch=False):
     output.mkdir(exist_ok=True)
-    for index, path in enumerate(sorted((project / "test" / "backend").glob("test_*.py"))):
-        result = run_all_test._run_test_file(
-            index=index, test_file=path, project_root=project, backend_source=project / "backend",
+    paths = sorted((project / "test" / "backend").glob("test_*.py"))
+    batches = [tuple(paths)] if batch else [(path,) for path in paths]
+    for index, paths in enumerate(batches):
+        result = run_all_test._run_test_batch(
+            index=index, test_files=paths, project_root=project, backend_source=project / "backend",
             sdk_source=project / "sdk", coverage_dir=output, timeout_seconds=15, coverage_config=config,
         )
         assert result["returncode"] == 0, result["stdout"] + result["stderr"]
@@ -80,7 +86,7 @@ def test_coverage_census_preserves_legacy_branches_and_zero_hit_files(miniature_
 
     baseline_data, baseline_report = _run_miniature_suite(project, project / "baseline")
     prepared_data, prepared_report = _run_miniature_suite(
-        project, prepared, config=config, unexecuted_files=unexecuted_files,
+        project, prepared, config=config, unexecuted_files=unexecuted_files, batch=True,
     )
 
     measured_branch = str(project / "backend" / "decision.py")
@@ -125,3 +131,21 @@ def test_coverage_census_handles_a_suite_with_no_source_hits(miniature_project):
     assert int(report.get("lines-valid")) > 0
     assert report.get("branches-covered") == "0"
     assert int(report.get("branches-valid")) > 0
+
+
+
+def test_batch_preserves_no_tests_collected_failure(miniature_project):
+    directory = miniature_project / "test" / "backend"
+    empty = directory / "test_empty.py"
+    empty.touch()
+    populated = directory / "test_enabled.py"
+
+    result = run_all_test._run_test_batch(
+        index=0, test_files=(empty, populated), project_root=miniature_project,
+        backend_source=miniature_project / "backend", sdk_source=miniature_project / "sdk",
+        coverage_dir=miniature_project, timeout_seconds=15,
+    )
+
+    assert result["returncode"] == pytest.ExitCode.NO_TESTS_COLLECTED
+    assert "No tests collected from: test/backend/test_empty.py" in result["stdout"]
+    assert "1 passed" in result["stdout"]

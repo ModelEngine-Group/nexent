@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 from datetime import datetime
 from unittest.mock import ANY, MagicMock, patch
@@ -974,27 +976,6 @@ class TestForward:
         results = json.loads(result_json)
 
         # None title should fallback to document_name
-        assert results[0]["title"] == "document1.txt"
-
-    def test_forward_chunk_with_falsy_title_uses_document_name(self, idata_tool: IdataSearchTool):
-        """Test forward when title is falsy (empty string), uses document_name"""
-        chunks = [{
-            "documentId": "doc1",
-            "documentName": "document1.txt",
-            "content": "content",
-            "datasetId": "kb1",
-            "createTime": 1609459200000,
-            "reRankScore": 0.9,
-            "vsScore": 0.8,
-            "esScore": 0.7,
-            "title": "",  # Empty string (falsy)
-        }]
-        self._setup_success_flow(idata_tool, chunks=chunks)
-
-        result_json = idata_tool.forward("test query")
-        results = json.loads(result_json)
-
-        # Empty title should fallback to document_name due to "title or document_name" logic
         assert results[0]["title"] == "document1.txt"
 
     def test_forward_chunk_with_missing_chunk_fields(self, idata_tool: IdataSearchTool):

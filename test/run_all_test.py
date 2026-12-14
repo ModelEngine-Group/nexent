@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import importlib.util
+import json
 import logging
 import os
 import re
@@ -9,6 +10,7 @@ import sysconfig
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 
 
 logger = logging.getLogger("run_all_test")
@@ -89,6 +91,29 @@ def _collect_test_files(project_root: Path) -> list[Path]:
     return sorted({path.resolve() for path in test_files})
 
 
+def _test_batches(project_root: Path, test_files: list[Path]) -> list[tuple[Path, ...]]:
+    if os.environ.get("NEXENT_PYTEST_BATCHES") != "1" or os.environ.get("PYTEST_ADDOPTS"):
+        return [(path,) for path in test_files]
+
+    manifest = project_root / "test" / "ut_batches.json"
+    approved = json.loads(manifest.read_text(encoding="utf-8"))
+    remaining = set(test_files)
+    batches = []
+    for directory, names in approved.items():
+        compatible = []
+        for name in names:
+            path = project_root / directory / name
+            if path in remaining:
+                compatible.append(path)
+                remaining.remove(path)
+        # Keep batches small so that workers can share the queue and one
+        # collection error has a limited blast radius.
+        batches.extend(tuple(compatible[start:start + 8]) for start in range(0, len(compatible), 8))
+
+    batches.extend((path,) for path in remaining)
+    return sorted(batches, key=lambda batch: batch[0])
+
+
 def _coverage_command(*args: str) -> list[str]:
     cmd = [sys.executable, "-m", "coverage"]
     cmd.extend(args)
@@ -142,10 +167,10 @@ def _prepare_coverage(project_root: Path, config_dir: Path) -> tuple[Path | None
     return config_path, unexecuted_files
 
 
-def _run_test_file(
+def _run_test_batch(
     *,
     index: int,
-    test_file: Path,
+    test_files: tuple[Path, ...],
     project_root: Path,
     backend_source: Path,
     sdk_source: Path,
@@ -153,14 +178,14 @@ def _run_test_file(
     timeout_seconds: int,
     coverage_config: Path | None = None,
 ) -> dict:
-    rel_path = test_file.relative_to(project_root).as_posix()
+    rel_paths = [path.relative_to(project_root).as_posix() for path in test_files]
     coverage_file = coverage_dir / f".coverage.{index}"
     cov_config = project_root / "test" / ".coveragerc"
     cmd = [
         sys.executable,
         "-m",
         "pytest",
-        rel_path,
+        *rel_paths,
         "-q",
         "--disable-plugin-autoload",
         "--cov-report=",
@@ -169,6 +194,8 @@ def _run_test_file(
     ]
     for plugin in _PYTEST_PLUGINS:
         cmd.extend(("-p", plugin))
+    if len(test_files) > 1:
+        cmd.extend(("-p", "test.ut_batch_plugin", "--continue-on-collection-errors"))
     if coverage_config is None:
         cmd.extend((f"--cov={backend_source}", f"--cov={sdk_source}"))
         if cov_config.exists():
@@ -183,6 +210,7 @@ def _run_test_file(
     if cov_config.exists():
         env["COVERAGE_PROCESS_START"] = str(cov_config)
 
+    started = perf_counter()
     try:
         result = subprocess.run(
             cmd,
@@ -201,13 +229,15 @@ def _run_test_file(
         if isinstance(stderr, bytes):
             stderr = stderr.decode(errors="replace")
         return {
-            "file": rel_path,
+            "file": ", ".join(rel_paths),
+            "seconds": perf_counter() - started,
             "returncode": 124,
             "stdout": stdout,
             "stderr": stderr + f"\nTimed out after {timeout_seconds} seconds\n",
         }
     return {
-        "file": rel_path,
+        "file": ", ".join(rel_paths),
+        "seconds": perf_counter() - started,
         "returncode": result.returncode,
         "stdout": result.stdout,
         "stderr": result.stderr,
@@ -247,7 +277,9 @@ def _print_file_result(result: dict) -> None:
     counts = _parse_test_counts(result)
     if result["returncode"] == 0 and counts["skipped"] and not counts["passed"]:
         status = "SKIP"
-    logger.info("%-60s %s | %s", result["file"], status, summary)
+    logger.info(
+        "%-60s %s | %s | process %.2fs", result["file"], status, summary, result["seconds"],
+    )
 
 
 def _print_test_summary(results: list[dict]) -> None:
@@ -325,7 +357,7 @@ def generate_error_report(results: list[dict]) -> None:
             logger.info(line)
 
     logger.info("\n%s", "=" * 60)
-    logger.info("Total failed test files: %s", len(failed_results))
+    logger.info("Total failed pytest processes: %s", len(failed_results))
     logger.info("=" * 60)
 
 
@@ -391,6 +423,7 @@ def run_tests() -> bool:
     backend_source = project_root / "backend"
     sdk_source = project_root / "sdk"
 
+    started = perf_counter()
     os.chdir(project_root)
     check_required_packages()
 
@@ -406,21 +439,22 @@ def run_tests() -> bool:
     if coverage_xml.exists():
         coverage_xml.unlink()
 
-    workers = _worker_count(len(test_files))
+    batches = _test_batches(project_root, test_files)
+    workers = _worker_count(len(batches))
     timeout_seconds = _file_timeout_seconds()
     logger.info("Found %s test files", len(test_files))
-    logger.info("Running with %s file worker(s)", workers)
+    logger.info("Running %s pytest processes with %s worker(s)", len(batches), workers)
     if timeout_seconds:
-        logger.info("Per-file timeout: %s seconds", timeout_seconds)
+        logger.info("Timeout per pytest process: %s seconds", timeout_seconds)
 
     results: list[dict] = []
     with TemporaryDirectory(prefix="nexent-ut-coverage-") as config_dir, ThreadPoolExecutor(max_workers=workers) as executor:
         coverage_config, unexecuted_files = _prepare_coverage(project_root, Path(config_dir))
         futures = [
             executor.submit(
-                _run_test_file,
+                _run_test_batch,
                 index=index,
-                test_file=test_file,
+                test_files=batch,
                 project_root=project_root,
                 backend_source=backend_source,
                 sdk_source=sdk_source,
@@ -428,17 +462,18 @@ def run_tests() -> bool:
                 timeout_seconds=timeout_seconds,
                 coverage_config=coverage_config,
             )
-            for index, test_file in enumerate(test_files)
+            for index, batch in enumerate(batches)
         ]
         for future in as_completed(futures):
             result = future.result()
             results.append(result)
             _print_file_result(result)
 
+    logger.info("Sum of pytest process durations: %.2fs", sum(result["seconds"] for result in results))
     _print_test_summary(results)
     failed = [result for result in results if result["returncode"] != 0]
     if failed:
-        logger.error("\nFailed test files: %s", len(failed))
+        logger.error("\nFailed pytest processes: %s", len(failed))
         for result in failed[:10]:
             logger.error("\n%s\n%s\n%s", result["file"], result["stdout"][-4000:], result["stderr"][-2000:])
         generate_error_report(results)
@@ -446,6 +481,7 @@ def run_tests() -> bool:
     coverage_ok = _combine_coverage(current_dir, project_root)
     if coverage_ok:
         coverage_ok = _report_coverage(current_dir, unexecuted_files)
+    logger.info("UT and coverage elapsed: %.2fs", perf_counter() - started)
     return not failed and coverage_ok
 
 

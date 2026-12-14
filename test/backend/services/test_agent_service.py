@@ -1390,29 +1390,6 @@ async def test_delete_agent_impl_exception_handling(mock_delete_agent):
 
 
 @patch("management.services.agent.transfer.query_group_ids_by_user")
-def test_get_user_group_ids_success(mock_get_group_ids):
-    """
-    Test successful retrieval of user's group IDs as comma-separated string.
-
-    This test verifies that:
-    1. The _get_user_group_ids function calls get_group_ids_by_user
-    2. Returns a comma-separated string of group IDs
-    3. Uses convert_list_to_string utility function
-    """
-    # Setup
-    from management.services.agent.service import _get_user_group_ids
-
-    mock_get_group_ids.return_value = [1, 2, 3]
-
-    # Execute
-    result = _get_user_group_ids("test_user", "test_tenant")
-
-    # Assert
-    assert result == "1,2,3"
-    mock_get_group_ids.assert_called_once_with("test_user")
-
-
-@patch("management.services.agent.transfer.query_group_ids_by_user")
 def test_get_user_group_ids_empty_groups(mock_get_group_ids):
     """
     Test _get_user_group_ids with empty group list.
@@ -6664,21 +6641,6 @@ def test_check_agent_value_duplicate_with_and_without_exclude():
 
 
 @patch("management.services.agent.naming.query_all_agent_info_by_tenant_id")
-def test_check_agent_value_duplicate_empty_value(mock_query_all):
-    """_check_agent_value_duplicate should return False when value is empty."""
-    # Test empty string
-    assert not naming_service.check_agent_value_duplicate(
-        "name", "", tenant_id="t", agents_cache=[]
-    )
-    # Test None value
-    assert not naming_service.check_agent_value_duplicate(
-        "name", None, tenant_id="t", agents_cache=[]
-    )
-    # Should not call query_all_agent_info_by_tenant_id when value is empty
-    mock_query_all.assert_not_called()
-
-
-@patch("management.services.agent.naming.query_all_agent_info_by_tenant_id")
 def test_check_agent_value_duplicate_cache_none(mock_query_all):
     """_check_agent_value_duplicate should query database when agents_cache is None."""
     mock_query_all.return_value = [
@@ -7857,54 +7819,6 @@ async def test_import_agent_by_agent_id_duplicate_display_name_allowed(
 @patch("management.services.agent.transfer.create_agent")
 @patch("management.services.agent.transfer.query_all_tools")
 @patch("management.services.agent.transfer._resolve_model_ids_with_fallback")
-async def test_import_agent_by_agent_id_duplicate_display_name_no_llm_fallback(
-    mock_resolve_model, mock_query_all_tools, mock_create_agent, mock_create_tool
-):
-    """
-    New behavior: duplicate display_name passes through without LLM; fallback not invoked.
-    """
-    mock_query_all_tools.return_value = []
-    mock_resolve_model.side_effect = [[1], [2]]
-    mock_create_agent.return_value = {"agent_id": 456}
-
-    agent_info = ExportAndImportAgentInfo(
-        agent_id=123,
-        name="unique_name",
-        display_name="duplicate_display",
-        description="Test",
-        business_description="Test business",
-        max_steps=5,
-        provide_run_summary=True,
-        prompt='',
-        enabled=True,
-        tools=[],
-        managed_agents=[],
-        model_id=1,
-        model_name="Model1",
-        business_logic_model_id=2,
-        business_logic_model_name="Model2",
-    )
-
-    result = await import_agent_by_agent_id(
-        import_agent_info=agent_info,
-        tenant_id="test_tenant",
-        user_id="test_user",
-        skip_duplicate_regeneration=False,
-    )
-
-    assert result == 456
-    mock_create_agent.assert_called_once()
-    assert (
-        mock_create_agent.call_args[1]["agent_info"]["display_name"]
-        == "duplicate_display"
-    )
-
-
-@pytest.mark.asyncio
-@patch("management.services.agent.transfer.create_or_update_tool_by_tool_info")
-@patch("management.services.agent.transfer.create_agent")
-@patch("management.services.agent.transfer.query_all_tools")
-@patch("management.services.agent.transfer._resolve_model_ids_with_fallback")
 async def test_import_agent_by_agent_id_duplicate_display_name_no_model_still_allowed(
     mock_resolve_model, mock_query_all_tools, mock_create_agent, mock_create_tool
 ):
@@ -8975,14 +8889,6 @@ def test_get_agent_by_name_impl_not_found(mock_search, mock_query_versions):
     mock_query_versions.assert_not_called()
 
 
-@patch("management.services.agent.management.query_version_list")
-@patch("management.services.agent.management.search_agent_id_by_agent_name")
-def test_get_agent_by_name_impl_empty_name_service(mock_search, mock_query_versions):
-    """Test that empty agent name in impl raises Exception."""
-    with pytest.raises(Exception, match="agent_name required"):
-        get_agent_by_name_impl("", "tenant_1")
-
-
 # Unexpected lookup failures must remain distinct from an Agent lookup miss.
 @pytest.mark.parametrize("failure_stage", ["lookup", "versions"])
 @patch("management.services.agent.management.query_version_list")
@@ -9009,17 +8915,6 @@ def test_get_agent_by_name_impl_preserves_internal_errors(
 
 
 # Tests for delete_related_agent_impl
-@patch("test.backend.services.agent_legacy_helpers.delete_related_agent")
-def test_delete_related_agent_impl_success(mock_delete):
-    """Test successful delete_related_agent_impl."""
-    mock_delete.return_value = True
-
-    result = delete_related_agent_impl(1, 2, "tenant_1")
-
-    assert result is True
-    mock_delete.assert_called_once_with(1, 2, "tenant_1")
-
-
 @patch("test.backend.services.agent_legacy_helpers.delete_related_agent")
 def test_delete_related_agent_impl_exception(mock_delete):
     """Test that exception in delete_related_agent_impl is raised."""
@@ -10388,9 +10283,11 @@ def test_get_user_group_ids_success():
     with patch(
         "management.services.agent.transfer.query_group_ids_by_user",
         return_value=[1, 2, 3],
-    ):
+    ) as query_group_ids:
         result = _get_user_group_ids("user1", "tenant1")
-        assert result == "1,2,3"
+
+    assert result == "1,2,3"
+    query_group_ids.assert_called_once_with("user1")
 
 
 def test_get_user_group_ids_empty():
@@ -10824,55 +10721,12 @@ def test_check_agent_value_duplicate_exclude_self():
     )  # Still finds agent_id 2
 
 
-def test_check_agent_value_duplicate_empty_value():
-    """_check_agent_value_duplicate should return False for empty value."""
-    from management.services.agent.naming import (
-        check_agent_value_duplicate as _check_agent_value_duplicate,
-    )
+@pytest.mark.parametrize("value", ["", None])
+def test_check_agent_value_duplicate_empty_value(value):
+    with patch("management.services.agent.naming.query_all_agent_info_by_tenant_id") as query_agents:
+        assert naming_service.check_agent_value_duplicate("name", value, tenant_id="tenant1") is False
 
-    assert (
-        _check_agent_value_duplicate(field_key="name", value="", tenant_id="tenant1")
-        is False
-    )
-
-    assert (
-        _check_agent_value_duplicate(field_key="name", value=None, tenant_id="tenant1")
-        is False
-    )
-
-
-# Tests for delete_related_agent_impl
-@patch("test.backend.services.agent_legacy_helpers.delete_related_agent")
-def test_delete_related_agent_impl_success(mock_delete):
-    """delete_related_agent_impl should call delete_related_agent."""
-    from test.backend.services.agent_legacy_helpers import (delete_related_agent_impl)
-
-    mock_delete.return_value = True
-    result = delete_related_agent_impl(
-        parent_agent_id=1, child_agent_id=2, tenant_id="tenant1"
-    )
-    mock_delete.assert_called_once_with(1, 2, "tenant1")
-    assert result is True
-
-
-@patch("test.backend.services.agent_legacy_helpers.delete_related_agent")
-def test_delete_related_agent_impl_failure(mock_delete):
-    """delete_related_agent_impl should raise Exception on failure."""
-    from test.backend.services.agent_legacy_helpers import (delete_related_agent_impl)
-
-    mock_delete.side_effect = Exception("DB error")
-    with pytest.raises(Exception, match="Failed to delete related agent"):
-        delete_related_agent_impl(
-            parent_agent_id=1, child_agent_id=2, tenant_id="tenant1"
-        )
-
-
-# Tests for _generate_unique_value_with_suffix
-
-
-# ============================================================================
-# Tests for remaining uncovered code paths - skill files, import/export, etc.
-# ============================================================================
+    query_agents.assert_not_called()
 
 
 def test_transform_skill_files_to_standard_format_ignores_preview_url():
@@ -11532,301 +11386,9 @@ class TestNormalizeAgentOutputReserve:
 # ============================================================================
 
 
-@pytest.mark.asyncio
-@patch("management.services.agent.read.get_valid_model_ids")
-@patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
-async def test_list_all_agent_info_impl_filters_deleted_models(
-    mock_query_agents,
-    mock_query_groups,
-    mock_get_user_tenant,
-    mock_convert_list,
-    mock_check_availability,
-    mock_get_model,
-    mock_get_valid_model_ids,
-):
-    """Test that list_all_agent_info_impl filters out deleted models from model_ids.
-
-    This test verifies that:
-    1. get_valid_model_ids is called to filter deleted models
-    2. The filtered model_ids are used for availability check and model name resolution
-    3. The returned model_ids only contain valid (non-deleted) models
-    """
-    mock_agents = [
-        {
-            "agent_id": 1,
-            "name": "Agent 1",
-            "display_name": "Display Agent 1",
-            "description": "Test agent with models",
-            "enabled": True,
-            "model_ids": [1, 2, 3],  # Original model_ids including deleted ones
-            "group_ids": "",
-            "created_by": "user1",
-            "create_time": 1,
-        }
-    ]
-    mock_query_agents.return_value = mock_agents
-    mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
-    mock_convert_list.return_value = []
-
-    # Mock get_valid_model_ids to filter out model_id=2 (deleted)
-    mock_get_valid_model_ids.return_value = [1, 3]  # Only models 1 and 3 are valid
-
-    # Mock model info for valid models (get_model_by_model_id takes 2 args: model_id and tenant_id)
-    def get_model_side_effect(model_id, tenant_id=None):
-        if model_id == 1:
-            return {"display_name": "Model 1", "model_id": 1}
-        elif model_id == 3:
-            return {"display_name": "Model 3", "model_id": 3}
-        return None
-
-    mock_get_model.side_effect = get_model_side_effect
-
-    mock_check_availability.return_value = (True, [])
-
-    result = await list_all_agent_info_impl(
-        tenant_id="test_tenant", user_id="admin_user"
-    )
-
-    # Verify get_valid_model_ids was called with original model_ids and tenant_id
-    mock_get_valid_model_ids.assert_called_once_with([1, 2, 3], "test_tenant")
-
-    # Verify result contains only valid model_ids
-    assert len(result) == 1
-    assert result[0]["model_ids"] == [1, 3]
-    assert result[0]["model_names"] == ["Model 1", "Model 3"]
-
-
-@pytest.mark.asyncio
-@patch("management.services.agent.read.get_valid_model_ids")
-@patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
-async def test_list_all_agent_info_impl_all_models_deleted(
-    mock_query_agents,
-    mock_query_groups,
-    mock_get_user_tenant,
-    mock_convert_list,
-    mock_check_availability,
-    mock_get_model,
-    mock_get_valid_model_ids,
-):
-    """Test that list_all_agent_info_impl handles when all models are deleted.
-
-    This test verifies that:
-    1. get_valid_model_ids returns empty list when all models are deleted
-    2. model_names is empty
-    3. Availability check is still performed with empty model_ids
-    """
-    mock_agents = [
-        {
-            "agent_id": 1,
-            "name": "Agent 1",
-            "display_name": "Display Agent 1",
-            "description": "Test agent",
-            "enabled": True,
-            "model_ids": [1, 2, 3],
-            "group_ids": "",
-            "created_by": "user1",
-            "create_time": 1,
-        }
-    ]
-    mock_query_agents.return_value = mock_agents
-    mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
-    mock_convert_list.return_value = []
-
-    # All models were deleted
-    mock_get_valid_model_ids.return_value = []
-
-    mock_check_availability.return_value = (True, [])
-
-    result = await list_all_agent_info_impl(
-        tenant_id="test_tenant", user_id="admin_user"
-    )
-
-    # Verify result has empty model_ids and model_names
-    assert len(result) == 1
-    assert result[0]["model_ids"] == []
-    assert result[0]["model_names"] == []
-    assert result[0]["model_name"] is None
-
-
-@pytest.mark.asyncio
-@patch("management.services.agent.read.get_valid_model_ids")
-@patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
-async def test_list_all_agent_info_impl_empty_model_ids(
-    mock_query_agents,
-    mock_query_groups,
-    mock_get_user_tenant,
-    mock_convert_list,
-    mock_check_availability,
-    mock_get_model,
-    mock_get_valid_model_ids,
-):
-    """Test that list_all_agent_info_impl handles empty model_ids."""
-    mock_agents = [
-        {
-            "agent_id": 1,
-            "name": "Agent 1",
-            "display_name": "Display Agent 1",
-            "description": "Test agent",
-            "enabled": True,
-            "model_ids": [],  # Empty model_ids
-            "group_ids": "",
-            "created_by": "user1",
-            "create_time": 1,
-        }
-    ]
-    mock_query_agents.return_value = mock_agents
-    mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
-    mock_query_groups.return_value = []
-    mock_convert_list.return_value = []
-
-    # get_valid_model_ids should be called with empty list
-    mock_get_valid_model_ids.return_value = []
-
-    mock_check_availability.return_value = (True, [])
-
-    result = await list_all_agent_info_impl(
-        tenant_id="test_tenant", user_id="admin_user"
-    )
-
-    mock_get_valid_model_ids.assert_called_once_with([], "test_tenant")
-    assert result[0]["model_ids"] == []
-    assert result[0]["model_names"] == []
-
-
 # ============================================================================
 # Tests for get_valid_model_ids integration in get_agent_info_impl
 # ============================================================================
-
-
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
-@patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
-@pytest.mark.asyncio
-async def test_get_agent_info_impl_filters_deleted_models(
-    mock_search_agent_info,
-    mock_search_tools,
-    mock_query_sub_agents_id,
-    mock_get_model_by_model_id,
-    mock_check_availability,
-    mock_query_external_sub_agents,
-    mock_skill_service,
-):
-    """Test that get_agent_info_impl filters out deleted models from model_ids.
-
-    This test verifies that:
-    1. get_valid_model_ids is called to filter deleted models
-    2. The filtered model_ids are used for availability check and model name resolution
-    3. The returned model_ids only contain valid (non-deleted) models
-    """
-    mock_agent_info = {
-        "agent_id": 123,
-        "model_ids": [1, 2, 3],  # Original model_ids including deleted ones
-        "business_description": "Test agent",
-    }
-    mock_search_agent_info.return_value = mock_agent_info
-    mock_search_tools.return_value = [{"tool_id": 1, "name": "Tool 1"}]
-    mock_query_sub_agents_id.return_value = [456]
-
-    mock_skill_service_instance = MagicMock()
-    mock_skill_service_instance.list_skill_instances.return_value = []
-    mock_skill_service.return_value = mock_skill_service_instance
-    mock_query_external_sub_agents.return_value = []
-
-    # Mock get_model_by_model_id for valid models
-    def get_model_side_effect(model_id, tenant_id=None):
-        if model_id == 1:
-            return {"display_name": "Model 1", "model_id": 1}
-        elif model_id == 3:
-            return {"display_name": "Model 3", "model_id": 3}
-        return None
-
-    mock_get_model_by_model_id.side_effect = get_model_side_effect
-
-    mock_check_availability.return_value = (True, [])
-
-    # Mock get_valid_model_ids to filter out model_id=2 (deleted)
-    with patch(
-        "management.services.agent.read.get_valid_model_ids"
-    ) as mock_get_valid_model_ids:
-        mock_get_valid_model_ids.return_value = [1, 3]
-
-        result = await get_agent_info_impl(agent_id=123, tenant_id="test_tenant")
-
-        # Verify get_valid_model_ids was called
-        mock_get_valid_model_ids.assert_called_once_with([1, 2, 3], "test_tenant")
-
-    # Verify result contains only valid model_ids
-    assert result["model_ids"] == [1, 3]
-    assert result["model_names"] == ["Model 1", "Model 3"]
-    assert result["model_name"] == "Model 1"  # First model's display_name
-
-
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
-@patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
-@pytest.mark.asyncio
-async def test_get_agent_info_impl_all_models_deleted(
-    mock_search_agent_info,
-    mock_search_tools,
-    mock_query_sub_agents_id,
-    mock_get_model_by_model_id,
-    mock_check_availability,
-    mock_query_external_sub_agents,
-    mock_skill_service,
-):
-    """Test that get_agent_info_impl handles when all models are deleted."""
-    mock_agent_info = {
-        "agent_id": 123,
-        "model_ids": [1, 2, 3],
-        "business_description": "Test agent",
-    }
-    mock_search_agent_info.return_value = mock_agent_info
-    mock_search_tools.return_value = []
-    mock_query_sub_agents_id.return_value = []
-
-    mock_skill_service_instance = MagicMock()
-    mock_skill_service_instance.list_skill_instances.return_value = []
-    mock_skill_service.return_value = mock_skill_service_instance
-    mock_query_external_sub_agents.return_value = []
-
-    mock_get_model_by_model_id.return_value = None
-    mock_check_availability.return_value = (True, [])
-
-    with patch(
-        "management.services.agent.read.get_valid_model_ids"
-    ) as mock_get_valid_model_ids:
-        mock_get_valid_model_ids.return_value = []  # All models deleted
-
-        result = await get_agent_info_impl(agent_id=123, tenant_id="test_tenant")
-
-    assert result["model_ids"] == []
-    assert result["model_names"] == []
-    assert result["model_name"] is None
 
 
 # =============================================================================
@@ -12420,6 +11982,9 @@ class TestInsertRelatedAgentImpl:
 # ============================================================================
 
 
+@pytest.mark.parametrize(
+    "connection_fields", [{}, {"connect_status": "available"}], ids=["without-probe", "available"],
+)
 @pytest.mark.asyncio
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.model.resolver.get_model_by_model_id")
@@ -12436,6 +12001,7 @@ async def test_list_all_agent_info_impl_filters_deleted_models(
     mock_check_availability,
     mock_get_model,
     mock_get_valid_model_ids,
+    connection_fields,
 ):
     """Test that list_all_agent_info_impl filters out deleted models from model_ids.
 
@@ -12468,9 +12034,9 @@ async def test_list_all_agent_info_impl_filters_deleted_models(
     # Mock model info for valid models (get_model_by_model_id takes 2 args: model_id and tenant_id)
     def get_model_side_effect(model_id, tenant_id=None):
         if model_id == 1:
-            return {"display_name": "Model 1", "model_id": 1, "connect_status": "available"}
+            return {"display_name": "Model 1", "model_id": 1, **connection_fields}
         elif model_id == 3:
-            return {"display_name": "Model 3", "model_id": 3, "connect_status": "available"}
+            return {"display_name": "Model 3", "model_id": 3, **connection_fields}
         return None
 
     mock_get_model.side_effect = get_model_side_effect
@@ -12610,6 +12176,9 @@ async def test_list_all_agent_info_impl_empty_model_ids(
 @patch("management.services.agent.service.query_sub_agents_id_list")
 @patch("management.services.agent.service.search_tools_for_sub_agent")
 @patch("management.services.agent.service.search_agent_info_by_agent_id")
+@pytest.mark.parametrize(
+    "connection_fields", [{}, {"connect_status": "available"}], ids=["without-probe", "available"],
+)
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_filters_deleted_models(
     mock_search_agent_info,
@@ -12619,6 +12188,7 @@ async def test_get_agent_info_impl_filters_deleted_models(
     mock_check_availability,
     mock_query_external_sub_agents,
     mock_skill_service,
+    connection_fields,
 ):
     """Test that get_agent_info_impl filters out deleted models from model_ids.
 
@@ -12644,9 +12214,9 @@ async def test_get_agent_info_impl_filters_deleted_models(
     # Mock get_model_by_model_id for valid models
     def get_model_side_effect(model_id, tenant_id=None):
         if model_id == 1:
-            return {"display_name": "Model 1", "model_id": 1, "connect_status": "available"}
+            return {"display_name": "Model 1", "model_id": 1, **connection_fields}
         elif model_id == 3:
-            return {"display_name": "Model 3", "model_id": 3, "connect_status": "available"}
+            return {"display_name": "Model 3", "model_id": 3, **connection_fields}
         return None
 
     mock_get_model_by_model_id.side_effect = get_model_side_effect

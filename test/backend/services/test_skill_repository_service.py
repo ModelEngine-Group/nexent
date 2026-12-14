@@ -330,35 +330,7 @@ def test_summary_item_carries_update_time_as_updated_at():
     assert missing["updated_at"] is None
 
 
-def test_create_skill_repository_listing_inserts_new_record():
-    service = types.ModuleType("management.services.repository.reviews")
-    service.save_submission = MagicMock(return_value={"review_id": "41", "repository_id": None})
-    with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
-        result = srs.create_skill_repository_listing_impl(10, "tenant-1", "user-1", card_fields={"content": "note"})
-    assert result == {"review_id": "41", "repository_id": None}
-    _skill_repo_db_mock.insert_skill_repository_record.assert_not_called()
-    _skill_repo_db_mock.update_skill_repository_by_id.assert_not_called()
-    _skill_repo_db_mock.reset_skill_repository_status.assert_not_called()
-    assert service.save_submission.call_args.args[:4] == ("skill", 10, "tenant-1", "user-1")
-    assert service.save_submission.call_args.args[5]["content"] == "note"
-    assert service.save_submission.call_args.args[5]["skill_zip_base64"]
-
-
-def test_create_skill_repository_listing_updates_existing_record():
-    service = types.ModuleType("management.services.repository.reviews")
-    service.save_submission = MagicMock(return_value={"review_id": "41", "repository_id": None})
-    with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
-        result = srs.create_skill_repository_listing_impl(10, "tenant-1", "user-1", card_fields={"content": "note"})
-    assert result == {"review_id": "41", "repository_id": None}
-    _skill_repo_db_mock.insert_skill_repository_record.assert_not_called()
-    _skill_repo_db_mock.update_skill_repository_by_id.assert_not_called()
-    _skill_repo_db_mock.reset_skill_repository_status.assert_not_called()
-    assert service.save_submission.call_args.args[:4] == ("skill", 10, "tenant-1", "user-1")
-    assert service.save_submission.call_args.args[5]["content"] == "note"
-    assert service.save_submission.call_args.args[5]["skill_zip_base64"]
-
-
-def test_create_skill_repository_listing_does_not_repeat_pending_notification():
+def test_create_skill_repository_listing_delegates_submission_to_review_service():
     service = types.ModuleType("management.services.repository.reviews")
     service.save_submission = MagicMock(return_value={"review_id": "41", "repository_id": None})
     with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
@@ -432,20 +404,6 @@ def test_takedown_retires_or_keeps_slot_based_on_source(source_active, kept_id):
     _skill_repo_db_mock.retire_inactive_skill_listings.assert_called_once_with(
         10, "tenant-1", user_id="user-1", db_session=_transaction, keep_repository_id=kept_id
     )
-
-
-def test_create_skill_repository_listing_does_not_overwrite_shared_record():
-    service = types.ModuleType("management.services.repository.reviews")
-    service.save_submission = MagicMock(return_value={"review_id": "41", "repository_id": None})
-    with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
-        result = srs.create_skill_repository_listing_impl(10, "tenant-1", "user-1", card_fields={"content": "note"})
-    assert result == {"review_id": "41", "repository_id": None}
-    _skill_repo_db_mock.insert_skill_repository_record.assert_not_called()
-    _skill_repo_db_mock.update_skill_repository_by_id.assert_not_called()
-    _skill_repo_db_mock.reset_skill_repository_status.assert_not_called()
-    assert service.save_submission.call_args.args[:4] == ("skill", 10, "tenant-1", "user-1")
-    assert service.save_submission.call_args.args[5]["content"] == "note"
-    assert service.save_submission.call_args.args[5]["skill_zip_base64"]
 
 
 def test_create_skill_repository_listing_rejects_non_owner_dev():

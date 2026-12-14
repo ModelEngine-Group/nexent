@@ -3928,46 +3928,6 @@ class TestGetLlmModel:
             result = get_llm_model("tenant123")
         assert result == mock_model_instance
 
-    def test_get_llm_model_with_missing_config_values(self):
-        """Test get_llm_model with missing config values"""
-        from management.services.file.service import get_llm_model
-
-        mock_model_instance = Mock()
-        with patch_import_context(
-            'management.services.file.service.get_llm_model',
-            return_value=mock_model_instance
-        ), patch_import_context(
-            'management.services.file.service.tenant_config_manager'
-        ), patch_import_context(
-            'management.services.file.service.OpenAILongContextModel',
-            return_value=mock_model_instance
-        ), patch_import_context(
-            'management.services.file.service.MessageObserver',
-            return_value=Mock()
-        ):
-            result = get_llm_model("tenant123")
-        assert result == mock_model_instance
-
-    def test_get_llm_model_with_timeout_seconds(self):
-        """Test get_llm_model passes configured timeout_seconds."""
-        from management.services.file.service import get_llm_model
-
-        mock_model_instance = Mock()
-        with patch_import_context(
-            'management.services.file.service.get_llm_model',
-            return_value=mock_model_instance
-        ), patch_import_context(
-            'management.services.file.service.tenant_config_manager'
-        ), patch_import_context(
-            'management.services.file.service.OpenAILongContextModel',
-            return_value=mock_model_instance
-        ), patch_import_context(
-            'management.services.file.service.MessageObserver',
-            return_value=Mock()
-        ):
-            result = get_llm_model("tenant123")
-        assert result == mock_model_instance
-
     def test_get_llm_model_with_different_tenant_ids(self):
         """Test get_llm_model with different tenant IDs"""
         from management.services.file.service import get_llm_model

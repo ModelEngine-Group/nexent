@@ -1305,24 +1305,6 @@ description: Explicit type test
             assert result is not None
             assert result["name"] == "explicit-type"
 
-
-    def test_upload_md_with_explicit_file_type(self):
-        """Test uploading MD with explicit file_type parameter."""
-        with TempSkillDir() as temp:
-            manager = SkillManager(base_skills_dir=temp.skills_dir)
-            md_content = """---
-name: explicit-type
-description: Explicit type test
----
-# Content
-"""
-
-            result = manager.upload_skill_from_file(
-                md_content, file_type="md", tenant_id=None)
-
-            assert result is not None
-            assert result["name"] == "explicit-type"
-
     def test_upload_from_md_missing_name_raises(self):
         """Test that MD without name raises ValueError."""
         with TempSkillDir() as temp:

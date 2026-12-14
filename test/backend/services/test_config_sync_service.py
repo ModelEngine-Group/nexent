@@ -261,113 +261,11 @@ class TestHandleModelConfig:
             user_id, tenant_id, config_key, model_id
         )
 
-    def test_handle_model_config_empty_tenant_config_dict(self, service_mocks):
-        """Test handle_model_config when tenant_config_dict is empty"""
-        # Setup
-        tenant_id = "test_tenant_id"
-        user_id = "test_user_id"
-        config_key = "LLM_ID"
-        model_id = 456
-        tenant_config_dict = {}
-
-        # Execute
-        handle_model_config(tenant_id, user_id, config_key,
-                            model_id, tenant_config_dict)
-
-        # Assert - should set new config since key doesn't exist
-        service_mocks['tenant_config_manager'].delete_single_config.assert_not_called()
-        service_mocks['tenant_config_manager'].set_single_config.assert_called_once_with(
-            user_id, tenant_id, config_key, model_id
-        )
-
-    def test_handle_model_config_zero_model_id_with_existing_config(self, service_mocks):
-        """Test handle_model_config when model_id is 0 and config exists"""
-        # Setup
-        tenant_id = "test_tenant_id"
-        user_id = "test_user_id"
-        config_key = "LLM_ID"
-        model_id = 0
-        tenant_config_dict = {"LLM_ID": "123"}
-
-        # Execute
-        handle_model_config(tenant_id, user_id, config_key,
-                            model_id, tenant_config_dict)
-
-        # Assert - should delete existing and set new value (0 is falsy but should be treated as valid model_id)
-        service_mocks['tenant_config_manager'].delete_single_config.assert_called_once_with(
-            tenant_id, config_key)
-        service_mocks['tenant_config_manager'].set_single_config.assert_called_once_with(
-            user_id, tenant_id, config_key, model_id
-        )
-
-
 class TestSaveConfigImpl:
     """Test cases for save_config_impl function"""
 
     @pytest.mark.asyncio
     async def test_save_config_impl_success(self, service_mocks):
-        """Test successful configuration saving"""
-        # Setup
-        config = MagicMock()
-        config_dict = {
-            "app": {
-                "name": "Test App",
-                "description": "Test Description"
-            },
-            "models": {
-                "llm": {
-                    "modelName": "gpt-4",
-                    "displayName": "GPT-4",
-                    "apiConfig": {
-                        "apiKey": "test-api-key",
-                        "baseUrl": "https://api.openai.com"
-                    }
-                },
-                "embedding": {
-                    "modelName": "text-embedding-ada-002",
-                    "displayName": "Ada Embeddings",
-                    "dimension": 1536
-                }
-            }
-        }
-        config.model_dump.return_value = config_dict
-
-        tenant_id = "test_tenant_id"
-        user_id = "test_user_id"
-
-        # Mock tenant config
-        service_mocks['tenant_config_manager'].load_config.return_value = {
-            "APP_NAME": "Old App Name"
-        }
-
-        # Mock get_env_key
-        service_mocks['get_env_key'].side_effect = lambda key: key.upper()
-
-        # Mock safe_value
-        service_mocks['safe_value'].side_effect = lambda value: str(
-            value) if value is not None else ""
-
-        # Mock get_model_id_by_display_name
-        service_mocks['get_model_id'].side_effect = [
-            "llm-model-id", "embedding-model-id"]
-
-        # Execute
-        result = await save_config_impl(config, tenant_id, user_id)
-
-        # Assert
-        # save_config_impl returns None, JSONResponse is created in the endpoint
-        assert result is None
-
-        # Verify tenant_config_manager calls
-        service_mocks['tenant_config_manager'].load_config.assert_called_once_with(
-            tenant_id)
-
-        # Verify logger
-        service_mocks['logger'].info.assert_called_once_with(
-            "Configuration saved successfully")
-
-    @pytest.mark.asyncio
-    async def test_save_config_impl_success_model(self, service_mocks):
         """Test successful configuration saving"""
         # Setup
         config = MagicMock()

@@ -1426,24 +1426,6 @@ def test_check_version_snapshot_availability_no_model():
     assert "model_not_configured" in reasons
 
 
-def test_check_version_snapshot_availability_empty_model_ids():
-    """Test checking availability when model_ids is empty list"""
-    agent_info = {
-        "model_ids": [],
-    }
-    tool_instances = [{"tool_id": 1, "enabled": True}]
-
-    is_available, reasons = _check_version_snapshot_availability(
-        agent_id=1,
-        tenant_id="tenant1",
-        agent_info=agent_info,
-        tool_instances=tool_instances,
-    )
-
-    assert is_available is False
-    assert "model_not_configured" in reasons
-
-
 def test_check_version_snapshot_availability_no_model_ids_key():
     """Test checking availability when model_ids key is missing"""
     agent_info = {

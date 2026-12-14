@@ -27,7 +27,7 @@ if str(_BACKEND_DIR) not in sys.path:
 
 # The service imports a large dependency graph. Keep its test doubles scoped
 # to this module's fixture so they cannot leak into sibling test modules.
-_MODULE_ROOTS = (
+_MODULE_ROOTS = frozenset({
     "adapters.jiuwen_sdk_adapter",
     "boto3",
     "botocore",
@@ -42,13 +42,12 @@ _MODULE_ROOTS = (
     "services",
     "sqlalchemy",
     "utils",
-)
+})
+_MODULE_PREFIXES = tuple(f"{root}." for root in _MODULE_ROOTS)
 
 
 def _owns_module(name: str) -> bool:
-    return name in _MODULE_ROOTS or any(
-        name.startswith(f"{root}.") for root in _MODULE_ROOTS
-    )
+    return name in _MODULE_ROOTS or name.startswith(_MODULE_PREFIXES)
 
 
 def _capture_module_state():

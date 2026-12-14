@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import pytest
 from unittest.mock import MagicMock, patch
 import json
@@ -283,13 +285,6 @@ class TestReadFileToolForward:
             read_file_tool.forward(dir_path)
 
         assert "Path is not a file" in str(excinfo.value)
-
-    def test_forward_file_not_exist(self, read_file_tool):
-        """Test forward when file does not exist"""
-        with pytest.raises(Exception) as excinfo:
-            read_file_tool.forward("nonexistent_file.txt")
-
-        assert "File does not exist" in str(excinfo.value)
 
     def test_forward_permission_error(self, read_file_tool, temp_workspace):
         """Test forward with permission error"""

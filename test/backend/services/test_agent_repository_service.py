@@ -2188,25 +2188,6 @@ async def test_create_agent_repository_listing_impl_success():
 
 
 @pytest.mark.asyncio
-async def test_create_agent_repository_listing_impl_updates_existing():
-    service = types.ModuleType("management.services.repository.reviews")
-    service.save_submission = MagicMock(return_value={"review_id": "41", "repository_id": None})
-    payload = {"agent_id": 1, "version_no": 1, "name": "frozen", "status": "pending_review",
-               "agent_info_json": {"agent_id": 1, "agent_info": {}, "mcp_info": []}}
-    with patch.dict(sys.modules, {"management.services.repository.reviews": service}), patch_import_object_context(
-        ars, "_build_repository_data_from_agent", new_callable=AsyncMock, return_value=payload
-    ), patch_import_object_context(ars, "get_user_tenant_by_user_id", return_value={"user_role": "ADMIN"}), patch_import_object_context(
-        ars, "insert_agent_repository_record"
-    ) as insert, patch_import_object_context(ars, "update_agent_repository_by_id") as update:
-        result = await ars.create_agent_repository_listing_impl(1, "tenant_a", "user_a", 1)
-    assert result == {"review_id": "41", "repository_id": None}
-    insert.assert_not_called()
-    update.assert_not_called()
-    assert service.save_submission.call_args.kwargs["version_no"] == 1
-    assert service.save_submission.call_args.args[5]["agent_info_json"] == payload["agent_info_json"]
-
-
-@pytest.mark.asyncio
 async def test_create_agent_repository_listing_impl_accepts_draft_version():
     service = types.ModuleType("management.services.repository.reviews")
     service.save_submission = MagicMock(return_value={"review_id": "41", "repository_id": None})

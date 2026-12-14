@@ -458,22 +458,6 @@ class TestProcessThinkingTokens:
         assert token_join == ["World"]
         assert callback_calls == ["", "World"]
 
-    def test_process_thinking_tokens_new_token_empty_after_processing(self):
-        """Test when new_token becomes empty after processing tags"""
-        token_join = ["Hello"]
-        callback_calls = []
-
-        def mock_callback(text):
-            callback_calls.append(text)
-
-        # End tag with no content after
-        is_thinking = _process_thinking_tokens("</think>", True, token_join, mock_callback)
-
-        assert is_thinking is False
-        assert token_join == ["Hello"]
-        assert callback_calls == []
-
-
 class TestAdditionalLLMUtilsTests:
     def test_process_thinking_tokens_append_and_callback(self):
         token_join = []

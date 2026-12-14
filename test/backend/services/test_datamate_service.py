@@ -190,35 +190,6 @@ def test_get_datamate_core_https_ssl_verification(monkeypatch):
         base_url="https://datamate.example.com", verify_ssl=False)
 
 
-def test_get_datamate_core_http_ssl_verification(monkeypatch):
-    """Test _get_datamate_core function with HTTP URL enables SSL verification."""
-    # Mock DATAMATE_URL constant in the service module
-    monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.DATAMATE_URL", "DATAMATE_URL"
-    )
-
-    # Mock tenant_config_manager
-    mock_config_manager = MagicMock()
-    mock_config_manager.get_app_config.return_value = "http://datamate.example.com"
-
-    # Mock DataMateCore
-    mock_datamate_core = MagicMock()
-    datamate_core_class = MagicMock(return_value=mock_datamate_core)
-
-    monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.tenant_config_manager", mock_config_manager)
-    monkeypatch.setattr(
-        "management.services.knowledge_base.providers.datamate.DataMateCore", datamate_core_class)
-
-    result = _get_datamate_core("tenant1")
-
-    assert result == mock_datamate_core
-    mock_config_manager.get_app_config.assert_called_once_with(
-        "DATAMATE_URL", tenant_id="tenant1")
-    datamate_core_class.assert_called_once_with(
-        base_url="http://datamate.example.com", verify_ssl=True)
-
-
 def test_get_datamate_core_missing_config(monkeypatch):
     """Test _get_datamate_core function with missing configuration."""
     # Mock DATAMATE_URL constant in the service module

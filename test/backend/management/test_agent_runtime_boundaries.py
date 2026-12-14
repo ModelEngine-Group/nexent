@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tokenize
+from functools import cache
 from pathlib import Path
 from textwrap import indent
 from types import SimpleNamespace
@@ -175,10 +176,19 @@ def test_source_scan_ignores_dependencies_but_detects_owned_legacy_imports(tmp_p
     assert _legacy_agent_imports(tmp_path) == [("backend/owned.py", 2, "agents")]
 
 
-def test_management_compiler_and_legacy_streams_do_not_import_runtime_factory_or_sdk_alias():
+@pytest.fixture(scope="module")
+def management_ast():
+    @cache
+    def parse_agent_path(path):
+        return ast.parse(path.read_bytes(), filename=str(path))
+
+    return parse_agent_path
+
+
+def test_management_compiler_and_legacy_streams_do_not_import_runtime_factory_or_sdk_alias(management_ast):
     for name in ("preparation/run.py", "prepared_projection.py", "runtime_client.py", "prepared_turn.py"):
         path = ROOT / "backend" / "management" / "services" / "agent" / name
-        tree = ast.parse(path.read_bytes(), filename=str(path))
+        tree = management_ast(path)
         forbidden = "runtime" if name.startswith("preparation/") else "runtime.adapters"
         for node in ast.walk(tree):
             modules = []
@@ -192,10 +202,10 @@ def test_management_compiler_and_legacy_streams_do_not_import_runtime_factory_or
             ), (path, node.lineno)
 
 
-def test_management_run_and_subscription_do_not_import_runtime_thread_manager():
+def test_management_run_and_subscription_do_not_import_runtime_thread_manager(management_ast):
     for name in ("runtime_client.py", "prepared_turn.py"):
         path = ROOT / "backend" / "management" / "services" / "agent" / name
-        tree = ast.parse(path.read_bytes(), filename=str(path))
+        tree = management_ast(path)
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 modules = [f"{node.module or ''}.{alias.name}" for alias in node.names]
@@ -209,9 +219,14 @@ def test_management_run_and_subscription_do_not_import_runtime_thread_manager():
             ), (path, node.lineno)
 
 
-def test_management_sources_do_not_import_runtime():
+def test_management_sources_do_not_import_runtime(management_ast):
+    agent_services = ROOT / "backend/management/services/agent"
+    shared_paths = {
+        agent_services / name
+        for name in ("preparation/run.py", "prepared_projection.py", "runtime_client.py", "prepared_turn.py")
+    }
     for path in (ROOT / "backend/management").rglob("*.py"):
-        tree = ast.parse(path.read_bytes(), filename=str(path))
+        tree = management_ast(path) if path in shared_paths else ast.parse(path.read_bytes(), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 modules = [f"{node.module or ''}.{alias.name}" for alias in node.names]

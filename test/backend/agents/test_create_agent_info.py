@@ -2554,35 +2554,6 @@ class TestCreateAgentConfig:
     @pytest.mark.asyncio
     async def test_create_agent_config_managed_path_includes_builtin_tools_in_context(self):
         """Managed path should describe the same builtin tools that AgentConfig exposes."""
-        builtin_tools = [
-            types.SimpleNamespace(name="run_skill_script"),
-            types.SimpleNamespace(name="read_skill_md"),
-            types.SimpleNamespace(name="read_skill_config"),
-            types.SimpleNamespace(name="download_from_s3"),
-            types.SimpleNamespace(name="upload_to_s3"),
-        ]
-        with patch(
-            'management.services.agent.preparation.compiler._get_skill_script_tools',
-            return_value=builtin_tools,
-        ):
-            mocks = await self._run_context_manager_case(
-                enable_context_manager=True,
-                template="legacy {{duty}}",
-                prepared_prompt="",
-            )
-
-        context_tools = mocks["build_components"].call_args.kwargs["tools"]
-        agent_tools = mocks["agent_config"].call_args.kwargs["tools"]
-
-        assert "run_skill_script" in context_tools
-        assert "read_skill_md" in context_tools
-        assert "read_skill_config" in context_tools
-        assert "write_skill_file" not in context_tools
-        assert set(context_tools) == {tool.name for tool in agent_tools}
-
-    @pytest.mark.asyncio
-    async def test_create_agent_config_managed_path_includes_builtin_tools_in_context(self):
-        """Managed path should describe the same builtin tools that AgentConfig exposes."""
         mock_tool_config.reset_mock()
         mock_tool_config.side_effect = None
         builtin_tools = [

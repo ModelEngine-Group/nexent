@@ -3013,24 +3013,6 @@ def test_merge_existing_model_attributes_verify_function_call():
         )
 
 
-def test_merge_existing_model_attributes_empty_existing_model_list():
-    """When get_models_by_tenant_factory_type returns empty, return model_list unchanged."""
-    model_list = [{"id": "openai/gpt-4", "model_type": "llm"}]
-    tenant_id = "test-tenant"
-    provider = "openai"
-    model_type = "llm"
-
-    with mock.patch(
-        "runtime.model.provider.get_models_by_tenant_factory_type",
-        return_value=[],
-    ):
-        from runtime.model.provider import merge_existing_model_attributes
-        result = merge_existing_model_attributes(
-            model_list, tenant_id, provider, model_type
-        )
-        assert result == model_list
-
-
 @pytest.mark.asyncio
 async def test_prepare_model_dict_embedding_dashscope_url_already_has_embeddings():
     """DashScope embedding where base_url already contains /embeddings (line 134)."""

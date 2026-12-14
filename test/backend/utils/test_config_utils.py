@@ -357,8 +357,3 @@ class TestTenantConfigManager:
         """Test clearing cache for specific tenant"""
         # clear_cache removed with cache removal: method should not exist
         assert not hasattr(config_manager, "clear_cache")
-
-    def test_clear_cache_all(self, config_manager):
-        """Test clearing all cache"""
-        # clear_cache removed with cache removal: method should not exist
-        assert not hasattr(config_manager, "clear_cache")

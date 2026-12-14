@@ -11,15 +11,13 @@ on:
   workflow_dispatch:
     inputs:
       pytest_file_timeout:
-        description: 'per-file timeout in seconds (0=disabled)'
+        description: 'Timeout per pytest process in seconds (0 disables the timeout)'
         required: false
-        # Raised from 300 → 600 because trajectory cleanup tests that
-        # enumerate 1000 OTLP files consistently need ~350s on CI runners
-        # (self-hosted jason-workstation-2 has slower disk I/O than the
-        # development Docker image).  Anything under 600s is still faster
-        # than the overall job timeout and gives those slow-but-legitimate
-        # tests headroom without letting truly hung subprocesses run wild.
         default: '600'
+      pytest_isolate_files:
+        description: 'Run each file in a separate pytest process for comparison or diagnosis'
+        type: boolean
+        default: false
       codecov_os:
         description: 'Optional Codecov OS override; blank detects the executing runner architecture'
         required: false
@@ -35,8 +33,14 @@ on:
       - 'deploy/offline/**'
       - 'deploy/docker/**'
       - 'deploy/k8s/**'
+      - 'deploy/env/**'
+      - 'deploy/images/**'
+      - 'deploy/sql/**'
       - 'test/**'
-      - '.github/workflows/**'
+      - 'test-e2e/cases/**/*.py'
+      - 'test-e2e/infra/automation/**/*.py'
+      - '.github/workflows/auto-unit-test.yml'
+      - '.github/workflows/docker-build-push-*.yml'
   push:
     branches: [develop, 'release/**', 'hotfix/**']
     paths:
@@ -48,8 +52,14 @@ on:
       - 'deploy/offline/**'
       - 'deploy/docker/**'
       - 'deploy/k8s/**'
+      - 'deploy/env/**'
+      - 'deploy/images/**'
+      - 'deploy/sql/**'
       - 'test/**'
-      - '.github/workflows/**'
+      - 'test-e2e/cases/**/*.py'
+      - 'test-e2e/infra/automation/**/*.py'
+      - '.github/workflows/auto-unit-test.yml'
+      - '.github/workflows/docker-build-push-*.yml'
 
 jobs:
   test:
@@ -159,6 +169,7 @@ jobs:
         # Set NEXENT_PYTEST_WORKERS in the runner environment to override the default of up to 8.
         env:
           NEXENT_PYTEST_TMPDIR: ${{ runner.temp }}/nexent-pytest-${{ github.run_id }}-${{ github.run_attempt }}
+          NEXENT_PYTEST_BATCHES: ${{ inputs.pytest_isolate_files && '0' || '1' }}
           NEXENT_PYTEST_FILE_TIMEOUT: ${{ github.event.inputs.pytest_file_timeout || '600' }}
         run: |
           source backend/.venv/bin/activate && python test/run_all_test.py

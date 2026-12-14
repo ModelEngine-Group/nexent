@@ -577,20 +577,6 @@ def test_llm_verifier_ignores_non_required_evidence_and_tool_error_failures():
     assert result.score >= controller.config.pass_score
 
 
-def test_parse_code_blobs_run_format_with_newline():
-    """Test parse_code_blobs with <code>\\ncontent\\n</code> pattern."""
-    text = """Here is some code:
-<code>
-print("Hello World")
-x = 42
-</code>
-And some more text."""
-
-    result = core_agent_module.parse_code_blobs(text)
-    expected = "print(\"Hello World\")\nx = 42"
-    assert result == expected
-
-
 def test_parse_code_blobs_run_format_without_newline():
     """Test parse_code_blobs with <code>content</code> pattern (no newlines)."""
     text = """Here is some code:
@@ -1057,20 +1043,6 @@ def test_runtime_final_answer_creation():
 # ----------------------------------------------------------------------------
 # Additional edge case tests for parse_code_blobs
 # ----------------------------------------------------------------------------
-
-def test_parse_code_blobs_whitespace_variation():
-    """Test parse_code_blobs raises ValueError for ```python block with whitespace variation.
-
-    Note: ```python blocks are intentionally NOT supported to prevent
-    KB content containing code examples from being accidentally executed.
-    """
-    text = """```python
-print("hello")
-```"""
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-    assert "executable code block pattern" in str(exc_info.value)
-
 
 def test_parse_code_blobs_no_newline_at_end():
     """Test parse_code_blobs raises ValueError for ```python block without trailing newline.
@@ -2732,78 +2704,6 @@ class TestRunStreamRealExecution:
         agent.observer.commit_model_attempt.assert_not_called()
         assert response.model_attempt_commit_deferred is False
         assert agent._protocol_repair_messages == []
-
-    def test_run_stream_stop_event_path_real_execution(self):
-        """Test _run_stream with stop_event set (user break)."""
-        import threading
-
-        # Create ProcessType
-        class ProcessType:
-            MAX_STEPS_REACHED = "MAX_STEPS_REACHED"
-
-        # Track observer calls
-        observer_calls = []
-
-        # Load CoreAgent
-        module = self._load_core_agent_in_isolation()
-        CoreAgent = module.CoreAgent
-
-        # Verify it's a real class
-        assert not isinstance(CoreAgent, MagicMock)
-
-        # Create mock action output
-        mock_action_output = MagicMock()
-        mock_action_output.is_final_answer = False
-
-        # Create mock memory
-        mock_memory = MagicMock()
-        mock_memory.steps = []
-
-        # Create stop_event set
-        stop_event = threading.Event()
-        stop_event.set()
-
-        # Create mock step_stream
-        def mock_step_stream(action_step):
-            yield mock_action_output
-
-        # Create agent
-        agent = object.__new__(CoreAgent)
-        agent.stop_event = threading.Event()
-        agent.agent_name = "test_agent"
-        agent.observer = MagicMock()
-        agent.observer.add_message = lambda *args: observer_calls.append(args)
-        agent.stop_event = stop_event
-        agent.step_number = 1
-        agent.memory = mock_memory
-        agent.logger = MagicMock()
-        agent.monitor = MagicMock()
-        agent.max_steps = 10
-        agent.name = "test_agent"
-        agent.task = "test task"
-        agent.state = {}
-        agent.final_answer_checks = None
-        agent.return_full_result = False
-        agent.python_executor = MagicMock()
-        agent.model = MagicMock()
-        agent.prompt_templates = {}
-        agent.tools = {}
-        agent.managed_agents = {}
-        agent.provide_run_summary = False
-        agent._use_structured_outputs_internally = False
-
-        agent._step_stream = mock_step_stream
-        agent._handle_max_steps_reached = MagicMock(return_value="Max steps")
-        agent._finalize_step = lambda x: None
-
-        # Call _run_stream
-        generator = agent._run_stream("test task", max_steps=10)
-        results = list(generator)
-
-        # Assertions - stop_event should prevent MAX_STEPS_REACHED
-        assert len(results) > 0
-        max_steps_calls = [c for c in observer_calls if c[1] == ProcessType.MAX_STEPS_REACHED]
-        assert len(max_steps_calls) == 0
 
     def test_run_stream_stop_event_path_real_execution(self):
         """Test _run_stream with stop_event set (user break)."""

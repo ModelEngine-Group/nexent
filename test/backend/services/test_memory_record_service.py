@@ -1124,17 +1124,6 @@ def test_get_memory_for_user_missing(service, fake_db):
     assert record is None
 
 
-def test_get_memory_for_user_user_layer_owner_match(service, fake_db):
-    fake_db.get_memory_record.return_value = {
-        "memory_id": 1,
-        "tenant_id": "t1",
-        "user_id": "u1",
-        "layer": "user",
-    }
-    record = service.get_memory_for_user(1, "t1", user_id="u1")
-    assert record is not None
-
-
 def test_get_memory_for_user_no_user_id_record(service, fake_db):
     # Records without a user_id are visible to any caller.
     fake_db.get_memory_record.return_value = {

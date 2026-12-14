@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import pytest
 from unittest.mock import MagicMock
 
@@ -252,12 +254,6 @@ class TestBuildUrl:
     def test_path_without_leading_slash(self, client: DataMateClient):
         url = client._build_url("api/test")
         assert url == "http://datamate.local:30000/api/test"
-
-    def test_base_url_without_trailing_slash(self, client: DataMateClient):
-        # base_url is already stripped of trailing slash in __init__
-        url = client._build_url("/api/test")
-        assert url == "http://datamate.local:30000/api/test"
-
 
 class TestMakeRequest:
     """Test the internal _make_request method."""

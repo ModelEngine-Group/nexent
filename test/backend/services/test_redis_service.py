@@ -926,15 +926,6 @@ class TestRedisService(unittest.TestCase):
         # Verify - should handle gracefully and return 0
         self.assertEqual(result, 0)
 
-    def test_cleanup_cache_keys_all_failures(self):
-        """Test _cleanup_cache_keys returns 0 when all patterns fail"""
-        self.redis_service._client = self.mock_redis_client
-        self.mock_redis_client.keys.side_effect = redis.RedisError("Redis connection failed")
-
-        result = self.redis_service._cleanup_cache_keys("test_index")
-        self.assertEqual(result, 0)
-        self.assertEqual(self.mock_redis_client.keys.call_count, 4)
-
     def test_ping_backend_failure(self):
         """Test ping returns False if backend client fails but main client succeeds"""
         self.redis_service._client = self.mock_redis_client

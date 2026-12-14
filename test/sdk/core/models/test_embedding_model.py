@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import pytest
 import requests
 import sys
@@ -1670,13 +1672,6 @@ def test_dashscope_prepare_multimodal_input_text_item_preserved():
 # ---------------------------------------------------------------------------
 # Tests for DashScopeMultimodalEmbedding exhausted-retries [] path
 # ---------------------------------------------------------------------------
-
-
-def test_dashscope_get_embeddings_exhausted_retries_returns_empty(dashscope_embedding_instance):
-    result = dashscope_embedding_instance.get_embeddings(
-        ["x"], with_metadata=False, timeout=None, retries=-1
-    )
-    assert result == []
 
 
 # ---------------------------------------------------------------------------

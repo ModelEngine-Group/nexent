@@ -108,17 +108,6 @@ class TestValidateIdataBaseParams:
             user_id="test-user-id"
         )
 
-    def test_validate_idata_base_params_https_scheme(self):
-        """Test validation succeeds with https:// scheme."""
-        from management.services.knowledge_base.providers.idata import _validate_idata_base_params
-
-        # Should not raise any exception
-        _validate_idata_base_params(
-            idata_api_base="https://idata.example.com",
-            api_key="test-api-key",
-            user_id="test-user-id"
-        )
-
     def test_validate_idata_base_params_empty_api_key(self):
         """Test validation fails when API key is empty."""
         from management.services.knowledge_base.providers.idata import _validate_idata_base_params

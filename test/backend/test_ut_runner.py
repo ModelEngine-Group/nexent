@@ -33,8 +33,8 @@ def test_runner_starts_one_pytest_process_per_file(tmp_path, mocker):
     paths = ["test/backend/consts/test_a2a_models.py", "test/backend/consts/test_agent.py"]
 
     for index, path in enumerate(paths):
-        result = run_all_test._run_test_file(
-            index=index, test_file=tmp_path / path, project_root=tmp_path,
+        result = run_all_test._run_test_batch(
+            index=index, test_files=(tmp_path / path,), project_root=tmp_path,
             backend_source=tmp_path / "backend", sdk_source=tmp_path / "sdk",
             coverage_dir=tmp_path, timeout_seconds=30,
         )
@@ -52,3 +52,16 @@ def test_runner_starts_one_pytest_process_per_file(tmp_path, mocker):
         assert "--cov-branch" in command
         assert call.kwargs["timeout"] == 30
         assert call.kwargs["env"]["COVERAGE_FILE"] == str(tmp_path / f".coverage.{index}")
+
+
+def test_batch_mode_shares_only_selected_files_from_the_manifest(tmp_path, monkeypatch):
+    manifest = tmp_path / "test" / "ut_batches.json"
+    manifest.parent.mkdir()
+    manifest.write_text('{"test/backend": ["test_a.py", "test_b.py", "test_c.py"]}', encoding="utf-8")
+    file_a, file_b, file_d = (tmp_path / "test" / "backend" / f"test_{name}.py" for name in "abd")
+    files = [file_a, file_b, file_d]
+
+    monkeypatch.delenv("NEXENT_PYTEST_BATCHES", raising=False)
+    assert run_all_test._test_batches(tmp_path, files) == [(file_a,), (file_b,), (file_d,)]
+    monkeypatch.setenv("NEXENT_PYTEST_BATCHES", "1")
+    assert run_all_test._test_batches(tmp_path, files) == [(file_a, file_b), (file_d,)]

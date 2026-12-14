@@ -694,22 +694,6 @@ def test_get_user_language_from_cookie():
 
 
 
-def test_validate_aksk_authentication_unexpected_error(monkeypatch):
-    """Test unexpected error during AK/SK authentication"""
-    def mock_verify_aksk_signature(*args):
-        raise Exception("Unexpected error")
-
-    set_import_attribute(monkeypatch, nb_auth, "verify_aksk_signature",
-                        mock_verify_aksk_signature)
-
-    with pytest.raises(UnauthorizedError, match="Authentication failed"):
-        nb_auth.validate_aksk_authentication({
-            "X-Access-Key": "ak",
-            "X-Timestamp": str(int(time.time())),
-            "X-Signature": "sig",
-        }, "body")
-
-
 def test_get_jwt_expiry_seconds_exception(monkeypatch):
     """Test JWT expiry seconds calculation with exception"""
     set_import_attribute(monkeypatch, au, "DEBUG_JWT_EXPIRE_SECONDS", 0)
@@ -1120,12 +1104,14 @@ def test_validate_aksk_authentication_invalid_timestamp(monkeypatch):
         }, "body")
 
 
-def test_validate_aksk_authentication_unexpected_error(monkeypatch):
+@pytest.mark.parametrize("failing_check", ["validate_timestamp", "verify_aksk_signature"])
+def test_validate_aksk_authentication_unexpected_error(monkeypatch, failing_check):
     """Unexpected AK/SK auth errors surface as TokenExpiredError."""
     def boom(*args, **kwargs):
         raise RuntimeError("boom")
 
-    set_import_attribute(monkeypatch, nb_auth, "validate_timestamp", boom)
+    set_import_attribute(monkeypatch, nb_auth, "validate_timestamp", lambda *_: True)
+    set_import_attribute(monkeypatch, nb_auth, failing_check, boom)
     with pytest.raises(TokenExpiredError, match="Authentication failed"):
         nb_auth.validate_aksk_authentication({
             "X-Access-Key": "ak",

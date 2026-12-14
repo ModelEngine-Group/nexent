@@ -1001,48 +1001,6 @@ def test_create_local_tool_success(nexent_agent_instance):
     assert result.output_type == "string"
 
 
-def test_create_local_tool_analyze_text_file_tool(nexent_agent_instance):
-    """Test AnalyzeTextFileTool creation injects observer and metadata."""
-    mock_analyze_tool_class = MagicMock()
-    mock_analyze_tool_instance = MagicMock()
-    mock_analyze_tool_class.return_value = mock_analyze_tool_instance
-
-    tool_config = ToolConfig(
-        class_name="AnalyzeTextFileTool",
-        name="analyze_text_file",
-        description="desc",
-        inputs="{}",
-        output_type="array",
-        params={"prompt": "describe this"},
-        source="local",
-        metadata={
-            "llm_model": "llm_model_obj",
-            "storage_client": "storage_client_obj",
-            "data_process_service_url": "https://example.com",
-        },
-    )
-
-    original_value = nexent_agent.__dict__.get("AnalyzeTextFileTool")
-    nexent_agent.__dict__["AnalyzeTextFileTool"] = mock_analyze_tool_class
-
-    try:
-        result = nexent_agent_instance.create_local_tool(tool_config)
-    finally:
-        if original_value is not None:
-            nexent_agent.__dict__["AnalyzeTextFileTool"] = original_value
-        elif "AnalyzeTextFileTool" in nexent_agent.__dict__:
-            del nexent_agent.__dict__["AnalyzeTextFileTool"]
-
-    mock_analyze_tool_class.assert_called_once_with(
-        observer=nexent_agent_instance.observer,
-        llm_model="llm_model_obj",
-        storage_client="storage_client_obj",
-        prompt="describe this",
-        data_process_service_url="https://example.com",
-    )
-    assert result == mock_analyze_tool_instance
-
-
 def test_create_local_tool_class_not_found(nexent_agent_instance):
     """Test create_local_tool raises ValueError when class is not found."""
     tool_config = ToolConfig(
@@ -1405,7 +1363,12 @@ def test_create_local_tool_knowledge_base_without_metadata(nexent_agent_instance
     assert result.rerank_model is None
 
 
-def test_create_local_tool_analyze_text_file_tool(nexent_agent_instance):
+@pytest.mark.parametrize(
+    ("output_type", "service_url"),
+    [("string", "DATA_PROCESS_SERVICE"), ("array", "https://example.com")],
+    ids=["service-name", "service-url"],
+)
+def test_create_local_tool_analyze_text_file_tool(nexent_agent_instance, output_type, service_url):
     """Test AnalyzeTextFileTool creation injects observer and metadata."""
     mock_analyze_tool_class = MagicMock()
     mock_analyze_tool_instance = MagicMock()
@@ -1416,14 +1379,13 @@ def test_create_local_tool_analyze_text_file_tool(nexent_agent_instance):
         name="analyze_text_file",
         description="desc",
         inputs="{}",
-        output_type="string",
+        output_type=output_type,
         params={"prompt": "describe this"},
         source="local",
         metadata={
             "llm_model": "llm_model_obj",
             "storage_client": "storage_client_obj",
-            "data_process_service_url": "DATA_PROCESS_SERVICE",
-
+            "data_process_service_url": service_url,
         },
     )
 
@@ -1442,7 +1404,7 @@ def test_create_local_tool_analyze_text_file_tool(nexent_agent_instance):
         observer=nexent_agent_instance.observer,
         llm_model="llm_model_obj",
         storage_client="storage_client_obj",
-        data_process_service_url="DATA_PROCESS_SERVICE",
+        data_process_service_url=service_url,
         validate_url_access=None,
         prompt="describe this",
     )
@@ -2456,84 +2418,6 @@ def test_agent_run_with_observer_think_prefix_with_agent_text(nexent_agent_insta
     mock_core_agent.observer.complete_final_answer.assert_called_once_with(
         "test_agent", expected_final_answer
     )
-
-
-def test_create_local_tool_datamate_search_tool_success(nexent_agent_instance):
-    """Test successful creation of DataMateSearchTool with metadata."""
-    mock_datamate_tool_class = MagicMock()
-    mock_datamate_tool_instance = MagicMock()
-    mock_datamate_tool_class.return_value = mock_datamate_tool_instance
-
-    tool_config = ToolConfig(
-        class_name="DataMateSearchTool",
-        name="datamate_search",
-        description="desc",
-        inputs="{}",
-        output_type="string",
-        params={"top_k": 10, "server_ip": "127.0.0.1", "server_port": 8080},
-        source="local",
-        metadata={
-            "index_names": ["datamate_index1", "datamate_index2"],
-        },
-    )
-
-    original_value = nexent_agent.__dict__.get("DataMateSearchTool")
-    nexent_agent.__dict__["DataMateSearchTool"] = mock_datamate_tool_class
-
-    try:
-        result = nexent_agent_instance.create_local_tool(tool_config)
-    finally:
-        # Restore original value
-        if original_value is not None:
-            nexent_agent.__dict__["DataMateSearchTool"] = original_value
-        elif "DataMateSearchTool" in nexent_agent.__dict__:
-            del nexent_agent.__dict__["DataMateSearchTool"]
-
-    # Verify tool was created with all params
-    mock_datamate_tool_class.assert_called_once_with(
-        top_k=10, server_ip="127.0.0.1", server_port=8080
-    )
-    # Verify excluded parameters were set directly as attributes after instantiation
-    assert result == mock_datamate_tool_instance
-    assert mock_datamate_tool_instance.observer == nexent_agent_instance.observer
-
-
-def test_create_local_tool_datamate_search_tool_with_none_defaults(nexent_agent_instance):
-    """Test DataMateSearchTool creation with None defaults when metadata is missing."""
-    mock_datamate_tool_class = MagicMock()
-    mock_datamate_tool_instance = MagicMock()
-    mock_datamate_tool_class.return_value = mock_datamate_tool_instance
-
-    tool_config = ToolConfig(
-        class_name="DataMateSearchTool",
-        name="datamate_search",
-        description="desc",
-        inputs="{}",
-        output_type="string",
-        params={"top_k": 5, "server_ip": "127.0.0.1", "server_port": 8080},
-        source="local",
-        metadata={},  # No metadata provided
-    )
-
-    original_value = nexent_agent.__dict__.get("DataMateSearchTool")
-    nexent_agent.__dict__["DataMateSearchTool"] = mock_datamate_tool_class
-
-    try:
-        result = nexent_agent_instance.create_local_tool(tool_config)
-    finally:
-        # Restore original value
-        if original_value is not None:
-            nexent_agent.__dict__["DataMateSearchTool"] = original_value
-        elif "DataMateSearchTool" in nexent_agent.__dict__:
-            del nexent_agent.__dict__["DataMateSearchTool"]
-
-    # Verify tool was created with all params
-    mock_datamate_tool_class.assert_called_once_with(
-        top_k=5, server_ip="127.0.0.1", server_port=8080
-    )
-    # Verify excluded parameters were set directly as attributes with None defaults when metadata is missing
-    assert result == mock_datamate_tool_instance
-    assert mock_datamate_tool_instance.observer == nexent_agent_instance.observer
 
 
 def test_create_local_tool_datamate_search_tool_success(nexent_agent_instance):
@@ -4410,38 +4294,6 @@ class TestCleanupSandbox:
     def test_cleanup_sandbox_no_executor(self, nexent_agent_instance, mock_core_agent):
         """Test _cleanup_sandbox returns early when no executor exists."""
         nexent_agent_instance.agent = mock_core_agent
-        mock_core_agent.python_executor = None
-
-        nexent_agent_instance._cleanup_sandbox()
-
-    def test_cleanup_sandbox_with_none_python_executor_attribute(self, nexent_agent_instance, mock_core_agent):
-        """Test _cleanup_sandbox handles getattr returning None gracefully."""
-        nexent_agent_instance.agent = mock_core_agent
-        # Simulate getattr returning None
-        mock_core_agent.python_executor = None
-
-        nexent_agent_instance._cleanup_sandbox()
-
-class TestCleanupSandbox:
-    """Tests for _cleanup_sandbox method.
-
-    Note: Full sandbox cleanup tests (session scope, system scope, MinIO sync)
-    require the actual sandbox module to be loaded since the functions are
-    imported inside the method. The tests below cover the easily testable
-    early return case and leave the complex cases as integration tests.
-    """
-
-    def test_cleanup_sandbox_no_executor(self, nexent_agent_instance, mock_core_agent):
-        """Test _cleanup_sandbox returns early when no executor exists."""
-        nexent_agent_instance.agent = mock_core_agent
-        mock_core_agent.python_executor = None
-
-        nexent_agent_instance._cleanup_sandbox()
-
-    def test_cleanup_sandbox_with_none_python_executor_attribute(self, nexent_agent_instance, mock_core_agent):
-        """Test _cleanup_sandbox handles getattr returning None gracefully."""
-        nexent_agent_instance.agent = mock_core_agent
-        # Simulate getattr returning None
         mock_core_agent.python_executor = None
 
         nexent_agent_instance._cleanup_sandbox()
