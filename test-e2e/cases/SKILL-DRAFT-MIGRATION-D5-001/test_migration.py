@@ -76,10 +76,16 @@ def postgres(monkeypatch, tmp_path):
                 model.__table__.create(db)
             db.execute(text("ALTER TABLE nexent.ag_skill_info_t DROP COLUMN official_package"))
             db.execute(text("ALTER TABLE nexent.ag_skill_instance_t DROP COLUMN uses_shared_tool_config"))
-            migration, = (ROOT / "deploy/sql/migrations").glob("*_official_skill_package.sql")
-            ddl = migration.read_text(encoding="utf-8")
-            db.exec_driver_sql(ddl)
-            db.exec_driver_sql(ddl)
+            db.execute(text("ALTER TABLE nexent.ag_skill_instance_t DROP COLUMN selected_tool_ids"))
+            for pattern in ("*_official_skill_package.sql", "*_official_skill_selected_tools.sql"):
+                migration, = (ROOT / "deploy/sql/migrations").glob(pattern)
+                ddl = migration.read_text(encoding="utf-8")
+                db.exec_driver_sql(ddl)
+                db.exec_driver_sql(ddl)
+            assert db.execute(text(
+                "SELECT udt_name, is_nullable FROM information_schema.columns "
+                "WHERE table_schema='nexent' AND table_name='ag_skill_instance_t' AND column_name='selected_tool_ids'"
+            )).one() == ("_int4", "YES")
             assert db.execute(text("SELECT count(*) FROM information_schema.columns "
                                    "WHERE table_schema='nexent' AND column_name IN "
                                    "('official_package','uses_shared_tool_config')")).scalar_one() == 2

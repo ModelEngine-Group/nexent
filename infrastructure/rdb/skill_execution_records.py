@@ -101,7 +101,7 @@ class SkillInstance(TableBase):
         JSON, doc="Per-agent parameter schema overrides from config/schema.yaml")
     uses_shared_tool_config = Column(Boolean, nullable=False, default=False, server_default=text("false"),
                                      doc="Use the explicit paired Tool configuration for this Agent version")
-    selected_tool_ids = Column(JSONB(none_as_null=True), nullable=True,
+    selected_tool_ids = Column(ARRAY(Integer), nullable=True,
                                doc="User-selected Tool IDs for this versioned Skill binding")
 
 

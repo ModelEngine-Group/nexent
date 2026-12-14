@@ -4,12 +4,21 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from contracts.errors.exceptions import AgentDraftEditError, ResourceBindingError, ValidationError
 from contracts.skill import SkillInstanceInfoRequest
 from contracts.tool import ToolInstanceInfoRequest
 from management.db.models import SkillInfo, SkillInstance, ToolInfo, ToolInstance
 from management.services.skill import shared_tool
+
+
+def test_selected_tool_ids_match_tool_id_type_and_allow_legacy_null():
+    dialect = postgresql.dialect()
+    selected = SkillInstance.__table__.c.selected_tool_ids
+    tool_id = ToolInfo.__table__.c.tool_id
+    assert selected.nullable
+    assert selected.type.compile(dialect=dialect) == f"{tool_id.type.compile(dialect=dialect)}[]"
 
 
 @pytest.fixture
