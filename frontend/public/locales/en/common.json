@@ -5480,6 +5480,7 @@
   "tenantResources.groups.removeMember": "Remove",
   "tenantResources.groups.removeMemberConfirm": "Remove member \"{{name}}\"?",
   "tenantResources.groups.memberName": "Name",
+  "tenantResources.groups.resizeColumn": "Drag to resize {{column}} (arrow keys to adjust)",
   "tenantResources.groups.parentGroup": "Parent group",
   "tenantResources.groups.parentHint": "Without a parent group, this becomes a top-level group. Up to 5 levels.",
   "tenantResources.groups.selectParent": "Select a parent group",

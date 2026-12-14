@@ -5410,6 +5410,7 @@
   "tenantResources.groups.removeMember": "移除",
   "tenantResources.groups.removeMemberConfirm": "确定移除成员「{{name}}」？",
   "tenantResources.groups.memberName": "姓名",
+  "tenantResources.groups.resizeColumn": "拖动调整“{{column}}”列宽（方向键微调）",
   "tenantResources.groups.parentGroup": "上级用户组",
   "tenantResources.groups.parentHint": "不选上级用户组，就是顶级用户组。最多 5 级。",
   "tenantResources.groups.selectParent": "选择上级用户组",

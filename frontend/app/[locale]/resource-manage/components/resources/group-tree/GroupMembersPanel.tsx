@@ -2,7 +2,13 @@
 
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -23,7 +29,22 @@ import { Check, ListChecks, Plus, Search, UserMinus, X } from "lucide-react";
 import { UserIdentity } from "@/components/auth/UserIdentity";
 import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
+import ResizableTableHeader, {
+  type ResizableTableHeaderProps,
+} from "@/components/table/ResizableTableHeader";
 import SelectionActionBar from "./SelectionActionBar";
+import styles from "./GroupMembersPanel.module.css";
+import {
+  ACTIONS_COLUMN_WIDTH,
+  DEFAULT_MEMBER_COLUMN_WIDTHS,
+  deriveMemberColumnWidths,
+  MEMBER_COLUMN_KEYS,
+  MIN_MEMBER_COLUMN_WIDTHS,
+  resizeMemberColumns,
+  SELECTION_COLUMN_WIDTH,
+  type MemberColumnKey,
+  type MemberColumnWidths,
+} from "./group-member-column-widths";
 import { useCasEnabled } from "@/hooks/auth/useCasEnabled";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useUserList } from "@/hooks/user/useUserList";
@@ -118,6 +139,15 @@ const ADD_MEMBERS_MODAL_WIDTH = 720;
 const SEARCH_BOX_WIDTH = 320;
 
 /**
+ * Shared header cell of the member table: a plain th plus a right-edge drag
+ * handle when the column opts in via onHeaderCell. The handle isolates its
+ * pointer/click events, so resizing never opens a column filter or sorts.
+ */
+const MEMBER_TABLE_COMPONENTS: TableProps<MemberRow>["components"] = {
+  header: { cell: ResizableTableHeader },
+};
+
+/**
  * Membership tab of the group detail pane.
  *
  * The table always lists the whole subtree — the selected group plus every
@@ -189,6 +219,24 @@ export default function GroupMembersPanel({
   const [submitting, setSubmitting] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
+  // Drag-resized column widths, keyed by column key so the conditional CAS
+  // column appearing/disappearing never shifts a stored width onto another
+  // column. Kept in state only (session preference): switching groups does
+  // not reset it, because a reader's preferred widths are about the table,
+  // not about one group's data.
+  const [memberColumnWidths, setMemberColumnWidths] =
+    useState<MemberColumnWidths | null>(null);
+  const memberTableContainerRef = useRef<HTMLDivElement>(null);
+  const [memberTableWidth, setMemberTableWidth] = useState(0);
+  useEffect(() => {
+    const container = memberTableContainerRef.current;
+    if (!container) return;
+    const updateWidth = () => setMemberTableWidth(container.clientWidth);
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(container);
+    updateWidth();
+    return () => observer.disconnect();
+  }, []);
   // The selection is scoped to the group it was made in rather than reset by
   // an effect: keys of the previously viewed group would otherwise survive the
   // switch, and the bar would report "N members selected" while none of them
@@ -563,15 +611,72 @@ export default function GroupMembersPanel({
     });
   };
 
+  // Resizable columns in display order; the hidden CAS column is skipped so
+  // it can never be a resize neighbor, and the fixed actions/selection
+  // columns never join the list.
+  const visibleMemberColumnKeys = useMemo(
+    () =>
+      showCasName
+        ? MEMBER_COLUMN_KEYS
+        : MEMBER_COLUMN_KEYS.filter((key) => key !== "cas_username"),
+    [showCasName]
+  );
+  const memberFixedWidth =
+    (canManage ? ACTIONS_COLUMN_WIDTH : 0) +
+    (canManage && selectMode ? SELECTION_COLUMN_WIDTH : 0);
+  const memberAvailableWidth = Math.max(0, memberTableWidth - memberFixedWidth);
+  // The email column is the permanent absorber: it takes whatever the other
+  // columns leave, so toggling batch mode or resizing the window never opens
+  // a horizontal scrollbar on its own. Before the container is measured (and
+  // in jsdom, where clientWidth is 0) the defaults keep the table readable.
+  const memberWidths = useMemo(() => {
+    const base =
+      memberColumnWidths ??
+      (memberAvailableWidth > 0
+        ? deriveMemberColumnWidths(memberAvailableWidth, showCasName)
+        : DEFAULT_MEMBER_COLUMN_WIDTHS);
+    if (memberAvailableWidth <= 0) return base;
+    const othersTotal = visibleMemberColumnKeys.reduce(
+      (sum, key) => (key === "username" ? sum : sum + base[key]),
+      0
+    );
+    return {
+      ...base,
+      username: Math.max(
+        MIN_MEMBER_COLUMN_WIDTHS.username,
+        memberAvailableWidth - othersTotal
+      ),
+    };
+  }, [
+    memberColumnWidths,
+    memberAvailableWidth,
+    showCasName,
+    visibleMemberColumnKeys,
+  ]);
+  const memberScrollX =
+    visibleMemberColumnKeys.reduce((sum, key) => sum + memberWidths[key], 0) +
+    memberFixedWidth;
+  /** Drag-resize props shared by every resizable column's onHeaderCell. */
+  const memberResizeProps = (key: MemberColumnKey, label: string) =>
+    ({
+      resizeWidth: memberWidths[key],
+      minWidth: MIN_MEMBER_COLUMN_WIDTHS[key],
+      resizeLabel: t("tenantResources.groups.resizeColumn", { column: label }),
+      onResizeWidth: (width: number) =>
+        setMemberColumnWidths(
+          resizeMemberColumns(memberWidths, key, width, visibleMemberColumnKeys)
+        ),
+    }) as ResizableTableHeaderProps;
+
   const columns: ColumnsType<MemberRow> = useMemo(
     () => [
       {
-        // The email is the longest value in the table and the only column
-        // without a declared width, so it absorbs whatever the others leave
-        // and wraps to two lines. Give it the largest share instead.
+        // The email is the longest value in the table, so its column absorbs
+        // whatever the other columns leave and wraps to two lines.
         title: <UserIdentityLabel emailLabelKey="common.email" />,
         key: "username",
-        width: "34%",
+        width: memberWidths.username,
+        onHeaderCell: () => memberResizeProps("username", t("common.email")),
         // Controlled keyword filter (antd getColumnSearchProps pattern): the
         // draft lives in antd's selectedKeys until confirm() hands it to the
         // Table onChange, which stores it in emailFilter. It matches email or
@@ -628,7 +733,12 @@ export default function GroupMembersPanel({
             {
               title: t("tenantResources.groups.memberName"),
               key: "cas_username",
-              width: "10%",
+              width: memberWidths.cas_username,
+              onHeaderCell: () =>
+                memberResizeProps(
+                  "cas_username",
+                  t("tenantResources.groups.memberName")
+                ),
               render: (_: unknown, record) => (
                 <UserIdentity
                   casUsername={record.user.cas_username}
@@ -641,7 +751,9 @@ export default function GroupMembersPanel({
       {
         title: t("tenantResources.users.role"),
         key: "role",
-        width: "16%",
+        width: memberWidths.role,
+        onHeaderCell: () =>
+          memberResizeProps("role", t("tenantResources.users.role")),
         // Multi-select checklist of the roles present in the subtree; a row
         // matching any selected role is kept (antd's any-of semantics).
         filters: roleFilterOptions,
@@ -660,7 +772,11 @@ export default function GroupMembersPanel({
       {
         title: t("tenantResources.groups.memberGroups"),
         key: "groups",
-        width: "26%",
+        // Narrower than the old 26%: the tags rarely need that much room on
+        // wide screens, and the freed width goes to the email column.
+        width: memberWidths.groups,
+        onHeaderCell: () =>
+          memberResizeProps("groups", t("tenantResources.groups.memberGroups")),
         // Multi-select checklist of the groups present in the subtree; a row
         // belonging to any selected group is kept, matching the tag column.
         filters: groupFilterOptions,
@@ -761,6 +877,8 @@ export default function GroupMembersPanel({
       groupFilter,
       roleFilterOptions,
       groupFilterOptions,
+      memberWidths,
+      visibleMemberColumnKeys,
     ]
   );
 
@@ -920,68 +1038,83 @@ export default function GroupMembersPanel({
           title={t("tenantResources.groups.subtreePartialFailed")}
         />
       )}
-      <Table
-        rowKey={(record) => record.user.id}
-        size="small"
-        loading={subtreeLoading}
-        dataSource={filteredMemberRows}
-        columns={columns}
-        onChange={handleTableChange}
-        rowSelection={
-          canManage && selectMode
-            ? {
-                selectedRowKeys: effectiveSelectedMemberIds,
-                onChange: (keys) => setSelectedMemberIds(keys as string[]),
-                // A person who is here through a child department cannot be
-                // unbound from this group, so their checkbox is dead weight.
-                getCheckboxProps: (record) => ({
-                  disabled: !directRowIds.has(record.user.id),
-                }),
-                // Explain the dead checkbox on hover instead of a permanent
-                // footnote under the table. The wrapper span carries the
-                // hover: the disabled input inside swallows mouse events, so
-                // pointer-events-none on it lets the span see the cursor and
-                // the Tooltip fire.
-                renderCell: (_checked, record, _index, originNode) =>
-                  directRowIds.has(record.user.id) ? (
-                    originNode
-                  ) : (
-                    <Tooltip
-                      title={t("tenantResources.groups.subtreeMemberReadonly")}
-                    >
-                      <span className="inline-flex cursor-not-allowed [&_input]:pointer-events-none">
-                        {originNode}
-                      </span>
-                    </Tooltip>
-                  ),
+      {/* Measured wrapper: the resize model derives pixel widths from this
+          container's width. The scope class carries the header-only CSS
+          (filter icon beside the title, split line between header cells),
+          and the inline variable feeds token.colorSplit to that split line. */}
+      <div ref={memberTableContainerRef}>
+        <Table
+          rowKey={(record) => record.user.id}
+          className={styles.membersTable}
+          style={
+            { "--gm-header-split-color": token.colorSplit } as CSSProperties
+          }
+          components={MEMBER_TABLE_COMPONENTS}
+          tableLayout="fixed"
+          scroll={{ x: memberScrollX }}
+          size="small"
+          loading={subtreeLoading}
+          dataSource={filteredMemberRows}
+          columns={columns}
+          onChange={handleTableChange}
+          rowSelection={
+            canManage && selectMode
+              ? {
+                  selectedRowKeys: effectiveSelectedMemberIds,
+                  onChange: (keys) => setSelectedMemberIds(keys as string[]),
+                  // A person who is here through a child department cannot be
+                  // unbound from this group, so their checkbox is dead weight.
+                  getCheckboxProps: (record) => ({
+                    disabled: !directRowIds.has(record.user.id),
+                  }),
+                  // Explain the dead checkbox on hover instead of a permanent
+                  // footnote under the table. The wrapper span carries the
+                  // hover: the disabled input inside swallows mouse events, so
+                  // pointer-events-none on it lets the span see the cursor and
+                  // the Tooltip fire.
+                  renderCell: (_checked, record, _index, originNode) =>
+                    directRowIds.has(record.user.id) ? (
+                      originNode
+                    ) : (
+                      <Tooltip
+                        title={t(
+                          "tenantResources.groups.subtreeMemberReadonly"
+                        )}
+                      >
+                        <span className="inline-flex cursor-not-allowed [&_input]:pointer-events-none">
+                          {originNode}
+                        </span>
+                      </Tooltip>
+                    ),
+                }
+              : undefined
+          }
+          pagination={{
+            current: currentMemberPage,
+            pageSize: memberPageSize,
+            size: "small",
+            showSizeChanger: true,
+            pageSizeOptions: PAGE_SIZE_OPTIONS,
+            showTotal: (total) =>
+              t("tenantResources.groups.memberTableTotal", { count: total }),
+            onChange: (page, nextPageSize) => {
+              // A new page size restarts from page 1 so the table never parks
+              // on a page that no longer exists.
+              if (nextPageSize !== memberPageSize) {
+                setMemberPageSize(nextPageSize);
+                setMemberPage(1);
+              } else {
+                setMemberPage(page);
               }
-            : undefined
-        }
-        pagination={{
-          current: currentMemberPage,
-          pageSize: memberPageSize,
-          size: "small",
-          showSizeChanger: true,
-          pageSizeOptions: PAGE_SIZE_OPTIONS,
-          showTotal: (total) =>
-            t("tenantResources.groups.memberTableTotal", { count: total }),
-          onChange: (page, nextPageSize) => {
-            // A new page size restarts from page 1 so the table never parks
-            // on a page that no longer exists.
-            if (nextPageSize !== memberPageSize) {
-              setMemberPageSize(nextPageSize);
-              setMemberPage(1);
-            } else {
-              setMemberPage(page);
-            }
-          },
-        }}
-        locale={{
-          emptyText: hasActiveMemberFilters
-            ? t("tenantResources.groups.noMemberSearchResults")
-            : t("tenantResources.groups.noSubtreeMembers"),
-        }}
-      />
+            },
+          }}
+          locale={{
+            emptyText: hasActiveMemberFilters
+              ? t("tenantResources.groups.noMemberSearchResults")
+              : t("tenantResources.groups.noSubtreeMembers"),
+          }}
+        />
+      </div>
 
       <Modal
         centered
