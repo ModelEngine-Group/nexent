@@ -674,7 +674,7 @@ from contracts.agent import ExportAndImportAgentInfo, ExportAndImportDataFormat,
 @pytest.fixture(autouse=True)
 def mock_agent_edit_permission(mocker, request):
     if request.node.name.startswith(("test_update_agent_info", "test_cmsr_006")):
-        mocker.patch.object(agent_service, "resolve_agent_list_permission", return_value="EDIT")
+        mocker.patch.object(agent_service, "require_agent_draft_edit", return_value={"agent_id": 123})
 
 
 def test_projection_persists_tool_arguments_and_associates_the_result():
@@ -992,7 +992,8 @@ async def test_cmsr_006_read_only_agent_cannot_change_protocol_repair_policy():
     request.requested_output_tokens = None
     request.example_questions = None
     apply_default_agent_request_fields(request)
-    with patch('management.services.agent.service.search_agent_info_by_agent_id', return_value={'agent_id': 123, 'tenant_id': 'test_tenant'}), patch('management.services.agent.service.get_user_tenant_by_user_id', return_value={'user_role': 'USER'}), patch('management.services.agent.service.resolve_agent_list_permission', return_value='READ_ONLY'), patch('management.services.agent.service.update_agent') as mock_update:
+    agent_service.require_agent_draft_edit.side_effect = agent_service.AgentDraftEditError("agent_read_only")
+    with patch('management.services.agent.service.update_agent') as mock_update:
         with pytest.raises(agent_service.ForbiddenError):
             await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     mock_update.assert_not_called()
@@ -1009,7 +1010,7 @@ async def test_cmsr_006_editable_agent_can_disable_protocol_repair_policy():
     request.enabled_tool_ids = None
     request.related_agent_ids = None
     apply_default_agent_request_fields(request)
-    with patch('management.services.agent.service.search_agent_info_by_agent_id', return_value={'agent_id': 123, 'tenant_id': 'test_tenant'}), patch('management.services.agent.service.get_user_tenant_by_user_id', return_value={'user_role': 'USER'}), patch('management.services.agent.service.resolve_agent_list_permission', return_value='EDIT'), patch('management.services.agent.service.update_agent') as mock_update:
+    with patch('management.services.agent.service.update_agent') as mock_update:
         result = await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result['agent_id'] == 123
     mock_update.assert_called_once_with(123, request, 'test_user')

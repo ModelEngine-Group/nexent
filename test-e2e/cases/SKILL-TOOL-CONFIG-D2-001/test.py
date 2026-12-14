@@ -20,25 +20,26 @@ sys.path[:0] = [str(ROOT), str(ROOT / "backend"), str(ROOT / "sdk")]
 
 from backend.http.server.exception_handlers import register_exception_handlers
 from contracts.constants import environment
-from infrastructure.rdb import agent_snapshot_records
+from infrastructure import agent_debug_access
+from infrastructure.rdb import account_access, agent_snapshot_records
 from management.api.agent import agent as agent_api
 from management.api.skill import skill as skill_api
 from management.api.tool import tool_config as tool_api
 from management.db.agent import repository as agent_db
 from management.db.identity import group as group_db
 from management.db.models import (
-    AgentInfo, SkillInfo, SkillInstance, SkillToolRelation, TenantGroupUser, ToolInfo, ToolInstance,
+    AgentInfo, SkillInfo, SkillInstance, SkillToolRelation, TenantGroupInfo, TenantGroupUser, ToolInfo, ToolInstance,
 )
 from management.db.skill import repository as skill_db
 from management.db.tool import repository as tool_db
-from management.services.agent import service as agent_service
+from management.services.agent import authorization
 from management.services.configuration import resource_denylist
 from management.services.skill import service, shared_tool, transfer
-from management.services.tool import configuration, discovery
+from management.services.tool import discovery
 
 TENANT = "fixture-tenant"
 PACKAGE = "search-web-tavily"
-MODEL_TABLES = [AgentInfo, ToolInfo, ToolInstance, SkillInfo, SkillInstance, SkillToolRelation, TenantGroupUser]
+MODEL_TABLES = [AgentInfo, ToolInfo, ToolInstance, SkillInfo, SkillInstance, SkillToolRelation, TenantGroupInfo, TenantGroupUser]
 
 
 @pytest.fixture
@@ -74,14 +75,16 @@ def app_client(monkeypatch, tmp_path):
         for module in (agent_api, skill_api, tool_api):
             monkeypatch.setattr(module, "get_current_user_id", lambda _: ("editor", TENANT))
             monkeypatch.setattr(module, "record_security_event", no_policy)
-        monkeypatch.setattr(agent_service, "get_user_tenant_by_user_id", lambda _: {})
-        monkeypatch.setattr(agent_service, "resolve_agent_list_permission", lambda **_: "EDIT")
-        monkeypatch.setattr(agent_service, "update_agent", no_policy)
+        monkeypatch.setattr(authorization, "get_user_role_by_tenant", lambda **_: "DEV")
+        monkeypatch.setattr(
+            agent_debug_access, "query_group_ids_by_user_in_tenant",
+            lambda user_id, tenant_id: account_access.query_group_ids_by_user_in_tenant(
+                user_id, tenant_id, session_factory=sessions,
+            ),
+        )
         monkeypatch.setattr(resource_denylist, "load_tool_denylist", lambda *_: resource_denylist.ToolDenylist(
             frozenset(), frozenset(),
         ))
-        monkeypatch.setattr(skill_api, "require_agent_draft_edit", no_policy)
-        monkeypatch.setattr(configuration, "require_agent_draft_edit", no_policy)
         monkeypatch.setattr(service, "get_config_snapshot", lambda: {"MAX_SKILL_UPLOAD_SIZE_MB": 1, "MAX_SKILLS_PER_TENANT": 30})
         monkeypatch.setattr(skill_db, "get_config_snapshot", service.get_config_snapshot)
         monkeypatch.setattr(service.SkillService, "_local_skills_dir", lambda *args: str(tmp_path / "installed"))
@@ -95,7 +98,14 @@ def app_client(monkeypatch, tmp_path):
                     f"---\nname: {PACKAGE}\ndescription: Fixture\nallowed-tools: [tavily_search]\n---\n{body}")
         zip_content("Original bundled content")
         with sessions() as session:
-            draft = AgentInfo(agent_id=1, version_no=0, tenant_id=TENANT, name="example", delete_flag="N")
+            draft = AgentInfo(
+                agent_id=1, version_no=0, tenant_id=TENANT, name="example", created_by="owner",
+                ingroup_permission="EDIT", group_ids="7", delete_flag="N",
+            )
+            session.add_all([
+                TenantGroupInfo(group_id=7, group_name="Editors", tenant_id=TENANT, delete_flag="N"),
+                TenantGroupUser(group_id=7, user_id="editor", delete_flag="N"),
+            ])
             tool = ToolInfo(tool_id=70, name="tavily_search", author=TENANT, is_available=True, source="local", params=[
                 {"name": "tavily_api_key", "type": "string", "optional": False},
                 {"name": "max_results", "type": "integer", "default": 5, "optional": True},
@@ -333,3 +343,28 @@ def test_manual_tool_selection_and_skill_share_fields_in_either_order(app_client
     with sessions() as session:
         tool = session.scalars(select(ToolInstance)).one()
         assert tool.params["max_results"] == 7 and tool.params["tavily_api_key"] == "fixture-shared"
+
+
+@pytest.mark.case_id("SKILL-TOOL-CONFIG-D2-001")
+@pytest.mark.stage("D2")
+def test_bulk_save_rechecks_revoked_membership(app_client):
+    client, sessions, _, _ = app_client
+    _ok(client.post("/skills/install", json={"skill_names": [PACKAGE]}))
+
+    def save(name, params):
+        return client.post("/agent/update", json={
+            "agent_id": 1, "name": name, "enabled_tool_ids": [70], "shared_tool_params": {"70": params},
+        })
+
+    def persisted_rows():
+        with sessions() as session:
+            return tuple(session.execute(select(model.__table__)).one() for model in (AgentInfo, ToolInstance))
+
+    _ok(save("allowed", {"tavily_api_key": "fixture-key", "max_results": 4}))
+    before = persisted_rows()
+    assert before[0].name == "allowed" and before[1].params["max_results"] == 4
+    with sessions() as session:
+        session.scalars(select(TenantGroupUser).where(TenantGroupUser.user_id == "editor")).one().delete_flag = "Y"
+
+    _ok(save("revoked", {"max_results": 9}), 403)
+    assert persisted_rows() == before

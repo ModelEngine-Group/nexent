@@ -26,6 +26,7 @@ from contracts.constants.constants import (
 )
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
+    AgentDraftEditError,
     AgentNotFoundError,
     AgentRelationConflict,
     AgentRelationValidationError,
@@ -73,7 +74,7 @@ from management.services.agent.naming import (
     generate_unique_agent_value,
     regenerate_agent_value,
 )
-from management.services.agent.authorization import authorize_debug_version
+from management.services.agent.authorization import authorize_debug_version, require_agent_draft_edit
 from management.services.agent.read import (
     apply_deleted_model_reason,
     check_agent_availability,
@@ -701,18 +702,14 @@ async def update_agent_info_impl(
 
     # If agent_id is None, create a new agent; otherwise, update existing
     agent_id: Optional[int] = request.agent_id
+    existing_agent = None
     if agent_id is not None:
-        agent_record = search_agent_info_by_agent_id(agent_id, tenant_id)
-        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
-        user_role = roles_from_record(user_tenant_record)
-        permission = resolve_agent_list_permission(
-            user_role=user_role,
-            agent=agent_record,
-            user_id=user_id,
-            can_edit_all=has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES),
-        )
-        if permission != "EDIT":
-            raise ForbiddenError("You do not have permission to edit this agent")
+        try:
+            existing_agent = require_agent_draft_edit(agent_id=agent_id, tenant_id=tenant_id, user_id=user_id)
+        except AgentDraftEditError as exc:
+            if exc.code == "agent_read_only":
+                raise ForbiddenError("You do not have permission to edit this agent") from exc
+            raise AgentNotFoundError("agent not found") from exc
 
     if isinstance(expected, list):
         previous = {relation.agent_id: relation.version_no for relation in expected}
@@ -749,12 +746,9 @@ async def update_agent_info_impl(
 
     _normalize_agent_output_reserve(request)
 
-    existing_agent = None
-    if request.agent_id is not None:
+    if agent_id is not None and getattr(request, "version_no", 0) != 0:
         existing_agent = search_agent_info_by_agent_id(
-            agent_id=request.agent_id,
-            tenant_id=tenant_id,
-            version_no=getattr(request, "version_no", 0),
+            agent_id=agent_id, tenant_id=tenant_id, version_no=request.version_no,
         )
     request_fields = getattr(request, "model_fields_set", set())
     model_ids = (

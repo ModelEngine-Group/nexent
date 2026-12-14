@@ -36,12 +36,16 @@ case:
   - order: 6
     action: In separate fresh drafts, add the Skill or Tool first. Read the other configuration, save edited fields, remove the manual Tool selection and reselect it before removing the Skill.
     expected: Both orders share the latest values, credentials are redacted, and only an independent selection clears the dependency-only marker. Each draft persists a single Tool instance.
+  - order: 7
+    action: Save a draft and shared Tool parameters as a group editor. Remove the membership and submit another batch from the same client.
+    expected: The initial save succeeds. The next request returns HTTP 403 and leaves both persisted records unchanged.
   expected_results:
   - Package provenance persists under the installed name and changes on refresh.
   - Pairing and field edits are transactional with consistent two-entry readback.
   - Unbinding order protects the active dependency.
   - Bulk Skill selection creates one linked Tool instance and preserves concurrent different-field edits and the stored credential.
   - Tool selection is independent of the shared parameters. Both entry points can overwrite the latest value and preserve omitted fields.
+  - Current group membership is required for a non-owner developer to edit a shared draft, even from an existing session.
   forbidden_side_effects:
   - No credential response, half binding, duplicate row, or overwritten unverified Skill.
   contract:
@@ -75,3 +79,7 @@ case:
     steps: [6]
     expected_results: [5]
     forbidden_side_effects: [1]
+  - id: AC-GROUP-EDIT
+    description: A revoked editor cannot modify either the draft or its shared Tool through a batch save.
+    steps: [7]
+    expected_results: [6]
