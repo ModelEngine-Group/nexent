@@ -84,6 +84,13 @@ vi.mock("@/hooks/model/useModelList", () => {
       type: "llm",
       connect_status: "not_detected",
     },
+    {
+      id: 44,
+      name: "snapshot-model",
+      displayName: "Snapshot Model",
+      type: "llm",
+      connect_status: "available",
+    },
   ];
   return {
     useModelList: () => ({
@@ -144,11 +151,11 @@ it("opens comparison from the drawer and sends a shared question to both version
     name: "Fixture Agent",
     description: "",
     model_name: "Fixture Model",
-    model_ids: version.version_no === 1 ? [33, 11] : [22, 44],
+    model_ids: version.version_no === 1 ? [33, 11] : [55, 22, 44],
     model_names:
       version.version_no === 1
         ? ["Unprobed Model", "Default Model"]
-        : ["Shared Model", "Snapshot Model"],
+        : ["Deleted Model", "Shared Model", "Snapshot Model"],
     max_steps: 5,
     tenant_id: "fixture",
     enabled: true,
@@ -303,6 +310,9 @@ it("opens comparison from the drawer and sends a shared question to both version
   await user.click(rightModelPicker);
   const rightOptions = await within(modal).findByRole("listbox");
   expect(within(rightOptions).getAllByRole("option")).toHaveLength(2);
+  expect(
+    within(rightOptions).queryByText("Deleted Model")
+  ).not.toBeInTheDocument();
   expect(
     within(rightOptions).queryByText("Default Model")
   ).not.toBeInTheDocument();
