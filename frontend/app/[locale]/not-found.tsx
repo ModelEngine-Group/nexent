@@ -5,6 +5,7 @@ import { ArrowLeft, Bot, Globe, Home, MessagesSquare, Zap } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
 
+import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 
@@ -19,12 +20,17 @@ export default function NotFoundPage() {
   const { t } = useTranslation("common");
   const pathname = usePathname();
   const router = useRouter();
-  const { canAccessRoute } = useAuthorizationContext();
+  const { isAuthenticated, isAuthChecking } = useAuthenticationContext();
+  const { canAccessRoute, isAuthzReady, isLoading, error } =
+    useAuthorizationContext();
   const { enableAgentWorkbench } = useDeployment();
-  const available = destinations.filter(
-    ({ path }) =>
-      (path !== "/workbench" || enableAgentWorkbench) && canAccessRoute(path)
-  );
+  const available =
+    isAuthenticated && !isAuthChecking && isAuthzReady && !isLoading && !error
+      ? destinations.filter(
+          ({ path }) =>
+            (path !== "/workbench" || enableAgentWorkbench) && canAccessRoute(path)
+        )
+      : [];
 
   const goBack = () => {
     if (window.history.state?.idx > 0) router.back();
