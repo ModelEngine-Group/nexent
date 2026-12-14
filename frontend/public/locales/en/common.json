@@ -5461,6 +5461,8 @@
   "tenantResources.groups.selectedUserCount": "{{count}} users selected",
   "tenantResources.groups.childGroupsLabel": "Child groups",
   "tenantResources.groups.childCount": "{{count}}",
+  "tenantResources.groups.addDescription": "Add description",
+  "tenantResources.groups.editDescription": "Edit description",
   "tenantResources.groups.createChild": "New child group",
   "tenantResources.groups.move": "Move",
   "tenantResources.groups.moved": "Group moved",

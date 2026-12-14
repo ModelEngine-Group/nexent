@@ -5391,6 +5391,8 @@
   "tenantResources.groups.selectedUserCount": "已选择 {{count}} 个用户",
   "tenantResources.groups.childGroupsLabel": "下级用户组",
   "tenantResources.groups.childCount": "{{count}} 个",
+  "tenantResources.groups.addDescription": "添加描述",
+  "tenantResources.groups.editDescription": "编辑描述",
   "tenantResources.groups.createChild": "新建下级",
   "tenantResources.groups.move": "移动",
   "tenantResources.groups.moved": "用户组已移动",
