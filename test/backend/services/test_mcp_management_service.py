@@ -249,6 +249,32 @@ class TestToCommunityCard(unittest.TestCase):
         self.assertIsNone(card["configJson"])
         self.assertIsNone(card["registryJson"])
 
+    def test_container_config_is_not_exposed_without_sharing_permission(self):
+        card = _to_community_card({
+            "config_json": {
+                "mcpServers": {
+                    "private": {
+                        "env": {"API_KEY": "publisher-secret"},
+                    },
+                },
+            },
+            "shared_fields": {},
+        })
+        self.assertIsNone(card["configJson"])
+        self.assertNotIn("publisher-secret", str(card))
+
+    def test_container_config_is_exposed_when_publisher_shares_it(self):
+        config_json = {
+            "mcpServers": {
+                "shared": {"env": {"API_KEY": "publisher-secret"}},
+            },
+        }
+        card = _to_community_card({
+            "config_json": config_json,
+            "shared_fields": {"containerConfigJson": True},
+        })
+        self.assertEqual(card["configJson"], config_json)
+
     def test_author_display_name_resolved(self):
         with patch('management.services.repository.mcp.service.get_user_tenant_by_user_id') as mock_get:
             mock_get.return_value = {"user_email": "user@example.com"}

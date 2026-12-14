@@ -123,6 +123,15 @@ def _resolve_author_display_name(user_id: str | None) -> str | None:
     return _resolve_user_email(user_id)
 
 
+def _get_shared_container_config(row: Dict[str, Any]) -> Dict[str, Any] | None:
+    """Return container config only when the publisher shared that field."""
+    shared_fields = row.get("shared_fields")
+    if not isinstance(shared_fields, dict) or not shared_fields.get("containerConfigJson"):
+        return None
+    config_json = row.get("config_json")
+    return config_json if isinstance(config_json, dict) else None
+
+
 def _to_community_card(
     row: Dict[str, Any],
     *,
@@ -136,6 +145,7 @@ def _to_community_card(
         STATUS_REJECTED: "rejected",
     }
     shared_fields = row.get("shared_fields") if isinstance(row.get("shared_fields"), dict) else {}
+    shared_container_config = _get_shared_container_config(row)
     # Only expose connection credentials that the publisher explicitly shared.
     source_authorization_token = None
     source_custom_headers = None
@@ -171,7 +181,7 @@ def _to_community_card(
         "source": "community",
         "transportType": row.get("transport_type"),
         "serverUrl": row.get("mcp_server"),
-        "configJson": row.get("config_json") if isinstance(row.get("config_json"), dict) else None,
+        "configJson": shared_container_config,
         "registryJson": row.get("registry_json") if isinstance(row.get("registry_json"), dict) else None,
         "tags": row.get("tags") or [],
         "reviewStatus": status_map.get(raw_status, raw_status),
