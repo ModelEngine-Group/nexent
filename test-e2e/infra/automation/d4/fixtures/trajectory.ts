@@ -398,6 +398,16 @@ export async function installTrajectoryFixture(
               coverage: { complete: true },
             },
           };
+      if (facet === "models") {
+        data = {
+          items: ["DeepSeek", "Qwen,Plus"].map((id) => ({
+            id,
+            name: id,
+            tenant_id: "tenant",
+          })),
+          next_cursor: null,
+        };
+      }
       if (facet === "users" && facetSearch) {
         data = {
           items: [

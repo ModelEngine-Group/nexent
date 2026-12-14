@@ -77,6 +77,32 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     await expect(page.getByText("当前租户统计", { exact: true })).toBeVisible();
     const statisticsTime = page.getByText(/^统计时间：/);
     const originalStatisticsTime = await statisticsTime.innerText();
+    const selected = (field: string) =>
+      state.records.filter((url) => !url.searchParams.has("facet")).at(-1)?.searchParams.getAll(field);
+    const status = table.getByRole("columnheader", { name: /执行状态/ });
+    await status.getByRole("button").click();
+    for (const name of ["成功", "失败"]) {
+      await page.getByRole("menuitem", { name, exact: true }).click();
+    }
+    await page.locator(".ant-table-filter-dropdown:visible").getByRole("button", { name: /确\s*定/ }).click();
+    await expect.poll(() => selected("status")).toEqual(["success", "error"]);
+    await page.getByRole("button", { name: "筛选模型" }).click();
+    await page.getByRole("combobox", { name: "模型", exact: true }).click();
+    await selectVisibleOption("DeepSeek");
+    await selectVisibleOption("Qwen,Plus");
+    await expect.poll(() => selected("model")).toEqual(["DeepSeek", "Qwen,Plus"]);
+    expect(selected("status")).toEqual(["success", "error"]);
+    await page.getByRole("heading", { name: "可观测中心" }).click();
+    const chips = page.locator(".trajectory-active-filters .ant-tag");
+    for (const text of ["成功", "Qwen,Plus"]) {
+      await chips.filter({ hasText: text }).locator(".ant-tag-close-icon").click();
+    }
+    await expect.poll(() => selected("model")).toEqual(["DeepSeek"]);
+    expect(selected("status")).toEqual(["error"]);
+    expect(selected("page")).toEqual(["1"]);
+    await page.getByRole("button", { name: "清除筛选", exact: true }).click();
+    await expect.poll(() => selected("status")).toEqual([]);
+    expect(selected("model")).toEqual([]);
 
     for (const [label, option] of [
       ["用户", "Owner"],

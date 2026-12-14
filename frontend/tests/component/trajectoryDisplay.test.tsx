@@ -387,6 +387,78 @@ describe("documented execution information", () => {
 });
 
 describe("admin list display", () => {
+  it("combines status and model selections and removes individual filters", async () => {
+    const user = userEvent.setup();
+    api.facets.mockResolvedValue({
+      items: ["model-a", "model,b"].map((id) => ({
+        id,
+        name: id,
+        tenant_id: "tenant",
+      })),
+      next_cursor: null,
+    });
+    const view = render(
+      <ObservabilityCenter
+        user={{ id: "operator", role: "OPS", tenantId: "tenant" } as User}
+      />,
+      { wrapper }
+    );
+    const latest = () => api.records.mock.calls.at(-1)?.[0];
+    await user.click(
+      await screen.findByRole("button", { name: "test.nextPage" })
+    );
+    await waitFor(() => expect(latest()?.page).toBe(2));
+    const header = screen.getByRole("columnheader", {
+      name: /trajectory.status/,
+    });
+    await user.click(within(header).getByRole("button"));
+    for (const name of ["trajectory.success", "trajectory.error"]) {
+      await user.click(await screen.findByRole("menuitem", { name }));
+    }
+    await user.click(screen.getByRole("button", { name: "OK" }));
+    await waitFor(() =>
+      expect(latest()).toMatchObject({ status: ["success", "error"], page: 1 })
+    );
+    await user.click(
+      screen.getByRole("button", { name: "trajectory.filterModels" })
+    );
+    fireEvent.mouseDown(
+      await screen.findByRole("combobox", { name: "trajectory.models" })
+    );
+    for (const model of ["model-a", "model,b"]) {
+      await user.click(
+        await screen.findByText(model, {
+          selector: ".ant-select-item-option-content > div > div",
+        })
+      );
+    }
+    await waitFor(() =>
+      expect(latest()).toMatchObject({
+        model: ["model-a", "model,b"],
+        status: ["success", "error"],
+      })
+    );
+    await user.click(header);
+    const tags = within(
+      view.container.querySelector<HTMLElement>(".trajectory-active-filters")!
+    );
+    for (const text of [
+      "trajectory.filterLabels.status: trajectory.success",
+      "trajectory.filterLabels.model: model,b",
+    ]) {
+      const tag = tags.getByText(text);
+      await user.click(tag.querySelector<HTMLElement>(".ant-tag-close-icon")!);
+    }
+    await waitFor(() =>
+      expect(latest()).toMatchObject({ model: ["model-a"], status: ["error"] })
+    );
+    await user.click(screen.getByRole("button", { name: "trajectory.clear" }));
+    await waitFor(() => {
+      expect(latest()?.status).toBeUndefined();
+      expect(latest()?.model).toBeUndefined();
+    });
+  });
+
   it.each([false, true])(
     "keeps cleaned metrics visible and reports only actual missing usage (%s)",
     async (missing) => {
@@ -462,7 +534,7 @@ describe("admin list display", () => {
       );
       await userEvent.click(screen.getByRole("button", { name: "OK" }));
       await waitFor(() =>
-        expect(api.records.mock.calls.at(-1)?.[0].status).toBe(status)
+        expect(api.records.mock.calls.at(-1)?.[0].status).toEqual([status])
       );
     }
   );

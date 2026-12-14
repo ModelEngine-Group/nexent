@@ -1,19 +1,21 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+export type TrajectoryFilterStatus =
+  | "success"
+  | "error"
+  | "cancelled"
+  | "not_captured"
+  | "expired"
+  | "unarchived";
+
 export interface TrajectoryFilters {
   tenant_id?: string;
   target_user_id?: string;
   agent_id?: string;
   conversation_id?: string;
   id_query?: string;
-  model?: string;
-  status?:
-    | "success"
-    | "error"
-    | "cancelled"
-    | "not_captured"
-    | "expired"
-    | "unarchived";
+  model?: string[];
+  status?: TrajectoryFilterStatus[];
   started_from?: string;
   started_to?: string;
 }
@@ -108,7 +110,12 @@ export interface RecordsPage {
   page_size: number;
   summary: TrajectorySummary;
 }
-export interface RecordsRequest extends TrajectoryFilters {
+export interface RecordsRequest extends Omit<
+  TrajectoryFilters,
+  "model" | "status"
+> {
+  model?: string | string[];
+  status?: TrajectoryFilterStatus | TrajectoryFilterStatus[];
   view?: "execution" | "conversation";
   page?: number;
   page_size?: number;

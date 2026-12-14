@@ -22,8 +22,10 @@ import type {
 function queryUrl(endpoint: string, params: object): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== null && value !== "")
-      search.set(key, String(value));
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item !== undefined && item !== null && item !== "")
+        search.append(key, String(item));
+    }
   }
   return `${endpoint}?${search}`;
 }
