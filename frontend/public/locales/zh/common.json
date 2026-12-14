@@ -8779,5 +8779,7 @@
   "tenantResources.groups.cascadeDeleteImpact": "「{{name}}」的下级用户组（共 {{descendants}} 个）会一起删除，这些用户组里的 {{members}} 条成员绑定会同时解除。",
   "tenantResources.groups.cascadeMemberCountHint": "成员绑定按条数统计：同一用户加入多个用户组时，每个组的绑定各计一条。",
   "tenantResources.groups.cascadeConfirmCheckbox": "我已了解将连带删除 {{descendants}} 个下级用户组并解除 {{members}} 条成员绑定",
-  "tenantResources.groups.cascadeDelete": "级联删除"
+  "tenantResources.groups.cascadeDelete": "级联删除",
+  "tenantResources.groups.filterEmailPlaceholder": "输入邮箱关键字筛选",
+  "tenantResources.groups.filterReset": "重置"
 }

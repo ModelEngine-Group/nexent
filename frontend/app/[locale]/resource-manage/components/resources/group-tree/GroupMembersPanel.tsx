@@ -15,9 +15,11 @@ import {
   Tooltip,
   Typography,
   message,
+  theme,
 } from "antd";
+import type { TableProps } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Check, ListChecks, Plus, UserMinus, X } from "lucide-react";
+import { Check, ListChecks, Plus, Search, UserMinus, X } from "lucide-react";
 import { UserIdentity } from "@/components/auth/UserIdentity";
 import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
@@ -59,6 +61,26 @@ interface MemberRow {
   user: User;
   groupIds: number[];
   direct: boolean;
+}
+
+/**
+ * Column-filter predicates, shared by the antd onFilter callbacks and the
+ * component-side visibility chain so both always agree on which rows show.
+ */
+function matchesEmail(row: MemberRow, keyword: string): boolean {
+  return (row.user.username ?? "")
+    .toLowerCase()
+    .includes(keyword.trim().toLowerCase());
+}
+
+function matchesRoles(row: MemberRow, roles: string[]): boolean {
+  return (row.user.roles ?? [row.user.role]).some((role) =>
+    roles.includes(role)
+  );
+}
+
+function matchesGroups(row: MemberRow, groupIds: number[]): boolean {
+  return row.groupIds.some((id) => groupIds.includes(id));
 }
 
 interface GroupMembersPanelProps {
@@ -108,8 +130,9 @@ const SEARCH_BOX_WIDTH = 320;
  * through a child department are read-only, since the add/remove endpoints
  * act on this group's own membership rows.
  *
- * A search box filters the rows by email or name on the client. The bulk
- * selection only acts on rows the filter leaves visible, so a hidden row is
+ * A search box filters the rows by email or name on the client, and the
+ * email/role/group column headers add controlled filters on top. The bulk
+ * selection only acts on rows every filter leaves visible, so a hidden row is
  * never removed by accident.
  *
  * Batch operations (direct members only):
@@ -134,6 +157,7 @@ export default function GroupMembersPanel({
   onSubtreeMemberCount,
 }: GroupMembersPanelProps) {
   const { t } = useTranslation("common");
+  const { token } = theme.useToken();
   const displayName = useUserDisplayName();
   // The "Name" column shows a CAS name; without CAS sign-in there is none.
   const showCasName = useCasEnabled();
@@ -154,6 +178,12 @@ export default function GroupMembersPanel({
   );
   // Search over the aggregated subtree rows by email or name (client-side).
   const [memberSearch, setMemberSearch] = useState("");
+  // Column-header filters, controlled (filteredValue + Table onChange) so the
+  // component can apply the same predicates antd runs inside the Table and
+  // keep the visibility chain below in sync with what the table shows.
+  const [emailFilter, setEmailFilter] = useState("");
+  const [roleFilter, setRoleFilter] = useState<string[]>([]);
+  const [groupFilter, setGroupFilter] = useState<number[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
@@ -182,6 +212,9 @@ export default function GroupMembersPanel({
     setPrevMemberGroupId(group.group_id);
     setMemberPage(1);
     setMemberSearch("");
+    setEmailFilter("");
+    setRoleFilter([]);
+    setGroupFilter([]);
   }
 
   const leaveSelectMode = () => {
@@ -259,13 +292,29 @@ export default function GroupMembersPanel({
         user.cas_username?.toLowerCase().includes(keyword)
     );
   }, [memberRows, memberSearch]);
-  const visibleMemberIds = useMemo(
-    () => new Set(filteredMemberRows.map((row) => row.user.id)),
-    [filteredMemberRows]
+  // Column-header filters stack on top of the search box. The same predicates
+  // antd applies inside the Table are applied here, so the selection
+  // intersection, the page clamp and the total all see exactly the rows the
+  // table shows: a row hidden by a column filter but still ticked must never
+  // be removed by the bulk action.
+  const columnFilteredMemberRows = useMemo(
+    () =>
+      filteredMemberRows.filter(
+        (row) =>
+          (!emailFilter || matchesEmail(row, emailFilter)) &&
+          (roleFilter.length === 0 || matchesRoles(row, roleFilter)) &&
+          (groupFilter.length === 0 || matchesGroups(row, groupFilter))
+      ),
+    [filteredMemberRows, emailFilter, roleFilter, groupFilter]
   );
-  // A search can hide rows that were ticked earlier. The bulk action only
-  // touches rows the reader can still see, so a hidden selection is never
-  // removed by accident; clearing the search brings the selection back.
+  const visibleMemberIds = useMemo(
+    () => new Set(columnFilteredMemberRows.map((row) => row.user.id)),
+    [columnFilteredMemberRows]
+  );
+  // A search or a column filter can hide rows that were ticked earlier. The
+  // bulk action only touches rows the reader can still see, so a hidden
+  // selection is never removed by accident; clearing the filters brings the
+  // selection back.
   const effectiveSelectedMemberIds = selectedMemberIds.filter((id) =>
     visibleMemberIds.has(id)
   );
@@ -275,6 +324,52 @@ export default function GroupMembersPanel({
     () => buildDisplayNameMap(flatGroups),
     [flatGroups]
   );
+  // Filter options come from the subtree data itself: only roles and groups
+  // that actually appear in the current member rows are offered, labeled the
+  // same way the row badges label them.
+  const roleFilterOptions = useMemo(() => {
+    const values = new Set<string>();
+    for (const row of memberRows) {
+      for (const role of row.user.roles ?? [row.user.role]) values.add(role);
+    }
+    return Array.from(values).map((value) => ({
+      text: t(roleLabelKey(value)),
+      value,
+    }));
+  }, [memberRows, t]);
+  const groupFilterOptions = useMemo(() => {
+    const ids = new Set<number>();
+    for (const row of memberRows) {
+      for (const id of row.groupIds) ids.add(id);
+    }
+    return Array.from(ids).map((id) => ({
+      text: displayNameMap.get(id) ?? String(id),
+      value: id,
+    }));
+  }, [memberRows, displayNameMap]);
+
+  /**
+   * Capture the controlled column-filter state from the Table. Pagination
+   * changes fire this too, carrying the unchanged filters; only an actual
+   * filter change restarts the page, like the search box does.
+   */
+  const handleTableChange: NonNullable<TableProps<MemberRow>["onChange"]> = (
+    _pagination,
+    filters
+  ) => {
+    const nextEmail =
+      typeof filters.username?.[0] === "string" ? filters.username[0] : "";
+    const nextRoles = (filters.role ?? []).map(String);
+    const nextGroups = (filters.groups ?? []).map(Number);
+    const changed =
+      nextEmail !== emailFilter ||
+      nextRoles.join(",") !== roleFilter.join(",") ||
+      nextGroups.join(",") !== groupFilter.join(",");
+    setEmailFilter(nextEmail);
+    setRoleFilter(nextRoles);
+    setGroupFilter(nextGroups);
+    if (changed) setMemberPage(1);
+  };
 
   const memberIds = useMemo(
     () => new Set(members.map((member) => member.id)),
@@ -486,6 +581,54 @@ export default function GroupMembersPanel({
         title: <UserIdentityLabel emailLabelKey="common.email" />,
         key: "username",
         width: "34%",
+        // Controlled keyword filter (antd getColumnSearchProps pattern): the
+        // draft lives in antd's selectedKeys until confirm() hands it to the
+        // Table onChange, which stores it in emailFilter.
+        filteredValue: emailFilter ? [emailFilter] : null,
+        filterDropdown: ({
+          setSelectedKeys,
+          selectedKeys,
+          confirm,
+          clearFilters,
+        }) => (
+          <div className="p-2" onKeyDown={(event) => event.stopPropagation()}>
+            <Input
+              autoFocus
+              allowClear
+              className="w-56"
+              prefix={
+                <Search size={14} className="text-gray-400" aria-hidden />
+              }
+              placeholder={t("tenantResources.groups.filterEmailPlaceholder")}
+              value={(selectedKeys[0] as string) ?? ""}
+              onChange={(event) =>
+                setSelectedKeys(event.target.value ? [event.target.value] : [])
+              }
+              onPressEnter={() => confirm()}
+            />
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                size="small"
+                onClick={() => {
+                  clearFilters?.();
+                  confirm();
+                }}
+              >
+                {t("tenantResources.groups.filterReset")}
+              </Button>
+              <Button type="primary" size="small" onClick={() => confirm()}>
+                {t("common.confirm")}
+              </Button>
+            </div>
+          </div>
+        ),
+        filterIcon: (filtered: boolean) => (
+          <Search
+            size={14}
+            style={{ color: filtered ? token.colorPrimary : undefined }}
+          />
+        ),
+        onFilter: (value, record) => matchesEmail(record, String(value)),
         render: (_: unknown, record) => record.user.username || "-",
       },
       ...(showCasName
@@ -507,6 +650,11 @@ export default function GroupMembersPanel({
         title: t("tenantResources.users.role"),
         key: "role",
         width: "16%",
+        // Multi-select checklist of the roles present in the subtree; a row
+        // matching any selected role is kept (antd's any-of semantics).
+        filters: roleFilterOptions,
+        filteredValue: roleFilter.length > 0 ? roleFilter : null,
+        onFilter: (value, record) => matchesRoles(record, [String(value)]),
         render: (_: unknown, record) => (
           <div className="flex flex-wrap gap-1">
             {(record.user.roles ?? [record.user.role]).map((value) => (
@@ -521,6 +669,11 @@ export default function GroupMembersPanel({
         title: t("tenantResources.groups.memberGroups"),
         key: "groups",
         width: "26%",
+        // Multi-select checklist of the groups present in the subtree; a row
+        // belonging to any selected group is kept, matching the tag column.
+        filters: groupFilterOptions,
+        filteredValue: groupFilter.length > 0 ? groupFilter : null,
+        onFilter: (value, record) => matchesGroups(record, [Number(value)]),
         render: (_: unknown, record) => (
           <div className="flex flex-wrap gap-1">
             {record.groupIds.map((groupId) => {
@@ -610,6 +763,12 @@ export default function GroupMembersPanel({
       displayNameMap,
       onSelectGroup,
       showCasName,
+      token,
+      emailFilter,
+      roleFilter,
+      groupFilter,
+      roleFilterOptions,
+      groupFilterOptions,
     ]
   );
 
@@ -665,13 +824,19 @@ export default function GroupMembersPanel({
   );
 
   // Clamp the controlled page so rows removed by a batch action or hidden by
-  // the search can never leave the table parked on a page that no longer
-  // exists; the page count follows the filtered rows and the chosen size.
+  // the search or the column filters can never leave the table parked on a
+  // page that no longer exists; the page count follows the rows left visible
+  // by every filter and the chosen size.
   const memberPageCount = Math.max(
     1,
-    Math.ceil(filteredMemberRows.length / memberPageSize)
+    Math.ceil(columnFilteredMemberRows.length / memberPageSize)
   );
   const currentMemberPage = Math.min(memberPage, memberPageCount);
+  const hasActiveMemberFilters =
+    memberSearch.trim() !== "" ||
+    emailFilter !== "" ||
+    roleFilter.length > 0 ||
+    groupFilter.length > 0;
 
   return (
     <div className="flex flex-col gap-3">
@@ -779,8 +944,9 @@ export default function GroupMembersPanel({
         rowKey={(record) => record.user.id}
         size="small"
         loading={subtreeLoading}
-        dataSource={filteredMemberRows}
+        dataSource={columnFilteredMemberRows}
         columns={columns}
+        onChange={handleTableChange}
         rowSelection={
           canManage && selectMode
             ? {
@@ -831,7 +997,7 @@ export default function GroupMembersPanel({
           },
         }}
         locale={{
-          emptyText: memberSearch.trim()
+          emptyText: hasActiveMemberFilters
             ? t("tenantResources.groups.noMemberSearchResults")
             : t("tenantResources.groups.noSubtreeMembers"),
         }}

@@ -8790,5 +8790,7 @@
   "tenantResources.groups.cascadeDeleteImpact": "The child groups of \"{{name}}\" ({{descendants}} in total) will be deleted as well, and {{members}} member bindings in these groups will be unbound.",
   "tenantResources.groups.cascadeMemberCountHint": "Member bindings are counted per membership: a user who joined several groups contributes one binding per group.",
   "tenantResources.groups.cascadeConfirmCheckbox": "I understand this will also delete {{descendants}} child groups and unbind {{members}} member bindings",
-  "tenantResources.groups.cascadeDelete": "Cascade delete"
+  "tenantResources.groups.cascadeDelete": "Cascade delete",
+  "tenantResources.groups.filterEmailPlaceholder": "Enter an email keyword",
+  "tenantResources.groups.filterReset": "Reset"
 }
