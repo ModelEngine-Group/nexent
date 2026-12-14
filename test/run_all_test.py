@@ -1,4 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import argparse
 import importlib.util
 import json
 import logging
@@ -230,6 +231,7 @@ def _run_test_batch(
             stderr = stderr.decode(errors="replace")
         return {
             "file": ", ".join(rel_paths),
+            "files": rel_paths,
             "seconds": perf_counter() - started,
             "returncode": 124,
             "stdout": stdout,
@@ -237,6 +239,7 @@ def _run_test_batch(
         }
     return {
         "file": ", ".join(rel_paths),
+        "files": rel_paths,
         "seconds": perf_counter() - started,
         "returncode": result.returncode,
         "stdout": result.stdout,
@@ -417,7 +420,71 @@ def _report_coverage(current_dir: Path, unexecuted_files: set[str] | None = None
     return True
 
 
-def run_tests() -> bool:
+def _write_shard(output: Path, current_dir: Path, project_root: Path, results: list[dict]) -> None:
+    import coverage
+
+    output.mkdir(parents=True, exist_ok=True)
+    source = coverage.CoverageData(basename=str(current_dir / ".coverage"))
+    source.read()
+    portable = coverage.CoverageData(basename=str(output / "coverage.data"))
+    portable.erase()
+    portable.update(source, map_path=lambda name: Path(name).relative_to(project_root).as_posix())
+    portable.write()
+    counts = {key: 0 for key in ("total", "passed", "failed", "skipped")}
+    files = []
+    for result in results:
+        files.extend(result["files"])
+        for key, value in _parse_test_counts(result).items():
+            counts[key] += value
+    receipt = {"files": sorted(files), "processes": len(results), "counts": counts}
+    (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+
+
+def _merge_shards(artifacts: Path, current_dir: Path, project_root: Path) -> bool:
+    import coverage
+
+    os.chdir(project_root)
+    expected = [path.relative_to(project_root).as_posix() for path in _collect_test_files(project_root)]
+    files = []
+    counts = {key: 0 for key in ("total", "passed", "failed", "skipped")}
+    processes = 0
+    data_files = []
+    for index in range(2):
+        shard = artifacts / f"ut-shard-{index}"
+        receipt = json.loads((shard / "receipt.json").read_text(encoding="utf-8"))
+        files.extend(receipt["files"])
+        processes += receipt["processes"]
+        for key in counts:
+            counts[key] += receipt["counts"][key]
+        data = shard / "coverage.data"
+        if not data.is_file():
+            logger.error("Missing coverage data for shard %s", index + 1)
+            return False
+        data_files.append(data)
+
+    if not expected or sorted(files) != expected or counts["failed"]:
+        logger.error("Shard receipts do not contain a complete, unique and passing test file inventory")
+        return False
+
+    merged = coverage.CoverageData(basename=str(current_dir / ".coverage"))
+    merged.erase()
+    for data in data_files:
+        source = coverage.CoverageData(basename=str(data))
+        source.read()
+        merged.update(source, map_path=lambda name: str(project_root / name))
+    merged.write()
+
+    with TemporaryDirectory(prefix="nexent-ut-coverage-") as config_dir:
+        _, unexecuted_files = _prepare_coverage(project_root, Path(config_dir))
+        coverage_ok = _report_coverage(current_dir, unexecuted_files)
+    logger.info("Merged %s test files across %s pytest processes", len(files), processes)
+    logger.info(
+        "Total Tests: %(total)s | Passed: %(passed)s | Failed: %(failed)s | Skipped: %(skipped)s", counts,
+    )
+    return coverage_ok
+
+
+def run_tests(shard_index: int | None = None, shard_output: Path | None = None) -> bool:
     current_dir = Path(__file__).resolve().parent
     project_root = current_dir.parent
     backend_source = project_root / "backend"
@@ -440,6 +507,9 @@ def run_tests() -> bool:
         coverage_xml.unlink()
 
     batches = _test_batches(project_root, test_files)
+    if shard_index is not None:
+        batches = batches[shard_index::2]
+        logger.info("Shard %s of 2 selected %s test files", shard_index + 1, sum(map(len, batches)))
     workers = _worker_count(len(batches))
     timeout_seconds = _file_timeout_seconds()
     logger.info("Found %s test files", len(test_files))
@@ -479,11 +549,26 @@ def run_tests() -> bool:
         generate_error_report(results)
 
     coverage_ok = _combine_coverage(current_dir, project_root)
-    if coverage_ok:
+    if coverage_ok and not failed and shard_output is not None:
+        _write_shard(shard_output, current_dir, project_root, results)
+    elif coverage_ok and shard_output is None:
         coverage_ok = _report_coverage(current_dir, unexecuted_files)
     logger.info("UT and coverage elapsed: %.2fs", perf_counter() - started)
     return not failed and coverage_ok
 
 
 if __name__ == "__main__":
-    sys.exit(0 if run_tests() else 1)
+    parser = argparse.ArgumentParser(description="Run the Nexent Python unit test suite.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--shard-index", type=int, choices=(0, 1))
+    mode.add_argument("--merge-shards", type=Path)
+    parser.add_argument("--shard-output", type=Path)
+    args = parser.parse_args()
+    if (args.shard_index is None) != (args.shard_output is None):
+        parser.error("--shard-index and --shard-output must be provided together")
+    if args.merge_shards is not None:
+        test_dir = Path(__file__).resolve().parent
+        success = _merge_shards(args.merge_shards.resolve(), test_dir, test_dir.parent)
+    else:
+        success = run_tests(args.shard_index, args.shard_output.resolve() if args.shard_output else None)
+    sys.exit(0 if success else 1)

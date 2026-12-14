@@ -149,3 +149,41 @@ def test_batch_preserves_no_tests_collected_failure(miniature_project):
     assert result["returncode"] == pytest.ExitCode.NO_TESTS_COLLECTED
     assert "No tests collected from: test/backend/test_empty.py" in result["stdout"]
     assert "1 passed" in result["stdout"]
+
+
+def test_shard_merge_preserves_branch_data_and_rejects_repeated_files(miniature_project):
+    import json
+
+    project = miniature_project
+    test_dir = project / "test"
+    artifacts = project / "artifacts"
+    baseline_data, baseline_xml = _run_miniature_suite(project, project / "baseline")
+    paths = sorted((test_dir / "backend").glob("test_*.py"))
+    for index, path in enumerate(paths):
+        result = run_all_test._run_test_batch(
+            index=index, test_files=(path,), project_root=project,
+            backend_source=project / "backend", sdk_source=project / "sdk",
+            coverage_dir=test_dir, timeout_seconds=15,
+        )
+        assert result["returncode"] == 0, result["stdout"] + result["stderr"]
+        assert run_all_test._combine_coverage(test_dir, project)
+        output = artifacts / f"ut-shard-{index}"
+        run_all_test._write_shard(output, test_dir, project, [result])
+        portable = coverage.CoverageData(basename=str(output / "coverage.data"))
+        portable.read()
+        assert "backend/decision.py" in portable.measured_files()
+
+    assert run_all_test._merge_shards(artifacts, test_dir, project)
+    merged = coverage.CoverageData(basename=str(test_dir / ".coverage"))
+    merged.read()
+    assert merged.measured_files() == baseline_data.measured_files()
+    assert all(merged.arcs(path) == baseline_data.arcs(path) for path in merged.measured_files())
+    merged_xml = ElementTree.parse(test_dir / "coverage.xml").getroot()
+    merged_xml.attrib.pop("timestamp", None)
+    assert ElementTree.tostring(merged_xml) == ElementTree.tostring(baseline_xml)
+
+    receipt = artifacts / "ut-shard-1" / "receipt.json"
+    recorded = json.loads(receipt.read_text(encoding="utf-8"))
+    recorded["files"] = [paths[0].relative_to(project).as_posix()]
+    receipt.write_text(json.dumps(recorded), encoding="utf-8")
+    assert not run_all_test._merge_shards(artifacts, test_dir, project)
