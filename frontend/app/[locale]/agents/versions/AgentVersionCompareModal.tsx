@@ -36,10 +36,7 @@ import type {
 import type { Agent } from "@/types/agentConfig";
 import { Thread } from "@/app/newchat/assistant-ui/thread";
 import { Composer, type ChatMode } from "@/app/newchat/assistant-ui/composer";
-import {
-  ModelSelector,
-  type ModelOption,
-} from "@/app/newchat/ui/model-selector";
+import { ModelSelector } from "@/app/newchat/ui/model-selector";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { deriveModelOptions } from "@/features/model-controls/modelOptions";
 import { useModelList } from "@/hooks/model/useModelList";
@@ -47,6 +44,7 @@ import { formatAgentVersion } from "@/lib/agentVersionLabel";
 import { AgentDebugWelcome } from "../[agentId]/components/debug/agent-debug-welcome";
 import { AgentComparisonLayout } from "../components/agent-comparison-layout";
 import { useVersionCompareRuntime } from "./useVersionCompareRuntime";
+import { getVersionModelChoices } from "./versionModelChoices";
 import "../[agentId]/components/debug/agent-debug.css";
 
 const { Text } = Typography;
@@ -169,7 +167,7 @@ export default function AgentVersionCompareModal({
     );
   };
 
-  const canAsk =
+  const comparisonReady =
     Boolean(agentId) &&
     isCompareReady &&
     !loading &&
@@ -391,27 +389,21 @@ export default function AgentVersionCompareModal({
   const leftAgent = toConversationAgent(leftVersionNo, versionA);
   const rightAgent = toConversationAgent(rightVersionNo, versionB);
   const catalogModels = deriveModelOptions(leftAgent, llmModels, "tenant");
-  const getModelChoices = (agent: Agent, preferredModelId?: string) => {
-    const ids = (agent.model_ids ?? []).map(String);
-    const names = agent.model_names;
-    const versionModels = ids.map((id, index): ModelOption => {
-      const catalogModel = catalogModels.find((model) => model.id === id);
-      return (
-        catalogModel ?? {
-          id,
-          name: (names?.length === ids.length && names[index]) || `#${id}`,
-        }
-      );
-    });
-    return {
-      versionModels,
-      modelId:
-        versionModels.find(({ id }) => id === preferredModelId)?.id ??
-        versionModels[0]?.id,
-    };
-  };
-  const leftModelChoices = getModelChoices(leftAgent, preferredLeftModelId);
-  const rightModelChoices = getModelChoices(rightAgent, preferredRightModelId);
+  const catalog = new Map(catalogModels.map((model) => [model.id, model]));
+  const leftModelChoices = getVersionModelChoices(
+    catalog,
+    leftAgent.model_ids,
+    preferredLeftModelId
+  );
+  const rightModelChoices = getVersionModelChoices(
+    catalog,
+    rightAgent.model_ids,
+    preferredRightModelId
+  );
+  const canAsk =
+    comparisonReady &&
+    leftModelChoices.modelId !== undefined &&
+    rightModelChoices.modelId !== undefined;
   const modelSelectors = [
     {
       label: t("agent.version.compareModelA"),
@@ -483,7 +475,7 @@ export default function AgentVersionCompareModal({
                             size="sm"
                             aria-label={label}
                             disabled={
-                              !canAsk ||
+                              !comparisonReady ||
                               isCompareStreaming ||
                               versionModels.length === 0
                             }
@@ -536,7 +528,7 @@ export default function AgentVersionCompareModal({
                     type="text"
                     size="small"
                     onClick={resetCompareState}
-                    disabled={!canAsk || isCompareStreaming}
+                    disabled={!comparisonReady || isCompareStreaming}
                   >
                     {t("agent.debug.clear")}
                   </Button>
