@@ -1,0 +1,26 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-GATEWAY-THREAD-CAPACITY-20261209
+  change_type: requirement
+  requirement_id: OPS-GATEWAY-THREAD-CAPACITY-20261209
+  title: 经 Gateway 查询线程容量
+  description: Allow super-administrator sessions to read per-service thread-capacity snapshots through Gateway.
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-131]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [API-AUTO-95BBFF3CC39D73F0]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/gateway/test_exposure.py::test_thread_capacity_is_a_read_only_session_route
+    - test/backend/gateway/test_thread_capacity.py::test_only_verified_super_admin_sessions_read_thread_capacity
+    behaviors:
+    - Only the exact session-authenticated GET routes are exposed.
+    - Downstream returns snapshots only for verified SU sessions.
+    reason: Extend the Gateway route assertions and verify the shared downstream authorization.

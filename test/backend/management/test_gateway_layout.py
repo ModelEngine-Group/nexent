@@ -34,7 +34,8 @@ def test_gateway_routes_keep_all_original_paths_methods_and_handlers():
 
 def test_gateway_authentication_and_management_route_ownership():
     assert {p.name for p in (BACKEND / "gateway/security").glob("*.py")} == {
-        "__init__.py", "credentials.py", "management_client.py", "delegation.py", "database_provider.py",
+        "__init__.py", "browser_session.py", "credentials.py", "management_client.py", "delegation.py",
+        "database_provider.py",
     }
     assert {p.name for p in (BACKEND / "gateway/identity").glob("*.py")} == {
         "__init__.py", "protocol.py", "policy.py", "token_codec.py", "service_tokens.py", "context.py",

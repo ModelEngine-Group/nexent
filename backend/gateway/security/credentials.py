@@ -2,21 +2,26 @@
 """External credential verification without business or persistence imports."""
 
 import jwt
-from gateway.identity.token_codec import decode_session
 
 from gateway.identity.policy import canonical_path, is_public_request
 from gateway.identity.protocol import IdentityError, bearer_token
+from gateway.identity.token_codec import decode_session
+from gateway.security.browser_session import ACCESS
 from gateway.security.management_client import IdentityUnavailable
 
 
 def authorization_for(connection):
+    browser = connection.scope.get("gateway.browser_session")
+    if browser and connection.url.path.rstrip("/") == "/api/user/refresh_token":
+        token = browser.read(ACCESS)
+        return "Bearer " + token if token else None
     if len(connection.headers.getlist("authorization")) > 1:
         raise IdentityError("Ambiguous authorization headers")
     header = connection.headers.get("authorization")
     if header:
         return header
     if not canonical_path(connection.url.path).startswith("/nb/"):
-        cookie = connection.cookies.get("nexent_access_token")
+        cookie = browser.read(ACCESS) if browser else connection.cookies.get(ACCESS)
         if cookie:
             return "Bearer " + cookie
     return None
@@ -41,7 +46,8 @@ async def _resolve_identity(connection, *, settings, identity_lookup=None):
     optional_session = path in {"/user/current_user_info", "/user/session", "/user/logout"}
     if is_public_request(method, path) and not (optional_session and authorization):
         return None
-    language = connection.cookies.get("NEXT_LOCALE", "zh")
+    browser = connection.scope.get("gateway.browser_session")
+    language = (browser.cookies if browser else connection.cookies).get("NEXT_LOCALE", "zh")
     language = language if language in {"zh", "en"} else "zh"
     if not path.startswith("/nb/") and settings.is_speed_mode:
         return {"user_id": settings.default_user_id, "tenant_id": settings.default_tenant_id, "role": "SPEED", "language": language, "kind": "session"}

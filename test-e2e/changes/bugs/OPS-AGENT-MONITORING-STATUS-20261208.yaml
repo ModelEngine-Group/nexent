@@ -1,0 +1,41 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-AGENT-MONITORING-STATUS-20261208
+  change_type: bugfix
+  bug_id: OPS-AGENT-MONITORING-STATUS-20261208
+  title: Restore Agent monitoring statuses and readable detail metrics
+  description: Resolve Agent availability from the authorized tenant's current published snapshots and format Agent and Model detail metrics consistently.
+  observed_behavior: Agent status cells always displayed a missing-value placeholder. Detail metrics used unsuitable rounding and long Token values crowded the tables.
+  expected_behavior: Deleted, disabled and unpublished Agents have explicit labels. Current published Agents show snapshot availability. Missing, unauthorized and failed lookups retain the missing-value placeholder. Date changes reuse tenant status results. Manual refresh invalidates them. Detail numbers use up to two decimal places and compact Token values retain exact hover text.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Component tests omitted current availability lookup results, failed and historical status fallback, and exact Token hover values in detail tables.
+  feature_contract_changed: false
+  affected_features:
+    existing: [OPS-MONITORING-UI]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - frontend/tests/component/agentMonitoringDeleted.test.tsx
+    - frontend/tests/component/modelMonitoring.test.tsx
+    - frontend/tests/component/agentMonitoring.test.tsx
+    - test/backend/services/test_agent_monitoring_statuses.py::test_monitoring_status_uses_published_snapshot_and_includes_disabled
+    - test/backend/services/test_agent_monitoring_statuses.py::test_agent_monitoring_status_inventory_scope
+    behaviors:
+    - Resolve available and unavailable published Agents by tenant-qualified identity.
+    - Keep deleted, unpublished, historical and failed lookup states distinct.
+    - Preserve zero, missing values, small positive rates and exact large integer Token values.
+    - Authorize the status projection by inventory permission and target tenant.
+    - Read published snapshots in batch and preserve disabled status and missing snapshots.
+    - Reuse tenant status data when the statistics date changes.
+    reason: Backend tests cover the status projection and tenant authorization. Component tests cover the rendered status and date cache behavior.
+  notes: The existing monitoring UI SPEC and OPS-MONITORING-UI-D4-001 own dashboard filtering and drilldown. The Management list route supports a read-only status projection. Formal D4 and local component verification are distinct.

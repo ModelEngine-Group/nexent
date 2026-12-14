@@ -3,13 +3,15 @@ case_id: JIUWEN-RESOURCES-D3-001
 implementations:
 - framework: pytest
   file: test_resources.py
-  selector: test_resource_protocol_roundtrip
+  selector: test_resource
 timeout_seconds: 180
 acceptance_bindings:
   AC-01:
   - test_resource_protocol_roundtrip
   AC-02:
   - test_resource_protocol_roundtrip
+  AC-03:
+  - test_resource_metadata_roundtrip
 preparation:
   families: []
   anchors: false

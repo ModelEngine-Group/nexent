@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Input, Button } from "antd";
+import { MinusCircle, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 const snapshotHeaders = (value: Record<string, string | null>) =>
@@ -70,11 +71,24 @@ export function HttpHeadersEditor({
     }
   }
   return (
-    <div className="space-y-2">
+    <div className="@container min-w-0 rounded-md border border-border">
+      <div
+        aria-hidden="true"
+        className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_1.75rem] gap-2 rounded-t-md bg-muted/40 px-2.5 py-2 text-xs font-medium text-muted-foreground @min-[21rem]:grid"
+      >
+        <span>{t("modelProfile.parameterName")}</span>
+        <span>{t("modelProfile.parameterValue")}</span>
+      </div>
       {rows.map((row) => (
-        <div key={row.id} className="flex gap-2">
+        <div
+          key={row.id}
+          className="grid grid-cols-[minmax(0,1fr)_1.75rem] items-start gap-2 border-border px-2.5 py-1.5 not-first:border-t @min-[21rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_1.75rem]"
+        >
           <Input
+            className="min-w-0 focus-visible:!ring-2 focus-visible:!ring-ring/60"
             aria-label={t("modelProfile.headerName")}
+            placeholder={t("modelProfile.parameterName")}
+            variant="borderless"
             value={row.name}
             disabled={disabled}
             onChange={(event) =>
@@ -87,13 +101,16 @@ export function HttpHeadersEditor({
               )
             }
           />
-          <Input.Password
+          <Input
+            className="col-span-2 row-start-2 min-w-0 focus-visible:!ring-2 focus-visible:!ring-ring/60 @min-[21rem]:col-span-1 @min-[21rem]:row-start-auto"
             aria-label={t("modelProfile.headerValue")}
             value={row.value ?? ""}
             placeholder={
-              row.value === null ? t("modelProfile.storedHeader") : ""
+              row.value === null
+                ? t("modelProfile.storedHeader")
+                : t("modelProfile.parameterValue")
             }
-            visibilityToggle={row.value !== null && !!row.value}
+            variant="borderless"
             disabled={disabled}
             onChange={(event) =>
               update(
@@ -106,21 +123,29 @@ export function HttpHeadersEditor({
             }
           />
           <Button
+            aria-label={t("common.delete")}
+            title={t("common.delete")}
+            type="text"
             disabled={disabled}
+            className="!w-7 !px-0 enabled:!text-muted-foreground enabled:hover:!text-destructive"
+            icon={<MinusCircle size={14} />}
             onClick={() => update(rows.filter((item) => item.id !== row.id))}
-          >
-            {t("common.delete")}
-          </Button>
+          />
         </div>
       ))}
-      <Button
-        disabled={disabled}
-        onClick={() =>
-          update([...rows, { id: ++sequence.current, name: "", value: "" }])
-        }
-      >
-        {t("modelProfile.addHeader")}
-      </Button>
+      <div className="border-border px-1 py-0.5 not-first:border-t">
+        <Button
+          icon={<Plus size={14} />}
+          type="text"
+          className="enabled:!text-muted-foreground enabled:hover:!text-primary"
+          disabled={disabled}
+          onClick={() =>
+            update([...rows, { id: ++sequence.current, name: "", value: "" }])
+          }
+        >
+          {t("modelProfile.addHeader")}
+        </Button>
+      </div>
     </div>
   );
 }

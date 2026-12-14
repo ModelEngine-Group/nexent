@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-708-rows",
+  "revision": "generated-742-rows",
   "routes": [
     {
       "method": "GET",
@@ -1918,6 +1918,17 @@
     },
     {
       "method": "POST",
+      "path": "/api/config/project-config",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-2ba592ac71a5e39f",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/config/save_config",
       "transport": "http",
       "target": "management",
@@ -2765,6 +2776,28 @@
     },
     {
       "method": "POST",
+      "path": "/api/groups/batch/delete",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-5c9091f1dc6a83d5",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/groups/batch/parent",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-eface6816ec7e9a9",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/groups/list",
       "transport": "http",
       "target": "management",
@@ -2803,6 +2836,17 @@
       "target": "management",
       "source": "backend/management/api/identity/group.py",
       "route_id": "route-e48f60a26b7e2998",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/groups/tree",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-773571124d402ee1",
       "credential_kinds": [
         "session"
       ]
@@ -2874,12 +2918,34 @@
       ]
     },
     {
+      "method": "POST",
+      "path": "/api/groups/{group_id}/members/batch/delete",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-8230c52dbd028f34",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "DELETE",
       "path": "/api/groups/{group_id}/members/{user_id}",
       "transport": "http",
       "target": "management",
       "source": "backend/management/api/identity/group.py",
       "route_id": "route-b12c132bcb7c4d97",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/groups/{group_id}/parent",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-645030d83e0f7ce4",
       "credential_kinds": [
         "session"
       ]
@@ -5132,6 +5198,28 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/ops/v1/thread-capacity/management",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/application.py",
+      "route_id": "ops-thread-capacity-management",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/ops/v1/thread-capacity/runtime",
+      "transport": "http",
+      "target": "runtime",
+      "source": "backend/runtime/api/application.py",
+      "route_id": "ops-thread-capacity-runtime",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "DELETE",
       "path": "/api/platform/quota/capacity",
       "transport": "http",
@@ -5418,6 +5506,72 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/reviews",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/repository/reviews.py",
+      "route_id": "route-fd5425299d0dbe75",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/reviews",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/repository/reviews.py",
+      "route_id": "route-f6f4592189bba039",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/reviews/{resource_type}/{repository_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/repository/reviews.py",
+      "route_id": "route-ddfe3306f8406fcf",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/reviews/{resource_type}/{repository_id}/decision",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/repository/reviews.py",
+      "route_id": "route-872f9830bcd73635",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/reviews/{review_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/repository/reviews.py",
+      "route_id": "route-2b22d15e1747c84a",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/reviews/{review_id}/decision",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/repository/reviews.py",
+      "route_id": "route-b3c548073860e187",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "POST",
       "path": "/api/share/conversation/{conversation_id}",
       "transport": "http",
@@ -5592,6 +5746,17 @@
       "target": "management",
       "source": "backend/management/api/skill/skill.py",
       "route_id": "route-ed288a482a6ff6a8",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/skills/{skill_id:int}/export",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/skill/skill.py",
+      "route_id": "route-561c1777364266a3",
       "credential_kinds": [
         "session"
       ]
@@ -5867,6 +6032,28 @@
       "target": "management",
       "source": "backend/management/api/tag/tag_management.py",
       "route_id": "route-e390a3f486aec837",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/tag-libraries/documents/assignments",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/tag/tag_management.py",
+      "route_id": "route-910a51755deb83c1",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/tag-libraries/documents/assignments",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/tag/tag_management.py",
+      "route_id": "route-565e806d92309a9c",
       "credential_kinds": [
         "session"
       ]
@@ -6839,6 +7026,182 @@
     },
     {
       "method": "GET",
+      "path": "/api/web_branding/assets/browser-tab-logo.jpg",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-8ab4ad2427a7fc30",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/browser-tab-logo.jpg",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-63aecee092a548b1",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/web_branding/assets/browser-tab-logo.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-59d3f62f17f1f3bd",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/browser-tab-logo.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-103a24ba53daab8d",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/web_branding/assets/home-logo.jpg",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-b29b4c390adf76b8",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/home-logo.jpg",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-bd5d0d4f6685a515",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/web_branding/assets/home-logo.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-a284df3842e50cb1",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/home-logo.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-c4d42337ce26a4b6",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/web_branding/assets/locales/en/custom.json",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-6fd26cbec56bf5fb",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/locales/en/custom.json",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-be1bf4b5a29e7eb7",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/web_branding/assets/locales/zh/custom.json",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-5e74826e58942ad2",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/locales/zh/custom.json",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-7767a55efd9aa6e7",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/web_branding/assets/modelengine-logo.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-6e25d4ee70983918",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/modelengine-logo.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-f83b13c4654d1890",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/web_branding/assets/modelengine-logo2.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-be5cd87613be9573",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/web_branding/assets/modelengine-logo2.png",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/configuration/web_branding.py",
+      "route_id": "route-b2d1d5a11fb5ad7d",
+      "credential_kinds": [
+        "anonymous"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/nb/a2a/{endpoint_id}/.well-known/agent-card.json",
       "transport": "http",
       "target": "management",
@@ -7118,6 +7481,18 @@
       "credential_kinds": [
         "anonymous",
         "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound_gates.knowledge.nb_download_knowledge_base_image",
+      "route_id": "route-5cde8ff49a551bae",
+      "capability_id": "knowledge.image.download",
+      "credential_kinds": [
+        "api_key"
       ]
     },
     {

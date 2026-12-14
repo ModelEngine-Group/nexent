@@ -136,7 +136,14 @@ export default defineConfig({
               },
               {
                 "text": "Agent Configuration",
-                "link": "/en/user-guide/agent-configuration"
+                "link": "/en/user-guide/agent-configuration",
+                "collapsed": false,
+                "items": [
+                  {
+                    "text": "A2A Configuration",
+                    "link": "/en/user-guide/a2a-configuration"
+                  }
+                ]
               },
               {
                 "text": "Memory Configuration",
@@ -579,7 +586,14 @@ export default defineConfig({
               },
               {
                 "text": "智能体配置",
-                "link": "/zh/user-guide/agent-configuration"
+                "link": "/zh/user-guide/agent-configuration",
+                "collapsed": false,
+                "items": [
+                  {
+                    "text": "A2A 配置",
+                    "link": "/zh/user-guide/a2a-configuration"
+                  }
+                ]
               },
               {
                 "text": "记忆配置",

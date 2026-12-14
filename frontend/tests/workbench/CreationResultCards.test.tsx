@@ -1,7 +1,8 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { beforeEach, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
+import { renderWithRouter as render } from "../renderWithRouter";
 import userEvent from "@testing-library/user-event";
 import {
   AgentCreationResultCard,
@@ -108,7 +109,7 @@ it("restores a saved Skill card from the user's Skills after reopening history",
   );
   expect(
     await screen.findByRole("link", { name: "查看我的 Skills" })
-  ).toHaveAttribute("href", "/zh/skill-space?tab=mine");
+  ).toHaveAttribute("href", "/zh/resource-space?tab=skill&view=mine");
   expect(screen.queryByRole("button", { name: "保存 Skill" })).toBeNull();
   expect(onSave).not.toHaveBeenCalled();
   expect(fetchMyEditableSkills).toHaveBeenCalledWith(

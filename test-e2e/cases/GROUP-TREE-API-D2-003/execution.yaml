@@ -1,0 +1,24 @@
+schema_version: '1.0'
+case_id: GROUP-TREE-API-D2-003
+implementations:
+- framework: pytest
+  file: test_create.py
+  selector: test_create_with_parent_and_members
+timeout_seconds: 240
+acceptance_bindings:
+  AC-01: [test_create_with_parent_and_members]
+  AC-02: [test_create_sibling_and_depth_rejected]
+  AC-03: [test_create_cross_tenant_parent_rejected]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained. UUID-named disposable groups in tenants A and B are created through the real
+  API and released in reverse order via the real delete endpoint plus a scoped soft-delete sweep.
+  The tenant group-limit 429 contract is proven by traditional UT (test_group_app.py
+  test_create_group_limit_returns_standard_429_payload and test_group_db.py limit boundaries) rather
+  than creating 1000 live groups or mutating shared config. Observation for the product team - the
+  create endpoint has no NotFoundException handler, so a missing parent currently maps to 500 instead
+  of the design's 404; this Case does not codify that mapping. Blocked because the deployed
+  stack/PostgreSQL is unavailable and the 021 hierarchy migration is missing.

@@ -49,8 +49,8 @@ def _run_headers(prepared):
     return {"X-AgentOS-Run-ID": prepared.snapshot.run_id} if prepared.snapshot is not None else {}
 
 
-async def _prepare(actor, endpoint_id, message, token_id):
-    payload = NorthboundA2APrepare(endpoint_id=endpoint_id, message=message, token_id=token_id)
+async def _prepare(actor, endpoint_id, message, token_id, *, streaming=False):
+    payload = NorthboundA2APrepare(endpoint_id=endpoint_id, message=message, token_id=token_id, streaming=streaming)
     return await prepare_northbound_a2a(payload, actor)
 
 
@@ -101,7 +101,7 @@ async def rest_message_stream(
 ):
     actor, _, token_id = _identity(request)
     try:
-        prepared = await _prepare(actor, endpoint_id, message, token_id)
+        prepared = await _prepare(actor, endpoint_id, message, token_id, streaming=True)
     except (HTTPException, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, SQLAlchemyError,
             ThreadCapacityExceeded, ThreadQueueTimedOut):
         return _stream_failure(_REST_FAILURE)
@@ -125,8 +125,9 @@ async def jsonrpc_handler(
             task = NorthboundA2ATask(endpoint_id=endpoint_id, task_id=str(task_id))
             result = await get_task(task, actor)
         elif payload.method in {"SendMessage", "SendStreamingMessage"}:
-            prepared = await _prepare(actor, endpoint_id, parameters, token_id)
-            if payload.method == "SendStreamingMessage":
+            streaming = payload.method == "SendStreamingMessage"
+            prepared = await _prepare(actor, endpoint_id, parameters, token_id, streaming=streaming)
+            if streaming:
                 return _stream_response(
                     request, endpoint_id, prepared, actor, lambda event: _rpc_result(payload.id, event),
                 )

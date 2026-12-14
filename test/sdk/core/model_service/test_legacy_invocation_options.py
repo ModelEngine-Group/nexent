@@ -127,7 +127,7 @@ def test_legacy_custom_overrides_preserve_false_zero_and_explicit_removal(declar
     assert original.extra_api_parameters == [{"path": "/old", "value": "remove"}]
 
 
-@pytest.mark.parametrize("custom", [{"messages": []}, {"api_key": "blocked"}, {"enable_thinking": False}])
+@pytest.mark.parametrize("custom", [{"messages": []}, {"api_key": "blocked"}, {"response_format": {"type": "json_object"}}])
 def test_legacy_custom_cannot_override_protected_or_declared_paths(declared_profile, custom):
     with pytest.raises(ParameterValidationError):
         LegacyInvocationOptions({}, custom_overrides=custom).resolve(declared_profile)

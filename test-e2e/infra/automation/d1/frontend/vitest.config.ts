@@ -4,11 +4,11 @@ import path from "node:path";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tsconfigPaths from "vite-tsconfig-paths";
+import { spaTestAliases } from "../../../../../frontend/spa/aliases.mjs";
 
 const repo = process.env.NEXENT_REPO;
 if (!repo) throw new Error("NEXENT_REPO is required; set it in config/daily.env");
 const frontend = path.join(repo, "frontend");
-const productModules = process.env.NEXENT_TEST_FRONTEND_MODULES || path.join(frontend, "node_modules");
 const testNodeModules = path.resolve(__dirname, "node_modules");
 
 const caseCacheDir = process.env.NEXENT_D1_VITE_CACHE_DIR;
@@ -57,9 +57,7 @@ export default defineConfig({
       { find: /^docx-preview$/, replacement: path.join(testNodeModules, "docx-preview") },
       { find: /^exceljs$/, replacement: path.join(testNodeModules, "exceljs") },
       { find: /^pptxtojson$/, replacement: path.join(testNodeModules, "pptxtojson") },
-      // Next is a product runtime dependency. Resolve its subpath exports from
-      // the checked-out product tree rather than installing a second copy.
-      { find: /^next\/(.*)$/, replacement: path.join(productModules, "next/$1") },
+      ...spaTestAliases,
       // Nexent tsconfig: @/app/* -> ./app/[locale]/*
       // Only match @/app/ paths that don't already contain [locale]
       { find: /^@\/app\/(?!\[locale\])(.*)$/, replacement: path.join(frontend, "app/[locale]/$1") },
@@ -88,7 +86,7 @@ export default defineConfig({
       all: true,
       allowExternal: true,
       include: [path.join(frontend, "**/*.{js,jsx,ts,tsx}").split(path.sep).join("/")],
-      exclude: ["**/node_modules/**", "**/.next/**", "**/*.d.ts", "**/*.{test,spec}.{js,jsx,ts,tsx}"],
+      exclude: ["**/node_modules/**", "**/dist/**", "**/*.d.ts", "**/*.{test,spec}.{js,jsx,ts,tsx}"],
       reporter: ["json", "json-summary", "lcov", "cobertura", "html"],
       reportOnFailure: true,
     },

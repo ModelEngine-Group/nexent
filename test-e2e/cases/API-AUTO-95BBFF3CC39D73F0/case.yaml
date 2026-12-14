@@ -6,6 +6,7 @@ case:
   feature_id: F-131
   business_rule_ids:
   - F-131-RULE-01
+  - F-131-RULE-02
   title: Runtime/Config /internal/thread-capacity 返回进程级线程快照且不在 OpenAPI 暴露｜接口契约
   type: API-IT
   priority: P2
@@ -24,10 +25,10 @@ case:
     action: 对 Runtime 应用启动并探测真实线程管理器。验证未签名请求被拒绝，隔离签名请求可读取容量快照。
     expected: Runtime 与 Config 的 GET /internal/thread-capacity 均返回 200，响应体为进程内线程容量快照 JSON。
   - order: 2
-    action: 解析响应体，核对 state、stuck_count 及按 lane 划分的 worker/队列/卡住计数是否存在，lane 集合是否等于 runtime_thread_manager 的 lane_policies（agent-run/control-io/model-tool-io/model-embedding/mcp-session/sandbox/background-service/evaluation）。
+    action: 解析响应体，核对 state、stuck_count、control-io 的 worker 和队列容量，以及 Runtime 当前 lane 集合。
     expected: 快照包含 state（正常运行值为 running）与 stuck_count（非负整数），并包含按 lane 划分的 worker/队列信息。
   - order: 3
-    action: 对 Config 应用重复鉴权与容量验证，核对其快照只包含 Config 自身队列（control-io/background-service/evaluation/model-tool-io）。
+    action: 对 Config 应用重复鉴权与容量验证，核对其快照只包含 Config 自身队列。
     expected: Runtime 快照 lane 集合与 thread_lifecycle_service.py 的 runtime_thread_manager 一致，Config 快照与 config_thread_manager
       一致，两者不交叉（进程隔离）。
   - order: 4
@@ -36,12 +37,25 @@ case:
   - order: 5
     action: 检查 Runtime 与 Config 的 OpenAPI 均隐藏该端点，并验证发布后的 Gateway 返回 404。
     expected: OpenAPI schema 的 paths 不含 /internal/thread-capacity，端点在文档中不可发现、不可越权暴露。
+  - order: 6
+    action: 经 Gateway 以超级管理员会话查询 Runtime 和 Management，并尝试无会话、普通会话和未登记的方法。
+    expected: 两条公开路径分别返回对应服务的进程快照；无会话返回 401，普通会话返回 403，未登记的方法返回 404。
   expected_results:
   - Runtime 与 Config 的 GET /internal/thread-capacity 均返回 200，响应体为进程内线程容量快照 JSON。
   - 快照包含 state（正常运行值为 running）与 stuck_count（非负整数），并包含按 lane 划分的 worker/队列信息。
   - Runtime 快照 lane 集合与 thread_lifecycle_service.py 的 runtime_thread_manager 一致，Config 快照与 config_thread_manager 一致，两者不交叉（进程隔离）。
   - OpenAPI schema 的 paths 不含 /internal/thread-capacity，端点在文档中不可发现、不可越权暴露。
+  - 经 Gateway 访问受保护的线程容量查询，超级管理员会话返回 200，无会话返回 401，普通会话返回 403。
   forbidden_side_effects: []
+  acceptance:
+  - id: AC-01
+    description: 内部探针返回各自进程的容量快照，且保持原有访问边界。
+    steps: [1, 2, 3, 4, 5]
+    expected_results: [1, 2, 3, 4]
+  - id: AC-02
+    description: 两个 Gateway 查询路径只允许超级管理员会话读取目标进程的快照。
+    steps: [6]
+    expected_results: [5]
   source:
     legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
     legacy_sheet: 02_测试用例基线
@@ -50,12 +64,14 @@ case:
     protocol: HTTP API
     request_expectations:
     - 对 Runtime 应用启动并探测真实线程管理器。验证未签名请求被拒绝，隔离签名请求可读取容量快照。
-    - 解析响应体，核对 state、stuck_count 及按 lane 划分的 worker/队列/卡住计数是否存在，lane 集合是否等于 runtime_thread_manager 的 lane_policies（agent-run/control-io/model-tool-io/model-embedding/mcp-session/sandbox/background-service/evaluation）。
-    - 对 Config 应用重复鉴权与容量验证，核对其快照只包含 Config 自身队列（control-io/background-service/evaluation/model-tool-io）。
+    - 解析响应体，核对 state、stuck_count、control-io 的 worker 和队列容量，以及 Runtime 当前 lane 集合。
+    - 对 Config 应用重复鉴权与容量验证，核对其快照只包含 Config 自身队列。
     - 对比 Runtime 与 Config 两次快照，确认各自仅暴露本进程线程快照（service_name 与 lane 集合不交叉），不能越权读取另一进程线程。
     - 检查 Runtime 与 Config 的 OpenAPI 均隐藏该端点，并验证发布后的 Gateway 返回 404。
+    - 经 Gateway 查询两个服务的线程容量，覆盖超级管理员、普通会话、无会话和错误方法。
     response_expectations:
     - Runtime 与 Config 的 GET /internal/thread-capacity 均返回 200，响应体为进程内线程容量快照 JSON。
     - 快照包含 state（正常运行值为 running）与 stuck_count（非负整数），并包含按 lane 划分的 worker/队列信息。
     - Runtime 快照 lane 集合与 thread_lifecycle_service.py 的 runtime_thread_manager 一致，Config 快照与 config_thread_manager 一致，两者不交叉（进程隔离）。
     - OpenAPI schema 的 paths 不含 /internal/thread-capacity，端点在文档中不可发现、不可越权暴露。
+    - 经 Gateway 查询时，超级管理员返回对应进程快照，普通会话返回 403，无会话返回 401，错误方法返回 404。

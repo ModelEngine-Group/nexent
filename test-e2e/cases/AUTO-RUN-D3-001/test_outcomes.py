@@ -267,7 +267,7 @@ async def test_failed_commit_cannot_be_reported_as_success(run_store, runtime, m
 async def test_workbench_execution_prepares_owned_scope_and_projects_result(
     run_store, runtime, monkeypatch, trigger, confirmed,
 ):
-    from management.services.agent import workbench
+    from management.services.agent import monitoring_catalog, workbench
     from management.services.agent.preparation import evaluation_snapshot, run as compiler
     from management.services.model import run_controls
     from infrastructure import memory_io
@@ -299,6 +299,7 @@ async def test_workbench_execution_prepares_owned_scope_and_projects_result(
     monkeypatch.setattr(run_controls, "validate_agent_model_selection", lambda *args: None)
     monkeypatch.setattr(run_controls, "preflight_agent_turn_controls", lambda *args: None)
     monkeypatch.setattr(memory_io, "optional_memory_io", AsyncMock(return_value=False))
+    monkeypatch.setattr(monitoring_catalog, "prepare_tenant_monitoring_catalog", lambda *_: None)
     monkeypatch.setattr(runner, "prepare_conversation_snapshot", evaluation_snapshot.prepare_conversation_snapshot)
 
     async def compile_run(**kwargs):

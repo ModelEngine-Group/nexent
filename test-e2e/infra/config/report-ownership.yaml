@@ -154,6 +154,9 @@ feature_overrides:
   SDK-MODEL-PROFILE-PARAMETERS: model
   SDK-MODEL-TRANSPORT: model
   AUTH-MULTI-ROLE: user_permissions
+  GROUP-TREE-API: user_permissions
+  GROUP-TREE-UI: user_permissions
+  GROUP-PICKER: user_permissions
   AGENT-EDITOR-WORKFLOWS: agent_config
   AGENT-COLLABORATOR-VERSIONS: agent_config
   AGENT-LIST-VIEWS: agent_repository
@@ -297,6 +300,10 @@ feature_overrides:
   V5-UT-BE-022: model
   V5-UT-BE-023: system
   V5-UT-FE-039: runtime
+  RESOURCE-CENTER-ACCESS: system
+  RESOURCE-CENTER-REVIEW: system
+  RESOURCE-CENTER-LIFECYCLE: system
+  RESOURCE-CENTER-MANAGE: system
 case_overrides:
   AGENT-CORE-WARMUP-D3-001: runtime
   NEXENT-CONFIG-JOBS-D3-001: system

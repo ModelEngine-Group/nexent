@@ -20,6 +20,7 @@ from nexent.consts.mcp_errors import (
 )
 from nexent.core.agents.cores.jiuwen.mcp_arguments import MCPArgumentPresence
 from nexent.core.agents.cores.jiuwen.parallel import ResourceAccess, remote_endpoint
+from nexent.core.agents.mcp_citation import annotate_mcp_search_results
 from nexent.core.agents.resources.mcp import ManagedMCPToolCollection
 from nexent.core.agents.resources.tool_schemas import parse_mcp_tool_inputs
 from nexent.core.agents.resources.tool_user_context import USER_CONTEXT_FIELDS
@@ -38,11 +39,12 @@ class JiuwenMCPCollection(ManagedMCPToolCollection):
     invoked, and the native client is reused for the rest of the run.
     """
 
-    def __init__(self, *, observe, emit_result=None, user_context=None, **kwargs):
+    def __init__(self, *, observe, emit_result=None, user_context=None, observer=None, **kwargs):
         kwargs.setdefault("tool_builder", self._build_tool)
         super().__init__(**kwargs)
         self.observe = observe
         self.emit_result = emit_result
+        self.observer = observer
         self.terminal_error = None
         self.user_context = deepcopy(dict(user_context or {}))
         # Cards built from the DB cache, keyed by (server, wire name); the
@@ -74,7 +76,7 @@ class JiuwenMCPCollection(ManagedMCPToolCollection):
             input_params=input_params,
         )
         self._cards.setdefault(server_key, {})[wire_name] = card
-        return _ObservedMCPTool(proxy, card, self.observe, self.emit_result)
+        return _ObservedMCPTool(proxy, card, self.observe, self.emit_result, observer=self.observer)
 
     def wrap_tool(self, tool):
         """Native tools enforce their own deadline inside _ManagedNativeClient."""
@@ -197,10 +199,11 @@ class _ArgumentPreservingClient:
 
 
 class _ObservedMCPTool(MCPTool):
-    def __init__(self, client, card, observe, emit_result):
+    def __init__(self, client, card, observe, emit_result, observer=None):
         super().__init__(_ArgumentPreservingClient(client, card.input_params), card)
         self._observe = observe
         self._emit_result = emit_result
+        self._observer = observer
 
     @property
     def parallel_access(self):
@@ -218,11 +221,35 @@ class _ObservedMCPTool(MCPTool):
             token = self._mcp_client.inputs.set(deepcopy(inputs))
             try:
                 result = await super().invoke(inputs, **kwargs)
+                self._annotate_citations(result)
                 if self._emit_result:
                     self._emit_result(result)
                 return result
             finally:
                 self._mcp_client.inputs.reset(token)
+
+    def _annotate_citations(self, result):
+        """Annotate retrieval-shaped MCP results with citation marks.
+
+        The smolagents core wires citation annotation through the shared tool
+        creator; the native MCPTool instead wraps the raw server text as
+        ``{"result": text}``, so the same citation pipeline runs here on the
+        wrapped text before the result is emitted or returned. Non-retrieval
+        payloads pass through unchanged and annotation failures never break
+        the underlying tool call.
+        """
+        if self._observer is None or not isinstance(result, dict):
+            return
+        payload = result.get("result")
+        if not isinstance(payload, str) or not payload.strip():
+            return
+        try:
+            annotated = annotate_mcp_search_results(payload, self._observer, self.card.name)
+        except Exception:
+            logger.exception("Failed to annotate MCP search results for tool %s", self.card.name)
+            return
+        if annotated is not None:
+            result["result"] = annotated
 
 
 class _ConfiguredNativeClient(StreamableHttpClient):

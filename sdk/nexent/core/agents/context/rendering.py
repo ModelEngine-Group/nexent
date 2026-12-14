@@ -9,6 +9,7 @@ from copy import deepcopy
 from html import escape
 from typing import Any
 
+from nexent.core.agents.output.answer import PublicTextFilter
 from nexent.core.prompts import load_prompt
 
 from .formatting import (
@@ -17,7 +18,7 @@ from .formatting import (
     _format_tools_description,
     _format_worker_agents_description,
 )
-from .history_facts import turn_execution_text, turn_user_text
+from .history_facts import turn_user_text
 from .models import ContextItem, ContextItemType
 
 
@@ -58,7 +59,9 @@ def _render_summary(item: ContextItem) -> list[dict[str, Any]]:
         text = summary
     else:
         text = _summary_dict_to_markdown(summary, labels)
-    return [_text_message("user", f"{labels['summary_prefix']}\n{text}")]
+    projection = PublicTextFilter(preserve_final=True)
+    text = projection.push(text) + projection.flush_visible_tail()
+    return [_text_message("user", f"{labels['summary_prefix']}\n{text}")] if text.strip() else []
 
 
 def _summary_dict_to_markdown(data: dict, labels: dict | None = None) -> str:
@@ -87,41 +90,23 @@ def _summary_dict_to_markdown(data: dict, labels: dict | None = None) -> str:
 
 
 def _render_turn(item: ContextItem) -> list[dict[str, Any]]:
-    messages = [_text_message("user", turn_user_text(item.content))]
-    execution = turn_execution_text(item.content)
-    if execution:
-        messages.append(_text_message("user", execution))
-    messages.append(_text_message("assistant", str(item.content["assistant_final_answer"])))
-    return messages
+    from .action_history import render_persisted_actions
+
+    content = item.content
+    return [
+        _text_message("user", turn_user_text(content)),
+        *render_persisted_actions(content.get("execution_records") or [],
+                                  assistant_message_id=content.get("assistant_message_id")),
+        _text_message("assistant", str(content["assistant_final_answer"])),
+    ]
 
 
-def _render_tool_arguments(arguments: Any) -> str:
-    """Preserve interpreter source and ordinary arguments as read-only data."""
-    value = arguments if isinstance(arguments, str) else json.dumps(arguments, ensure_ascii=False, default=str)
-    return escape(value)
-
-
-def _render_current_action(item: ContextItem, *, result_role: str = "assistant") -> list[dict[str, Any]]:
+def _render_current_action(item: ContextItem) -> list[dict[str, Any]]:
     if "messages" in item.content:
         return list(item.content["messages"])
     c = item.content
-    labels = load_prompt(item.metadata.get("language", "en"), "agent/context_sections")["history"]
-    parts = [
-        '<completed_action_history read_only="true">',
-        labels["completed_action_notice"],
-        labels["completed_action_format_notice"],
-        "<completed_action>",
-    ]
-    if c.get("step_number") is not None:
-        parts.append(f"index: {escape(str(c['step_number']))}")
     calls = c.get("tool_calls") or []
     calls = calls if isinstance(calls, list) else [calls]
-    for call in calls:
-        if isinstance(call, dict) and "name" in call:
-            parts.append(f"tool: {escape(str(call['name']))}")
-            parts.append("input:\n" + _render_tool_arguments(call.get("arguments", {})))
-        else:
-            parts.append("tool_record: " + _render_tool_arguments(call))
     fields = c.get("execution_fields")
     if fields is None:
         # Compatibility for externally supplied ContextItems, without duplicating result text.
@@ -148,26 +133,7 @@ def _render_current_action(item: ContextItem, *, result_role: str = "assistant")
             duplicate = value in (repr(output), repr(output.removesuffix("\n")))
         if duplicate:
             del fields["RETURN_VALUE"]
-    if item.metadata.get("use_result_observations", False):
-        return _render_result_observation(c, calls, fields)
-    if c.get("summary"):
-        parts.append(f"outcome:\n<SUMMARIED_RESULT>{escape(c['summary'])}</SUMMARIED_RESULT>")
-    elif c.get("preview") is not None:
-        parts.append('outcome:\n<OUTPUT preview="head_tail">' + escape(c["preview"]) + "</OUTPUT>")
-    else:
-        for channel, value in fields.items():
-            label = {"STDOUT": "outcome", "OUTPUT": "outcome", "RETURN_VALUE": "recorded_result",
-                     "ERROR": "recorded_error"}.get(channel)
-            if label:
-                parts.append(f"{label}:\n{escape(value)}")
-            else:
-                parts.append(f"outcome:\n{escape(channel)}:\n{escape(value)}")
-    if (c.get("summary") or c.get("preview") is not None) and fields.get("ERROR"):
-        parts.append("recorded_error:\n" + escape(fields["ERROR"]))
-    if c.get("output_ref"):
-        parts.append("<OUTPUT_REF>" + escape(c["output_ref"]) + "</OUTPUT_REF>")
-    parts.extend(["</completed_action>", "</completed_action_history>"])
-    return [_text_message(result_role, "\n".join(parts))]
+    return _render_result_observation(c, calls, fields)
 
 
 def render_chat_action(item: ContextItem) -> list[dict[str, Any]]:
@@ -178,17 +144,17 @@ def render_chat_action(item: ContextItem) -> list[dict[str, Any]]:
                or message.get("role") == "tool" and not message.get("tool_call_id") for message in messages):
             raise ContextItemRenderingError("Invalid Chat Completions action messages")
         return messages
-    return _render_current_action(item.model_copy(update={
-        "metadata": {**item.metadata, "use_result_observations": False},
-    }))
+    return []
 
 
 def _render_result_observation(content: dict, calls: list, fields: dict) -> list[dict[str, Any]]:
     from .execution_history import result_text
 
     messages = []
-    if calls and content.get("assistant_output"):
-        messages.append(_text_message("assistant", content["assistant_output"]))
+    if len(calls) == 1 and isinstance(calls[0], dict) and calls[0].get("name") == "python_interpreter":
+        source = calls[0].get("arguments")
+        if isinstance(source, str) and source.strip():
+            messages.append(_text_message("assistant", f"<code>{source}</code>"))
     if content.get("summary"):
         body = f"<SUMMARIED_RESULT>{escape(content['summary'])}</SUMMARIED_RESULT>"
     elif content.get("preview") is not None:
@@ -207,7 +173,7 @@ class ContextItemRenderer:
     """Registry-backed renderer that consumes only the selected item values."""
 
     def __init__(
-        self, handlers: dict[ContextItemType, ItemHandler] | None = None, *, execution_result_role: str = "assistant",
+        self, handlers: dict[ContextItemType, ItemHandler] | None = None,
     ):
         self._handlers = {
             ContextItemType.SYSTEM: lambda item: _render_text(item, default_role="system"),
@@ -216,7 +182,7 @@ class ContextItemRenderer:
             ContextItemType.CONVERSATION_TURN: _render_turn,
             ContextItemType.CURRENT_TASK: lambda item: _render_text(item, default_role="user"),
             ContextItemType.CURRENT_PLANNING: lambda item: _render_text(item, default_role="assistant"),
-            ContextItemType.CURRENT_ACTION: lambda item: _render_current_action(item, result_role=execution_result_role),
+            ContextItemType.CURRENT_ACTION: _render_current_action,
         }
         self._handlers.update(handlers or {})
 

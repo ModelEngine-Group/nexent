@@ -90,6 +90,8 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     ("POST", "/nb/v1/chat/run", "runtime"), ("GET", "/nb/v1/chat/run", None),
     ("POST", "/api/nb/v1/chat/run", "runtime"),
     ("GET", "/nb/v1/chat/stop/42", "runtime"), ("GET", "/api/nb/v1/chat/stop/42", "runtime"),
+    ("GET", "/nb/v1/knowledge-bases/kb-42/images/picture.png/download", "management"),
+    ("GET", "/api/nb/v1/knowledge-bases/kb-42/images/picture.png/download", None),
     ("POST", "/nb/a2a/agent/message:send", "runtime"), ("POST", "/api/nb/a2a/agent/message:send", "runtime"),
     ("POST", "/nb/a2a/agent/message:stream", "runtime"), ("POST", "/api/nb/a2a/agent/message:stream", "runtime"),
     ("POST", "/nb/a2a/agent/v1", "runtime"), ("POST", "/api/nb/a2a/agent/v1", "runtime"),
@@ -160,6 +162,8 @@ def test_conversation_snapshot_target_matches_the_mounting_service():
     ("GET", "/api/ops/authorization"),
     ("GET", "/api/ops/scope"),
     ("GET", "/api/indices/kb/documents/error-info"),
+    ("GET", "/api/tag-libraries/documents/assignments"),
+    ("PUT", "/api/tag-libraries/documents/assignments"),
 ])
 def test_web_features_are_exposed_only_to_sessions(method, path):
     match = default_registry().match(method, path)
@@ -314,6 +318,17 @@ def test_http_and_websocket_do_not_share_an_implicit_get_grant():
     assert select_upstream("GET", "/api/voice/stt/ws") is None
     assert select_upstream("GET", "/api/voice/stt/ws", transport="websocket") == "runtime"
     assert select_upstream("GET", "/api/model/list", transport="websocket") is None
+
+
+@pytest.mark.parametrize("service", ["runtime", "management"])
+def test_thread_capacity_is_a_read_only_session_route(service):
+    path = f"/api/ops/v1/thread-capacity/{service}"
+    registry = default_registry()
+    route = registry.match("GET", path)
+    assert route is not None
+    assert route.target == service
+    assert route.credential_kinds == ("session",)
+    assert registry.match("POST", path) is None
 
 
 @pytest.mark.parametrize("path,raw", [
