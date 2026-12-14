@@ -7,6 +7,7 @@ import {
   useLocalRuntime,
   type AssistantRuntime,
   type ChatModelAdapter,
+  type ExportedMessageRepository,
 } from "@assistant-ui/react";
 import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import log from "@/lib/logger";
@@ -55,6 +56,17 @@ export function createVersionCompareAdapter(
         }
       })();
     },
+  };
+}
+
+function restoreMessageDates(repository: ExportedMessageRepository) {
+  // JSON serializes message dates as ISO strings, which thread.import leaves unchanged.
+  return {
+    ...repository,
+    messages: repository.messages.map(({ message, ...entry }) => ({
+      ...entry,
+      message: { ...message, createdAt: new Date(message.createdAt) },
+    })),
   };
 }
 
@@ -127,8 +139,8 @@ export function useVersionCompareRuntime({
       const stored = localStorage.getItem(storageKey);
       if (stored) {
         const session = JSON.parse(stored);
-        leftRuntime.thread.import(session.left);
-        rightRuntime.thread.import(session.right);
+        leftRuntime.thread.import(restoreMessageDates(session.left));
+        rightRuntime.thread.import(restoreMessageDates(session.right));
       }
     } catch (error) {
       resetCompareState();
