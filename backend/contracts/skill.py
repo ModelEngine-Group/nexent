@@ -137,9 +137,13 @@ class SkillUpdateRequest(BaseModel):
     config_schemas: Optional[Dict[str, Any]] = None
     config_values: Optional[Dict[str, Any]] = None
     files: Optional[List[SkillFileData]] = Field(
-        default_factory=list,
+        default=None,
         description="Updated skill files. Each entry has file_path and content. "
         "Pass 'SKILL.md' here to update the main skill file; other files are written as-is.",
+    )
+    deleted_files: Optional[List[str]] = Field(
+        default=None,
+        description="Relative paths explicitly removed from the local skill.",
     )
 
 

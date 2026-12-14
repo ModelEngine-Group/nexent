@@ -754,7 +754,7 @@ export function MyMcp({
                     </span>
                   ) : (
                     <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
-                      {t("market.install.mcp.notInstalled")}
+                      {t("mcpTools.status.notInstalled")}
                     </span>
                   )}
                   <span
