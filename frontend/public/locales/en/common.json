@@ -4186,6 +4186,7 @@
   "profile.title": "Profile",
   "profile.subtitle": "Manage your account settings and preferences",
   "profile.profileInfo": "Basic Info",
+  "profile.basicInfoEditUnavailable": "Editing basic information is currently unavailable.",
   "profile.username": "Username",
   "profile.securitySettings": "Security",
   "profile.role": "Role",
