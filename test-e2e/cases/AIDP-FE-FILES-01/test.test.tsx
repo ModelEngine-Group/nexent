@@ -144,13 +144,18 @@ describe("AIDP-FE-FILES-01", () => {
     expect(matching(path)).toHaveLength(0);
   });
 
-  it("keeps chunks and download available for an older KB without POC previews", async () => {
+  it("keeps preview, chunks and download available without requesting POC summaries", async () => {
     identity.aidpPocMode = false;
     const original = server.handler;
     const chunks = detailPath + "/chunks";
     const document = detailPath + "/documents/" + file.file_uuid;
     server.handler = (request) => {
       if (request.url.pathname === chunks) return reply(filesResponse([]));
+      if (request.url.pathname === detailPath + "/documents/download")
+        return Object.assign(new Response(), {
+          // jsdom's Blob lacks the text() method used by the original reader.
+          blob: async () => ({ text: async () => "Release preview content" }),
+        });
       return original(request);
     };
     mount(
@@ -169,11 +174,11 @@ describe("AIDP-FE-FILES-01", () => {
     ).toBeEnabled();
     expect(screen.queryByText(t("aidpKnowledge.chunksTabSummary"))).toBeNull();
     expect(
-      screen.queryByRole("button", {
+      screen.getByRole("button", {
         name: t("aidpKnowledge.chunkFullscreenPreview"),
       }),
-    ).toBeNull();
-    expect(matching(document + "/preview")).toHaveLength(0);
+    ).toBeEnabled();
+    expect(await screen.findByText("Release preview content")).toBeVisible();
     expect(matching(document + "/summary")).toHaveLength(0);
   });
 

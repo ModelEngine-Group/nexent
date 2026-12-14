@@ -4,16 +4,16 @@ change:
   change_type: requirement
   requirement_id: AIDP-RELEASE-COMPAT
   title: AIDP 正式版与 POC 知识库兼容
-  description: 默认使用平铺列表及普通上传，通过部署开关启用目录、文件预览、文件摘要和敏感词库，引用下载继续按实际定位字段判断。
+  description: 默认使用平铺列表及普通上传，两个版本都支持文件预览，通过部署开关启用目录、文件摘要和敏感词库，引用下载继续按实际定位字段判断。
   affected_features:
     existing: []
     added: []
     modified: [F-111]
     retired: []
   affected_cases:
-    existing: [AIDP-FE-GRAPH-01, AIDP-FE-LIST-01, UT-FE-AUTO-BA4BBC902BC06BE6, API-AUTO-FECE331C989B771F]
+    existing: [AIDP-FE-LIST-01, UT-FE-AUTO-BA4BBC902BC06BE6, API-AUTO-FECE331C989B771F]
     added: []
-    modified: [AIDP-FE-FILES-01]
+    modified: [AIDP-FE-FILES-01, AIDP-FE-GRAPH-01]
     retired: []
   traditional_ut:
     decision: strengthen
