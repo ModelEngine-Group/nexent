@@ -1,14 +1,17 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { message } from "antd";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import GroupDeleteModal from "@/app/resource-manage/components/resources/group-tree/GroupDeleteModal";
 import { GroupDeleteRejectionError, type Group } from "@/services/groupService";
+import type { User } from "@/services/userService";
 
-const { deleteGroup, batchDeleteGroups } = vi.hoisted(() => ({
+const { deleteGroup, batchDeleteGroups, getGroupMembers } = vi.hoisted(() => ({
   deleteGroup: vi.fn(),
   batchDeleteGroups: vi.fn(),
+  getGroupMembers: vi.fn(),
 }));
 
 // The viewed group with one child and one grandchild. Direct member counts
@@ -68,6 +71,19 @@ const EMPTY: Group = {
   user_count: 0,
 };
 
+const member = (id: string, username: string): User => ({
+  id,
+  username,
+  cas_username: null,
+  role: "USER",
+});
+// The viewed group's own members, named by the best-effort members query.
+const VIEWED_MEMBERS = [
+  member("u1", "Zhang Wei"),
+  member("u2", "Li Na"),
+  member("u3", "Wang Fang"),
+];
+
 const translation = (key: string, options?: Record<string, unknown>) =>
   options ? `${key}${JSON.stringify(options)}` : key;
 
@@ -84,20 +100,44 @@ vi.mock("@/services/groupService", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/groupService")>()),
   deleteGroup,
   batchDeleteGroups,
+  getGroupMembers,
+}));
+// The display-name hook reads the viewer's auth provider; a local viewer
+// keeps the raw usernames, so the dialog renders without a real provider.
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({
+    user: { id: "admin", tenantId: "tenant", authProvider: "local" },
+  }),
 }));
 
 function renderModal(group: Group = VIEWED, groups: Group[] = FLAT) {
   const onClose = vi.fn();
   const onDeleted = vi.fn();
-  render(
-    <GroupDeleteModal
-      group={group}
-      groups={groups}
-      onClose={onClose}
-      onDeleted={onDeleted}
-    />
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <GroupDeleteModal
+        group={group}
+        groups={groups}
+        onClose={onClose}
+        onDeleted={onDeleted}
+      />
+    </QueryClientProvider>
   );
-  return { onClose, onDeleted };
+  const rerenderWith = (nextGroup: Group, nextGroups: Group[]) =>
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <GroupDeleteModal
+          group={nextGroup}
+          groups={nextGroups}
+          onClose={onClose}
+          onDeleted={onDeleted}
+        />
+      </QueryClientProvider>
+    );
+  return { onClose, onDeleted, rerenderWith };
 }
 
 function cascadeButton(): HTMLElement {
@@ -120,27 +160,19 @@ beforeEach(() => {
     unbound_member_count: 6,
     requested_count: 1,
   });
+  getGroupMembers.mockImplementation(async (groupId: number) =>
+    groupId === VIEWED.group_id ? VIEWED_MEMBERS : []
+  );
 });
 
-describe("single delete with a composite rejection", () => {
-  it("reports children and members in one impact summary and gates the cascade behind a checkbox", async () => {
-    deleteGroup.mockRejectedValue(
-      new GroupDeleteRejectionError(
-        "HAS_CHILDREN",
-        "Group still has 2 child groups and 3 members",
-        3,
-        ["Zhang Wei", "Li Na", "Wang Fang"],
-        2
-      )
-    );
+describe("non-empty group opens on the cascade confirm", () => {
+  it("states the impact up front without any delete attempt", async () => {
     renderModal();
 
-    clickDelete();
-
-    // One summary states both impacts once, with the batch dialog's metric:
-    // 2 descendants, and 2 + 3 + 1 = 6 member bindings across the subtree.
+    // The summary is there on open, computed from the loaded tree with the
+    // batch dialog's metric: 2 descendants, 2 + 3 + 1 = 6 member bindings.
     expect(
-      await screen.findByText(tr("cascadeImpactChildrenCount", { count: 2 }))
+      screen.getByText(tr("cascadeImpactChildrenCount", { count: 2 }))
     ).toBeInTheDocument();
     expect(
       screen.getByText(tr("cascadeImpactMembersCount", { count: 6 }))
@@ -150,22 +182,26 @@ describe("single delete with a composite rejection", () => {
         [CHILD.group_name, GRANDCHILD.group_name].join(SEPARATOR)
       )
     ).toBeInTheDocument();
-    // The backend names this group's own members only, and the summary says so.
+    expect(screen.getByText("common.cannotBeUndone")).toBeInTheDocument();
+
+    // No doomed plain-delete button or request: the impact is known locally.
+    expect(screen.queryByRole("button", { name: "common.delete" })).toBeNull();
+    expect(deleteGroup).not.toHaveBeenCalled();
+    expect(getGroupMembers).toHaveBeenCalledWith(VIEWED.group_id);
+
+    // The own-member names arrive asynchronously and complete the member row.
     expect(
-      screen.getByText(
-        ["Zhang Wei", "Li Na", "Wang Fang"].join(SEPARATOR) +
+      await screen.findByText(
+        VIEWED_MEMBERS.map((m) => m.username).join(SEPARATOR) +
           tr("cascadeImpactDirectMembers")
       )
     ).toBeInTheDocument();
-    expect(screen.getByText("common.cannotBeUndone")).toBeInTheDocument();
 
     // The doubled error texts of the previous layout are gone.
     expect(screen.queryByText(/deleteRejected|cascadeDeleteImpact/)).toBeNull();
 
-    // No dead plain-delete button is left behind; the cascade starts locked.
-    expect(screen.queryByRole("button", { name: "common.delete" })).toBeNull();
+    // The cascade starts locked and unlocks only after the checkbox.
     expect(cascadeButton()).toBeDisabled();
-
     fireEvent.click(
       screen.getByRole("checkbox", {
         name: tr("cascadeConfirmCheckbox", { descendants: 2, members: 6 }),
@@ -175,14 +211,7 @@ describe("single delete with a composite rejection", () => {
   });
 
   it("cascades through the batch endpoint with this group as the only root", async () => {
-    deleteGroup.mockRejectedValue(
-      new GroupDeleteRejectionError("HAS_CHILDREN", "rejected", 3, [], 2)
-    );
     const { onClose, onDeleted } = renderModal();
-    clickDelete();
-    await screen.findByText(
-      tr("cascadeConfirmCheckbox", { descendants: 2, members: 6 })
-    );
     fireEvent.click(
       screen.getByRole("checkbox", {
         name: tr("cascadeConfirmCheckbox", { descendants: 2, members: 6 }),
@@ -195,58 +224,23 @@ describe("single delete with a composite rejection", () => {
       expect(batchDeleteGroups).toHaveBeenCalledWith([VIEWED.group_id])
     );
     // Success follows the batch dialog's message path; the owner reselects
-    // the parent like a single delete.
+    // the parent like a single delete. The single endpoint is never tried.
     expect(message.success).toHaveBeenLastCalledWith(
       tr("batchDeleteDone", { count: 3 })
     );
     expect(onDeleted).toHaveBeenCalledWith(null);
     expect(onClose).toHaveBeenCalled();
-    expect(deleteGroup).toHaveBeenCalledTimes(1);
+    expect(deleteGroup).not.toHaveBeenCalled();
   });
 
-  it("falls back to the loaded tree when an old backend omits the new fields", async () => {
-    deleteGroup.mockRejectedValue(
-      new GroupDeleteRejectionError(
-        "HAS_CHILDREN",
-        "Delete or move child groups first"
-      )
-    );
-    renderModal();
-
-    clickDelete();
-
-    // The cascade exit still works: its impact is computed from the flat tree,
-    // and a backend that named no member leaves the row at the count alone.
-    expect(
-      await screen.findByText(tr("cascadeImpactChildrenCount", { count: 2 }))
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(tr("cascadeImpactMembersCount", { count: 6 }))
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/deleteRejected/)).toBeNull();
-    expect(cascadeButton()).toBeDisabled();
-  });
-});
-
-describe("single delete with one blocker", () => {
   it("shows only the member row when the group has no child groups", async () => {
-    deleteGroup.mockRejectedValue(
-      new GroupDeleteRejectionError(
-        "HAS_MEMBERS",
-        "rejected",
-        1,
-        ["Zhang Wei"],
-        0
-      )
-    );
+    getGroupMembers.mockResolvedValue([member("u1", "Zhang Wei")]);
     renderModal(MEMBER_ONLY, [MEMBER_ONLY]);
 
-    clickDelete();
-
     expect(
-      await screen.findByText(tr("cascadeImpactMembersCount", { count: 1 }))
+      screen.getByText(tr("cascadeImpactMembersCount", { count: 1 }))
     ).toBeInTheDocument();
-    expect(screen.getByText("Zhang Wei")).toBeInTheDocument();
+    expect(await screen.findByText("Zhang Wei")).toBeInTheDocument();
     // No child-group row at all, not even one saying zero.
     expect(screen.queryByText(tr("cascadeImpactChildrenLabel"))).toBeNull();
     expect(
@@ -263,18 +257,14 @@ describe("single delete with one blocker", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "common.delete" })).toBeNull();
     expect(cascadeButton()).toBeDisabled();
+    expect(deleteGroup).not.toHaveBeenCalled();
   });
 
-  it("shows only the child row when nothing in the subtree has members", async () => {
-    deleteGroup.mockRejectedValue(
-      new GroupDeleteRejectionError("HAS_CHILDREN", "rejected", 0, [], 1)
-    );
+  it("shows only the child row when nothing in the subtree has members", () => {
     renderModal(CHILDREN_ONLY, [CHILDREN_ONLY, EMPTY_CHILD]);
 
-    clickDelete();
-
     expect(
-      await screen.findByText(tr("cascadeImpactChildrenCount", { count: 1 }))
+      screen.getByText(tr("cascadeImpactChildrenCount", { count: 1 }))
     ).toBeInTheDocument();
     expect(screen.getByText(EMPTY_CHILD.group_name)).toBeInTheDocument();
     expect(screen.queryByText(tr("cascadeImpactMembersLabel"))).toBeNull();
@@ -284,34 +274,64 @@ describe("single delete with one blocker", () => {
       })
     ).toBeInTheDocument();
     expect(cascadeButton()).toBeDisabled();
+    expect(deleteGroup).not.toHaveBeenCalled();
   });
 
-  it("keeps a plain note when the list shows nothing the backend rejects for", async () => {
-    deleteGroup.mockRejectedValue(
-      new GroupDeleteRejectionError("HAS_CHILDREN", "rejected")
+  it("lists at most five own members and folds the rest into a tail", async () => {
+    const big: Group = {
+      group_id: 14,
+      group_name: "大组",
+      parent_group_id: null,
+      group_path: "/14/",
+      user_count: 8,
+    };
+    const users = Array.from({ length: 8 }, (_, index) =>
+      member(`u${index}`, `User ${index}`)
     );
-    renderModal(EMPTY, [EMPTY]);
-
-    clickDelete();
+    getGroupMembers.mockResolvedValue(users);
+    renderModal(big, [big]);
 
     expect(
-      await screen.findByText(tr("cascadeImpactUnavailable"))
+      screen.getByText(tr("cascadeImpactMembersCount", { count: 8 }))
     ).toBeInTheDocument();
-    expect(screen.queryByText(tr("cascadeImpactChildrenLabel"))).toBeNull();
-    expect(screen.queryByText(tr("cascadeImpactMembersLabel"))).toBeNull();
-    expect(cascadeButton()).toBeDisabled();
-
-    fireEvent.click(
+    const listed = users
+      .slice(0, 5)
+      .map((user) => user.username)
+      .join(SEPARATOR);
+    expect(
+      await screen.findByText(
+        listed + tr("cascadeImpactMembersMore", { count: 3 })
+      )
+    ).toBeInTheDocument();
+    expect(
       screen.getByRole("checkbox", {
-        name: tr("cascadeConfirmCheckboxGeneric"),
+        name: tr("cascadeConfirmCheckboxMembersOnly", { count: 8 }),
       })
-    );
-    expect(cascadeButton()).toBeEnabled();
+    ).toBeInTheDocument();
+  });
+
+  it("degrades to counts alone when the member query fails", async () => {
+    getGroupMembers.mockRejectedValue(new Error("network down"));
+    renderModal(MEMBER_ONLY, [MEMBER_ONLY]);
+
+    // The counts never wait for the names, and a failed fetch is silent.
+    expect(
+      screen.getByText(tr("cascadeImpactMembersCount", { count: 1 }))
+    ).toBeInTheDocument();
+    await waitFor(() => expect(getGroupMembers).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(message.error).not.toHaveBeenCalled());
+    expect(screen.queryByText("Zhang Wei")).toBeNull();
+    expect(
+      screen.getByRole("checkbox", {
+        name: tr("cascadeConfirmCheckboxMembersOnly", { count: 1 }),
+      })
+    ).toBeInTheDocument();
+    expect(cascadeButton()).toBeDisabled();
   });
 });
 
-describe("single delete of an empty group", () => {
-  it("starts as the plain confirm, without summary or checkbox", () => {
+describe("empty group keeps the plain confirm", () => {
+  it("opens without summary or checkbox", () => {
     deleteGroup.mockResolvedValue(undefined);
     renderModal(EMPTY, [EMPTY]);
 
@@ -327,7 +347,7 @@ describe("single delete of an empty group", () => {
     ).toBeNull();
   });
 
-  it("keeps the plain confirm path without any cascade UI", async () => {
+  it("deletes through the single endpoint without any cascade UI", async () => {
     deleteGroup.mockResolvedValue(undefined);
     const { onClose, onDeleted } = renderModal(EMPTY, [EMPTY]);
 
@@ -347,5 +367,138 @@ describe("single delete of an empty group", () => {
         name: "tenantResources.groups.cascadeDelete",
       })
     ).toBeNull();
+  });
+
+  it("switches in place to the cascade confirm when the backend rejects", async () => {
+    // Someone filled the group after the dialog opened: the payload refreshes
+    // the stale local estimate with both counts and the own-member names.
+    deleteGroup.mockRejectedValue(
+      new GroupDeleteRejectionError(
+        "HAS_CHILDREN",
+        "Group still has 2 child groups and 3 members",
+        3,
+        ["Zhang Wei", "Li Na", "Wang Fang"],
+        2
+      )
+    );
+    renderModal(EMPTY, [EMPTY]);
+
+    clickDelete();
+
+    // A state update, not a failure: no error toast, and the summary unfolds
+    // with the backend's numbers where the stale tree showed nothing.
+    expect(
+      await screen.findByText(tr("cascadeImpactChildrenCount", { count: 2 }))
+    ).toBeInTheDocument();
+    expect(message.error).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(tr("cascadeImpactMembersCount", { count: 3 }))
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        ["Zhang Wei", "Li Na", "Wang Fang"].join(SEPARATOR) +
+          tr("cascadeImpactDirectMembers")
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "common.delete" })).toBeNull();
+    expect(cascadeButton()).toBeDisabled();
+
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: tr("cascadeConfirmCheckbox", { descendants: 2, members: 3 }),
+      })
+    );
+    expect(cascadeButton()).toBeEnabled();
+
+    fireEvent.click(cascadeButton());
+    await waitFor(() =>
+      expect(batchDeleteGroups).toHaveBeenCalledWith([EMPTY.group_id])
+    );
+  });
+
+  it("refreshes a members-only rejection without growing a child row", async () => {
+    deleteGroup.mockRejectedValue(
+      new GroupDeleteRejectionError("HAS_MEMBERS", "rejected", 2, ["A", "B"])
+    );
+    renderModal(EMPTY, [EMPTY]);
+
+    clickDelete();
+
+    expect(
+      await screen.findByText(tr("cascadeImpactMembersCount", { count: 2 }))
+    ).toBeInTheDocument();
+    expect(message.error).not.toHaveBeenCalled();
+    expect(screen.getByText(["A", "B"].join(SEPARATOR))).toBeInTheDocument();
+    expect(screen.queryByText(tr("cascadeImpactChildrenLabel"))).toBeNull();
+    expect(
+      screen.getByRole("checkbox", {
+        name: tr("cascadeConfirmCheckboxMembersOnly", { count: 2 }),
+      })
+    ).toBeInTheDocument();
+    expect(cascadeButton()).toBeDisabled();
+  });
+
+  it("keeps a plain note when an old backend omits the new fields", async () => {
+    deleteGroup.mockRejectedValue(
+      new GroupDeleteRejectionError("HAS_CHILDREN", "rejected")
+    );
+    renderModal(EMPTY, [EMPTY]);
+
+    clickDelete();
+
+    // The loaded tree cannot show the blocker either, so the summary states
+    // it in prose and the generic checkbox still gates the cascade.
+    expect(
+      await screen.findByText(tr("cascadeImpactUnavailable"))
+    ).toBeInTheDocument();
+    expect(screen.queryByText(tr("cascadeImpactChildrenLabel"))).toBeNull();
+    expect(screen.queryByText(tr("cascadeImpactMembersLabel"))).toBeNull();
+    expect(cascadeButton()).toBeDisabled();
+
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: tr("cascadeConfirmCheckboxGeneric"),
+      })
+    );
+    expect(cascadeButton()).toBeEnabled();
+  });
+
+  it("resets the rejection and the check when the viewed group changes", async () => {
+    deleteGroup.mockRejectedValue(
+      new GroupDeleteRejectionError(
+        "HAS_MEMBERS",
+        "rejected",
+        1,
+        ["Zhang Wei"],
+        0
+      )
+    );
+    const { rerenderWith } = renderModal(EMPTY, [EMPTY]);
+
+    clickDelete();
+    await screen.findByText(
+      tr("cascadeConfirmCheckboxMembersOnly", { count: 1 })
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: tr("cascadeConfirmCheckboxMembersOnly", { count: 1 }),
+      })
+    );
+    expect(cascadeButton()).toBeEnabled();
+
+    // A new target starts fresh: its own impact, an unchecked box, and no
+    // carried-over rejection.
+    rerenderWith(VIEWED, FLAT);
+    expect(
+      screen.getByRole("checkbox", {
+        name: tr("cascadeConfirmCheckbox", { descendants: 2, members: 6 }),
+      })
+    ).not.toBeChecked();
+    expect(cascadeButton()).toBeDisabled();
+
+    // Back to an empty target: the plain confirm returns, not the cascade.
+    rerenderWith(EMPTY, [EMPTY]);
+    expect(screen.getByRole("button", { name: "common.delete" })).toBeEnabled();
+    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 });
