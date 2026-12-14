@@ -123,7 +123,11 @@ def _resolve_author_display_name(user_id: str | None) -> str | None:
     return _resolve_user_email(user_id)
 
 
-def _to_community_card(row: Dict[str, Any]) -> Dict[str, Any]:
+def _to_community_card(
+    row: Dict[str, Any],
+    *,
+    can_take_down: bool | None = None,
+) -> Dict[str, Any]:
     raw_status = row.get("review_status") or "not_shared"
     status_map: Dict[str, str] = {
         STATUS_NOT_SHARED: "offline",
@@ -149,7 +153,7 @@ def _to_community_card(row: Dict[str, Any]) -> Dict[str, Any]:
             # Callers can then avoid treating unavailable source data as an
             # explicit publisher choice to share no fields.
             shared_fields = None
-    return {
+    card = {
         "communityId": row.get("market_id"),
         "marketId": row.get("market_id"),
         "reviewId": row.get("market_id"),
@@ -178,11 +182,49 @@ def _to_community_card(row: Dict[str, Any]) -> Dict[str, Any]:
         "groupIds": row.get("group_ids"),
         "ingroupPermission": row.get("ingroup_permission"),
     }
+    if can_take_down is not None:
+        card["canTakeDown"] = can_take_down
+    return card
 
 
 def _get_user_role(user_id: str) -> str:
     user_tenant = get_user_tenant_by_user_id(user_id) or {}
     return roles_from_record(user_tenant)
+
+
+def _has_mcp_listing_manage_permission(
+    *,
+    user_role: str,
+    record: Dict[str, Any],
+    user_id: str,
+    tenant_id: str,
+) -> bool:
+    """Return whether the caller may manage/take down a market listing."""
+    if has_any_role(user_role, SUPER_ADMIN_ROLES):
+        return True
+    if not has_any_role(user_role, {"ADMIN", "DEV"}):
+        return False
+    if record.get("tenant_id") != tenant_id:
+        return False
+    if has_any_role(user_role, {"ADMIN"}):
+        return True
+    return record.get("user_id") == user_id
+
+
+def _ensure_mcp_listing_manage_permission(
+    *,
+    user_role: str,
+    record: Dict[str, Any],
+    user_id: str,
+    tenant_id: str,
+) -> None:
+    if not _has_mcp_listing_manage_permission(
+        user_role=user_role,
+        record=record,
+        user_id=user_id,
+        tenant_id=tenant_id,
+    ):
+        raise UnauthorizedError("Not authorized to take down this marketplace listing")
 
 
 def _validate_market_status_transition(
@@ -272,13 +314,25 @@ async def list_community_mcp_services(
     if page is not None:
         list_kwargs["page"] = page
     db_result = get_mcp_market_records(**list_kwargs)
-    enrich_cas_usernames(db_result.get("items", []), {"author_cas_username": "user_id"})
+    market_items = db_result.get("items", [])
+    enrich_cas_usernames(market_items, {"author_cas_username": "user_id"})
     return {
         "count": db_result.get("count", 0),
         "total": db_result.get("total"),
         "page": db_result.get("page"),
         "nextCursor": db_result.get("nextCursor"),
-        "items": [_to_community_card(item) for item in db_result.get("items", [])],
+        "items": [
+            _to_community_card(
+                item,
+                can_take_down=_has_mcp_listing_manage_permission(
+                    user_role=user_role,
+                    record=item,
+                    user_id=user_id,
+                    tenant_id=tenant_id,
+                ),
+            )
+            for item in market_items
+        ],
     }
 
 
@@ -686,6 +740,13 @@ async def delete_community_mcp_service(
     current = get_mcp_market_record_by_id(market_id=market_id)
     if not current:
         raise McpNotFoundError("Market MCP record not found")
+
+    _ensure_mcp_listing_manage_permission(
+        user_role=_get_user_role(user_id),
+        record=current,
+        user_id=user_id,
+        tenant_id=tenant_id,
+    )
 
     delete_mcp_market_record_by_id(market_id=market_id, user_id=user_id)
     clear_mcp_record_market_id(

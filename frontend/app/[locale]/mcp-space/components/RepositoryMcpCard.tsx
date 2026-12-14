@@ -15,7 +15,6 @@ import TransportIcon from "./shared/TransportIcon";
 
 interface RepositoryMcpCardProps {
   service: CommunityMcpCard;
-  isAdmin: boolean;
   installed: boolean;
   onInstall: (service: CommunityMcpCard) => void;
   onSelect: (service: CommunityMcpCard) => void;
@@ -24,7 +23,6 @@ interface RepositoryMcpCardProps {
 
 export default function RepositoryMcpCard({
   service,
-  isAdmin,
   installed,
   onInstall,
   onSelect,
@@ -43,7 +41,7 @@ export default function RepositoryMcpCard({
       service.authorName ||
       t("mcpTools.repository.authorFallback")
   );
-  const actionItems: MenuProps["items"] = isAdmin
+  const actionItems: MenuProps["items"] = service.canTakeDown
     ? [
         {
           key: "offline",

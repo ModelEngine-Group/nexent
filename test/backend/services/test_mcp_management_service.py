@@ -521,6 +521,28 @@ class TestListCommunityMcpServices(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["items"][0]["name"], "svc1")
         self.assertEqual(result["items"][0]["marketId"], 1)
 
+    @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
+    @patch('management.services.repository.mcp.service.get_mcp_market_records')
+    async def test_list_marks_only_same_tenant_listings_take_downable(
+        self, mock_get, mock_tenant,
+    ):
+        mock_tenant.return_value = {"user_role": "ADMIN"}
+        mock_get.return_value = {
+            "count": 2,
+            "nextCursor": None,
+            "items": [
+                MARKET_RECORD,
+                {**MARKET_RECORD, "market_id": 2, "tenant_id": "other-tenant"},
+            ],
+        }
+
+        result = await list_community_mcp_services(tenant_id="tid", user_id="uid")
+
+        self.assertEqual(
+            [item["canTakeDown"] for item in result["items"]],
+            [True, False],
+        )
+
     @patch('management.services.repository.mcp.service.get_mcp_market_records')
     async def test_list_with_filters(self, mock_get):
         mock_get.return_value = {"count": 0, "nextCursor": None, "items": []}
@@ -1093,7 +1115,9 @@ class TestDeleteCommunityMcpService(unittest.IsolatedAsyncioTestCase):
     @patch('management.services.repository.mcp.service.clear_mcp_record_market_id')
     @patch('management.services.repository.mcp.service.delete_mcp_market_record_by_id')
     @patch('management.services.repository.mcp.service.get_mcp_market_record_by_id')
-    async def test_delete_success(self, mock_get, mock_delete, mock_clear):
+    @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
+    async def test_delete_success(self, mock_tenant, mock_get, mock_delete, mock_clear):
+        mock_tenant.return_value = {"user_role": "ADMIN"}
         mock_get.return_value = {"market_id": 1, "tenant_id": "tid"}
         await delete_community_mcp_service(
             tenant_id="tid", user_id="uid", market_id=1,
@@ -1102,6 +1126,28 @@ class TestDeleteCommunityMcpService(unittest.IsolatedAsyncioTestCase):
         mock_clear.assert_called_once_with(
             tenant_id="tid", user_id="uid", market_id=1,
         )
+
+    @patch('management.services.repository.mcp.service.clear_mcp_record_market_id')
+    @patch('management.services.repository.mcp.service.delete_mcp_market_record_by_id')
+    @patch('management.services.repository.mcp.service.get_mcp_market_record_by_id')
+    @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
+    async def test_delete_rejects_foreign_tenant_for_admin(
+        self, mock_tenant, mock_get, mock_delete, mock_clear,
+    ):
+        mock_tenant.return_value = {"user_role": "ADMIN"}
+        mock_get.return_value = {
+            "market_id": 1,
+            "tenant_id": "other-tenant",
+            "user_id": "publisher",
+        }
+
+        with self.assertRaises(UnauthorizedError):
+            await delete_community_mcp_service(
+                tenant_id="tid", user_id="uid", market_id=1,
+            )
+
+        mock_delete.assert_not_called()
+        mock_clear.assert_not_called()
 
     @patch('management.services.repository.mcp.service.get_mcp_market_record_by_id')
     async def test_delete_not_found(self, mock_get):

@@ -86,7 +86,6 @@ describe("platform author presentation", () => {
         <SkillRepositoryCard listing={{ ...skill, author: null }} />
         <RepositoryMcpCard
           service={mcp}
-          isAdmin={false}
           installed={false}
           onInstall={vi.fn()}
           onSelect={vi.fn()}

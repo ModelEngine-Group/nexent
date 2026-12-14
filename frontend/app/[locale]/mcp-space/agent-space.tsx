@@ -45,7 +45,6 @@ import {
 export function McpSpace({
   browser,
   localServices,
-  isAdmin,
   actions,
   onSelect,
   onInstall,
@@ -53,7 +52,6 @@ export function McpSpace({
 }: {
   browser: ReturnType<typeof useMcpCommunityBrowser>;
   localServices: McpServiceItem[];
-  isAdmin: boolean;
   actions: React.ReactNode;
   onSelect: (service: CommunityMcpCard) => void;
   onInstall: (service: CommunityMcpCard) => void;
@@ -125,7 +123,6 @@ export function McpSpace({
               <RepositoryMcpCard
                 key={`${service.communityId || service.name}-${index}`}
                 service={service}
-                isAdmin={isAdmin}
                 installed={isInstalled(service)}
                 onInstall={onInstall}
                 onSelect={onSelect}
@@ -371,7 +368,6 @@ export function useMcpSpaceController() {
     repositoryProps: {
       browser: repositoryBrowser,
       localServices: localList.services,
-      isAdmin,
       actions: null,
       onSelect: setSelectedRepository,
       onInstall: quickAdd.open,
