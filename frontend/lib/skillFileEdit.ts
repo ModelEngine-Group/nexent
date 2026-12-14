@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 /**
  * Return only file paths that were explicitly removed or renamed by the user.
  * Files missing from a generated draft are not deletions: the conversational

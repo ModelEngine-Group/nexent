@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import type { TFunction } from "i18next";
 import type { McpServer } from "@/types/agentConfig";
 import type {

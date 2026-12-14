@@ -248,7 +248,6 @@ def list_skill_repository_summaries(
     sort_by_published_time: bool = False,
     review_user_id: Optional[str] = None,
     creator_filter: tuple[str, bool] | None = None,
-    publisher_skill_ids: Optional[Dict[str, List[int]]] = None,
 ) -> Dict[str, Any]:
     """List active repository summaries for a publisher tenant without heavy payloads."""
     safe_page = max(int(page or 1), 1)
