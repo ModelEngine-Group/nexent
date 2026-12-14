@@ -295,7 +295,8 @@ def get_group_tree_endpoint(
         request: Group tree request with tenant_id
 
     Returns:
-        JSONResponse: Flat group rows with parent_group_id, group_path and user_count
+        JSONResponse: Flat group rows with parent_group_id, group_path, user_count
+            and subtree_user_count
     """
     resolve_tenant_scope(current_user, request.tenant_id)
     try:

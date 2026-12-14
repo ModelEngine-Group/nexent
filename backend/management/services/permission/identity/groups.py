@@ -25,6 +25,7 @@ from management.db.identity.group import (
     add_group,
     add_user_to_group,
     check_user_in_group,
+    count_subtree_users_by_tenant,
     count_users_by_group_ids,
     modify_group,
     move_group_subtree,
@@ -83,16 +84,35 @@ def _require_groups_in_tenant(group_ids: List[int], user_info: Dict[str, Any]) -
 
 
 def _raise_delete_rejection(group_id: int, child_count: int, member_count: int) -> None:
-    """Raise the structured HAS_CHILDREN / HAS_MEMBERS rejection with counts from the locked check."""
-    if child_count > 0:
-        message = "Delete or move child groups first"
-        payload: Dict[str, Any] = {"reason": "HAS_CHILDREN", "message": message}
-    else:
+    """Raise the structured rejection reporting both blockers in one payload.
+
+    reason keeps the historical primary-blocker rule (HAS_CHILDREN wins) so
+    older clients keep working; child_count, member_count and member_names
+    carry the full picture for clients that read them.
+    """
+    member_names: List[str] = []
+    if member_count > 0:
         members = get_group_users(group_id)
         member_names = [member.get("username") or member.get("id") for member in members[:5]]
+    if child_count > 0:
+        message = "Delete or move child groups first"
+        if member_count > 0:
+            message = (
+                f"Group still has {child_count} child groups and {member_count} members: "
+                f"{', '.join(member_names)}. Delete or move the child groups and remove the members first"
+            )
+        payload: Dict[str, Any] = {
+            "reason": "HAS_CHILDREN",
+            "child_count": child_count,
+            "member_count": member_count,
+            "member_names": member_names,
+            "message": message,
+        }
+    else:
         message = f"Group still has {member_count} members: {', '.join(member_names)}. Remove them first"
         payload = {
             "reason": "HAS_MEMBERS",
+            "child_count": 0,
             "member_count": member_count,
             "member_names": member_names,
             "message": message,
@@ -188,10 +208,16 @@ def get_groups_by_tenant(tenant_id: str, page: Optional[int] = 1, page_size: Opt
 
 
 def get_group_tree(tenant_id: str) -> List[Dict[str, Any]]:
-    """Flat group rows with parent, path and direct member count, ordered by creation time."""
+    """Flat group rows ordered by creation time, with parent, path and member counts.
+
+    user_count is the direct member count; subtree_user_count is the distinct
+    member count of the group and all its descendants, matching the member
+    table's subtree scope. Both are computed with one batch query each.
+    """
     rows = query_group_tree(tenant_id)
     group_ids = [row["group_id"] for row in rows if row.get("group_id")]
     counts = count_users_by_group_ids(group_ids) if group_ids else {}
+    subtree_counts = count_subtree_users_by_tenant(tenant_id) if group_ids else {}
     return [
         {
             "group_id": row.get("group_id"),
@@ -200,6 +226,7 @@ def get_group_tree(tenant_id: str) -> List[Dict[str, Any]]:
             "parent_group_id": row.get("parent_group_id"),
             "group_path": row.get("group_path"),
             "user_count": counts.get(row.get("group_id"), 0),
+            "subtree_user_count": subtree_counts.get(row.get("group_id"), 0),
         }
         for row in rows
     ]

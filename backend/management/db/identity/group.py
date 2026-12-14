@@ -3,7 +3,7 @@
 Database operations for group management
 """
 
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Set, Union
 
 from contracts.identity import normalize_group_name
 from infrastructure.rdb import account_access
@@ -13,6 +13,7 @@ from management.db.models import TenantGroupInfo, TenantGroupUser
 from management.services.permission.identity.group_tree import (
     MAX_GROUP_LEVEL,
     is_descendant,
+    path_ids,
     path_level,
     subtree_max_depth,
 )
@@ -361,15 +362,16 @@ def remove_empty_group(group_id: int, updated_by: Optional[str] = None) -> Dict[
             .filter(TenantGroupInfo.parent_group_id == group_id, TenantGroupInfo.delete_flag == "N")
             .count()
         )
-        if child_count > 0:
-            return {"deleted": False, "child_count": child_count, "member_count": 0}
         member_count = (
             session.query(TenantGroupUser)
             .filter(TenantGroupUser.group_id == group_id, TenantGroupUser.delete_flag == "N")
             .count()
         )
-        if member_count > 0:
-            return {"deleted": False, "child_count": 0, "member_count": member_count}
+        # Both blockers are counted under the lock so one rejection can report
+        # them together; the members must not surface only after the children
+        # are gone.
+        if child_count > 0 or member_count > 0:
+            return {"deleted": False, "child_count": child_count, "member_count": member_count}
         if not remove_group(group_id, updated_by, db_session=session):
             # Removed between the check and the update by a writer that takes
             # no tenant lock, such as the tenant cascade.
@@ -768,6 +770,37 @@ def count_users_by_group_ids(group_ids: List[int]) -> Dict[int, int]:
             TenantGroupUser.group_id.in_(group_ids), TenantGroupUser.delete_flag == "N"
         ).group_by(TenantGroupUser.group_id).all()
         return {group_id: count for group_id, count in rows}
+
+
+def count_subtree_users_by_tenant(tenant_id: str) -> Dict[int, int]:
+    """Count distinct members of every group subtree of a tenant in one query.
+
+    Each active membership row is rolled up to every ancestor on its group's
+    canonical path, so a user who joined several child groups counts once per
+    ancestor. Soft-deleted groups and memberships are excluded by the filters.
+    Groups without members are absent from the result; callers default to 0.
+    """
+    with get_db_session() as session:
+        rows = (
+            session.query(
+                TenantGroupInfo.group_id,
+                TenantGroupInfo.group_path,
+                TenantGroupUser.user_id,
+            )
+            .join(TenantGroupUser, TenantGroupUser.group_id == TenantGroupInfo.group_id)
+            .filter(
+                TenantGroupInfo.tenant_id == tenant_id,
+                TenantGroupInfo.delete_flag == "N",
+                TenantGroupUser.delete_flag == "N",
+            )
+            .all()
+        )
+    users_by_group: Dict[int, Set[str]] = {}
+    for group_id, group_path, user_id in rows:
+        # A legacy row without a path still counts for its own group.
+        for ancestor_id in path_ids(group_path) or [group_id]:
+            users_by_group.setdefault(ancestor_id, set()).add(user_id)
+    return {group_id: len(users) for group_id, users in users_by_group.items()}
 
 
 def remove_user_from_all_groups(user_id: str, removed_by: str) -> int:

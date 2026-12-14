@@ -75,6 +75,67 @@ def test_group_batch_counts_preserve_membership_rows_and_soft_delete(database):
     assert statements == []
 
 
+def test_group_subtree_counts_deduplicate_and_roll_up_to_ancestors(database):
+    insert, statements = database
+    # Tree: root 1 -> {2 -> 4, 3}, plus unrelated root 5 and empty root 6.
+    for gid, parent, path in [(1, None, "/1/"), (2, 1, "/1/2/"), (3, 1, "/1/3/"),
+                              (4, 2, "/1/2/4/"), (5, None, "/5/"), (6, None, "/6/")]:
+        insert("TenantGroupInfo", group_id=gid, tenant_id="a", group_name=f"g{gid}",
+               parent_group_id=parent, group_path=path)
+    memberships = [
+        (1, 1, "u1"),  # u1 sits in the parent and its child: one member of the root
+        (2, 2, "u1"),
+        (3, 2, "u2"),  # u2 sits in two sibling child groups: counted once per ancestor
+        (4, 3, "u2"),
+        (5, 4, "u3"),  # a grandchild member rolls up to 2 and 1
+        (6, 5, "u4"),
+        (7, 2, "u2"),  # duplicate membership row in one group still counts once
+    ]
+    for row_id, gid, uid in memberships:
+        insert("TenantGroupUser", group_user_id=row_id, group_id=gid, user_id=uid)
+    statements.clear()
+    result = group.count_subtree_users_by_tenant("a")
+    # One SELECT for the whole tree, no per-group query.
+    assert len(statements) == 1
+    assert result == {1: 3, 2: 3, 3: 1, 4: 1, 5: 1}
+    # An empty group is absent from the roll-up; the caller defaults it to 0.
+    assert result.get(6, 0) == 0
+    # A leaf subtree is the group itself, so its count equals the direct count.
+    direct = group.count_users_by_group_ids([4, 5, 6])
+    assert {gid: result.get(gid, 0) for gid in [4, 5, 6]} == {gid: direct.get(gid, 0) for gid in [4, 5, 6]}
+
+
+def test_group_subtree_counts_exclude_soft_deleted_rows_and_other_tenants(database):
+    insert, _ = database
+    for gid, parent, path, tenant, deleted in [
+        (1, None, "/1/", "a", "N"),
+        (2, 1, "/1/2/", "a", "N"),
+        (3, 1, "/1/3/", "a", "Y"),   # soft-deleted child group
+        (4, None, "/4/", "b", "N"),  # another tenant's root
+    ]:
+        insert("TenantGroupInfo", group_id=gid, tenant_id=tenant, group_name=f"g{gid}",
+               parent_group_id=parent, group_path=path, delete_flag=deleted)
+    for row_id, gid, uid, deleted in [
+        (1, 1, "u1", "N"),
+        (2, 2, "u2", "N"),
+        (3, 2, "u3", "Y"),  # soft-deleted membership
+        (4, 3, "u4", "N"),  # active membership of a soft-deleted group
+        (5, 4, "u5", "N"),  # another tenant's member
+    ]:
+        insert("TenantGroupUser", group_user_id=row_id, group_id=gid, user_id=uid, delete_flag=deleted)
+    assert group.count_subtree_users_by_tenant("a") == {1: 2, 2: 1}
+    assert group.count_subtree_users_by_tenant("b") == {4: 1}
+    assert group.count_subtree_users_by_tenant("missing") == {}
+
+
+def test_group_subtree_counts_fall_back_to_own_group_without_path(database):
+    insert, _ = database
+    # A legacy row without a path still counts for its own group.
+    insert("TenantGroupInfo", group_id=1, tenant_id="a", group_name="g1", group_path=None)
+    insert("TenantGroupUser", group_user_id=1, group_id=1, user_id="u1")
+    assert group.count_subtree_users_by_tenant("a") == {1: 1}
+
+
 @pytest.mark.parametrize("tenant", [None, "a", "b", "missing"])
 @pytest.mark.parametrize("page", [1, 2, 20])
 @pytest.mark.parametrize("sort_order", ["asc", "desc"])

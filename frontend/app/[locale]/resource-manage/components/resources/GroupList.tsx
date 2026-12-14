@@ -34,8 +34,8 @@ import {
 } from "@dnd-kit/core";
 import {
   ArrowUpDown,
+  Building2,
   Check,
-  Folder,
   ListChecks,
   Plus,
   RefreshCw,
@@ -52,6 +52,7 @@ import {
 } from "@/hooks/group/groupDisplay";
 import { moveGroup, type Group } from "@/services/groupService";
 import GroupTreeNodeTitle from "./group-tree/GroupTreeNodeTitle";
+import { renderGroupNodeIcon } from "./group-tree/groupNodeIcon";
 import GroupCreateDrawer from "./group-tree/GroupCreateDrawer";
 import GroupEditModal from "./group-tree/GroupEditModal";
 import GroupMoveModal from "./group-tree/GroupMoveModal";
@@ -408,6 +409,7 @@ export default function GroupList({
             group={node}
             selected={node.group_id === effectiveSelectedId}
             canManage={canManage}
+            hasChildren={node.children.length > 0}
             editMode={editMode}
             keyword={keyword}
             dragActiveId={dragActiveId}
@@ -627,6 +629,10 @@ export default function GroupList({
     </div>
   );
 
+  // The drag chip keeps the node's own organization/team glyph so the group
+  // reads the same in the overlay as it did in the tree.
+  const dragGroup = dragActiveId != null ? byId.get(dragActiveId) : undefined;
+
   return (
     <div className="flex w-full flex-col">
       <div className="mb-4 flex flex-shrink-0 items-center justify-between gap-3">
@@ -712,10 +718,18 @@ export default function GroupList({
                 className="flex max-w-[280px] items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm shadow-lg dark:border-gray-700 dark:bg-gray-800"
                 style={{ borderColor: token.colorPrimaryBorder }}
               >
-                <Folder
-                  className="h-4 w-4 shrink-0"
-                  style={{ color: token.colorPrimary }}
-                />
+                {dragGroup ? (
+                  renderGroupNodeIcon(
+                    dragGroup,
+                    flat.some((g) => g.parent_group_id === dragGroup.group_id),
+                    { color: token.colorPrimary }
+                  )
+                ) : (
+                  <Building2
+                    className="h-4 w-4 shrink-0"
+                    style={{ color: token.colorPrimary }}
+                  />
+                )}
                 <span className="truncate">
                   {byId.get(dragActiveId)?.group_name}
                 </span>
@@ -772,6 +786,7 @@ export default function GroupList({
       <GroupDeleteModal
         key={`delete-${deleteTarget?.group_id ?? "closed"}`}
         group={deleteTarget}
+        groups={flat}
         onClose={() => setDeleteTarget(null)}
         onDeleted={(parentId) => {
           // Select the deleted group's parent, else the first remaining

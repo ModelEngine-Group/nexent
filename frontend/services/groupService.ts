@@ -14,6 +14,8 @@ export interface Group {
   created_at?: string;
   updated_at?: string;
   user_count?: number;
+  /** Distinct members of the group and all its descendants (backend roll-up). */
+  subtree_user_count?: number;
   parent_group_id?: number | null;
   group_path?: string | null;
 }
@@ -93,13 +95,18 @@ export interface BatchMoveGroupsResult {
 /**
  * Structured delete rejection (HTTP 400) carrying the backend reason payload
  * so the UI can localize the message instead of parsing a detail string.
+ *
+ * `reason` keeps the historical primary-blocker rule (HAS_CHILDREN wins).
+ * `childCount`/`memberCount`/`memberNames` carry the full picture when the
+ * backend reports both blockers at once; older backends omit childCount.
  */
 export class GroupDeleteRejectionError extends ApiError {
   constructor(
     public reason: GroupDeleteRejectionReason,
     message: string,
     public memberCount?: number,
-    public memberNames?: string[]
+    public memberNames?: string[],
+    public childCount?: number
   ) {
     super(400, message);
     this.name = "GroupDeleteRejectionError";
@@ -108,7 +115,8 @@ export class GroupDeleteRejectionError extends ApiError {
 
 /**
  * Fetch the full group tree of a tenant as a flat list ordered by creation
- * time; each row carries parent_group_id, group_path and direct user_count.
+ * time; each row carries parent_group_id, group_path, direct user_count and
+ * the deduplicated subtree_user_count.
  */
 export async function fetchGroupTree(tenantId: string): Promise<Group[]> {
   try {
@@ -308,6 +316,9 @@ export async function deleteGroup(groupId: number): Promise<void> {
             ? payload.member_names.filter(
                 (name): name is string => typeof name === "string"
               )
+            : undefined,
+          typeof payload?.child_count === "number"
+            ? payload.child_count
             : undefined
         );
       }

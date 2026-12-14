@@ -8783,5 +8783,12 @@
   "tenantResources.groups.noSubtreeMembers": "No members in this group or its child groups",
   "tenantResources.groups.subtreeMemberReadonly": "This member comes from a child group. Remove them in the group they joined.",
   "tenantResources.groups.memberTableTotal": "{{count}} members in total",
-  "tenantResources.groups.subtreePartialFailed": "Some child groups failed to load, so this list may be incomplete."
+  "tenantResources.groups.subtreePartialFailed": "Some child groups failed to load, so this list may be incomplete.",
+  "tenantResources.groups.subtreeUserCountTooltip": "Members including child groups (deduplicated)",
+  "tenantResources.groups.noMemberSearchResults": "No matching members",
+  "tenantResources.groups.deleteRejectedHasChildrenAndMembers": "This group still has {{children}} child groups and {{members}} members ({{names}}{{etc}}). Delete or move the child groups and remove these members first",
+  "tenantResources.groups.cascadeDeleteImpact": "The child groups of \"{{name}}\" ({{descendants}} in total) will be deleted as well, and {{members}} member bindings in these groups will be unbound.",
+  "tenantResources.groups.cascadeMemberCountHint": "Member bindings are counted per membership: a user who joined several groups contributes one binding per group.",
+  "tenantResources.groups.cascadeConfirmCheckbox": "I understand this will also delete {{descendants}} child groups and unbind {{members}} member bindings",
+  "tenantResources.groups.cascadeDelete": "Cascade delete"
 }

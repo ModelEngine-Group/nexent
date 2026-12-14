@@ -352,7 +352,11 @@ def test_delete_reports_children_found_inside_the_lock(mock_get_user, mock_query
         delete_group(5, "admin-a")
 
     assert exc_info.value.payload == {
-        "reason": "HAS_CHILDREN", "message": "Delete or move child groups first",
+        "reason": "HAS_CHILDREN",
+        "child_count": 1,
+        "member_count": 0,
+        "member_names": [],
+        "message": "Delete or move child groups first",
     }
     mock_members.assert_not_called()
 
@@ -374,6 +378,7 @@ def test_delete_member_without_a_display_name_is_listed_by_id(mock_get_user, moc
 
     payload = exc_info.value.payload
     assert payload["reason"] == "HAS_MEMBERS"
+    assert payload["child_count"] == 0
     assert payload["member_count"] == 2
     assert payload["member_names"] == ["u1", "u2"]
     assert payload["message"] == "Group still has 2 members: u1, u2. Remove them first"

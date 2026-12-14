@@ -148,16 +148,19 @@ def test_remove_empty_group_without_an_operator_sets_only_the_delete_flag(db, mo
 def test_remove_empty_group_refuses_a_child_created_concurrently(db, models):
     """A child that appeared while the delete waited for the lock refuses the delete.
 
-    The child count is read after the lock is held, so the answer is the one
-    committed by whichever writer held the lock before, never an older count.
+    Both counts are read after the lock is held, so the answer is the one
+    committed by whichever writer held the lock before, never an older count,
+    and the rejection reports children and members together.
     """
-    db.session.query.side_effect = [_query(first=_Row()), _query(count=1)]
+    db.session.query.side_effect = [_query(first=_Row()), _query(count=1), _query(count=2)]
 
     result = group_db.remove_empty_group(5, updated_by="admin-a")
 
-    assert result == {"deleted": False, "child_count": 1, "member_count": 0}
-    # Members are not counted once a child has refused the delete, and nothing is written.
-    assert _top_level_calls(db) == ["session.query", "session.execute", "session.refresh", "session.query"]
+    assert result == {"deleted": False, "child_count": 1, "member_count": 2}
+    # Children and members are both counted under the lock, and nothing is written.
+    assert _top_level_calls(db) == [
+        "session.query", "session.execute", "session.refresh", "session.query", "session.query",
+    ]
     for update_query in db.session.query.side_effect:
         update_query.filter.return_value.update.assert_not_called()
 

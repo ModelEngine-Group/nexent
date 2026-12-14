@@ -927,7 +927,16 @@ class TestGroupDeletion:
 
     def test_delete_group_rejected_with_children_payload(self):
         """Test structured HAS_CHILDREN rejection is returned as the JSON body"""
-        payload = {"reason": "HAS_CHILDREN", "message": "Delete or move child groups first"}
+        payload = {
+            "reason": "HAS_CHILDREN",
+            "child_count": 2,
+            "member_count": 3,
+            "member_names": ["Zhang Wei", "Li Na", "Wang Fang"],
+            "message": (
+                "Group still has 2 child groups and 3 members: Zhang Wei, Li Na, Wang Fang. "
+                "Delete or move the child groups and remove the members first"
+            ),
+        }
         error = ValidationError(payload["message"])
         error.payload = payload
         with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
