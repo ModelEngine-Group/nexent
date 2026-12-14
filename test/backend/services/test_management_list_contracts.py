@@ -139,6 +139,32 @@ def test_published_list_preserves_fallback_and_its_distinct_visibility(mocker, s
     sources[4].assert_called_once()
 
 
+def test_collaborator_candidates_keep_eligible_child_agents_and_skip_knowledge(mocker, sources):
+    agents, _, full_snapshots, _, _ = sources
+    agents[0]["is_main_agent"] = False
+    agents[2]["model_ids"] = [2]
+    mocker.patch.object(versions, "get_user_tenant_by_user_id", return_value={"user_role": "USER"})
+    draft_candidates = mocker.patch.object(
+        versions, "query_published_discovery_candidates", return_value=deepcopy(agents),
+    )
+    knowledge = mocker.patch.object(versions, "_published_knowledge_sources")
+    snapshots = mocker.patch.object(
+        versions,
+        "query_published_discovery_snapshots",
+        side_effect=lambda selected, tenant, **kwargs: {
+            row["agent_id"]: deepcopy(row) for row in agents if row["agent_id"] in selected
+        },
+    )
+    assert versions._list_collaborator_candidates_sync(["a"], "reader") == [{
+        "agent_id": 1, "name": "duplicate", "display_name": "Duplicate", "description": "description",
+        "current_version_no": 3, "version_name": "Release three", "tags": [],
+    }]
+    snapshots.assert_called_once_with({1: 3, 2: 1, 3: 1}, "a", include_search_fields=True)
+    draft_candidates.assert_called_once_with("a")
+    full_snapshots.assert_not_called()
+    knowledge.assert_not_called()
+
+
 def test_list_errors_remain_visible_and_preserve_service_mapping(mocker, sources):
     mocker.patch.object(management, "get_user_tenant_by_user_id", side_effect=RuntimeError("database down"))
     with pytest.raises(ValueError, match="Failed to query all agent info: database down"):

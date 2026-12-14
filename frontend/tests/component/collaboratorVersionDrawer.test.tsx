@@ -42,6 +42,8 @@ const fixtures = vi.hoisted(() => {
       (previous: unknown, next: unknown) => Promise<void>
     >(async () => {}),
     invalidate: vi.fn(async () => undefined),
+    fetchCandidates: vi.fn(),
+    fetchPublished: vi.fn(),
     applyPersistedExternalSubAgentIds:
       vi.fn<(agentId: number, ids: number[]) => void>(),
   };
@@ -55,11 +57,9 @@ vi.mock("react-i18next", () => ({
     },
   }),
 }));
-vi.mock("@/hooks/agent/usePublishedAgentList", () => ({
-  usePublishedAgentList: () => ({
-    availableAgents: fixtures.internal,
-    invalidate: fixtures.invalidate,
-  }),
+vi.mock("@/services/agentConfigService", () => ({
+  fetchCollaboratorCandidates: fixtures.fetchCandidates,
+  fetchPublishedAgentList: fixtures.fetchPublished,
 }));
 vi.mock("@/hooks/agent/useExternalAgents", () => ({
   useExternalAgents: () => ({
@@ -114,8 +114,33 @@ beforeEach(() => {
   );
   fixtures.external = [];
   fixtures.externalIds = [];
+  fixtures.fetchCandidates.mockResolvedValue(fixtures.internal);
   fixtures.internal[0].current_version_no = 3;
   fixtures.internal[1].current_version_no = 2;
+});
+
+it("requests the lightweight list after opening and refreshes it on reopen", async () => {
+  const close = vi.fn();
+  const view = render(<AgentConfigurationDrawer open={false} onClose={close} />);
+  expect(fixtures.fetchCandidates).not.toHaveBeenCalled();
+
+  view.rerender(<AgentConfigurationDrawer open onClose={close} />);
+  await screen.findByRole("option", { name: "First child" });
+  expect(fixtures.fetchCandidates).toHaveBeenCalledOnce();
+
+  view.rerender(<AgentConfigurationDrawer open={false} onClose={close} />);
+  expect(fixtures.fetchCandidates).toHaveBeenCalledOnce();
+  view.rerender(<AgentConfigurationDrawer open onClose={close} />);
+  await waitFor(() => expect(fixtures.fetchCandidates).toHaveBeenCalledTimes(2));
+  expect(fixtures.fetchPublished).not.toHaveBeenCalled();
+});
+
+it("shows the candidate error and can reload from the drawer", async () => {
+  fixtures.fetchCandidates.mockRejectedValueOnce(new Error("Candidate read failed"));
+  render(<AgentConfigurationDrawer open onClose={vi.fn()} />);
+  expect(await screen.findByText("Candidate read failed")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+  expect(await screen.findByRole("option", { name: "First child" })).toBeVisible();
 });
 
 it("shows a persisted external selection after a local conflict and reopening", async () => {

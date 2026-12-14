@@ -183,6 +183,7 @@ export const API_ENDPOINTS = {
     list: `${API_BASE_URL}/agent/list`,
     listPage: `${API_BASE_URL}/agent/list/page`,
     publishedList: `${API_BASE_URL}/agent/published_list`,
+    collaboratorCandidates: `${API_BASE_URL}/agent/collaborator_candidates`,
     publishedDiscovery: `${API_BASE_URL}/agent/published_list/page`,
     publishedDetail: (agentId: number) =>
       `${API_BASE_URL}/agent/${agentId}/published`,

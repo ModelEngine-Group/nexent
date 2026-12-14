@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-EDITOR-BACK-MODEL-OUTLET-20261214
+  change_type: bugfix
+  bug_id: AGENT-EDITOR-BACK-MODEL-OUTLET-20261214
+  title: Stop model outlet reads when leaving the Agent editor
+  description: Unmount the editor before its back action clears the draft state.
+  observed_behavior: The draft reset changes the generation assistant key while the old route is still active and a second outlet read can start.
+  expected_behavior: Leaving the editor clears its state without remounting the generation assistant. Normal entry and model switching still read the outlet.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Existing editor journeys do not assert the model read sequence during the pending route transition.
+  feature_contract_changed: false
+  traditional_ut:
+    decision: add
+    reason: A frontend regression with a pending navigation and a subscribed Agent store isolates the reset ordering.
+    behaviors:
+    - Load the initial outlet and the newly selected model outlet while the editor is active.
+    - Unmount the generation assistant before resetting the store and navigating through history or to the Agent list.
+    test_selectors:
+    - frontend/tests/component/agentEditorBackNavigation.test.tsx
+  affected_features:
+    existing: [AGENT-EDITOR-WORKFLOWS]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  notes: See nexent-doc/docs/Developing/dev-agent-config-visual-spacing/design.md.
