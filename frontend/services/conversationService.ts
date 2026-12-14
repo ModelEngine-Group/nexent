@@ -11,6 +11,7 @@ import type {
   ConversationListResponse,
   ConversationListPage,
   ConversationListParams,
+  ConversationQuestionPage,
   AgentConversationGroupPage,
   AgentGroupConversationPage,
   ApiConversationDetail,
@@ -32,6 +33,7 @@ import type {
 const fetch = fetchWithAuth;
 
 export const CONVERSATION_PAGE_SIZE = 20;
+export const CONVERSATION_HISTORY_TURN_LIMIT = 20;
 
 // This helper function now ALWAYS connects through the current host and port.
 // This relies on our custom `server.js` to handle the proxying in all environments.
@@ -43,6 +45,54 @@ const getWebSocketUrl = (endpoint: string): string => {
 };
 
 export const conversationService = {
+  async getQuestions(id: number, cursor?: string, signal?: AbortSignal) {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.conversation.questions(id, cursor),
+      { headers: getAuthHeaders(), signal }
+    );
+    const payload = (await response.json()) as {
+      code: number;
+      message: string;
+      data?: ConversationQuestionPage;
+    };
+    if (
+      payload.code !== 0 ||
+      !Array.isArray(payload.data?.items) ||
+      (payload.data.next_cursor !== null && typeof payload.data.next_cursor !== "string")
+    ) {
+      throw new ApiError(payload.code, payload.message || "Invalid question directory response");
+    }
+    return payload.data;
+  },
+
+  async getQuestionPreview(id: number, messageId: number, signal?: AbortSignal) {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.conversation.questionPreview(id, messageId),
+      { headers: getAuthHeaders(), signal }
+    );
+    const payload = (await response.json()) as {
+      code: number;
+      message: string;
+      data?: { reply_excerpt: string };
+    };
+    if (payload.code !== 0 || typeof payload.data?.reply_excerpt !== "string") {
+      throw new ApiError(payload.code, payload.message || "Invalid question preview response");
+    }
+    return payload.data.reply_excerpt;
+  },
+
+  async getQuestionWindow(id: number, messageId: number, signal?: AbortSignal) {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.conversation.historyWindow(id, messageId),
+      { headers: getAuthHeaders(), signal }
+    );
+    const payload = (await response.json()) as ApiConversationResponse;
+    const detail = payload.data?.[0];
+    if (payload.code !== 0 || !detail) {
+      throw new ApiError(payload.code, payload.message);
+    }
+    return detail;
+  },
   async getCreatorHistories(
     kind: ConversationTarget["type"],
     targetId: number
@@ -201,12 +251,22 @@ export const conversationService = {
   },
 
   // Get conversation detail
-  async getById(conversationId: string): Promise<ApiConversationDetail> {
+  async getById(
+    conversationId: string,
+    page?: { turnLimit: number; cursor?: string; signal?: AbortSignal }
+  ): Promise<ApiConversationDetail> {
     const response = await fetch(
-      API_ENDPOINTS.conversation.detail(Number(conversationId)),
+      page
+        ? API_ENDPOINTS.conversation.historyPage(
+            Number(conversationId),
+            page.turnLimit,
+            page.cursor
+          )
+        : API_ENDPOINTS.conversation.detail(Number(conversationId)),
       {
         method: "GET",
         headers: getAuthHeaders(),
+        signal: page?.signal,
       }
     );
 
@@ -350,7 +410,8 @@ export const conversationService = {
     conversationId: number,
     turnIndex: number,
     assistantMessageId?: string,
-    answerIndex?: number
+    answerIndex?: number,
+    firstUserMessageId?: number
   ) {
     // Restored messages carry database IDs; live messages carry runtime UUIDs.
     const sourceMessageId =
@@ -367,6 +428,7 @@ export const conversationService = {
           ? sourceMessageId
           : undefined,
         answer_index: answerIndex,
+        first_user_message_id: firstUserMessageId,
       }),
     });
 

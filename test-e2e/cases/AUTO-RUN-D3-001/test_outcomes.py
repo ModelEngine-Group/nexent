@@ -21,6 +21,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.redis import agent_events, run_state
 from infrastructure.rdb import model_records
 from infrastructure.rdb.model_record import ModelRecord
+from infrastructure.rdb.workbench_mounts import read_workbench_skill_mounts
 from management.api.automation import agent_automation as api
 from management.db.automation import repository as runs
 from management.db.conversation import prepared_turn
@@ -294,7 +295,7 @@ async def test_workbench_execution_prepares_owned_scope_and_projects_result(
     root = SimpleNamespace(agent_id=7, version_no=2)
     plan = SimpleNamespace(root=SimpleNamespace(identity=root), child_mounts=(), root_skills=())
     monkeypatch.setattr(workbench, "ENABLE_AGENT_WORKBENCH", True)
-    monkeypatch.setattr(workbench, "resolve_workbench_config", lambda config, **kwargs: (config, plan))
+    monkeypatch.setattr(workbench, "resolve_runtime_workbench_plan", lambda config, actor: (config, plan))
     monkeypatch.setattr(run_controls, "validate_agent_model_selection", lambda *args: None)
     monkeypatch.setattr(run_controls, "preflight_agent_turn_controls", lambda *args: None)
     monkeypatch.setattr(memory_io, "optional_memory_io", AsyncMock(return_value=False))
@@ -305,6 +306,10 @@ async def test_workbench_execution_prepares_owned_scope_and_projects_result(
         assert scope.workbench_config_version == version
         assert kwargs["prepared_workbench"].config.skill_mounts[0].skill_id == skill_id
         assert kwargs["agent_id"] == 7 and kwargs["enable_automation_tool"] is False
+        assert kwargs["user_query"] == task["instruction"].strip()
+        assert "already scheduled" in kwargs["query"]
+        assert "Do not create, update, or reschedule" in kwargs["query"]
+        assert kwargs["query"].endswith(task["instruction"].strip())
         return SimpleNamespace(
             reference=AgentRunReference(run_id=scope.run_id, conversation_id=scope.conversation_id),
             memory_enabled=False,
@@ -312,10 +317,10 @@ async def test_workbench_execution_prepares_owned_scope_and_projects_result(
 
     def inspect_mounts(reference):
         lookup = WorkbenchSkillLookup(**reference.model_dump(), agent_id=7, agent_version=2, workbench_version=version)
-        mounts = prepared_turn.read_workbench_skill_mounts(lookup, ACTOR.user_id, ACTOR.tenant_id)
+        mounts = read_workbench_skill_mounts(lookup, ACTOR.user_id, ACTOR.tenant_id)
         assert mounts.model_dump() == {"mounts": [{"skill_id": skill_id, "config_values": {}}]}
         assert prepared_turn.read_workbench_image_mounts(lookup, ACTOR.user_id, ACTOR.tenant_id) == {skill_id: {}}
-        assert prepared_turn.read_workbench_skill_mounts(
+        assert read_workbench_skill_mounts(
             lookup.model_copy(update={"run_id": "a" * 32}), ACTOR.user_id, ACTOR.tenant_id,
         ) is None
 
@@ -323,8 +328,11 @@ async def test_workbench_execution_prepares_owned_scope_and_projects_result(
     runtime.on_admission = inspect_mounts
     result = await runner.AgentAutomationRunner().execute_task(task, trigger_type=trigger)
 
-    assert result["status"] == "SUCCEEDED"
+    assert result["status"] == "SUCCEEDED", result.get("error_message")
     assert_identity(run_store, result)
+    source = next(row for row in run_store.rows(ConversationMessage)
+                  if row["message_id"] == result["user_message_id"])
+    assert source["message_content"] == result["generated_prompt"] == task["instruction"].strip()
     assistant = next(row for row in run_store.rows(ConversationMessage)
                      if row["message_id"] == result["assistant_message_id"])
     assert assistant["conversation_id"] == 1 and assistant["message_content"] == ANSWER
@@ -353,7 +361,7 @@ async def test_automation_uses_current_saved_model(run_store, runtime, monkeypat
         root = SimpleNamespace(identity=SimpleNamespace(agent_id=7, version_no=2))
         plan = SimpleNamespace(root=root, child_mounts=(), root_skills=())
         monkeypatch.setattr(workbench, "ENABLE_AGENT_WORKBENCH", True)
-        monkeypatch.setattr(workbench, "resolve_workbench_config", lambda config, **kwargs: (config, plan))
+        monkeypatch.setattr(workbench, "resolve_runtime_workbench_plan", lambda config, actor: (config, plan))
 
     with run_store.sessions() as session:
         session.add(ModelRecord(model_id=101, model_name="Original model", model_type="llm",
@@ -397,7 +405,7 @@ async def test_automation_uses_current_saved_model(run_store, runtime, monkeypat
     task = runs.get_task(task_id, ACTOR.tenant_id, ACTOR.user_id)
     assert task["fire_count"] == int(trigger == "SCHEDULED")
     if selection == "switched":
-        assert result["status"] == "SUCCEEDED"
+        assert result["status"] == "SUCCEEDED", result.get("error_message")
         assert runtime.model_ids == [102] and runtime.admissions == 1
         runner.validate_bindings_available.assert_awaited_once()
         assert runner.validate_bindings_available.await_args.kwargs["model_id"] == 102

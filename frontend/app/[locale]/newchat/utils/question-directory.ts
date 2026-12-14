@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type RefObject } from "react";
 
 /** Truncation length for the question summary shown in the directory list. */
 const QUESTION_SUMMARY_MAX_LENGTH = 60;
@@ -26,6 +26,7 @@ export interface QuestionMessageLike {
     text?: string;
   }[];
   attachments?: readonly { name?: string }[];
+  createdAt?: Date;
 }
 
 /** One user question turn, flattened for the conversation directory. */
@@ -35,7 +36,9 @@ export interface QuestionDirectoryEntry {
   /** assistant-ui message id used to locate the DOM node for scrolling. */
   messageId: string;
   /** 1-based position of the question within the conversation. */
-  index: number;
+  index?: number;
+  /** Persisted questions use their timestamp as the preview heading. */
+  createdAt?: number | null;
   /** Short single-line label for the list. */
   summary: string;
   /** Full question text (or attachment name) for the preview card. */
@@ -115,6 +118,7 @@ export function collectQuestionDirectory(
         key: message.id,
         messageId: message.id,
         index: entries.length + 1,
+        createdAt: message.createdAt?.getTime(),
         summary,
         fullText: source,
         replyText: "",
@@ -146,6 +150,31 @@ export function useQuestionDirectory(
   return useMemo(() => collectQuestionDirectory(messages), [messages]);
 }
 
+/** Merge the ordered message and summary lists using shared message IDs as anchors. */
+export function mergeQuestionDirectory(
+  persisted: ReadonlyMap<string, QuestionDirectoryEntry>,
+  loaded: readonly QuestionDirectoryEntry[]
+): QuestionDirectoryEntry[] {
+  const positions = new Map(loaded.map(({ messageId }, index) => [messageId, index]));
+  const merged: QuestionDirectoryEntry[] = [];
+  let nextLoaded = 0;
+  const appendLoadedUntil = (end: number) => {
+    for (; nextLoaded < end; nextLoaded++) {
+      const question = loaded[nextLoaded];
+      if (persisted.has(question.messageId)) continue;
+      // A position in the loaded slice is not a conversation-wide number.
+      merged.push({ ...question, index: undefined });
+    }
+  };
+  for (const question of persisted.values()) {
+    const position = positions.get(question.messageId);
+    if (position !== undefined) appendLoadedUntil(position + 1);
+    merged.push(question);
+  }
+  appendLoadedUntil(loaded.length);
+  return merged;
+}
+
 /**
  * Locates the rendered message element for an assistant-ui message id.
  *
@@ -154,9 +183,12 @@ export function useQuestionDirectory(
  * ids are runtime-generated, but quote/backslash are escaped anyway so the
  * attribute selector stays valid for any id shape.
  */
-export function findMessageElement(messageId: string): HTMLElement | null {
+export function findMessageElement(
+  messageId: string,
+  root: ParentNode = document
+): HTMLElement | null {
   const escaped = messageId.replace(/["\\]/g, "\\$&");
-  return document.querySelector<HTMLElement>(`[data-message-id="${escaped}"]`);
+  return root.querySelector<HTMLElement>(`[data-message-id="${escaped}"]`);
 }
 
 /**
@@ -165,8 +197,8 @@ export function findMessageElement(messageId: string): HTMLElement | null {
  * The target is located through the DOM and scrolled natively without adding
  * a visual highlight to the message.
  */
-export function scrollThreadToMessage(messageId: string): boolean {
-  const element = findMessageElement(messageId);
+export function scrollThreadToMessage(messageId: string, root?: ParentNode): boolean {
+  const element = findMessageElement(messageId, root);
   if (!element) return false;
 
   // Breathing room between the landed message and the viewport top edge.
@@ -181,12 +213,11 @@ export function scrollThreadToMessage(messageId: string): boolean {
  *
  * The active question is the last one whose message top sits above the
  * viewport midline (classic active-section logic), recomputed rAF-throttled on
- * every scroll and once whenever the tracked question set changes. Scroll
- * events do not bubble, so the listener attaches to `window` in the capture
- * phase to also catch inner scroll containers.
+ * every scroll and once whenever the tracked question set changes.
  */
 export function useActiveQuestionId(
   questions: readonly QuestionDirectoryEntry[],
+  viewportRef?: RefObject<HTMLElement | null>,
 ): string | null {
   const [activeId, setActiveId] = useState<string | null>(null);
   // Stable dependency: entry identities change on every streamed token, but
@@ -196,22 +227,26 @@ export function useActiveQuestionId(
     .join("\n");
 
   useEffect(() => {
-    const ids = questionIdsKey ? questionIdsKey.split("\n") : [];
+    const ids = new Set(questionIdsKey ? questionIdsKey.split("\n") : []);
+    const viewport = viewportRef?.current;
+    const scrollTarget = viewport ?? window;
     let frame = 0;
     const compute = () => {
       frame = 0;
-      const midline = window.innerHeight * ACTIVE_QUESTION_MIDLINE;
+      const bounds = viewport?.getBoundingClientRect();
+      if (bounds?.height === 0) return;
+      const midline = bounds
+        ? bounds.top + bounds.height * ACTIVE_QUESTION_MIDLINE
+        : window.innerHeight * ACTIVE_QUESTION_MIDLINE;
       let current: string | null = null;
-      for (const id of ids) {
-        const element = findMessageElement(id);
-        // Unmounted messages (still loading, filtered runs) are skipped; the
-        // first rendered message below the midline ends the scan.
-        if (!element) continue;
-        if (element.getBoundingClientRect().top <= midline) {
-          current = id;
-        } else {
-          break;
-        }
+      // The rendered order can differ from the directory after paging or switching branches.
+      const elements = (viewport ?? document).querySelectorAll<HTMLElement>("[data-message-id]");
+      for (const element of elements) {
+        const id = element.dataset.messageId;
+        if (!id || !ids.has(id)) continue;
+        current ??= id;
+        if (element.getBoundingClientRect().top > midline) break;
+        current = id;
       }
       setActiveId(current);
     };
@@ -224,12 +259,12 @@ export function useActiveQuestionId(
     // The initial computation rides the same rAF path as scroll-driven ones;
     // an empty question set resolves to null on the next frame.
     scheduleCompute();
-    window.addEventListener("scroll", scheduleCompute, true);
+    scrollTarget.addEventListener("scroll", scheduleCompute, !viewport);
     return () => {
-      window.removeEventListener("scroll", scheduleCompute, true);
+      scrollTarget.removeEventListener("scroll", scheduleCompute, !viewport);
       if (frame) window.cancelAnimationFrame(frame);
     };
-  }, [questionIdsKey]);
+  }, [questionIdsKey, viewportRef]);
 
   return activeId;
 }

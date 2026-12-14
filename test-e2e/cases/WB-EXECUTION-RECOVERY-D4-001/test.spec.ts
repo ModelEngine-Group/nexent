@@ -54,7 +54,7 @@ journey("WB-EXECUTION-RECOVERY-D4-001", async ({ page, contract }) => {
     });
   });
   contract.deferCleanup(async () => releaseAdmission());
-  await page.route(/\/api\/conversation\/(91|92|93|94)$/, async route => {
+  await page.route(/\/api\/conversation\/(91|92|93|94)(?:\?|$)/, async route => {
     const id = Number(new URL(route.request().url()).pathname.split("/").at(-1));
     const running = messages[id].findLast(m => m.status === "streaming");
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ code: 0, data: [{

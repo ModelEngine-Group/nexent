@@ -1,0 +1,27 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-QUESTION-DIRECTORY-20261211
+  change_type: requirement
+  requirement_id: CHAT-QUESTION-DIRECTORY-20261211
+  title: Page the question directory and jump to earlier turns independently of chat history
+  description: Fetch bounded question summaries, provide a scroll area beside the question ticks, load one reply preview when requested, and show nearby messages by user message ID in Agent chat and Workbench.
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-SIDEBAR]
+    retired: []
+  affected_cases:
+    existing: [CHAT-HISTORY-D4-001]
+    added: [CHAT-QUESTIONS-D4-001]
+    modified: [CHAT-HISTORY-D3-001]
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Scoped cursors, bounded preview and direct history window dispatch.
+    - Existing directory preview, selection, visibility and local jump contracts.
+    - Wheel scrolling dismisses a preview and suppresses the hover of ticks passing under a stationary pointer. Deliberate hover and keyboard focus can still open previews.
+    reason: Handler unit assertions cover scope and dispatch; PostgreSQL and browser cases prove the cross-layer behavior.
+    test_selectors:
+    - test/backend/services/test_conversation_history_pages.py
+    - frontend/tests/component/questionDirectory.test.tsx

@@ -1,0 +1,68 @@
+schema_version: '1.0'
+stage: D3
+module: CHAT-SIDEBAR
+case:
+  case_id: CHAT-HISTORY-D3-001
+  feature_id: CHAT-SIDEBAR
+  requirement_ids: [CHAT-HISTORY-PAGING-20261211, CHAT-QUESTION-DIRECTORY-20261211]
+  business_rule_ids: [CHAT-SIDEBAR-RULE-015, CHAT-SIDEBAR-RULE-016]
+  title: Page and look up results in a 50,000-message conversation
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Exercise real Management HTTP handlers, the history formatter, and PostgreSQL indexes at long-history scale.
+  preconditions:
+  - PostgreSQL allows a disposable schema and the Management HTTP test app uses controlled authenticated identities.
+  test_data:
+    profile: mock
+    history: 25000 turns with assistant units, selected citations and images, and a separate smaller legacy history.
+  steps:
+  - order: 1
+    action: Compare the full history response with its first page. Append an automation turn and walk the older cursor chain.
+    expected: The first page matches the newest 20 turns. Every original message is seen once and the final cursor is empty. A fresh first page includes the append.
+  - order: 2
+    action: Request an older automation result by its run ID, as owner and as another user or tenant. Read a run with no assistant message and a malformed or cross-conversation history cursor.
+    expected: The exact linked assistant and its details are returned to the owner. Missing replies are empty, other identities are denied, and invalid cursors receive 400.
+  - order: 3
+    action: Page a smaller history with retry variants, an unpositioned legacy row, and deleted rows.
+    expected: Retries in the same turn stay together, every visible row keeps the legacy order, and deleted rows stay hidden.
+  - order: 4
+    action: Page directory summaries on a 50000-message history, request one preview, and jump by the early user message ID.
+    expected: Only page metadata, a capped excerpt and up to nine target turns are returned respectively. Invalid targets and other identities cannot read the window or preview.
+  expected_results:
+  - The original history contract is preserved, the keyset walk visits all 50000 rows, and timing and payload sizes are recorded.
+  - Run lookup is scoped to the matching owner, tenant, and linked assistant message.
+  - Cursor and legacy boundary handling preserve visibility and ordering.
+  - Directory, preview and target history responses stay bounded and their measured timings are recorded.
+  forbidden_side_effects:
+  - Reads do not start execution or mutate persisted messages.
+  observations: [First and older page elapsed milliseconds, response bytes, and complete message ID coverage.]
+  cleanup: [Drop and verify removal of the fixture schema.]
+  integration_boundary:
+  - Management HTTP routing and response formatting use the real repository and PostgreSQL, with controlled identity at the HTTP boundary.
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  acceptance:
+  - id: AC-01
+    description: Bounded recent and stable older reads over 50000 rows with meaningful timing and size observations.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Read a selected automation result with ownership, missing reply and invalid cursor boundaries.
+    steps: [2]
+    expected_results: [2, 3]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: Keep retry groups, legacy rows and deleted rows consistent with the legacy detail read.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]
+  - id: AC-04
+    description: Independent directory, preview and history window reads are bounded at scale and enforce conversation ownership.
+    steps: [4]
+    expected_results: [4]
+    forbidden_side_effects: [1]

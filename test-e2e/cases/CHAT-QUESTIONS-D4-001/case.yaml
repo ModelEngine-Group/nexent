@@ -1,0 +1,52 @@
+schema_version: '1.0'
+stage: D4
+module: CHAT-SIDEBAR
+case:
+  case_id: CHAT-QUESTIONS-D4-001
+  feature_id: CHAT-SIDEBAR
+  requirement_ids: [CHAT-QUESTION-DIRECTORY-20261211]
+  business_rule_ids: [CHAT-SIDEBAR-RULE-016]
+  title: Navigate to an unloaded question from the independent directory
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify bounded directory, hover and dated history review in Agent chat and Workbench.
+  preconditions:
+  - The frontend is running with an isolated browser and controlled authenticated history APIs.
+  test_data:
+    profile: mock
+    history: 80 saved turns per surface, with the target outside the newest body and directory pages.
+  steps:
+  - order: 1
+    action: Open each surface and use the wheel beside the question ticks to scroll up. Hover an earlier question.
+    expected: Scrolling loads one earlier directory page without reading a preview. Hovering reads only the selected question's reply preview. The body keeps its original page.
+  - order: 2
+    action: Click the unloaded question, scroll within its history window and use the bottom arrow.
+    expected: A single targeted read shows the question and nearby history. The directory reveals questions from the window and highlights the current one. The arrow returns to the latest live message with no history refetch.
+  expected_results:
+  - Directory and preview requests are bounded and independent of history paging on both surfaces.
+  - A direct jump can read an old target, track the active question in the window and return to the newest message in the existing live chat.
+  forbidden_side_effects:
+  - No send, edit, run or persisted conversation mutation is performed.
+  actor: Authenticated conversation owner
+  journey: [Open a conversation, Browse questions, Preview an answer, Jump to history, Return to the current chat]
+  final_business_result:
+  - The owner can locate an earlier turn without loading the intervening full history.
+  failure_evidence: [Playwright trace and API request log.]
+  cleanup: [Dispose the isolated mock routes and browser context.]
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  acceptance:
+  - id: AC-01
+    description: The scroll area beside the ticks pages independently without requesting a preview. Hovering a tick retrieves its preview without changing full history.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: The targeted jump, tick tracking and return to the latest message use only one bounded history request.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]

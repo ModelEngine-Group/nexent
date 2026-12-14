@@ -2,7 +2,8 @@
 
 "use client";
 
-import { useEffect, useRef, type FC } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FC, type ReactNode } from "react";
+import { ChevronUp } from "lucide-react";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import { useTranslation } from "react-i18next";
 import {
@@ -19,6 +20,13 @@ export interface QuestionDirectoryRailProps {
   onJump: (messageId: string) => void;
   activeMessageId?: string | null;
   className?: string;
+  paging?: {
+    canLoad: boolean;
+    busy: boolean;
+    failed: boolean;
+    load: () => void;
+  };
+  renderReply?: (question: QuestionDirectoryEntry) => ReactNode;
 }
 
 /** Compact, persistent navigation in the conversation's reserved left gutter. */
@@ -27,31 +35,68 @@ export const QuestionDirectoryRail: FC<QuestionDirectoryRailProps> = ({
   onJump,
   activeMessageId,
   className,
+  paging,
+  renderReply,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const listRef = useRef<HTMLDivElement>(null);
+  const anchor = useRef<{ top: number; height: number } | null>(null);
+  const previousTop = useRef(0);
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  const suppressHover = useRef(false);
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const firstQuestion = questions[0]?.key;
+  const previousFirstQuestion = useRef(firstQuestion);
+  const activeIndex = questions.findIndex((question) => question.messageId === activeMessageId);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const list = listRef.current;
-    const current = list?.querySelector<HTMLButtonElement>(
+    const prepended = firstQuestion !== previousFirstQuestion.current;
+    previousFirstQuestion.current = firstQuestion;
+    if (!list) return;
+    // Preserve the reader's position when they page the rail itself.
+    if (prepended && anchor.current) {
+      list.scrollTop = anchor.current.top + list.scrollHeight - anchor.current.height;
+      previousTop.current = list.scrollTop;
+      anchor.current = null;
+      return;
+    }
+    const current = list.querySelector<HTMLButtonElement>(
       '[aria-current="location"]'
     );
-    if (!list || !current) return;
+    if (!current) return;
     // Scroll only the rail, never the surrounding chat or page.
     const top = current.offsetTop;
     if (top < list.scrollTop) list.scrollTop = top;
     else if (top + current.offsetHeight > list.scrollTop + list.clientHeight) {
       list.scrollTop = top + current.offsetHeight - list.clientHeight;
     }
-  }, [activeMessageId, questions.length]);
+    previousTop.current = list.scrollTop;
+  }, [activeMessageId, activeIndex, firstQuestion, paging?.canLoad]);
 
-  if (!questions.length) return null;
+  useEffect(() => {
+    if (!paging?.busy) anchor.current = null;
+  }, [paging?.busy]);
+
+  if (!questions.length && !paging?.failed) return null;
+
+  const loadOlder = () => {
+    const list = listRef.current;
+    if (!paging?.canLoad || paging.busy || !list || anchor.current) return;
+    anchor.current = { top: list.scrollTop, height: list.scrollHeight };
+    paging.load();
+  };
+
+  const dismissPreviewForScroll = () => {
+    suppressHover.current = true;
+    setPreviewKey(null);
+  };
 
   return (
     <nav
       aria-label={t("chat.questions.title")}
       className={cn(
-        "pointer-events-none absolute bottom-24 left-0 top-14 z-20 flex w-8 flex-col items-center justify-center",
+        "pointer-events-none absolute bottom-24 left-0 top-14 z-20 flex w-12 flex-col items-center justify-center",
         className
       )}
     >
@@ -59,18 +104,71 @@ export const QuestionDirectoryRail: FC<QuestionDirectoryRailProps> = ({
       <TooltipProvider delayDuration={150} disableHoverableContent>
         <div
           ref={listRef}
-          className="relative pointer-events-auto flex min-h-0 max-h-full w-full flex-col items-center overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          data-slot="question-directory-scroll"
+          onWheelCapture={(event) => {
+            pointer.current = { x: event.clientX, y: event.clientY };
+            dismissPreviewForScroll();
+          }}
+          onTouchMoveCapture={dismissPreviewForScroll}
+          onPointerMoveCapture={(event) => {
+            if (event.pointerType === "touch") return;
+            const { clientX: x, clientY: y } = event;
+            // Scrolling can move a tick under a stationary pointer.
+            if (pointer.current?.x !== x || pointer.current?.y !== y) {
+              suppressHover.current = false;
+              pointer.current = { x, y };
+            }
+          }}
+          onScroll={(event) => {
+            const top = event.currentTarget.scrollTop;
+            if (top < previousTop.current && top <= 24 && !paging?.failed) {
+              loadOlder();
+            }
+            previousTop.current = top;
+          }}
+          className="relative pointer-events-auto flex min-h-0 max-h-full w-full flex-col items-start overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
+          {paging?.canLoad && (
+            <button
+              type="button"
+              className="flex h-7 w-8 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent focus-visible:ring-1"
+              aria-label={t(paging.failed ? "chat.questions.retry" : "chat.questions.loadEarlier")}
+              title={t(paging.failed ? "chat.questions.retry" : "chat.questions.loadEarlier")}
+              disabled={paging.busy}
+              onClick={loadOlder}
+            >
+              <ChevronUp size={14} aria-hidden />
+            </button>
+          )}
           {questions.map((question) => {
             const active = question.messageId === activeMessageId;
+            const previewOpen = previewKey === question.key;
             return (
-              <Tooltip key={question.key}>
-                <TooltipTrigger asChild>
+              <Tooltip
+                key={question.key}
+                open={previewOpen}
+                onOpenChange={(open) => {
+                  if (open) {
+                    if (!suppressHover.current) setPreviewKey(question.key);
+                  } else {
+                    setPreviewKey((current) => (current === question.key ? null : current));
+                  }
+                }}
+              >
+                <TooltipTrigger
+                  asChild
+                  onPointerMove={(event) => {
+                    if (suppressHover.current) event.preventDefault();
+                  }}
+                  onFocus={() => {
+                    suppressHover.current = false;
+                  }}
+                >
                   <button
                     type="button"
-                    aria-label={t("chat.questions.jump", {
-                      index: question.index,
-                    })}
+                    aria-label={question.index
+                      ? t("chat.questions.jump", { index: question.index })
+                      : t("chat.questions.jumpTo", { summary: question.summary })}
                     aria-current={active ? "location" : undefined}
                     onClick={() => onJump(question.messageId)}
                     className="group/tick relative flex h-[15px] min-h-[15px] w-8 shrink-0 items-center justify-center rounded-sm outline-none focus-visible:bg-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring [@media(pointer:coarse)]:h-7 [@media(pointer:coarse)]:min-h-7"
@@ -91,25 +189,31 @@ export const QuestionDirectoryRail: FC<QuestionDirectoryRailProps> = ({
                     )}
                   </button>
                 </TooltipTrigger>
-                <TooltipPrimitive.Portal>
-                  <TooltipContent
-                    side="right"
-                    sideOffset={8}
-                    collisionPadding={12}
-                    className="pointer-events-none w-72 max-w-[calc(100vw-4rem)] rounded-xl p-3 shadow-lg"
-                  >
-                    <div className="mb-1 text-[11px] text-muted-foreground">
-                      Q{question.index}
-                    </div>
-                    <p className="line-clamp-4 whitespace-pre-wrap break-words text-sm font-medium">
-                      {question.fullText}
-                    </p>
-                    <div className="my-2 h-px bg-border" />
-                    <p className="line-clamp-5 whitespace-pre-wrap break-words text-xs text-muted-foreground">
-                      {question.replyText || t("chat.questions.noReply")}
-                    </p>
-                  </TooltipContent>
-                </TooltipPrimitive.Portal>
+                {previewOpen && (
+                  <TooltipPrimitive.Portal>
+                    <TooltipContent
+                      side="right"
+                      sideOffset={8}
+                      collisionPadding={12}
+                      className="pointer-events-none w-72 max-w-[calc(100vw-4rem)] rounded-xl p-3 shadow-lg"
+                    >
+                      <div className="mb-1 text-[11px] text-muted-foreground">
+                        {question.createdAt != null
+                          ? new Intl.DateTimeFormat(i18n?.language, {
+                              dateStyle: "medium", timeStyle: "short",
+                            }).format(question.createdAt)
+                          : question.index ? `Q${question.index}` : null}
+                      </div>
+                      <p className="line-clamp-4 whitespace-pre-wrap break-words text-sm font-medium">
+                        {question.fullText}
+                      </p>
+                      <div className="my-2 h-px bg-border" />
+                      <p className="line-clamp-5 whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                        {question.replyText || renderReply?.(question) || t("chat.questions.noReply")}
+                      </p>
+                    </TooltipContent>
+                  </TooltipPrimitive.Portal>
+                )}
               </Tooltip>
             );
           })}

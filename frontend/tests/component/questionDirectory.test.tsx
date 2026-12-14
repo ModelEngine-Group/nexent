@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,6 +13,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import {
   collectQuestionDirectory,
+  mergeQuestionDirectory,
   scrollThreadToMessage,
   useActiveQuestionId,
   type QuestionMessageLike,
@@ -93,6 +95,46 @@ test("QuestionDirectoryRail previews question and reply on keyboard focus", asyn
   const preview = await screen.findByRole("tooltip");
   expect(preview.textContent).toContain("question u1");
   expect(preview.textContent).toContain("question a1");
+});
+
+test("QuestionDirectoryRail suppresses pending and stationary hover previews while scrolling", () => {
+  vi.useFakeTimers();
+  try {
+    const questions = collectQuestionDirectory([makeMessage("u1", "user"), makeMessage("u2", "user")]);
+    const renderReply = vi.fn(() => "Reply preview");
+    render(<QuestionDirectoryRail questions={questions} onJump={vi.fn()} renderReply={renderReply} />);
+    const first = screen.getByRole("button", { name: "chat.questions.jump:1" });
+    const second = screen.getByRole("button", { name: "chat.questions.jump:2" });
+    const position = { pointerType: "mouse", clientX: 16, clientY: 20 };
+    const pointerMove = (target: HTMLElement, clientY = position.clientY) => {
+      fireEvent(target, new MouseEvent("pointermove", {
+        ...position, clientY, bubbles: true, cancelable: true,
+      }));
+    };
+
+    pointerMove(first);
+    fireEvent.wheel(first, { ...position, deltaY: 60 });
+    act(() => vi.advanceTimersByTime(200));
+    expect(renderReply).not.toHaveBeenCalled();
+
+    fireEvent.pointerLeave(first, position);
+    pointerMove(second);
+    act(() => vi.advanceTimersByTime(200));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(renderReply).not.toHaveBeenCalled();
+
+    pointerMove(second, 21);
+    act(() => vi.advanceTimersByTime(200));
+    expect(screen.getByRole("tooltip").textContent).toContain("question u2");
+    expect(renderReply).toHaveBeenCalledWith(questions[1]);
+
+    fireEvent.wheel(second, { ...position, clientY: 21, deltaY: 60 });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.focus(second);
+    expect(screen.getByRole("tooltip").textContent).toContain("question u2");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("QuestionDirectoryRail switches previews when moving from Q3 to adjacent Q2", async () => {
@@ -206,6 +248,27 @@ test("QuestionDirectoryRail keeps the active tick visible without scrolling chat
   expect(scrollIntoView).not.toHaveBeenCalled();
 });
 
+test("QuestionDirectoryRail keeps the same active tick visible when body paging prepends questions", () => {
+  const questions = collectQuestionDirectory([
+    makeMessage("older", "user"),
+    makeMessage("current", "user"),
+    makeMessage("latest", "user"),
+  ]);
+  const props = { activeMessageId: "current", onJump: vi.fn() };
+  const { container, rerender } = render(<QuestionDirectoryRail {...props} questions={questions.slice(1)} />);
+  const list = container.querySelector("nav > div") as HTMLDivElement;
+  const current = container.querySelector('[aria-current="location"]') as HTMLButtonElement;
+  let offset = 0;
+  Object.defineProperties(list, { clientHeight: { value: 100 } });
+  Object.defineProperties(current, {
+    offsetTop: { get: () => offset },
+    offsetHeight: { value: 15 },
+  });
+  offset = 300;
+  rerender(<QuestionDirectoryRail {...props} questions={questions} />);
+  expect(list.scrollTop).toBe(215);
+});
+
 test("collectQuestionDirectory extracts user questions in order", () => {
   const messages: QuestionMessageLike[] = [
     makeMessage("u1", "user", {
@@ -233,6 +296,27 @@ test("collectQuestionDirectory extracts user questions in order", () => {
     index: 2,
     kind: "text",
   });
+});
+
+test("mergeQuestionDirectory includes loaded turns on both sides of the summary page once", () => {
+  const loaded = collectQuestionDirectory([
+    makeMessage("1", "user"),
+    makeMessage("2", "assistant"),
+    makeMessage("3", "user"),
+    makeMessage("7", "user"),
+    makeMessage("local-draft", "user"),
+  ]);
+  const fetched = collectQuestionDirectory([
+    makeMessage("3", "user"),
+    makeMessage("5", "user"),
+    makeMessage("7", "user"),
+  ]);
+  const persisted = new Map(fetched.map((question) => [question.messageId, question]));
+
+  const merged = mergeQuestionDirectory(persisted, loaded);
+  expect(merged.map(({ messageId }) => messageId)).toEqual(["1", "3", "5", "7", "local-draft"]);
+  expect(merged[0]).toMatchObject({ replyText: "question 2", index: undefined });
+  expect(mergeQuestionDirectory(persisted, [])).toEqual(fetched);
 });
 
 test("collectQuestionDirectory uses the first line and truncates long questions", () => {
@@ -352,7 +436,7 @@ test("useActiveQuestionId tracks the last question above the viewport midline", 
     makeMessage("u1", "user", { content: [{ type: "text", text: "第一问" }] }),
     makeMessage("u2", "user", { content: [{ type: "text", text: "第二问" }] }),
   ]);
-  const { result, unmount } = renderHook(() => useActiveQuestionId(questions));
+  const { result, unmount } = renderHook(() => useActiveQuestionId([...questions].reverse()));
 
   // Initial computation: only the first question sits above the midline.
   await waitFor(() => expect(result.current).toBe("u1"));
