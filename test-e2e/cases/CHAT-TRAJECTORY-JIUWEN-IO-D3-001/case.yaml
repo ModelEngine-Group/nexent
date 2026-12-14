@@ -11,7 +11,7 @@ case:
   priority: P0
   status: active
   automation: automated
-  objective: 对照智能体实际答复、工具调用和返回值，验证 Ops 历史快照预览与按引用读取的正文。
+  objective: 对照智能体实际答复、工具调用和返回值，验证 Ops 历史快照预览与按引用读取的正文，并核对运行准备、沙箱分配及工作区初始化的计时。
   preconditions:
   - 使用真实 Jiuwen Runner、模型服务和受控 HTTP 模型，采集到独占本地目录。
   - 以受控租户、会话和管理员身份读取轨迹。模型提供方和数据库身份查询为受控边界。
@@ -27,10 +27,14 @@ case:
   - order: 3
     action: 模型拒绝请求或在生成中取消运行。取消前在仍生成时显式刷盘，结束后再刷盘并检查归档及根节点。
     expected: 运行保留失败或取消状态。取消前的刷盘不生成活动片段；终态归档只包含已结束的实际Span。没有最终答复时，根节点没有输出正文引用或预览。
+  - order: 4
+    action: 通过九问运行器准备工具、启动受控 Docker 执行器、设置工作区并运行模型。记录工具构建、执行器获取与工作区设置的实际时间，归档后读取 Ops 快照。
+    expected: 运行准备包含沙箱分配前的工具构建，沙箱初始化覆盖执行器获取，工作区初始化随后独立计时，三个阶段同属当前智能体。冷读快照保留原始时间和耗时，模型调用次数和答复保持一致。
   expected_results:
   - 普通工具的执行参数、返回值和根最终答复能从快照预览及正文引用读取，成功归档只包含已结束的实际Span。
   - 委派工具的任务、结果和子智能体调用归属一致，根答复独立于子智能体返回值。
   - 失败和取消保留各自状态，根节点没有最终答复正文。执行中的刷盘不生成活动片段，终态归档只包含已结束的实际Span。
+  - 运行准备、沙箱初始化和工作区初始化分别对应实际操作，冷读快照保留三段时间及其智能体归属。
   forbidden_side_effects:
   - 采集不得额外触发模型调用、工具或委派执行。
   - 不留下运行线程、HTTP 服务或本用例创建的轨迹目录。
@@ -50,6 +54,11 @@ case:
     steps: [3]
     expected_results: [3]
     forbidden_side_effects: [2]
+  - id: AC-04
+    description: 九问运行准备、执行器获取与工作区初始化按实际顺序分别归档及显示，同属当前智能体。阶段采集无需额外构建工具、创建执行器或执行模型。
+    steps: [4]
+    expected_results: [4]
+    forbidden_side_effects: [1, 2]
   source:
     spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md
     acceptance_criteria: [AC-003, AC-009]
@@ -59,7 +68,9 @@ case:
       required_services: []
   integration_boundary:
   - 九问运行器、真实模型服务和工具至本地 OTLP 归档，再经新建 Ops 服务的快照及正文接口读取。
+  - 九问使用真实执行器工厂和工作区初始化代码。远端沙箱池及内核运行由受控替身提供。
   observations:
   - 本轮结果、模型请求数、实际工具输入输出、父子节点 ID、快照预览及完整正文。
   cleanup:
   - 关闭 HTTP 服务、读取客户端、轨迹处理器与受管线程，检查工作线程计数，并删除独占目录。
+  - 核对受控执行器释放一次且独占运行工作区已清理。

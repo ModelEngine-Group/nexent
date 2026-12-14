@@ -570,3 +570,42 @@ def test_retired_retrieval_config_is_not_part_of_knowledge_scope(legacy):
     assert "retrieval_config" not in dumped
     assert dumped["local"]["knowledge_ids"] == ["12"]
     assert raw["retrieval_config"] == legacy
+
+
+def test_runtime_local_scope_rejects_ambiguous_index_names(mocker):
+    from infrastructure import agent_knowledge_scope as runtime_scope
+
+    read = mocker.patch.object(runtime_scope, "read_knowledge_search_records", return_value=[
+        {"index_name": "duplicate", "tenant_id": "tenant"},
+        {"index_name": "duplicate", "tenant_id": "platform"},
+        {"index_name": "readable", "tenant_id": "tenant"},
+        {"index_name": "private", "tenant_id": "tenant"},
+    ])
+    mocker.patch.object(runtime_scope, "resolve_knowledge_base_permissions", return_value={
+        "duplicate": "READ_ONLY", "readable": "CREATOR", "private": None,
+    })
+    wanted = ["duplicate", "readable", "private", "unknown"]
+    assert runtime_scope.filter_accessible_local_indices(wanted, "actor", "tenant") == ["readable"]
+    read.assert_called_once_with("tenant", wanted)
+
+
+def test_runtime_scope_clears_aidp_list_when_catalog_is_unavailable(mocker):
+    from infrastructure import agent_knowledge_scope as runtime_scope
+
+    unavailable = mocker.Mock(side_effect=OSError("catalog unavailable"))
+    scope = ConversationKnowledgeScopeRequest.model_validate({
+        "local": {"mode": "disabled"}, "aidp": {"mode": "override", "kds_ids": ["configured"]},
+    })
+    tree = [{"agent_name": "root", "tools": [{
+        "name": "aidp_search", "class_name": "AidpSearchTool",
+        "params": [{"name": "kds_list", "default": ["configured"]}],
+    }]}]
+    resolved = runtime_scope.resolve_tree_knowledge_scope(
+        scope, agent_tree=tree, tenant_id="tenant", user_id="actor", resolve_aidp=unavailable,
+    )
+    assert resolved.tool_params.agents["root"].tools["aidp_search"]["kds_list"] == []
+    assert resolved.aidp_disabled is True
+    assert {warning["code"] for warning in resolved.warnings} == {
+        "KNOWLEDGE_SCOPE_SOURCE_UNAVAILABLE", "KNOWLEDGE_SCOPE_ITEM_UNAVAILABLE",
+    }
+    assert tree[0]["tools"][0]["params"][0]["default"] == ["configured"]

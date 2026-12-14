@@ -778,8 +778,7 @@ class TestAssetOwnerSkillVisibility:
              patch("management.api.skill.skill.SkillService") as mock_service_class:
             mock_service = MagicMock()
             mock_service_class.return_value = mock_service
-            mock_service.get_skill.return_value = {
-                "name": "ao_skill",
+            mock_service.get_skill_visibility_metadata.return_value = {
                 "tenant_id": asset_owner_tenant_id,
             }
 
@@ -966,11 +965,25 @@ class TestDeleteSkillEndpoint:
 class TestGetSkillFileTreeEndpoint:
     """Test GET /skills/{skill_name}/files endpoint."""
 
+    async def test_file_tree_only_loads_visibility_metadata(self, mocker):
+        mocker.patch.object(skill_app, "get_current_user_id", return_value=("user", "tenant"))
+        service = mocker.Mock()
+        service.get_skill_visibility_metadata.return_value = {"tenant_id": "tenant"}
+        service.get_skill_file_tree.return_value = {"name": "demo", "type": "directory", "children": []}
+        mocker.patch.object(skill_app, "SkillService", return_value=service)
+
+        response = await skill_app.get_skill_file_tree("demo", authorization="token")
+
+        assert response.status_code == 200
+        service.get_skill_visibility_metadata.assert_called_once_with("demo")
+        service.get_skill.assert_not_called()
+
     def test_get_file_tree_success(self, mocker):
         """Test successful file tree retrieval."""
         with patch('management.api.skill.skill.SkillService') as mock_service_class:
             mock_service = MagicMock()
             mock_service_class.return_value = mock_service
+            mock_service.get_skill_visibility_metadata.return_value = {"tenant_id": "tenant123"}
             mock_service.get_skill_file_tree.return_value = {
                 "name": "test_skill",
                 "type": "directory",
@@ -993,6 +1006,7 @@ class TestGetSkillFileTreeEndpoint:
         with patch('management.api.skill.skill.SkillService') as mock_service_class:
             mock_service = MagicMock()
             mock_service_class.return_value = mock_service
+            mock_service.get_skill_visibility_metadata.return_value = {"tenant_id": "tenant123"}
             mock_service.get_skill_file_tree.return_value = None
 
             app = FastAPI()
@@ -1950,6 +1964,7 @@ class TestGetSkillFileTreeEndpointExtended:
         with patch('management.api.skill.skill.SkillService') as mock_service_class:
             mock_service = MagicMock()
             mock_service_class.return_value = mock_service
+            mock_service.get_skill_visibility_metadata.return_value = {"tenant_id": "tenant123"}
             mock_service.get_skill_file_tree.side_effect = SkillException("Service error")
 
             app = FastAPI()
@@ -1965,6 +1980,7 @@ class TestGetSkillFileTreeEndpointExtended:
         with patch('management.api.skill.skill.SkillService') as mock_service_class:
             mock_service = MagicMock()
             mock_service_class.return_value = mock_service
+            mock_service.get_skill_visibility_metadata.return_value = {"tenant_id": "tenant123"}
             mock_service.get_skill_file_tree.side_effect = Exception("Unexpected error")
 
             app = FastAPI()
@@ -3007,7 +3023,7 @@ class TestGetSkillFileTreeAssetOwner:
             with patch('management.api.skill.skill.SkillService') as mock_service_class:
                 mock_service = MagicMock()
                 mock_service_class.return_value = mock_service
-                mock_service.get_skill.return_value = {"tenant_id": "other_tenant"}
+                mock_service.get_skill_visibility_metadata.return_value = {"tenant_id": "other_tenant"}
 
                 with patch('management.api.skill.skill.can_view_skill') as mock_can_view:
                     mock_can_view.return_value = False
@@ -3320,6 +3336,7 @@ class TestSkillAppRemainingExceptionMappings:
         mocker.patch.object(skill_app, "get_current_user_id", return_value=("user", "tenant"))
         service = MagicMock()
         service.get_skill.return_value = None
+        service.get_skill_visibility_metadata.return_value = None
         mocker.patch.object(skill_app, "SkillService", return_value=service)
 
         kwargs = {"skill_name": "missing", "authorization": "token"}
@@ -3374,6 +3391,23 @@ class TestSkillAppRemainingExceptionMappings:
 
         assert exc_info.value.status_code == 403
 
+
+
+def test_export_visible_skill_returns_an_attachment(mocker):
+    mocker.patch.object(skill_app, "get_current_user_id", return_value=("owner", "tenant"))
+    service = mocker.patch.object(skill_app, "SkillService").return_value
+    service.export_visible_skill.return_value = b"zip payload"
+    app = FastAPI()
+    app.include_router(skill_app.router)
+
+    response = TestClient(app).get("/skills/7/export")
+
+    assert response.status_code == 200
+    assert response.content == b"zip payload"
+    assert response.headers["content-type"] == "application/zip"
+    assert response.headers["content-disposition"] == 'attachment; filename="skill-7.zip"'
+    assert response.headers["cache-control"] == "no-store"
+    service.export_visible_skill.assert_called_once_with(7, "owner", "tenant")
 
 
 # ===== Security Audit Entries =====

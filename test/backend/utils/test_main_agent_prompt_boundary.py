@@ -13,8 +13,8 @@ def test_ut_be_fps_015_main_agent_backend_does_not_load_prompt_fragments():
         for relative in (
             "backend/management/services/agent/preparation/compiler.py",
             "backend/management/services/knowledge_base/scope.py",
-            "backend/management/services/agent/context.py",
-            "backend/management/services/agent/prompt.py",
+            "infrastructure/agent_context_inputs.py",
+            "infrastructure/agent_prompt_catalog.py",
         )
     }
     assert all("load_prompt(" not in source for source in sources.values())

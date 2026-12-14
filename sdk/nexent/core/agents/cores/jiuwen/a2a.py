@@ -35,9 +35,7 @@ class _ConfiguredA2AClient(A2AClient):
             url = url.rstrip("/").removesuffix("/message:send").removesuffix("/message:stream")
         self.card = AgentCard(
             name=info.name,
-            capabilities=AgentCapabilities(
-                streaming=((info.raw_card or {}).get("capabilities") or {}).get("streaming") is True,
-            ),
+            capabilities=AgentCapabilities(streaming=info.supports_streaming()),
             supported_interfaces=[AgentInterface(url=url, protocol_binding=protocol,
                                                  protocol_version=info.protocol_version)],
         )
@@ -51,11 +49,12 @@ class _ConfiguredA2AClient(A2AClient):
 
 
 class _RemoteResult:
-    def __init__(self):
+    def __init__(self, on_preview=None):
         self.task_id = None
         self.status = None
         self.artifacts = {}
         self.status_text = ""
+        self.on_preview = on_preview
 
     @staticmethod
     def _text(parts):
@@ -78,6 +77,8 @@ class _RemoteResult:
             artifact_id = update.artifact.artifact_id
             previous = self.artifacts.get(artifact_id, "") if update.append else ""
             self.artifacts[artifact_id] = previous + self._text(update.artifact.parts)
+            if self.on_preview is not None:
+                self.on_preview("".join(self.artifacts.values()))
         elif event.HasField("message"):
             self.status_text = self._text(event.message.parts)
         elif event.HasField("status_update"):
@@ -125,7 +126,7 @@ async def _model_io_slot(manager, deadline, cancel):
 
 
 async def invoke_native_a2a(info, task, *, scope, runtime_metadata, user_context, timeout, close_timeout,
-                           batch_slots=None, manager=None):
+                           batch_slots=None, manager=None, on_preview=None):
     """Run one authorized call and return text for the existing result envelope."""
     if info.get_protocol_type() not in {"JSONRPC", "HTTP+JSON"}:
         raise ValueError("Unsupported Jiuwen A2A HTTP transport")
@@ -149,7 +150,7 @@ async def invoke_native_a2a(info, task, *, scope, runtime_metadata, user_context
         request.message.metadata.update(context)
         headers = httpx.Headers(info.request_headers())
         headers["A2A-Version"] = info.protocol_version
-        result = _RemoteResult()
+        result = _RemoteResult(on_preview)
         async with AsyncExitStack() as owned:
             if batch_slots is not None or manager is not None:
                 try:

@@ -22,7 +22,6 @@ from nexent.core.concurrency import RunCancellationScope
 
 def test_session_worker_does_not_replace_recorded_connection_error_with_cleanup_error():
     owner = JiuwenMCPCollection(
-        authorized_tools=[],
         observe=lambda *_: None,
         manager=MagicMock(),
         server_parameters=[],
@@ -67,7 +66,6 @@ async def test_connection_diagnostic_survives_task_bound_cleanup(monkeypatch, cl
     client = MagicMock(connect=AsyncMock(side_effect=original), disconnect=AsyncMock(side_effect=cleanup_error))
     monkeypatch.setattr("nexent.core.agents.cores.jiuwen.mcp._ConfiguredNativeClient", lambda *_: client)
     owner = JiuwenMCPCollection(
-        authorized_tools=[],
         observe=lambda *_: None,
         manager=MagicMock(),
         server_parameters=[{"url": "http://fixture/mcp", "transport": "streamable-http"}],
@@ -75,10 +73,26 @@ async def test_connection_diagnostic_survives_task_bound_cleanup(monkeypatch, cl
         tool_timeout_seconds=3,
         close_timeout_seconds=1,
     )
-    with pytest.raises(type(cleanup_error)):
-        await owner._run_async_session()
-    assert owner._startup_error is not None
-    assert classify_mcp_failure(owner._startup_error)[0] == "auth_failed"
+    # The session worker owns the stack: the connect diagnostic reaches the
+    # waiting caller as MCPConnectionFailure, and a failing disconnect during
+    # the worker's own cleanup is logged instead of replacing the diagnostic.
+    with pytest.raises(MCPConnectionFailure):
+        await asyncio.wait_for(owner._ensure_session_coro("http://fixture/mcp"), timeout=2)
+    error = owner._connect_errors["http://fixture/mcp"]
+    assert isinstance(error, MCPConnectionFailure)
+    assert classify_mcp_failure(error)[0] == "auth_failed"
+    # The failed worker dropped itself so the next call retries the handshake.
+    assert owner._workers == {}
+    await _wait_for_disconnect(client)
+
+
+async def _wait_for_disconnect(client):
+    """The worker finishes its own cleanup right after releasing the waiter."""
+    for _ in range(200):
+        if client.disconnect.await_count:
+            return
+        await asyncio.sleep(0.01)
+    assert client.disconnect.await_count >= 1
 
 
 @pytest.mark.asyncio
@@ -132,21 +146,24 @@ async def test_native_transport_preserves_headers_factory_and_session(monkeypatc
 async def test_false_connect_result_records_timeout_and_disconnects_owner(monkeypatch):
     client = MagicMock(connect=AsyncMock(return_value=False), disconnect=AsyncMock())
     monkeypatch.setattr("nexent.core.agents.cores.jiuwen.mcp._ConfiguredNativeClient", lambda *_: client)
-    owner = JiuwenMCPCollection(
-        authorized_tools=[], observe=lambda *_: None, manager=MagicMock(),
+    owner = JiuwenMCPCollection(observe=lambda *_: None, manager=MagicMock(),
         server_parameters=[{"url": "http://fixture/mcp", "transport": "streamable-http"}],
         cancellation_scope=RunCancellationScope(), tool_timeout_seconds=3,
         connect_timeout_seconds=2, close_timeout_seconds=1,
     )
-    with pytest.raises(MCPConnectionFailure) as found:
-        await owner._run_async_session()
-    assert owner._startup_error is found.value
-    assert isinstance(found.value.__cause__, MCPConnectionTimeoutError)
-    assert classify_mcp_failure(found.value)[0] == "timeout"
+    # connect() returning False surfaces as a connection timeout to the
+    # waiting caller, and the worker still disconnects the half-open client.
+    with pytest.raises(MCPConnectionTimeoutError):
+        await asyncio.wait_for(owner._ensure_session_coro("http://fixture/mcp"), timeout=2)
+    error = owner._connect_errors["http://fixture/mcp"]
+    assert isinstance(error, MCPConnectionTimeoutError)
+    assert classify_mcp_failure(error)[0] == "timeout"
     client.connect.assert_awaited_once_with(timeout=2)
     client.list_tools.assert_not_called()
+    await _wait_for_disconnect(client)
     client.disconnect.assert_awaited_once_with(timeout=1)
     assert owner.tools == []
+    assert owner._workers == {}
 
 
 @pytest.mark.asyncio

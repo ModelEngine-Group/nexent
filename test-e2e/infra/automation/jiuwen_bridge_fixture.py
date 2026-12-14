@@ -80,7 +80,7 @@ def profile_for(url, protocol):
 
 
 @asynccontextmanager
-async def provider(scenario, protocol):
+async def provider(scenario, protocol, *, scheduled_proposal=None):
     """Real local HTTP/SSE, single event loop, no external credentials or threads."""
     state = {"requests": [], "server_errors": [], "first_fragment_no_tool": None, "tool_calls": []}
 
@@ -98,6 +98,16 @@ async def provider(scenario, protocol):
                 writer.write(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 await writer.drain()
                 return
+            if scenario.startswith("turn_metrics_") and first:
+                failure = json.dumps({
+                    "error": {"message": "Mock retry", "type": "server_error"},
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12,
+                              "prompt_tokens_details": {"cached_tokens": 0}},
+                }).encode()
+                writer.write(b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: "
+                             + str(len(failure)).encode() + b"\r\nConnection: close\r\n\r\n" + failure)
+                await writer.drain()
+                return
             if scenario == "auth":
                 payload = json.dumps({"error": {"message": "fixture authentication failure", "type": "auth"}}).encode()
                 writer.write(b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: "
@@ -107,7 +117,10 @@ async def provider(scenario, protocol):
             call = {"id": "provider-call-1", "type": "function", "function": {
                 "name": "add", "arguments": '{"a":2,"b":3}' if scenario != "bad_args" else '{"a":',
             }}
-            if scenario == "artifact":
+            if scenario.startswith("turn_metrics_"):
+                content = "<final_answer>done</final_answer>" if scenario.endswith("smolagents") else "done"
+                calls = []
+            elif scenario == "artifact":
                 content, calls = '<final_answer>\n<skill>\nExample <code>print(1)</code>\n</skill>\n<file path="scripts/example.py">\nprint(1)\n</file>\n<summary>\ndone\n</summary>\n</final_answer>', []
             elif scenario == "cancel":
                 content, calls = "PARTIAL_BEFORE_CANCEL", []
@@ -128,6 +141,27 @@ async def provider(scenario, protocol):
                     content = ('<completed_action_history read_only="true">MODEL_PRIVATE_HISTORY'
                                '{"tool":"add","arguments":{"a":2,"b":3}}</completed_action_history>'
                                '<final_answer>SPIKE_FINAL_RESULT_5</final_answer>')
+            if scenario == "portable" and not first:
+                answer = '{"total":5}'
+                content = f"<final_answer>{answer}</final_answer>" if protocol == "code" else answer
+            elif scenario == "portable_unauthorized":
+                call["function"]["name"] = "unapproved_tool"
+                content, calls = "", [call]
+            if scheduled_proposal is not None:
+                request, question = scheduled_proposal
+                if first and protocol == "native":
+                    call["function"].update(
+                        name="create_scheduled_task_proposal",
+                        arguments=json.dumps({"request_text": request}, ensure_ascii=False),
+                    )
+                    content, calls = "", [call]
+                elif first:
+                    content = (
+                        f"<code>\nresult = create_scheduled_task_proposal(request_text={request!r})\n"
+                        "print(result)\n</code>"
+                    )
+                else:
+                    content = f"<final_answer>{question}</final_answer>" if protocol == "code" else question
             if scenario == "creator" and first:
                 code = 'print(\'<nl2a>{"subtype":"requirement_clarification","agent_id":42,"questions":[]}</nl2a>\')'
                 content = "" if protocol == "native" else "<code>" + code + "</code>"
@@ -146,6 +180,11 @@ async def provider(scenario, protocol):
                 call = calls[0] if calls else call
             if scenario.startswith("clarify"):
                 questions = [{"id": "birth", "type": "text", "title": "Please provide your birth date", "required": True}]
+                if scenario == "clarify_text_options" and (
+                    first or "Remove options and allow_other from every question with type text." not in json.dumps(body)
+                ):
+                    questions[0]["allow_other"] = True
+                    questions[0]["options"] = [{"id": "unknown", "label": "Unknown"}]
                 if scenario == "clarify_workbench_text":
                     questions = [{"id": "workbench_creation_mode", "type": "single_choice", "title": "Create an Agent?",
                         "options": [{"id": "agent_create", "label": "Create"},
@@ -177,11 +216,14 @@ async def provider(scenario, protocol):
                 finish = "mystery_control"
             if body.get("stream"):
                 writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
+                usage = {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}
+                if scenario.startswith("turn_metrics_"):
+                    usage.update(prompt_cache_hit_tokens=2, prompt_cache_miss_tokens=1)
                 async def frame(delta, finish_reason=None):
                     value = {"id": "fixture-response", "object": "chat.completion.chunk", "model": body["model"],
                              "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}]}
-                    if scenario == "duplicate_usage" and finish_reason:
-                        value["usage"] = {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}
+                    if (scenario == "duplicate_usage" or scenario.startswith("turn_metrics_")) and finish_reason:
+                        value["usage"] = usage
                     writer.write(("data: " + json.dumps(value) + "\n\n").encode())
                     await writer.drain()
                 if calls:
@@ -217,8 +259,8 @@ async def provider(scenario, protocol):
                         return
                     await frame({"content": content[half:]})
                 await frame({}, finish)
-                if scenario == "duplicate_usage":
-                    value = {"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}}
+                if scenario == "duplicate_usage" or scenario.startswith("turn_metrics_"):
+                    value = {"choices": [], "usage": usage}
                     writer.write(("data: " + json.dumps(value) + "\n\n").encode())
                 writer.write(b"data: [DONE]\n\n")
                 await writer.drain()

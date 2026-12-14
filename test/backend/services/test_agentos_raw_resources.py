@@ -12,6 +12,7 @@ from contracts.agent import AgentRequest
 from contracts.agentos import CompatibilityConversationRun, PreparedEphemeralRun
 from contracts.knowledge import ResolvedKnowledgeScope
 from contracts.tool import ToolParamsRequest
+from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent import runtime_client, workbench
 from management.services.agent.preparation import evaluation_snapshot
 from management.services.model import run_controls
@@ -40,7 +41,7 @@ async def test_debug_exports_authorized_scope_and_mount_plan(preparation, mocker
         )
         mocker.patch.object(run_controls, "validate_agent_model_selection")
         mocker.patch.object(run_controls, "preflight_agent_turn_controls")
-        resolve = mocker.patch.object(workbench, "resolve_workbench_config", return_value=(request.workbench, plan))
+        resolve = mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(request.workbench, plan))
         authorize = mocker.patch.object(workbench, "resolve_workbench_knowledge", return_value=(knowledge, tools))
     else:
         authorize = mocker.patch.object(
@@ -61,7 +62,7 @@ async def test_debug_exports_authorized_scope_and_mount_plan(preparation, mocker
         assert scope.plan is plan and scope.config is request.workbench
         assert scope.knowledge is knowledge and scope.knowledge_tools == tools
         assert result.workbench is request.workbench
-        resolve.assert_called_once_with(request.workbench, tenant_id="tenant", is_debug=True, user_id="user")
+        resolve.assert_called_once_with(request.workbench, ServicePrincipal("user", "tenant"), is_debug=True)
         authorize.assert_called_once()
         assert authorize.call_args.args[0:2] == (request.workbench, plan)
         assert authorize.call_args.args[-2:] == ("user", "tenant")

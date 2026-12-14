@@ -1,0 +1,56 @@
+{
+  "schema_version": "1.0",
+  "change": {
+    "change_id": "SYSTEM-CONFIGURATION-ENV-IMPORT-CHANGE-20261209",
+    "change_type": "requirement",
+    "requirement_id": "SYSTEM-CONFIGURATION-ENV-IMPORT-20261209",
+    "title": "Import environment-changed managed values during upgrade",
+    "description": "Add a one-time upgrade import that runs before the SQL seed and writes the environment value of every managed key in the maintained batch list, falling back to the built-in default, with page-value precedence and timestamp-based per-key idempotency.",
+    "affected_features": {
+      "added": [],
+      "modified": ["SYSTEM-CONFIGURATION"],
+      "retired": [],
+      "existing": []
+    },
+    "affected_cases": {
+      "existing": [],
+      "added": ["SYS-CONFIG-ENV-IMPORT-D3-001"],
+      "modified": [],
+      "retired": []
+    },
+    "traditional_ut": {
+      "decision": "add",
+      "behaviors": [
+        "The maintained batch key list is exactly the managed catalog and excludes retired and non-scalar keys",
+        "The import creates the schema and table before reading rows, using the historical seed DDL verbatim",
+        "An explicitly set environment value is written while the row is still an untouched seed row",
+        "An unset, blank or whitespace-only environment definition writes the built-in default",
+        "An invalid environment value falls back to the built-in default for its own key only",
+        "An invalid value is logged by key without echoing the raw environment value",
+        "A value already changed in the page is never overwritten by the environment",
+        "A page save that restored the default still wins because the row records a later update time",
+        "An operator id of system cannot forge the seed, and an operator-owned row with untouched timestamps is not importable",
+        "An empty updater is still a seeded row",
+        "A page-owned key is never read from the environment, so its invalid value produces no warning",
+        "Writing bumps update_time past create_time, which is the whole idempotency marker, and never changes create_time",
+        "A second run writes nothing and a later environment edit is ignored",
+        "A key the table does not hold yet is inserted, while a soft-deleted key is never resurrected",
+        "Only the batch list is selected, so out-of-catalog and non-scalar keys are untouched",
+        "The import command waits for a database that is not ready yet and gives up at its own timeout",
+        "The import command runs under a wall-clock deadline that covers the readiness wait and leaves immediately when it expires",
+        "The launcher runs the import before the SQL migrations and still runs them and starts the service when the import fails",
+        "The catalog validates a single managed value with the same rules as a whole snapshot",
+        "Boolean values follow the historical environment semantics: only case-insensitive true is true and a legacy spelling never rejects the batch",
+        "No migration file or extra column is added for the environment import"
+      ],
+      "reason": "Existing configuration UT do not cover the upgrade import, the batch key list, the timestamp marker or page-value precedence; no duplicate D1 is added.",
+      "test_selectors": [
+        "test/backend/configuration/test_catalog.py",
+        "test/backend/configuration/test_env_import.py",
+        "test/backend/configuration/test_env_import_command.py",
+        "test/backend/configuration/test_migration.py",
+        "test/backend/deploy/test_ops_monitoring_bootstrap.py"
+      ]
+    }
+  }
+}

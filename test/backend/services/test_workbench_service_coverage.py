@@ -428,7 +428,7 @@ def test_portable_workbench_keeps_tools_required_by_mounted_skills(monkeypatch):
         root_skills=(SimpleNamespace(tool_ids=(19,)),),
     )
     monkeypatch.setattr(workbench_service, "ENABLE_AGENT_WORKBENCH", True)
-    monkeypatch.setattr(workbench_service, "resolve_workbench_config", lambda *_args, **_kwargs: (config, plan))
+    monkeypatch.setattr(workbench_service, "resolve_runtime_workbench_plan", lambda *_args, **_kwargs: (config, plan))
 
     result = workbench_service.prepare_portable_workbench(request, None, "actor", "tenant")
 

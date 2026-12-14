@@ -8,7 +8,7 @@
 
 ```text
 nexent/
-├── frontend/          # Web 应用（Next.js + TypeScript）
+├── frontend/          # Web 应用（React、TypeScript 和 Vite）
 ├── backend/           # Gateway、Management、Runtime 与 Ops 服务（FastAPI + Python）
 ├── sdk/nexent/        # 智能体运行框架与数据处理能力
 ├── infrastructure/    # 共享技术适配
@@ -57,7 +57,7 @@ flowchart LR
 
 ### 前端技术栈
 
-- **框架**：Next.js 16（App Router）
+- **构建与路由** — Vite 构建静态应用，React Router 在浏览器中处理页面导航。
 - **语言**：TypeScript
 - **界面**：React、Tailwind CSS、Ant Design
 - **对话界面**：Assistant UI

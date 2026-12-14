@@ -153,7 +153,7 @@ async def test_save_optimistic_conflict_is_not_reported_as_success(mocker):
     dispatch = mocker.patch.object(prompts, "run_blocking", new=AsyncMock(return_value=0))
     with pytest.raises(ResourceStateError, match="prompt_revision_conflict"):
         await prompts._save(scope, {"prompt": "Original"}, "New")
-    assert dispatch.call_args.kwargs["expected_fields"] == {"prompt": "Original"}
+    assert dispatch.call_args.kwargs["expected"] == "Original"
 
 
 @pytest.mark.asyncio

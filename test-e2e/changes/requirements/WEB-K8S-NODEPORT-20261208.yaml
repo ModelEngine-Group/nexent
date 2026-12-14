@@ -1,0 +1,27 @@
+schema_version: '1.0'
+change:
+  change_id: WEB-K8S-NODEPORT-20261208
+  change_type: requirement
+  requirement_id: WEB-K8S-NODEPORT-20261208
+  title: Kubernetes 通过节点端口 30000 访问 Web
+  description: 开发和生产部署默认使用 NodePort 30000。Web Service、Pod 和探针仍使用 3000。节点入口支持同源会话刷新以及所选的 HTTP 或 HTTPS。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-173]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [DEPLOY-WEB-STATIC-D5-001, WEB-STATIC-ENTRY-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: Helm 渲染验证端口映射和探针。Gateway 测试验证同源刷新以及跨端口拒绝。
+    behaviors:
+    - 两种端口策略都通过节点的 30000 访问前端，探针和工作负载使用 3000。
+    - HTTP 和 HTTPS 均按浏览器的实际主机和端口校验刷新请求。
+    test_selectors:
+    - test/backend/gateway/test_browser_session.py::test_browser_refresh_requires_the_same_web_entry_port
+  notes: Helm 端口和探针由 test/deploy/test_k8s_helm.py::test_web_exposes_one_port_and_matching_probes 校验。D5 通过单节点离线测试机的节点端口验证服务、证书与协议切换。D3 使用测试配置中的公开地址验证页面及浏览器会话。

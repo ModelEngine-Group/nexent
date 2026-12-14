@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from management.services.agent import nl2agent as service
-from services import nl2agent_resource_flow as flow
+from infrastructure import nl2agent_resource_flow as shared_flow
+from services import nl2agent_resource_flow as management_flow
 from services.nl2agent_state_service import ResourceScope, ResourceStateError
 
 
@@ -79,19 +80,19 @@ async def test_cached_batch_is_reauthorized_before_disclosure(mocker):
              "batch": {"id": "b1", "requirements": ["r1"]}}
     mocker.patch.object(service, "_load_installed_resource_catalog", return_value=[])
     with pytest.raises(ResourceStateError, match="resource_evidence_changed"):
-        await flow._authorized_batch_result(scope, state)
+        await management_flow._authorized_batch_result(scope, state)
 
 
 async def test_cached_batch_rejects_changed_alias_or_capability_text(mocker):
-    from services import nl2agent_semantic_retrieval as semantic
+    from infrastructure import nl2agent_semantic_retrieval as semantic
     scope = ResourceScope("tenant", "a", 1, "c", "r")
     resource = {"candidate_ref": "tool:1", "resource_type": "tool", "source": "LOCAL_TOOL",
                 "name": "search", "description": "Search", "installed": True, "descriptions": ["Old capability"]}
-    candidate = flow._candidate(resource, .8)
+    candidate = shared_flow._candidate(resource, .8)
     state = {"requirements": {"r1": {"query": "search", "installed": [candidate], "installable": [],
         "resource_revisions": {"tool:1": semantic.resource_revision(resource)}}},
         "batch": {"id": "b1", "requirements": ["r1"]}}
     mocker.patch.object(service, "_load_installed_resource_catalog",
                       return_value=[{**resource, "descriptions": ["Changed capability"]}])
     with pytest.raises(ResourceStateError, match="resource_evidence_changed"):
-        await flow._authorized_batch_result(scope, state)
+        await management_flow._authorized_batch_result(scope, state)

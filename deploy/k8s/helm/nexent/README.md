@@ -102,7 +102,11 @@ Environment precedence, from lowest to highest, is the existing ConfigMap, `.env
 
 Application Secret values are rendered after credentials are finalized and written atomically with mode `0600`. The chart exposes `nexent-common.envFiles.rootData` and `monitoringData` as Base64-encoded string mappings; both default to `{}` so direct Helm rendering works without generated env files. Editing `.env` takes effect on the next deployment, when the environment checksum replaces backend Pods. Fresh Secret maps also remove deleted variables. Generated values contain sensitive configuration and must stay outside Git and shared logs.
 
-Ordinary backend configuration is injected through these file Secrets instead of being copied field by field into generated common values. The common ConfigMap and Chart values remain the fallback for omitted keys and direct Helm use. The runtime renderer retains timezone and Web's Northbound URL/upload limit, plus Redis URL and part-processor count because they also supply the runtime-state Redis fallback and derived worker concurrency. Deployment overrides, finalized credentials and infrastructure configuration keep their dedicated rendering paths.
+Ordinary backend configuration is injected through the file Secrets. The common ConfigMap and chart values supply defaults for omitted keys and direct Helm installs. The runtime renderer also sets the timezone, the Web share URLs, the browser cookie setting, and Management's upload limit. Redis URL and part-processor count also supply the runtime-state Redis fallback and derived worker concurrency.
+
+Gateway issues browser session cookies. The application chart setting `nexent-web.config.authCookieSecure` defaults to `true`. For a plain HTTP installation, set `NEXENT_AUTH_COOKIE_SECURE=false` in `deploy/env/.env`, as in the example file. Web HTTPS and an explicit HTTPS public origin always enable Secure cookies. If an ingress terminates TLS, set `NEXENT_WEB_PUBLIC_ORIGIN` to the external HTTPS origin, or use `global.webPublicOrigin` with direct Helm.
+
+Web uses `SHARE_BASE_URL` for conversation share links, then falls back to `NEXT_PUBLIC_SHARE_BASE_URL` and the current browser origin. For direct Helm installs, use `nexent-web.config.shareBaseUrl` and `nexent-web.config.nextPublicShareBaseUrl`.
 
 New deployments default to `dynamic`. The charts create PVCs and let Kubernetes select the default StorageClass when no class is specified. An explicit `--persistence-mode` takes precedence over the saved mode in `deploy/k8s/deploy.options`; without either, the built-in default applies. When using Helm directly to upgrade an existing release with local storage, carry its storage overrides forward.
 
@@ -110,9 +114,11 @@ When `--persistence-mode local` is used, Nexent renders static PVs with `hostPat
 
 Config, Runtime, and MCP share the `nexent-ssh-keys` PVC at `/opt/ssh-keys`, mounted read-only. Their init containers and the bootstrap Job use the same mount. In local mode the host directory defaults to `/var/lib/nexent-data/nexent-ssh-keys`. In `existing` mode, provision a shared filesystem PVC and set `global.sharedStorage.sshKeys.existingClaim` or use `--existing-claim-prefix` with the deployment script.
 
-Config, Runtime, and Northbound use `/health/live` startup probes, while Web probes `/`, before their liveness and readiness probes become active. Each service waits 30 seconds before its first startup check; the following probe budget is five minutes (`periodSeconds: 5`, `failureThreshold: 60`) so cold starts and Python imports do not trigger a premature liveness restart. Operators can override each delay independently, for example with `--set nexent-runtime.probes.startup.initialDelaySeconds=60`.
+Config, Runtime, and Northbound use `/health/live` startup probes, while Web probes `/healthz` on port 3000 using its configured protocol. Each service waits 30 seconds before its first startup check; the following probe budget is five minutes (`periodSeconds: 5`, `failureThreshold: 60`) so cold starts and Python imports do not trigger a premature liveness restart. Operators can override each delay independently, for example with `--set nexent-runtime.probes.startup.initialDelaySeconds=60`.
 
-Config and Data Process remain single-replica workloads. Runtime also defaults to one replica and retains the Kubernetes `Recreate` strategy. Web keeps its existing scaling controls, but project-configuration write consistency is supported only for the default single replica.
+Config and Data Process remain single-replica workloads. Runtime defaults to one replica and uses `Recreate`.
+
+Set `nexent-web.replicaCount` to run multiple Web Pods with the same image and configuration (default `1`). Web uses `Recreate` for Pod template updates. Schedule downtime until the new Pods are ready. During a protocol or image change, the Service serves one protocol and one version of the bundled assets at a time. Each Pod rotates its own files under `web/<Pod UID>/` on the logs PVC. Cross-node replicas require a filesystem that supports concurrent writes from those nodes. See the [Kubernetes log paths](../../../../doc/docs/en/quick-start/kubernetes-installation.md#view-logs).
 
 ### Kubernetes SYSTEM Sandbox
 
@@ -256,8 +262,8 @@ The deployment script uses Bash TUI menus when running interactively. It first s
 
 | Policy | Kubernetes behavior |
 |--------|---------------------|
-| `development` | Uses NodePort for Web and selected debug/internal services |
-| `production` | Keeps internal services as ClusterIP and exposes the Web and northbound entrypoints |
+| `development` | Publishes Web on NodePort 30000 and exposes selected debug services through NodePorts |
+| `production` | Publishes Web on NodePort 30000, exposes the northbound entrypoint and keeps internal services as ClusterIP |
 
 ## Deployment Workflow
 
@@ -314,10 +320,21 @@ After successful deployment:
 
 | Service | Default Address |
 |---------|-----------------|
-| Web Application | http://localhost:30000 |
+| Web Application | `http://<node-ip>:30000` |
 | SSH Terminal | localhost:30022 (if enabled) |
 | Langfuse | http://localhost:30001 |
 | Phoenix | http://localhost:30006 |
+
+### Web protocol
+
+The default Web Service forwards NodePort 30000 to Nginx on port 3000. Select HTTP with `--https-mode disabled`, or HTTPS in Nginx with `--https-mode self-signed` or `--https-mode custom`. For HTTPS, open `https://<hostname-on-certificate>:30000`. Configure public OAuth/CAS callbacks and share links with the same scheme, hostname and external port as the browser URL. Set `NEXT_PUBLIC_BASE_PATH` at deployment, or set `global.webBasePath` directly in Helm. Use the root (`/` or empty) or a subpath such as `/team_1/web-v2~x`. Each slash-delimited segment accepts only ASCII letters, digits, underscores, hyphens, and tildes.
+
+Run the following commands to find a reachable node IP and check the Web service port mapping, `3000:30000/TCP`. To use a private Service or an external TCP load balancer instead, set `nexent-web.services.web.type` to `ClusterIP` or `LoadBalancer`. Both use Service port 3000. A load balancer that requires backend NodePorts can enable `nexent-web.services.web.allocateLoadBalancerNodePorts`. Switching the Web protocol disconnects existing streams.
+
+```shell
+kubectl get nodes -o wide
+kubectl get service nexent-web -n nexent
+```
 
 ## Data Persistence
 
@@ -331,7 +348,7 @@ The following local PersistentVolumes can preserve data:
 
 - `nexent-workspace-pv` - Shared user workspace mounted at `/mnt/nexent`
 - `nexent-skills-pv` - Shared skills data mounted at `/mnt/nexent-data/skills`
-- `nexent-project-config-pv` - Web names, localized customization, and logos mounted at `/mnt/nexent-data/project-config`
+- `nexent-project-config-pv` - Brand names, localized customization, and logos mounted by Management at `/mnt/nexent-data/project-config`
 - `nexent-ssh-keys-pv` - Shared SSH key files mounted read-only at `/opt/ssh-keys`
 - `nexent-elasticsearch-pv` - Search index data
 - `nexent-postgresql-pv` - Relational database data
@@ -461,7 +478,7 @@ helm upgrade --install nexent nexent \
 | `global.sharedStorage.sshKeys.size` | Shared SSH key PVC size | `1Gi` |
 | `global.sharedStorage.sshKeys.localPath` | Host path for the SSH key directory in local mode | `/var/lib/nexent-data/nexent-ssh-keys` |
 | `global.sharedStorage.sshKeys.existingClaim` | Existing SSH key PVC in existing-storage mode | `nexent-ssh-keys` |
-| `nexent-web.config.fileUploadSizeLimit` | File upload limit synchronized into persisted locale configuration at Web startup | `10` |
+| `nexent-config.config.fileUploadSizeLimit` | File upload limit used by Management for the persisted project configuration | `10` |
 | `deploymentVersion` | Deployment version | `speed` |
 
 #### Images

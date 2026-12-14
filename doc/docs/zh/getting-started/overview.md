@@ -64,7 +64,7 @@ Nexent 将配置管理、智能体运行、MCP、北向接口、数据处理和 
 
 ### 🌐 分层架构设计
 
-- **前端层** — Next.js + React + TypeScript 构建的现代化用户界面
+- **前端层** — 使用 React 和 TypeScript 开发界面，由 Vite 构建、Nginx 提供静态资源
 - **API 服务层** — 基于 FastAPI 提供配置、运行时、MCP、北向接口和数据处理 API
 - **业务逻辑层** — 负责智能体、会话、知识库、模型、记忆、权限和资源仓库管理
 - **数据层** — 使用 PostgreSQL、Elasticsearch、Redis 和 MinIO 保存不同类型的数据

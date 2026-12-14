@@ -6,6 +6,9 @@ import {
 } from "@/services/agentMonitoringService";
 import type { AgentMonitoringSelection } from "@/types/agentMonitoring";
 
+export const agentMonitoringStatusKey = (userId: string, userTenant: string) =>
+  ["agentMonitoringStatuses", userId, userTenant] as const;
+
 export function useAgentMonitoring(
   userId: string,
   userTenant: string,
@@ -29,6 +32,12 @@ export function useAgentMonitoring(
     trends,
     fetching,
     queryKey,
-    refresh: () => queryClient.refetchQueries({ queryKey, type: "active" }),
+    refresh: () =>
+      Promise.all([
+        queryClient.refetchQueries({ queryKey, type: "active" }),
+        queryClient.invalidateQueries({
+          queryKey: agentMonitoringStatusKey(userId, userTenant),
+        }),
+      ]),
   };
 }

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Read SDK-owned prompt resources by their language and purpose."""
 
 import re
@@ -22,7 +24,7 @@ def load_prompt(language: str, relative_path: str) -> dict[str, Any]:
     if not all(_RESOURCE_SEGMENT.fullmatch(segment) for segment in segments):
         raise ValueError("Prompt path must be a safe relative YAML path")
 
-    resource_name = f"{language}/{'/'.join(segments)}.yaml"
+    resource_name = f"{language}/{path_without_suffix}.yaml"
     resource = files(__package__).joinpath(resource_name)
     with resource.open("r", encoding="utf-8") as stream:
         prompt = yaml.safe_load(stream)

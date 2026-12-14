@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "case_id": "CHAT-TURN-METRICS-D2-001",
+  "implementations": [
+    {
+      "framework": "pytest",
+      "file": "test_contract.py",
+      "selector": "test_turn_metrics_public_history_and_replay"
+    }
+  ],
+  "timeout_seconds": 300,
+  "acceptance_bindings": {
+    "AC-01": [
+      "test_turn_metrics_public_history_and_replay"
+    ]
+  },
+  "preparation": {
+    "families": [],
+    "anchors": false,
+    "special_assets": false,
+    "d4_groups": []
+  },
+  "notes": "Self-contained controlled provider, isolated persisted conversation, or browser fixtures depending on the case."
+}

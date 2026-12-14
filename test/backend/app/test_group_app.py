@@ -89,7 +89,43 @@ class TestGroupCreation:
                 tenant_id="tenant-123",
                 group_name="Test Group",
                 group_description="Test Description",
-                user_id="user-123"
+                user_id="user-123",
+                parent_group_id=None,
+                user_ids=None
+            )
+
+    def test_create_group_passes_parent_and_members(self):
+        """Test that parent_group_id and user_ids reach the service layer"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.create_group') as mock_create_group:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_create_group.return_value = {
+                "group_id": 9, "group_name": "Child", "group_description": None,
+                "parent_group_id": 5, "group_path": "/5/9/",
+            }
+
+            response = client.post(
+                "/groups",
+                json={
+                    "tenant_id": "tenant-123",
+                    "group_name": "Child",
+                    "parent_group_id": 5,
+                    "user_ids": ["user-1", "user-2"],
+                },
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.CREATED
+            assert response.json()["data"]["parent_group_id"] == 5
+            assert response.json()["data"]["group_path"] == "/5/9/"
+            mock_create_group.assert_called_once_with(
+                tenant_id="tenant-123",
+                group_name="Child",
+                group_description=None,
+                user_id="user-123",
+                parent_group_id=5,
+                user_ids=["user-1", "user-2"]
             )
 
     def test_create_group_unauthorized(self):
@@ -128,6 +164,26 @@ class TestGroupCreation:
             assert response.status_code == HTTPStatus.BAD_REQUEST
             data = response.json()
             assert "Group name already exists" in data["detail"]
+
+    def test_create_group_parent_not_found_returns_404(self):
+        """Regression: a missing parent group must map to 404, not 500"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.create_group') as mock_create_group:
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_create_group.side_effect = NotFoundException("Parent group 999 not found")
+
+            response = client.post(
+                "/groups",
+                json={
+                    "tenant_id": "tenant-123",
+                    "group_name": "Child Group",
+                    "parent_group_id": 999,
+                },
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.NOT_FOUND
+            assert "Parent group 999 not found" in response.json()["detail"]
 
     def test_create_group_limit_returns_standard_429_payload(self):
         with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
@@ -500,6 +556,84 @@ class TestGroupListing:
             assert data["detail"] == "Failed to retrieve groups"
 
 
+class TestGroupTree:
+    """Test group tree endpoint"""
+
+    def test_get_group_tree_success(self):
+        """Test successful tree retrieval returns flat rows with hierarchy fields"""
+        mock_rows = [
+            {"group_id": 1, "group_name": "Root", "group_description": None,
+             "parent_group_id": None, "group_path": "/1/", "user_count": 2},
+            {"group_id": 5, "group_name": "Child", "group_description": "d",
+             "parent_group_id": 1, "group_path": "/1/5/", "user_count": 0},
+        ]
+        with patch('management.api.identity.group.get_tenant_info') as mock_get_tenant, \
+             patch('management.api.identity.group.get_group_tree') as mock_get_tree:
+            mock_get_tenant.return_value = {"tenant_id": "tenant-123"}
+            mock_get_tree.return_value = mock_rows
+
+            response = client.post("/groups/tree", json={"tenant_id": "tenant-123"})
+
+            assert response.status_code == HTTPStatus.OK
+            data = response.json()
+            assert data["message"] == "Group tree retrieved successfully"
+            assert data["data"] == mock_rows
+            assert data["total"] == 2
+            mock_get_tree.assert_called_once_with("tenant-123")
+
+    def test_get_group_tree_requires_tenant_id(self):
+        """Test tree request without tenant_id is rejected by validation"""
+        response = client.post("/groups/tree", json={})
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+    def test_get_group_tree_tenant_not_found(self):
+        """Test tree retrieval when tenant doesn't exist"""
+        with patch('management.api.identity.group.get_tenant_info') as mock_get_tenant:
+            mock_get_tenant.side_effect = NotFoundException("Tenant not found")
+
+            response = client.post("/groups/tree", json={"tenant_id": "invalid-tenant"})
+
+            assert response.status_code == HTTPStatus.NOT_FOUND
+            assert "Tenant not found" in response.json()["detail"]
+
+    def test_get_group_tree_unexpected_error(self):
+        """Test tree retrieval with unexpected error"""
+        with patch('management.api.identity.group.get_tenant_info') as mock_get_tenant, \
+             patch('management.api.identity.group.get_group_tree') as mock_get_tree:
+            mock_get_tenant.return_value = {"tenant_id": "tenant-123"}
+            mock_get_tree.side_effect = Exception("Database error")
+
+            response = client.post("/groups/tree", json={"tenant_id": "tenant-123"})
+
+            assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+            assert response.json()["detail"] == "Failed to retrieve group tree"
+
+    def test_get_group_tree_any_role_same_tenant(self):
+        """Test a non-admin role can read the tree of its own tenant"""
+        app.dependency_overrides[authenticate] = lambda: CurrentUser("user-1", "tenant-123", "USER")
+        try:
+            with patch('management.api.identity.group.get_tenant_info') as mock_get_tenant, \
+                 patch('management.api.identity.group.get_group_tree') as mock_get_tree:
+                mock_get_tenant.return_value = {"tenant_id": "tenant-123"}
+                mock_get_tree.return_value = []
+
+                response = client.post("/groups/tree", json={"tenant_id": "tenant-123"})
+
+                assert response.status_code == HTTPStatus.OK
+                assert response.json()["total"] == 0
+        finally:
+            app.dependency_overrides[authenticate] = lambda: CurrentUser("actor", "platform", "SU")
+
+    def test_get_group_tree_cross_tenant_forbidden_for_non_su(self):
+        """Test a non-SU caller cannot read another tenant's tree"""
+        app.dependency_overrides[authenticate] = lambda: CurrentUser("user-1", "tenant-123", "ADMIN")
+        try:
+            response = client.post("/groups/tree", json={"tenant_id": "other-tenant"})
+            assert response.status_code == HTTPStatus.FORBIDDEN
+        finally:
+            app.dependency_overrides[authenticate] = lambda: CurrentUser("actor", "platform", "SU")
+
+
 class TestGroupUpdate:
     """Test group update endpoint"""
 
@@ -593,6 +727,158 @@ class TestGroupUpdate:
         assert 'details={"group_id":7,"updated_fields":["group_name"]}' in messages[0]
 
 
+class TestGroupMove:
+    """Test group move endpoint"""
+
+    def test_move_group_success(self):
+        """Test successful move returns the move result"""
+        mock_result = {"group_id": 7, "parent_group_id": 5, "group_path": "/5/7/", "updated_count": 3}
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.move_group') as mock_move:
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_move.return_value = mock_result
+
+            response = client.put(
+                "/groups/7/parent", json={"parent_group_id": 5}, headers={"Authorization": "Bearer token"}
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            data = response.json()
+            assert data["message"] == "Group moved successfully"
+            assert data["data"] == mock_result
+            mock_move.assert_called_once_with(group_id=7, new_parent_id=5, user_id="user-123")
+
+    def test_move_group_to_top_level_with_explicit_null(self):
+        """Test explicit null parent moves the group to top level"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.move_group') as mock_move:
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_move.return_value = {"group_id": 7, "parent_group_id": None, "group_path": "/7/", "updated_count": 1}
+
+            response = client.put(
+                "/groups/7/parent", json={"parent_group_id": None}, headers={"Authorization": "Bearer token"}
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            mock_move.assert_called_once_with(group_id=7, new_parent_id=None, user_id="user-123")
+
+    def test_move_group_requires_parent_field(self):
+        """Test the parent_group_id field is required (missing differs from null)"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user:
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            response = client.put("/groups/7/parent", json={}, headers={"Authorization": "Bearer token"})
+            assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+    def test_move_group_unauthorized(self):
+        """Test move with invalid token"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user:
+            mock_get_user.side_effect = UnauthorizedError("Invalid token")
+
+            response = client.put(
+                "/groups/7/parent", json={"parent_group_id": 5}, headers={"Authorization": "Bearer invalid"}
+            )
+
+            assert response.status_code == HTTPStatus.UNAUTHORIZED
+            assert "Invalid token" in response.json()["detail"]
+
+    def test_move_group_service_unauthorized(self):
+        """Test move rejected for a non-admin role by the service layer"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.move_group') as mock_move:
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_move.side_effect = UnauthorizedError("User role ('USER',) not authorized to move groups")
+
+            response = client.put(
+                "/groups/7/parent", json={"parent_group_id": 5}, headers={"Authorization": "Bearer token"}
+            )
+
+            assert response.status_code == HTTPStatus.UNAUTHORIZED
+
+    def test_move_group_not_found(self):
+        """Test move when group or new parent doesn't exist"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.move_group') as mock_move:
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_move.side_effect = NotFoundException("Parent group 999 not found")
+
+            response = client.put(
+                "/groups/7/parent", json={"parent_group_id": 999}, headers={"Authorization": "Bearer token"}
+            )
+
+            assert response.status_code == HTTPStatus.NOT_FOUND
+            assert "Parent group 999 not found" in response.json()["detail"]
+
+    def test_move_group_validation_error(self):
+        """Test move rejected by a hierarchy rule"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.move_group') as mock_move:
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_move.side_effect = ValidationError("Cannot move a group under itself or its descendants")
+
+            response = client.put(
+                "/groups/7/parent", json={"parent_group_id": 7}, headers={"Authorization": "Bearer token"}
+            )
+
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            assert "Cannot move a group under itself or its descendants" in response.json()["detail"]
+
+    def test_move_group_rejected_with_payload(self):
+        """Test a structured move rejection is returned as the JSON body, like single delete"""
+        payload = {
+            "reason": "SIBLING_NAME_DUPLICATE",
+            "message": "Group name 'G' already exists under this parent",
+        }
+        error = ValidationError(payload["message"])
+        error.payload = payload
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.move_group') as mock_move:
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_move.side_effect = error
+
+            response = client.put(
+                "/groups/7/parent", json={"parent_group_id": 5}, headers={"Authorization": "Bearer token"}
+            )
+
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            assert response.json() == payload
+
+    def test_move_group_unexpected_error(self):
+        """Test move with unexpected error"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.move_group') as mock_move:
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_move.side_effect = Exception("Database connection failed")
+
+            response = client.put(
+                "/groups/7/parent", json={"parent_group_id": 5}, headers={"Authorization": "Bearer token"}
+            )
+
+            assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+            assert response.json()["detail"] == "Failed to move group"
+
+    def test_move_success_records_audit_entry(self, caplog):
+        """Test successful move records a security audit entry"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.move_group') as mock_move:
+            mock_get_user.return_value = ("admin-1", "tenant-1")
+            mock_move.return_value = {"group_id": 7, "parent_group_id": 5, "group_path": "/5/7/", "updated_count": 2}
+
+            with caplog.at_level(logging.INFO, logger="audit.security"):
+                response = client.put(
+                    "/groups/7/parent",
+                    headers={"Authorization": "Bearer token"},
+                    json={"parent_group_id": 5},
+                )
+
+        assert response.status_code == HTTPStatus.OK
+        messages = [record.getMessage() for record in caplog.records if record.name == "audit.security"]
+        assert len(messages) == 1
+        assert "event=group_move" in messages[0]
+        assert "result=success" in messages[0]
+        assert "user_id=admin-1" in messages[0]
+        assert 'details={"group_id":7,"parent_group_id":5}' in messages[0]
+
+
 class TestGroupDeletion:
     """Test group deletion endpoint"""
 
@@ -638,6 +924,41 @@ class TestGroupDeletion:
             assert response.status_code == HTTPStatus.BAD_REQUEST
             data = response.json()
             assert "Cannot delete group with active members" in data["detail"]
+
+    def test_delete_group_rejected_with_children_payload(self):
+        """Test structured HAS_CHILDREN rejection is returned as the JSON body"""
+        payload = {"reason": "HAS_CHILDREN", "message": "Delete or move child groups first"}
+        error = ValidationError(payload["message"])
+        error.payload = payload
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.delete_group') as mock_delete_group:
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_delete_group.side_effect = error
+
+            response = client.delete("/groups/1", headers={"Authorization": "Bearer token"})
+
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            assert response.json() == payload
+
+    def test_delete_group_rejected_with_members_payload(self):
+        """Test structured HAS_MEMBERS rejection carries count and display names"""
+        payload = {
+            "reason": "HAS_MEMBERS",
+            "member_count": 3,
+            "member_names": ["Zhang Wei", "Li Na", "Wang Fang"],
+            "message": "Group still has 3 members: Zhang Wei, Li Na, Wang Fang. Remove them first",
+        }
+        error = ValidationError(payload["message"])
+        error.payload = payload
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.delete_group') as mock_delete_group:
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_delete_group.side_effect = error
+
+            response = client.delete("/groups/1", headers={"Authorization": "Bearer token"})
+
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            assert response.json() == payload
 
 
     def test_delete_success_records_audit_entry(self, caplog):
@@ -1121,3 +1442,283 @@ class TestDefaultGroupManagement:
         assert "result=success" in messages[0]
         assert "user_id=admin-1" in messages[0]
         assert 'details={"tenant_id":"tenant-1","default_group_id":7}' in messages[0]
+
+
+class TestGroupBatchDelete:
+    """Test the cascade batch delete endpoint"""
+
+    def test_batch_delete_groups_success(self):
+        """Cascade delete returns every removed group and the unbound member count"""
+        result = {
+            "deleted_group_ids": [5, 6, 7],
+            "deleted_count": 3,
+            "unbound_member_count": 4,
+            "requested_count": 1,
+        }
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.return_value = result
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [5]},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            data = response.json()
+            assert data["message"] == "Groups deleted successfully"
+            assert data["data"] == result
+            mock_batch_delete.assert_called_once_with(group_ids=[5], user_id="user-123")
+
+    def test_batch_delete_groups_rejects_empty_selection(self):
+        """An empty group_ids list fails schema validation before reaching the service"""
+        response = client.post(
+            "/groups/batch/delete",
+            json={"group_ids": []},
+            headers={"Authorization": "Bearer token"},
+        )
+
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+    def test_batch_delete_groups_not_found(self):
+        """None of the requested groups exists"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.side_effect = NotFoundException("None of the requested groups were found")
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [999]},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.NOT_FOUND
+            assert "None of the requested groups were found" in response.json()["detail"]
+
+    def test_batch_delete_groups_unauthorized(self):
+        """A non-manager cannot cascade delete"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.side_effect = UnauthorizedError("not authorized to delete groups")
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [5]},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.UNAUTHORIZED
+
+    def test_batch_delete_groups_validation_error(self):
+        """A validation error from the service is a 400 carrying its reason"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.side_effect = ValidationError("group_ids is required for batch deletion")
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [5]},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            assert "group_ids is required for batch deletion" in response.json()["detail"]
+
+    def test_batch_delete_groups_unexpected_error(self):
+        """An unexpected failure is a generic 500 that leaks no internal message"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.side_effect = Exception("Database connection failed")
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [5]},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+            assert response.json()["detail"] == "Failed to delete groups"
+
+
+class TestGroupBatchMove:
+    """Test the batch move endpoint"""
+
+    def test_batch_move_groups_success(self):
+        """All groups move and the response reports no failures"""
+        result = {
+            "moved": [{"group_id": 5, "updated_count": 1}, {"group_id": 6, "updated_count": 3}],
+            "failed": [],
+            "moved_count": 2,
+            "failed_count": 0,
+        }
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.return_value = result
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5, 6], "parent_group_id": 9},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            data = response.json()
+            assert data["message"] == "Groups moved successfully"
+            assert data["data"] == result
+            mock_batch_move.assert_called_once_with(
+                group_ids=[5, 6], new_parent_id=9, user_id="user-123"
+            )
+
+    def test_batch_move_groups_to_top_level(self):
+        """Explicit null parent is forwarded as None, not rejected"""
+        result = {"moved": [{"group_id": 5, "updated_count": 1}], "failed": [], "moved_count": 1, "failed_count": 0}
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.return_value = result
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5], "parent_group_id": None},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            assert mock_batch_move.call_args.kwargs["new_parent_id"] is None
+
+    def test_batch_move_groups_partial_failure_is_http_ok(self):
+        """Per-group rejections stay a 200 so the UI can list them"""
+        result = {
+            "moved": [{"group_id": 5, "updated_count": 1}],
+            "failed": [{"group_id": 6, "reason": "exceeds max level"}],
+            "moved_count": 1,
+            "failed_count": 1,
+        }
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.return_value = result
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5, 6], "parent_group_id": 9},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            assert response.json()["data"]["failed"] == [{"group_id": 6, "reason": "exceeds max level"}]
+
+    def test_batch_move_groups_rejects_empty_selection(self):
+        """An empty group_ids list fails schema validation"""
+        response = client.put(
+            "/groups/batch/parent",
+            json={"group_ids": [], "parent_group_id": 9},
+            headers={"Authorization": "Bearer token"},
+        )
+
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+    def test_batch_move_route_is_not_swallowed_by_group_id_path(self):
+        """PUT /groups/batch/parent must not be parsed as group_id='batch'.
+
+        The literal route is registered before PUT /{group_id}/parent; if the
+        order ever regresses the wildcard wins and the int conversion of
+        "batch" fails, so this asserts the real endpoint answered.
+        """
+        result = {"moved": [], "failed": [], "moved_count": 0, "failed_count": 0}
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.return_value = result
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5], "parent_group_id": 9},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code != HTTPStatus.UNPROCESSABLE_ENTITY
+            mock_batch_move.assert_called_once()
+
+    def test_batch_move_groups_unauthorized(self):
+        """A non-manager cannot batch move"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.side_effect = UnauthorizedError("not authorized to move groups")
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5], "parent_group_id": 9},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.UNAUTHORIZED
+
+    def test_batch_move_groups_not_found(self):
+        """An unknown operator is rejected before any group is looked up"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.side_effect = NotFoundException("User user-123 not found")
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5], "parent_group_id": 9},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.NOT_FOUND
+            assert "User user-123 not found" in response.json()["detail"]
+
+    def test_batch_move_groups_validation_error(self):
+        """A validation error from the service is a 400 carrying its reason"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.side_effect = ValidationError("group_ids is required for batch moving")
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5], "parent_group_id": 9},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            assert "group_ids is required for batch moving" in response.json()["detail"]
+
+    def test_batch_move_groups_unexpected_error(self):
+        """An unexpected failure is a generic 500 that leaks no internal message"""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_move_groups') as mock_batch_move:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_move.side_effect = Exception("Database connection failed")
+
+            response = client.put(
+                "/groups/batch/parent",
+                json={"group_ids": [5], "parent_group_id": 9},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+            assert response.json()["detail"] == "Failed to move groups"

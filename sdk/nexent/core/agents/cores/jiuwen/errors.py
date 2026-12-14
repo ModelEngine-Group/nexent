@@ -77,6 +77,8 @@ _PROTOCOL_REASONS = {
                                    "The model generated invalid clarification questions or options."),
     "clarification_question_count": ("模型生成的澄清请求必须包含 1 到 5 个问题。",
                                      "The clarification request must contain one to five questions."),
+    "clarification_text_has_choices": ("模型为文本澄清题提供了选项或“其他”字段。",
+                                       "The model supplied choices or an other-answer field for a text question."),
     "clarification_too_few_choices": ("模型生成的澄清选择题至少需要两个选项。",
                                       "A clarification choice question needs at least two options."),
     "clarification_duplicate_ids": ("模型生成的澄清问题或选项包含重复编号。",

@@ -10,14 +10,22 @@ from management.api.northbound_application import northbound_lifespan
 from management.api.northbound import router as northbound_router, a2a_router
 from management.api.identity.gateway_identity import router as gateway_identity_router
 from backend.http.server.app_factory import create_app
+from backend.http.server.thread_capacity import operator_thread_capacity
 from management.api.agent.agent import agent_config_router as agent_router
 from management.api.agent.conversation_run import router as conversation_run_router
+from management.api.agent.conversation_ingress import router as conversation_ingress_router
+from management.api.agent.northbound_ingress import router as northbound_ingress_router
+from management.api.agent.a2a_ingress import router as a2a_ingress_router
+from management.api.agent.automation_ingress import router as automation_ingress_router
+from management.api.agent.creator_ingress import router as creator_ingress_router
+from management.api.agent.evaluation_trial_ingress import router as evaluation_trial_ingress_router
 from management.api.automation.agent_automation import (
     conversation_automation_router,
     router as agent_automation_router,
 )
 from management.api.skill.creation import skill_creator_router
 from management.api.agent.creator import router as agent_creator_router
+from management.api.agent.creator_stop_callback import router as creator_stop_callback_router
 from management.api.dev.clock import router as clock_router
 from management.api.agent.nl2agent_callback import router as nl2agent_callback_router
 from management.api.agent.workbench_callback import router as workbench_callback_router
@@ -28,7 +36,9 @@ from management.api.conversation.workbench_pins import router as workbench_pins_
 from management.api.conversation.conversation_share import router as conversation_share_router
 from management.api.agent.agent_repository import agent_repository_router
 from management.api.skill.skill_repository import skill_repository_router
+from management.api.repository.reviews import router as repository_reviews_router
 from management.api.configuration.config_sync import router as config_sync_router
+from management.api.configuration.web_branding import router as web_branding_router
 from management.api.knowledge_base.datamate import router as datamate_router
 from management.api.knowledge_base.vectordatabase import router as vectordatabase_router
 from management.api.knowledge_base.dify import router as dify_router
@@ -158,7 +168,6 @@ async def _watch_creator_execution_leases():
 @asynccontextmanager
 async def config_lifespan(_app):
     from contracts.constants.environment import NEXENT_RECOVERY_MODE
-    from management.services.agent.prepared_turn import prepared_turn_lifespan
     from management.services.conversation.creator_runtime import shutdown_creator_streams
 
     # One Management manager owns ordinary and Northbound requests and recovery.
@@ -174,7 +183,7 @@ async def config_lifespan(_app):
             await validate_external_service_configuration()
             dreaming_started = True
             await start_dreaming_scheduler()
-            async with automation_lifespan(), prepared_turn_lifespan():
+            async with automation_lifespan():
                 if NEXENT_RECOVERY_MODE == "fixed_replicas":
                     lease_watcher = asyncio.create_task(_watch_creator_execution_leases())
                 yield
@@ -218,11 +227,25 @@ async def thread_capacity():
     return config_thread_manager.snapshot()
 
 
+@app.get("/ops/v1/thread-capacity/management")
+async def management_capacity_for_operator():
+    return operator_thread_capacity(config_thread_manager)
+
+
+app.include_router(repository_reviews_router)
 app.include_router(model_manager_router)
 app.include_router(config_sync_router)
+app.include_router(web_branding_router)
 app.include_router(agent_router)
 app.include_router(agent_creator_router)
+app.include_router(creator_stop_callback_router)
 app.include_router(conversation_run_router)
+app.include_router(conversation_ingress_router)
+app.include_router(northbound_ingress_router)
+app.include_router(a2a_ingress_router)
+app.include_router(automation_ingress_router)
+app.include_router(creator_ingress_router)
+app.include_router(evaluation_trial_ingress_router)
 app.include_router(agent_automation_router)
 app.include_router(automation_callback_router)
 app.include_router(nl2agent_callback_router)
@@ -272,8 +295,10 @@ app.include_router(evaluator_router)
 app.include_router(evaluation_annotation_router)
 if ENABLE_AIDP_KNOWLEDGE:
     from ext_components.aidp.apps.aidp_mgmt_app import aidp_mgmt_router
+    from ext_components.aidp.apps.aidp_ontology_app import aidp_ontology_router
 
     app.include_router(aidp_mgmt_router)
+    app.include_router(aidp_ontology_router)
 # New memory architecture routers (upstream #3497)
 app.include_router(memory_config_router)
 app.include_router(memory_record_router)

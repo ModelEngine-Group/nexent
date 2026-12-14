@@ -1,0 +1,19 @@
+schema_version: '1.0'
+case_id: GROUP-TREE-API-D2-005
+implementations:
+- framework: pytest
+  file: test_move.py
+  selector: test_move_success_result
+timeout_seconds: 240
+acceptance_bindings:
+  AC-01: [test_move_field_required_and_null_top]
+  AC-02: [test_move_success_result]
+  AC-03: [test_move_rejections]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained. UUID-named disposable groups in tenants A and B are created through the real
+  API and released in reverse order via the real delete endpoint plus a scoped soft-delete sweep.
+  Blocked because the deployed stack/PostgreSQL is unavailable and the 021 hierarchy migration is missing.

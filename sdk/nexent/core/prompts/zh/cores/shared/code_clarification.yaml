@@ -1,0 +1,7 @@
+call: |-
+  在独立的 <code>...</code> 中直接调用 ask_user，无需赋值或 print。
+  <code>
+  ask_user(questions=[{"id": "topic", "type": "text", "title": "通知的主题是什么？", "required": True}])
+  </code>
+linear_execution_policy: |-
+  可执行代码只能使用线性变量赋值、JSON 值、已注册的工具调用和 print。不要使用 import、属性访问、嵌套调用、循环或回调。复杂工作拆成多个步骤。人工批准不会扩大资源权限。

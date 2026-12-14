@@ -200,7 +200,7 @@ class TestResolveTaskId:
         )
 
         assert task_id is None
-        assert context_id is None
+        assert context_id.startswith("ctx_")
         assert is_complex is False
 
 
@@ -218,7 +218,7 @@ class TestGetTask:
             "task_state": "TASK_STATE_COMPLETED",
             "caller_user_id": "user-1",
             "context_id": "ctx_456",
-            "result": {"message": "Hello, how can I help?"},
+            "result_data": {"message": "Hello, how can I help?"},
             "update_time": "2024-01-01T00:00:00Z"
         }
 
@@ -230,7 +230,9 @@ class TestGetTask:
             assert result["id"] == "task_123"
             assert result["status"]["state"] == "TASK_STATE_COMPLETED"
             assert result["contextId"] == "ctx_456"
-            assert "artifacts" in result
+            assert result["artifacts"] == [
+                {"artifactId": "answer", "parts": [{"text": "Hello, how can I help?"}]}
+            ]
 
     def test_get_task_not_found(self):
         """Test get_task when task not found."""
@@ -301,7 +303,7 @@ class TestGetTask:
             "id": "task_123",
             "task_state": "TASK_STATE_FAILED",
             "caller_user_id": "user-1",
-            "result": {"error": "Something went wrong"}
+            "result_data": {"error": "Something went wrong"}
         }
 
         with patch("management.services.agent.a2a.service.a2a_agent_db") as mock_db:

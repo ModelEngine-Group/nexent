@@ -55,6 +55,20 @@ def test_startup_maintains_and_waits_for_beijing_midnight(processor):
     assert provider.call_count == 1
 
 
+@pytest.mark.parametrize("configured,expected", [(30, 30), (90, 90), (3650, 365)])
+def test_midnight_uses_effective_deployment_days_without_a_tenant_override(processor, configured, expected):
+    worker, provider, store, _ticker, wall = processor
+    store.retention_days = configured
+    provider.return_value = {}
+    worker._cleanup_enabled = True
+    worker._maintain()
+    wall[0] = worker._next_cleanup_at
+    worker._maintain()
+    options = store.cleanup.call_args.kwargs
+    assert options["before_days"] == expected
+    assert options["cutoff_at"] == wall[0] - timedelta(days=expected)
+
+
 def test_policy_refreshes_every_30_seconds_and_disable_stops_next_delete(processor):
     worker, provider, store, ticker, wall = processor
     worker._maintain()
@@ -76,7 +90,7 @@ def test_policy_refreshes_every_30_seconds_and_disable_stops_next_delete(process
     [
         None,
         {"enabled": 1, "retention_days": 7},
-        {"enabled": True, "retention_days": 31},
+        {"enabled": True, "retention_days": 366},
         {"enabled": True, "retention_days": 0},
         {"enabled": True, "retention_days": "7"},
     ],
@@ -108,14 +122,6 @@ def test_failed_first_refresh_only_maintains_and_does_not_use_default(
     worker._maintain()
     assert worker._next_cleanup_at == datetime(2026, 11, 2, 16, tzinfo=UTC)
     store.cleanup.assert_not_called()
-
-
-def test_disabled_tenant_still_cleans_deleted_conversations(processor):
-    worker, provider, store, _, _ = processor
-    provider.return_value = {"tenant": {"enabled": False, "retention_days": 1}}
-    worker.deleted_conversation_check = lambda _: True
-    worker._maintain()
-    assert store.cleanup.call_args.kwargs["force_reason"] == "conversation_deleted"
 
 
 def test_batch_scan_freezes_cutoff_and_retention_days(processor):

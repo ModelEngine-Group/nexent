@@ -115,6 +115,6 @@ def test_bonus_is_small_and_does_not_override_name_hints(mocker, hint):
         resource_name_hint=hint,
     )
     actual = _score_resource_requirement(requirement, resource)
-    mocker.patch("management.services.agent.nl2agent.MANAGED_KNOWLEDGE_NAMES", set())
+    mocker.patch("infrastructure.nl2agent_resource_ranking.MANAGED_KNOWLEDGE_NAMES", set())
     baseline = _score_resource_requirement(requirement, resource)
     assert actual == pytest.approx(min(1.0, baseline + (0.02 if hint is None else 0)))

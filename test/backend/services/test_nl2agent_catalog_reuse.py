@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from contracts.nl2agent_resources import VerificationCheck
+from infrastructure import nl2agent_resource_flow as shared_flow
 from services import nl2agent_resource_flow as flow
 from services.nl2agent_state_service import ResourceScope, ResourceStateError
 from management.services.agent.nl2agent_tools import ResourceCandidate
@@ -40,11 +41,11 @@ def workflow(mocker):
         kwargs.pop("lane", None)
         return fn(*args, **kwargs)
 
-    mocker.patch.object(flow, "read_resource_state", new=AsyncMock(side_effect=lambda _: deepcopy(state)))
-    mocker.patch.object(flow, "update_resource_state", side_effect=update)
-    mocker.patch.object(flow, "run_blocking", side_effect=blocking)
-    mocker.patch.object(flow, "_progress", new=AsyncMock())
-    mocker.patch.object(flow.semantic, "resolve_model", new=AsyncMock(return_value=None))
+    mocker.patch.object(shared_flow, "read_resource_state", new=AsyncMock(side_effect=lambda _: deepcopy(state)))
+    mocker.patch.object(shared_flow, "update_resource_state", side_effect=update)
+    mocker.patch.object(shared_flow, "run_blocking", side_effect=blocking)
+    mocker.patch.object(shared_flow, "_progress", new=AsyncMock())
+    mocker.patch.object(shared_flow.semantic, "resolve_model", new=AsyncMock(return_value=None))
     installed = mocker.patch.object(flow.legacy, "_load_installed_resource_catalog",
                                     new=AsyncMock(return_value=[resource]))
     installable = mocker.patch.object(flow.legacy, "_load_internal_uninstalled_resource_catalog",
@@ -135,8 +136,8 @@ async def test_next_batch_loads_missing_source_kind_once(workflow, mocker):
     installable.return_value = [{**resource, "candidate_ref": "tenant_mcp_repository:7",
                                 "resource_type": "mcp_server", "source": "TENANT_MCP_REPOSITORY",
                                 "installed": False}]
-    mocker.patch.object(flow.semantic, "resolve_model", new=AsyncMock(return_value=object()))
-    mocker.patch.object(flow.semantic, "retrieve", new=AsyncMock(return_value={
+    mocker.patch.object(shared_flow.semantic, "resolve_model", new=AsyncMock(return_value=object()))
+    mocker.patch.object(shared_flow.semantic, "retrieve", new=AsyncMock(return_value={
         "r": {"installed": [(.9, item) for item in installed.return_value], "installable": []},
     }))
     batch = await flow.discover(scope, None, "bind")

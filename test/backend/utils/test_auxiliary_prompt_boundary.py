@@ -12,16 +12,16 @@ ROOT = Path(__file__).resolve().parents[3]
 PRODUCTION_PATHS = (
     "backend/management/services/agent/prompt_generation.py",
     "backend/management/services/agent/naming.py",
-    "backend/management/services/agent/prompt.py",
+    "infrastructure/agent_prompt_catalog.py",
     "backend/runtime/agentos/agent_creator_config.py",
     "backend/management/services/conversation/service.py",
-    "backend/management/services/automation/intent.py",
+    "infrastructure/automation_intent.py",
     "backend/management/services/automation/prompt.py",
     "backend/management/services/evaluation/runs.py",
     "backend/management/services/evaluation/sets.py",
     "backend/management/services/evaluation/evaluators.py",
     'backend/management/services/knowledge_base/summary.py',
-    "backend/management/services/memory/extraction.py",
+    "infrastructure/memory/extraction.py",
     "backend/management/services/memory/dreaming/summarizer.py",
     "backend/management/services/agent/profile.py",
 )
@@ -59,7 +59,7 @@ def test_ut_be_fps_018_backend_imports_only_current_assembly_modules():
     direct_callers = {
         "backend/management/services/evaluation/sets.py": "nexent.core.agents.prompt.evaluation",
         'backend/management/services/knowledge_base/summary.py': "nexent.core.agents.prompt.document",
-        "backend/management/services/memory/extraction.py": "nexent.core.agents.prompt.memory",
+        "infrastructure/memory/extraction.py": "nexent.core.agents.prompt.memory",
         "infrastructure/agent_attachments.py": "nexent.core.agents.prompt.user_context",
     }
     for path, module in direct_callers.items():

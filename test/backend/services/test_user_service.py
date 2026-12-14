@@ -41,6 +41,7 @@ patch('management.db.identity.user_tenant.get_user_tenant_by_user_id').start()
 patch('management.db.identity.user_tenant.soft_delete_user_tenant_by_user_id').start()
 patch('management.db.identity.group.remove_user_from_all_groups').start()
 patch('management.db.identity.group.query_groups_by_users', return_value={}).start()
+patch('management.db.identity.group.query_group_ids_by_users', return_value={}).start()
 
 # Keep knowledge cleanup as an explicit service collaborator in this unit suite.
 sys.modules['management.services.knowledge_base.management'] = MagicMock()
@@ -145,8 +146,24 @@ class TestUserAuthorization:
 
 
 @pytest.fixture(autouse=True)
-def reset_mocks():
-    """Reset mock return values, call counts, and side effects for each test"""
+def reset_mocks(monkeypatch):
+    """Reset mock return values, call counts, and side effects for each test.
+
+    In combined runs an earlier test module may already have imported the real
+    service collaborators before this file's module-level patches started;
+    replace any non-mock attribute with a fresh double so the suite behaves
+    identically in isolation and in combination.
+    """
+    for name in (
+        "get_users_by_tenant_id",
+        "get_user_tenant_by_user_id",
+        "soft_delete_user_tenant_by_user_id",
+        "remove_user_from_all_groups",
+        "query_groups_by_users",
+        "query_group_ids_by_users",
+    ):
+        if not isinstance(getattr(user_service, name), MagicMock):
+            monkeypatch.setattr(user_service, name, MagicMock())
 
     # Reset all mocks and clear side effects
     user_service.get_users_by_tenant_id.reset_mock()
@@ -160,6 +177,9 @@ def reset_mocks():
     user_service.query_groups_by_users.reset_mock()
     user_service.query_groups_by_users.side_effect = None
     user_service.query_groups_by_users.return_value = {}
+    user_service.query_group_ids_by_users.reset_mock()
+    user_service.query_group_ids_by_users.side_effect = None
+    user_service.query_group_ids_by_users.return_value = {}
 
 
 class TestGetUsers:
@@ -379,6 +399,43 @@ class TestGetUsers:
         assert result["users"][0]["group_names"] == ["engineering", "qa"]
         assert result["users"][1]["group_names"] == ["engineering"]
         mock_group_db.assert_called_once_with(["user1", "user2"])
+
+    def test_get_users_includes_group_ids(self):
+        """Test that get_users returns group_ids alongside the legacy group_names"""
+        mock_db = user_service.get_users_by_tenant_id
+        mock_group_db = user_service.query_groups_by_users
+        mock_group_id_db = user_service.query_group_ids_by_users
+        tenant_id = "tenant123"
+
+        mock_relationships = [
+            {"user_id": "user1", "user_email": "user1@example.com", "user_role": "USER", "tenant_id": tenant_id},
+            {"user_id": "user2", "user_email": "user2@example.com", "user_role": "ADMIN", "tenant_id": tenant_id}
+        ]
+        mock_db.return_value = {"users": mock_relationships, "total": 2}
+        # Same name under different parents: only IDs disambiguate the memberships.
+        mock_group_db.return_value = {"user1": ["nursing", "nursing"], "user2": ["nursing"]}
+        mock_group_id_db.return_value = {"user1": [10, 20], "user2": [30]}
+
+        result = get_users(tenant_id, 1, 20)
+
+        assert result["users"][0]["group_ids"] == [10, 20]
+        assert result["users"][1]["group_ids"] == [30]
+        # group_names stays untouched for legacy consumers.
+        assert result["users"][0]["group_names"] == ["nursing", "nursing"]
+        mock_group_id_db.assert_called_once_with(["user1", "user2"])
+
+    def test_get_users_without_memberships_has_empty_group_ids(self):
+        """Test that users with no memberships get an empty group_ids list"""
+        mock_db = user_service.get_users_by_tenant_id
+        mock_relationships = [
+            {"user_id": "user1", "user_email": "user1@example.com", "user_role": "USER", "tenant_id": "tenant123"}
+        ]
+        mock_db.return_value = {"users": mock_relationships, "total": 1}
+
+        result = get_users("tenant123", 1, 20)
+
+        assert result["users"][0]["group_ids"] == []
+        assert result["users"][0]["group_names"] == []
 
     def test_get_users_with_no_groups_returns_empty_list(self):
         """Test that users with no group memberships get empty group_names list"""

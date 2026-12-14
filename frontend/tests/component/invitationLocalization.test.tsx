@@ -9,7 +9,7 @@ import InvitationList from "@/app/resource-manage/components/resources/Invitatio
 import en from "@/public/locales/en/common.json";
 import zh from "@/public/locales/zh/common.json";
 
-const { invitations, groups } = vi.hoisted(() => ({
+const { invitations } = vi.hoisted(() => ({
   invitations: {
     items: [
       {
@@ -24,14 +24,19 @@ const { invitations, groups } = vi.hoisted(() => ({
     ],
     total: 1,
   },
-  groups: { groups: [] },
 }));
 
 vi.mock("@/hooks/invitation/useInvitationList", () => ({
   useInvitationList: () => ({ data: invitations }),
 }));
-vi.mock("@/hooks/group/useGroupList", () => ({
-  useGroupList: () => ({ data: groups }),
+vi.mock("@/hooks/group/useGroupTree", () => ({
+  useGroupTree: () => ({
+    flat: [],
+    tree: [],
+    byId: new Map(),
+    isLoading: false,
+    refetch: vi.fn(),
+  }),
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => ({ user: { roles: ["ADMIN"] } }),

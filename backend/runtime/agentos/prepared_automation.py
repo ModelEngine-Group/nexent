@@ -1,15 +1,52 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Bind the scheduled-task SDK tool to Management's signed AgentOS operation."""
+"""Bind the scheduled-task tool to the local workflow for its admitted run."""
 
-import httpx
+import asyncio
 
-from contracts.agentos import AgentRunReference, ManagementOperation
-from contracts.constants import environment
-from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL, build_automation_proposal_tool
-from infrastructure.agentos_client import log_agentos_response
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from contracts.agentos import AgentRunReference
+from nexent.core.concurrency import ManagedTaskSpec
+from runtime.agentos.automation_capabilities import resolve_agent_capabilities
+from runtime.agentos.automation_proposals import execute_automation_proposal
+from runtime.thread_management import runtime_thread_manager
 
-_TIMEOUT = httpx.Timeout(190, connect=10)
+from infrastructure.agent_tool_config import (
+    AUTOMATION_PROPOSAL_TOOL,
+    build_automation_proposal_tool,
+)
+from infrastructure.agentos_identity import ServicePrincipal
+
+_TIMEOUT_SECONDS = 190
+
+
+async def request_automation_proposal(reference: AgentRunReference, actor: ServicePrincipal) -> dict:
+    try:
+        result = await asyncio.wait_for(
+            execute_automation_proposal(reference, actor, resolve_capabilities=resolve_agent_capabilities),
+            timeout=_TIMEOUT_SECONDS,
+        )
+    except Exception as exc:
+        raise RuntimeError("Scheduled-task proposal service is unavailable") from exc
+    if result is None:
+        raise RuntimeError("Scheduled-task proposal service is unavailable")
+    if not isinstance(result, dict) or not isinstance(result.get("status"), str):
+        raise RuntimeError("Scheduled-task proposal service returned an invalid result")  # noqa: TRY004
+    return result
+
+
+def _run_proposal_tool(reference: AgentRunReference, actor: ServicePrincipal) -> dict:
+    def run():
+        return asyncio.run(request_automation_proposal(reference, actor))
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return run()
+    # Some SDK hosts call synchronous tools on an active event loop.
+    # A separate lane keeps the model and database workers available.
+    return runtime_thread_manager.run_sync(
+        "automation-proposal", ManagedTaskSpec(task_name="automation-proposal-tool", owner="runtime"),
+        run, timeout=_TIMEOUT_SECONDS + 1,
+    )
 
 
 def materialize_automation_tool(resource, actor: ServicePrincipal, reference: AgentRunReference | None):
@@ -21,39 +58,6 @@ def materialize_automation_tool(resource, actor: ServicePrincipal, reference: Ag
         raise ValueError("Unsupported prepared automation proposal binding")
 
     def create_proposal(_model_text):
-        try:
-            url, options = _proposal_request(reference, actor)
-            with httpx.Client(timeout=_TIMEOUT, trust_env=False, follow_redirects=False) as client:
-                return _proposal_response(client.post(url, **options))
-        except (httpx.HTTPError, ValueError) as exc:
-            raise RuntimeError("Scheduled-task proposal service is unavailable") from exc
+        return _run_proposal_tool(reference, actor)
 
     return {AUTOMATION_PROPOSAL_TOOL: build_automation_proposal_tool(create_proposal)}
-
-
-def _proposal_request(reference: AgentRunReference, actor: ServicePrincipal):
-    operation = ManagementOperation.AUTOMATION_PROPOSAL
-    body = reference.model_dump_json().encode("utf-8")
-    token = sign_call(operation, body, actor)
-    return f"{environment.MANAGEMENT_AGENTOS_URL}/api{operation.value}", {
-        "content": body,
-        "headers": {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-    }
-
-
-def _proposal_response(response: httpx.Response) -> dict:
-    log_agentos_response(ManagementOperation.AUTOMATION_PROPOSAL, response)
-    response.raise_for_status()
-    payload = response.json()
-    if not isinstance(payload, dict) or not isinstance(payload.get("status"), str):
-        raise RuntimeError("Scheduled-task proposal service returned an invalid result")
-    return payload
-
-
-async def request_automation_proposal(reference: AgentRunReference, actor: ServicePrincipal) -> dict:
-    try:
-        url, options = _proposal_request(reference, actor)
-        async with httpx.AsyncClient(timeout=_TIMEOUT, trust_env=False, follow_redirects=False) as client:
-            return _proposal_response(await client.post(url, **options))
-    except (httpx.HTTPError, ValueError) as exc:
-        raise RuntimeError("Scheduled-task proposal service is unavailable") from exc

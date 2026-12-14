@@ -140,7 +140,9 @@ RECOMMEND_RESOURCES_DESCRIPTION = (
 NL2A_WRAPPER_DESCRIPTION = (
     "Build one NL2Agent output for the existing draft. Always pass the current "
     "`agent_id` and `subtype`. For `requirement_clarification`, pass structured "
-    "`questions`. For resource installation or binding, pass `agent_id` and the "
+    "`questions` with question_id, question_type, and title. Choice options are "
+    'objects, for example {"option_id":"short","label":"Short answer"}; text questions have no options. '
+    "For resource installation or binding, pass `agent_id` and the "
     "verified `resource_result`. JSON parameters must be decoded dictionaries, "
     "never raw JSON strings. An empty installed-resource result returns a "
     "non-interactive success result so Prompt generation can continue immediately."

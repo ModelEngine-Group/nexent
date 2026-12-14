@@ -1,9 +1,12 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { TFunction } from "i18next";
 
 import { NAME_CHECK_STATUS } from "@/const/agentConfig";
 import {
   KNOWLEDGE_BASE_MAX_FILE_SIZE_BYTES,
   KNOWLEDGE_BASE_MAX_FILE_SIZE_MB,
+  KNOWLEDGE_BASE_UPLOAD_EXTENSIONS,
 } from "@/const/knowledgeBase";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import { AbortableError } from "@/types/knowledgeBase";
@@ -80,22 +83,13 @@ export const validateFileType = (
     "text/xml",
   ];
 
-  // First check MIME type
-  let isValidType = validTypes.includes(file.type);
-
-  // If MIME type is empty or not in the list, check by file extension
-  if (!isValidType) {
-    const name = file.name.toLowerCase();
-    if (
-      name.endsWith(".md") ||
-      name.endsWith(".markdown") ||
-      name.endsWith(".csv") ||
-      name.endsWith(".doc") ||
-      name.endsWith(".docx")
-    ) {
-      isValidType = true;
-    }
-  }
+  const name = file.name.toLowerCase();
+  const isValidType =
+    validTypes.includes(file.type) ||
+    name.endsWith(".markdown") ||
+    KNOWLEDGE_BASE_UPLOAD_EXTENSIONS.some((extension) =>
+      name.endsWith(extension)
+    );
 
   if (!isValidType) {
     message.error(t("knowledgeBase.upload.invalidFileType"));

@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from contracts.nl2agent_resources import RequirementDiscoveryInput, RequirementEdit, ResourceCardAction, VerificationCheck
+from infrastructure import nl2agent_resource_flow as shared_flow
 from services import nl2agent_resource_flow as flow
 from services.nl2agent_state_service import ResourceScope, ResourceStateError
 
@@ -30,7 +31,7 @@ def test_actual_web_declarations_keep_bounded_alternatives(catalog_size):
     catalog.extend({**resource(1000 + i, f"workspace_operation_{i}",
                               "Create or move workspace files and directories."), "labels": []}
                    for i in range(catalog_size - len(catalog)))
-    result = flow._rank("r", "在线搜索补充公开背景资料", catalog,
+    result = shared_flow._rank("r", "在线搜索补充公开背景资料", catalog,
                         search_queries={"zh": "联网搜索活动相关公开信息",
                                         "en": "web search public background information"})
     assert 1 <= len(result) <= 9
@@ -40,13 +41,13 @@ def test_actual_web_declarations_keep_bounded_alternatives(catalog_size):
 
 def test_recall_does_not_expand_cutoff_ties(mocker):
     catalog = [resource(i, f"resource_{i}", "") for i in range(80)]
-    mocker.patch.object(flow.legacy, "_score_resource_requirement", side_effect=lambda req, item:
+    mocker.patch.object(shared_flow, "_score_resource_requirement", side_effect=lambda req, item:
                         0.8 if int(item["candidate_ref"].split(":")[1]) < 20 else 0.49)
-    result = flow._rank("r", "search information", catalog)
+    result = shared_flow._rank("r", "search information", catalog)
     assert len(result) == 3
     assert all(item["retrieval_score"] == 0.8 for item in result)
-    mocker.patch.object(flow.legacy, "_score_resource_requirement", return_value=0.8)
-    assert len(flow._rank("r", "search information", catalog)) == 3
+    mocker.patch.object(shared_flow, "_score_resource_requirement", return_value=0.8)
+    assert len(shared_flow._rank("r", "search information", catalog)) == 3
 
 
 def state():
@@ -65,18 +66,18 @@ def assessment(ref, satisfies=True):
 def test_independent_assessments_keep_all_matching_resources():
     check = VerificationCheck(requirement_id="r", accepted=["tool:1", "tool:2"], assessments=[
         assessment("tool:1"), assessment("tool:2"), assessment("tool:3", False)])
-    assert flow.validate_checks(state(), "batch", [check]) == {"r": ["tool:1", "tool:2"]}
+    assert shared_flow.validate_checks(state(), "batch", [check]) == {"r": ["tool:1", "tool:2"]}
 
 
 def test_new_batches_reject_single_selection_without_assessments():
     with pytest.raises(ResourceStateError, match="verification_assessments_required"):
-        flow.validate_checks(state(), "batch", [VerificationCheck(requirement_id="r", accepted=["tool:1"])])
+        shared_flow.validate_checks(state(), "batch", [VerificationCheck(requirement_id="r", accepted=["tool:1"])])
 
 
 def test_empty_candidate_batch_accepts_an_explicit_empty_assessment():
     snapshot = state()
     snapshot["requirements"]["r"]["installed"] = []
-    assert flow.validate_checks(snapshot, "batch", [VerificationCheck(
+    assert shared_flow.validate_checks(snapshot, "batch", [VerificationCheck(
         requirement_id="r", accepted=[], assessments=[])]) == {"r": []}
 
 
@@ -94,7 +95,7 @@ def test_empty_candidate_batch_accepts_an_explicit_empty_assessment():
 def test_assessment_completeness_and_acceptance_consistency(assessments, accepted, code):
     check = VerificationCheck(requirement_id="r", accepted=accepted, assessments=assessments)
     with pytest.raises(ResourceStateError, match=code):
-        flow.validate_checks(state(), "batch", [check])
+        shared_flow.validate_checks(state(), "batch", [check])
 
 
 @pytest.mark.parametrize("changes", [{"reason": " "}, {"satisfies": "true"}])
@@ -106,7 +107,7 @@ def test_assessment_rejects_empty_reason_or_coerced_boolean(changes):
 def test_legacy_inflight_batches_remain_compatible():
     snapshot = state()
     snapshot["requirements"]["r"].pop("verification_policy")
-    assert flow.validate_checks(snapshot, "batch", [VerificationCheck(
+    assert shared_flow.validate_checks(snapshot, "batch", [VerificationCheck(
         requirement_id="r", accepted=["tool:1"])]) == {"r": ["tool:1"]}
 
 
@@ -115,9 +116,9 @@ def test_coverage_and_binding_defaults_preserve_all_positive_candidates():
 
     catalog = [{**resource(index, name, "Search public web information"), "config": []}
                for index, name in enumerate(["exa_search", "linkup_search", "tavily_search", "deepseek_search"])]
-    candidates = [flow._candidate(item, 0.8) for item in catalog]
+    candidates = [shared_flow._candidate(item, 0.8) for item in catalog]
     accepted = [item["candidate_ref"] for item in candidates]
-    coverage = flow.coverage_rows({"requirements": {"r": {
+    coverage = shared_flow.coverage_rows({"requirements": {"r": {
         "query": "Search public web", "accepted": accepted, "installed": candidates, "installable": [],
     }}})[0]
     assert coverage["coverage_status"] == "covered"
@@ -151,13 +152,13 @@ async def test_all_alternatives_survive_pages_and_binding_defaults(mocker, mode)
         kwargs.pop("owner", None)
         return fn(*args, **kwargs)
 
-    mocker.patch.object(flow, "update_resource_state", side_effect=update)
-    mocker.patch.object(flow, "read_resource_state", side_effect=lambda _: dict(saved))
-    mocker.patch.object(flow, "run_blocking", side_effect=inline)
-    mocker.patch.object(flow, "_progress", new=AsyncMock())
-    mocker.patch.object(flow.semantic, "resolve_model", new=AsyncMock(
+    mocker.patch.object(shared_flow, "update_resource_state", side_effect=update)
+    mocker.patch.object(shared_flow, "read_resource_state", side_effect=lambda _: dict(saved))
+    mocker.patch.object(shared_flow, "run_blocking", side_effect=inline)
+    mocker.patch.object(shared_flow, "_progress", new=AsyncMock())
+    mocker.patch.object(shared_flow.semantic, "resolve_model", new=AsyncMock(
         return_value=None if mode == "text" else object()))
-    mocker.patch.object(flow.semantic, "retrieve", new=AsyncMock(
+    mocker.patch.object(shared_flow.semantic, "retrieve", new=AsyncMock(
         side_effect=TimeoutError() if mode == "fallback" else None,
         return_value={"r1": {"installed": [], "installable": []}}))
     mocker.patch.object(flow.legacy, "_load_installed_resource_catalog", new=AsyncMock(return_value=catalog))
@@ -173,7 +174,7 @@ async def test_all_alternatives_survive_pages_and_binding_defaults(mocker, mode)
     batches = []
     while result["verification_batch_id"]:
         batch_id = result["verification_batch_id"]
-        offered = flow._candidates_in_batch(saved["requirements"]["r1"])
+        offered = shared_flow._candidates_in_batch(saved["requirements"]["r1"])
         refs = [item["candidate_ref"] for item in offered]
         check = VerificationCheck(requirement_id="r1", accepted=refs,
                                   assessments=[assessment(ref) for ref in refs])

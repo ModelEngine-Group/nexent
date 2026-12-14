@@ -1,9 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from infrastructure.rdb.orm import filter_property, as_dict
-from contracts.tool import ToolSourceEnum
-from contracts.constants.constants import BUILTIN_LABEL_MAP
-import json
 import logging
 import re
 from typing import Dict, List, Optional, Sequence, Set
@@ -15,6 +11,8 @@ from sqlalchemy.orm import Session
 from contracts.tool import ToolSourceEnum
 from contracts.constants.constants import BUILTIN_LABEL_MAP
 from infrastructure.rdb.orm import as_dict, filter_property
+from infrastructure.rdb.agent_tool_records import merge_tool_definition
+from infrastructure.local_tool_catalog import apply_local_tool_descriptions as apply_local_tool_descriptions
 from infrastructure.rdb.client import get_db_session
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.db.models import ToolInfo, ToolInstance
@@ -437,58 +435,12 @@ def set_mcp_tools_unavailable(*, tenant_id: str, mcp_server_name: str, user_id: 
         return updated or 0
 
 
-def apply_local_tool_descriptions(tool: dict, sdk_info: dict) -> None:
-    """Apply the SDK localization used in Management's runtime catalog."""
-    tool["description_zh"] = sdk_info.get("description_zh")
-    raw_inputs = tool.get("inputs", "{}")
-    try:
-        inputs = json.loads(raw_inputs) if isinstance(raw_inputs, str) else raw_inputs
-        if isinstance(inputs, dict):
-            sdk_inputs = sdk_info.get("inputs", {})
-            for key, value in inputs.items():
-                if isinstance(value, dict) and not value.get("description_zh") and key in sdk_inputs:
-                    value["description_zh"] = sdk_inputs[key].get("description_zh")
-            tool["inputs"] = json.dumps(inputs, ensure_ascii=False)
-    except (json.JSONDecodeError, TypeError):
-        pass
-
-
 def add_tool_field(tool_info):
     with get_db_session() as session:
-        # Query if there is an existing ToolInstance
-        query = session.query(ToolInfo).filter(ToolInfo.tool_id == tool_info["tool_id"])
-        tool = query.first()
-        # add tool params
-        tool_params = tool.params
-        for ele in tool_params:
-            param_name = ele["name"]
-            instance_value = tool_info["params"].get(param_name)
-            # Only set default if instance value is not None
-            # This prevents null values from being saved to database and returned as defaults
-            if instance_value is not None:
-                ele["default"] = instance_value
-        tool_dict = as_dict(tool)
-        tool_dict["params"] = tool_params
-
-        # Merge description_zh from SDK for local tools
-        tool_name = tool_dict.get("name")
-        if tool_dict.get("source") == "local":
-            local_tool_descriptions = get_local_tools_description_zh()
-            if tool_name in local_tool_descriptions:
-                sdk_info = local_tool_descriptions[tool_name]
-                apply_local_tool_descriptions(tool_dict, sdk_info)
-
-                # Merge params description_zh from SDK
-                for param in tool_params:
-                    if not param.get("description_zh"):
-                        for sdk_param in sdk_info.get("params", []):
-                            if sdk_param.get("name") == param.get("name"):
-                                param["description_zh"] = sdk_param.get("description_zh")
-                                break
-
-        # combine tool_info and tool_dict
-        tool_info.update(tool_dict)
-        return tool_info
+        tool = session.query(ToolInfo).filter(ToolInfo.tool_id == tool_info["tool_id"]).first()
+        definition = as_dict(tool)
+        definition["params"] = tool.params
+        return merge_tool_definition(tool_info, definition, describe_local_tools=get_local_tools_description_zh)
 
 
 def search_tools_for_sub_agent(agent_id, tenant_id, version_no: int = 0):

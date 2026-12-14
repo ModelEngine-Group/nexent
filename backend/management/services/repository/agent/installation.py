@@ -2,10 +2,11 @@
 
 from typing import Any, Dict, List, Optional
 
+from contracts.agent import AgentRepositorySnapshot
 from contracts.authentication import AuthenticatedIdentity
 from contracts.constants.constants import LANGUAGE, STATUS_SHARED, SYSTEM_TENANT_ID
 from contracts.constants.environment import ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
-from contracts.agent import AgentRepositorySnapshot
+from contracts.errors.exceptions import UnauthorizedError
 from contracts.knowledge import KnowledgeBaseResolution
 from contracts.skill import SkillResolution
 from management.db.agent.repository import delete_agent_by_id
@@ -110,6 +111,8 @@ async def import_agent_from_repository_impl(
     language: str = LANGUAGE["ZH"],
 ) -> Dict[int, int] | Dict[str, int]:
     """Import an agent tree from a marketplace repository listing into the current tenant."""
+    if not user_id:
+        raise UnauthorizedError("Authenticated user is required for repository import")
     record = _get_importable_agent_repository(agent_repository_id, tenant_id)
 
     # Official listings are templates backed by a mounted bundle. Their
@@ -135,7 +138,7 @@ async def import_agent_from_repository_impl(
         results = await install_official_agents(
             [bundle_name],
             tenant_id=tenant_id,
-            user_id=user_id or "repository-import",
+            user_id=user_id,
             authorization=authorization,
             model_ids=model_ids,
             embedding_model_ids=embedding_model_ids,

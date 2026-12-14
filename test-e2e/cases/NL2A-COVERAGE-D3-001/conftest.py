@@ -13,7 +13,7 @@ from shared.asset_registry import AssetDependencyError
 
 @pytest.fixture
 def owned_resource_es(monkeypatch):
-    from management.services.conversation import nl2agent_resource_index as storage
+    from infrastructure import nl2agent_resource_index as storage
 
     url = require_nl2agent_service("ES")
     prefix = "nl2agent-resources-test-" + uuid4().hex

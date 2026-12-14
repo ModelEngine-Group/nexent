@@ -14,7 +14,8 @@ from test.common.local_agent_tools import create_local_tool
 @pytest.mark.parametrize("derived", [False, True, "workbench", "debug"])
 async def test_independent_aidp_tool_rebuilds_a_reference_the_management_proxy_accepts(mocker, derived):
     from infrastructure import ind_aidp_images
-    from management.services.agent.preparation import local_tool, tools
+    from infrastructure import agent_snapshot_local_tool as local_tool
+    from management.services.agent.preparation import tools
     from management.services.knowledge_base.providers import aidp as proxy
     from runtime.agentos import prepared_local_tool
 

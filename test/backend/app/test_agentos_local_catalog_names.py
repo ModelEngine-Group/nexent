@@ -10,7 +10,8 @@ from contracts.agentos import PreparedEvaluationRun
 from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.local_tool_execution import catalog_tool_parameters
-from management.services.agent.preparation import evaluation_snapshot, local_tool
+from infrastructure import agent_snapshot_local_tool as local_tool
+from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from test.common.local_agent_tools import create_local_tool
 from runtime.agentos import prepared_local_tool
@@ -30,9 +31,9 @@ def test_local_catalog_name_crosses_export_and_keeps_actual_sdk_behavior(mocker,
     record = model_record(model_id=11)
     model = create_model_config_from_record(record)
     root = AgentConfig(agent_id=7, version_no=3, name="root", description="", model_name=model.cite_name, tools=[original])
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[record])
+    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
-    lookup = mocker.patch.object(evaluation_snapshot, "read_bound_local_tools", return_value=[stored_tool])
+    lookup = mocker.patch("infrastructure.agent_snapshot.read_bound_local_tools", return_value=[stored_tool])
     mocker.patch.object(local_tool, "_rerank_bindings", return_value=(None, None))
     snapshot = evaluation_snapshot.export_snapshot(root, [model], "hello", None,
                                                   tenant_id="tenant-a", conversation_id=0, language="zh")

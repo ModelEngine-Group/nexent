@@ -44,6 +44,25 @@ function missingRequiredConfig(
   );
 }
 
+function selectionForSkillPage(
+  page: readonly SkillListItem[],
+  selected: ReadonlySet<number>,
+  deselect: boolean
+) {
+  const ids = new Set(selected);
+  const queue: number[] = [];
+  for (const skill of page) {
+    const id = Number(skill.skill_id);
+    if (deselect) {
+      ids.delete(id);
+      continue;
+    }
+    if (!selected.has(id) && skill.config_schemas?.length) queue.push(id);
+    ids.add(id);
+  }
+  return { ids, queue };
+}
+
 export function SkillPicker({
   open,
   selected,
@@ -289,11 +308,10 @@ export function SkillPicker({
     );
   }, [search, skills, mineTags.visibleIds]);
 
+  const visibleMine = resourcePage(filtered, minePage, pageSize);
   const allSelected =
-    resourcePage(filtered, minePage, pageSize).length > 0 &&
-    resourcePage(filtered, minePage, pageSize).every((skill) =>
-      selectedIds.has(Number(skill.skill_id))
-    );
+    visibleMine.length > 0 &&
+    visibleMine.every((skill) => selectedIds.has(Number(skill.skill_id)));
   const editingSkill = skills.find(
     (skill) => Number(skill.skill_id) === editingId
   );
@@ -324,34 +342,25 @@ export function SkillPicker({
     setConfigQueue((current) => current.slice(1));
   };
   const toggleAll = () => {
-    const next = new Set(selectedIds);
-    resourcePage(filtered, minePage, pageSize).forEach((skill) => {
-      const id = Number(skill.skill_id);
-      if (allSelected) next.delete(id);
-      else next.add(id);
-    });
-    if (next.size > 20) {
+    const { ids, queue } = selectionForSkillPage(
+      visibleMine,
+      selectedIds,
+      allSelected
+    );
+    if (ids.size > 20) {
       message.warning(t("workbench.controls.skillLimitSearch"));
       return;
     }
-    if (!allSelected) {
-      const queue = resourcePage(filtered, minePage, pageSize)
-        .filter(
-          (skill) =>
-            !selectedIds.has(Number(skill.skill_id)) &&
-            (skill.config_schemas || []).length > 0
-        )
-        .map((skill) => Number(skill.skill_id));
-      queue.forEach((id) => next.delete(id));
-      if (queue.length) {
-        setDraftConfigs(
-          Object.fromEntries(queue.map((id) => [id, { ...configs[id] }]))
-        );
-        setEditingId(queue[0]);
-        setConfigQueue(queue.slice(1));
-      }
+    // Skills that require configuration become selected only after their form is saved.
+    for (const id of queue) ids.delete(id);
+    if (queue.length) {
+      setDraftConfigs(
+        Object.fromEntries(queue.map((id) => [id, { ...configs[id] }]))
+      );
+      setEditingId(queue[0]);
+      setConfigQueue(queue.slice(1));
     }
-    setSelectedIds(next);
+    setSelectedIds(ids);
   };
 
   const submit = async () => {
@@ -502,7 +511,7 @@ export function SkillPicker({
             <ResourceCollection
               aria-label={t("workbench.controls.skills", "技能")}
             >
-              {resourcePage(filtered, minePage, pageSize).map((skill) => {
+              {visibleMine.map((skill) => {
                 const skillId = Number(skill.skill_id);
                 const selectedNow = selectedIds.has(skillId);
                 const hasParameters = (skill.config_schemas || []).length > 0;

@@ -19,7 +19,6 @@ import {
   ShieldCheck,
   RefreshCw,
   Pencil,
-  Trash2,
   Loader2,
 } from "lucide-react";
 import { ExclamationCircleFilled } from "@ant-design/icons";
@@ -118,10 +117,7 @@ export const ModelConfigSection = forwardRef<
     null
   );
 
-  // v2.6.1 redesign: batch edit / delete dialog
-  const [managerMode, setManagerMode] = useState<"editGroup" | "deleteGroup">(
-    "editGroup"
-  );
+  // Batch connection editing dialog
   const [isManagerOpen, setIsManagerOpen] = useState(false);
   const [batchUpdating, setBatchUpdating] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
@@ -1152,94 +1148,72 @@ export const ModelConfigSection = forwardRef<
 
           {/* ========== Section 2: 模型库 (fills the remaining height) ========== */}
           <section className="flex min-h-0 w-full flex-1 flex-col gap-3">
-            <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-baseline gap-2">
-                <h3 className="text-base font-semibold text-foreground">
-                  {t("modelConfig.section.modelLibrary", {
-                    defaultValue: "模型库",
-                  })}
-                </h3>
-                <span className="text-xs text-muted-foreground">
-                  {t("modelConfig.section.modelLibraryHint", {
-                    defaultValue: "管理已添加的全部模型",
-                  })}
-                </span>
-                <Badge
-                  variant="secondary"
-                  className="tabular-nums text-[10px] font-normal"
-                >
-                  {models.length}
-                </Badge>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {/* v2.6.1: add first, then the rest */}
-                <Can permission="model:create">
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      setAddDialogTab("single");
-                      setIsAddModalV2Open(true);
-                    }}
-                  >
-                    <Plus className="size-4" />
-                    {t("modelConfig.button.addModel", {
-                      defaultValue: "添加模型",
-                    })}
-                  </Button>
-                </Can>
-                {modelEngineEnable && (
+            <ModelLibraryList
+              models={models}
+              defaultSlotMap={defaultSlotMap}
+              actions={
+                <>
+                  <Can permission="model:create">
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setAddDialogTab("single");
+                        setIsAddModalV2Open(true);
+                      }}
+                    >
+                      <Plus className="size-4" />
+                      {t("modelConfig.button.addModel", {
+                        defaultValue: "添加模型",
+                      })}
+                    </Button>
+                  </Can>
                   <Can permission="model:update">
                     <Button
                       size="sm"
                       variant="outline"
                       onClick={() => {
-                        setAddDialogTab("batch");
-                        setIsAddModalV2Open(true);
+                        setIsManagerOpen(true);
                       }}
                     >
-                      <RefreshCw className="size-4" />
-                      {t("modelConfig.button.syncModelEngine")}
+                      <Pencil className="size-4" />
+                      {t("modelConfig.batchEdit.title", {
+                        defaultValue: "批量修改",
+                      })}
                     </Button>
                   </Can>
-                )}
-                <Can permission="model:update">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      setManagerMode("editGroup");
-                      setIsManagerOpen(true);
-                    }}
-                  >
-                    <Pencil className="size-4" />
-                    {t("modelConfig.batchEdit.title", {
-                      defaultValue: "批量修改",
-                    })}
-                  </Button>
-                </Can>
-                <Can permission="model:delete">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="text-destructive hover:text-destructive"
-                    onClick={() => {
-                      setManagerMode("deleteGroup");
-                      setIsManagerOpen(true);
-                    }}
-                  >
-                    <Trash2 className="size-4" />
-                    {t("modelConfig.batchDelete.title", {
-                      defaultValue: "批量删除",
-                    })}
-                  </Button>
-                </Can>
-              </div>
-            </div>
-
-            {/* -------------------- Model library list (v0 redesign) -------------------- */}
-            <ModelLibraryList
-              models={models}
-              defaultSlotMap={defaultSlotMap}
+                  {modelEngineEnable && (
+                    <Can permission="model:update">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setAddDialogTab("batch");
+                          setIsAddModalV2Open(true);
+                        }}
+                      >
+                        <RefreshCw className="size-4" />
+                        {t("modelConfig.button.syncModelEngine")}
+                      </Button>
+                    </Can>
+                  )}
+                </>
+              }
+              deleting={batchDeleting}
+              onDeleteSelected={(targets) =>
+                modal.confirm({
+                  title: t("modelConfig.batchDelete.confirmTitle"),
+                  icon: <ExclamationCircleFilled />,
+                  content: t("modelConfig.batchDelete.confirmContent", {
+                    count: targets.length,
+                  }),
+                  okText: t("modelConfig.batchDelete.confirm", {
+                    count: targets.length,
+                  }),
+                  cancelText: t("common.cancel"),
+                  okButtonProps: { danger: true },
+                  onOk: () => handleBatchDeleteModels(targets),
+                })
+              }
               onCheck={verifyOneModel}
               onEdit={handleCardEdit}
               onDelete={handleCardDelete}
@@ -1264,10 +1238,10 @@ export const ModelConfigSection = forwardRef<
             }}
           />
 
-          {/* v2.6.1 redesign: batch edit / delete by connection group */}
+          {/* Batch edit by connection group */}
           <ModelManagerDialog
             open={isManagerOpen}
-            mode={managerMode}
+            mode="editGroup"
             models={models}
             onClose={() => setIsManagerOpen(false)}
             onUpdateGroup={handleBatchUpdateGroup}

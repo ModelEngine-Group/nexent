@@ -4,7 +4,7 @@ module: CHAT-MESSAGE
 case:
   case_id: CHAT-TRAJECTORY-ID-D4-001
   feature_id: CHAT-TRAJECTORY
-  requirement_ids: [CHAT-TRAJECTORY-COPY-ID-20261124]
+  requirement_ids: [CHAT-TRAJECTORY-COPY-ID-20261124, CHAT-TRAJECTORY-COPY-ID-MENU-20261208]
   business_rule_ids: [TRJ-RULE-013]
   title: 从智能体对话和工作台复制会话 ID
   type: E2E
@@ -18,14 +18,14 @@ case:
     profile: mock
   steps:
   - order: 1
-    action: 打开未保存的工作台会话，再打开两条工作台历史会话并分别复制 ID。
-    expected: 未保存时不显示 ID，历史会话显示当前 ID，剪贴板内容仅含该数字。
+    action: 打开未保存的工作台会话，再打开两条有完成回复的工作台历史会话，分别从顶部和回复的更多菜单复制 ID。
+    expected: 未保存时不显示 ID，历史会话两个入口的剪贴板内容均为当前会话的纯数字 ID。
   - order: 2
-    action: 打开已保存的智能体对话并复制 ID。
-    expected: 对话顶部显示该会话 ID，复制内容与工作台同样只含数字。
+    action: 打开有完成回复的智能体历史对话，从对话顶部和回复的更多菜单复制 ID。
+    expected: 对话顶部显示该会话 ID，两个入口复制的内容均为纯数字 ID。
   expected_results:
-  - 新开未保存的工作台会话不显示会话 ID，切换历史后显示和复制的 ID 随当前会话更新。
-  - 智能体对话中的会话 ID 可见，复制得到用于轨迹搜索的纯数字。
+  - 新开未保存的工作台会话不显示会话 ID，切换历史后两个入口复制的 ID 随当前会话更新。
+  - 智能体对话中的会话 ID 可见，从两个入口复制均得到用于轨迹搜索的纯数字。
   forbidden_side_effects:
   - 查看和复制 ID 不触发聊天生成或持久化写入。
   actor: 已登录用户
@@ -35,12 +35,12 @@ case:
   failure_evidence: [浏览器截图、实际及预期剪贴板内容、受控接口写入记录]
   acceptance:
   - id: AC-01
-    description: 工作台只为已保存会话显示正确 ID，复制内容随会话切换更新。
+    description: 工作台只为已保存会话提供 ID，顶部与回复菜单复制的内容随会话切换更新。
     steps: [1]
     expected_results: [1]
     forbidden_side_effects: [1]
   - id: AC-02
-    description: 智能体对话复制的数字与当前已保存会话 ID 一致。
+    description: 智能体对话的顶部与回复菜单复制的数字均与当前已保存会话 ID 一致。
     steps: [2]
     expected_results: [2]
     forbidden_side_effects: [1]

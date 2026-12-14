@@ -15,58 +15,29 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from contracts.agentos import MCPExecutionBinding, SkillDerivedMCPBinding
 from contracts.errors.exceptions import AppException
-from infrastructure.mcp_execution import LOCAL_MCP_NAME, select_mcp_server
-from infrastructure.mcp_header_passthrough import (
-    apply_bound_mcp_headers, extract_passthrough_headers as extract_passthrough_headers,
-    merge_static_priority as merge_static_priority, resolve_placeholders as resolve_placeholders,
-    route_passthrough_headers as route_passthrough_headers, validate_mcp_header_passthrough,
-)
-from infrastructure.rdb.mcp_execution_records import read_mcp_execution_servers
 
+from infrastructure.mcp_header_passthrough import (
+    apply_bound_mcp_headers,
+    validate_mcp_header_passthrough,
+)
+from infrastructure.mcp_header_passthrough import (
+    extract_passthrough_headers as extract_passthrough_headers,
+)
+from infrastructure.mcp_header_passthrough import (
+    merge_static_priority as merge_static_priority,
+)
+from infrastructure.mcp_header_passthrough import (
+    resolve_placeholders as resolve_placeholders,
+)
+from infrastructure.mcp_header_passthrough import (
+    route_passthrough_headers as route_passthrough_headers,
+)
+from infrastructure.mcp_snapshot_headers import (
+    prepare_bound_mcp_header_metadata as prepare_bound_mcp_header_metadata,
+)
 
 logger = logging.getLogger("northbound-mcp-passthrough")
-
-
-def prepare_bound_mcp_header_metadata(metadata, resource, tenant_id):
-    """Check Northbound routes against the servers in the compiled resource tree."""
-    mode, headers = extract_passthrough_headers(metadata)
-    if mode is None or not headers:
-        return None
-
-    from management.db.agent.repository import search_agent_info_by_agent_id
-
-    server_ids = set()
-    pending = [resource]
-    while pending:
-        agent = pending.pop()
-        pending.extend(agent.subagents)
-        for binding in agent.tools:
-            if binding.tool_id == "mcp":
-                schema = MCPExecutionBinding if binding.version == "1" else SkillDerivedMCPBinding
-                server_ids.add(schema.model_validate(binding.parameters).server_id)
-    if mode == "by_server":
-        servers = read_mcp_execution_servers(tenant_id) if server_ids else []
-        usage_by_id = {row["mcp_id"]: row["mcp_name"] for row in servers}
-        usage_by_id[None] = LOCAL_MCP_NAME
-        hosts = []
-        for server_id in server_ids:
-            if server_id in usage_by_id:
-                try:
-                    _, host = select_mcp_server(servers, usage_by_id[server_id], tenant_id)
-                except LookupError:
-                    continue
-                hosts.append(host)
-        validate_mcp_header_passthrough(metadata, hosts)
-
-    if not server_ids:
-        return None
-    agent = search_agent_info_by_agent_id(resource.agent_id, tenant_id, resource.version_no) or {}
-    if not agent.get("allow_mcp_header_passthrough", False):
-        return None
-    key = "_mcp_headers_by_server" if mode == "by_server" else "_mcp_headers"
-    return {key: headers}
 
 
 def apply_mcp_header_passthrough(

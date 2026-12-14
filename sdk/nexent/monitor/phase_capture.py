@@ -118,13 +118,14 @@ def trace_phase(name, *, input_value=None, attributes=None):
             try:
                 yield phase
             except BaseException as error:
-                status = "cancelled" if type(error).__name__ in {"CancelledError", "GeneratorExit"} else "failed"
+                error_type = type(error).__name__
+                status = "cancelled" if error_type in {"CancelledError", "GeneratorExit", "RunTerminated"} else "failed"
                 phase.set_attribute("nexent.business_status", status)
-                phase.set_attribute("error.type", type(error).__name__)
+                phase.set_attribute("error.type", error_type)
                 if record is not None:
                     record["status"] = "error"
                 if span is not None:
-                    _status(span, Status(StatusCode.ERROR, type(error).__name__))
+                    _status(span, Status(StatusCode.ERROR, error_type))
                 raise
             else:
                 if span is not None:

@@ -11,11 +11,12 @@ case:
   status: active
   automation: automated
   objective: Verify that the public Gateway forwards idle comments before a client
-    read deadline while the Management event source remains silent.
+    read deadline while the Runtime event source remains silent.
   preconditions:
   - Local loopback sockets and Python backend dependencies are available.
   test_data:
     variants: [new_conversation, existing_conversation, cursor_replay]
+    aliases: [/nb/v1/chat/run, /api/nb/v1/chat/run]
     profile: mock
     silence: A gated AgentOS event source with a test-shortened heartbeat interval.
   steps:
@@ -31,7 +32,7 @@ case:
   - order: 3
     action: Open a second stream, read its first comment while the event source is
       blocked, and close the HTTP client response.
-    expected: The blocked Management subscription finalizes without a stop or restart
+    expected: The blocked Runtime subscription finalizes without a stop or restart
       of the associated run.
   expected_results:
   - All three variants keep the Gateway stream active with complete SSE comments.
@@ -41,14 +42,14 @@ case:
   - Do not attach a data field or event ID to a heartbeat or change the business event.
   - Do not recreate or stop the run to keep the connection open or release a subscriber.
   integration_boundary:
-  - Actual Gateway and Management northbound route over loopback HTTP with real AgentOS
-    public event presentation and a controlled AgentOS source. Runtime execution,
-    persistence and northbound credentials are outside this mock transport boundary.
+  - Actual Gateway and Runtime northbound route over loopback HTTP with real AgentOS
+    public event presentation and a controlled event source. Gateway signs the
+    authenticated API-key principal for Runtime using a controlled credential lookup.
   observations:
   - HTTP status and buffering header, raw SSE bytes, upstream read and close signals,
     and run start and replay call counts.
   cleanup:
-  - Close the HTTP client and case-owned Gateway and Management servers and sockets.
+  - Close the HTTP client and case-owned Gateway and Runtime servers and sockets.
   acceptance:
   - id: AC-HEARTBEAT
     description: Idle comments reach the HTTP client before a read deadline in both modes.

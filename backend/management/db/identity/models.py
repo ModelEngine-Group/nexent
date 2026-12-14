@@ -13,8 +13,9 @@ from sqlalchemy import (
 
 from sqlalchemy.dialects.postgresql import ARRAY
 
-from management.db.base import SCHEMA, SimpleTableBase, TableBase
+from management.db.base import SCHEMA, TableBase
 from infrastructure.rdb.account_record import (
+    RolePermission as RolePermission,
     TenantGroupUser as TenantGroupUser,
     UserAccount as UserAccount,
     UserTenant as UserTenant,
@@ -83,23 +84,6 @@ class TenantInvitationRecord(TableBase):
     invitation_id = Column(Integer, nullable=False,
                            doc="Invitation ID, foreign key")
     user_id = Column(String(100), nullable=False, doc="User ID")
-
-
-class RolePermission(SimpleTableBase):
-    """
-    Role permission configuration table
-    Note: This table does not have audit fields (create_time, update_time, etc.)
-    """
-    __tablename__ = "role_permission_t"
-    __table_args__ = {"schema": SCHEMA}
-
-    role_permission_id = Column(Integer, Sequence("role_permission_t_role_permission_id_seq", schema=SCHEMA),
-                                primary_key=True, nullable=False, doc="Role permission ID, primary key")
-    user_role = Column(String(30), nullable=False,
-                       doc="User role: SU, ADMIN, DEV, USER")
-    permission_category = Column(String(30), doc="Permission category")
-    permission_type = Column(String(30), doc="Permission type")
-    permission_subtype = Column(String(30), doc="Permission subtype")
 
 
 class UserTokenInfo(TableBase):

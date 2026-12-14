@@ -4,6 +4,8 @@
 import hashlib
 import json
 
+MANAGED_KNOWLEDGE_TOOL_CLASSES = frozenset({"KnowledgeBaseSearchTool", "AidpSearchTool"})
+
 
 def knowledge_search_revision(record: dict) -> str:
     fields = ("knowledge_id", "index_name", "knowledge_name", "tenant_id", "embedding_model_id",

@@ -500,9 +500,12 @@ async def get_tool_from_remote_mcp_server(
                 ):
                     continue
 
+                # proxies=False resolves $ref/$defs into plain JSON containers:
+                # the default proxy objects make json.dumps below raise
+                # TypeError and fail the whole tool list/refresh with a 503.
                 input_schema = {
                     k: v
-                    for k, v in jsonref.replace_refs(tool.inputSchema).items()
+                    for k, v in jsonref.replace_refs(tool.inputSchema, proxies=False).items()
                     if k != "$defs"
                 }
                 # make sure mandatory `description` and `type` is provided for each argument:
@@ -521,7 +524,9 @@ async def get_tool_from_remote_mcp_server(
                     description=tool_description,
                     params=[],
                     source=ToolSourceEnum.MCP.value,
-                    inputs=str(input_schema["properties"]),
+                    # Standard JSON so the SDK can render lazy MCP tool schemas
+                    # from this DB cache without connecting to the server.
+                    inputs=json.dumps(input_schema["properties"], ensure_ascii=False),
                     # MCP results may contain text, structured data, images, audio, or files.
                     # "object" matches the runtime adapter and avoids advertising every result as text.
                     output_type="object",

@@ -2,14 +2,14 @@
 
 """Tests for authenticated user-context resolution at the backend boundary."""
 
-import sys
-import types
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
 
-from management.services.agent import tool_identity as tool_user_context
+from contracts.constants.constants import TENANT_NAME
+from infrastructure import tool_caller_identity as tool_user_context
 
 
 def _agent_config(*, tool_sources=(), has_external_a2a=False, worker_agents=()):
@@ -18,19 +18,6 @@ def _agent_config(*, tool_sources=(), has_external_a2a=False, worker_agents=()):
         external_a2a_agents=[object()] if has_external_a2a else [],
         worker_agents=list(worker_agents),
     )
-
-
-def _install_database_stubs(monkeypatch, *, tenant_record=None, user_record=None, groups=None):
-    tenant_config_db = types.ModuleType("management.db.configuration.tenant")
-    tenant_config_db.get_single_config_info = Mock(return_value=tenant_record)
-    user_tenant_db = types.ModuleType("management.db.identity.user_tenant")
-    user_tenant_db.get_user_tenant_in_tenant = Mock(return_value=user_record)
-    group_db = types.ModuleType("management.db.identity.group")
-    group_db.query_groups_by_user = Mock(return_value=groups)
-    monkeypatch.setitem(sys.modules, "management.db.configuration.tenant", tenant_config_db)
-    monkeypatch.setitem(sys.modules, "management.db.identity.user_tenant", user_tenant_db)
-    monkeypatch.setitem(sys.modules, "management.db.identity.group", group_db)
-    return tenant_config_db, user_tenant_db, group_db
 
 
 @pytest.mark.parametrize(
@@ -52,15 +39,25 @@ def test_agent_tree_needs_user_context(config, expected):
 
 
 def test_build_tool_user_context_is_tenant_scoped(monkeypatch):
-    tenant_module, user_module, _ = _install_database_stubs(
-        monkeypatch,
-        tenant_record={"config_value": "tenant-one"},
-        user_record={"user_email": "user@example.com"},
-        groups=[
-            {"tenant_id": "tenant-1", "group_name": "Readers"},
-            {"tenant_id": "tenant-2", "group_name": "Other tenant"},
-        ],
-    )
+    engine = create_engine("sqlite://")
+    with engine.begin() as db:
+        db.execute(text("ATTACH DATABASE ':memory:' AS nexent"))
+        db.execute(text("CREATE TABLE nexent.tenant_config_t (tenant_id, config_key, config_value, delete_flag)"))
+        db.execute(text("CREATE TABLE nexent.user_tenant_t (user_id, tenant_id, delete_flag)"))
+        db.execute(text("CREATE TABLE nexent.user_account_t (user_id, user_email, delete_flag)"))
+        db.execute(text("CREATE TABLE nexent.tenant_group_user_t (user_id, group_id, delete_flag)"))
+        db.execute(text("CREATE TABLE nexent.tenant_group_info_t (group_id, tenant_id, group_name, delete_flag)"))
+        db.execute(text("INSERT INTO nexent.tenant_config_t VALUES "
+                        "('tenant-1', :key, 'tenant-one', 'N'), ('tenant-2', :key, 'tenant-two', 'N')"),
+                   {"key": TENANT_NAME})
+        db.execute(text("INSERT INTO nexent.user_tenant_t VALUES ('user-1', 'tenant-1', 'N')"))
+        db.execute(text("INSERT INTO nexent.user_account_t VALUES ('user-1', 'user@example.com', 'N')"))
+        db.execute(text("INSERT INTO nexent.tenant_group_user_t VALUES "
+                        "('user-1', 2, 'N'), ('user-1', 2, 'N'), ('user-1', 3, 'N'), ('user-1', 4, 'Y')"))
+        db.execute(text("INSERT INTO nexent.tenant_group_info_t VALUES "
+                        "(2, 'tenant-1', 'Readers', 'N'), (3, 'tenant-2', 'Other tenant', 'N'),"
+                        "(4, 'tenant-1', 'Deleted membership', 'N')"))
+    monkeypatch.setattr(tool_user_context, "get_db_session", lambda: Session(engine))
 
     result = tool_user_context.build_tool_user_context("user-1", "tenant-1")
 
@@ -72,18 +69,12 @@ def test_build_tool_user_context_is_tenant_scoped(monkeypatch):
         "user_account": "user@example.com",
         "user_groups": ["Readers"],
     }
-    tenant_module.get_single_config_info.assert_called_once_with(
-        "tenant-1",
-        tool_user_context.TENANT_NAME,
-    )
-    user_module.get_user_tenant_in_tenant.assert_called_once_with("user-1", "tenant-1")
+    assert tool_user_context.build_tool_user_context("user-1", "tenant-2")["user_account"] == ""
 
 
-def test_build_tool_user_context_degrades_per_lookup(monkeypatch):
-    tenant_module, user_module, group_module = _install_database_stubs(monkeypatch)
-    tenant_module.get_single_config_info.side_effect = RuntimeError("tenant lookup failed")
-    user_module.get_user_tenant_in_tenant.side_effect = RuntimeError("user lookup failed")
-    group_module.query_groups_by_user.side_effect = RuntimeError("group lookup failed")
+def test_build_tool_user_context_degrades_per_lookup(mocker):
+    for lookup in ("_read_tenant_name", "_read_user_email", "_read_group_names"):
+        mocker.patch.object(tool_user_context, lookup, side_effect=RuntimeError("lookup failed"))
 
     assert tool_user_context.build_tool_user_context("user-1", "tenant-1") == {
         "tenant_id": "tenant-1",

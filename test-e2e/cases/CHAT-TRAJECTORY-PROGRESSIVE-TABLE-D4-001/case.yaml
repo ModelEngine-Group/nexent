@@ -1,0 +1,55 @@
+schema_version: '1.0'
+stage: D4
+module: CHAT-MESSAGE
+case:
+  case_id: CHAT-TRAJECTORY-PROGRESSIVE-TABLE-D4-001
+  feature_id: CHAT-TRAJECTORY
+  requirement_ids: [CHAT-TRAJECTORY-PROGRESSIVE-TABLE-20261208]
+  business_rule_ids: [TRJ-RULE-003, TRJ-RULE-014]
+  title: 打开大模型轨迹即显示首屏并按需补齐表格行
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: 验证大于 1 MiB 的模型输入及输出在真实详情页面的首屏和续读行为。
+  preconditions:
+  - 使用隔离的 OPS 浏览器会话及用例内的授权轨迹列表、快照与分块接口，输入和输出各超过 1 MiB。
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: 从可观测中心打开轨迹并选择模型，等待输入输出首块返回。
+    expected: 无需滚动即可看到输入角色及已读正文、输出 Markdown 的完整数据行和部分提示；跨块数据行尚未出现。
+  - order: 2
+    action: 点击输出区的继续加载按钮。
+    expected: 输出按服务端偏移读取下一块，跨块数据行补齐，原数据行只出现一次。
+  - order: 3
+    action: 继续读取含长代码围栏的输出，翻到后续预览页，查看围栏内外的标题，再返回首页。
+    expected: 围栏内的标题标记保留为字面代码，闭合后的真实标题恢复标题语义；返回首页仍可见原表。
+  expected_results:
+  - 输入和输出各读取一个 64 KiB 分块即可在首屏查看有效内容，页面明确提示部分内容。
+  - 续读后用户可在原表中同时看到先前及新增数据行，各显示一次。
+  - 已读内容翻页时，代码行保留原有标记并且不会生成标题；围栏外的标题可以按标题角色定位。
+  forbidden_side_effects:
+  - 不触发持久化写入，首屏后不自动读取剩余块，续读输出不增加输入区请求。
+  actor: 可观测中心管理员
+  journey: [打开轨迹, 选择模型节点, 阅读已读部分, 继续读取输出]
+  final_business_result:
+  - 用户在大正文尚未读完时，即可阅读表格并继续查看后续行。
+  failure_evidence: [浏览器截图、授权正文请求的偏移和大小、缺失或重复的可见数据行]
+  acceptance:
+  - id: AC-01
+    description: 无需滚动即可看到大于 1 MiB 的输入、输出的部分正文和已完整的数据行。
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: 按需续读展示完整的跨块数据行，已显示行不重复，其他正文不额外发请求。
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: 代码围栏跨越展示页时，后页仍保留代码字面内容并正确解析闭合围栏后的 Markdown，翻页不读新块。
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]

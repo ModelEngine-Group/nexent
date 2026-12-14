@@ -350,6 +350,27 @@ def test_dead_parent_without_terminal_batch_receipt_does_not_prove_children_exit
     assert marker.exists()
 
 
+@pytest.mark.parametrize("owner", ["dead", "live", "missing"])
+def test_interrupted_restoration_requires_abort_evidence_and_exited_owner(abandoned, owner):
+    repo, home, batch, marker, _ = abandoned
+    value = json.loads(marker.read_text())
+    if owner != "missing":
+        value["owner_pid"] = 123
+    save(marker, value)
+    save(batch / "status.json", {"status": "RUNNING", "execution_aborted": True})
+    before = marker.read_bytes()
+    with deployment_lock(repo), patch.object(recovery, "owner_alive", return_value=owner == "live"):
+        if owner == "dead":
+            with recovery.prepare_daily_retry(repo, home, home / "runs/daily-launch/aborted") as retry:
+                assert retry is not None
+                assert (retry.archive / "pending.json").read_bytes() == before
+        else:
+            with pytest.raises(RuntimeError, match="still active|terminal owner"):
+                with recovery.prepare_daily_retry(repo, home, home / "runs/daily-launch/aborted"):
+                    pytest.fail("unsafe recovery reached configuration restoration")
+    assert marker.read_bytes() == before
+
+
 def test_missing_lease_and_another_checkout_operation_prevent_retry(abandoned):
     repo, home, batch, marker, switch = abandoned
     with pytest.raises(RuntimeError, match="deployment lock"):
@@ -510,6 +531,22 @@ def test_another_failed_redeploy_does_not_prevent_a_later_success(abandoned):
     assert not marker.exists()
     assert (home / "runtime/daily-recovery/second-retry/pending.json").read_bytes() == failed_marker
     assert (switch.backup / "0").is_file()
+
+
+@pytest.mark.parametrize("failure", ["build", None])
+def test_campaign_records_aborted_execution_before_restoring_local(abandoned, failure):
+    calls = []
+
+    def restore(controller):
+        state = json.loads((controller.directory / "status.json").read_text())
+        assert state["status"] == "RUNNING"
+        assert state.get("execution_aborted", False) is (failure is not None)
+        calls.append("restore-local")
+        raise KeyboardInterrupt
+
+    with patch.object(modes.ModeSwitch, "restore", restore):
+        assert run_campaign(abandoned, "interrupted-restoration", failure)[0] == 1
+    assert calls == ["restore-local"]
 
 
 @pytest.mark.parametrize("invalid", ["empty", "blocked", "unimplemented"])

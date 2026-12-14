@@ -2482,24 +2482,40 @@ def _retry_model_config(max_attempts: int = 3, backoff_base: float = 0.0):
     )
 
 
-def test_retry_succeeds_after_transient_failure(openai_model_instance):
+@pytest.mark.parametrize("error_usage", [True, False])
+def test_retry_succeeds_after_transient_failure(openai_model_instance, error_usage):
     """A 503 on the first attempt must be retried and succeed on the next."""
+    from nexent.core.model_service.turn_usage import TurnMetrics, turn_usage_scope
+
     calls = {"n": 0}
+    metrics = TurnMetrics("legacy")
 
     def fake_create(stream=True, **kwargs):
         calls["n"] += 1
         if calls["n"] == 1:
-            raise _StatusErr(503, "Service Unavailable")
-        return [_make_content_chunk("ok")]
+            error = _StatusErr(503, "Service Unavailable")
+            error.response = MagicMock()
+            if error_usage:
+                error.response.json.return_value = {"usage": {"prompt_tokens": 4, "completion_tokens": 1}}
+            else:
+                error.response.json.side_effect = ValueError("invalid JSON")
+            raise error
+        chunk = _make_content_chunk("ok")
+        chunk.usage.model_dump.return_value = {"prompt_tokens": 1, "completion_tokens": 1}
+        return [chunk]
 
     openai_model_instance.retry_config = _retry_model_config()
     openai_model_instance.client.chat.completions.create.side_effect = fake_create
 
-    result = openai_model_instance.__call__([{"role": "user", "content": "hello"}])
+    with turn_usage_scope(metrics, "root"):
+        result = openai_model_instance.__call__([{"role": "user", "content": "hello"}])
 
     assert calls["n"] == 2
     assert openai_model_instance.last_retry_count == 1
     assert result is not None
+    usage = metrics.finish()["usage"]
+    assert usage["total_tokens"] == (7 if error_usage else 2)
+    assert usage["coverage"]["total"] == ("complete" if error_usage else "partial")
 
 
 def test_retry_exhausts_after_max_attempts(openai_model_instance, caplog):

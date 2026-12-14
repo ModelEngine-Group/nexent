@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import MetaData, create_engine
 from sqlalchemy.orm import Session
 
+from infrastructure.rdb import automation_execution
 from management.db.automation import repository
 from management.db.automation.models import AgentAutomationRun
 
@@ -27,7 +28,7 @@ def database(mocker):
         with Session(engine) as session, session.begin():
             yield session
 
-    mocker.patch.object(repository, "get_db_session", sessions)
+    mocker.patch.object(automation_execution, "get_db_session", sessions)
     with sessions() as session:
         session.add(AgentAutomationRun(
             run_id=5, task_id=1, conversation_id=42, user_id="actor", tenant_id="tenant", status="RUNNING",

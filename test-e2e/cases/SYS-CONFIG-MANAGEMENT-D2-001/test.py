@@ -58,7 +58,7 @@ def test_catalog_and_authorization_contract():
             response = _request("GET", "/system_configurations", role)
         assert response.status_code == expected_status
         if expected_status == 200:
-            assert response.json()["total"] == 18
+            assert response.json()["total"] == 19
             assert {item["key"] for item in response.json()["items"]} == set(
                 DEFAULT_CATALOG.defaults
             )

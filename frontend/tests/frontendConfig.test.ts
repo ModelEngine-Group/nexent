@@ -1,9 +1,11 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import { buildPublicFrontendConfig } from "../base-path.mjs";
 
-test("exposes only configured public frontend addresses", () => {
+test("exposes the conversation share address even when a backend northbound URL is set", () => {
   assert.deepEqual(
     buildPublicFrontendConfig({
       SHARE_BASE_URL: "https://share.example.com",
@@ -12,11 +14,10 @@ test("exposes only configured public frontend addresses", () => {
     }),
     {
       shareBaseUrl: "https://share.example.com",
-      northboundBaseUrl: "https://api.example.com/root",
     }
   );
 });
 
-test("omits an absent northbound public address", () => {
+test("uses an empty share address by default", () => {
   assert.deepEqual(buildPublicFrontendConfig({}), { shareBaseUrl: "" });
 });

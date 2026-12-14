@@ -6,6 +6,7 @@ from typing import Dict, List, Optional, Tuple
 from sqlalchemy import and_, or_, select, insert, update, delete, func, tuple_
 from sqlalchemy.orm import aliased
 
+from infrastructure.rdb.agent_snapshot_records import query_current_version_no as query_current_version_no
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
 from management.db.models import AgentInfo, ToolInstance, AgentRelation, AgentVersion, SkillInstance
@@ -216,15 +217,16 @@ def query_version_lists(
         return result
 
 
-def query_agent_snapshots(versions: Dict[int, int], tenant_id: str) -> dict:
+def query_agent_snapshots(versions: Dict[int, int], tenant_id: str, *, include_shared: bool = True) -> dict:
     """Load selected Agent, tool and relation snapshots with the existing predicates."""
     if not versions:
         return {}
 
+    tenants = (tenant_id, ASSET_OWNER_TENANT_ID) if include_shared else (tenant_id,)
     with get_db_session() as session:
         agents = session.query(AgentInfo).filter(
             tuple_(AgentInfo.agent_id, AgentInfo.version_no).in_(list(versions.items())),
-            AgentInfo.tenant_id.in_((tenant_id, ASSET_OWNER_TENANT_ID)), AgentInfo.delete_flag == "N",
+            AgentInfo.tenant_id.in_(tenants), AgentInfo.delete_flag == "N",
         ).all()
         keys = [(row.agent_id, row.version_no, row.tenant_id) for row in agents]
         result = {row.agent_id: (as_dict(row), [], []) for row in agents}
@@ -311,32 +313,6 @@ def query_version_list(
         )
 
         return [as_dict(v) for v in versions]
-
-
-def query_current_version_no(
-    agent_id: int,
-    tenant_id: str,
-    *,
-    db_session=None,
-) -> Optional[int]:
-    """
-    Query current published version_no from agent draft (version_no=0)
-    """
-    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
-        agent = (
-            session.query(AgentInfo)
-            .filter(
-                AgentInfo.agent_id == agent_id,
-                or_(
-                    AgentInfo.tenant_id == tenant_id,
-                    AgentInfo.tenant_id == ASSET_OWNER_TENANT_ID,
-                ),
-                AgentInfo.version_no == 0,
-                AgentInfo.delete_flag == "N",
-            )
-            .first()
-        )
-        return agent.current_version_no if agent else None
 
 
 def batch_query_current_version_nos(
