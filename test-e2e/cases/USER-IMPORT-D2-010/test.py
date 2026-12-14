@@ -45,7 +45,7 @@ def test_import_updates_existing_roles_and_groups_without_changing_passwords(imp
         account = get_account_by_email(row["email"])
         assert account["must_change_password"] and account["password_hash"] != row["password"]
         assert verify_password(row["password"], account["password_hash"])
-        assert account["source_metadata"]["display_name"] == row["name"]
+        assert account["username"] == row["name"]
     assert result_data["rows"][0]["password"] == "ChosenPassword234"
     assert get_account(preserved)["roles"] == ["DEV"]
     assert get_account(replaced)["roles"] == ["OPS"]
@@ -74,7 +74,7 @@ def test_close_and_timeout_remove_results(import_client, monkeypatch):
     clock = [10000.0]
     monkeypatch.setattr(user_import_cache, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     for outcome in ("close", "expire"):
-        batch = preview(client, admin, [("User", f"{outcome}-result@example.com", "", "", "")])
+        batch = preview(client, admin, [(f"{outcome} user", f"{outcome}-result@example.com", "", "", "")])
         assert commit(client, admin, batch).status_code == 200
         batch_id = batch["batch_id"]
         if outcome == "close":

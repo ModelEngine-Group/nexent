@@ -20,7 +20,7 @@ import {
 } from "antd";
 import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   User,
   LogOut,
@@ -44,6 +44,7 @@ import log from "@/lib/logger";
 import { authService } from "@/services/authService";
 import { oauthService } from "@/services/oauthService";
 import { getStrengthLevel } from "@/lib/utils";
+import { isValidUsername } from "@/lib/userIdentity";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import {
@@ -67,7 +68,12 @@ export default function UserProfileComp() {
   const { t } = useTranslation("common");
   const { message: antdMessage } = App.useApp();
   const { logout, revoke, isLoading } = useAuthenticationContext();
-  const { user, groupIds } = useAuthorizationContext();
+  const {
+    user,
+    groupIds,
+    refetch: refetchAuthorization,
+  } = useAuthorizationContext();
+  const queryClient = useQueryClient();
   const { confirm } = useConfirmModal();
   const { data: oauthConfig } = useQuery({
     queryKey: ["oauth", "config"],
@@ -104,6 +110,7 @@ export default function UserProfileComp() {
 
   // Modal states
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
 
@@ -121,7 +128,7 @@ export default function UserProfileComp() {
   const [isGeneratingAkSk, setIsGeneratingAkSk] = useState(false);
 
   // Form instances
-  const [editForm] = Form.useForm();
+  const [editForm] = Form.useForm<{ username: string }>();
   const [passwordForm] = Form.useForm();
   const newPasswordValue = Form.useWatch<string>("newPassword", passwordForm);
   const passwordStrength = newPasswordValue
@@ -246,14 +253,38 @@ export default function UserProfileComp() {
     }
   };
 
-  // Open edit modal
-  // const openEditModal = () => {
-  //   editForm.setFieldsValue({
-  //     email: user?.email || "",
-  //     displayName: user?.email?.split("@")[0] || "",
-  //   });
-  //   setIsEditModalOpen(true);
-  // };
+  const openEditModal = () => {
+    editForm.setFields([
+      { name: "username", value: user?.username ?? "", errors: [] },
+    ]);
+    setIsEditModalOpen(true);
+  };
+
+  const saveUsername = async ({
+    username: nextUsername,
+  }: {
+    username: string;
+  }) => {
+    setEditSaving(true);
+    try {
+      await authService.updateUsername(nextUsername.trim());
+      await refetchAuthorization();
+      void queryClient.invalidateQueries({ queryKey: ["users"] });
+      antdMessage.success(t("profile.updateSuccess"));
+      setIsEditModalOpen(false);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "";
+      const key =
+        detail === "USERNAME_ALREADY_EXISTS"
+          ? "auth.usernameTaken"
+          : detail === "USERNAME_INVALID"
+            ? "auth.usernameInvalid"
+            : "profile.updateUsernameFailed";
+      editForm.setFields([{ name: "username", errors: [t(key)] }]);
+    } finally {
+      setEditSaving(false);
+    }
+  };
 
   return (
     <Flex vertical className="h-full w-full">
@@ -304,7 +335,8 @@ export default function UserProfileComp() {
                   type="text"
                   size="small"
                   icon={<Edit className="h-4 w-4" />}
-                  disabled
+                  disabled={!user}
+                  onClick={openEditModal}
                 >
                   {t("common.edit") || "Edit"}
                 </Button>
@@ -388,7 +420,12 @@ export default function UserProfileComp() {
               </div>
 
               <div className="divide-y divide-gray-50 dark:divide-gray-700/50">
-                <div className="w-full px-6 py-3 flex items-center justify-between opacity-50 cursor-not-allowed">
+                <button
+                  type="button"
+                  className="w-full px-6 py-3 flex items-center justify-between text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors disabled:opacity-50"
+                  disabled={!user}
+                  onClick={openEditModal}
+                >
                   <div className="flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-900/20 flex items-center justify-center">
                       <Edit className="h-4 w-4 text-blue-500" />
@@ -404,7 +441,7 @@ export default function UserProfileComp() {
                     </div>
                   </div>
                   <ChevronRight className="h-4 w-4 text-gray-400" />
-                </div>
+                </button>
 
                 <div
                   className="w-full px-6 py-3 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors cursor-pointer"
@@ -586,31 +623,42 @@ export default function UserProfileComp() {
         open={isEditModalOpen}
         onOk={() => editForm.submit()}
         onCancel={() => setIsEditModalOpen(false)}
+        confirmLoading={editSaving}
+        cancelButtonProps={{ disabled: editSaving }}
+        closable={!editSaving}
+        keyboard={!editSaving}
+        mask={{ closable: !editSaving }}
         okText={t("common.save") || "Save"}
         cancelText={t("common.cancel") || "Cancel"}
       >
         <Form
+          name="profileUsername"
           form={editForm}
           layout="vertical"
-          onFinish={(values) => {
-            antdMessage.success(
-              t("profile.updateSuccess") || "Profile updated successfully"
-            );
-            setIsEditModalOpen(false);
-          }}
+          onFinish={saveUsername}
+          disabled={editSaving}
         >
           <Form.Item
-            name="displayName"
-            label={t("profile.displayName") || "Display Name"}
+            name="username"
+            label={t("profile.username")}
+            rules={[
+              {
+                required: true,
+                whitespace: true,
+                message: t("auth.usernameRequired"),
+              },
+              {
+                validator: (_, value: string | undefined) =>
+                  !value || isValidUsername(value)
+                    ? Promise.resolve()
+                    : Promise.reject(new Error(t("auth.usernameInvalid"))),
+              },
+            ]}
           >
             <Input
-              placeholder={
-                t("profile.enterDisplayName") || "Enter your display name"
-              }
+              autoComplete="username"
+              placeholder={t("auth.usernamePlaceholder")}
             />
-          </Form.Item>
-          <Form.Item name="email" label={t("common.email") || "Email"}>
-            <Input disabled placeholder={user?.email} />
           </Form.Item>
         </Form>
       </Modal>

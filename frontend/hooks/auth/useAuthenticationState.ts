@@ -171,14 +171,21 @@ export function useAuthenticationState(): AuthenticationStateReturn {
 
   // Register method
   const register = useCallback(
-    async (email: string, password: string, inviteCode: string) => {
+    async (
+      email: string,
+      password: string,
+      inviteCode: string,
+      username?: string
+    ) => {
       setIsLoading(true);
 
       try {
         const { data, error } = await authService.signUp(
           email,
           password,
-          inviteCode
+          inviteCode,
+          true,
+          username
         );
 
         if (error) {

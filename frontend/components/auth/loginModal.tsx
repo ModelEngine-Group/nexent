@@ -291,6 +291,7 @@ export function LoginModal() {
       <div className="relative bg-white p-4 rounded-lg">
         <Form
           id="login-form"
+          name="localLogin"
           form={form}
           layout="vertical"
           onFinish={handleSubmit}
@@ -307,17 +308,24 @@ export function LoginModal() {
               className="mb-4"
             />
           )}
-          {/* Email input field */}
+          {/* Account input field */}
           <Form.Item
             name="email"
-            label={t("auth.emailLabel")}
+            label={t("auth.loginIdentifierLabel")}
             validateStatus={emailError ? "error" : ""}
             help={emailError}
-            rules={[{ required: true, message: t("auth.emailRequired") }]}
+            rules={[
+              {
+                required: true,
+                whitespace: true,
+                message: t("auth.loginIdentifierRequired"),
+              },
+            ]}
           >
             <Input
               prefix={<UserRound className="text-gray-400" size={16} />}
-              placeholder={t("auth.emailPlaceholder")}
+              placeholder={t("auth.loginIdentifierPlaceholder")}
+              autoComplete="username"
               onChange={handleEmailChange}
               size="large"
             />

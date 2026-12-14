@@ -9,12 +9,14 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID, TENANT_ADMIN_ROLES
-from contracts.errors.exceptions import NotFoundException
+from contracts.errors.exceptions import InvalidUsernameError, NotFoundException
 from contracts.roles import ORDINARY_ROLES, SPECIAL_ROLES, has_any_role, normalize_roles
 from infrastructure.rdb.client import get_db_session
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from management.db.configuration.tenant import tenant_exists
-from management.db.identity.account import create_account
+from management.db.identity.account import (
+    create_account, lock_username_writes, normalize_username, username_keys, username_owners,
+)
 from management.db.identity.group import add_user_to_group
 from management.db.identity.membership import active_admin_count, lock_tenants, locked_members
 from management.db.identity.models import TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
@@ -86,6 +88,15 @@ def _plan(session, owner, rows, *, lock=False):
     actor_id, tenant_id = owner
     emails = [_email(row.email) for row in rows]
     duplicates = Counter(emails)
+    names = []
+    for row in rows:
+        try:
+            names.append(normalize_username(row.name) if row.name else "")
+        except InvalidUsernameError:
+            names.append(None)
+    keys = username_keys({name for name in names if name}, session)
+    name_counts = Counter(keys[name] for name in names if name)
+    existing_name_owners = username_owners(set(name_counts), session)
     accounts = defaultdict(list)
     account_query = (
         select(UserAccount, UserTenant.tenant_id)
@@ -119,7 +130,7 @@ def _plan(session, owner, rows, *, lock=False):
         existing_groups[user_id].append(group_id)
 
     result = []
-    for row, email in zip(rows, emails):
+    for row, email, name in zip(rows, emails, names):
         issues = []
         matches = accounts.get(email, ())
         target = matches[0][0] if len(matches) == 1 and matches[0][1] == tenant_id else None
@@ -133,8 +144,15 @@ def _plan(session, owner, rows, *, lock=False):
             issues.append({"code": "email_unavailable"})
         if row.invalid_cells and (set(row.invalid_cells) - ({"password"} if target else set())):
             issues.append({"code": "cell_invalid"})
-        if (not row.name and not target) or len(row.name) > 100:
+        if name is None or (not name and not target):
             issues.append({"code": "name_invalid"})
+        elif name:
+            name_key = keys[name]
+            if name_counts[name_key] > 1:
+                issues.append({"code": "name_duplicate"})
+            name_owner = existing_name_owners.get(name_key)
+            if name_owner and (target is None or target.user_id != name_owner):
+                issues.append({"code": "name_unavailable"})
         if has_any_role(old_roles, SPECIAL_ROLES):
             issues.append({"code": "account_protected"})
         roles, group_ids = _choices(row, groups, issues)
@@ -149,6 +167,7 @@ def _plan(session, owner, rows, *, lock=False):
             "line": row.line, "name": row.name, "email": email or row.email, "roles": row.roles, "groups": row.groups,
             "action": "problem" if issues else action, "issues": issues,
             "user_id": target.user_id if target else None, "old_roles": list(old_roles),
+            "existing_name": target.username if target else None,
             "new_roles": list(new_roles), "group_ids": group_ids,
             "result_groups": [group_names[group_id] for group_id in (
                 group_ids if row.groups else existing_groups.get(target.user_id if target else None, ())
@@ -225,18 +244,20 @@ def _apply(session, owner, rows, plan):
     for row, item in zip(rows, plan):
         user_id = item["user_id"]
         password = ""
+        name = item["existing_name"] or ""
         if not user_id:
             password = row.password or generate_temporary_password()
             account = create_account(
                 item["email"], hash_password(password), db_session=session, created_by=actor_id,
-                must_change_password=True, display_name=row.name,
+                must_change_password=True, username=row.name,
             )
             user_id = account["user_id"]
+            name = account["username"]
             insert_user_tenant(user_id, tenant_id, created_by=actor_id, db_session=session, roles=item["new_roles"])
         if row.groups:
             _replace_groups(session, tenant_id, user_id, item["group_ids"], actor_id)
         results.append({
-            "email": item["email"], "name": row.name, "roles": ", ".join(item["new_roles"]),
+            "email": item["email"], "name": name, "roles": ", ".join(item["new_roles"]),
             "groups": ", ".join(item["result_groups"]),
             "action": item["action"], "password": password,
         })
@@ -252,6 +273,7 @@ def execute_import(owner, batch_id):
         rows = [ImportRow(**row) for row in preview["rows"]]
         with Session(connection) as session, session.begin():
             lock_tenants(session, [tenant_id])
+            lock_username_writes(session)
             check_managed_user_scope(locked_members(session, [actor_id]).get(actor_id), tenant_id)
             _check_tenant(tenant_id, session)
             plan = _plan(session, owner, rows, lock=True)

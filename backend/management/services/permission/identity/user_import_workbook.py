@@ -6,6 +6,9 @@ from io import BytesIO
 from zipfile import BadZipFile, ZipFile
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.comments import Comment
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 
 from management.services.permission.identity.managed_deletion import MAX_BULK_USERS
@@ -17,6 +20,13 @@ INPUT_FIELDS = ("name", "email", "roles", "groups", "password")
 INPUT_HEADERS = ("用户名", "邮箱", "角色", "用户组", "密码")
 RESULT_FIELDS = ("email", "name", "roles", "groups", "password")
 RESULT_HEADERS = ("邮箱", "用户名", "角色", "用户组", "密码")
+_TEMPLATE_COLUMNS = (
+    ("新建用户时必填，最多 100 个字符，不含 @。用户名全局唯一，不区分大小写；更新时保留原用户名。", 22),
+    ("必填。系统按邮箱判断新建或更新；同一文件内不可重复。", 32),
+    ("填写内置角色名称或代码，多个角色用逗号分隔。新建时留空默认为普通用户，更新时留空保留原角色。", 24),
+    ("填写本租户内名称唯一的现有用户组，多个用逗号分隔。新建时留空不加入用户组，更新时留空保留原用户组。", 24),
+    ("新建时可留空以随机生成。手动填写至少 8 个字符，含大写字母、小写字母和数字，UTF-8 编码后最多 1024 字节。更新时此列忽略。", 25),
+)
 _ACCEPTED_HEADERS = (
     INPUT_HEADERS,
     ("姓名", *INPUT_HEADERS[1:]),
@@ -98,6 +108,52 @@ def read_import_workbook(data: bytes) -> list[ImportRow]:
         raise ImportWorkbookError("workbook_invalid") from None
 
 
+def _save_workbook(workbook: Workbook) -> bytes:
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def write_import_template() -> bytes:
+    workbook = Workbook()
+    users = workbook.active
+    users.title = "Users"
+    users.freeze_panes = "A2"
+    users.append(INPUT_HEADERS)
+
+    guide = workbook.create_sheet("填写说明与示例")
+    guide.append(("请在 Users 工作表第 2 行起填写。当前工作表的说明和示例不会被导入。",))
+    guide.merge_cells("A1:E1")
+    guide.append(("列名", "填写说明"))
+    for index, (header, (description, width)) in enumerate(zip(INPUT_HEADERS, _TEMPLATE_COLUMNS), 1):
+        letter = get_column_letter(index)
+        users.column_dimensions[letter].width = width
+        guide.column_dimensions[letter].width = width
+        comment = Comment(description, "Nexent")
+        comment.width = 320
+        comment.height = 100
+        users.cell(1, index).comment = comment
+        guide.append((header, description))
+        line = guide.max_row
+        guide.merge_cells(start_row=line, start_column=2, end_row=line, end_column=5)
+        guide.cell(line, 2).alignment = Alignment(wrap_text=True, vertical="center")
+        guide.row_dimensions[line].height = 30
+
+    example_title = guide.max_row + 1
+    guide.append(("示例数据（仅供参考）",))
+    guide.merge_cells(start_row=example_title, start_column=1, end_row=example_title, end_column=5)
+    guide.append(INPUT_HEADERS)
+    guide.append(("示例用户", "sample.user@example.com", "普通用户", None, None))
+
+    header_fill = PatternFill(fill_type="solid", fgColor="E6F2FD")
+    header_font = Font(bold=True, color="191919")
+    for row in (users[1], guide[1], guide[2], guide[example_title], guide[example_title + 1]):
+        for cell in row:
+            cell.fill = header_fill
+            cell.font = header_font
+    return _save_workbook(workbook)
+
+
 def write_workbook(headers, rows=()) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
@@ -110,6 +166,4 @@ def write_workbook(headers, rows=()) -> bytes:
                 line = sheet.max_row + 1
             cell = sheet.cell(line, column, str(value))
             cell.data_type = "s"  # Keep leading equals signs as literal cell text.
-    buffer = BytesIO()
-    workbook.save(buffer)
-    return buffer.getvalue()
+    return _save_workbook(workbook)

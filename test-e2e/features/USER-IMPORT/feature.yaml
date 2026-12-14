@@ -11,11 +11,11 @@ feature:
   - rule_id: USER-IMPORT-RULE-001
     description: "Only administrator sessions scoped to the selected tenant can import."
   - rule_id: USER-IMPORT-RULE-002
-    description: "The workbook has five specified ordered columns."
+    description: "The import worksheet has five specified ordered columns. The template explains each column and keeps its sample row on a worksheet excluded from import."
   - rule_id: USER-IMPORT-RULE-003
     description: "Email identifies an existing or new account in the selected tenant."
   - rule_id: USER-IMPORT-RULE-004
-    description: "Blank roles and groups leave existing associations unchanged."
+    description: "Blank roles and groups leave existing associations unchanged. A new account with a blank role defaults to Regular User, as shown in the preview."
   - rule_id: USER-IMPORT-RULE-005
     description: "Updates preserve existing passwords."
   - rule_id: USER-IMPORT-RULE-006
@@ -40,6 +40,8 @@ feature:
     description: "New accounts require a password change at their next login."
   - rule_id: USER-IMPORT-RULE-016
     description: "Import and managed deletion share a nonblocking tenant lock."
+  - rule_id: USER-IMPORT-RULE-017
+    description: "Preview rejects repeated or occupied usernames globally without identifying the owning account. Execution checks again before writing. New accounts receive the supplied username and updates preserve the current username."
   required_test_stages:
   - D2
   - D3

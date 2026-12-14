@@ -19,6 +19,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AppException,
     IncorrectInviteCodeException,
+    InvalidUsernameError,
     NoInviteCodeException,
     TenantResourceLimitError,
     UnauthorizedError,
@@ -43,6 +44,9 @@ from management.db.identity.account import (
     change_password,
     create_account,
     get_account_by_email,
+    get_account_by_username,
+    normalize_username,
+    update_account_username,
 )
 from management.db.identity.group import query_group_ids_by_user
 from management.db.identity.local_session import revoke_local_sessions_by_user
@@ -121,7 +125,7 @@ async def check_auth_service_health():
 
 async def signup_user_with_invitation(email: EmailStr, password: str,
                                       invite_code: Optional[str] = None,
-                                      auto_login: Optional[bool] = True):
+                                      auto_login: Optional[bool] = True, *, username: str | None = None):
     """Create local account, tenant roles, groups and invitation usage atomically."""
     if not isinstance(invite_code, str) or not invite_code.strip():
         raise ValidationError("INVITE_CODE_REQUIRED")
@@ -133,7 +137,8 @@ async def signup_user_with_invitation(email: EmailStr, password: str,
     if "ASSET_OWNER" in invitation_roles(invitation):
         require_asset_owner_enabled()
         raise ValidationError(ASSET_OWNER_SIGNUP_USE_OAUTH_DETAIL)
-    account, member = register_invited_account(email, hash_password(password), invite_code)
+    username_fields = {"username": normalize_username(username)} if username is not None else {}
+    account, member = register_invited_account(email, hash_password(password), invite_code, **username_fields)
     user_id, tenant_id = account["user_id"], member["tenant_id"]
     await init_tool_list_for_tenant(tenant_id, user_id)
     await init_skill_list_for_tenant(tenant_id, user_id)
@@ -162,8 +167,14 @@ async def verify_invite_code(invite_code):
     logging.info("Admin invite code verification successful")
 
 
-async def signin_user(email: EmailStr, password: str):
-    account = get_account_by_email(email)
+async def signin_user(email: EmailStr | None, password: str, *, username: str | None = None):
+    if username is None:
+        account = get_account_by_email(email)
+    else:
+        try:
+            account = get_account_by_username(normalize_username(username))
+        except InvalidUsernameError:
+            raise UnauthorizedError("Invalid credentials") from None
     if not verify_login_password(account, password):
         raise UnauthorizedError("Email or password error")
     require_active_account(account["user_id"])
@@ -178,6 +189,11 @@ async def signin_user(email: EmailStr, password: str):
                  "must_change_password": bool(account.get("must_change_password"))},
         "session": build_token_response(account["user_id"], account["token_version"]),
     }}
+
+
+async def update_own_username(user_id: str, username: str) -> str:
+    """Update the account selected by the authenticated session."""
+    return await run_in_threadpool(update_account_username, user_id, username)
 
 
 async def refresh_user_token(authorization, refresh_token: str, request_id: str | None = None):

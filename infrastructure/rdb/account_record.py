@@ -61,6 +61,7 @@ class UserAccount(TableBase):
                         primary_key=True, comment="Technical account record identifier")
     user_id = Column(String(100), nullable=False, comment="Stable user identifier including legacy system IDs; service-serialized uniqueness")
     user_email = Column(String(255), comment="Normalized login email; null for passwordless identities")
+    username = Column(String(100), comment="Optional account-owned login name; active uniqueness ignores case")
     user_roles = Column(ARRAY(String(30)), nullable=False, default=list, server_default=text("'{}'::varchar[]"),
                    comment="Authoritative built-in account roles; empty until assigned within registration")
     password_hash = Column(String(512), comment="Encoded local or imported password hash; never returned to API callers")
@@ -90,7 +91,7 @@ UserTenant.user_email = column_property(
                                        UserAccount.delete_flag == "N").correlate_except(UserAccount).scalar_subquery().label("user_email")
 )
 UserTenant.display_name = column_property(
-    select(UserAccount.source_metadata["display_name"].astext).where(
+    select(UserAccount.username).where(
         UserAccount.user_id == UserTenant.user_id,
         UserAccount.delete_flag == "N",
     ).correlate_except(UserAccount).scalar_subquery().label("display_name")

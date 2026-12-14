@@ -296,24 +296,27 @@ export default function UserList({
   const columns: ColumnsType<User> = useMemo(
     () => [
       {
+        title: t("tenantResources.users.email"),
+        key: "email",
+        width: `calc((${dataColumnSpace}) * 0.31)`,
+        render: (_, record) => (
+          <span className="[overflow-wrap:anywhere]">
+            {record.email || record.username || "-"}
+          </span>
+        ),
+      },
+      {
         title: t("common.username"),
-        dataIndex: "username",
-        key: "username",
-        width: `calc((${dataColumnSpace}) * 0.4)`,
-        render: (value: string, record: User) => (
-          <div className="grid gap-0.5 [overflow-wrap:anywhere]">
-            <div className="font-medium">
-              <UserIdentity
-                casUsername={record.cas_username}
-                fallback={value || "-"}
-              />
-            </div>
-            {record.display_name && (
-              <div className="text-body-1 text-[var(--color-text-secondary)]">
-                {record.display_name}
-              </div>
-            )}
-          </div>
+        dataIndex: "display_name",
+        key: "display_name",
+        width: `calc((${dataColumnSpace}) * 0.26)`,
+        render: (name: string | undefined, record: User) => (
+          <span className="font-medium [overflow-wrap:anywhere]">
+            <UserIdentity
+              casUsername={record.cas_username}
+              fallback={name?.trim() || "-"}
+            />
+          </span>
         ),
       },
       {
@@ -333,7 +336,7 @@ export default function UserList({
             ))}
           </div>
         ),
-        width: `calc((${dataColumnSpace}) * 0.26)`,
+        width: `calc((${dataColumnSpace}) * 0.19)`,
       },
       {
         title: t("tenantResources.users.userGroup"),
@@ -345,7 +348,7 @@ export default function UserList({
               "-"}
           </span>
         ),
-        width: `calc((${dataColumnSpace}) * 0.34)`,
+        width: `calc((${dataColumnSpace}) * 0.24)`,
       },
       {
         title: t("common.actions"),

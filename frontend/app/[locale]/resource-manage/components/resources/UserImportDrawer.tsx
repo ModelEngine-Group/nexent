@@ -33,6 +33,8 @@ import type {
   UserImportRow,
 } from "@/services/userImportService";
 
+import PasswordVisibilityButton from "./PasswordVisibilityButton";
+
 interface Props {
   tenantId: string;
   onClose: () => void;
@@ -53,6 +55,24 @@ const errors = new Set([
   "last_admin",
   "admin_limit",
 ]);
+
+function ImportResultPassword({ password }: { password: string }) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <span className="inline-flex max-w-full items-center gap-1">
+      <span
+        className="min-w-0 font-mono text-body-1 [overflow-wrap:anywhere]"
+        aria-hidden={!visible}
+      >
+        {visible ? password : "••••••••"}
+      </span>
+      <PasswordVisibilityButton
+        visible={visible}
+        onToggle={() => setVisible((current) => !current)}
+      />
+    </span>
+  );
+}
 
 export default function UserImportDrawer({
   tenantId,
@@ -152,7 +172,10 @@ export default function UserImportDrawer({
   const roleColumn = {
     title: t(prefix + "roles"),
     dataIndex: "roles",
-    render: renderRoles,
+    render: (roles: string, row: UserImportRow) =>
+      renderRoles(
+        roles?.trim() || (row.action === "create" ? USER_ROLES.USER : "")
+      ),
   };
   const groupColumn = {
     title: t(prefix + "groups"),
@@ -208,13 +231,7 @@ export default function UserImportDrawer({
   ];
   const resultColumns: TableColumnsType<UserImportRow> = [
     ...identityColumns,
-    {
-      ...roleColumn,
-      render: (roles: string, row) =>
-        renderRoles(
-          roles?.trim() || (row.action === "create" ? USER_ROLES.USER : "")
-        ),
-    },
+    roleColumn,
     groupColumn,
     {
       title: (
@@ -236,9 +253,7 @@ export default function UserImportDrawer({
       dataIndex: "password",
       render: (password: string) =>
         password ? (
-          <span className="font-mono text-body-1 [overflow-wrap:anywhere]">
-            {password}
-          </span>
+          <ImportResultPassword password={password} />
         ) : (
           <Typography.Text type="secondary">
             {t(prefix + "passwordUnchanged")}

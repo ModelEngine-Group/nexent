@@ -135,7 +135,11 @@ export const authService = {
     }
   },
 
-  signIn: async (email: string, password: string): Promise<SessionResponse> => {
+  signIn: async (
+    identifier: string,
+    password: string
+  ): Promise<SessionResponse> => {
+    const account = identifier.trim();
     try {
       const response = await fetch(API_ENDPOINTS.user.signin, {
         method: "POST",
@@ -143,7 +147,9 @@ export const authService = {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          email,
+          ...(account.includes("@")
+            ? { email: account }
+            : { username: account }),
           password,
         }),
       });
@@ -160,7 +166,7 @@ export const authService = {
         };
       }
 
-      const avatar_url = generateAvatarUrl(email);
+      const avatar_url = generateAvatarUrl(data.data.user.email);
 
       const user = {
         id: data.data.user.id,
@@ -202,7 +208,8 @@ export const authService = {
     email: string,
     password: string,
     inviteCode: string,
-    autoLogin: boolean = true
+    autoLogin: boolean = true,
+    username?: string
   ): Promise<SessionResponse> => {
     try {
       const response = await fetch(API_ENDPOINTS.user.signup, {
@@ -215,6 +222,7 @@ export const authService = {
           password,
           invite_code: inviteCode,
           auto_login: autoLogin,
+          username,
         }),
       });
 
@@ -407,6 +415,13 @@ export const authService = {
 
     const newSession = await sessionService.refreshToken();
     return newSession !== null;
+  },
+
+  updateUsername: async (username: string): Promise<void> => {
+    await fetchWithAuth(API_ENDPOINTS.user.updateUsername, {
+      method: "PUT",
+      body: JSON.stringify({ username }),
+    });
   },
 
   updatePassword: async (

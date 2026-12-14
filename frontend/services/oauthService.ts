@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { API_ENDPOINTS } from "@/services/api";
 import { fetchWithAuth } from "@/lib/auth";
 import log from "@/lib/logger";
@@ -36,6 +38,7 @@ export interface PendingOAuthInfo {
 
 export interface CompleteOAuthRequest {
   email?: string;
+  username?: string;
   password: string;
   invite_code: string;
 }
@@ -50,6 +53,8 @@ export interface CompleteOAuthResponse {
 export type OAuthErrorKey =
   | "auth.oauthPendingExpired"
   | "auth.oauthEmailAlreadyExists"
+  | "auth.usernameTaken"
+  | "auth.usernameInvalid"
   | "auth.oauthAccountAlreadyBound"
   | "auth.invalidEmailFormat"
   | "auth.emailRequired"
@@ -62,6 +67,9 @@ function getOAuthErrorKey(
   status?: number
 ): OAuthErrorKey {
   const normalized = errorMessage.toLowerCase();
+
+  if (normalized === "username_already_exists") return "auth.usernameTaken";
+  if (normalized === "username_invalid") return "auth.usernameInvalid";
 
   if (
     status === 401 ||

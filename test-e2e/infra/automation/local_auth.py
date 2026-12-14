@@ -49,3 +49,4 @@ def initialize_target(dsn):
         )
         from shared.merged_migrations import merged_migration_sql
         cursor.execute(merged_migration_sql("v2.9.0_001_local_user_accounts.sql"))
+        cursor.execute((ROOT / "deploy/sql/migrations/v2.9.0_022_account_usernames.sql").read_text(encoding="utf-8"))

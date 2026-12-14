@@ -10,6 +10,10 @@ acceptance_bindings:
   AC-02:
   - test_workbook_template_and_preview_problems
   - test_preview_and_credentials_are_bound_to_the_administrator
+  AC-03:
+  - test_template_guidance_does_not_create_sample_account
+  AC-04:
+  - test_import_rechecks_globally_unique_usernames
 preparation:
   families: []
   anchors: false

@@ -84,6 +84,7 @@ export const API_ENDPOINTS = {
     tokens: `${API_BASE_URL}/user/tokens`,
     deleteToken: (tokenId: number) => `${API_BASE_URL}/user/tokens/${tokenId}`,
     updatePassword: `${API_BASE_URL}/user/password`,
+    updateUsername: `${API_BASE_URL}/user/username`,
   },
   oauth: {
     config: `${API_BASE_URL}/user/oauth/config`,

@@ -9,7 +9,7 @@ from openpyxl import Workbook, load_workbook
 from management.services.permission.identity.user_import import _choices
 from management.services.permission.identity.user_import_cache import ImportBatchError, ImportCache
 from management.services.permission.identity.user_import_workbook import (
-    INPUT_HEADERS, ImportRow, ImportWorkbookError, read_import_workbook, write_workbook,
+    INPUT_HEADERS, ImportRow, ImportWorkbookError, read_import_workbook, write_import_template, write_workbook,
 )
 
 
@@ -51,6 +51,31 @@ def test_workbook_output_is_literal_and_input_formulas_are_detected():
     buffer = BytesIO()
     authored.save(buffer)
     assert read_import_workbook(buffer.getvalue())[0].invalid_cells == ("name",)
+
+
+def test_template_keeps_instructions_and_sample_out_of_import_rows():
+    template = write_import_template()
+    with pytest.raises(ImportWorkbookError, match="workbook_empty"):
+        read_import_workbook(template)
+
+    book = load_workbook(BytesIO(template))
+    try:
+        assert book.sheetnames == ["Users", "填写说明与示例"]
+        users, guide = book.worksheets
+        assert tuple(cell.value for cell in users[1]) == INPUT_HEADERS
+        assert users.max_row == 1
+        assert all(cell.comment and cell.comment.text for cell in users[1])
+        assert [guide.cell(line, 1).value for line in range(3, 8)] == list(INPUT_HEADERS)
+        assert all(guide.cell(line, 2).value for line in range(3, 8))
+        assert guide.cell(guide.max_row, 2).value == "sample.user@example.com"
+        users.append(("Real User", "real.user@example.com", "", "", ""))
+        filled = BytesIO()
+        book.save(filled)
+    finally:
+        book.close()
+
+    row, = read_import_workbook(filled.getvalue())
+    assert (row.line, row.name, row.email, row.roles) == (2, "Real User", "real.user@example.com", "")
 
 
 def test_role_codes_and_literal_group_names_are_tenant_scoped_inputs():

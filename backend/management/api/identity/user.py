@@ -47,7 +47,7 @@ from management.services.permission.identity.users import get_users_for_requeste
 from management.services.permission.identity import user_import
 from management.services.permission.identity.user_import_cache import ImportBatchError
 from management.services.permission.identity.user_import_workbook import (
-    INPUT_HEADERS, MAX_WORKBOOK_BYTES, WORKBOOK_TYPE, ImportWorkbookError, write_workbook,
+    MAX_WORKBOOK_BYTES, WORKBOOK_TYPE, ImportWorkbookError, write_import_template,
 )
 
 logger = logging.getLogger("user_app")
@@ -236,7 +236,7 @@ def _import_batch_error(exc):
 
 @router.get("/import/template")
 def download_import_template(owner: ImportOwner):
-    return _xlsx(write_workbook(INPUT_HEADERS), "user-import-template.xlsx")
+    return _xlsx(write_import_template(), "user-import-template.xlsx")
 
 
 @router.post("/import/preview")

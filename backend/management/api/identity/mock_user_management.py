@@ -64,6 +64,8 @@ async def signin(request: UserSignInRequest):
     """
     Mock user login endpoint
     """
+    if (request.email is None) == (request.username is None):
+        raise HTTPException(status_code=HTTPStatus.UNPROCESSABLE_ENTITY, detail="Provide exactly one login identifier")
     try:
         logger.info(f"Mock signin request: email={request.email}")
 
@@ -71,7 +73,7 @@ async def signin(request: UserSignInRequest):
         signin_content = {
             "message": "Login successful, session validity is 10 years",
             "data": {
-                "user": {"id": MOCK_USER["id"], "email": request.email, "role": MOCK_USER["role"]},
+                "user": {"id": MOCK_USER["id"], "email": request.email or MOCK_USER["email"], "role": MOCK_USER["role"]},
                 "session": {
                     "access_token": MOCK_SESSION["access_token"],
                     "refresh_token": MOCK_SESSION["refresh_token"],

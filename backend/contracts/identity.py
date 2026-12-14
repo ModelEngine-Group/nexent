@@ -2,7 +2,7 @@
 
 from typing import Dict, List, Literal, Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from contracts.roles import normalize_roles
 
@@ -12,6 +12,7 @@ class UserSignUpRequest(BaseModel):
     """User registration request model"""
 
     email: EmailStr
+    username: Optional[str] = None
     password: str = Field(..., min_length=8)
     invite_code: str = Field(..., min_length=1)
     auto_login: Optional[bool] = True  # Whether to return session after signup
@@ -29,14 +30,24 @@ class UserSignUpRequest(BaseModel):
 class UserSignInRequest(BaseModel):
     """User login request model"""
 
-    email: EmailStr
+    email: Optional[EmailStr] = None
+    username: Optional[str] = None
     password: str
+
+
+class UpdateOwnUsernameRequest(BaseModel):
+    """Change the authenticated account's login name."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str
 
 
 class OAuthCompleteRequest(BaseModel):
     """Complete a pending OAuth signup."""
 
     email: Optional[EmailStr] = None
+    username: Optional[str] = None
     password: str = Field(..., min_length=6)
     invite_code: str = Field(..., min_length=1)
 

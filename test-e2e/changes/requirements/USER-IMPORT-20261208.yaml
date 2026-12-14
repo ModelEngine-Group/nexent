@@ -19,6 +19,7 @@ change:
     decision: add
     behaviors:
     - Workbook header, formula, row limit and spreadsheet generation boundaries.
+    - Template column guidance and sample-row separation, including round-trip import of the filled template.
     - Temporary role and group parsing, and ownership and expiry of in-memory results.
     reason: Isolated validation and file-safety checks complement the HTTP and Gateway cases.
     test_selectors:

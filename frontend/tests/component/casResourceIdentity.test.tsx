@@ -36,6 +36,7 @@ const fixtures = vi.hoisted(() => ({
     {
       id: "a",
       username: "a@test",
+      display_name: "本地用户名",
       cas_username: "同名用户",
       role: "USER",
       group_names: [],
@@ -181,14 +182,18 @@ function groupView() {
   );
 }
 describe("resource identity operations", () => {
-  it("places the import warning before the preview and moves the result hint to password help", async () => {
+  it("shows import warnings, previews default roles, and reveals result passwords individually", async () => {
     const user = {
       line: 2,
       email: "import@example.test",
       name: "Import user",
-      roles: "USER",
+      roles: "",
       groups: "",
     };
+    const second = { ...user, line: 3, email: "second@example.test" };
+    const existing = { ...user, line: 4, email: "existing@example.test" };
+    const password = "FirstFixturePassword42";
+    const secondPassword = "SecondFixturePassword42";
     fixtures.previewImport
       .mockResolvedValueOnce({
         batch_id: "invalid",
@@ -200,11 +205,19 @@ describe("resource identity operations", () => {
       .mockResolvedValueOnce({
         batch_id: "valid",
         summary: { problem: 0 },
-        rows: [{ ...user, action: "create" }],
+        rows: [
+          { ...user, action: "create" },
+          { ...second, action: "create" },
+          { ...existing, action: "update" },
+        ],
       });
     fixtures.executeImport.mockResolvedValueOnce({
-      summary: { create: 1, update: 0 },
-      rows: [{ ...user, action: "create" }],
+      summary: { create: 2, update: 1 },
+      rows: [
+        { ...user, action: "create", password },
+        { ...second, action: "create", password: secondPassword },
+        { ...existing, action: "update" },
+      ],
       result_available: true,
     });
     fixtures.downloadImport
@@ -256,6 +269,17 @@ describe("resource identity operations", () => {
     const confirm = await dialog.findByRole("button", {
       name: "tenantResources.userImport.confirm",
     });
+    const newRow = within(
+      dialog.getByRole("row", { name: /import@example\.test/ })
+    );
+    const existingRow = within(
+      dialog.getByRole("row", { name: /existing@example\.test/ })
+    );
+    expect(newRow.getByText("user.role.user")).toBeVisible();
+    expect(existingRow.queryByText("user.role.user")).not.toBeInTheDocument();
+    expect(
+      existingRow.getByText("tenantResources.userImport.preserveBlank")
+    ).toBeVisible();
     fireEvent.click(confirm);
     const help = await dialog.findByRole("button", {
       name: "tenantResources.userImport.resultHint",
@@ -266,6 +290,23 @@ describe("resource identity operations", () => {
     expect(
       dialog.queryByText("tenantResources.userImport.resultHint")
     ).toBeNull();
+    const passwordRow = within(
+      dialog.getByRole("row", { name: /import@example\.test/ })
+    );
+    expect(dialog.queryByText(password)).not.toBeInTheDocument();
+    expect(dialog.queryByText(secondPassword)).not.toBeInTheDocument();
+    expect(
+      dialog.getAllByRole("button", { name: "common.showPassword" })
+    ).toHaveLength(2);
+    fireEvent.click(
+      passwordRow.getByRole("button", { name: "common.showPassword" })
+    );
+    expect(passwordRow.getByText(password)).toBeVisible();
+    expect(dialog.queryByText(secondPassword)).not.toBeInTheDocument();
+    fireEvent.click(
+      passwordRow.getByRole("button", { name: "common.hidePassword" })
+    );
+    expect(dialog.queryByText(password)).not.toBeInTheDocument();
     fireEvent.click(
       dialog.getByRole("button", {
         name: "tenantResources.userImport.download",
@@ -430,7 +471,7 @@ describe("resource identity operations", () => {
       dialog.getByText("tenantResources.users.deletionUserCount:2")
     ).toBeInTheDocument();
     expect(
-      dialog.getByText("同名用户 (a@test)").nextElementSibling
+      dialog.getByText("本地用户名 (a@test)").nextElementSibling
     ).toHaveTextContent("Notes");
     expect(
       dialog.getByText("同名用户 (b@test)").nextElementSibling
@@ -504,6 +545,7 @@ describe("resource identity operations", () => {
         })
       );
       const newInput = await screen.findByLabelText("profile.newPassword");
+      expect(newInput).toHaveAttribute("type", "password");
       const copyButton = () =>
         screen.queryByRole("button", {
           name: "tenantResources.users.resetPasswordCopy",
@@ -522,15 +564,28 @@ describe("resource identity operations", () => {
         );
       }
       await waitFor(() => expect(newInput).toHaveValue(replacement));
+      expect(newInput).toHaveAttribute("type", "password");
+      fireEvent.click(
+        screen.getByRole("button", { name: "common.showPassword" })
+      );
+      expect(newInput).toHaveAttribute("type", "text");
       fireEvent.click(
         within(screen.getByRole("dialog")).getByRole("button", {
           name: "common.confirm",
         })
       );
       await screen.findByText("tenantResources.users.resetPasswordSuccess");
-      expect(screen.getByLabelText("profile.newPassword")).toHaveValue(
-        replacement
+      const finishedInput = screen.getByLabelText("profile.newPassword");
+      expect(finishedInput).toHaveValue(replacement);
+      expect(finishedInput).toHaveAttribute("type", "password");
+      fireEvent.click(
+        screen.getByRole("button", { name: "common.showPassword" })
       );
+      expect(finishedInput).toHaveAttribute("type", "text");
+      fireEvent.click(
+        screen.getByRole("button", { name: "common.hidePassword" })
+      );
+      expect(finishedInput).toHaveAttribute("type", "password");
       expect(fixtures.completeReset).toHaveBeenCalledWith(
         "a",
         "reset-proof",
@@ -662,13 +717,22 @@ describe("resource identity operations", () => {
       groupIds: [],
     });
   });
-  it("retains local email display", () => {
+  it("shows local usernames and emails in separate columns", () => {
     fixtures.provider = "local";
     render(<UserList tenantId="tenant" />);
     expect(
       screen.getByRole("columnheader", { name: "common.username" })
     ).toBeInTheDocument();
-    expect(screen.getByText("a@test")).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "tenantResources.users.email" })
+    ).toBeInTheDocument();
+    const [, namedUser, unnamedUser] = screen.getAllByRole("row");
+    const namedCells = within(namedUser).getAllByRole("cell");
+    const unnamedCells = within(unnamedUser).getAllByRole("cell");
+    expect(namedCells[1]).toHaveTextContent(/^a@test$/);
+    expect(namedCells[2]).toHaveTextContent(/^本地用户名$/);
+    expect(unnamedCells[1]).toHaveTextContent(/^b@test$/);
+    expect(unnamedCells[2]).toHaveTextContent(/^-$/);
     expect(screen.queryByText("同名用户")).not.toBeInTheDocument();
     expect(
       screen.getByPlaceholderText("tenantResources.users.searchPlaceholder")

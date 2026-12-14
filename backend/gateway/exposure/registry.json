@@ -6010,6 +6010,17 @@
       ]
     },
     {
+      "method": "PUT",
+      "path": "/api/user/username",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user_management.py",
+      "route_id": "route-01f8a93eb1073e72",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "POST",
       "path": "/api/user/signin",
       "transport": "http",

@@ -16,6 +16,7 @@ import {
 } from "@/services/userService";
 
 import dialog from "./UserManagementDialog.module.css";
+import PasswordVisibilityButton from "./PasswordVisibilityButton";
 
 interface Props {
   userId: string;
@@ -33,6 +34,7 @@ export default function UserPasswordResetDialog({
   const { t } = useTranslation("common");
   const [proof, setProof] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -62,6 +64,7 @@ export default function UserPasswordResetDialog({
     try {
       if (proof) {
         setPassword(await resetUserPassword(userId, proof, password));
+        setPasswordVisible(false);
         setProof("");
         setFinished(true);
       } else {
@@ -81,6 +84,7 @@ export default function UserPasswordResetDialog({
     setGenerating(true);
     try {
       setPassword(await generateResetPassword(userId, proof));
+      setPasswordVisible(false);
     } catch (cause) {
       showError(cause);
     } finally {
@@ -179,12 +183,20 @@ export default function UserPasswordResetDialog({
               <div className={dialog.resetEntry}>
                 <Input
                   id="managed-password-reset"
+                  type={passwordVisible ? "text" : "password"}
                   value={password}
                   readOnly={finished}
                   disabled={busy}
                   autoComplete="new-password"
                   aria-describedby={
                     proof ? "managed-password-reset-impact" : undefined
+                  }
+                  suffix={
+                    <PasswordVisibilityButton
+                      visible={passwordVisible}
+                      disabled={busy}
+                      onToggle={() => setPasswordVisible((current) => !current)}
+                    />
                   }
                   onChange={(event) => setPassword(event.target.value)}
                 />
