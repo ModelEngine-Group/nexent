@@ -291,13 +291,18 @@ export default function GroupDeleteModal({
                 }
                 warning={t("common.cannotBeUndone")}
               />
-              <Checkbox
-                className="mt-4"
-                checked={cascadeConfirmed}
-                onChange={(event) => setCascadeConfirmed(event.target.checked)}
-              >
-                {confirmLabel}
-              </Checkbox>
+              {/* Inline margin: antd's cssinjs `.ant-checkbox-wrapper` margin
+                  reset is unlayered and beats Tailwind's layered `mt-*`. */}
+              <div style={{ marginTop: 16 }}>
+                <Checkbox
+                  checked={cascadeConfirmed}
+                  onChange={(event) =>
+                    setCascadeConfirmed(event.target.checked)
+                  }
+                >
+                  {confirmLabel}
+                </Checkbox>
+              </div>
             </div>
           )}
         </div>

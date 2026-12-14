@@ -222,14 +222,17 @@ export default function GroupBatchDeleteModal({
           lines={lines}
           warning={t("common.cannotBeUndone")}
         />
+        {/* Inline margin: antd's cssinjs `.ant-checkbox-wrapper` margin
+            reset is unlayered and beats Tailwind's layered `mt-*`. */}
         {needsConfirm && (
-          <Checkbox
-            className="mt-4"
-            checked={confirmed}
-            onChange={(event) => setConfirmed(event.target.checked)}
-          >
-            {confirmLabel}
-          </Checkbox>
+          <div style={{ marginTop: 16 }}>
+            <Checkbox
+              checked={confirmed}
+              onChange={(event) => setConfirmed(event.target.checked)}
+            >
+              {confirmLabel}
+            </Checkbox>
+          </div>
         )}
       </div>
     </Modal>

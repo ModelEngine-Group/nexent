@@ -57,7 +57,7 @@ export default function DeleteImpactSummary({
     >
       {caption && (
         <p
-          className="px-4 pt-2.5 text-body-1"
+          className="px-4 pt-2.5 text-body-2"
           style={{ color: token.colorTextSecondary }}
         >
           {caption}
@@ -68,7 +68,7 @@ export default function DeleteImpactSummary({
           {lines.map((line, index) => (
             <div
               key={line.key}
-              className="grid grid-cols-[minmax(5.5rem,max-content)_auto_1fr] items-baseline gap-x-3 py-1.5 max-sm:grid-cols-[1fr_auto]"
+              className="grid grid-cols-[minmax(5.5rem,max-content)_auto_1fr] items-baseline gap-x-3 py-1.5 text-body-2 max-sm:grid-cols-[1fr_auto]"
               style={
                 index === 0
                   ? undefined
@@ -76,7 +76,7 @@ export default function DeleteImpactSummary({
               }
             >
               <dt
-                className="flex items-center gap-1"
+                className="flex items-center gap-1 text-body-2"
                 style={{ color: token.colorTextSecondary }}
               >
                 {line.label}
@@ -92,12 +92,12 @@ export default function DeleteImpactSummary({
                   </Tooltip>
                 )}
               </dt>
-              <dd className="text-body-3 font-semibold tabular-nums">
+              <dd className="text-body-2 font-semibold tabular-nums">
                 {line.count}
               </dd>
               {line.detail && (
                 <dd
-                  className="text-body-1 max-sm:col-span-2"
+                  className="text-body-2 max-sm:col-span-2"
                   style={{ color: token.colorTextSecondary }}
                 >
                   {line.detail}
@@ -107,9 +107,9 @@ export default function DeleteImpactSummary({
           ))}
         </dl>
       )}
-      {note && <p className="px-4 py-3 text-body-1">{note}</p>}
+      {note && <p className="px-4 py-3 text-body-2">{note}</p>}
       <p
-        className="flex items-center gap-1.5 px-4 py-1.5 text-body-1 font-medium"
+        className="flex items-center gap-1.5 px-4 py-1.5 text-body-2 font-medium"
         style={{
           backgroundColor: token.colorWarningBg,
           borderTop: `1px solid ${token.colorWarningBorder}`,
