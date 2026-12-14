@@ -3420,9 +3420,9 @@ def _ensure_file_chunks(kds_id: str, document: Dict[str, Any]) -> List[Dict[str,
     for index, (text, pages) in enumerate(stubs):
         chunk_type = _DOCUMENT_CHUNK_TYPES[index % len(_DOCUMENT_CHUNK_TYPES)]
         if chunk_type == "IMAGE":
-            # Real AIDP stores each image chunk's picture under
-            # "{kds_id}/{file_ino_no}/{image_uuid}.png" served through
-            # ViewImage; text/table chunks report the literal "null".
+            # The Chunks API reports the picture path as
+            # "{kds_id}/{file_ino_no}/{image_uuid}.png"; FusionSearch exposes
+            # the ViewImage locator derived from it in _retrieval_chunks_for_kb.
             image_file_url = f"{kds_id}/{document.get('file_ino_no')}/{uuid.uuid4()}.png"
         else:
             image_file_url = "null"
@@ -4010,9 +4010,11 @@ def retry_documents(
 # FusionSearch (preserved from reference mock)
 # =============================================================================
 
-# External online image URLs for multi-modal search results
+# FusionSearch image locators. The first entry uses AIDP's live ViewImage shape
+# so the seeded image chunk can exercise image download paths; the mock serves
+# it through the ViewImage endpoint below.
 _MOCK_IMAGE_URLS = [
-    "https://vcg02.cfp.cn/creative/vcg/nowater800/new/VCG211574918167.jpeg",
+    "aidp-kb-faq/ViewImage/1008_00000000-0000-4000-8000-000000000008.png",
     "https://www.bing.com/th/id/OIP.eAfcHNjS5p2djMc0zAUAXQHaLH?w=193&h=290&c=8&rs=1&qlt=90&o=6&pid=3.1&rm=2",
 ]
 
@@ -4167,25 +4169,41 @@ def _match_metadata(chunk: Dict[str, Any], condition: Optional[MetadataCondition
     return all(results) if condition.logical_operator == "and" else any(results)
 
 
+def _fusion_image_url(file_url: Any) -> str:
+    """Map a Chunks API picture path to the FusionSearch ViewImage locator."""
+    value = str(file_url or "")
+    parts = value.strip("/").split("/")
+    if len(parts) == 3 and parts[1] != "ViewImage":
+        return f"{parts[0]}/ViewImage/{parts[1]}_{parts[2]}"
+    return value
+
+
 def _retrieval_chunks_for_kb(kb_id: str) -> List[Dict[str, Any]]:
     """Use seeded retrieval fixtures, or adapt uploaded document chunks.
 
     The management mock owns the chunks created through the Chunk CRUD
-    endpoints; FusionSearch needs the same data for local demos.
+    endpoints; FusionSearch needs the same data for local demos. FusionSearch
+    exposes image chunks as ``{kds_id}/ViewImage/{ino}_{uuid}.png``, while the
+    Chunks API keeps the raw ``{kds_id}/{ino}/{uuid}.png`` path.
     """
     static_chunks = _CHUNKS_BY_KB.get(kb_id)
     if static_chunks:
         return static_chunks
     chunks = []
     for chunk in _DOCUMENT_CHUNKS_BY_KB.get(kb_id, []):
+        chunk_type = str(chunk.get("chunk_type") or "text")
+        file_url = chunk.get("file_url", "")
+        if chunk_type.upper() == "IMAGE":
+            chunk_type = "image"
+            file_url = _fusion_image_url(file_url)
         chunks.append({
             "id": chunk.get("chunk_id"),
             "score": 0.8,
             "title": chunk.get("file_name", ""),
             "text": chunk.get("chunk_text", ""),
             "metadata": chunk.get("metadata", {}),
-            "chunk_type": chunk.get("chunk_type", "TEXT"),
-            "file_url": chunk.get("file_url", ""),
+            "chunk_type": chunk_type,
+            "file_url": file_url,
             "pages": chunk.get("page_ids", []),
             "retrieval_sources": ["vector_search", "full_text_search"],
             "_search_dynamic": True,
