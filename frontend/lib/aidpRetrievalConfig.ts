@@ -73,23 +73,19 @@ export function resolveAidpConfig(raw: Record<string, unknown>) {
   const result = { ...aidpDefaults, ...mergeAidpConfig(raw) };
   if (!result.reranking_enable) result.graph_reranking_enable = false;
   // Legacy zero caps mean "not set"; treat them as the default.
-  return normalizeAidpCapParams(result);
+  if (result.hybrid_top_k === 0)
+    result.hybrid_top_k = aidpDefaults.hybrid_top_k;
+  if (result.graph_top_k === 0) result.graph_top_k = aidpDefaults.graph_top_k;
+  return result;
 }
-export function normalizeAidpCap(name: string, value: unknown) {
-  return value === 0 && (name === "hybrid_top_k" || name === "graph_top_k")
-    ? aidpDefaults[name]
-    : value;
-}
-
-/** Normalize only supplied caps, preserving sparse overrides. */
+/** Replace legacy zero caps before a tool instance is saved. */
 export function normalizeAidpCapParams(
   params: Record<string, unknown>
 ): Record<string, unknown> {
   if (!("hybrid_top_k" in params) && !("graph_top_k" in params)) return params;
   const normalized = { ...params };
   for (const key of ["hybrid_top_k", "graph_top_k"]) {
-    if (key in normalized)
-      normalized[key] = normalizeAidpCap(key, normalized[key]);
+    if (normalized[key] === 0) normalized[key] = aidpDefaults[key];
   }
   return normalized;
 }

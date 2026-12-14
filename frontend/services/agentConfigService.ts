@@ -8,21 +8,12 @@ import {
 } from "./api";
 
 import { NAME_CHECK_STATUS } from "@/const/agentConfig";
-import {
-  isAidpTool,
-  normalizeAidpCap,
-  normalizeAidpCapParams,
-} from "@/lib/aidpRetrievalConfig";
+import { normalizeAidpCapParams } from "@/lib/aidpRetrievalConfig";
 import { fetchWithAuth, getAuthHeaders } from "@/lib/auth";
 import { convertParamType } from "@/lib/utils";
 import log from "@/lib/logger";
 import { extractFilenameFromContentDisposition } from "@/lib/downloadFilename";
-import type {
-  Agent,
-  AgentDiscoveryPage,
-  AgentDiscoveryRequest,
-  PublishedAgent,
-} from "@/types/agentConfig";
+import type { Agent, AgentDiscoveryPage, AgentDiscoveryRequest, PublishedAgent } from "@/types/agentConfig";
 import yaml from "js-yaml";
 import type { SkillFileNode } from "@/types/skill";
 import type { TagResourcePredicate } from "@/types/tagManagement";
@@ -177,9 +168,7 @@ export const fetchTools = async () => {
           name: param.name,
           type: convertParamType(param.type),
           required: !param.optional,
-          value: isAidpTool(tool.origin_name || tool.name)
-            ? normalizeAidpCap(param.name, param.default)
-            : param.default,
+          value: param.default,
           description: param.description,
           description_zh: param.description_zh,
           // Bind Pydantic Field constraints (ge/le/gt/lt/...) so the
@@ -496,8 +485,7 @@ export async function fetchAgentDiscoveryPage(
     page_size: String(pageSize),
   });
   if (search?.trim()) params.set("search", search.trim());
-  for (const agentId of agentIds ?? [])
-    params.append("agent_id", String(agentId));
+  for (const agentId of agentIds ?? []) params.append("agent_id", String(agentId));
   const response = await fetchWithErrorHandling(
     `${API_ENDPOINTS.agent.publishedDiscovery}?${params}`,
     { headers: getAuthHeaders(), signal }
@@ -515,17 +503,11 @@ export async function fetchPublishedAgentForChat(
   signal?: AbortSignal
 ): Promise<Agent | null> {
   try {
-    const response = await fetchWithErrorHandling(
-      API_ENDPOINTS.agent.publishedDetail(agentId),
-      {
-        headers: getAuthHeaders(),
-        signal,
-      }
-    );
-    const {
-      group_ids,
-      ...agent
-    }: Omit<PublishedAgent, "group_ids"> & {
+    const response = await fetchWithErrorHandling(API_ENDPOINTS.agent.publishedDetail(agentId), {
+      headers: getAuthHeaders(),
+      signal,
+    });
+    const { group_ids, ...agent }: Omit<PublishedAgent, "group_ids"> & {
       group_ids?: number[];
     } = await response.json();
     return {
@@ -563,6 +545,8 @@ export const updateToolConfig = async (
   error?: ApiError;
 }> => {
   try {
+    // Legacy AIDP instances stored hybrid_top_k/graph_top_k as 0; resolve
+    // them to the positive default before the strict backend range check.
     const normalizedParams = normalizeAidpCapParams(params);
     const response = await fetchWithErrorHandling(API_ENDPOINTS.tool.update, {
       method: "POST",
@@ -1174,9 +1158,9 @@ export const searchAgentInfo = async (
 
     if (!response.ok) {
       // Keep the HTTP status so callers can distinguish a deleted Agent (404).
-      const error = new Error(`Request failed: ${response.status}`) as Error & {
-        status?: number;
-      };
+      const error = new Error(
+        `Request failed: ${response.status}`
+      ) as Error & { status?: number };
       error.status = response.status;
       throw error;
     }
@@ -1266,9 +1250,7 @@ export const searchAgentInfo = async (
                     name: param.name,
                     type: convertParamType(param.type),
                     required: !param.optional,
-                    value: isAidpTool(tool.origin_name || tool.name)
-                      ? normalizeAidpCap(param.name, param.default)
-                      : param.default,
+                    value: param.default,
                     description: param.description,
                     description_zh: param.description_zh,
                     // Bind Pydantic Field constraints (ge/le/gt/lt/...) so the
@@ -1472,8 +1454,7 @@ export const validateTool = async (
       source: source,
       usage: usage,
       inputs: inputs,
-      params:
-        params && isAidpTool(name) ? normalizeAidpCapParams(params) : params,
+      params: params,
       language,
     };
 
