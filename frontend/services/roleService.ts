@@ -50,6 +50,7 @@ export interface RoleUser {
   email?: string;
   tenant_id?: string;
   roles: string[];
+  group_ids: number[];
   role_names?: Record<string, string>;
 }
 
@@ -154,10 +155,17 @@ export async function getRoleUsers(
   roleId: string,
   tenantId: string,
   page = 1,
-  pageSize = 50
+  pageSize = 50,
+  groupIds: number[] = []
 ): Promise<{ data: RoleUser[]; total: number }> {
+  const params = new URLSearchParams({
+    tenant_id: tenantId,
+    page: String(page),
+    page_size: String(pageSize),
+  });
+  groupIds.forEach((id) => params.append("group_ids", String(id)));
   const response = await fetchWithAuth(
-    `${API_ENDPOINTS.role.users(roleId)}?tenant_id=${encodeURIComponent(tenantId)}&page=${page}&page_size=${pageSize}`
+    `${API_ENDPOINTS.role.users(roleId)}?${params}`
   );
   const body = await parse<{ data: RoleUser[]; total: number }>(response);
   return { data: body.data, total: body.total };

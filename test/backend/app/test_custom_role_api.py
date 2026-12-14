@@ -47,6 +47,10 @@ def test_role_route_envelopes_and_errors(client, mocker, method, path, service, 
         assert response.json()["pagination"] == {"page": 2, "page_size": 3, "total": 4, "total_pages": 2}
     elif service == "list_role_members":
         assert response.json()["data"] == [] and response.json()["total"] == 0
+        assert handler.call_args.args[-1] is None
+        filtered = request(client, method, path, {"group_ids": [12, 34]})
+        assert filtered.status_code == 200 and handler.call_args.args[-1] == [12, 34]
+        assert request(client, method, path, {"group_ids": "invalid"}).status_code == 422
     elif service == "delete_role":
         assert response.json()["data"] == {"role_id": "R10001"}
     else:

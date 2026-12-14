@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   App,
@@ -54,6 +54,9 @@ import {
   type RoleUser,
 } from "@/services/roleService";
 import { listUsers, type User } from "@/services/userService";
+import GroupTreeSelect from "@/components/group/GroupTreeSelect";
+import { useGroupTree } from "@/hooks/group/useGroupTree";
+import { buildDisplayNameMap } from "@/hooks/group/groupDisplay";
 import { roleLabelKey } from "@/lib/roles";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 
@@ -228,15 +231,12 @@ export default function RoleList({
 
   const [userSearch, setUserSearch] = useState("");
   const [userPage, setUserPage] = useState(1);
-  const [userTotal, setUserTotal] = useState(0);
-  const [userList, setUserList] = useState<User[]>([]);
+  const [userKeyword, setUserKeyword] = useState("");
+  const [userGroupIds, setUserGroupIds] = useState<number[]>([]);
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
-  const [usersLoading, setUsersLoading] = useState(false);
 
   const [membersOpen, setMembersOpen] = useState(false);
-  const [membersLoading, setMembersLoading] = useState(false);
-  const [memberRows, setMemberRows] = useState<RoleUser[]>([]);
-  const [memberTotal, setMemberTotal] = useState(0);
+  const [memberGroupIds, setMemberGroupIds] = useState<number[]>([]);
   const [memberPage, setMemberPage] = useState(1);
   const [memberPageSize, setMemberPageSize] = useState(10);
   const [memberRole, setMemberRole] = useState<RoleSummary | null>(null);
@@ -244,13 +244,54 @@ export default function RoleList({
 
   const [bindOpen, setBindOpen] = useState(false);
   const [bindRole, setBindRole] = useState<RoleSummary | null>(null);
-  const [bindSelectedIds, setBindSelectedIds] = useState<string[]>([]);
-  const [bindSearch, setBindSearch] = useState("");
-  const [bindPage, setBindPage] = useState(1);
-  const [bindTotal, setBindTotal] = useState(0);
-  const [bindRows, setBindRows] = useState<User[]>([]);
-  const [bindLoading, setBindLoading] = useState(false);
   const [binding, setBinding] = useState(false);
+
+  const pickingUsers =
+    bindOpen || (drawerOpen && drawerMode === "create" && createStep === 1);
+  const { flat: groups, isError: groupLoadFailed } = useGroupTree(tenantId, {
+    enabled: pickingUsers || membersOpen,
+  });
+  const groupNames = useMemo(() => buildDisplayNameMap(groups), [groups]);
+  const candidates = useQuery({
+    queryKey: [
+      "users",
+      tenantId,
+      "role-picker",
+      userPage,
+      userKeyword,
+      userGroupIds,
+    ],
+    enabled: pickingUsers,
+    queryFn: () =>
+      listUsers(tenantId, userPage, 10, {
+        search: userKeyword,
+        groupIds: userGroupIds,
+      }),
+    refetchOnMount: "always",
+    gcTime: 0,
+  });
+  const members = useQuery({
+    queryKey: [
+      "role-members",
+      tenantId,
+      memberRole?.role_id,
+      memberPage,
+      memberPageSize,
+      memberGroupIds,
+    ],
+    enabled: membersOpen && !!memberRole,
+    queryFn: () =>
+      getRoleUsers(
+        memberRole!.role_id,
+        tenantId,
+        memberPage,
+        memberPageSize,
+        memberGroupIds
+      ),
+    gcTime: 0,
+  });
+  const memberRows = members.data?.data ?? [];
+  const memberTotal = members.data?.total ?? 0;
 
   const actionLabels = useMemo(() => {
     const labels: Record<string, { zh: string; en: string }> = {};
@@ -436,14 +477,20 @@ export default function RoleList({
     (drawerMode === "create" ||
       (drawerMode === "edit" && detail !== null && !detail.is_builtin));
 
+  const resetPicker = () => {
+    setSelectedUserIds([]);
+    setUserSearch("");
+    setUserKeyword("");
+    setUserGroupIds([]);
+    setUserPage(1);
+  };
+
   const resetDraft = () => {
     setDraftName("");
     setDraftDescription("");
     setDraftPermissions(new Set());
     setDraftMenus(new Set());
-    setSelectedUserIds([]);
-    setUserSearch("");
-    setUserPage(1);
+    resetPicker();
   };
 
   const openDetail = async (
@@ -663,101 +710,34 @@ export default function RoleList({
           const reason = (error as Error)?.message || "";
           message.error(localizeError(reason, t));
           if (reason === "Role is in use and cannot be deleted") {
-            await openMembers(role);
+            openMembers(role);
           }
         }
       },
     });
   };
 
-  const loadDrawerUsers = async (nextPage = 1, nextSearch = "") => {
-    setUsersLoading(true);
-    try {
-      const result = await listUsers(tenantId, nextPage, 10, {
-        search: nextSearch || undefined,
-      });
-      setUserList(result.users || []);
-      setUserTotal(result.total || 0);
-      setUserPage(nextPage);
-    } catch {
-      setUserList([]);
-      setUserTotal(0);
-    } finally {
-      setUsersLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (drawerOpen && drawerMode === "create" && createStep === 1) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      loadDrawerUsers(1, "");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drawerOpen, drawerMode, createStep]);
-
-  const openMembers = async (
-    role: RoleSummary,
-    nextPage = 1,
-    nextPageSize = memberPageSize
-  ) => {
-    setMembersOpen(true);
+  const openMembers = (role: RoleSummary) => {
+    setMemberPage(1);
+    setMemberGroupIds([]);
     setMemberRole(role);
-    setMembersLoading(true);
-    try {
-      const result = await getRoleUsers(
-        role.role_id,
-        tenantId,
-        nextPage,
-        nextPageSize
-      );
-      setMemberRows(result.data);
-      setMemberTotal(result.total);
-      setMemberPage(nextPage);
-      setMemberPageSize(nextPageSize);
-    } catch (error) {
-      message.error(
-        (error as Error)?.message || t("tenantResources.roles.loadFailed")
-      );
-      setMemberRows([]);
-      setMemberTotal(0);
-    } finally {
-      setMembersLoading(false);
-    }
-  };
-
-  const loadBindUsers = async (nextPage = 1, nextSearch = "") => {
-    setBindLoading(true);
-    try {
-      const result = await listUsers(tenantId, nextPage, 10, {
-        search: nextSearch || undefined,
-      });
-      setBindRows(result.users || []);
-      setBindTotal(result.total || 0);
-      setBindPage(nextPage);
-    } catch {
-      setBindRows([]);
-      setBindTotal(0);
-    } finally {
-      setBindLoading(false);
-    }
+    setMembersOpen(true);
   };
 
   const openBind = (role: RoleSummary) => {
-    setBindOpen(true);
+    resetPicker();
     setBindRole(role);
-    setBindSelectedIds([]);
-    setBindSearch("");
-    void loadBindUsers(1, "");
+    setBindOpen(true);
   };
 
   const bindSelectedUsers = async () => {
-    if (!bindRole || bindSelectedIds.length === 0) return;
+    if (!bindRole || selectedUserIds.length === 0) return;
     setBinding(true);
     try {
       const result = await bindRoleUsers(
         bindRole.role_id,
         tenantId,
-        bindSelectedIds
+        selectedUserIds
       );
       refreshRoleConsumers();
       if (result.failed.length > 0) {
@@ -769,12 +749,10 @@ export default function RoleList({
       } else {
         message.success(t("tenantResources.roles.bindSuccess"));
       }
-      setBindSelectedIds([]);
+      setSelectedUserIds([]);
       setBindOpen(false);
-      await Promise.all([
-        fetchRoles(),
-        openMembers(bindRole, 1, memberPageSize),
-      ]);
+      openMembers(bindRole);
+      await fetchRoles();
     } catch (error) {
       message.error(
         (error as Error)?.message || t("tenantResources.roles.loadFailed")
@@ -791,13 +769,19 @@ export default function RoleList({
       await unbindRoleUser(memberRole.role_id, tenantId, row.user_id);
       refreshRoleConsumers();
       message.success(t("tenantResources.roles.unbindSuccess"));
+      setDetail((current) =>
+        current?.role_id === memberRole.role_id
+          ? { ...current, user_count: Math.max(0, current.user_count - 1) }
+          : current
+      );
+      if (memberRows.length === 1 && memberPage > 1) {
+        setMemberPage(memberPage - 1);
+      }
       await Promise.all([
         fetchRoles(),
-        openMembers(
-          memberRole,
-          memberRows.length === 1 ? Math.max(1, memberPage - 1) : memberPage,
-          memberPageSize
-        ),
+        queryClient.invalidateQueries({
+          queryKey: ["role-members", tenantId, memberRole.role_id],
+        }),
       ]);
     } catch (error) {
       message.error(
@@ -1048,25 +1032,131 @@ export default function RoleList({
     );
   };
 
-  const bindingColumns: ColumnsType<User> = [
-    {
-      title: t("tenantResources.users.email"),
-      key: "email",
-      render: (_: unknown, user) => (
-        <span className="text-sm">{user.email || user.username}</span>
-      ),
+  const renderGroupFilter = (
+    value: number[],
+    update: (ids: number[]) => void
+  ) => (
+    <GroupTreeSelect
+      multiple
+      allowClear
+      groups={groups}
+      value={value}
+      disabled={groupLoadFailed}
+      placeholder={t(
+        groupLoadFailed
+          ? "tenantResources.invitation.loadGroupsFailed"
+          : "tenantResources.users.filterGroup"
+      )}
+      style={{ width: 260, maxWidth: "100%" }}
+      onChange={(ids) => update(Array.isArray(ids) ? ids : [])}
+    />
+  );
+
+  const groupColumn = {
+    title: t("tenantResources.users.userGroup"),
+    dataIndex: "group_ids",
+    key: "group_ids",
+    width: "27%",
+    render: (ids?: number[]) => {
+      const labels = (ids ?? []).flatMap((id) => groupNames.get(id) ?? []);
+      if (!labels.length) return "—";
+      return (
+        <Tooltip title={labels.join("、")}>
+          <span className="line-clamp-2 break-all">{labels.join("、")}</span>
+        </Tooltip>
+      );
     },
-    {
-      title: t("tenantResources.roles.currentRole"),
-      key: "currentRole",
-      width: "30%",
-      render: (_: unknown, user) =>
-        renderRoleTags(
-          (user.roles?.length ? user.roles : [user.role]).filter(Boolean),
-          undefined
-        ),
-    },
-  ];
+  };
+
+  const searchCandidates = () => {
+    setUserKeyword(userSearch.trim());
+    setUserPage(1);
+  };
+
+  const renderUserPicker = () => (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <Input
+          allowClear
+          className="max-w-[300px]"
+          placeholder={t("tenantResources.roles.searchEmail")}
+          value={userSearch}
+          onChange={(event) => {
+            setUserSearch(event.target.value);
+            if (!event.target.value) {
+              setUserKeyword("");
+              setUserPage(1);
+            }
+          }}
+          onPressEnter={searchCandidates}
+        />
+        {renderGroupFilter(userGroupIds, (ids) => {
+          setUserGroupIds(ids);
+          searchCandidates();
+        })}
+        <Button onClick={searchCandidates}>{t("common.search")}</Button>
+      </div>
+      <Table<User>
+        rowKey="id"
+        size="small"
+        tableLayout="fixed"
+        loading={candidates.isFetching}
+        locale={
+          candidates.isError
+            ? { emptyText: t("tenantResources.roles.loadFailed") }
+            : undefined
+        }
+        dataSource={candidates.data?.users ?? []}
+        pagination={false}
+        rowSelection={{
+          selectedRowKeys: selectedUserIds,
+          preserveSelectedRowKeys: true,
+          hideSelectAll: true,
+          onChange: (keys) => setSelectedUserIds(keys.map(String)),
+        }}
+        columns={[
+          {
+            title: t("tenantResources.users.email"),
+            key: "email",
+            render: (_, user) => (
+              <span className="break-all">{user.email || user.username}</span>
+            ),
+          },
+          groupColumn,
+          {
+            title: t("tenantResources.roles.currentRole"),
+            key: "currentRole",
+            width: "30%",
+            render: (_, user) =>
+              renderRoleTags(
+                (user.roles?.length ? user.roles : [user.role]).filter(Boolean),
+                user.role_names
+              ),
+          },
+        ]}
+      />
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-3">
+        <span className="text-sm text-[#595959]">
+          {t("tenantResources.roles.total", {
+            count: candidates.data?.total ?? 0,
+          })}
+          {selectedUserIds.length > 0 &&
+            " · " +
+              t("tenantResources.roles.selectedUsers", {
+                count: selectedUserIds.length,
+              })}
+        </span>
+        <Pagination
+          current={userPage}
+          pageSize={10}
+          total={candidates.data?.total ?? 0}
+          showSizeChanger={false}
+          showQuickJumper
+          onChange={setUserPage}
+        />
+      </div>
+    </>
+  );
 
   const drawerTitle =
     drawerMode === "create"
@@ -1085,9 +1175,10 @@ export default function RoleList({
         resources: pageDef.resources
           .map((resource) => ({
             resource,
-            points: resource.points.filter((point) =>
-              draftPermissions.has(point.code)
-            ),
+            points: catalogActions.flatMap(({ code }) => {
+              const point = pointByCode.get(`${resource.key}:${code}`);
+              return point && draftPermissions.has(point.code) ? [point] : [];
+            }),
           }))
           .filter((entry) => entry.points.length > 0),
       }))
@@ -1111,22 +1202,32 @@ export default function RoleList({
             {draftDescription || "-"}
           </div>
         </div>
-        <div className="flex items-center gap-3">
+        <div>
+          <div className="mb-1.5 text-sm font-medium text-[#595959]">
+            {t("tenantResources.roles.roleType")}
+          </div>
           <Tag bordered>
             {detail?.is_builtin
               ? t("tenantResources.roles.builtin")
               : t("tenantResources.roles.custom")}
           </Tag>
-          <span className="text-sm text-[#595959]">
-            {t("tenantResources.roles.memberCount")}:{" "}
-            <button
-              type="button"
-              className="text-[#0067d1] hover:text-[#0055b3]"
-              onClick={() => detail && openMembers(detail)}
-            >
-              {detail?.user_count ?? 0}
-            </button>
-          </span>
+        </div>
+        <div>
+          <div className="mb-1.5 text-sm font-medium text-[#595959]">
+            {t("tenantResources.roles.memberCount")}
+          </div>
+          <div className="flex items-center gap-2 text-sm text-[#262626]">
+            <span>{detail?.user_count ?? 0}</span>
+            {detail && detail.user_count > 0 && (
+              <Button
+                type="link"
+                size="small"
+                onClick={() => openMembers(detail)}
+              >
+                {t("tenantResources.roles.viewMembers")}
+              </Button>
+            )}
+          </div>
         </div>
         {!simplified && (
           <div>
@@ -1205,66 +1306,63 @@ export default function RoleList({
     </div>
   );
 
-  const renderActions = (resource: PermissionResource | null) => (
-    <td className="border-b border-[#f5f5f5] px-2 py-[7px]">
-      <div className="flex flex-wrap gap-x-4 gap-y-1">
-        {resource?.points.map((point) => (
-          <Tooltip
-            key={point.code}
-            title={isEn ? point.description_en : point.description_zh}
-          >
-            <Checkbox
-              checked={draftPermissions.has(point.code)}
-              disabled={!editable}
-              onChange={(event) =>
-                togglePermission(point.code, event.target.checked)
-              }
-            >
-              {isEn ? point.name_en : point.name_zh}
-            </Checkbox>
-          </Tooltip>
-        ))}
-      </div>
-    </td>
-  );
-
   const renderMatrixRow = (row: MatrixRow) => {
-    if (row.kind === "menu") {
-      const { page: pageDef } = row;
-      const singleResource =
-        pageDef.resources.length === 1 ? pageDef.resources[0] : null;
-      return (
-        <tr
-          key={row.key}
-          className={
-            pageDef.fixed ? "text-[#8c8c8c]" : "font-semibold text-[#262626]"
-          }
-        >
-          <td className="border-b border-[#f5f5f5] px-3.5 py-[7px] text-left text-sm">
-            {pageDef.key === "kb" && singleResource
-              ? isEn
-                ? singleResource.name_en
-                : singleResource.name_zh
-              : isEn
-                ? pageDef.name_en
-                : pageDef.name_zh}
-            {pageDef.fixed && (
-              <span className="ml-2 text-xs font-normal text-[#8c8c8c]">
-                {t("tenantResources.roles.fixedMenu")}
-              </span>
-            )}
-          </td>
-          {renderActions(singleResource)}
-        </tr>
-      );
-    }
-    const { resource } = row;
+    const { page: menu } = row;
+    const isMenu = row.kind === "menu";
+    const resource = isMenu
+      ? menu.resources.length === 1
+        ? menu.resources[0]
+        : null
+      : row.resource;
+    const item = resource && (!isMenu || menu.key === "kb") ? resource : menu;
+    const name = isEn ? item.name_en : item.name_zh;
+
     return (
-      <tr key={row.key} className="text-[#595959]">
-        <td className="border-b border-[#f5f5f5] py-[7px] pl-[38px] pr-2 text-left text-sm">
-          {isEn ? resource.name_en : resource.name_zh}
-        </td>
-        {renderActions(resource)}
+      <tr key={row.key} className="border-b border-[#f0f0f0] last:border-0">
+        <th
+          scope="row"
+          className={`py-2 pr-2 text-left text-sm ${
+            isMenu
+              ? "pl-3.5 font-semibold text-[#262626]"
+              : "pl-[34px] font-normal text-[#595959]"
+          }`}
+        >
+          {name}
+          {menu.key === "memory" && (
+            <div className="mt-0.5 text-xs font-normal text-[#595959]">
+              {t("tenantResources.roles.tenantMemory")}
+            </div>
+          )}
+        </th>
+        {resource ? (
+          catalogActions.map((action) => {
+            const point = pointByCode.get(`${resource.key}:${action.code}`);
+            const label = isEn ? action.name_en : action.name_zh;
+            return (
+              <td
+                key={action.code}
+                className="px-1 py-2 text-center font-normal"
+              >
+                {point && (
+                  <Tooltip
+                    title={isEn ? point.description_en : point.description_zh}
+                  >
+                    <Checkbox
+                      aria-label={`${name} · ${label}`}
+                      checked={draftPermissions.has(point.code)}
+                      disabled={!editable}
+                      onChange={(event) =>
+                        togglePermission(point.code, event.target.checked)
+                      }
+                    />
+                  </Tooltip>
+                )}
+              </td>
+            );
+          })
+        ) : (
+          <td colSpan={catalogActions.length} />
+        )}
       </tr>
     );
   };
@@ -1459,15 +1557,19 @@ export default function RoleList({
       >
         {drawerMode === "create" && (
           <div className="border-b border-[#f0f0f0] px-6 py-4">
-            <Steps
-              size="small"
-              current={createStep}
-              onChange={setCreateStep}
-              items={[
-                { title: t("tenantResources.roles.createStep") },
-                { title: t("tenantResources.roles.bindStep") },
-              ]}
-            />
+            <div className="mx-auto w-full max-w-[440px]">
+              <Steps
+                size="small"
+                titlePlacement="vertical"
+                responsive={false}
+                current={createStep}
+                onChange={setCreateStep}
+                items={[
+                  { title: t("tenantResources.roles.createStep") },
+                  { title: t("tenantResources.roles.bindStep") },
+                ]}
+              />
+            </div>
           </div>
         )}
         {drawerMode === "create" && createStep === 1 ? (
@@ -1481,58 +1583,7 @@ export default function RoleList({
             <div className="mb-3 text-[13px] text-[#595959]">
               {t("tenantResources.roles.bindHint")}
             </div>
-            <div className="mb-3 flex items-center gap-3">
-              <Input
-                allowClear
-                className="max-w-[320px]"
-                placeholder={t("tenantResources.roles.searchEmail")}
-                value={userSearch}
-                onChange={(event) => setUserSearch(event.target.value)}
-                onPressEnter={() => loadDrawerUsers(1, userSearch)}
-              />
-              <Button onClick={() => loadDrawerUsers(1, userSearch)}>
-                {t("common.search")}
-              </Button>
-            </div>
-            <Table
-              rowKey="id"
-              size="small"
-              loading={usersLoading}
-              columns={[
-                {
-                  title: "",
-                  key: "select",
-                  width: 44,
-                  render: (_: unknown, user: User) => (
-                    <Checkbox
-                      checked={selectedUserIds.includes(String(user.id))}
-                      onChange={(event) =>
-                        setSelectedUserIds((prev) =>
-                          event.target.checked
-                            ? [...prev, String(user.id)]
-                            : prev.filter((id) => id !== String(user.id))
-                        )
-                      }
-                    />
-                  ),
-                },
-                ...bindingColumns,
-              ]}
-              dataSource={userList}
-              pagination={false}
-            />
-            <div className="mt-3 flex items-center justify-between">
-              <span className="text-sm text-[#595959]">
-                {t("tenantResources.roles.total", { count: userTotal })}
-              </span>
-              <Pagination
-                current={userPage}
-                pageSize={10}
-                total={userTotal}
-                showQuickJumper
-                onChange={(nextPage) => loadDrawerUsers(nextPage, userSearch)}
-              />
-            </div>
+            {renderUserPicker()}
           </div>
         ) : (
           <div className="flex min-h-0 flex-1">
@@ -1586,16 +1637,25 @@ export default function RoleList({
                       <div className="mb-2 mt-2.5 text-[15px] font-semibold">
                         {t("tenantResources.roles.menuAndPermission")}
                       </div>
-                      <div className="overflow-hidden rounded-lg border border-[#f0f0f0]">
-                        <table className="w-full border-collapse text-sm">
+                      <div className="overflow-x-auto rounded-lg border border-[#f0f0f0]">
+                        <table className="w-full min-w-[660px] table-fixed border-collapse text-sm">
                           <thead>
                             <tr className="bg-[#fafafa] text-[13px] text-[#595959]">
-                              <th className="w-[28%] px-3.5 py-2.5 text-left font-semibold">
+                              <th
+                                scope="col"
+                                className="w-[27%] px-3.5 py-2.5 text-left font-medium"
+                              >
                                 {t("tenantResources.roles.menuPermission")}
                               </th>
-                              <th className="px-2 py-2.5 text-left font-semibold">
-                                {t("tenantResources.roles.availableActions")}
-                              </th>
+                              {catalogActions.map((action) => (
+                                <th
+                                  key={action.code}
+                                  scope="col"
+                                  className="px-1 py-2.5 text-center font-normal"
+                                >
+                                  {isEn ? action.name_en : action.name_zh}
+                                </th>
+                              ))}
                             </tr>
                           </thead>
                           <tbody>{matrixRows.map(renderMatrixRow)}</tbody>
@@ -1613,7 +1673,11 @@ export default function RoleList({
                   {t("tenantResources.roles.menuPreview")}
                 </div>
                 <div className="mb-3 text-xs text-[#8c8c8c]">
-                  {t("tenantResources.roles.menuPreviewHint")}
+                  {t(
+                    editable
+                      ? "tenantResources.roles.menuPreviewHint"
+                      : "tenantResources.roles.menuPreviewReadOnly"
+                  )}
                 </div>
                 <div className="rounded-lg border border-[#f0f0f0] bg-white py-1.5">
                   {FIXED_PREVIEW_MENU_KEYS.map((key) => (
@@ -1633,7 +1697,14 @@ export default function RoleList({
                         key={pageDef.key}
                         className="group flex items-center justify-between gap-2.5 px-3.5 py-2 text-sm text-[#262626]"
                       >
-                        <span>{isEn ? pageDef.name_en : pageDef.name_zh}</span>
+                        <span>
+                          {isEn ? pageDef.name_en : pageDef.name_zh}
+                          {pageDef.key === "memory" && (
+                            <span className="mt-1 block text-xs font-normal text-[#595959]">
+                              {t("tenantResources.roles.memoryHint")}
+                            </span>
+                          )}
+                        </span>
                         {editable && !pageDef.fixed && (
                           <button
                             type="button"
@@ -1685,17 +1756,30 @@ export default function RoleList({
         onClose={() => setMembersOpen(false)}
         title={
           memberRole
-            ? `${displayRoleName(memberRole, t)} · ${t("tenantResources.roles.memberCount")}`
-            : t("tenantResources.roles.memberCount")
+            ? `${displayRoleName(memberRole, t)} · ${t("tenantResources.roles.members")}`
+            : t("tenantResources.roles.members")
         }
-        width={760}
+        width={880}
+        zIndex={drawerOpen ? 1100 : undefined}
         footer={null}
       >
         <div className="flex h-full min-h-0 flex-col">
-          <Table
+          <div className="mb-3">
+            {renderGroupFilter(memberGroupIds, (ids) => {
+              setMemberGroupIds(ids);
+              setMemberPage(1);
+            })}
+          </div>
+          <Table<RoleUser>
+            tableLayout="fixed"
+            locale={
+              members.isError
+                ? { emptyText: t("tenantResources.roles.loadFailed") }
+                : undefined
+            }
             rowKey="user_id"
             size="small"
-            loading={membersLoading}
+            loading={members.isFetching}
             dataSource={memberRows}
             pagination={false}
             columns={[
@@ -1703,9 +1787,10 @@ export default function RoleList({
                 title: t("tenantResources.users.email"),
                 key: "email",
                 render: (_: unknown, row: RoleUser) => (
-                  <span className="text-sm">{row.email || "-"}</span>
+                  <span className="break-all text-sm">{row.email || "-"}</span>
                 ),
               },
+              groupColumn,
               {
                 title: t("tenantResources.roles.currentRole"),
                 key: "roles",
@@ -1748,7 +1833,8 @@ export default function RoleList({
               pageSizeOptions={[10, 20, 50]}
               onChange={(nextPage, nextPageSize) => {
                 const size = nextPageSize || memberPageSize;
-                if (memberRole) void openMembers(memberRole, nextPage, size);
+                setMemberPageSize(size);
+                setMemberPage(nextPage);
               }}
             />
           </div>
@@ -1763,7 +1849,7 @@ export default function RoleList({
             ? `${t("tenantResources.roles.bindUsers")} · ${displayRoleName(bindRole, t)}`
             : t("tenantResources.roles.bindUsers")
         }
-        width={720}
+        width={880}
         footer={
           <div className="flex items-center justify-end gap-2.5">
             <Button onClick={() => setBindOpen(false)}>
@@ -1772,7 +1858,7 @@ export default function RoleList({
             <Button
               type="primary"
               loading={binding}
-              disabled={bindSelectedIds.length === 0}
+              disabled={selectedUserIds.length === 0}
               onClick={() => void bindSelectedUsers()}
             >
               {t("tenantResources.roles.bindSubmit")}
@@ -1780,60 +1866,7 @@ export default function RoleList({
           </div>
         }
       >
-        <div className="flex h-full min-h-0 flex-col">
-          <div className="mb-3 flex items-center gap-3">
-            <Input
-              allowClear
-              className="max-w-[320px]"
-              placeholder={t("tenantResources.roles.searchEmail")}
-              value={bindSearch}
-              onChange={(event) => setBindSearch(event.target.value)}
-              onPressEnter={() => loadBindUsers(1, bindSearch)}
-            />
-            <Button onClick={() => loadBindUsers(1, bindSearch)}>
-              {t("common.search")}
-            </Button>
-          </div>
-          <Table
-            rowKey="id"
-            size="small"
-            loading={bindLoading}
-            dataSource={bindRows}
-            pagination={false}
-            columns={[
-              {
-                title: "",
-                key: "select",
-                width: 44,
-                render: (_: unknown, user: User) => (
-                  <Checkbox
-                    checked={bindSelectedIds.includes(String(user.id))}
-                    onChange={(event) =>
-                      setBindSelectedIds((prev) =>
-                        event.target.checked
-                          ? [...prev, String(user.id)]
-                          : prev.filter((id) => id !== String(user.id))
-                      )
-                    }
-                  />
-                ),
-              },
-              ...bindingColumns,
-            ]}
-          />
-          <div className="mt-auto flex items-center justify-between pt-3">
-            <span className="text-sm text-[#595959]">
-              {t("tenantResources.roles.total", { count: bindTotal })}
-            </span>
-            <Pagination
-              current={bindPage}
-              pageSize={10}
-              total={bindTotal}
-              showQuickJumper
-              onChange={(nextPage) => loadBindUsers(nextPage, bindSearch)}
-            />
-          </div>
-        </div>
+        <div className="flex h-full min-h-0 flex-col">{renderUserPicker()}</div>
       </Drawer>
     </div>
   );

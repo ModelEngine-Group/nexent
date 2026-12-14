@@ -9,7 +9,7 @@ from infrastructure.rdb.orm import as_dict
 from sqlalchemy import func, select, text
 
 from contracts.roles import CUSTOM_ROLE_PATTERN
-from management.db.identity.models import Role, RolePermission, UserAccount
+from management.db.identity.models import Role, RolePermission, TenantGroupInfo, TenantGroupUser, UserAccount
 
 
 # Roles that may appear in the role list and role options. Super admin and
@@ -130,6 +130,7 @@ def get_role_users(
     page_size: int,
     search: str | None,
     tenant_id: str,
+    group_ids: Optional[List[int]] = None,
 ) -> Dict[str, Any]:
     with get_db_session() as session:
         conditions = [
@@ -138,6 +139,20 @@ def get_role_users(
         ]
         if search:
             conditions.append(UserAccount.user_email.ilike(f"%{search}%"))
+        memberships = (
+            select(TenantGroupUser.user_id, TenantGroupUser.group_id)
+            .join(TenantGroupInfo, TenantGroupInfo.group_id == TenantGroupUser.group_id)
+            .where(
+                TenantGroupUser.delete_flag == "N",
+                TenantGroupInfo.tenant_id == tenant_id,
+                TenantGroupInfo.delete_flag == "N",
+            )
+        )
+        if group_ids:
+            matching_users = memberships.with_only_columns(TenantGroupUser.user_id).where(
+                TenantGroupUser.group_id.in_(group_ids)
+            )
+            conditions.append(UserAccount.user_id.in_(matching_users))
         base = select(UserAccount).where(*conditions)
         total = session.execute(select(func.count()).select_from(base.subquery())).scalar_one()
         accounts = session.execute(
@@ -147,10 +162,17 @@ def get_role_users(
             role for account in accounts for role in (account.user_roles or [])
         }
         names = role_names_for(sorted(role_ids))
+        # Show all direct memberships, even when only one of them matched the filter.
+        groups: Dict[str, List[int]] = {account.user_id: [] for account in accounts}
+        if groups:
+            query = memberships.where(TenantGroupUser.user_id.in_(list(groups))).order_by(TenantGroupUser.group_id)
+            for user_id, group_id in session.execute(query).all():
+                groups[user_id].append(group_id)
         data = [
             {
                 "user_id": account.user_id,
                 "email": account.user_email,
+                "group_ids": groups[account.user_id],
                 "tenant_id": tenant_id,
                 "roles": list(account.user_roles or []),
                 "role_names": {code: names[code] for code in account.user_roles if code in names},

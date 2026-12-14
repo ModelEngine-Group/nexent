@@ -111,11 +111,12 @@ async def role_users_endpoint(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     search: Optional[str] = None,
+    group_ids: Optional[list[int]] = Query(None),
     authorization: Optional[str] = Header(None),
 ) -> JSONResponse:
     try:
         _, actor_tenant, roles = _actor(authorization)
-        result = list_role_members(roles, role_id, tenant_id, actor_tenant, page, page_size, search)
+        result = list_role_members(roles, role_id, tenant_id, actor_tenant, page, page_size, search, group_ids)
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content={

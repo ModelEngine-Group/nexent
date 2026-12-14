@@ -132,11 +132,11 @@ def get_role_detail(actor_roles, role_id: str, tenant_id: str, actor_tenant_id: 
 
 
 def list_role_members(actor_roles, role_id: str, tenant_id: str, actor_tenant_id: str, page: int,
-                      page_size: int, search=None):
+                      page_size: int, search=None, group_ids: Optional[List[int]] = None):
     _require_role_manager(actor_roles, tenant_id, actor_tenant_id)
     if not get_role_record(role_id, tenant_id):
         raise NotFoundException(f"Role {role_id} not found")
-    return get_role_users(role_id, page, page_size, search, tenant_id)
+    return get_role_users(role_id, page, page_size, search, tenant_id, group_ids)
 
 
 def _locked_role(session, role_id: str, tenant_id: str) -> Role:

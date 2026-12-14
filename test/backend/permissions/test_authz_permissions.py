@@ -40,10 +40,10 @@ def _rows(*items):
 def test_catalog_defines_seven_actions_in_display_order():
     assert [action.code for action in ACTIONS] == [
         "view",
-        "use",
         "create",
         "edit",
         "delete",
+        "use",
         "audit",
         "full_scope",
     ]
@@ -72,10 +72,10 @@ def test_catalog_payload_groups_by_menu_and_keeps_order():
     payload = permission_catalog_payload(aidp_enabled=True)
     assert [action["code"] for action in payload["actions"]] == [
         "view",
-        "use",
         "create",
         "edit",
         "delete",
+        "use",
         "audit",
         "full_scope",
     ]

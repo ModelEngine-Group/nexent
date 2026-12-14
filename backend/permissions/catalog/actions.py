@@ -15,10 +15,10 @@ class Action:
 
 ACTIONS: tuple[Action, ...] = (
     Action(code="view", name_zh="查看", name_en="View"),
-    Action(code="use", name_zh="使用", name_en="Use"),
     Action(code="create", name_zh="新建", name_en="Create"),
     Action(code="edit", name_zh="编辑", name_en="Edit"),
     Action(code="delete", name_zh="删除", name_en="Delete"),
+    Action(code="use", name_zh="使用", name_en="Use"),
     Action(code="audit", name_zh="审核", name_en="Review"),
     Action(code="full_scope", name_zh="全部范围", name_en="All scope"),
 )
