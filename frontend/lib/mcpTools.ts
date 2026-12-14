@@ -87,6 +87,28 @@ export const resolveDeploymentType = (item: {
   return McpDeploymentType.REMOTE_LINK;
 };
 
+/**
+ * Match an installed MCP to a repository publication.
+ *
+ * Publication IDs distinguish same-named MCPs across tenants. Name matching
+ * is retained only for legacy records that have no publication ID at all.
+ */
+export const isCommunityMcpInstalled = (
+  service: CommunityMcpCard,
+  localServices: readonly McpServiceItem[]
+): boolean => {
+  const publicationId = service.communityId ?? service.marketId;
+  return localServices.some((localService) => {
+    if (localService.permission !== "EDIT") return false;
+    const localPublicationId =
+      localService.communityId ?? localService.marketId;
+    if (publicationId != null) {
+      return localPublicationId === publicationId;
+    }
+    return localPublicationId == null && localService.name === service.name;
+  });
+};
+
 /** i18n key for a service's `healthStatus`. */
 export const getHealthStatusKey = (status: McpHealthStatus): string => {
   if (status === McpHealthStatus.HEALTHY) return "mcpTools.health.healthy";

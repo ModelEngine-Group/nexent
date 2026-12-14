@@ -13,6 +13,7 @@ import { FILTER_ALL, McpToolsServicesTab } from "@/const/mcpTools";
 import {
   filterByDeploymentType,
   getDeploymentTypeLabelKey,
+  isCommunityMcpInstalled,
   matchesNameOrTag,
   resolveDeploymentType,
 } from "@/lib/mcpTools";
@@ -65,15 +66,7 @@ export function McpSpace({
     );
   }, [browser.services, browser.filters.search, deploymentType]);
   const isInstalled = (service: CommunityMcpCard) => {
-    return localServices.some((localService) => {
-      if (localService.permission !== "EDIT") return false;
-      if (
-        service.communityId &&
-        localService.communityId === service.communityId
-      )
-        return true;
-      return localService.name === service.name;
-    });
+    return isCommunityMcpInstalled(service, localServices);
   };
 
   return (
@@ -200,15 +193,7 @@ export function useMcpSpaceController() {
   });
   const isRepositoryInstalled = useCallback(
     (service: CommunityMcpCard) => {
-      return localList.services.some((localService) => {
-        if (localService.permission !== "EDIT") return false;
-        if (
-          service.communityId &&
-          localService.communityId === service.communityId
-        )
-          return true;
-        return localService.name === service.name;
-      });
+      return isCommunityMcpInstalled(service, localList.services);
     },
     [localList.services]
   );
