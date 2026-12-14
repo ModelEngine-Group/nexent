@@ -24,6 +24,7 @@ from nexent.core.agents.contracts.clarification import choose_clarification_tool
 from nexent.core.agents.contracts.identity import root_clarification_allowed
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.contracts.run import AgentHistory
+from nexent.core.agents.cores.smolagents.adapter import SmolagentsAdapter
 from nexent.core.agents.cores.smolagents.core_agent import CoreAgent, convert_code_format
 from nexent.core.agents.cores.smolagents.output_protocol import ModelOutputProtocolExhaustedError
 from nexent.core.agents.prompt.clarification import clarification_policy
@@ -755,6 +756,7 @@ class NexentAgent(AgentResources):
             agent_name=current_metadata.agent_name or getattr(self.agent, "name", None) or self.agent.agent_name,
             agent_display_name=current_metadata.agent_display_name or getattr(self.agent, "display_name", None),
             query=current_metadata.query if current_metadata.query is not None else query,
+            extra_metadata={**(current_metadata.extra_metadata or {}), "core_type": SmolagentsAdapter.core_name},
         )
         observer = self.agent.observer
         total_output_tokens = 0

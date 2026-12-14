@@ -50,6 +50,7 @@ def test_ut_sdk_trace_019_direct_sdk_execution(spans, mocker, display_name, expe
     run = by_name(spans)["agent.run"]
     assert run.attributes["langfuse.trace.name"] == expected
     assert run.attributes["agent.name"] == "knowledge_agent"
+    assert run.attributes["nexent.core_type"] == "smolagents"
 
 
 @pytest.mark.parametrize("invocation_name", [None, "agent_12_v4"])

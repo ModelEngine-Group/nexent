@@ -7521,6 +7521,8 @@
   "trajectory.idSearch": "Conversation ID",
   "trajectory.currentTenant": "Current tenant",
   "trajectory.unknownAgent": "Unknown agent",
+  "trajectory.agentCore": "Agent core",
+  "trajectory.unknownCore": "Unknown",
   "trajectory.agentVersion": "Agent version",
   "trajectory.draftVersion": "Draft",
   "trajectory.unknownVersion": "Unknown",

@@ -363,7 +363,7 @@ class TrajectoryFileStore:
                                         except (OSError, ValueError, KeyError, TrajectoryCorrupt, TrajectoryConflict):
                                             logger.warning("trajectory.maintenance_identity_invalid", exc_info=False)
 
-    def start(self, identity, trajectory_id: str, turn_id: str, *, core_type: str, ingress_ref=None,
+    def start(self, identity, trajectory_id: str, turn_id: str, *, core_type: str | None, ingress_ref=None,
               started_at=None, source_message_id=None, turn_no=None):
         uuid_string(trajectory_id)
         uuid_string(turn_id)
@@ -371,7 +371,7 @@ class TrajectoryFileStore:
             raise ValueError("Trajectory turn number must be a positive INT4")
         if source_message_id is not None:
             business_id(source_message_id)
-        if core_type not in {"smolagents", "jiuwen"}:
+        if core_type is not None and core_type not in {"smolagents", "jiuwen"}:
             raise ValueError("Unsupported trajectory Agent Core")
         with self._session(identity, create=True) as directory:
             now = timestamp(started_at or self.clock())

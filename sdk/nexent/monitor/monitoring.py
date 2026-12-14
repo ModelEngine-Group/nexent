@@ -49,6 +49,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, TypeVar, cast
 
 from ..core.model_errors import model_error_diagnostics
+from .agent_core import recorded_core
 from .agent_version import agent_version_attributes
 from .first_token import stream_token_basis, valid_ttft
 from .local_content import local_capture_configured, local_capture_enabled
@@ -930,6 +931,9 @@ class MonitoringManager:
             plain_attrs.update(attributes)
 
         if span_kind == OPENINFERENCE_SPAN_KIND_AGENT:
+            core = recorded_core((agent_metadata.extra_metadata or {}).get("core_type"))
+            if core is not None:
+                plain_attrs["nexent.core_type"] = core
             plain_attrs.update(agent_version_attributes(
                 agent_metadata.agent_version_no, agent_metadata.agent_version_name,
             ))

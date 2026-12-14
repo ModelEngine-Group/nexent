@@ -15,6 +15,7 @@ from nexent.consts.mcp_errors import (
 )
 from nexent.core.agents.contracts.adapter import ModelOutputProtocolExhaustedError
 from nexent.core.agents.contracts.run import AgentRunInfo
+from nexent.core.agents.factory import AgentCoreFactory
 from nexent.core.agents.orchestration.execution import (
     _emit_uncertainty_reserve_warning,
     _get_authorized_context_items,
@@ -49,6 +50,7 @@ from nexent.monitor import (
     set_monitoring_capacity_snapshot,
     set_monitoring_context_budget_snapshot,
 )
+from nexent.monitor.agent_core import recorded_core
 from nexent.monitor.agent_fact import AgentRunObservation
 from nexent.monitor.run_timing import RunTiming
 
@@ -212,6 +214,10 @@ def agent_run_thread(agent_run_info: AgentRunInfo):
         current,
         monitoring_run_id=run_id,
         monitoring_root_run_id=run_id,
+        extra_metadata={
+            **(current.extra_metadata or {}),
+            "core_type": recorded_core(AgentCoreFactory.selected_name(agent_run_info)),
+        },
         monitoring_mcp_servers=getattr(agent_run_info, "monitoring_mcp_servers", None) or current.monitoring_mcp_servers,
         monitoring_parent_run_id=None,
         agent_name=current.agent_name or getattr(agent_run_info.agent_config, "name", None),

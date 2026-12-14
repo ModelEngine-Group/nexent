@@ -90,7 +90,7 @@ async def run(archive, url, *, tool=None, delegate=False, cancel_at=None, worksp
     output = []
 
     async def consume():
-        with agent_monitoring_context(metadata):
+        with agent_monitoring_context(replace(metadata, extra_metadata={"core_type": "smolagents"})):
             async for event in agent_run(info, thread_manager=archive.threads):
                 output.append(json.loads(event))
 
@@ -145,6 +145,7 @@ def snapshot(archive, expected_status):
     assert archive.writer.force_flush(5000)
     reader = TrajectoryFileStore(archive.root, authorize=lambda _: None)
     execution, = reader.manifest(IDENTITY)["runs"]
+    assert execution["core_type"] == "jiuwen"
     assert execution["capture_state"] == "ready"
     assert execution["business_status"] == expected_status
     assert assert_ended_spans(archive, execution["trajectory_id"])
@@ -153,6 +154,8 @@ def snapshot(archive, expected_status):
         client = http.client
         client.headers["Authorization"] = "admin"
         result = data(client.get(CONVERSATION + "/snapshot", params={"trajectory_id": execution["trajectory_id"]}))
+        root, = [node for node in result["nodes"] if node["parent_id"] is None]
+        assert root["attributes"]["nexent.core_type"] == "jiuwen"
         yield client, result["nodes"]
 
 
@@ -277,6 +280,7 @@ def test_jiuwen_delegated_tool_bodies(archive):
         for tool in tools:
             assert tool["parent_id"] == root["id"] and tool["name"] == "child"
             child, = [n for n in nodes if n["kind"] == "agent" and n["parent_id"] == tool["id"]]
+            assert child["attributes"]["nexent.core_type"] == "jiuwen"
             task = body(client, child, "input")
             assert json.loads(body(client, tool, "input")) == {"task": task}
             assert body(client, tool, "output") == body(client, child, "output") == "reply-" + task
@@ -427,6 +431,9 @@ def test_jiuwen_local_and_otlp_capture(archive, dual_capture, telemetry_receiver
     assert len(outside) == int(sampled)
     for key in outside:
         del received[key]
+    for records in (expected, received):
+        root, = [record[-1] for record in records.values() if record[-1].name == "agent.run"]
+        assert {attr.key: attr.value.string_value for attr in root.attributes}["nexent.core_type"] == "jiuwen"
     local_bodies = b"".join(record[-1].SerializeToString() for record in expected.values())
     assert long_message.encode() in local_bodies and secret.encode() not in local_bodies
     if mirror:

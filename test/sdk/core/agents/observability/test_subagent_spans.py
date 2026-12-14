@@ -67,6 +67,19 @@ def test_ut_sdk_trace_005_nested_agent_span_and_balanced_events(spans, mocker, e
     assert observer.add_subagent_start.call_count == observer.add_subagent_end.call_count == 1
 
 
+@pytest.mark.parametrize("core", ["jiuwen", None])
+def test_child_core_never_inherits_parent(spans, mocker, core):
+    wrapper = SubAgentToolWrapper(
+        lambda **kwargs: "answer", mocker.Mock(), agent_name="child", runtime_identity={"agent_core": core},
+    )
+    parent = AgentRunMetadata(extra_metadata={"core_type": "smolagents"})
+    with spans.manager.start_agent_run(parent):
+        assert wrapper(task="test") == "answer"
+    tree = by_name(spans)
+    assert tree["agent.run"].attributes["nexent.core_type"] == "smolagents"
+    assert tree["agent.subagent.child"].attributes.get("nexent.core_type") == core
+
+
 def test_ut_sdk_trace_005_forward_delegation_and_nested_children(spans, mocker):
     inner = SimpleNamespace(forward=lambda **kwargs: "nested-result")
     grandchild = SubAgentToolWrapper(inner, mocker.Mock(), agent_id=3, agent_name="grandchild")

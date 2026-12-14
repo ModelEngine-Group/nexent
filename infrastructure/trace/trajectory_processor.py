@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from contracts.constants.constants import MAX_TRAJECTORY_CLEANUP_DAYS
 from contracts.trajectory import CleanupPolicy
+from nexent.monitor.agent_core import recorded_core
 from nexent.monitor.duration import duration_attributes
 from opentelemetry import trace
 from opentelemetry.sdk.trace import SpanProcessor
@@ -213,7 +214,7 @@ class LocalTrajectoryProcessor(SpanProcessor):
                     "nexent.root_agent_id": identity.root_agent_id or "_unknown",
                     "nexent.trajectory.root": True,
                 }
-                core = (metadata.extra_metadata or {}).get("core_type", "smolagents")
+                core = recorded_core((metadata.extra_metadata or {}).get("core_type"))
                 source = (metadata.extra_metadata or {}).get("trajectory_source_message_id")
                 try:
                     source = business_id(source) if source is not None else None

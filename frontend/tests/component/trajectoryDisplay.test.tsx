@@ -103,6 +103,7 @@ describe("round user input display", () => {
   it("renders only the user query in the round heading and tooltip", () => {
     const node = traceNode({
       round_no: 1,
+      attributes: { "nexent.core_type": "jiuwen" },
       input: body(
         JSON.stringify({
           query: "查询天气",
@@ -120,6 +121,7 @@ describe("round user input display", () => {
     );
     const heading = view.container.querySelector(".trajectory-round-heading")!;
     expect(heading).toHaveTextContent("查询天气");
+    expect(heading).toHaveTextContent("Jiuwen");
     expect(heading).not.toHaveTextContent("effective_config");
     expect(within(heading as HTMLElement).getByTitle("查询天气")).toBeVisible();
   });
@@ -306,6 +308,26 @@ describe("documented execution information", () => {
     }
   );
 
+  it.each([
+    ["jiuwen", "Jiuwen"],
+    [undefined, "trajectory.unknownCore"],
+    [{ name: "untrusted" }, "trajectory.unknownCore"],
+  ])("shows only the recorded Agent core for %s", (core, label) => {
+    render(
+      <TrajectoryNodeDetail
+        node={traceNode({ attributes: { "nexent.core_type": core } })}
+        conversationId="1"
+        cache={new BodyCache()}
+        onParent={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+      { wrapper }
+    );
+    expect(
+      screen.getByText("trajectory.agentCore").nextElementSibling
+    ).toHaveTextContent(String(label));
+  });
+
   it.each(["agent", "model", "tool"])(
     "shows only documented fields for a %s node",
     (kind) => {
@@ -315,6 +337,7 @@ describe("documented execution information", () => {
         agent_version_no: 2,
         agent_version_name: "Published version",
         attributes: {
+          "nexent.core_type": "smolagents",
           "llm.ttft_basis": "reasoning",
           "nexent.attempt_id": "internal-attempt",
           "nexent.attempt_no": 1,
@@ -338,12 +361,19 @@ describe("documented execution information", () => {
       ).toEqual([
         "trajectory.users",
         ...(kind === "agent"
-          ? ["trajectory.agentVersion", "trajectory.versionName"]
+          ? [
+              "trajectory.agentVersion",
+              "trajectory.versionName",
+              "trajectory.agentCore",
+            ]
           : []),
         "trajectory.models",
         "TraceID",
         "trajectory.directCalls",
       ]);
+      expect(
+        within(info as HTMLElement).queryByText("smolagents") !== null
+      ).toBe(kind === "agent");
       expect(info).toHaveTextContent("Owner");
       expect(info).toHaveTextContent("Example model");
       expect(info).toHaveTextContent(node.display_trace_id);

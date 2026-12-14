@@ -140,7 +140,12 @@ export async function installTrajectoryFixture(
     model: kind === "model" ? "DeepSeek" : null,
     user: "Owner",
     user_id: "owner",
-    attributes: {},
+    attributes:
+      id === "root" || id === "storage"
+        ? { "nexent.core_type": "jiuwen" }
+        : id === "security"
+          ? { "nexent.core_type": "smolagents" }
+          : {},
     source: { trace_id: "native", span_id: id, export_seq: "1" },
     input: body("private preview", false),
     output: body("retention_days: 30"),

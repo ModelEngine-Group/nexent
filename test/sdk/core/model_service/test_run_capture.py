@@ -55,6 +55,16 @@ def test_root_does_not_publish_a_truncated_or_invalid_request_id(request_id):
     assert span.set_attributes.call_args.args[0] == {"nexent.business_status": "failed", "nexent.cancelled": False}
 
 
+@pytest.mark.parametrize(("core", "package"), [("smolagents", "smolagents"), ("jiuwen", "openjiuwen")])
+def test_run_core_package_version(monkeypatch, core, package):
+    monkeypatch.setattr("nexent.monitor.run_capture.version", lambda name: f"{name}-version")
+    span = Mock()
+    capture_run_input(manager(), span, query="test", agent_config={"agent_core": core}, model_configs=[])
+    values = span.set_attributes.call_args.args[0]
+    assert values["nexent.core_type"] == core
+    assert values["nexent.core_version"] == f"{package}-version"
+
+
 def test_root_input_keeps_query_separate_from_authorized_snapshot():
     span = Mock()
     agent = AgentConfig(

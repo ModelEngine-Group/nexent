@@ -170,6 +170,7 @@ class TrajectoryService:
                 check=budget.check,
                 defer_previews=True,
                 archived_bodies="body_blocks" in run,
+                run_core_type=run.get("core_type"),
             )
         except TrajectoryReadBudgetExceeded as error:
             raise QueryError("query_budget_exceeded", 503, retry_after=2) from error

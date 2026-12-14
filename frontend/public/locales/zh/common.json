@@ -7518,6 +7518,8 @@
   "trajectory.idSearch": "会话 ID",
   "trajectory.currentTenant": "当前租户",
   "trajectory.unknownAgent": "未知智能体",
+  "trajectory.agentCore": "运行核心",
+  "trajectory.unknownCore": "未知",
   "trajectory.agentVersion": "智能体版本",
   "trajectory.draftVersion": "草稿",
   "trajectory.unknownVersion": "未知",

@@ -18,9 +18,16 @@ export interface TrajectoryFilters {
   started_to?: string;
 }
 export type DirectoryField =
-  "tenant_id" | "target_user_id" | "agent_id" | "conversation_id";
+  | "tenant_id"
+  | "target_user_id"
+  | "agent_id"
+  | "conversation_id";
 export type TrajectoryFacet =
-  "tenants" | "users" | "agents" | "conversations" | "models";
+  | "tenants"
+  | "users"
+  | "agents"
+  | "conversations"
+  | "models";
 export interface DirectoryOption {
   id: string;
   name: string | null;
@@ -202,6 +209,7 @@ export interface CleanupResult {
 }
 
 export interface TrajectoryExecution {
+  core_type?: "smolagents" | "jiuwen" | null;
   trajectory_id: string;
   round_no: number;
   turn_no: number;

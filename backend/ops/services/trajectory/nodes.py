@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 
 from infrastructure.trace.trajectory_io import TrajectoryCorrupt
 from infrastructure.trace.trajectory_reader import TEXT_REFERENCE_BYTES, Text
+from nexent.monitor.agent_core import recorded_core
 from nexent.monitor.agent_version import valid_agent_version
 
 from .argument_rejections import attach_argument_rejections
@@ -172,6 +173,7 @@ def build_nodes(
     check=lambda **_: None,
     defer_previews=False,
     archived_bodies=False,
+    run_core_type=None,
 ):
     spans, fragments, aliases = {}, {}, {}
     capture_gap = False
@@ -391,7 +393,6 @@ def build_nodes(
                     "nexent.attempt_id",
                     "nexent.attempt_no",
                     "nexent.call_id",
-                    "nexent.core_type",
                     "llm.ttft_basis",
                 )
             },
@@ -424,6 +425,8 @@ def build_nodes(
                 display_name = next(iter(candidates))
             if display_name:
                 node["attributes"]["agent.display_name"] = display_name
+        if core := recorded_core(attrs.get("nexent.core_type")):
+            node["attributes"]["nexent.core_type"] = core
         node["attributes"].update(version_availability)
         nodes[identity] = node
     attach_argument_rejections(spans, nodes, aliases)
@@ -532,6 +535,9 @@ def build_nodes(
     root_id = roots[0] if len(roots) == 1 else None
     if root_id:
         nodes[root_id]["display_trace_id"] = conversation_id
+        # Earlier SDK snapshots wrote smolagents even for Jiuwen roots.
+        if nodes[root_id]["kind"] == "agent" and (core := recorded_core(run_core_type)):
+            nodes[root_id]["attributes"]["nexent.core_type"] = core
     return (
         list(nodes.values()),
         root_id,

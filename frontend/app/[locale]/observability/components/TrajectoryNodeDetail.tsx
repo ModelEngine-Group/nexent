@@ -12,6 +12,7 @@ import {
   CopyTraceId,
   NodeIcon,
   TrajectoryStatus,
+  agentCoreLabel,
   nodeDuration,
   nodeTime,
   trajectoryNodeName,
@@ -263,6 +264,12 @@ export function TrajectoryNodeDetail({
               <div>
                 <dt>{t("trajectory.versionName")}</dt>
                 <dd>{node.agent_version_name || "—"}</dd>
+              </div>
+            )}
+            {node.kind === "agent" && (
+              <div>
+                <dt>{t("trajectory.agentCore")}</dt>
+                <dd>{agentCoreLabel(node) ?? t("trajectory.unknownCore")}</dd>
               </div>
             )}
             <div>

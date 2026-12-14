@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from nexent.core.agents.contracts.output import RunResult
 
+from .agent_core import CORE_PACKAGES, recorded_core
 from .duration import duration_attributes
 from .local_content import local_capture_enabled, local_content_value, safe_local_content, set_local_span_content
 from .tool_arguments import TOOL_ARGUMENT_REASON_CODES, valid_diagnostic_name
@@ -75,12 +76,17 @@ def capture_run_input(manager, span, *, query, agent_config, model_configs, hist
             'nexent.local.nexent.run.snapshot': safe_local_content(body),
             'nexent.config_fingerprint_version': 1,
             'nexent.config_fingerprint': hashlib.sha256(canonical.encode()).hexdigest(),
-            'nexent.core_type': 'smolagents',
             'nexent.core_adapter_version': 1,
             'nexent.trajectory.schema_version': 1,
             'nexent.availability.connection': 'redacted',
         }
-        for package, field in (('nexent', 'sdk_version'), ('smolagents', 'core_version')):
+        packages = {'sdk_version': 'nexent'}
+        agent = configuration['agent_config']
+        core = recorded_core(agent.get('agent_core')) if isinstance(agent, dict) else None
+        if core is not None:
+            attributes['nexent.core_type'] = core
+            packages['core_version'] = CORE_PACKAGES[core]
+        for field, package in packages.items():
             try:
                 attributes[f'nexent.{field}'] = version(package)
             except PackageNotFoundError:

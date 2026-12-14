@@ -32,6 +32,18 @@ def request(*spans):
     return [{"resourceSpans": [{"scopeSpans": [{"spans": list(spans)}]}]}]
 
 
+@pytest.mark.parametrize(("manifest", "recorded", "expected"), [
+    ("jiuwen", "smolagents", "jiuwen"), (None, "jiuwen", "jiuwen"), ([], "invalid", None),
+])
+def test_execution_core_is_scoped_to_the_agent(manifest, recorded, expected):
+    nodes, _, _ = build_nodes(
+        request(span("root", **{"nexent.core_type": recorded}), span("child", "root"),
+                span("other", "root", **{"nexent.core_type": "smolagents"})),
+        conversation_id="123", run_core_type=manifest,
+    )
+    assert [node["attributes"].get("nexent.core_type") for node in nodes] == [expected, None, "smolagents"]
+
+
 def test_failed_model_keeps_safe_reason_and_partial_output():
     failed = span(
         "failed", "root", "LLM",

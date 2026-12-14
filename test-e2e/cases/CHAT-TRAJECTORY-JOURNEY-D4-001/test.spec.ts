@@ -144,24 +144,23 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     await expect(
       page.getByRole("treeitem", { name: /Friday.*V3/ }),
     ).toBeVisible();
-    for (const [name, version] of [
-      ["存储设计", "V2"],
-      ["安全审查", "草稿"],
-      ["容量规划", "未知"],
+    await expect(page.locator(".trajectory-round-heading").first()).toContainText("Jiuwen");
+    const info = page.locator(".trajectory-info");
+    for (const [name, version, core] of [
+      ["存储设计", "V2", "Jiuwen"],
+      ["安全审查", "草稿", "smolagents"],
+      ["容量规划", "未知", "未知"],
     ]) {
       await page
         .getByRole("treeitem", { name: new RegExp(`${name}.*${version}`) })
         .click();
-      await expect(
-        page
-          .locator(".trajectory-node-detail")
-          .getByText(version, { exact: true }),
-      ).toBeVisible();
+      await expect(info.locator("div").filter({ hasText: "智能体版本" }).locator("dd")).toHaveText(version);
+      await expect(info.locator("div").filter({ hasText: "运行核心" }).locator("dd")).toHaveText(core);
     }
     await expect(page.locator(".trajectory-range-guide").first()).toBeVisible();
     await page.getByRole("treeitem", { name: /DeepSeek/ }).click();
     await expect(
-      page.locator(".trajectory-node-detail").getByText(/智能体版本/),
+      page.locator(".trajectory-node-detail").getByText(/智能体版本|运行核心/),
     ).toHaveCount(0);
     await expect(
       page
@@ -264,7 +263,7 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     await expect(output.getByRole("radio")).toHaveCount(2);
     await expect(output.getByRole("table")).toHaveCount(0);
     await expect(
-      page.locator(".trajectory-node-detail").getByText(/智能体版本/),
+      page.locator(".trajectory-node-detail").getByText(/智能体版本|运行核心/),
     ).toHaveCount(0);
     await expect(
       page
@@ -309,6 +308,7 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
       phaseDetail.locator(".trajectory-node-metrics"),
     ).not.toContainText("TTFT");
     await expect(phaseDetail).not.toContainText("智能体版本");
+    await expect(phaseDetail).not.toContainText("运行核心");
     await page.getByRole("treeitem", { name: /沙箱初始化/ }).click();
     await expect(
       phaseDetail.getByRole("heading", { name: "沙箱初始化" }),

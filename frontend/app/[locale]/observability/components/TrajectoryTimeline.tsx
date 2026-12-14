@@ -23,6 +23,7 @@ import { AgentVersion } from "./AgentVersion";
 import {
   NodeIcon,
   TrajectoryStatus,
+  agentCoreLabel,
   nodeDuration,
   trajectoryNodeName,
   userInputPreview,
@@ -453,6 +454,7 @@ export function TrajectoryTimeline({
           if ("heading" in entry) {
             const node = entry.heading;
             const userInput = userInputPreview(node.input?.text);
+            const core = agentCoreLabel(node);
             return (
               <div
                 key={`heading:${node.id}`}
@@ -466,6 +468,14 @@ export function TrajectoryTimeline({
                   {formatTraceTime(node.started_at).split(" ")[1] || "—"}
                 </time>
                 <TrajectoryStatus status={node.status} />
+                {core && (
+                  <span
+                    className="shrink-0 text-xs text-gray-600"
+                    title={t("trajectory.agentCore")}
+                  >
+                    {core}
+                  </span>
+                )}
                 <span title={userInput}>{userInput || "—"}</span>
               </div>
             );
