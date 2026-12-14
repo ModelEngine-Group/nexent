@@ -57,8 +57,8 @@ journey("CHAT-TRAJECTORY-ROUND-SCROLL-D4-001", async ({ page, contract }) => {
       ).toBeVisible();
     },
   );
-  const [initial, scroll, buttons] = contract.expectedIds("steps");
-  const [initialResult, scrollResult, buttonResult] =
+  const [initial, scroll, navigation] = contract.expectedIds("steps");
+  const [initialResult, scrollResult, navigationResult] =
     contract.expectedIds("assertions");
   await contract.step(initial, async () => {
     await open.click();
@@ -97,8 +97,11 @@ journey("CHAT-TRAJECTORY-ROUND-SCROLL-D4-001", async ({ page, contract }) => {
     ]);
     expect(writes).toEqual([]);
   });
-  await contract.step(buttons, async () => {
-    await page.getByRole("button", { name: "加载较早轮次" }).click();
+  await contract.step(navigation, async () => {
+    await expect(
+      page.getByRole("button", { name: "加载较早轮次" }),
+    ).toHaveCount(0);
+    await timeline.press("PageUp");
     await expectWindow(1);
     await page.waitForLoadState("networkidle");
     expect(await visibleRounds()).toEqual(windowFrom(1));
@@ -113,7 +116,7 @@ journey("CHAT-TRAJECTORY-ROUND-SCROLL-D4-001", async ({ page, contract }) => {
     await page.getByRole("button", { name: "加载更多", exact: true }).click();
     await expectWindow(2);
   });
-  await contract.assertion(buttonResult, async () => {
+  await contract.assertion(navigationResult, async () => {
     await page.waitForLoadState("networkidle");
     expect(await visibleRounds()).toEqual(windowFrom(2));
     expect(reads().slice(-2)).toEqual([1, 5]);

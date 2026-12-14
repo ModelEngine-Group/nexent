@@ -4,7 +4,7 @@ module: CHAT-MESSAGE
 case:
   case_id: CHAT-TRAJECTORY-ROUND-SCROLL-D4-001
   feature_id: CHAT-TRAJECTORY
-  requirement_ids: [CHAT-TRAJECTORY-CONVERSATION-20261111]
+  requirement_ids: [CHAT-TRAJECTORY-CONVERSATION-20261111, CHAT-TRAJECTORY-EARLIER-20261214]
   business_rule_ids: [TRJ-RULE-003]
   title: 滚动查看长会话的后续和较早轮次
   type: E2E
@@ -24,12 +24,12 @@ case:
     action: 在时间线内以滚轮逐轮向下浏览至最后一轮，再向上滚动回看较早轮次。
     expected: 每次触边沿滚动方向移动一段，四段窗口包含连续的轮号，并可从最后一轮返回。
   - order: 3
-    action: 使用较早轮次按钮再返回一段，随后用加载更多按钮前进一段。
-    expected: 返回后的窗口保持稳定，按钮在同一会话快照中向指定方向移动。
+    action: 检查顶部没有加载较早轮次按钮，聚焦时间线按 Page Up 返回一段，随后用底部加载更多按钮前进一段。
+    expected: 无需顶部按钮即可回看，返回后的窗口保持稳定，两个方向均沿用原快照。
   expected_results:
   - 静置时只读取前四轮，单节点轮次和空轮次均可见。
   - 滚轮按顺序到达第 20 轮并可回看，既无跳轮也无重号，最多保留四段。
-  - 两个导航按钮均有效，回看时不被自动向后加载覆盖。
+  - 顶部没有加载较早轮次按钮，Page Up 能回看且不被自动加载覆盖，底部加载更多能继续前进。
   forbidden_side_effects:
   - 查看、滚动和回看只读取数据，不修改会话或触发智能体运行。
   actor: 可观测中心管理员
@@ -44,7 +44,7 @@ case:
     expected_results: [1]
     forbidden_side_effects: [1]
   - id: AC-02
-    description: 滚轮和按钮可双向浏览四段缓存窗口中的连续轮次。
+    description: 时间线上方不显示回看按钮，滚轮和键盘可回看，底部加载更多仍可前进。
     steps: [2, 3]
     expected_results: [2, 3]
     forbidden_side_effects: [1]

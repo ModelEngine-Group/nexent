@@ -192,15 +192,6 @@ export function TrajectoryDrawer({
                     title={t(`trajectory.availability.${emptyAvailability}`)}
                   />
                 )}
-              {query.hasPreviousPage && (
-                <Button
-                  loading={query.isFetchingPreviousPage}
-                  disabled={query.isFetching}
-                  onClick={loadPrevious}
-                >
-                  {t("trajectory.previousRounds")}
-                </Button>
-              )}
               <div className="trajectory-detail-grid">
                 <TrajectoryTimeline
                   nodes={nodes}

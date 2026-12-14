@@ -468,9 +468,10 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     await expect(page.getByRole("treeitem", { name: /DeepSeek/ })).toHaveCount(
       0,
     );
-    await page
-      .getByRole("button", { name: "加载较早轮次", exact: true })
-      .click();
+    const segmentTimeline = page.locator(".trajectory-timeline");
+    await segmentTimeline.press("PageUp");
+    await expect(retainedNodes).toHaveText("已加载范围 · 503 个节点");
+    await segmentTimeline.press("Home");
     await expect(
       page.getByRole("treeitem", { name: /DeepSeek/ }),
     ).toBeVisible();

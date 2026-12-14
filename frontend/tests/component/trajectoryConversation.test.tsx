@@ -356,9 +356,13 @@ it("evicts old segment previews and can reload an earlier round from the same sn
     screen.queryByRole("treeitem", { name: /run-1/ })
   ).not.toBeInTheDocument();
   observeVisibleTimelineEnd();
-  await userEvent.click(
-    screen.getByRole("button", { name: "trajectory.previousRounds" })
-  );
+  expect(
+    screen.queryByRole("button", { name: "trajectory.previousRounds" })
+  ).not.toBeInTheDocument();
+  const timeline = screen
+    .getByRole("tree")
+    .closest<HTMLElement>(".trajectory-timeline")!;
+  fireEvent.keyDown(timeline, { key: "PageUp" });
   expect(await screen.findByRole("treeitem", { name: /run-1/ })).toBeVisible();
   expect(api.conversation.mock.calls.at(-1)![1].snapshot_id).toBe(
     "fixed-conversation"

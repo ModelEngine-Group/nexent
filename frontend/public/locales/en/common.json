@@ -7728,7 +7728,6 @@
   "trajectory.rounds": "Conversation rounds",
   "trajectory.round": "Round {{number}}",
   "trajectory.matchedRound": "Matches filters",
-  "trajectory.previousRounds": "Load earlier rounds",
   "trajectory.availability.unknown": "Latest execution unknown",
   "trajectory.reasons.unknown": "Latest execution unknown",
   "trajectory.idSearchLabel": "Conversation ID search",

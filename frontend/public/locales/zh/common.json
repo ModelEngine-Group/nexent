@@ -7725,7 +7725,6 @@
   "trajectory.rounds": "对话轮次",
   "trajectory.round": "第 {{number}} 轮",
   "trajectory.matchedRound": "命中筛选",
-  "trajectory.previousRounds": "加载较早轮次",
   "trajectory.availability.unknown": "最新执行状态未知",
   "trajectory.reasons.unknown": "最新执行状态未知",
   "trajectory.idSearchLabel": "会话 ID 搜索",
