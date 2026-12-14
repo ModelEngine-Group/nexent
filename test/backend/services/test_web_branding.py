@@ -197,9 +197,13 @@ def test_file_preview_flag_is_injected_on_read_and_env_wins_over_volume(tmp_path
 
 
 def test_admin_save_cannot_override_the_file_preview_flag(store, tmp_path):
+    path = tmp_path / ZH
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"productName": "Existing", "DISABLE_FILE_PREVIEW": True}))
+
     store.publish({"zh": {"DISABLE_FILE_PREVIEW": True}, "en": {}}, {})
     assert config(store, ZH)["DISABLE_FILE_PREVIEW"] is False
-    assert json.loads((tmp_path / ZH).read_text())["DISABLE_FILE_PREVIEW"] is False
+    assert json.loads(path.read_text())["DISABLE_FILE_PREVIEW"] is False
 
 
 def test_configured_store_wires_the_file_preview_flag(monkeypatch, tmp_path):
