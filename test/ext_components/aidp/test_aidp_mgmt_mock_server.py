@@ -83,6 +83,9 @@ def test_kb_metadata_uses_the_dedicated_document_count_endpoint(mock_aidp_server
     count = client.post(f"{kb_path}/kb-1/KnowledgeFiles/Count", headers=headers)
 
     assert "document_count" not in listed
+    assert "caption_enable" not in listed
+    assert listed["vlm_model"] == ""
+    assert json.loads(listed["kms_config_str"])["caption_enable"] == 0
     assert "document_count" not in detail
     assert "update_time" not in detail
     assert "rerank_model" not in detail
