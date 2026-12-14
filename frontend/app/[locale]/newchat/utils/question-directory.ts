@@ -35,6 +35,8 @@ export interface QuestionDirectoryEntry {
   key: string;
   /** assistant-ui message id used to locate the DOM node for scrolling. */
   messageId: string;
+  /** Server ID for a message still rendered under its local ID. */
+  serverMessageId?: string;
   /** 1-based position of the question within the conversation. */
   index?: number;
   /** Persisted questions use their timestamp as the preview heading. */
@@ -150,24 +152,27 @@ export function useQuestionDirectory(
   return useMemo(() => collectQuestionDirectory(messages), [messages]);
 }
 
+export const questionDirectoryId = (question: QuestionDirectoryEntry) =>
+  question.serverMessageId ?? question.messageId;
+
 /** Merge the ordered message and summary lists using shared message IDs as anchors. */
 export function mergeQuestionDirectory(
   persisted: ReadonlyMap<string, QuestionDirectoryEntry>,
   loaded: readonly QuestionDirectoryEntry[]
 ): QuestionDirectoryEntry[] {
-  const positions = new Map(loaded.map(({ messageId }, index) => [messageId, index]));
+  const positions = new Map(loaded.map((question, index) => [questionDirectoryId(question), index]));
   const merged: QuestionDirectoryEntry[] = [];
   let nextLoaded = 0;
   const appendLoadedUntil = (end: number) => {
     for (; nextLoaded < end; nextLoaded++) {
       const question = loaded[nextLoaded];
-      if (persisted.has(question.messageId)) continue;
+      if (persisted.has(questionDirectoryId(question))) continue;
       // A position in the loaded slice is not a conversation-wide number.
       merged.push({ ...question, index: undefined });
     }
   };
-  for (const question of persisted.values()) {
-    const position = positions.get(question.messageId);
+  for (const [id, question] of persisted) {
+    const position = positions.get(id);
     if (position !== undefined) appendLoadedUntil(position + 1);
     merged.push(question);
   }

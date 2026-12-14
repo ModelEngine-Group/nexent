@@ -20,10 +20,10 @@ case:
   steps:
   - order: 1
     action: Open each surface and use the wheel beside the question ticks to scroll up. Hover an earlier question.
-    expected: Scrolling loads one earlier directory page without reading a preview. Hovering reads only the selected question's reply preview. The body keeps its original page.
+    expected: On each surface the compact directory scrolls within its visible height and loads one earlier page without reading a preview. Hovering reads only the selected question's reply preview. The body keeps its original page.
   - order: 2
     action: Click the unloaded question, scroll within its history window and use the bottom arrow.
-    expected: A single targeted read shows the question and nearby history. The directory reveals questions from the window and highlights the current one. The arrow returns to the latest live message with no history refetch.
+    expected: A single targeted read shows the question and nearby history. The directory reveals questions from the window and highlights the current one. The only return control is the bottom arrow, which returns to the latest live message with no history refetch.
   expected_results:
   - Directory and preview requests are bounded and independent of history paging on both surfaces.
   - A direct jump can read an old target, track the active question in the window and return to the newest message in the existing live chat.
@@ -41,7 +41,7 @@ case:
       required_services: []
   acceptance:
   - id: AC-01
-    description: The scroll area beside the ticks pages independently without requesting a preview. Hovering a tick retrieves its preview without changing full history.
+    description: The compact scroll area beside the ticks pages independently without requesting a preview. Hovering a tick retrieves its preview without changing full history.
     steps: [1]
     expected_results: [1]
     forbidden_side_effects: [1]

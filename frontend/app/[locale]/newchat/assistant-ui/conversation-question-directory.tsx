@@ -3,14 +3,22 @@
 "use client";
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { stripAnsiControlSequences } from "@/lib/ansi";
+import {
+  getAcknowledgedConversationUsers,
+  subscribeToAcknowledgedConversationUsers,
+} from "@/lib/conversationRetry";
 import { conversationService } from "@/services/conversationService";
 import type { ApiConversationDetail } from "@/types/conversation";
-import { mergeQuestionDirectory, type QuestionDirectoryEntry } from "../utils/question-directory";
+import {
+  mergeQuestionDirectory,
+  questionDirectoryId,
+  type QuestionDirectoryEntry,
+} from "../utils/question-directory";
 
 export function useConversationQuestionDirectory(
   conversationId: number | undefined,
@@ -18,32 +26,51 @@ export function useConversationQuestionDirectory(
 ) {
   const { user } = useAuthorizationContext();
   const { t } = useTranslation();
-  const directory = useInfiniteQuery({
-    queryKey: ["conversation-questions", user?.tenantId, user?.id, conversationId],
+  const acknowledgedUsers = useSyncExternalStore(
+    subscribeToAcknowledgedConversationUsers,
+    getAcknowledgedConversationUsers,
+    getAcknowledgedConversationUsers
+  );
+  const queryKey = ["conversation-questions", user?.tenantId, user?.id, conversationId];
+  // Refresh the first page on return without replaying previously loaded pages.
+  const recent = useQuery({
+    queryKey,
     enabled: conversationId != null && Boolean(user),
-    initialPageParam: undefined as string | undefined,
-    // Keep the bounded page request cacheable when a thread remounts during restoration.
-    queryFn: ({ pageParam }) =>
-      conversationService.getQuestions(conversationId!, pageParam),
-    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    queryFn: ({ signal }) => conversationService.getQuestions(conversationId!, undefined, signal),
+    staleTime: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
-    refetchOnMount: false,
+    retry: false,
+  });
+  const olderCursor = recent.data?.next_cursor ?? undefined;
+  const older = useInfiniteQuery({
+    queryKey: [...queryKey, "older", olderCursor],
+    enabled: false,
+    initialPageParam: olderCursor,
+    queryFn: ({ pageParam, signal }) =>
+      conversationService.getQuestions(conversationId!, pageParam, signal),
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
     retry: false,
   });
   const questions = useMemo(() => {
-    if (!directory.data) return visible;
-    const visibleById = new Map(visible.map((question) => [question.messageId, question]));
+    if (conversationId == null) return visible;
+    const loaded = visible.map((question) => {
+      const id = acknowledgedUsers.get(question.messageId)?.retry_user_message_id;
+      return id === undefined ? question : { ...question, serverMessageId: String(id) };
+    });
+    if (!recent.data) return loaded;
+    const visibleById = new Map(loaded.map((question) => [questionDirectoryId(question), question]));
     const persisted = new Map<string, QuestionDirectoryEntry>();
-    for (const page of [...directory.data.pages].reverse()) {
+    for (const page of [recent.data, ...(older.data?.pages ?? [])].reverse()) {
       for (const question of page.items) {
         const id = String(question.message_id);
         const local = visibleById.get(id);
         const summary = local?.summary || question.summary ||
           t(question.has_attachment ? "chat.questions.attachment" : "chat.questions.userMessage");
         persisted.set(id, {
-          key: id,
-          messageId: id,
+          key: local?.key ?? id,
+          messageId: local?.messageId ?? id,
+          serverMessageId: local?.serverMessageId,
           summary,
           fullText: local?.fullText || question.summary || summary,
           replyText: local?.replyText ?? "",
@@ -52,19 +79,22 @@ export function useConversationQuestionDirectory(
         });
       }
     }
-    return mergeQuestionDirectory(persisted, visible);
-  }, [directory.data, t, visible]);
+    return mergeQuestionDirectory(persisted, loaded);
+  }, [acknowledgedUsers, conversationId, older.data, recent.data, t, visible]);
 
-  const failed = directory.isFetchNextPageError || (!directory.data && directory.isError);
+  const failed = recent.isError || older.isError;
+  const busy = recent.isFetching || older.isFetching;
+  const canLoadOlder = Boolean(olderCursor && (!older.data || older.hasNextPage));
   return {
     questions,
     paging: conversationId == null ? undefined : {
-      canLoad: Boolean(directory.hasNextPage || failed),
-      busy: directory.isFetching,
+      canLoad: canLoadOlder || failed,
+      busy,
       failed,
       load: () => {
-        if (!directory.data) void directory.refetch();
-        else void directory.fetchNextPage({ cancelRefetch: false });
+        if (!user || busy) return;
+        if (recent.isError) void recent.refetch({ cancelRefetch: false });
+        else if (canLoadOlder) void older.fetchNextPage({ cancelRefetch: false });
       },
     },
   };

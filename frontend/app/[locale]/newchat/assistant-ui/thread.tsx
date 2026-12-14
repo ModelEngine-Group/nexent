@@ -105,6 +105,7 @@ import {
 import {
   findMessageElement,
   mergeQuestionDirectory,
+  questionDirectoryId,
   scrollThreadToMessage,
   useActiveQuestionId,
   useQuestionDirectory,
@@ -968,7 +969,7 @@ const ThreadView: FC<ThreadViewProps> = ({
   const historicalQuestions = useQuestionDirectory(historicalMessages);
   const directoryQuestions = useMemo(() => {
     if (!historicalQuestions.length) return directory.questions;
-    const questionsById = new Map(directory.questions.map((question) => [question.messageId, question]));
+    const questionsById = new Map(directory.questions.map((question) => [questionDirectoryId(question), question]));
     return mergeQuestionDirectory(questionsById, historicalQuestions);
   }, [directory.questions, historicalQuestions]);
   const handleJumpToQuestion = useCallback((messageId: string) => {
@@ -1001,6 +1002,11 @@ const ThreadView: FC<ThreadViewProps> = ({
   // directory row so long conversations show "where am I" at a glance.
   const activeQuestionId = useActiveQuestionId(questionDirectory, liveViewport);
   const activeHistoricalQuestionId = useActiveQuestionId(historicalQuestions, historicalViewport);
+  const historicalQuestionId = activeHistoricalQuestionId ?? historyWindow?.target;
+  const historicalRailId = historicalQuestionId
+    ? directoryQuestions.find((question) => question.serverMessageId === historicalQuestionId)
+        ?.messageId ?? historicalQuestionId
+    : null;
   const contentThreadId = useAuiState((state) => state.threads.mainThreadId);
 
   return (
@@ -1093,29 +1099,23 @@ const ThreadView: FC<ThreadViewProps> = ({
           key={visibleConversationId ?? contentThreadId}
           questions={directoryQuestions}
           onJump={handleJumpToQuestion}
-          activeMessageId={historyWindow
-            ? activeHistoricalQuestionId ?? historyWindow.target
-            : activeQuestionId}
+          activeMessageId={historyWindow ? historicalRailId : activeQuestionId}
           paging={directory.paging}
-          renderReply={(question) =>
-            visibleConversationId != null && /^[1-9]\d*$/.test(question.messageId) ? (
+          renderReply={(question) => {
+            const replyId = questionDirectoryId(question);
+            return visibleConversationId != null && /^[1-9]\d*$/.test(replyId) ? (
               <QuestionReplyPreview
                 conversationId={visibleConversationId}
-                messageId={Number(question.messageId)}
+                messageId={Number(replyId)}
               />
-            ) : null
-          }
+            ) : null;
+          }}
         />
 
-        {(historyLoading || historyFailed || historyWindow) && (
+        {(historyLoading || historyFailed) && (
           <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2 px-4 py-2">
             {historyLoading && <span role="status">{t("chat.questions.loadingWindow")}</span>}
             {historyFailed && <span role="alert">{t("chat.questions.windowFailed")}</span>}
-            {historyWindow && (
-              <Button type="button" variant="ghost" size="sm" onClick={closeHistoryWindow}>
-                {t("chat.questions.returnToChat")}
-              </Button>
-            )}
           </div>
         )}
         {historyWindow && historyRepository && (

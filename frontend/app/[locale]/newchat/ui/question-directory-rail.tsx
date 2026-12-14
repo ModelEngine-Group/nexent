@@ -126,7 +126,7 @@ export const QuestionDirectoryRail: FC<QuestionDirectoryRailProps> = ({
             }
             previousTop.current = top;
           }}
-          className="relative pointer-events-auto flex min-h-0 max-h-full w-full flex-col items-start overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="relative pointer-events-auto flex min-h-0 max-h-[min(100%,15rem,40dvh)] w-full flex-col items-start overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {paging?.canLoad && (
             <button

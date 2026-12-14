@@ -784,7 +784,6 @@
   "chat.questions.previewFailed": "回复预览加载失败",
   "chat.questions.loadingWindow": "正在定位历史消息…",
   "chat.questions.windowFailed": "历史消息加载失败，请重新选择问题。",
-  "chat.questions.returnToChat": "返回当前对话",
   "chat.annotation.add": "添加到对话",
   "chat.annotation.commentPlaceholder": "添加可选批注…",
   "chat.annotation.editPlaceholder": "编辑批注…",

@@ -792,7 +792,6 @@
   "chat.questions.previewFailed": "Could not load the reply preview",
   "chat.questions.loadingWindow": "Locating the historical message…",
   "chat.questions.windowFailed": "Could not load historical messages. Select the question again.",
-  "chat.questions.returnToChat": "Return to current chat",
   "chat.annotation.add": "Add to chat",
   "chat.annotation.commentPlaceholder": "Add an optional comment...",
   "chat.annotation.editPlaceholder": "Edit comment...",

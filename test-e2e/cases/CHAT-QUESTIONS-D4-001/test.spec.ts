@@ -71,6 +71,9 @@ journey("CHAT-QUESTIONS-D4-001", async ({ page, contract }) => {
       await expect(question(80)).toHaveCount(1);
       await expect(question(21)).toHaveCount(0);
       const railScroller = directory.locator('[data-slot="question-directory-scroll"]');
+      const railHeight = await railScroller.evaluate((node) => node.clientHeight);
+      expect(railHeight).toBeGreaterThan(0);
+      expect(railHeight).toBeLessThanOrEqual(240);
       await railScroller.evaluate((node) => { node.scrollTop = node.scrollHeight; });
       const scrollTop = () => railScroller.evaluate((node) => node.scrollTop);
       const bottom = await scrollTop();
@@ -109,6 +112,9 @@ journey("CHAT-QUESTIONS-D4-001", async ({ page, contract }) => {
     await expect(question(19)).toHaveAttribute("aria-current", "location");
     await expect(question(19)).toBeInViewport({ ratio: 1 });
     const latest = page.getByRole("button", { name: "返回最新消息", exact: true });
+    await expect(page.getByText("返回当前对话", { exact: true })).toHaveCount(0);
+    await expect(latest).toHaveCount(1);
+    await expect(latest).toBeVisible();
     await latest.click();
     await expect(review).toHaveCount(0);
     await expect(viewport.getByText("Directory answer 80", { exact: true })).toBeInViewport();

@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -10,7 +11,9 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import type { PropsWithChildren } from "react";
 
+import { useConversationQuestionDirectory } from "@/app/newchat/assistant-ui/conversation-question-directory";
 import {
   collectQuestionDirectory,
   mergeQuestionDirectory,
@@ -19,6 +22,8 @@ import {
   type QuestionMessageLike,
 } from "@/app/newchat/utils/question-directory";
 import { QuestionDirectoryRail } from "@/app/newchat/ui/question-directory-rail";
+import { acknowledgeConversationUser } from "@/lib/conversationRetry";
+import { conversationService } from "@/services/conversationService";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -32,6 +37,14 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn(), log: vi.fn() },
+}));
+
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({ user: { id: "user", tenantId: "tenant" } }),
+}));
+
+vi.mock("@/services/conversationService", () => ({
+  conversationService: { getQuestions: vi.fn() },
 }));
 
 const makeMessage = (
@@ -317,6 +330,127 @@ test("mergeQuestionDirectory includes loaded turns on both sides of the summary 
   expect(merged.map(({ messageId }) => messageId)).toEqual(["1", "3", "5", "7", "local-draft"]);
   expect(merged[0]).toMatchObject({ replyText: "question 2", index: undefined });
   expect(mergeQuestionDirectory(persisted, [])).toEqual(fetched);
+});
+
+function directoryPage(first: number, last: number, nextCursor: string | null) {
+  const items = Array.from({ length: last - first + 1 }, (_, offset) => {
+    const id = first + offset;
+    return {
+      message_id: id,
+      summary: `question ${id}`,
+      create_time: id,
+      has_attachment: false,
+    };
+  });
+  return { items, next_cursor: nextCursor };
+}
+
+function renderDirectory(client: QueryClient, visibleIds: string[], id = 42) {
+  const visible = collectQuestionDirectory(visibleIds.map((messageId) => makeMessage(messageId, "user")));
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return renderHook(() => useConversationQuestionDirectory(id, visible), { wrapper });
+}
+
+test("merges an acknowledged question by server ID and keeps the local jump target", async () => {
+  const client = new QueryClient();
+  const request = vi.mocked(conversationService.getQuestions);
+  request.mockResolvedValueOnce(directoryPage(51, 52, null));
+  const { result, unmount } = renderDirectory(client, ["local-directory-first", "local-directory-second"]);
+  try {
+    await waitFor(() => expect(result.current.paging?.busy).toBe(false));
+    act(() => {
+      acknowledgeConversationUser("local-directory-first", 51, 0);
+      acknowledgeConversationUser("local-directory-second", 52, 2);
+    });
+    expect(result.current.questions.map(({ messageId }) => messageId)).toEqual([
+      "local-directory-first", "local-directory-second",
+    ]);
+    expect(result.current.questions[0]).toMatchObject({
+      key: "local-directory-first",
+      createdAt: 51,
+      serverMessageId: "51",
+    });
+    const jump = vi.fn();
+    render(
+      <QuestionDirectoryRail questions={result.current.questions} activeMessageId={null} onJump={jump} />,
+    );
+    const ticks = screen.getAllByRole("button", { name: "chat.questions.jumpTo" });
+    expect(ticks).toHaveLength(2);
+    fireEvent.click(ticks[0]);
+    expect(jump).toHaveBeenCalledWith("local-directory-first");
+  } finally {
+    unmount();
+    client.clear();
+  }
+});
+
+test("retries a failed latest page and then retries the same older cursor", async () => {
+  const client = new QueryClient();
+  const request = vi.mocked(conversationService.getQuestions);
+  request
+    .mockRejectedValueOnce(new Error("latest unavailable"))
+    .mockResolvedValueOnce(directoryPage(41, 80, "before-41"))
+    .mockRejectedValueOnce(new Error("older unavailable"))
+    .mockResolvedValueOnce(directoryPage(1, 40, null));
+  const { result, unmount } = renderDirectory(client, ["80"]);
+  try {
+    await waitFor(() => expect(result.current.paging?.failed).toBe(true));
+    expect(result.current.questions.map(({ messageId }) => messageId)).toEqual(["80"]);
+    act(() => result.current.paging?.load());
+    await waitFor(() => expect(result.current.questions).toHaveLength(40));
+    act(() => result.current.paging?.load());
+    await waitFor(() => expect(result.current.paging?.failed).toBe(true));
+    expect(result.current.questions).toHaveLength(40);
+    act(() => result.current.paging?.load());
+    await waitFor(() => expect(result.current.questions).toHaveLength(80));
+    expect(result.current.paging?.failed).toBe(false);
+    expect(result.current.paging?.canLoad).toBe(false);
+    expect(request.mock.calls.map(([, cursor]) => cursor)).toEqual([
+      undefined, undefined, "before-41", "before-41",
+    ]);
+  } finally {
+    unmount();
+    client.clear();
+  }
+});
+
+test("refreshes only the latest page on return and continues from its cursor", async () => {
+  const client = new QueryClient();
+  const request = vi.mocked(conversationService.getQuestions);
+  request
+    .mockResolvedValueOnce(directoryPage(6, 45, "before-6"))
+    .mockResolvedValueOnce(directoryPage(1, 5, null))
+    .mockResolvedValueOnce(directoryPage(31, 70, "before-31"))
+    .mockResolvedValueOnce(directoryPage(1, 30, null));
+  const first = renderDirectory(client, ["45"]);
+  try {
+    await waitFor(() => expect(first.result.current.paging?.canLoad).toBe(true));
+    act(() => first.result.current.paging?.load());
+    await waitFor(() => expect(first.result.current.questions).toHaveLength(45));
+  } finally {
+    first.unmount();
+  }
+  const returning = renderDirectory(client, Array.from({ length: 20 }, (_, i) => String(51 + i)));
+  try {
+    await waitFor(() => {
+      expect(returning.result.current.questions.map(({ messageId }) => Number(messageId))).toEqual(
+        Array.from({ length: 40 }, (_, i) => 31 + i),
+      );
+    });
+    expect(request.mock.calls.map(([, cursor]) => cursor)).toEqual([undefined, "before-6", undefined]);
+    act(() => returning.result.current.paging?.load());
+    await waitFor(() => {
+      expect(returning.result.current.questions.map(({ messageId }) => Number(messageId))).toEqual(
+        Array.from({ length: 70 }, (_, i) => 1 + i),
+      );
+    });
+    expect(request.mock.calls.map(([, cursor]) => cursor)).toEqual([undefined, "before-6", undefined, "before-31"]);
+  } finally {
+    returning.unmount();
+    client.clear();
+  }
 });
 
 test("collectQuestionDirectory uses the first line and truncates long questions", () => {
