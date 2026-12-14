@@ -276,7 +276,7 @@ export default function GroupDeleteModal({
       >
         <div className="min-h-0 overflow-hidden" aria-live="polite">
           {rejection && group && (
-            <div className="pt-3">
+            <div className="pt-4">
               <DeleteImpactSummary
                 caption={
                   hasImpact
@@ -292,7 +292,7 @@ export default function GroupDeleteModal({
                 warning={t("common.cannotBeUndone")}
               />
               <Checkbox
-                className="mt-3"
+                className="mt-4"
                 checked={cascadeConfirmed}
                 onChange={(event) => setCascadeConfirmed(event.target.checked)}
               >

@@ -217,14 +217,14 @@ export default function GroupBatchDeleteModal({
           count: groupIds.length,
         })}
       </Text>
-      <div className="mt-3">
+      <div className="mt-4">
         <DeleteImpactSummary
           lines={lines}
           warning={t("common.cannotBeUndone")}
         />
         {needsConfirm && (
           <Checkbox
-            className="mt-3"
+            className="mt-4"
             checked={confirmed}
             onChange={(event) => setConfirmed(event.target.checked)}
           >

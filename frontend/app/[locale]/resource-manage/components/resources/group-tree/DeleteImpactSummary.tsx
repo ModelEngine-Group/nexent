@@ -57,18 +57,18 @@ export default function DeleteImpactSummary({
     >
       {caption && (
         <p
-          className="px-4 pt-3 text-body-1"
+          className="px-4 pt-2.5 text-body-1"
           style={{ color: token.colorTextSecondary }}
         >
           {caption}
         </p>
       )}
       {lines.length > 0 && (
-        <dl className="grid px-4 py-2">
+        <dl className="grid px-4 pb-1 pt-1.5">
           {lines.map((line, index) => (
             <div
               key={line.key}
-              className="grid grid-cols-[minmax(5.5rem,max-content)_auto_1fr] items-baseline gap-x-3 py-1 max-sm:grid-cols-[1fr_auto]"
+              className="grid grid-cols-[minmax(5.5rem,max-content)_auto_1fr] items-baseline gap-x-3 py-1.5 max-sm:grid-cols-[1fr_auto]"
               style={
                 index === 0
                   ? undefined
@@ -109,7 +109,7 @@ export default function DeleteImpactSummary({
       )}
       {note && <p className="px-4 py-3 text-body-1">{note}</p>}
       <p
-        className="flex items-center gap-1.5 px-4 py-2 text-body-1 font-medium"
+        className="flex items-center gap-1.5 px-4 py-1.5 text-body-1 font-medium"
         style={{
           backgroundColor: token.colorWarningBg,
           borderTop: `1px solid ${token.colorWarningBorder}`,
