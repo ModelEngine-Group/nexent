@@ -120,3 +120,22 @@ test("locale selection prioritizes a complete cookie value and the first languag
   assert.equal(requestLocale("XXXNEXT_LOCALE=en", "ja,en"), "zh");
   assert.equal(requestLocale(undefined, undefined), "zh");
 });
+
+test("the not found document fallback excludes static assets and API paths", () => {
+  for (const base of ["", "/nexent"]) {
+    const pattern = new RegExp(pagePatterns(pages, base).not_found);
+    for (const pathname of ["/zh/market", "/en/unknown/nested", "/missing", "/zh/未知"])
+      assert.ok(pattern.test(base + pathname));
+    for (const pathname of [
+      "/api/missing",
+      "/nb/missing",
+      "/nexent/attachments/missing",
+      "/assets/missing",
+      "/locales/zh/common.json",
+      "/zh/missing.png",
+      "/@vite/client",
+    ])
+      assert.ok(!pattern.test(base + pathname));
+  }
+  assert.ok(nginxMaps(pages).includes("$nexent_not_found_page"));
+});
