@@ -30,6 +30,7 @@ from nexent.storage.models import OperationContext
 
 from backend.http.client import create_httpx_client
 from infrastructure.agentos_client import AgentOSClient
+from management.services.model import metadata as model_catalog
 from infrastructure.agentos_identity import ServicePrincipal
 
 logger = logging.getLogger(__name__)
@@ -87,7 +88,7 @@ async def index_documents(index_name, data, actor, *, reader=None, client=None, 
                 raise InvalidInput()
             binding, dimensions, model = None, 1024, None
             if type(model_id) is int and model_id > 0:
-                model = await client.get_model(model_id, actor.user_id, actor.tenant_id)
+                model = await model_catalog.get_model(model_id, actor.user_id, actor.tenant_id)
                 if (not isinstance(model, ModelMetadata) or model.model_id != model_id
                     or model.model_type not in {"embedding", "multi_embedding"}
                     or items and not model.qualified_name):

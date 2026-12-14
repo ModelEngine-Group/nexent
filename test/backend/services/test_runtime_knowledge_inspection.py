@@ -9,7 +9,6 @@ import pytest
 import sqlalchemy as sa
 from contracts.agentos import ModelMetadata
 from contracts.agentos_knowledge import KnowledgeBaseState
-from contracts.errors.exceptions import RuntimeUpstreamError
 from contracts.knowledge_collections import KnowledgeCollectionsDescribed
 from management.services.knowledge_base.runtime_inspection import (
     RuntimeKnowledgeInspector,
@@ -21,7 +20,7 @@ from nexent.core.concurrency import (
     run_blocking,
     set_default_thread_manager,
 )
-from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
+from nexent.storage.errors import Conflict, DeadlineExceeded, NotFound, ScopeDenied
 from nexent.storage.models import OperationContext, StorageScope
 
 from infrastructure.agentos_identity import ServicePrincipal
@@ -40,7 +39,7 @@ def shared_sqlite(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-async def inspection(resources):
+async def inspection(resources, monkeypatch):
     _, update, engine, _ = resources
     update('cleanse_knowledge', embedding_model_id=2)
     @contextmanager
@@ -55,6 +54,7 @@ async def inspection(resources):
         actor = ServicePrincipal('user-a','tenant-a')
         client = SimpleNamespace(get_model=AsyncMock(return_value=ModelMetadata(model_id=2, model_type='embedding',
             display_name='Embedding', revision='v1', embedding_dimensions=2)), inspect_knowledge_base=AsyncMock())
+        monkeypatch.setattr("management.services.model.metadata.get_model", client.get_model)
         service = RuntimeKnowledgeInspector(client=client, resources=ports)
         resource = await run_blocking('scope',service._resolve,1,actor,context=context(),lane='data-process')
         state = KnowledgeBaseState(knowledge_id=1, knowledge_revision=resource.revision, manifest_revision='a'*64,
@@ -135,15 +135,15 @@ async def test_stalled_model_call_obeys_total_context_and_cancels(inspection):
 
 async def test_explicit_model_not_found_is_reported_without_guessing_a_replacement(inspection):
     s=inspection
-    s.client.get_model.side_effect=RuntimeUpstreamError(404,b'{"code":"MODEL_NOT_FOUND"}',{})
+    s.client.get_model.side_effect=NotFound()
     result=await scan(s)
     assert result['embedding_model'] is None and result['embedding_dimensions'] is None
     assert result['issues']==['MODEL_NOT_FOUND'] and s.client.get_model.await_count==2
 
 
-async def test_unrecognized_404_is_not_treated_as_a_missing_model(inspection):
+async def test_scope_denial_is_not_treated_as_a_missing_model(inspection):
     s=inspection
-    s.client.get_model.side_effect=RuntimeUpstreamError(404,b'{"code":"AGENTOS_OPERATION_NOT_FOUND"}',{})
-    with pytest.raises(RuntimeUpstreamError): await scan(s)
+    s.client.get_model.side_effect=ScopeDenied()
+    with pytest.raises(ScopeDenied): await scan(s)
     assert not s.frames
     s.client.inspect_knowledge_base.assert_not_awaited()

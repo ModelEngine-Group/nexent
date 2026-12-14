@@ -36,6 +36,7 @@ from management.services.knowledge_base.source_inspection import (
     KnowledgeSourceInspector,
 )
 from nexent.core.concurrency import run_blocking
+from management.services.model import metadata as model_catalog
 from nexent.storage.errors import (
     Conflict,
     DeadlineExceeded,
@@ -147,7 +148,7 @@ class LegacyMigrationService:
             seen.add(state.next_cursor); cursor = state.next_cursor
 
     async def _model(self, model_id, actor):
-        model = await self.client.get_model(model_id, user_id=actor.user_id, tenant_id=actor.tenant_id)
+        model = await model_catalog.get_model(model_id, user_id=actor.user_id, tenant_id=actor.tenant_id)
         if (model.model_id != model_id or model.model_type not in {'embedding', 'multi_embedding'}
             or model.embedding_dimensions is None): raise Conflict()
         return model

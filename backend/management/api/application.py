@@ -104,7 +104,7 @@ from management.api.skill.skill import router as skill_router
 from management.api.skill.skill_repository import skill_repository_router
 from management.api.tag.tag_management import router as tag_management_router
 from management.api.tool.tool_config import router as tool_config_router
-from infrastructure.rdb.agent_execution import renew_execution_leases
+from infrastructure.rdb.agent_execution import recover_management_creators, renew_execution_leases
 from management.thread_management import config_thread_manager
 from management.recovery import (
     recover_config_tasks,
@@ -184,6 +184,10 @@ async def _watch_creator_execution_leases():
                 ManagedTaskSpec(task_name="renew-creator-execution-leases", owner="management.api.application"),
                 renew_execution_leases,
             )
+            await config_thread_manager.run(
+                "control-io", ManagedTaskSpec(task_name="recover-management-creators", owner="management.api.application"),
+                recover_management_creators,
+            )
         except (RuntimeError, SQLAlchemyError):
             logger.exception("Creator execution lease renewal failed")
         await asyncio.sleep(5)
@@ -203,6 +207,11 @@ async def config_lifespan(_app):
         dreaming_started = False
         lease_watcher = None
         try:
+            if NEXENT_RECOVERY_MODE == "startup":
+                from management.db.model.repository import fail_detecting_models_on_startup
+
+                await run_blocking("recover-model-connectivity", fail_detecting_models_on_startup,
+                                   lane="control-io", owner="management.model")
             migration = await run_blocking("model-outlet-upgrade", migrate_legacy_outlets)
             logger.info("LLM outlet upgrade: migrated=%s failed=%s", migration["migrated"], migration["failed"])
             await recover_config_tasks_on_startup()

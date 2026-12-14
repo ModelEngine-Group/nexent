@@ -52,7 +52,7 @@ def sqlite_threads(monkeypatch):
 
 
 @pytest.fixture
-async def setup(sqlite_threads, records, resources):  # noqa: F811
+async def setup(sqlite_threads, records, resources, monkeypatch):  # noqa: F811
 
     port, engine, table = records
     _, update, resource_engine, resource_tables = resources
@@ -111,6 +111,7 @@ async def setup(sqlite_threads, records, resources):  # noqa: F811
         upload_knowledge_file=AsyncMock(),
         inspect_knowledge_file=AsyncMock(),
     )
+    monkeypatch.setattr("management.services.model.metadata.get_model", client.get_model)
     coordinator = IngestionCoordinator(cleanse, client, ports=ports)
 
     def row():

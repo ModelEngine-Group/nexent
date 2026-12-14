@@ -1,23 +1,14 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Signed profile probes reach Runtime and retain tenant and cancellation boundaries."""
+"""Local profile probes run in Management and retain tenant and cancellation boundaries."""
 
 import asyncio
 from unittest.mock import AsyncMock
 
-import httpx
 import pytest
-from fastapi import FastAPI
 
-from contracts.agentos import ModelAdministrationOperation
-from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeUpstreamError
-from contracts.model_administration import ModelProfileProbe
-from infrastructure.agentos_client import AgentOSClient
+from management.services.model import profile_probe, profiles
 from nexent.core.model_service.profiles.configuration import build_outlet_draft
 from nexent.core.model_service.profiles.configuration_inputs import ModelProfilePreviewRequest
-from runtime.agentos.middleware import AgentOSMiddleware
-from runtime.agentos.model_administration import create_model_administration_router
-from runtime.model import profile_probe
 
 
 @pytest.fixture
@@ -28,33 +19,23 @@ def profile():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tenant", ["tenant", "foreign"])
-async def test_signed_profile_probe_checks_actor_tenant_and_returns_safe_result(monkeypatch, profile, tenant):
-    monkeypatch.setattr(environment, "JWT_SECRET", "isolated-agentos-profile-signing-key")
-    app = FastAPI(root_path="/api")
-    app.add_middleware(AgentOSMiddleware)
-    app.include_router(create_model_administration_router())
+async def test_management_probe_checks_actor_tenant(monkeypatch, profile, tenant):
     probe = AsyncMock(return_value={"ok": True, "error": None})
     monkeypatch.setattr(profile_probe, "probe_model_profile", probe)
-    client = AgentOSClient("http://runtime", lambda **kwargs: httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), **kwargs,
-    ))
-    payload = ModelProfileProbe(profile=profile.model_dump(mode="json"), api_key="private-probe-key",
-                                http_headers={"X-Workspace": "workspace"})
+    headers = {"X-Workspace": "workspace"}
     if tenant != "tenant":
-        with pytest.raises(RuntimeUpstreamError) as error:
-            await client.model_command(ModelAdministrationOperation.PROFILE_PROBE, payload, "owner", tenant)
-        assert error.value.status_code == 400
-        assert b"private-probe-key" not in error.value.content
+        with pytest.raises(ValueError, match="tenant"):
+            await profiles.probe_model_profile(profile, "private-probe-key", user_id="owner", tenant_id=tenant)
         probe.assert_not_awaited()
     else:
-        assert await client.model_command(ModelAdministrationOperation.PROFILE_PROBE, payload, "owner", tenant) == {
-            "ok": True, "error": None}
-        probe.assert_awaited_once_with(profile, "private-probe-key", http_headers={"X-Workspace": "workspace"})
+        assert await profiles.probe_model_profile(profile, "private-probe-key", http_headers=headers,
+            user_id="owner", tenant_id=tenant) == {"ok": True, "error": None}
+        probe.assert_awaited_once_with(profile, "private-probe-key", http_headers=headers)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["disconnect", "caller_cancel", "checker_error"])
-async def test_runtime_probe_reaps_provider_task_on_all_cancellation_paths(monkeypatch, profile, failure):
+async def test_management_probe_reaps_provider_task_on_all_cancellation_paths(monkeypatch, profile, failure):
     started, closed = asyncio.Event(), asyncio.Event()
 
     async def blocked(*args, **kwargs):
@@ -70,7 +51,7 @@ async def test_runtime_probe_reaps_provider_task_on_all_cancellation_paths(monke
         return failure == "disconnect" and started.is_set()
 
     monkeypatch.setattr(profile_probe, "probe_model_profile", blocked)
-    task = asyncio.create_task(profile_probe.probe_until_disconnect(profile, "key", {}, disconnected))
+    task = asyncio.create_task(profiles._probe_with_disconnect(profile, "key", {}, disconnected, user_id="owner"))
     await asyncio.wait_for(started.wait(), 1)
     if failure == "caller_cancel":
         task.cancel()

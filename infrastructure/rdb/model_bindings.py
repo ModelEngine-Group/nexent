@@ -4,7 +4,7 @@ from sqlalchemy import select
 
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from infrastructure.rdb.client import get_db_session
-from infrastructure.rdb.model_records import get_model_by_model_id, get_model_records
+from infrastructure.rdb.execution_models import get_model_by_model_id, get_model_records
 from infrastructure.rdb.tenant_config_record import TenantConfig
 
 

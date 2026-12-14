@@ -23,10 +23,15 @@ The exception handler automatically maps legacy exception class names to ErrorCo
 
 from typing import Dict, List, Optional
 
+from nexent_agentos.errors import (
+    RuntimeMetadataValidationError as RuntimeMetadataValidationError,
+    RuntimeServiceUnavailableError as RuntimeServiceUnavailableError,
+    RuntimeServiceTimeoutError as RuntimeServiceTimeoutError,
+    RuntimeUpstreamError as RuntimeUpstreamError,
+)
 from contracts.errors.codes import (
     ERROR_CODE_HTTP_STATUS,
     ErrorCode,
-    RuntimeMetadataValidationCode,
 )
 from contracts.errors.messages import ErrorMessage
 
@@ -114,20 +119,12 @@ class AgentRunException(Exception):
     pass
 
 
-class RuntimeServiceUnavailableError(Exception):
-    """Raised when northbound cannot connect to the runtime service."""
-
-    pass
 
 
 class NorthboundStopInProgressError(Exception):
     """The targeted run still occupies its conversation after the Northbound wait."""
 
 
-class RuntimeServiceTimeoutError(Exception):
-    """Raised when a request to the runtime service times out."""
-
-    pass
 
 
 class AgentBackgroundError(Exception):
@@ -139,14 +136,6 @@ class AgentBackgroundError(Exception):
         self.status_code = status_code
 
 
-class RuntimeUpstreamError(Exception):
-    """Preserve an explicit error response returned by the runtime service."""
-
-    def __init__(self, status_code: int, content: bytes, headers: dict[str, str]):
-        super().__init__(f"Runtime service returned HTTP {status_code}")
-        self.status_code = status_code
-        self.content = content
-        self.headers = headers
 
 
 class LimitExceededError(Exception):
@@ -273,13 +262,6 @@ class ValidationError(Exception):
     pass
 
 
-class RuntimeMetadataValidationError(ValueError):
-    """Describe a runtime metadata validation failure without retaining values."""
-
-    def __init__(self, code: RuntimeMetadataValidationCode, message: str):
-        self.code = code
-        self.message = message
-        super().__init__(message)
 
 
 class RuntimeMetadataVersionConflict(ValueError):

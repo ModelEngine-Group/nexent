@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import logging
-from runtime.model.configuration import (
+from management.services.model.configuration import (
     create_model_configuration as _create_model_configuration,
     update_model_configuration as _update_model_configuration,
 )
@@ -33,11 +33,11 @@ from infrastructure.rdb.model_records import (
     get_models_by_tenant_factory_type,
     update_model_record,
 )
-from runtime.model.probe import (
+from management.services.model.probe import (
     _infer_model_factory,
     resolve_embedding_base_url,
 )
-from runtime.model.provider import (
+from management.services.model.provider import (
     get_provider_models,
     merge_existing_model_attributes,
     prepare_model_dict,

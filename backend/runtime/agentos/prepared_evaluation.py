@@ -44,7 +44,7 @@ from infrastructure.object_storage.read_access import require_s3_read_access
 from infrastructure.object_storage.run_files import RunFileStorage
 from infrastructure.rdb.a2a_execution_records import read_external_agent_bindings
 from infrastructure.rdb.agent_model_overrides import read_agent_model_overrides
-from infrastructure.rdb.model_records import get_model_by_model_id
+from infrastructure.rdb.execution_models import get_model_by_model_id
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools
 from infrastructure.redis.client import get_redis_client
 from infrastructure.workspace_paths import create_run_workspace

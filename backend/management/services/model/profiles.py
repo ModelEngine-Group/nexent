@@ -260,6 +260,8 @@ async def validate_model_outlet(request, tenant_id, *, is_disconnected=None, per
         profile, _ = await run_blocking("outlet-validation-draft", build_outlet_draft, request.draft, tenant_id)
         key = request.draft.api_key
         headers = getattr(request.draft, "http_headers", {})
+    if profile.identity.tenant_id != tenant_id:
+        raise ValueError("Model profile tenant does not match the authenticated actor")
     if is_disconnected is not None and await is_disconnected():
         import asyncio
         raise asyncio.CancelledError()
@@ -302,27 +304,21 @@ async def _probe_with_disconnect(profile, key, headers, is_disconnected, *, user
                 pass
 
 
-async def probe_model_profile(profile, key, *, http_headers=None, user_id=None):
-    """Send the captured policy to the authenticated Runtime probe boundary."""
-    from backend.http.client import create_httpx_client
-    from contracts.agentos import ModelAdministrationOperation
-    from contracts.constants.environment import RUNTIME_SERVICE_URL
-    from contracts.model_administration import ModelProfileProbe
+async def probe_model_profile(profile, key, *, http_headers=None, user_id=None, tenant_id=None):
+    """Probe the captured profile only in the authenticated tenant."""
     from gateway.identity.context import trusted_identity
-    from management.clients.agentos import AgentOSClient
+    from management.services.model import profile_probe
 
-    tenant_id = profile.identity.tenant_id
-    if user_id is None:
-        identity = trusted_identity()
-        if identity is not None and identity.get("tenant_id") == tenant_id:
-            user_id = identity.get("user_id")
+    identity = trusted_identity()
+    if identity is not None:
+        if identity.get("tenant_id") != profile.identity.tenant_id:
+            raise ValueError("Model profile tenant does not match the authenticated actor")
+        user_id = user_id or identity.get("user_id")
+    if tenant_id is not None and profile.identity.tenant_id != tenant_id:
+        raise ValueError("Model profile tenant does not match the authenticated actor")
     if not user_id:
         raise ValueError("Authenticated actor is required for model connectivity validation")
-    payload = ModelProfileProbe(profile=profile.model_dump(mode="json"), api_key=key,
-                                http_headers=http_headers or {})
-    return await AgentOSClient(RUNTIME_SERVICE_URL, create_httpx_client).model_command(
-        ModelAdministrationOperation.PROFILE_PROBE, payload, user_id, tenant_id,
-    )
+    return await profile_probe.probe_model_profile(profile, key, http_headers=http_headers or {})
 
 
 from nexent.core.model_service.profiles.probe_diagnostics import _probe_diagnostic as _probe_diagnostic

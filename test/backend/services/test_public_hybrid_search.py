@@ -16,7 +16,7 @@ from contracts.errors.exceptions import RuntimeUpstreamError
 from management.services.knowledge_base import hybrid
 from management.services.knowledge_base.common import KnowledgeBaseNeedsModelConfigError
 from management.services.knowledge_base.image_ticket import open_image_ticket
-from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
+from nexent.storage.errors import Conflict, DeadlineExceeded, NotFound, ScopeDenied
 
 from infrastructure.agentos_identity import ServicePrincipal
 
@@ -30,6 +30,7 @@ def runtime_search(monkeypatch):
     monkeypatch.setattr(hybrid, "run_blocking", run)
     reader = Mock()
     client = AsyncMock()
+    monkeypatch.setattr("management.services.model.metadata.get_model", client.get_model)
     client.get_model.return_value = ModelMetadata(
         model_id=7, revision="r2", model_type="multi_embedding", display_name=None,
     )
@@ -156,7 +157,7 @@ async def test_missing_binding_retains_configuration_error(runtime_search, fault
     if fault == "missing":
         s.resources["kb"]["embedding_model_id"] = None
     elif fault == "gone":
-        s.client.get_model.side_effect = RuntimeUpstreamError(404, b"", {})
+        s.client.get_model.side_effect = NotFound()
     else:
         s.client.get_model.return_value.model_type = "chat"
     with pytest.raises(KnowledgeBaseNeedsModelConfigError) as error:

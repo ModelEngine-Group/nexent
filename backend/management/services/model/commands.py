@@ -1,45 +1,68 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Management wrappers for model commands and tenant default bindings."""
+"""Tenant-scoped model administration. Only inference crosses the AgentOS boundary."""
 
-import json
-
-from backend.http.client import create_httpx_client
-from contracts.agentos import ModelAdministrationOperation as Operation
-from contracts.constants.environment import RUNTIME_SERVICE_URL
-from contracts.errors.exceptions import ModelProviderError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from contracts.errors.exceptions import ModelProviderError, RuntimeServiceUnavailableError
 from contracts.model_administration import (
-    ModelBatchUpdate,
-    ModelHealthcheck,
-    ModelProbe,
-    ModelProviderDiscovery,
-    ModelProviderImport,
-    ModelProviderList,
-    ModelRegistration,
-    ModelSelection,
-    ModelTenantDeactivation,
-    ModelUpdate,
+    ModelBatchUpdate, ModelHealthcheck, ModelProbe, ModelProviderDiscovery, ModelProviderImport,
+    ModelProviderList, ModelRegistration, ModelSelection, ModelUpdate,
 )
-from management.clients.agentos import AgentOSClient
+from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.rdb.model_records import deactivate_tenant_models as retire_models, get_model_by_model_id
+from management.services.model import health, registry
 from management.services.model.management import _backfill_default_model_slots
 from nexent.core.concurrency import run_blocking
 
 
-async def _command(operation, payload, user_id, tenant_id):
-    client = AgentOSClient(RUNTIME_SERVICE_URL, create_httpx_client)
+async def _execute(operation, *args, **kwargs):
+    """Keep provider details and credentials out of public errors and results."""
     try:
-        return await client.model_command(operation, payload, user_id, tenant_id)
-    except RuntimeUpstreamError as exc:
-        try:
-            error = json.loads(exc.content)
-        except (ValueError, UnicodeError):
-            error = None
-        if isinstance(error, dict) and error.get("code") == "MODEL_PROVIDER_ERROR":
-            raise ModelProviderError(exc.status_code, "Provider model request failed") from exc
-        if exc.status_code == 404:
-            raise LookupError("Model configuration not found") from exc
-        if exc.status_code in (400, 422):
-            raise ValueError("Invalid or conflicting model configuration") from exc
-        raise
+        result = await operation(*args, **kwargs)
+    except ModelProviderError as exc:
+        raise ModelProviderError(exc.upstream_status, "Provider model request failed") from exc
+    except LookupError as exc:
+        raise LookupError("Model configuration not found") from exc
+    except ValueError as exc:
+        raise ValueError("Invalid or conflicting model configuration") from exc
+    except Exception as exc:
+        raise RuntimeError("Model request failed") from exc
+    return _safe_result(result)
+
+
+def _safe_result(value):
+    if isinstance(value, dict):
+        return {
+            key: ("Model connectivity check failed" if key == "error" and item else _safe_result(item))
+            for key, item in value.items()
+            if key not in {"api_key", "access_token", "http_headers"}
+        }
+    if isinstance(value, list):
+        return [_safe_result(item) for item in value]
+    return value
+
+
+async def _probe(payload: ModelProbe, actor):
+    config = payload.model_dump(exclude={"probe_model_id"})
+    needs_key = payload.api_key in (None, "", "sk-no-api-key")
+    needs_token = payload.model_type in {"stt", "tts"} and not payload.access_token
+    if payload.probe_model_id is not None and (needs_key or needs_token):
+        stored = await run_blocking(
+            "model-probe-credentials", get_model_by_model_id, payload.probe_model_id,
+            tenant_id=actor.tenant_id, lane="control-io", owner="management.model",
+        )
+        if (
+            stored
+            and (payload.base_url or "").rstrip("/") == (stored.get("base_url") or "").rstrip("/")
+            and stored.get("model_type") == payload.model_type
+        ):
+            if needs_key and stored.get("api_key"):
+                config.update(
+                    api_key=stored["api_key"],
+                    model_factory=stored.get("model_factory"),
+                    base_url=stored["base_url"],
+                )
+            if needs_token and payload.model_factory == stored.get("model_factory"):
+                config["access_token"] = stored.get("access_token") or ""
+    return await health.verify_model_config_connectivity(config)
 
 
 async def _default_bindings(user_id, tenant_id, created_ids):
@@ -55,49 +78,56 @@ async def _default_bindings(user_id, tenant_id, created_ids):
 
 
 async def create_model_for_tenant(user_id, tenant_id, model_data, skip_default_backfill=False):
-    created_ids = await _command(Operation.REGISTER, ModelRegistration(**model_data), user_id, tenant_id)
+    definition = ModelRegistration(**model_data).definition()
+    created_ids = await _execute(registry.create_model_for_tenant, user_id, tenant_id, definition)
     bindings = [] if skip_default_backfill else await _default_bindings(user_id, tenant_id, created_ids)
     return {"auto_configured_defaults": bindings}
 
 
 async def batch_create_models_for_tenant(user_id, tenant_id, batch):
-    created_ids = await _command(Operation.IMPORT, ModelProviderImport(**batch), user_id, tenant_id)
+    payload = ModelProviderImport(**batch)
+    created_ids = await _execute(registry.batch_create_models_for_tenant, user_id, tenant_id, payload.model_dump())
     return {"auto_configured_defaults": await _default_bindings(user_id, tenant_id, created_ids)}
 
 
 async def update_single_model_for_tenant(user_id, tenant_id, display_name, model_data):
-    await _command(Operation.UPDATE, ModelUpdate(display_name=display_name, patch=model_data), user_id, tenant_id)
+    payload = ModelUpdate(display_name=display_name, patch=model_data)
+    await _execute(registry.update_single_model_for_tenant, user_id, tenant_id, payload.display_name, payload.patch)
 
 
 async def batch_update_models_for_tenant(user_id, tenant_id, model_list):
-    await _command(Operation.BATCH_UPDATE, ModelBatchUpdate(patches=model_list), user_id, tenant_id)
+    payload = ModelBatchUpdate(patches=model_list)
+    await _execute(registry.batch_update_models_for_tenant, user_id, tenant_id, payload.patches)
 
 
 async def delete_model_for_tenant(user_id, tenant_id, display_name):
-    return await _command(Operation.DEACTIVATE, ModelSelection(display_name=display_name), user_id, tenant_id)
+    payload = ModelSelection(display_name=display_name)
+    return await _execute(registry.delete_model_for_tenant, user_id, tenant_id, payload.display_name)
 
 
 async def deactivate_tenant_models(user_id: str, tenant_id: str) -> int:
-    count = await _command(Operation.DEACTIVATE_TENANT, ModelTenantDeactivation(), user_id, tenant_id)
+    count = await run_blocking("model-deactivate-tenant", retire_models, user_id, tenant_id,
+                               lane="control-io", owner="management.model")
     if type(count) is not int or count < 0:
-        raise RuntimeServiceUnavailableError("Invalid AgentOS model cleanup result")
+        raise RuntimeServiceUnavailableError("Invalid model cleanup result")
     return count
 
 
 async def create_provider_models_for_tenant(tenant_id, provider_request, *, user_id):
     payload = ModelProviderDiscovery(**provider_request)
-    return await _command(Operation.DISCOVER, payload, user_id, tenant_id)
+    return await _execute(registry.create_provider_models_for_tenant, tenant_id, payload.model_dump())
 
 
 async def list_provider_models_for_tenant(tenant_id, provider, model_type, *, user_id):
     payload = ModelProviderList(provider=provider, model_type=model_type)
-    return await _command(Operation.LIST_PROVIDER, payload, user_id, tenant_id)
+    return await _execute(registry.list_provider_models_for_tenant, tenant_id, payload.provider, payload.model_type)
 
 
 async def check_model_connectivity(display_name, tenant_id, model_type=None, *, user_id, persist_status=True):
     payload = ModelHealthcheck(display_name=display_name, model_type=model_type, persist_status=persist_status)
-    return await _command(Operation.HEALTHCHECK, payload, user_id, tenant_id)
+    return await _execute(health.check_model_connectivity, payload.display_name, tenant_id, payload.model_type,
+                          persist_status=payload.persist_status)
 
 
 async def verify_model_config_connectivity(model_config, *, user_id, tenant_id):
-    return await _command(Operation.PROBE, ModelProbe(**model_config), user_id, tenant_id)
+    return await _execute(_probe, ModelProbe(**model_config), ServicePrincipal(user_id, tenant_id))

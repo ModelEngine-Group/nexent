@@ -118,7 +118,6 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         ("runtime.agentos.tools", "create_tool_router"),
         ("runtime.agentos.memory", "create_memory_store_router"),
         ("runtime.agentos.model", "create_model_router"),
-        ("runtime.agentos.model_administration", "create_model_administration_router"),
         ("runtime.agentos.prepared_run", "create_prepared_run_router"),
         ("runtime.agentos.resume", "create_run_lifecycle_router"),
         ("runtime.agentos.ephemeral", "create_ephemeral_run_router"),
@@ -303,7 +302,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         recover.assert_not_called()
         cleanup.assert_not_called()
     else:
-        recover_models.assert_called_once_with()
+        recover_models.assert_not_called()
         assert recover.call_count == cleanup.call_count == int(not distributed)
     shutdown_streams.assert_awaited_once()
     assert 0 <= shutdown_streams.await_args.kwargs["timeout"] <= 1

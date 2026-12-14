@@ -7,7 +7,7 @@ from nexent.core.model_service.profiles.parameter_schema import (
     ParameterValidationError,
     validate_sampling_parameters,
 )
-from runtime.model.outlet_legacy import create_legacy_llm_outlet, update_legacy_llm_outlet
+from management.services.model.outlet_legacy import create_legacy_llm_outlet, update_legacy_llm_outlet
 
 
 def _validate_configured_sampling(data):

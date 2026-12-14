@@ -1,33 +1,11 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Body-bound Runtime and Management messages for inbound A2A."""
+"""Compatibility exports for the AgentOS v1 package."""
 
-from pydantic import JsonValue
-
-from contracts.agentos import PreparedEphemeralRun, RunSpecModel
-
-
-class NorthboundA2APrepare(RunSpecModel):
-    endpoint_id: str
-    message: dict[str, JsonValue]
-    token_id: int | None = None
-    streaming: bool = False
-
-
-class NorthboundA2APrepared(RunSpecModel):
-    snapshot: PreparedEphemeralRun | None = None
-    error: str | None = None
-    task_id: str | None
-    context_id: str | None
-    is_complex: bool
-
-
-class NorthboundA2ATask(RunSpecModel):
-    endpoint_id: str
-    task_id: str
-
-
-class NorthboundA2AResult(RunSpecModel):
-    endpoint_id: str
-    task_id: str | None
-    text: str
-    failed: bool = False
+from nexent_agentos.northbound_a2a import (
+    NorthboundA2APrepare as NorthboundA2APrepare,
+    NorthboundA2APrepared as NorthboundA2APrepared,
+    NorthboundA2AResult as NorthboundA2AResult,
+    NorthboundA2ATask as NorthboundA2ATask,
+    PreparedEphemeralRun as PreparedEphemeralRun,
+    RunSpecModel as RunSpecModel,
+)

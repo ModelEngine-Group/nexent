@@ -124,13 +124,34 @@ def untrack_execution(identity: RunIdentity) -> None:
         _live_run_ids.discard(identity.run_id)
 
 
+def _regular_run():
+    return or_(AgentExecution.agent_scope.is_(None), AgentExecution.agent_scope.not_in(_MANAGEMENT_CREATOR_SCOPES))
+
+
+def active_creator_owner(conversation_id: int, user_id: str, tenant_id: str) -> tuple[str, str] | None:
+    """Locate one durable Creator generation. Ordinary Agent runs are never Creator commands."""
+    with get_db_session() as session:
+        if not _owned_conversation(session, conversation_id, user_id, tenant_id):
+            raise PermissionError("Conversation is not accessible")
+        row = session.execute(select(
+            AgentExecution.run_id, AgentExecution.resource_versions.contains(RUNTIME_CREATOR_RESOURCES),
+        ).where(
+            AgentExecution.tenant_id == tenant_id, AgentExecution.created_by == user_id,
+            AgentExecution.conversation_id == conversation_id, AgentExecution.agent_scope.in_(_MANAGEMENT_CREATOR_SCOPES),
+            *_active(),
+        )).one_or_none()
+        if row is None:
+            return None
+        return ("runtime" if row[1] else "management", row[0])
+
+
 def active_execution(conversation_id: int, user_id: str, tenant_id: str) -> str | None:
     with get_db_session() as session:
         if not _owned_conversation(session, conversation_id, user_id, tenant_id):
             raise PermissionError("Conversation is not accessible")
         return session.scalar(select(AgentExecution.run_id).where(
             AgentExecution.conversation_id == conversation_id, AgentExecution.created_by == user_id,
-            AgentExecution.tenant_id == tenant_id, *_active(),
+            AgentExecution.tenant_id == tenant_id, _regular_run(), *_active(),
         ).limit(1))
 
 
@@ -182,7 +203,7 @@ def read_terminal_execution_for_message(conversation_id, assistant_message_id, u
             message, message.message_id == execution.assistant_message_id,
         ).where(
             execution.conversation_id == conversation_id, execution.tenant_id == tenant_id,
-            execution.created_by == user_id, execution.delete_flag == "N",
+            execution.created_by == user_id, execution.delete_flag == "N", _regular_run(),
             message.message_id == assistant_message_id, message.message_id == latest,
             message.created_by == user_id, message.message_role == "assistant",
             message.streaming_owner.is_distinct_from("management"), ~active,
@@ -197,7 +218,7 @@ def read_terminal_execution_for_message(conversation_id, assistant_message_id, u
 
 def read_execution(run_id, user_id, tenant_id, conversation_id=None, *, request_stop=False,
                    prevent_start=False) -> dict | None:
-    runtime_scope = or_(AgentExecution.agent_scope.is_(None), AgentExecution.agent_scope.not_in(_MANAGEMENT_CREATOR_SCOPES))
+    runtime_scope = _regular_run()
     with get_db_session() as session:
         if conversation_id is None:
             conversation_id = session.scalar(select(AgentExecution.conversation_id).where(
@@ -321,12 +342,28 @@ def recover_stopped_execution(identity: RunIdentity) -> bool:
         return True
 
 
+def recover_management_creators() -> int:
+    """Reap only expired legacy reservations, leaving Runtime creators and ordinary runs alone."""
+    with get_db_session() as session:
+        rows = session.scalars(select(AgentExecution).where(
+            *_active(), AgentExecution.agent_scope.in_(_MANAGEMENT_CREATOR_SCOPES),
+            ~AgentExecution.resource_versions.contains(RUNTIME_CREATOR_RESOURCES),
+            AgentExecution.lease_until <= func.clock_timestamp(),
+        ).with_for_update(skip_locked=True).limit(100)).all()
+        for row in rows:
+            _recover_row(session, row)
+        return len(rows)
+
+
 def recover_expired_executions(*, offline_session=None, runtime_creator_only=False) -> int:
     """Recover expired leases, or all active rows while Runtime is fully stopped."""
     with get_db_session(offline_session) as session:
         query = select(AgentExecution).where(*_active())
         if runtime_creator_only:
             query = query.where(AgentExecution.resource_versions.contains(RUNTIME_CREATOR_RESOURCES))
+        elif offline_session is None:
+            # Online Runtime cannot reclaim a legacy Management Creator reservation.
+            query = query.where(or_(_regular_run(), AgentExecution.resource_versions.contains(RUNTIME_CREATOR_RESOURCES)))
         if offline_session is None:
             query = query.where(AgentExecution.lease_until <= func.clock_timestamp()).with_for_update(
                 skip_locked=True,

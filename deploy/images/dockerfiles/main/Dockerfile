@@ -154,6 +154,7 @@ COPY --from=tiktoken-cache /opt/tiktoken-cache /opt/tiktoken-cache
 COPY --from=litellm-models /litellm_models.json /opt/nexent/litellm_models.json
 COPY --from=litellm-models /models_dev_catalog.json /opt/backend/configs/models_dev_catalog.json
 COPY infrastructure /opt/infrastructure
+COPY backend/nexent_agentos /opt/backend/nexent_agentos
 COPY backend/http/rotating_file_handler.py /opt/backend/http/
 COPY VERSION /opt/nexent/VERSION
 COPY --chmod=0755 deploy/common/run-sql-migrations.sh deploy/common/start-backend.sh /opt/nexent/scripts/
@@ -191,7 +192,7 @@ COPY backend/configs /opt/backend/configs
 COPY backend/permissions /opt/backend/permissions
 COPY backend/ext_components /opt/backend/ext_components
 COPY backend/adapters /opt/backend/adapters
-COPY backend/assets/baidu_stopwords.txt /opt/backend/assets/
+COPY backend/assets/baidu_stopwords.txt backend/assets/test_voice.pcm /opt/backend/assets/
 COPY backend/memory_provider_plugins /opt/backend/memory_provider_plugins
 COPY backend/tool_collection/langchain /opt/backend/tool_collection/langchain
 COPY backend/services/__init__.py \

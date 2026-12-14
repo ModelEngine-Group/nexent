@@ -25,7 +25,7 @@ async def test_top_k_keeps_the_legacy_sdk_value_across_json_and_runtime(mocker, 
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
     model = AsyncMock()
-    mocker.patch.object(knowledge_search, "AgentOSClient", return_value=SimpleNamespace(get_model=model))
+    mocker.patch.object(knowledge_search, "model_catalog", SimpleNamespace(get_model=model))
     async def blocking(name, method, *args, **kwargs):
         kwargs.pop("lane", None)
         kwargs.pop("owner", None)

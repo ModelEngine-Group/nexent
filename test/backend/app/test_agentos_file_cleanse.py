@@ -109,7 +109,7 @@ async def test_denied_scope_maps_to_file_error_without_private_details(endpoint)
 @pytest.mark.parametrize("action", ["submit_file_cleanse", "release_file_cleanse"])
 async def test_total_client_deadline_cancels_one_request_and_closes_once(mocker, caplog, action):
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-cleanse-signature")
-    mocker.patch("infrastructure.agentos_client._KNOWLEDGE_DEADLINE_SECONDS", 0.01)
+    mocker.patch("nexent_agentos.client._KNOWLEDGE_DEADLINE_SECONDS", 0.01)
     cancelled = []
 
     async def stalled(*args, **kwargs):

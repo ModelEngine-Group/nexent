@@ -26,10 +26,11 @@ from contracts.errors.exceptions import RuntimeUpstreamError
 from gateway.identity.middleware import GatewayIdentityMiddleware
 from gateway.identity.context import trusted_identity
 from infrastructure import (
-    agent_preparation_analysis, agent_preparation_knowledge, agent_snapshot, agent_snapshot_local_tool,
-    agent_snapshot_models, agentos_identity, workbench_plan,
+    agent_preparation_analysis, agent_snapshot, agent_snapshot_local_tool,
+    agent_snapshot_models, workbench_plan,
 )
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from nexent_agentos import identity as agentos_identity
 from management.clients.agentos import AgentOSClient
 from runtime.agentos import prepared_evaluation
 from runtime.agentos.evaluation import create_evaluation_router
@@ -290,7 +291,6 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
     from fastapi import Request
 
     from ext_components.aidp.database import aidp_permission_db
-    from ext_components.aidp.services import aidp_service
     from infrastructure.agent_model_config import create_model_config_from_record
     from infrastructure.local_tool_execution import build_local_tool
     from infrastructure.rdb import account_access, client as rdb_client
@@ -416,7 +416,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
         monkeypatch.setattr(environment, "AIDP_SERVER_URL", provider_url)
         monkeypatch.setattr(environment, "AIDP_API_KEY", "synthetic-shared-aidp-key")
         monkeypatch.setattr(environment, "AIDP_TENANT_ID", "shared-provider")
-        monkeypatch.setattr(aidp_service, "AIDP_TENANT_ID", "shared-provider")
+        monkeypatch.setattr("ext_components.aidp.services.aidp_client.AIDP_TENANT_ID", "shared-provider")
         client = AgentOSClient(runtime_url, aidp_http_client)
         result = await client.run_prepared_evaluation(prepared, "user-a", "tenant-a")
         assert result.events == [
@@ -967,7 +967,7 @@ async def test_knowledge_catalog_alias_over_signed_agentos(monkeypatch, tmp_path
 async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *, legacy_top_k=4, analysis_name="analyze_image", knowledge_name="knowledge_base_search"):
     from types import SimpleNamespace
     from infrastructure import agent_attachments
-    from infrastructure.object_storage.client import minio_client
+    from contracts.object_tickets import issue_object_ticket, open_object_ticket
     from infrastructure.agent_model_config import create_model_config_from_record
     from infrastructure.agent_tool_config import build_parallel_executor_tool_config
     from infrastructure import ind_aidp_images
@@ -997,13 +997,17 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
     monkeypatch.setattr(prepared_attachments, "NORTHBOUND_EXTERNAL_URL", "https://gateway.invalid")
     signed_files = []
 
-    def get_file_url(key, bucket):
-        signed_files.append((key, bucket))
-        if key.endswith(".png"):
-            return True, "https://storage.invalid/" + key + "?signature=" + "x" * 800
-        return True, "https://storage.invalid/fresh-evaluation-link"
+    tickets = {}
 
-    monkeypatch.setattr(minio_client, "get_file_url", get_file_url)
+    def issue(key, ttl, *, secret):
+        ticket = issue_object_ticket(key, ttl, secret=secret)
+        assert open_object_ticket(ticket, secret=secret) == key
+        signed_files.append(key)
+        tickets[key] = ticket
+        return ticket
+
+    monkeypatch.setattr(prepared_attachments, "JWT_SECRET", key)
+    monkeypatch.setattr(prepared_attachments, "issue_object_ticket", issue)
     lookups = []
     invocations = []
     skill_stages = []
@@ -1151,32 +1155,66 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
             return []
         return [row for row in (knowledge_row, blocked_knowledge) if row["index_name"] in names]
 
-    def accurate_search(**kwargs):
-        knowledge_queries.append(kwargs)
-        return [
-            {"index": "kb-open", "score": 1, "document": {"content": content, "path_or_url": path}}
-            for content, path in [("authorized-document", "reports/allowed.txt"), ("secret-document", "reports/hidden.txt")]
-        ]
+    from fastapi import HTTPException
+    from nexent_agentos.callbacks import read_agentos_callback
+    from nexent_agentos.protocol import ManagementOperation, ModelMetadata
+    from nexent_agentos.knowledge import (
+        KnowledgeFileReference, KnowledgeSearchAuthorization, KnowledgeSearchGrant, KnowledgeSearchHit,
+    )
+    from infrastructure.agent_model_config import model_record_revision
+    from infrastructure.knowledge_search import knowledge_search_revision
 
-    membership = {"tenant_id": "tenant-a", "user_role": "DEV"}
-    for module in (agent_preparation_knowledge, prepared_knowledge):
-        monkeypatch.setattr(module, "read_knowledge_search_records", read_knowledge)
-        monkeypatch.setattr(module, "get_model_by_model_id", lambda model_id, tenant_id: embedding_row
-                            if (model_id, tenant_id) == (91, "tenant-a") else None)
-    monkeypatch.setattr(knowledge_permission, "get_user_tenant_by_user_id", lambda user_id: membership)
+    selected = KnowledgeFileReference(knowledge_id=90, file_id="a" * 32, file_version=1)
+    management = FastAPI()
+    operation = ManagementOperation.KNOWLEDGE_SEARCH_AUTHORIZE
+
+    @management.post("/api" + operation.value)
+    async def authorize(request: Request):
+        lookup, principal = await read_agentos_callback(
+            request, operation, KnowledgeSearchAuthorization, secret=environment.JWT_SECRET,
+        )
+        assert lookup.knowledge_ids == [90]
+        assert (principal.user_id, principal.tenant_id) == ("user-a", "tenant-a")
+        if 42 not in groups:
+            raise HTTPException(403)
+        return KnowledgeSearchGrant(knowledge_bases=[dict(
+            knowledge_id=90, collection="kb-open", resource_tenant_id="tenant-a",
+            embedding_model_id=91, revision=knowledge_search_revision(knowledge_row),
+        )])
+
+    async def metadata(model_id, user_id, tenant_id):
+        assert (model_id, user_id, tenant_id) == (91, "user-a", "tenant-a")
+        return ModelMetadata(model_id=91, model_type="embedding", display_name="Embedding", revision=model_record_revision(embedding_row))
+
+    async def search(self, payload, actor, *, context):
+        assert payload.knowledge_ids == [90] and payload.selected_files == [selected]
+        assert payload.search_mode == "accurate"
+        knowledge_queries.append((payload.query, payload.top_k))
+        rows = [("a" * 32, "authorized-document"), ("b" * 32, "secret-document")]
+        hits = [KnowledgeSearchHit(knowledge_id=90, file_id=key, file_version=1, chunk_id="one",
+                                   content=text, filename="allowed.txt", score=1.0, score_kind="accurate",
+                                   public_document={"path_or_url": "reports/allowed.txt"})
+                for key, text in rows if key in payload.file_ids]
+        return SimpleNamespace(hits=hits, data_revisions={90: "v1"})
+
+    async def verify(self, resources, revisions, actor, *, context, native_documents, selected_files):
+        assert native_documents and selected_files == [selected] and revisions == {90: "v1"}
+
+    monkeypatch.setattr(knowledge_search, "read_knowledge_search_records", read_knowledge)
+    monkeypatch.setattr(knowledge_search, "prepare_tool_files", lambda *args, **kwargs: [selected])
+    monkeypatch.setattr(knowledge_search.model_catalog, "get_model", metadata)
+    monkeypatch.setattr(knowledge_permission, "get_user_tenant_by_user_id",
+                        lambda user_id: {"tenant_id": "tenant-a", "user_role": "DEV"})
     monkeypatch.setattr(knowledge_permission, "query_group_ids_by_user", lambda user_id: list(groups))
-    monkeypatch.setattr(agent_preparation_knowledge, "read_knowledge_search_actor",
-                        lambda user_id, tenant_id: (membership, list(groups)))
-    monkeypatch.setattr(agent_preparation_knowledge, "find_named_rerank_record", lambda *_: None)
-    monkeypatch.setattr(agent_preparation_knowledge, "get_bound_model", lambda *_: None)
-    monkeypatch.setattr(prepared_knowledge, "read_knowledge_search_actor", lambda user_id, tenant_id: (membership, list(groups)))
-    monkeypatch.setattr(prepared_knowledge, "build_adapter_fresh", lambda *args: object())
-    monkeypatch.setattr(prepared_knowledge, "create_elasticsearch_core", lambda **kwargs: SimpleNamespace(accurate_search=accurate_search))
+    monkeypatch.setattr(prepared_knowledge, "get_model_by_model_id", lambda mid, tenant: embedding_row
+                        if (mid, tenant) == (91, "tenant-a") else None)
+    monkeypatch.setattr(prepared_knowledge.KnowledgeSearchService, "search", search)
+    monkeypatch.setattr(prepared_knowledge.KnowledgeSearchService, "verify_data_revisions", verify)
     kb_tool = ToolConfig(
         class_name="KnowledgeBaseSearchTool", name=knowledge_name, source="local",
         params={"index_names": ["kb-open", "kb-blocked"], "search_mode": "accurate", "top_k": legacy_top_k},
     )
-    assert knowledge_search.prepare_knowledge_search(kb_tool, "user-a", "tenant-a", ["reports/allowed.txt"])
+    assert await knowledge_search.prepare_knowledge_search(kb_tool, "user-a", "tenant-a", ["reports/allowed.txt"])
 
     media_model = dict(record, model_id=93, model_type="vlm", api_key="private-image-model-key")
     media_adapter = object()
@@ -1236,31 +1274,10 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
             assert mcp.forward(scope="model-value", limit=1) == expected
         knowledge = build_sdk_local_tool(by_name[knowledge_name])
         assert knowledge.name == "knowledge_base_search"
-        result = knowledge.forward("facts", ["Blocked"])
+        result = await asyncio.to_thread(knowledge.forward, "facts", ["Blocked"])
         assert "authorized-document" in result and "secret-document" not in result
         assert "no read permission" in result
-        from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
-
-        original_queries = []
-
-        def original_search(**kwargs):
-            original_queries.append(kwargs)
-            return [
-                {"index": "kb-open", "score": 1, "document": {"content": content, "path_or_url": path}}
-                for content, path in [("authorized-document", "reports/allowed.txt"), ("secret-document", "reports/hidden.txt")]
-            ]
-
-        original = KnowledgeBaseSearchTool(
-            top_k=legacy_top_k, index_names=["kb-open", "kb-blocked"], search_mode="accurate",
-            observer=None, rerank=False, rerank_model_name="", embedding_model=None, rerank_model=None,
-            allowed_index_names=["kb-open"], document_paths=["reports/allowed.txt"],
-            display_name_to_index_map={"Open": "kb-open", "Blocked": "kb-blocked"},
-            vdb_core=SimpleNamespace(accurate_search=original_search),
-        )
-        assert original.forward("facts", ["Blocked"]) == result
-        assert knowledge_queries == original_queries == [{
-            "index_names": ["kb-open"], "query_text": "facts", "top_k": original.top_k,
-        }]
+        assert knowledge_queries == [("facts", max(1, min(int(legacy_top_k or 3), 100)))]
         image = build_sdk_local_tool(by_name[analysis_name])
         assert image.name == "analyze_image"
         assert image.selected_model_id == 93 and image.vlm_model is media_adapter
@@ -1299,7 +1316,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         assert "attachments/user-a/report.txt" in info.query
         assert info.query.endswith(case.query)
         assert all(f"attachments/user-a/{name}" in info.query for name in image_names)
-        assert "fresh-evaluation-link" in info.history[0].content
+        assert tickets["attachments/user-a/report.txt"] in info.history[0].content
         assert "earlier" in info.history[0].content
         assert [file["name"] for file in info.minio_files] == [*image_names, "report.txt"]
         access = info.agent_config.tools[0].metadata["validate_url_access"]
@@ -1384,7 +1401,10 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         return prepared
 
     monkeypatch.setattr(evaluation_snapshot, "prepare_evaluation_snapshot", prepare)
-    with serve(runtime) as runtime_url:
+    with serve(management) as management_url, serve(runtime) as runtime_url:
+        callback = AgentOSClient(management_url, lambda **kwargs: _local_http_client(**kwargs))
+        monkeypatch.setattr(prepared_knowledge, "default_service",
+                            lambda: SimpleNamespace(client=callback, models=None))
         agentos = AgentOSClient(runtime_url, lambda **kwargs: _local_http_client(**kwargs))
         monkeypatch.setattr(runtime_client, "_agentos_client", lambda: agentos)
         result = await runtime_client.forward_evaluation_case(case, "user-a", "tenant-a")
@@ -1393,7 +1413,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
             {"type": "thought", "content": "step"}, {"type": "final_answer", "content": "answer"},
         ]
         assert "only-in-runtime" not in result.model_dump_json()
-        expected_signatures = [(f"attachments/user-a/{name}", "bucket") for name in [*image_names, "report.txt"]]
+        expected_signatures = [f"attachments/user-a/{name}" for name in [*image_names, "report.txt"]]
         assert signed_files == expected_signatures
         invalid_parallel = prepared.model_copy(deep=True)
         parallel_binding = next(tool for tool in invalid_parallel.resource.tools if tool.tool_id == "parallel_executor")
@@ -2139,7 +2159,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
             f"id: {reference.run_id}:4\nevent: agentos_observer\n"
             'data: {"type":"final_answer","content":"answer"}\n\n'
         )
-        assert body.endswith(f'id: {reference.run_id}:7\nevent: agentos_terminal\ndata: {{"status": "completed"}}\n\n')
+        assert body.endswith(f'id: {reference.run_id}:8\nevent: agentos_terminal\ndata: {{"status": "completed"}}\n\n')
         assert "absolute_path" not in body and '"type":"file_artifact"' in body
 
         def sign_outputs(artifacts):
@@ -2170,7 +2190,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
         assert f"id: {reference.run_id}:5\ndata: " in public.text
         assert '"type":"files"' in public.text and "https://synthetic.test/ready" in public.text
         assert all(label not in public.text for label in ("agentos_observer", "file_artifact", "absolute_path"))
-        assert public.text.endswith(f'id: {reference.run_id}:7\nevent: agentos_terminal\ndata: {{"status": "completed"}}\n\n')
+        assert public.text.endswith(f'id: {reference.run_id}:8\nevent: agentos_terminal\ndata: {{"status": "completed"}}\n\n')
         assert foreign_public.status_code == 404 and foreign_public.json()["detail"]["code"] == "AGENTOS_RUN_NOT_FOUND"
 
         def persist(**fields):
@@ -2214,9 +2234,9 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
             "size": 6, "url": f"s3://bucket/{key}", "description": "",
         }]
         assert [(unit["unit_index"], unit["unit_type"]) for unit in batch["message_units"]] == [
-            (0, "tool"), (1, "execution_logs"), (2, "thought"), (3, "final_answer"),
+            (0, "tool"), (1, "execution_logs"), (2, "thought"), (3, "final_answer"), (4, "turn_metrics_pending"),
         ]
-        assert [(unit["unit_index"], unit["unit_content"]) for unit in batch["message_units"][1:]] == [
+        assert [(unit["unit_index"], unit["unit_content"]) for unit in batch["message_units"][1:4]] == [
             (1, search.result), (2, "step"), (3, "answer"),
         ]
 
@@ -3728,7 +3748,8 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
         return save(agent_id=agent_id, fields=fields, tenant_id=tenant_id, user_id=user_id)
 
     monkeypatch.setattr(nl2agent, "save_agent_draft_fields_impl", save)
-    monkeypatch.setattr(nl2agent_draft_tools, "save_creator_draft_fields", save_local)
+    from management.services.agent import draft_commands
+    monkeypatch.setattr(draft_commands, "save_creator_draft_fields", save_local)
     monkeypatch.setattr(nl2agent_draft_tools, "authorize_creator_draft",
                         lambda agent_id, tenant_id, user_id: authorize(
                             agent_id=agent_id, tenant_id=tenant_id, user_id=user_id))
@@ -3738,6 +3759,7 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
         redis_client=nl2agent_callback.get_redis_client, sessions=nl2agent_callback.get_db_session,
         membership_matches=nl2agent_callback.tenant_membership_matches,
     ))
+    monkeypatch.setattr(draft_commands, "load_nl2agent_tool_grant", nl2agent_draft_tools.load_nl2agent_tool_grant)
     from management.services.agent import authorization
     monkeypatch.setattr(authorization, "require_agent_draft_edit", authorize)
 
@@ -3773,7 +3795,7 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
     async def blocking(_name, function, *args, lane=None, owner=None, **kwargs):
         return await asyncio.to_thread(function, *args, **kwargs)
 
-    for module in (creator, creator_run, nl2agent_callback, nl2agent_draft_tools, prepared_evaluation):
+    for module in (creator, creator_run, nl2agent_callback, draft_commands, nl2agent_draft_tools, prepared_evaluation):
         monkeypatch.setattr(module, "run_blocking", blocking)
     runtime = FastAPI(root_path="/api")
     runtime.add_middleware(AgentOSMiddleware)
@@ -3785,6 +3807,7 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
     manager.start()
     try:
         with serve(runtime) as upstream, serve(management) as public:
+            monkeypatch.setattr(environment, "MANAGEMENT_AGENTOS_URL", public)
             client = AgentOSClient(upstream, lambda **kwargs: _local_http_client(**kwargs))
             monkeypatch.setattr(runtime_client, "_agentos_client", lambda: client)
             async with httpx.AsyncClient(trust_env=False, timeout=8) as http:
@@ -4396,3 +4419,145 @@ async def test_agentos_validation_transport_timeouts(monkeypatch, phase):
                 async for _chunk in response.body_iterator:
                     pass
         assert len(clients) == 1 and clients[0].is_closed
+
+
+@pytest.mark.stage("D3")
+@pytest.mark.case_id("AOS-TRANSPORT-D3-001")
+def test_independent_package_calls_both_hosts(tmp_path, monkeypatch):
+    """Run a client with only the distribution sources and installed third-party dependencies."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import nexent_agentos
+    from management.api.agentos_request import read_agentos_callback
+    from nexent_agentos.protocol import BODY_KEY, PRINCIPAL_KEY, CreatorRunStop, ManagementOperation
+
+    secret = "standalone-synthetic-only-agentos-test-key"
+    monkeypatch.setattr(environment, "JWT_SECRET", secret)
+    runtime = FastAPI()
+    runtime.add_middleware(AgentOSMiddleware)
+    management = FastAPI()
+    calls = []
+
+    @runtime.post("/api" + AgentOperation.ACTIVE.value)
+    async def active(request: Request):
+        actor = request.scope[PRINCIPAL_KEY]
+        data = CompatibilityStop.model_validate_json(request.scope[BODY_KEY])
+        calls.append(("active", actor, data.conversation_id))
+        return {"run_id": "a" * 32}
+
+    @management.post("/api" + ManagementOperation.CREATOR_RUN_STOP.value)
+    async def stop(request: Request):
+        data, actor = await read_agentos_callback(request, ManagementOperation.CREATOR_RUN_STOP, CreatorRunStop)
+        calls.append(("stop", actor, data.conversation_id))
+        return {"cancellation_requested": True}
+
+    shutil.copytree(Path(nexent_agentos.__file__).parent, tmp_path / "nexent_agentos",
+                    ignore=shutil.ignore_patterns("__pycache__", "build", "*.egg-info"))
+    program = """
+import asyncio
+import sys
+sys.path.insert(0, sys.argv[1])
+import httpx
+from nexent_agentos.client import AgentOSClient
+from nexent_agentos.protocol import CreatorRunStop
+
+async def exercise():
+    def local(**kwargs):
+        return httpx.AsyncClient(trust_env=False, **kwargs)
+    runtime = AgentOSClient(sys.argv[2], local, secret=sys.argv[4])
+    management = AgentOSClient(sys.argv[3], local, secret=sys.argv[4])
+    assert await runtime.find_active_run(42, "user", "tenant") == "a" * 32
+    result = await management.stop_creator_run(CreatorRunStop(conversation_id=42), "user", "tenant")
+    assert result.cancellation_requested is True
+    assert not {"runtime", "management", "contracts", "gateway", "nexent", "infrastructure"} & sys.modules.keys()
+
+asyncio.run(exercise())
+"""
+    with serve(runtime) as runtime_url, serve(management) as management_url:
+        subprocess.run([sys.executable, "-I", "-c", program, str(tmp_path), runtime_url, management_url, secret],
+                       cwd=tmp_path, check=True, timeout=30)
+    principal = ServicePrincipal("user", "tenant")
+    assert calls == [("active", principal, 42), ("stop", principal, 42)]
+
+
+@pytest.mark.stage("D3")
+@pytest.mark.case_id("AOS-TRANSPORT-D3-001")
+@pytest.mark.asyncio
+async def test_durable_creator_stop_crosses_the_owner_boundary(monkeypatch):
+    from unittest.mock import AsyncMock
+    from management.api.agent import creator_stop_callback
+    from runtime.api import agent_stop
+
+    actor = ServicePrincipal("operator", "tenant")
+    generation = "a" * 32
+    monkeypatch.setattr(environment, "NEXENT_RECOVERY_MODE", "fixed_replicas")
+    monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-management-creator-test-secret")
+    management = FastAPI(root_path="/api")
+    management.include_router(creator_stop_callback.router)
+    sender = AsyncMock(side_effect=[True, ("management", generation)] * 2)
+    receiver = AsyncMock(side_effect=[True, ("management", generation), True, ("runtime", "b" * 32)])
+    monkeypatch.setattr(agent_stop, "run_blocking", sender)
+    monkeypatch.setattr(creator_stop_callback, "run_blocking", receiver)
+    stop = AsyncMock(return_value=True)
+    monkeypatch.setattr(creator_stop_callback, "stop_creator", stop)
+    with serve(management) as url:
+        monkeypatch.setattr(environment, "MANAGEMENT_AGENTOS_URL", url)
+        assert await agent_stop._stop_legacy_creator(42, None, actor) is True
+        assert await agent_stop._stop_legacy_creator(42, generation, actor) is False
+    stop.assert_awaited_once_with(42, "operator", generation)
+    assert sender.await_count == receiver.await_count == 4
+
+
+@pytest.mark.stage("D3")
+@pytest.mark.case_id("AOS-TRANSPORT-D3-001")
+@pytest.mark.asyncio
+async def test_draft_and_prompt_use_signed_owner_commands(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    from contracts.agentos import NL2AgentToolCall
+    from contracts.errors.exceptions import RuntimeUpstreamError
+    from infrastructure.nl2agent_tool_scope import NL2AgentToolScope
+    from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
+    from management.api.agent import nl2agent_callback
+    from management.services.agent import draft_commands
+    from runtime.agentos.nl2agent_draft_tools import execute_draft_tool
+    from runtime.agentos.nl2agent_prompt import apply_creator_prompt_action
+
+    actor = ServicePrincipal("owner", "tenant")
+    run_id = "d" * 32
+    grant = NL2AgentToolScope(7, "owner", "tenant", False, run_id, "42")
+    scope = ResourceScope("tenant", "owner", 7, "42", run_id)
+    monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-management-draft-test-secret")
+    management = FastAPI(root_path="/api")
+    management.include_router(nl2agent_callback.router)
+
+    async def inline(_name, fn, *args):
+        return fn(*args)
+
+    load = Mock(side_effect=[grant, None])
+    save = Mock(return_value={"status": "success", "agent_id": 7, "created": False, "updated_fields": ["description"]})
+    result = {"card": {}, "saved": True, "resume": False}
+    confirm = AsyncMock(side_effect=[result, ResourceStateError("stale_prompt")])
+    monkeypatch.setattr(draft_commands, "_draft_io", inline)
+    monkeypatch.setattr(draft_commands, "load_nl2agent_tool_grant", load)
+    monkeypatch.setattr(draft_commands, "save_creator_draft_fields", save)
+    monkeypatch.setattr(nl2agent_callback, "apply_owned_prompt", confirm)
+    call = NL2AgentToolCall(
+        run_id=run_id, agent_id=7, tool="save_agent_draft_fields", arguments={"fields": {"description": "Example"}},
+    )
+    with serve(management) as url:
+        monkeypatch.setattr(environment, "MANAGEMENT_AGENTOS_URL", url)
+        assert (await execute_draft_tool(call, actor))["agentos_tool_result"]
+        with pytest.raises(RuntimeUpstreamError) as revoked:
+            await execute_draft_tool(call, actor)
+        assert revoked.value.status_code == 404
+        assert await apply_creator_prompt_action(scope, "approve", {}) == result
+        with pytest.raises(ResourceStateError) as stale:
+            await apply_creator_prompt_action(scope, "approve", {})
+        assert stale.value.code == "stale_prompt"
+    assert load.call_args.args[1] == actor
+    save.assert_called_once()
+    assert save.call_args.args[2:] == ("tenant", "owner")
+    confirm.assert_awaited_with(scope, "approve", {}, resume_confirmation=False)

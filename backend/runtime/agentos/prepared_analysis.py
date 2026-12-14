@@ -19,7 +19,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.model_adapter import get_adapter_from_config
 from infrastructure.object_storage.analysis_files import AnalysisFileStorage
 from infrastructure.object_storage.read_access import require_s3_read_access
-from infrastructure.rdb.model_records import get_model_by_model_id
+from infrastructure.rdb.execution_models import get_model_by_model_id
 
 
 def _validate_analysis_urls(urls: list[str], *, actor: ServicePrincipal) -> None:

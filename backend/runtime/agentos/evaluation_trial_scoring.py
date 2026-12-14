@@ -12,7 +12,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.evaluation_scoring import EMPTY_ANSWER_REASON, _call_one_llm_evaluator, _score_with_evaluators
 from infrastructure.model_adapter import get_adapter_from_config
 from infrastructure.model_text import remove_think_blocks
-from infrastructure.rdb.model_records import get_model_by_model_id
+from infrastructure.rdb.model_invocation import read_invocation_model
 from infrastructure.rdb.trial_evaluators import read_published_trial_evaluators
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 from nexent.core.concurrency import ManagedTaskSpec, run_blocking
@@ -82,7 +82,7 @@ def _submit_judge(fn, *args, **kwargs):
 
 
 def _invoke_judge(*, model_id: int, system_prompt: str, user_prompt: str, user_id: str, tenant_id: str) -> str:
-    model_service = ModelService(get_model_by_model_id, get_adapter_from_config)
+    model_service = ModelService(read_invocation_model, get_adapter_from_config)
     content = asyncio.run(invoke_chat_prompt(
         model_id=model_id, system_prompt=system_prompt, user_prompt=user_prompt, user_id=user_id, tenant_id=tenant_id,
         options=ChatOptions(temperature=0.3, top_p=0.95), model_service=model_service,

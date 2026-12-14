@@ -12,7 +12,7 @@ from infrastructure.agent_model_config import (
 )
 from infrastructure.model_adapter import restore_model_snapshot
 from infrastructure.rdb.model_bindings import get_bound_model
-from infrastructure.rdb.model_records import get_model_records
+from infrastructure.rdb.execution_models import get_model_records
 from infrastructure.system_configuration.runtime import get_config_snapshot
 
 

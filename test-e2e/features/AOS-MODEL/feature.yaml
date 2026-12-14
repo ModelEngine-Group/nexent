@@ -6,7 +6,7 @@ feature:
   feature_id: AOS-MODEL
   name: AgentOS model capability
   status: active
-  description: Tenant-scoped model lookup and typed invocation through Runtime.
+  description: Management owns model administration. Runtime validates tenant-scoped bindings and executes signed inference.
   business_rules:
   - rule_id: AOS-MODEL-RULE-01
     description: The signed tenant selects the model record and provider configuration. Missing, stale and incompatible models are rejected before provider access.

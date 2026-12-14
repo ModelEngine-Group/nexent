@@ -26,6 +26,7 @@ from management.services.knowledge_base.ingestion_journal import (
     IngestionPhaseChanged,
 )
 from nexent.core.concurrency import run_blocking
+from management.services.model import metadata as model_catalog
 from nexent.storage.errors import (
     Conflict,
     DeadlineExceeded,
@@ -219,7 +220,7 @@ class IngestionCoordinator:
 
     async def _model(self, intent, actor, context):
         context.remaining()
-        model = await self.client.get_model(
+        model = await model_catalog.get_model(
             intent.embedding_model.model_id,
             user_id=actor.user_id,
             tenant_id=actor.tenant_id,
@@ -275,7 +276,7 @@ class IngestionCoordinator:
             children = await self._prior_children(row, prior, actor, operation) if prior is not None else ()
             if type(model_id) is not int or model_id <= 0:
                 raise InvalidInput()
-            metadata = await self.client.get_model(
+            metadata = await model_catalog.get_model(
                 model_id, user_id=actor.user_id, tenant_id=actor.tenant_id
             )
             operation.remaining()

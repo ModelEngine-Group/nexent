@@ -65,6 +65,8 @@ def read_knowledge_search_records(tenant_id: str, index_names: list[str]) -> lis
         return []
     from infrastructure.rdb.client import get_db_session
 
+    if not tenant_id or not tenant_id.strip():
+        raise ValueError("A tenant is required for knowledge preparation")
     record = KnowledgeRecord
     query = select(
         record.knowledge_id, record.index_name, record.knowledge_name, record.tenant_id,
@@ -85,6 +87,8 @@ def read_local_knowledge_by_ids(knowledge_ids: list[int], tenant_id: str) -> lis
         return []
     from infrastructure.rdb.client import get_db_session
 
+    if not tenant_id or not tenant_id.strip():
+        raise ValueError("A tenant is required for knowledge preparation")
     record = KnowledgeRecord
     statement = select(
         record.knowledge_id, record.index_name, record.knowledge_name, record.embedding_model_id,

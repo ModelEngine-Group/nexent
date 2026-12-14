@@ -2,7 +2,6 @@
 """Collect Runtime manifest and configured-model evidence exclusively through AgentOS."""
 
 import asyncio
-import json
 
 from contracts.agentos_knowledge import (
     KnowledgeBaseInspect,
@@ -10,14 +9,15 @@ from contracts.agentos_knowledge import (
     ModelVersion,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
+from contracts.errors.exceptions import RuntimeServiceTimeoutError
 from contracts.knowledge_collections import KnowledgeCollectionsDescribe
 from contracts.knowledge_maintenance import RuntimeInspectionPage
 from management.services.knowledge_base.search_authorization import (
     KnowledgeSearchAuthorizationPolicy,
 )
 from nexent.core.concurrency import run_blocking
-from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
+from management.services.model import metadata as model_catalog
+from nexent.storage.errors import NotFound, Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import PageRequest
 
 from backend.http.client import create_httpx_client
@@ -46,12 +46,9 @@ class RuntimeKnowledgeInspector:
 
     async def _model(self, model_id, actor):
         try:
-            metadata = await self.client.get_model(model_id, actor.user_id, actor.tenant_id)
-        except RuntimeUpstreamError as error:
-            try: missing = error.status_code == 404 and json.loads(error.content).get('code') == 'MODEL_NOT_FOUND'
-            except (ValueError, AttributeError): missing = False
-            if missing: return None
-            raise
+            metadata = await model_catalog.get_model(model_id, actor.user_id, actor.tenant_id)
+        except NotFound:
+            return None
         if metadata.model_id != model_id: raise Conflict()
         return metadata
 

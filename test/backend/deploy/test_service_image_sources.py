@@ -86,9 +86,10 @@ def test_independent_images_do_not_package_other_service_implementations():
     assert not sql_sources
 
 
-def test_runtime_image_packages_stt_connectivity_sample():
+@pytest.mark.parametrize("role", ["management", "runtime"])
+def test_model_images_package_stt_connectivity_sample(role):
     dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
-    runtime = dockerfile.split(" AS runtime\n", 1)[1].split("\nFROM ", 1)[0]
+    runtime = dockerfile.split(f" AS {role}\n", 1)[1].split("\nFROM ", 1)[0]
     sample = "backend/assets/test_voice.pcm"
     assert (ROOT / sample).stat().st_size > 0
     assert any(

@@ -10,7 +10,7 @@ from uuid import uuid4
 from contracts.agentos import ModelMetadata
 from contracts.agentos_knowledge import ModelVersion
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
+from contracts.errors.exceptions import RuntimeServiceTimeoutError
 from contracts.knowledge_collections import (
     KnowledgeCollectionEnsure,
     KnowledgeCollectionEnsured,
@@ -22,11 +22,12 @@ from management.services.knowledge_base.chunks_authorization import (
 )
 from management.services.knowledge_base.file_reader import KnowledgeFileReader
 from nexent.core.concurrency import run_blocking
-from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
+from nexent.storage.errors import NotFound, Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import FieldPatch, OperationContext, Revision, WriteOutcome
 
 from backend.http.client import create_httpx_client
 from infrastructure.agentos_client import AgentOSClient
+from management.services.model import metadata as model_catalog
 from infrastructure.knowledge_catalog import CATALOG, knowledge_catalog_ports
 
 logger = logging.getLogger(__name__)
@@ -73,11 +74,9 @@ async def create_knowledge_base(knowledge_name, actor, *, embedding_model_id, em
     try:
         async with asyncio.timeout(threshold):
             try:
-                model = await client.get_model(embedding_model_id, actor.user_id, actor.tenant_id)
-            except RuntimeUpstreamError as error:
-                if error.status_code == 404:
-                    raise ValueError(f'Embedding model with id {embedding_model_id} not found') from error
-                raise
+                model = await model_catalog.get_model(embedding_model_id, actor.user_id, actor.tenant_id)
+            except NotFound as error:
+                raise ValueError(f'Embedding model with id {embedding_model_id} not found') from error
             if not isinstance(model, ModelMetadata) or model.model_id != embedding_model_id:
                 raise InvalidInput()
             if model.model_type not in {'embedding', 'multi_embedding'}:

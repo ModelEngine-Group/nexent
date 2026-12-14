@@ -90,7 +90,7 @@ from infrastructure.rdb.conversation_history import (
     read_historical_context,
     read_northbound_input_history,
 )
-from infrastructure.rdb.model_records import get_model_by_model_id, get_resolved_model_record
+from infrastructure.rdb.execution_models import get_model_by_model_id, get_resolved_model_record
 from infrastructure.workbench_plan import resolve_runtime_workbench_plan
 
 

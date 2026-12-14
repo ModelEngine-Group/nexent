@@ -195,7 +195,7 @@ def test_internal_capabilities_are_not_exposed_as_tool_configuration(mocker):
 async def test_tool_client_total_deadline_closes_transport_once(mocker, caplog):
     from contracts.errors.exceptions import RuntimeServiceTimeoutError
 
-    from infrastructure import agentos_client
+    from nexent_agentos import client as agentos_client
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-tool-deadline")
     mocker.patch.object(agentos_client, "_TOOL_DEADLINE_SECONDS", 0.02)

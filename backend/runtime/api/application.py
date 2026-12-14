@@ -18,7 +18,6 @@ from runtime.api.evaluation_trial import router as evaluation_trial_router
 from runtime.api.northbound_a2a import router as northbound_a2a_router
 from runtime.api.northbound_chat import router as northbound_chat_router
 from runtime.agentos.model import create_model_router
-from runtime.agentos.model_administration import create_model_administration_router
 from runtime.agentos.prepared_run import create_prepared_run_router
 from runtime.agentos.resume import create_run_lifecycle_router
 from runtime.model.service import ModelService
@@ -59,9 +58,6 @@ from runtime.thread_management import (
 
 from infrastructure.rdb.model_invocation import read_invocation_model
 from infrastructure.rdb.model_metadata import read_model_metadata
-from infrastructure.rdb.model_records import (
-    fail_detecting_models_on_startup,
-)
 from runtime.identity import uses_distributed_runtime
 from runtime.sandbox_runtime import configure_runtime_coordination
 from infrastructure.redis.run_state import runtime_state_service
@@ -132,11 +128,6 @@ async def runtime_lifespan(_app):
                 ),
             )
         if NEXENT_RECOVERY_MODE == "startup":
-            await runtime_thread_manager.run(
-                "control-io",
-                ManagedTaskSpec(task_name="recover-model-connectivity", owner="runtime"),
-                fail_detecting_models_on_startup,
-            )
             if not uses_distributed_runtime():
                 await recover_runtime_state()
         await runtime_thread_manager.run(
@@ -233,7 +224,6 @@ app.include_router(create_model_router(ModelService(read_invocation_model, get_a
 app.include_router(create_tool_router())
 app.include_router(create_memory_store_router())
 app.include_router(create_knowledge_router())
-app.include_router(create_model_administration_router())
 app.include_router(create_evaluation_router())
 app.include_router(create_run_lifecycle_router())
 app.include_router(agent_stop_router)

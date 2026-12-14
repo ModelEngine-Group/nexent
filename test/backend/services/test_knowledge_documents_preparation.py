@@ -25,6 +25,7 @@ def preparation(mocker):
     model = ModelMetadata(model_id=2, model_type='multi_embedding', display_name='Display name', revision='r1',
                           qualified_name='repo/model')
     client = SimpleNamespace(get_model=AsyncMock(return_value=model))
+    mocker.patch("management.services.model.metadata.get_model", new=client.get_model)
     events, contexts = [], []
 
     async def ensure(request, user, tenant):

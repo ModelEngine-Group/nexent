@@ -28,7 +28,7 @@ def search(mocker):
 
     mocker.patch.object(service, "run_blocking", side_effect=in_process)
     client = SimpleNamespace(get_model=AsyncMock(), list_models=AsyncMock(return_value=SimpleNamespace(models=[], next_cursor=None)))
-    mocker.patch.object(service, "AgentOSClient", return_value=client)
+    mocker.patch.object(service, "model_catalog", new=client)
     mocker.patch.object(service.tenant_config_manager, "get_app_config", return_value=12)
     return tool, row, client
 

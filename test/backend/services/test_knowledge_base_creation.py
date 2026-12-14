@@ -48,6 +48,7 @@ def boundary(mocker):
     model = ModelMetadata(model_id=2, model_type='embedding', display_name='Display', model_name='embed',
                           qualified_name='repo/embed', revision='r1', embedding_dimensions=3)
     client = SimpleNamespace(get_model=AsyncMock(return_value=model))
+    mocker.patch("management.services.model.metadata.get_model", new=client.get_model)
 
     async def ensure(request, user, tenant):
         assert events == ['create', 'committed', 'read'] and (user, tenant) == (actor.user_id, actor.tenant_id)

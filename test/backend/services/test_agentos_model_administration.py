@@ -10,7 +10,7 @@ from sqlalchemy.dialects import postgresql
 from contracts.model_administration import ModelProbe, ModelUpdate
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb import model_records
-from runtime.agentos import model_administration
+from management.services.model import commands as model_administration
 
 
 @pytest.mark.parametrize("field", ["tenant_id", "delete_flag", "created_by", "update_time"])

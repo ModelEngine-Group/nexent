@@ -266,10 +266,13 @@ class TestConfigAppRouterConfiguration:
         concurrency_module.ManagedTaskSpec = ManagedTaskSpec
         concurrency_module.ManagerState = manager_state
 
-        async def invoke_blocking(_name, operation, *args, **kwargs):
+        async def invoke_blocking(_name, operation, *args, lane=None, owner=None, **kwargs):
             return operation(*args, **kwargs)
 
         concurrency_module.run_blocking = AsyncMock(side_effect=invoke_blocking)
+        repository = types.ModuleType("management.db.model.repository")
+        repository.fail_detecting_models_on_startup = MagicMock()
+        monkeypatch.setitem(sys.modules, repository.__name__, repository)
         migration = types.ModuleType("management.services.model.outlet_migration")
         migration.migrate_legacy_outlets = MagicMock(return_value={"migrated": 2, "failed": 1})
         monkeypatch.setitem(sys.modules, migration.__name__, migration)
@@ -357,7 +360,7 @@ class TestConfigAppRouterConfiguration:
         ))
         renew_leases = MagicMock()
         monkeypatch.setitem(sys.modules, "infrastructure.rdb.agent_execution", types.SimpleNamespace(
-            renew_execution_leases=renew_leases,
+            renew_execution_leases=renew_leases, recover_management_creators=MagicMock(),
         ))
 
         ingestion_events = []
@@ -446,7 +449,11 @@ class TestConfigAppRouterConfiguration:
         assert config_app.app.lifespan is config_app.config_lifespan
         assert ingestion_events == ["cleanse-start", "ingestion-start", "summary-start", "summary-stop", "ingestion-stop", "cleanse-stop"]
         migration.migrate_legacy_outlets.assert_called_once_with()
-        concurrency_module.run_blocking.assert_awaited_once_with(
+        if recovery_mode == "startup":
+            repository.fail_detecting_models_on_startup.assert_called_once()
+        else:
+            repository.fail_detecting_models_on_startup.assert_not_called()
+        concurrency_module.run_blocking.assert_awaited_with(
             "model-outlet-upgrade", migration.migrate_legacy_outlets
         )
         recover_config_tasks.assert_called_once_with()

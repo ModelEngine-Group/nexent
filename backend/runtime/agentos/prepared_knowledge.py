@@ -25,7 +25,7 @@ from infrastructure.agent_model_config import (
     normalize_model_revision,
 )
 from infrastructure.model_adapter import build_adapter_fresh
-from infrastructure.rdb.model_records import get_model_by_model_id
+from infrastructure.rdb.execution_models import get_model_by_model_id
 
 logger = logging.getLogger(__name__)
 

@@ -25,7 +25,7 @@ async def test_northbound_creation_passes_actual_actor_without_vdb_or_credential
 
 async def test_seed_source_name_is_metadata_only_and_preserves_repo(mocker):
     actor = ServicePrincipal('operator', 'tenant-a')
-    client = mocker.patch.object(seed_documents, 'AgentOSClient').return_value
+    client = mocker.patch.object(seed_documents, 'model_catalog')
     client.get_model = AsyncMock(return_value=ModelMetadata(model_id=2, model_type='embedding', display_name='display',
         model_name='embed', qualified_name='repo/embed', revision='v1'))
     assert await seed_documents.get_seed_model_name(2, actor) == 'repo/embed'
@@ -36,7 +36,7 @@ async def test_seed_source_name_is_metadata_only_and_preserves_repo(mocker):
 async def test_seed_metadata_error_is_not_replaced_with_display_name(mocker, change):
     data = {'model_id': 2, 'model_type': 'embedding', 'display_name': 'display', 'qualified_name': 'repo/embed',
             'revision': 'v1', **change}
-    client = mocker.patch.object(seed_documents, 'AgentOSClient').return_value
+    client = mocker.patch.object(seed_documents, 'model_catalog')
     client.get_model = AsyncMock(return_value=ModelMetadata(**data))
     with pytest.raises(InvalidInput):
         await seed_documents.get_seed_model_name(2, ServicePrincipal('operator', 'tenant-a'))

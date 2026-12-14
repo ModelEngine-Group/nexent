@@ -6,7 +6,7 @@ from typing import Dict, List
 import aiohttp
 from nexent.core.model_service.connection_headers import connection_headers
 from contracts.constants.constants import DEFAULT_LLM_MAX_TOKENS
-from runtime.model.providers.base import (
+from management.services.model.providers.base import (
     AbstractModelProvider,
     _classify_provider_error,
     _extract_capacity_hints_from_raw,

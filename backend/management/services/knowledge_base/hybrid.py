@@ -30,6 +30,7 @@ from nexent.storage.models import OperationContext
 
 from backend.http.client import create_httpx_client
 from infrastructure.agentos_client import AgentOSClient
+from management.services.model import metadata as model_catalog
 from infrastructure.knowledge_search import knowledge_search_revision
 
 
@@ -60,14 +61,13 @@ def project_retrieved_image(hit, actor, *, northbound=False, legacy_reference=No
     return document
 
 
-async def _resolve_model(client, index, model_id, actor):
+async def _resolve_model(index, model_id, actor):
     model = None
     if model_id:
         try:
-            model = await client.get_model(model_id, user_id=actor.user_id, tenant_id=actor.tenant_id)
-        except RuntimeUpstreamError as error:
-            if error.status_code != 404:
-                raise
+            model = await model_catalog.get_model(model_id, user_id=actor.user_id, tenant_id=actor.tenant_id)
+        except NotFound:
+            model = None
     if model is None or model.model_id != model_id or model.model_type not in {"embedding", "multi_embedding"}:
         raise KnowledgeBaseNeedsModelConfigError(
             index_name=index,
@@ -109,7 +109,7 @@ async def search_runtime_hybrid(
         async with asyncio.timeout(context.remaining()):
             resources = await run_blocking("runtime-public-hybrid-resources", resolve, lane="data-process", owner=__name__)
             model_id = resources[0]["embedding_model_id"]
-            model = await _resolve_model(client, index_names[0], model_id, actor)
+            model = await _resolve_model(index_names[0], model_id, actor)
             collections = {row["knowledge_id"]: row["index_name"] for row in resources}
             request = KnowledgeSearch(
                 knowledge_ids=list(collections), query=query, search_mode="hybrid", top_k=top_k,

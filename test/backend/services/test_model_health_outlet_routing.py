@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Runtime probes frozen outlets locally; non-LLM checks retain their original boundary."""
+"""Management probes frozen outlets locally; non-LLM checks retain their original boundary."""
 
 from unittest.mock import AsyncMock, Mock
 
@@ -10,7 +10,7 @@ from nexent.core.model_service.profiles.configuration_inputs import ModelProfile
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.registry import model_service_references
 from infrastructure.rdb import outlets
-from runtime.model import health as module, profile_probe
+from management.services.model import health as module, profile_probe
 
 
 @pytest.fixture
@@ -31,7 +31,7 @@ def health(monkeypatch):
     monkeypatch.setattr(outlets, "update_model_outlet_connectivity", update)
 
     async def inline(_name, fn, *args, **kwargs):
-        assert kwargs == {"lane": "control-io", "owner": "runtime.model"}
+        assert kwargs == {"lane": "control-io", "owner": "management.model"}
         return fn(*args)
 
     monkeypatch.setattr(module, "run_blocking", inline)

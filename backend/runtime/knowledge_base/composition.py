@@ -43,16 +43,9 @@ def knowledge_jobs(actor, grant, *, context):
 
 def management_knowledge_client():
     """Use the signed AgentOS transport for Management-owned resources."""
-    import httpx
+    from infrastructure.agentos_client import management_client
 
-    from contracts.constants import environment
-
-    from infrastructure.agentos_client import AgentOSClient
-
-    return AgentOSClient(
-        environment.MANAGEMENT_AGENTOS_URL,
-        lambda **kwargs: httpx.AsyncClient(trust_env=False, **kwargs),
-    )
+    return management_client()
 
 
 def default_service():

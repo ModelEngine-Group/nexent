@@ -1,0 +1,28 @@
+schema_version: '1.0'
+change:
+  change_id: MANAGEMENT-MODEL-ADMIN-20261214
+  change_type: refactor
+  title: Own model administration in Management
+  description: Localize tenant mutations and probes while preserving signed AgentOS inference.
+  affected_features:
+    existing: [AOS-MODEL, V5-PW-MODEL-01]
+    added: []
+    modified: [AOS-MODEL]
+    retired: []
+  affected_cases:
+    existing: [AOS-MODEL-D3-001, MODEL-PROBE-D3-001]
+    added: []
+    modified: [AOS-MODEL-D3-001, MODEL-PROBE-D3-001]
+    retired: []
+  feature_contract_changed: true
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Administer models locally with tenant checks, redaction and default bindings.
+    - Remove model administration from the signed API and preserve inference.
+    test_selectors:
+    - test/backend/services/test_model_runtime_commands.py
+    - test/backend/services/test_agentos_model_administration.py
+    - test/backend/services/test_agentos_profile_probe.py
+    reason: The D3 transport test does not cover local validation, error handling or cancellation variants.
+  notes: AOS-MODEL-D3-001 exercises local administration alongside signed HTTP inference. The model domain owns this self-contained case.

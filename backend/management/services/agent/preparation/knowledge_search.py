@@ -13,7 +13,6 @@ from contracts.agentos import (
     ModelListQuery,
     RevisionedModelBinding,
 )
-from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, ValidationError
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.knowledge_base.permission import (
@@ -24,8 +23,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.models import OperationContext
 
-from backend.http.client import create_httpx_client
-from infrastructure.agentos_client import AgentOSClient
+from management.services.model import metadata as model_catalog
 from infrastructure.knowledge_search import knowledge_search_revision
 from infrastructure.rdb.knowledge_search_records import read_knowledge_search_records
 
@@ -92,7 +90,7 @@ def _prepare_scope(tool, user_id: str, tenant_id: str, document_paths, *, contex
 
 
 async def prepare_knowledge_search(tool, user_id: str, tenant_id: str, document_paths) -> bool:
-    """Assemble authorized resources using Runtime-owned model metadata only."""
+    """Assemble authorized resources using Management-owned model metadata."""
     context = OperationContext("knowledge-tool-" + uuid4().hex, monotonic() + PREPARATION_SECONDS)
     try:
         async with asyncio.timeout(context.remaining()):
@@ -102,14 +100,13 @@ async def prepare_knowledge_search(tool, user_id: str, tenant_id: str, document_
             if not scope:
                 return False
             binding, by_index, allowed, names, default_id = scope
-            client = AgentOSClient(environment.RUNTIME_SERVICE_URL, create_httpx_client)
             models = {}
             for name in allowed:
                 model_id = by_index[name].get("embedding_model_id")
                 if type(model_id) is not int or model_id <= 0:
                     raise ValidationError(f"No embedding model found for index '{name}'.")
                 if model_id not in models:
-                    models[model_id] = await client.get_model(model_id, user_id, tenant_id)
+                    models[model_id] = await model_catalog.get_model(model_id, user_id, tenant_id)
                 model = models[model_id]
                 if model.model_id != model_id or model.model_type not in {"embedding", "multi_embedding"}:
                     raise ValidationError(f"Invalid embedding model for index '{name}'.")
@@ -117,7 +114,7 @@ async def prepare_knowledge_search(tool, user_id: str, tenant_id: str, document_
             if allowed and binding.rerank and binding.rerank_model_name:
                 cursor, seen = None, set()
                 while True:
-                    page = await client.list_models(ModelListQuery(model_type="rerank", cursor=cursor), user_id, tenant_id)
+                    page = await model_catalog.list_models(ModelListQuery(model_type="rerank", cursor=cursor), user_id, tenant_id)
                     selected = next((model for model in page.models if model.qualified_name == binding.rerank_model_name), None)
                     if selected is not None:
                         binding.reranker = _model_binding(selected)
@@ -133,7 +130,7 @@ async def prepare_knowledge_search(tool, user_id: str, tenant_id: str, document_
                         model_id = int(default_id)
                     except (ValueError, TypeError) as error:
                         raise ValidationError("Invalid default rerank model") from error
-                    default = await client.get_model(model_id, user_id, tenant_id)
+                    default = await model_catalog.get_model(model_id, user_id, tenant_id)
                     if default.model_type == "rerank":
                         binding.default_reranker = _model_binding(default)
 

@@ -27,7 +27,7 @@ def metadata_client(mocker):
 
     client = SimpleNamespace(get_model=AsyncMock(return_value=ModelMetadata(
         model_id=12, model_type="embedding", display_name="Embedding", revision="revision-1")), list_models=AsyncMock())
-    mocker.patch.object(knowledge_search, "AgentOSClient", return_value=client)
+    mocker.patch.object(knowledge_search, "model_catalog", client)
     async def blocking(name, method, *args, **kwargs):
         kwargs.pop("lane", None)
         kwargs.pop("owner", None)

@@ -9,13 +9,13 @@ from contracts.constants.constants import DOCKER_INTERNAL_HOST, LOCALHOST_IP, LO
 from contracts.model import ModelConnectStatusEnum
 from infrastructure.rdb.model_records import get_model_by_display_name, update_model_record
 from infrastructure.model_adapter import build_adapter_fresh
-from runtime.model.probe import (
+from management.services.model.probe import (
     _embedding_url_candidates,
     _infer_model_factory,
 )
 from nexent.core import MessageObserver
 from nexent.monitor import set_monitoring_context, set_monitoring_operation
-from runtime.model.voice import get_voice_service
+from infrastructure.model_voice import get_voice_service
 
 logger = logging.getLogger("model_health_service")
 
@@ -41,7 +41,7 @@ async def _provider_catalog_connectivity_check(
     if provider not in PROVIDER_CATALOG_HEALTHCHECK_FACTORIES:
         return False
 
-    from runtime.model.provider import get_provider_models
+    from management.services.model.provider import get_provider_models
 
     model_list = await get_provider_models(
         {
@@ -338,16 +338,16 @@ async def check_model_connectivity(display_name: str, tenant_id: str, model_type
         from nexent.core.model_service.profiles.outlet_storage import decode_resolved_model_profile
         from nexent.core.model_service.registry import model_service_references
         from infrastructure.rdb.outlets import update_model_outlet_connectivity
-        from runtime.model.profile_probe import probe_model_profile
+        from management.services.model.profile_probe import probe_model_profile
 
         profile = decode_resolved_model_profile(model, registered_references=model_service_references())
         if profile.identity.tenant_id != tenant_id or profile.outlet_id != model["model_id"]:
             raise ValueError("MODEL_OUTLET_NOT_AVAILABLE")
         result = await probe_model_profile(profile, model.get("api_key"), http_headers=model.get("http_headers") or {})
         if persist_status:
-            await run_blocking("runtime-outlet-connectivity-status", update_model_outlet_connectivity,
+            await run_blocking("management-outlet-connectivity-status", update_model_outlet_connectivity,
                 model["model_id"], tenant_id, profile.config_revision,
-                "available" if result["ok"] else "unavailable", lane="control-io", owner="runtime.model")
+                "available" if result["ok"] else "unavailable", lane="control-io", owner="management.model")
         return {"connectivity": result["ok"], "model_name": model["model_name"],
                 **({"error": result["error"]["category"]} if result["error"] else {})}
     if not model:
@@ -364,7 +364,7 @@ async def verify_model_config_connectivity(model_config: dict):
 
         from configs.model_catalog_loader import resolve_reasoning_capability
         from nexent.core.model_service.compatibility.legacy_outlet import build_legacy_outlet_snapshot
-        from runtime.model.profile_probe import probe_model_profile
+        from management.services.model.profile_probe import probe_model_profile
 
         name = model_config.get("model_name", "")
         profile = build_legacy_outlet_snapshot({**model_config, "model_id": 1, "tenant_id": "connection-preview"},

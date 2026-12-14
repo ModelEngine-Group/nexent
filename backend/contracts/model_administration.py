@@ -1,9 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""AgentOS input models for the existing model administration operations."""
+"""Management input validation for tenant-scoped model administration."""
 
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, AfterValidator
+from pydantic import BaseModel, ConfigDict, JsonValue, AfterValidator
 
 from contracts.model import BatchCreateModelsRequest, ModelProbeRequest, ModelRequest, ProviderModelRequest
 
@@ -28,10 +28,6 @@ class ModelRegistration(ModelRequest):
 
     def definition(self) -> dict:
         return self.model_dump(include=_WRITE_FIELDS, exclude_unset=True)
-
-
-class ModelTenantDeactivation(BaseModel):
-    model_config = ConfigDict(extra="forbid")
 
 
 class ModelSelection(BaseModel):
@@ -69,12 +65,3 @@ class ModelProviderList(BaseModel):
 
 class ModelProbe(ModelProbeRequest):
     model_config = ConfigDict(extra="forbid")
-
-
-class ModelProfileProbe(BaseModel):
-    """Server-composed policy and request-owned credentials for one signed probe."""
-
-    model_config = ConfigDict(extra="forbid")
-    profile: dict[str, JsonValue]
-    api_key: str | None = Field(default=None, max_length=500, repr=False)
-    http_headers: dict[str, str] = Field(default_factory=dict, repr=False)

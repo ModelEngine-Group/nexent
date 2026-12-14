@@ -28,7 +28,7 @@ async def test_preparation_uses_one_deadline_and_does_not_publish_after_timeout(
             closed.append(True)
 
     worker = mocker.patch.object(knowledge_search, "run_blocking", side_effect=blocked)
-    client = mocker.patch.object(knowledge_search, "AgentOSClient")
+    client = mocker.patch.object(knowledge_search.model_catalog, "get_model")
     tool = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                       params={"index_names": ["kb-1"]})
     with pytest.raises(RuntimeServiceTimeoutError):
@@ -49,13 +49,12 @@ async def test_snapshot_exports_every_model_and_runtime_never_builds_an_es_clien
                   "update_time": "v1", "api_key": "private-model-secret"} for i in (11, 12)}
     mocker.patch.object(knowledge_search, "read_knowledge_search_records", return_value=rows)
     mocker.patch.object(knowledge_search, "resolve_knowledge_base_permissions", return_value={"kb-1": "EDIT", "kb-2": "EDIT"})
-    from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
     from contracts.agentos import ModelMetadata
     lookup = AsyncMock(side_effect=lambda i, user, tenant: ModelMetadata(
         model_id=i, model_type="embedding", display_name="Embedding", revision="v1"))
-    mocker.patch.object(knowledge_search, "AgentOSClient", return_value=SimpleNamespace(get_model=lookup))
+    mocker.patch.object(knowledge_search.model_catalog, "get_model", new=lookup)
     async def blocking(name, method, *args, **kwargs):
         kwargs.pop("lane", None)
         kwargs.pop("owner", None)

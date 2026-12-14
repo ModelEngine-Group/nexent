@@ -1,12 +1,71 @@
 # AgentOS 接口与开发用法
 
-本文对应 `feat-data-process-retirement` 当前实现。AgentOS 是 Management 与 Runtime 之间的带类型服务协议，当前使用 HTTP POST、JSON 和 SSE。协议定义在 `backend/contracts/agentos.py`，客户端在 `infrastructure/agentos_client.py`，Management 通过 `management.clients.agentos.AgentOSClient` 使用它。
+本分支使用独立 Python 包 `nexent-agentos`。包名为 `nexent_agentos`，源码位于 [backend/nexent_agentos](../backend/nexent_agentos)。Management 与 Runtime 分别部署，在自己的进程内托管服务端。跨进程只通过签名 HTTP POST、JSON 和 SSE 传输。
+
+## 独立包与宿主接入
+
+|模块|职责|
+|---|---|
+|`protocol.py`、`knowledge.py` 及领域契约|定义 v1 路径、操作、请求和响应。Runtime 使用 `OPERATIONS_BY_PATH`，Management 使用 `MANAGEMENT_OPERATION_PATHS`|
+|`client.py`|序列化请求、签名发包、校验响应、控制超时及关闭 SSE 连接|
+|`identity.py`|按方向区分签名域，验证操作、正文摘要、身份、受众与有效期|
+|`server.py`|在 Runtime 分派前验证请求，向 ASGI scope 写入主体和原始正文|
+|`callbacks.py`|在 Management 回调中校验路径、请求方法、大小、签名和对应 DTO|
+|`errors.py`、`runtime_metadata.py`、`settings.py`|共享异常、元数据校验和可序列化配置|
+
+包内禁止导入 Management、Runtime、Gateway、存储、平台配置和 SDK。宿主通过 `infrastructure/agentos_client.py` 注入密钥、追踪头和开流超时，通过 `runtime/agentos/middleware.py` 注入请求身份上下文，通过 `management/api/agentos_request.py` 接入回调。业务权限、资源检查和执行处理器归各自宿主。旧 `contracts.agentos` 等模块转出包内同一类型，新增协议统一在独立包中维护。
+
+### 构建与独立调用
+
+仓库根目录执行 `python -m pip wheel --no-deps ./backend/nexent_agentos -w dist`，将生成的 wheel 安装到调用方。仓库内两个主服务镜像从相同源码复制此包，Ops 只复用契约。包版本与 HTTP 主版本分别维护，兼容改动沿用 v1 路径。
+
+下例查询会话当前运行。宿主传入 Runtime 基址、已认证身份和服务签名密钥。客户端补齐 `/api` 前缀。密钥只在服务端注入。
+
+```python
+from nexent_agentos.client import AgentOSClient
+
+
+async def active_run(runtime_url, secret, conversation_id, actor):
+    client = AgentOSClient(runtime_url, secret=secret)
+    return await client.find_active_run(conversation_id, actor.user_id, actor.tenant_id)
+```
+
+正式运行由 Management 调用 `start_prepared_run` 提交快照，拿到运行引用后再调用 `resume` 读取 SSE。需要重新授权时，Runtime 使用指向 Management 的客户端发起回调。例如知识检索调用 `authorize_knowledge_search`，由 Management 核验主体和知识库范围，Runtime 核对版本后执行检索。发生拒绝或超时时向调用方返回错误，禁止直接导入对端实现代跑。
 
 ## 服务职责
 
-Gateway 验证外部身份并路由请求。Management 检查资源权限、用户和租户的会话归属，编译 Agent 资源快照，组织评估与自动化，并将运行事件投影成会话消息。Runtime 根据快照构造 SDK 对象，执行 Agent、模型、工具和沙箱，维护运行状态与事件日志。
+Gateway 验证外部身份。Management 管理 Agent 定义、版本、资源授权与模型配置，编排定时任务和正式评估。Runtime 在 5014 承载 AgentOS 接口与执行引擎，负责执行准入、运行日志、续流和停止。两套服务分别打包。
 
-两个镜像分别安装 `backend/management` 和 `backend/runtime`。共享 contracts、infrastructure、SDK 不允许反向导入任一服务的业务源码。回调也采用 AgentOS 签名协议，不能从 Runtime 导入 Management 的仓库或服务函数。
+**跨服务调用统一经过 AgentOS API。** 请求方向由能力归属决定。Management 发起运行时使用签名 HTTP 客户端，Runtime 请求知识授权或文件清洗时调用 Management 的签名接口。双方只交换契约规定的身份、资源引用、版本和事件。禁止跨服务导入业务模块、直连对方 Repository 或用共享表代替命令。契约按操作登记，服务端验证签名、用户及租户范围。当前 AgentOS 由两端托管，尚未独立部署。
+
+### 两条 Agent 调用路径
+
+|入口|实际调用过程|结果归属|
+|---|---|---|
+|浏览器聊天与北向聊天|Gateway 将公开运行请求转给 Runtime。普通聊天从 `runtime/api/conversation_run.py` 进入 `runtime/agentos/conversation_ingress.py`，在本进程准备快照、接纳并订阅。北向入口使用 `northbound_chat.py`|Runtime 的 `conversation_projection.py` 保存正式会话结果并核对投影回执|
+|管理端发起运行|Management 将授权输入编译为契约对象，调用 `AgentOSClient`。Runtime 的 `AgentOSMiddleware` 校验请求，按操作交给运行处理器。正式评估调用 `run_prepared_evaluation`|Runtime 返回执行事件或结构化结果，Management 保存自己发起的业务结果|
+
+公开 `POST /api/agent/run` 接收用户输入。内部 `POST /internal/agentos/v1/agent/run` 接收已准备的快照，返回运行引用。前端只用公开接口。管理端禁止直接调用 Runtime 的 Python 函数。进程内执行复用本地处理器，无需向自身发送 HTTP。
+
+## 数据所有权与发布顺序
+
+AgentOS 1.1.0 延续 v1 路径。Management 维护定义，Runtime 持有执行状态。跨服务命令通过签名 HTTP 传递。两端共享 PostgreSQL 和现有表。Runtime 通过只读查询函数装配执行输入。应用代码负责限制读写范围。普通执行可在 Management 离线时读取已提交配置，实时授权、草稿编辑和旧任务停止仍需要对应服务在线。
+
+|数据|写入方|Runtime 读取或操作方式|
+|---|---|---|
+|模型配置与默认模型槽位|Management|通过 `execution_models` 和 `model_bindings` 查询当前租户的有效模型与默认槽位。模型凭据限调用端内部使用，禁止写入 AgentOS 快照、日志或回执|
+|Agent 定义、子 Agent 绑定与版本|Management|通过 `agent_snapshot_records` 装配执行快照，按租户、版本、主体权限筛选|
+|历史 Agent 身份|Management|`automation_agent_identity` 和 `creator_history` 可读取删除标记，供自动化历史展示和 Creator 会话重新绑定使用。已删除的 Agent 不可用于执行|
+|知识库引用|Management|通过 `knowledge_search_records` 查询可用知识库，保留检索授权和版本校验。文件处理任务仍归 Runtime|
+|NL2Agent 草稿和提示词|Management|资源搜索和上下文准备留在 Runtime，草稿配置读写、字段保存、完成校验走 `ManagementOperation.CREATOR_DRAFT_COMMAND`，提示词确认走 `CONFIRM_CREATOR_PROMPT`|
+|普通运行和新版 Creator|Runtime|运行账本使用 `stream_protocol=runtime_creator` 标记新版 Creator。普通运行查询排除两类 Creator|
+|旧版 Creator|Management|固定副本模式按会话、租户、用户和运行 ID 分派停止请求，Management 在 `CREATOR_RUN_STOP` 中复核当前归属。两端各自回收过期记录，离线维护可全局回收|
+
+草稿调用以签名主体和服务端运行授权为准。Management 对撤销授权返回 404，确认提示词前核验草稿编辑权，按待确认状态和绑定版本处理。状态冲突返回 409。Runtime 收到错误后禁止改走本地写入。旧版 Runtime 提示词入口仍可接收既有请求，转交 Management 执行。
+
+### 升级与回滚
+
+本次数据归属调整沿用现有表和数据库账号，无需执行 SQL 迁移或修改授权。先发布 Management，再发布 Runtime，核验 `MANAGEMENT_AGENTOS_URL` 和服务间签名配置。验证草稿保存、授权撤销、停止旧任务和普通模型调用。回滚时先回退 Runtime，再回退 Management。
 
 ## Agent 执行与生命周期
 
@@ -24,13 +83,13 @@ Gateway 验证外部身份并路由请求。Management 检查资源权限、用�
 | 查询会话活动运行 | `/agent/active` | `find_active_run` | conversation_id，返回 run_id 或 None |
 | 读取旧运行输出 | `/agent/resume-legacy` | `resume_legacy` | `AgentLegacyResume`；仅供历史会话只读续传，新运行禁止使用 |
 
-`run_id` 是 32 位小写十六进制值，同一次提交与重试必须使用相同 ID。持久会话的 `conversation_id` 必须为正整数。Management 的提交键和事务负责消息幂等；Runtime 负责运行幂等与状态。HTTP 接纳成功不等于模型执行成功，应继续查询终态或消费事件。
+`run_id` 是 32 位小写十六进制值，同一次提交与重试必须使用相同 ID。持久会话的 `conversation_id` 必须为正整数。入口负责轮次幂等，Runtime 负责运行状态。HTTP 接纳后，调用方继续查询终态或消费事件。
 
-`AgentRunState` 包含状态、最新事件游标、资源版本和停止标记。当前状态值以 `contracts/agentos.py` 为准。Runtime 重启后的终态修复由运行持久化与恢复逻辑负责，Management 继续按同一 run_id 处理消息投影。
+`AgentRunState` 包含状态、最新事件游标、资源版本和停止标记。当前状态值以 `nexent_agentos/protocol.py` 为准。Runtime 重启后的终态修复由运行持久化与恢复逻辑负责，投影方按同一 run_id 处理消息。
 
-`AgentResume.after_event_id` 使用 `<run_id>:<sequence>` 格式。Management 应保留 Last-Event-ID 对应关系和已投影位置。SSE 断开后运行可以继续，重连只订阅已有运行。HITL 当前会结束原运行，用户补充内容后创建下一次 run，不能把 SSE resume 当作 HITL 继续执行。
+`AgentResume.after_event_id` 使用 `<run_id>:<sequence>` 格式。订阅方应保留 Last-Event-ID 对应关系和已投影位置。SSE 断开后运行可以继续，重连只订阅已有运行。HITL 当前会结束原运行，用户补充内容后创建下一次 run，不能把 SSE resume 当作 HITL 继续执行。
 
-Runtime 为待保存的 AgentOS 会话保留从起始标记开始的完整日志，长度可以超过 `RUNTIME_STREAM_MAX_LEN`。日志在每次写入时续期，终态后仍使用 `RUNTIME_STREAM_TTL_SECONDS`（默认 24 小时）供后台恢复。Management 提交消息和回执后，通过签名的 `Agent.acknowledge-projection` 将该日志的剩余保留时间缩短到常规终态窗口，窗口内还能继续重放。
+Runtime 为待保存的 AgentOS 会话保留从起始标记开始的完整日志，长度可以超过 `RUNTIME_STREAM_MAX_LEN`。日志在每次写入时续期，终态后仍使用 `RUNTIME_STREAM_TTL_SECONDS`（默认 24 小时）供后台恢复。投影方提交消息和回执后，通过 `acknowledge_projection` 将该日志的剩余保留时间缩短到常规终态窗口，窗口内还能继续重放。
 
 ## 资源快照
 
@@ -38,7 +97,7 @@ Runtime 为待保存的 AgentOS 会话保留从起始标记开始的完整日志
 | --- | --- | --- |
 | `AgentResource` | Agent 版本、提示词、子 Agent、工具、Skill、MCP、知识及运行策略 | Management 选择并授权，Runtime 解析执行 |
 | `ToolBinding` | 工具标识、参数、配置和受限绑定 | Management 合并参数，Runtime 初始化工具实例 |
-| `ModelBindings` | llm、summary、verifier、embedding、rerank、additional_llms | Management 传模型 ID 和版本，Runtime 校验并调用供应方 |
+| `ModelBindings` | llm、summary、verifier、embedding、rerank、additional_llms | 快照携带模型 ID 和版本，Runtime 校验并调用供应方 |
 | `RunInput` | query、history、attachment_refs | Management 检查来源与归属，Runtime 下载和处理运行附件 |
 | `PreparedConversationScope` | run_id、conversation_id、历史上下文、元数据与版本 | Management 编译，Runtime 验证运行范围 |
 
@@ -59,6 +118,7 @@ stream = await client.resume(
     AgentResume(**reference.model_dump(), after_event_id=last_event_id),
     user_id, tenant_id,
 )
+# Only a separate, explicit user cancellation should send the following command.
 state = await client.stop_run(
     AgentStop(**reference.model_dump()), user_id, tenant_id,
 )
@@ -78,12 +138,14 @@ state = await client.stop_run(
 | 向量化 | `/model/invoke` | `EmbeddingInvocation`，operation 为 embedding |
 | 重排 | `/model/invoke` | `RerankInvocation`，operation 为 rerank |
 
-输入包含 model_id，可提供 expected_revision。供应方调用方式、Profile、凭据和模型记录由 Runtime 管理。结果为 `ModelResult(revision, output)`，output 的结构随 operation 变化，调用方应按具体类型解释。
+输入包含 model_id，可提供 expected_revision。Management 维护模型记录、Profile 和凭据。Runtime 按租户读取执行配置，检查模态和预期版本，再调用供应方。结果为 `ModelResult(revision, output)`，output 的结构随 operation 变化，调用方应按具体类型解释。
 
 ```python
 from contracts.agentos import ChatInvocation, ChatMessage, EmbeddingInvocation
 
-metadata = await client.get_model(model_id, user_id, tenant_id)
+from management.services.model.metadata import get_model
+
+metadata = await get_model(model_id, user_id, tenant_id)
 answer = await client.invoke_model(
     ChatInvocation(
         model_id=model_id, expected_revision=metadata.revision,
@@ -102,18 +164,19 @@ Runtime 的 KB 入库从已确认的清洗 manifest 读取钉住版本及 SHA256
 
 ## 模型管理
 
-`model_command` 接收 `ModelAdministrationOperation` 及 `contracts/model_administration.py` 中对应的类型。Management 对外提供管理 API 和权限校验，Runtime 执行管理写入与连接检查。返回对象经过脱敏，不回传 api_key。
+Management 在 5010 处理全部模型管理操作。公开 URL、字段和权限沿用原约定。模型管理不依赖 Runtime 在线，实际推理仍依赖执行服务。
 
-| 能力 | 路径尾部 | 请求类型 |
-| --- | --- | --- |
-| 注册、更新 | register、update | ModelRegistration、ModelUpdate |
-| 停用模型、清理租户模型 | deactivate、deactivate-tenant | ModelSelection、ModelTenantDeactivation |
-| 导入供应方模型 | provider-import | ModelProviderImport |
-| 批量更新 | batch-update | ModelBatchUpdate |
-| 发现、列出供应方模型 | provider-discover、provider-list | ModelProviderDiscovery、ModelProviderList |
-| 检查已有模型、探测配置 | healthcheck、probe | ModelHealthcheck、ModelProbe |
+|管理场景|Management 本地入口|
+|---|---|
+|注册、更新、批量导入、停用、租户清理及默认绑定|`services/model/commands.py` 调用 `registry.py` 和本地存储|
+|供应商发现与列表|`provider.py` 与 `providers/`|
+|已保存模型健康检查、临时配置与维度探测|`health.py`、`probe.py`|
+|出口配置和流式 Profile 探测|`profiles.py`、`profile_probe.py`。请求中断时取消并回收探测任务|
+|知识库和 Agent 准备阶段查询模型|`metadata.py` 通过只读字段投影获取模型 ID、版本、名称和维度，按租户及有效状态过滤|
 
-这些路径统一位于 `/internal/agentos/v1/model/`。`client.list_models(ModelListQuery(...), user_id, tenant_id)` 查询 Runtime 权威模型目录，默认每页 100 条，上限 1000；后续页使用返回的 next_cursor。结果仅包含 ID、类型、展示名、限定模型名和版本，不返回 URL、凭据或 headers。游标受租户和查询范围限制，目录查询有 10 秒总截止。
+已移除 11 个内部管理操作及 `model_command`。原 `/model/get` 和 `/model/list` 保留为签名只读兼容接口。Management 选模走本地目录，跨服务推理走 `/model/invoke`。新增模型管理功能直接扩展管理域，禁止恢复管理命令中转。
+
+滚动升级先部署 Management，再部署 Runtime。回滚先恢复旧 Runtime，再恢复旧 Management。部署时确认 Management 可访问供应商地址，包含语音探测所需 PCM，具备探测依赖。管理端的探测结果反映管理节点网络可达性，推理节点需独立验证。
 
 ## 文本工具试跑与清洗
 
@@ -160,7 +223,7 @@ KB 的 PICTURE_WEB 返回 images_url 空数组及 images_ref 列表，每项保�
 
 `/memory/store` 使用 `store_agent_memory`，接收 `AgentMemoryStore` 并返回 `AgentMemoryReceipt`。当前 Memory.search 由运行资源绑定中的 Runtime 工具执行，尚未暴露独立 HTTP search 操作。
 
-Runtime 调用 Management 时使用 `ManagementOperation`，包括自动化提案、Memory 写入通知、Workbench Skill 挂载查询。NL2Agent 的草稿写入使用 `contracts/agentos_agent_creator.py` 中的专用带范围回调。Management 必须校验运行、租户、用户和被授权资源，不能因调用带有效服务签名就省略资源权限校验。
+Runtime 调用 Management 时使用 `ManagementOperation`，包括自动化提案、Memory 写入通知、Workbench Skill 挂载查询。NL2Agent 草稿命令使用 `nexent_agentos/creator_ingress.py` 中的专用契约。Management 必须校验运行、租户、用户和被授权资源，不能因调用带有效服务签名就省略资源权限校验。
 
 ## 鉴权、错误与超时
 

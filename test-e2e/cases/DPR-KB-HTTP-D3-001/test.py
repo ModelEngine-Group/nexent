@@ -61,6 +61,10 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
     from runtime.agentos.model import create_model_router
     from runtime.knowledge_base.service import KnowledgeService
     from runtime.model.service import ModelService
+    from infrastructure.rdb.model_record import ModelRecord
+    from infrastructure.rdb.model_invocation import read_invocation_model
+    from infrastructure.rdb.agent_record import AgentInfo
+    from infrastructure.rdb.tenant_config_record import TenantConfig
     from timeout_probe import check_lost_admission
 
     from infrastructure.agentos_client import AgentOSClient
@@ -160,10 +164,17 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
                 TenantGroupUser.__table__,
                 UserAccount.__table__,
                 KnowledgeRecord.__table__,
+                ModelRecord.__table__,
+                TenantConfig.__table__,
+                AgentInfo.__table__,
                 KnowledgeFileLifecycle.__table__,
                 cleanse_jobs,
             ):
                 table.create(connection)
+            connection.execute(ModelRecord.__table__.insert().values(
+                model_id=2, model_name="embed", model_type="embedding", tenant_id="tenant-a",
+                update_time=sa.text("TIMESTAMP '2026-12-14 10:00:00'"), delete_flag="N",
+            ))
             migrations = root / "deploy/sql/migrations"
             for name in (
                 "v2.9.0_017_runtime_knowledge_jobs.sql",
@@ -176,6 +187,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
                 "v2.9.0_034_runtime_native_chunk_mutations.sql",
             ):
                 connection.exec_driver_sql((migrations / name).read_text(encoding="utf-8"))
+            _check_execution_ownership(connection, monkeypatch)
             connection.execute(
                 UserTenant.__table__.insert().values(
                     user_tenant_id=1,
@@ -258,12 +270,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
             context.remaining()
             model_loads.append((model_id, actor.tenant_id))
             assert model_id == 2 and actor.tenant_id == "tenant-a"
-            return {
-                "tenant_id": actor.tenant_id,
-                "model_type": "embedding",
-                "delete_flag": "N",
-                "update_time": "model-v1",
-            }
+            return read_invocation_model(model_id, actor, context=context)
 
         def no_provider(*args, **kwargs):
             raise AssertionError("Admission must not invoke a model provider")
@@ -348,7 +355,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
                     artifact=artifact,
                     parser_version="v2",
                     idempotency_key="upload",
-                    embedding_model={"model_id": 2, "revision": "model-v1"},
+                    embedding_model={"model_id": 2, "revision": "2026-12-14T10:00:00"},
                 )
                 first = await api.upload_knowledge_file(request, "user-a", "tenant-a")
                 assert first.status == "queued"
@@ -511,3 +518,53 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
         if container is not None:
             docker("rm", "-f", "-v", container)
         assert not docker("ps", "-aq", "--filter", "name=^/" + name + "$")
+
+
+def _check_execution_ownership(connection, monkeypatch):
+    from contextlib import nullcontext
+    import sqlalchemy as sa
+    from sqlalchemy.orm import Session
+    from infrastructure.rdb import agent_execution as ledger
+    from infrastructure.rdb.tenant_config_record import TenantConfig
+
+    checkpoint = connection.begin_nested()
+    from contracts.errors.exceptions import AgentNotFoundError
+    from infrastructure.rdb import agent_snapshot_records, automation_agent_identity, execution_models, model_bindings
+    from infrastructure.rdb.agent_record import AgentInfo
+
+    for number, key in enumerate(("PRIVATE_SETTING", "EMBEDDING_ID"), 1):
+        connection.execute(TenantConfig.__table__.insert().values(
+            tenant_config_id=number, tenant_id="tenant-a", config_key=key, config_value=str(number), delete_flag="N",
+        ))
+    connection.execute(AgentInfo.__table__.insert().values(
+        agent_id=7, version_no=0, tenant_id="tenant-a", name="old", delete_flag="Y",
+    ))
+    ledger.AgentExecution.__table__.create(connection, checkfirst=True)
+    with Session(bind=connection) as session, monkeypatch.context() as patch:
+        for reader in (ledger, agent_snapshot_records, automation_agent_identity, execution_models, model_bindings):
+            patch.setattr(reader, "get_db_session", lambda *_: nullcontext(session))
+        assert model_bindings.get_bound_model("tenant-a", "embedding")["model_id"] == 2
+        assert model_bindings.get_bound_model("tenant-b", "embedding") is None
+        assert execution_models.get_model_by_model_id(2, "tenant-b") is None
+        connection.exec_driver_sql("UPDATE nexent.model_record_t SET model_name='changed' WHERE model_id=2")
+        assert execution_models.get_model_by_model_id(2, "tenant-a")["model_name"] == "changed"
+        connection.exec_driver_sql("UPDATE nexent.model_record_t SET delete_flag='Y' WHERE model_id=2")
+        assert model_bindings.get_bound_model("tenant-a", "embedding") is None
+        with pytest.raises(AgentNotFoundError):
+            agent_snapshot_records.search_agent_info_by_agent_id(7, "tenant-a")
+        assert automation_agent_identity.bound_agent_deleted(7, "tenant-a")
+        for index, (scope, resources, expired) in enumerate((
+            ("nl2agent_main", {}, True), ("nl2skill_main", ledger.RUNTIME_CREATOR_RESOURCES, True),
+            (None, {}, True), ("nl2skill_main", {}, False),
+        ), 1):
+            session.add(ledger.AgentExecution(
+                run_id=str(index) * 32, tenant_id="tenant-a", created_by="owner", conversation_id=index,
+                status="running", delete_flag="N", agent_scope=scope, resource_versions=resources,
+                lease_until=sa.text("now() - interval '1 day'" if expired else "now() + interval '1 day'"),
+            ))
+        session.flush()
+        assert ledger.recover_management_creators() == 1
+        assert session.get(ledger.AgentExecution, "1" * 32).status == "failed"
+        assert ledger.recover_expired_executions() == 2
+        assert session.get(ledger.AgentExecution, "4" * 32).status == "running"
+    checkpoint.rollback()

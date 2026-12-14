@@ -1,16 +1,16 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Runtime legacy commands keep the same resolved outlet format and revision rules."""
+"""Management legacy commands keep the same resolved outlet format and revision rules."""
 
 from unittest.mock import Mock
 
 import pytest
 
 from contracts.errors.exceptions import ModelOutletValidationError
-from infrastructure.rdb import model_records, outlets
+from management.db.model import repository as model_records, outlets
 from nexent.core.model_service.compatibility.legacy_outlet import build_legacy_outlet_snapshot
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.registry import model_service_references
-from runtime.model import configuration
+from management.services.model import configuration
 
 
 def row(**changes):
@@ -19,7 +19,7 @@ def row(**changes):
             "temperature": 0, "extra_params": {"enable_thinking": False}, "max_output_tokens": 8192, **changes}
 
 
-def test_runtime_create_persists_resolved_llm_without_legacy_row(monkeypatch):
+def test_management_create_persists_resolved_llm_without_legacy_row(monkeypatch):
     create = Mock(return_value=43)
     old = Mock(side_effect=AssertionError("LLM must not use legacy storage"))
     monkeypatch.setattr(outlets, "create_resolved_model_record", create)
@@ -36,7 +36,7 @@ def test_runtime_create_persists_resolved_llm_without_legacy_row(monkeypatch):
     old.assert_not_called()
 
 
-def test_runtime_update_uses_saved_rules_and_revision_without_replacing_credentials(monkeypatch):
+def test_management_update_uses_saved_rules_and_revision_without_replacing_credentials(monkeypatch):
     profile = build_legacy_outlet_snapshot(row(), legacy_capability=None, migrated_at="controlled-time")
     record = encode_resolved_model_profile(profile, registered_references=model_service_references())
     record.update(api_key="keep-secret", http_headers={"X-Workspace": "workspace"})
@@ -55,7 +55,7 @@ def test_runtime_update_uses_saved_rules_and_revision_without_replacing_credenti
     assert result["config_revision"] == 2 and result["http_header_names"] == ["X-Workspace"]
 
 
-def test_runtime_update_missing_tenant_model_cannot_write(monkeypatch):
+def test_management_update_missing_tenant_model_cannot_write(monkeypatch):
     lookup = Mock(return_value=None)
     old = Mock()
     monkeypatch.setattr(configuration, "get_model_by_model_id", lookup)
@@ -66,7 +66,7 @@ def test_runtime_update_missing_tenant_model_cannot_write(monkeypatch):
     old.assert_not_called()
 
 
-def test_runtime_non_llm_configuration_keeps_existing_storage(monkeypatch):
+def test_management_non_llm_configuration_keeps_existing_storage(monkeypatch):
     create, update = Mock(return_value=True), Mock(return_value=True)
     monkeypatch.setattr(configuration, "create_model_record", create)
     monkeypatch.setattr(configuration, "update_model_record", update)
@@ -95,7 +95,7 @@ def _patch_outlet_writer(monkeypatch, profile, record):
     return update
 
 
-def test_runtime_update_translates_legacy_max_tokens_alias(monkeypatch):
+def test_management_update_translates_legacy_max_tokens_alias(monkeypatch):
     # Regression: #4336 removed the ModelConfig alias backfill, so a V1 update
     # carrying only max_tokens produced parameter_values={"max_output_tokens":
     # None} and the outlet rejected it (PARAMETER_VALUE_INVALID -> 409).
@@ -109,7 +109,7 @@ def test_runtime_update_translates_legacy_max_tokens_alias(monkeypatch):
 
 
 @pytest.mark.parametrize("context_window,output_limit", [(8192, 2048), (16384, 2048), (32768, 8192), (131072, 2048)])
-def test_runtime_update_context_sized_legacy_alias_preserves_output_budget(monkeypatch, context_window, output_limit):
+def test_management_update_context_sized_legacy_alias_preserves_output_budget(monkeypatch, context_window, output_limit):
     profile, record = _saved_outlet_row(context_window_tokens=context_window, max_output_tokens=output_limit)
     update = _patch_outlet_writer(monkeypatch, profile, record)
     result = configuration.update_model_configuration(
@@ -123,7 +123,7 @@ def test_runtime_update_context_sized_legacy_alias_preserves_output_budget(monke
     assert result["config_revision"] == 2
 
 
-def test_runtime_update_large_legacy_output_budget(monkeypatch):
+def test_management_update_large_legacy_output_budget(monkeypatch):
     profile, record = _saved_outlet_row(context_window_tokens=131072, max_output_tokens=65536)
     update = _patch_outlet_writer(monkeypatch, profile, record)
     configuration.update_model_configuration(42, {"max_tokens": 2048}, "owner", "tenant")
@@ -138,7 +138,7 @@ def test_runtime_update_large_legacy_output_budget(monkeypatch):
     assert proposed.capabilities.context.combined_window == 131072
 
 
-def test_runtime_update_legacy_output_above_saved_cap_is_rejected(monkeypatch):
+def test_management_update_legacy_output_above_saved_cap_is_rejected(monkeypatch):
     profile, record = _saved_outlet_row(context_window_tokens=131072, max_output_tokens=2048)
     update = _patch_outlet_writer(monkeypatch, profile, record)
 
@@ -149,7 +149,7 @@ def test_runtime_update_legacy_output_above_saved_cap_is_rejected(monkeypatch):
     update.assert_not_called()
 
 
-def test_runtime_update_explicit_output_limit_wins_over_legacy_alias(monkeypatch):
+def test_management_update_explicit_output_limit_wins_over_legacy_alias(monkeypatch):
     # When both fields are sent, the explicit max_output_tokens is the value;
     # the alias only fills the gap when the explicit field is absent.
     profile, record = _saved_outlet_row()

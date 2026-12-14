@@ -36,8 +36,9 @@ async def check_management_coordinator(
         attempt=1,
         source=source,
         filename="coordinated.txt",
+        native_documents=True,
         parser_version="v2",
-        embedding_model={"model_id": 2, "revision": "model-v1"},
+        embedding_model={"model_id": 2, "revision": "2026-12-14T10:00:00"},
     )
     with engine.begin() as connection:
         connection.execute(
@@ -73,9 +74,6 @@ async def check_management_coordinator(
             self.uploads = 0
             self.inspect_ids = []
             self.discovered = asyncio.Event()
-
-        async def get_model(self, *args, **kwargs):
-            return await api.get_model(*args, **kwargs)
 
         async def upload_knowledge_file(self, payload, **kwargs):
             self.uploads += 1
@@ -198,9 +196,9 @@ async def check_management_coordinator(
         sum(
             count
             for path, count in calls.items()
-            if path.endswith(ModelOperation.GET.value)
+            if path.endswith((ModelOperation.GET.value, ModelOperation.LIST.value))
         )
-        == 2
+        == 0
     )
     assert (
         sum(

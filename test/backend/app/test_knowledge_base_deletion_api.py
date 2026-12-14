@@ -109,7 +109,7 @@ async def test_tampered_body_never_reaches_either_service(setup, reverse):
 ])
 async def test_each_operation_has_total_deadline_and_one_closed_client(monkeypatch, method, payload):
     monkeypatch.setattr(environment, 'JWT_SECRET', 'synthetic-base-timeout-secret')
-    monkeypatch.setattr('infrastructure.agentos_client._KNOWLEDGE_DEADLINE_SECONDS', .05)
+    monkeypatch.setattr('nexent_agentos.client._KNOWLEDGE_DEADLINE_SECONDS', .05)
     clients, calls, cancelled = [], [], []
 
     async def hanging(request):

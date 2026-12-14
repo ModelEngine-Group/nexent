@@ -3,6 +3,10 @@
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional
 
+from nexent_agentos.settings import (
+    AgentToolParamsRequest as AgentToolParamsRequest,
+    ToolParamsRequest as ToolParamsRequest,
+)
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -15,22 +19,8 @@ class McpBatchDeleteRequest(BaseModel):
     items: list[McpDeleteTarget] = Field(min_length=1, max_length=100)
 
 
-class AgentToolParamsRequest(BaseModel):
-    """Request-scoped tool parameter overrides for a single agent."""
-
-    tools: Dict[str, Dict[str, Any]] = Field(
-        default_factory=dict,
-        description="Mapping from tool identifier to request-scoped override params",
-    )
 
 
-class ToolParamsRequest(BaseModel):
-    """Request-scoped tool parameter overrides for main and managed agents."""
-
-    agents: Dict[str, AgentToolParamsRequest] = Field(
-        default_factory=dict,
-        description="Mapping from agent identifier to tool parameter overrides",
-    )
 
 
 class ToolInstanceInfoRequest(BaseModel):

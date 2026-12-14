@@ -18,7 +18,7 @@ from nexent.core.models.ali_tts_model import AliTTSConfig, AliTTSModel
 
 from contracts.constants.constants import TEST_VOICE_PATH, TEST_PCM_PATH
 from contracts.errors.exceptions import VoiceServiceException, STTConnectionException, TTSConnectionException
-from infrastructure.rdb.model_records import get_model_records
+from infrastructure.rdb.execution_models import get_model_records
 from infrastructure.rdb.model_bindings import get_bound_model
 
 logger = logging.getLogger("voice_service")

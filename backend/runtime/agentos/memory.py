@@ -39,7 +39,7 @@ from infrastructure.rdb.memory_store import (
     write_agent_memory,
 )
 from infrastructure.rdb.model_invocation import read_invocation_model
-from infrastructure.rdb.model_records import get_model_by_model_id
+from infrastructure.rdb.execution_models import get_model_by_model_id
 from infrastructure.vdb.client import create_elasticsearch_core
 from infrastructure.vdb.memory_index import MemoryIndexService
 

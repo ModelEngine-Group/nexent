@@ -28,6 +28,7 @@ RUN --mount=type=cache,id=nexent-ops-apt-cache-${TARGETARCH},target=/var/cache/a
         postgresql-client procps redis-tools unzip
 
 COPY backend/contracts /opt/backend/contracts
+COPY backend/nexent_agentos /opt/backend/nexent_agentos
 COPY backend/gateway/identity /opt/backend/gateway/identity
 COPY backend/ops /opt/backend/ops
 COPY backend/permissions /opt/backend/permissions

@@ -10,7 +10,7 @@ from infrastructure.agent_model_config import model_record_revision
 from infrastructure.knowledge_search import knowledge_search_revision
 from infrastructure.rdb.knowledge_search_records import read_knowledge_search_actor, read_knowledge_search_records
 from infrastructure.rdb.model_bindings import find_named_rerank_record, get_bound_model
-from infrastructure.rdb.model_records import get_model_by_model_id
+from infrastructure.rdb.execution_models import get_model_by_model_id
 from permissions.dac import resolve_knowledge_permissions
 
 logger = logging.getLogger(__name__)

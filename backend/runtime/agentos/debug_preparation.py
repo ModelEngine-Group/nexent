@@ -50,7 +50,7 @@ from infrastructure.agent_model_config import validate_selected_record
 from infrastructure.agent_output.agentos_events import debug_preparation_events
 from infrastructure.agent_snapshot_input import build_evaluation_input
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.rdb.model_records import (
+from infrastructure.rdb.execution_models import (
     get_model_by_model_id,
     get_resolved_model_record,
 )
