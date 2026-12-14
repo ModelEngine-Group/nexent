@@ -135,7 +135,7 @@ def conversation_history_turn_key():
     """Group even user and odd assistant positions and preserve unpositioned legacy rows."""
     return func.coalesce(
         cast(ConversationMessage.message_index.op(">>")(literal_column("1")), BigInteger),
-        literal_column("2147483648::bigint") + ConversationMessage.message_id,
+        cast(literal_column("2147483648"), BigInteger) + ConversationMessage.message_id,
     )
 
 
