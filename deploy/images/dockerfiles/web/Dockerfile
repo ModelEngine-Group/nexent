@@ -27,6 +27,7 @@ COPY --from=builder /web-metadata /etc/nexent-web/build
 COPY deploy/images/dockerfiles/web/site.conf.template /etc/nexent-web/
 COPY deploy/images/dockerfiles/web/configure.sh /docker-entrypoint.d/40-nexent-web.sh
 COPY deploy/images/dockerfiles/web/rotate-logs.sh /usr/local/bin/nexent-web-logrotate
+COPY deploy/images/dockerfiles/web/refresh-upstreams.sh /usr/local/bin/nexent-web-refresh-upstreams
 COPY VERSION /etc/nexent-web/version
 # Reuse the complete Nginx filesystem without inheriting the image's EXPOSE 80.
 FROM scratch
