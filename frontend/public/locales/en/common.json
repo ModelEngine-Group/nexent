@@ -8790,5 +8790,21 @@
   "tenantResources.groups.cascadeDeleteImpact": "The child groups of \"{{name}}\" ({{descendants}} in total) will be deleted as well, and {{members}} member bindings in these groups will be unbound.",
   "tenantResources.groups.cascadeMemberCountHint": "Member bindings are counted per membership: a user who joined several groups contributes one binding per group.",
   "tenantResources.groups.cascadeConfirmCheckbox": "I understand this will also delete {{descendants}} child groups and unbind {{members}} member bindings",
-  "tenantResources.groups.cascadeDelete": "Cascade delete"
+  "tenantResources.groups.cascadeDelete": "Cascade delete",
+  "tenantResources.groups.cascadeImpactCaption": "This group is not empty and cannot be deleted directly. A cascade delete will also include:",
+  "tenantResources.groups.cascadeImpactChildrenLabel": "Child groups",
+  "tenantResources.groups.cascadeImpactChildrenCount_one": "{{count}} group",
+  "tenantResources.groups.cascadeImpactChildrenCount_other": "{{count}} groups",
+  "tenantResources.groups.cascadeImpactChildrenMore": " and {{count}} more",
+  "tenantResources.groups.cascadeImpactMembersLabel": "Member bindings",
+  "tenantResources.groups.cascadeImpactMembersCount_one": "{{count}} binding",
+  "tenantResources.groups.cascadeImpactMembersCount_other": "{{count}} bindings",
+  "tenantResources.groups.cascadeImpactMembersMore": " and {{count}} more",
+  "tenantResources.groups.cascadeImpactDirectMembers": " (members of this group)",
+  "tenantResources.groups.cascadeImpactUnavailable": "The server reports that this group still has child groups or members, which the current list does not show. Refresh the list and try again.",
+  "tenantResources.groups.cascadeConfirmCheckboxChildrenOnly_one": "I understand {{count}} child group will be deleted as well",
+  "tenantResources.groups.cascadeConfirmCheckboxChildrenOnly_other": "I understand {{count}} child groups will be deleted as well",
+  "tenantResources.groups.cascadeConfirmCheckboxMembersOnly_one": "I understand {{count}} member binding will be unbound",
+  "tenantResources.groups.cascadeConfirmCheckboxMembersOnly_other": "I understand {{count}} member bindings will be unbound",
+  "tenantResources.groups.cascadeConfirmCheckboxGeneric": "I understand this group and its child groups will be deleted and the related member bindings unbound"
 }
