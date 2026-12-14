@@ -1,0 +1,19 @@
+schema_version: '1.0'
+case_id: GROUP-TREE-API-D3-003
+implementations:
+- framework: pytest
+  file: test_move_integration.py
+  selector: test_move_updates_subtree_paths_in_database
+timeout_seconds: 180
+acceptance_bindings:
+  AC-01: [test_move_updates_subtree_paths_in_database]
+  AC-02: [test_move_updates_subtree_paths_in_database]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained. UUID-named disposable groups are created through the real API and released in
+  reverse order via the real delete endpoint plus a scoped soft-delete sweep; DB path assertions read
+  the deployed PostgreSQL container discovered by shared.postgres. Blocked because the deployed
+  stack/PostgreSQL is unavailable and the 021 hierarchy migration is missing.

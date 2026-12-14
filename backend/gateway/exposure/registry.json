@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-737-rows",
+  "revision": "generated-743-rows",
   "routes": [
     {
       "method": "GET",
@@ -2765,6 +2765,28 @@
     },
     {
       "method": "POST",
+      "path": "/api/groups/batch/delete",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-5c9091f1dc6a83d5",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/groups/batch/parent",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-eface6816ec7e9a9",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/groups/list",
       "transport": "http",
       "target": "management",
@@ -2803,6 +2825,17 @@
       "target": "management",
       "source": "backend/management/api/identity/group.py",
       "route_id": "route-e48f60a26b7e2998",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/groups/tree",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-773571124d402ee1",
       "credential_kinds": [
         "session"
       ]
@@ -2874,12 +2907,34 @@
       ]
     },
     {
+      "method": "POST",
+      "path": "/api/groups/{group_id}/members/batch/delete",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-8230c52dbd028f34",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "DELETE",
       "path": "/api/groups/{group_id}/members/{user_id}",
       "transport": "http",
       "target": "management",
       "source": "backend/management/api/identity/group.py",
       "route_id": "route-b12c132bcb7c4d97",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/groups/{group_id}/parent",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-645030d83e0f7ce4",
       "credential_kinds": [
         "session"
       ]
@@ -7437,6 +7492,18 @@
       "credential_kinds": [
         "anonymous",
         "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound_gates.knowledge.nb_download_knowledge_base_image",
+      "route_id": "route-5cde8ff49a551bae",
+      "capability_id": "knowledge.image.download",
+      "credential_kinds": [
+        "api_key"
       ]
     },
     {
