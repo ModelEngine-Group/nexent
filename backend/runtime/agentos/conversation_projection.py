@@ -44,7 +44,7 @@ async def project_conversation(reference: AgentRunReference, actor: ServicePrinc
             if saved is not None:
                 return saved
     except (AdmissionScopeError, HTTPException, RuntimeServiceUnavailableError, RuntimeUpstreamError,
-            SQLAlchemyError, ThreadCapacityExceeded, ThreadQueueTimedOut, ValueError) as exc:
+            SQLAlchemyError, ValueError) as exc:
         logger.warning("Deferred terminal conversation projection run_id=%s error=%s", reference.run_id, type(exc).__name__)
         return False
     return True
