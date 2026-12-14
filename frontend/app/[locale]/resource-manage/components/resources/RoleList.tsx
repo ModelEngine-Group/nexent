@@ -58,6 +58,8 @@ import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { useGroupTree } from "@/hooks/group/useGroupTree";
 import { buildDisplayNameMap } from "@/hooks/group/groupDisplay";
 import { roleLabelKey } from "@/lib/roles";
+import { getManagementTabs, getRepositoryTabAccess } from "@/lib/resourceTabs";
+import { isTenantAdmin } from "@/lib/roles";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 
 interface RoleListProps {
@@ -189,7 +191,8 @@ export default function RoleList({
   const queryClient = useQueryClient();
   const { t, i18n } = useTranslation();
   const { message, modal } = App.useApp();
-  const { enableAidpKnowledge } = useDeployment();
+  const { enableAidpKnowledge, enableInvitation, isSpeedMode } =
+    useDeployment();
   const isEn = i18n.language === "en";
 
   const [roles, setRoles] = useState<RoleSummary[]>([]);
@@ -1395,6 +1398,27 @@ export default function RoleList({
     0
   );
 
+  const previewTabs = (page: PermissionPage) => {
+    const can = (code: string) => draftPermissions.has(code);
+    if (page.key === "resource") {
+      // Preview the role in its own tenant, independently of the current editor.
+      return getManagementTabs(can, {
+        enableAidpKnowledge,
+        enableInvitation,
+        isSpeedMode,
+        tenantAdmin: !!detail?.is_builtin && isTenantAdmin(detail.role_id),
+        ownTenant: true,
+      }).map(({ key, label }) => ({ key, label: t(label) }));
+    }
+    if (page.key === "repository") {
+      return getRepositoryTabAccess(can).availableTabs.map((key) => ({
+        key,
+        label: t(`resourceCenter.tab.${key}`),
+      }));
+    }
+    return null;
+  };
+
   const hiddenMenus = displayCatalog.filter(
     (pageDef) =>
       !pageDef.fixed &&
@@ -1690,25 +1714,47 @@ export default function RoleList({
                   ))}
                   {displayCatalog
                     .filter((pageDef) => menuEnabled(pageDef))
-                    .map((pageDef) => (
-                      <div
-                        key={pageDef.key}
-                        className="group flex items-center justify-between gap-2.5 px-3.5 py-2 text-sm text-[#262626]"
-                      >
-                        <span>{isEn ? pageDef.name_en : pageDef.name_zh}</span>
-                        {editable && !pageDef.fixed && (
-                          <button
-                            type="button"
-                            aria-label={t("tenantResources.roles.hideMenu")}
-                            title={t("tenantResources.roles.hideMenu")}
-                            className="text-[#bfbfbf] transition-colors hover:text-[#595959]"
-                            onClick={() => toggleMenu(pageDef, false)}
-                          >
-                            <X className="h-[14px] w-[14px]" />
-                          </button>
-                        )}
-                      </div>
-                    ))}
+                    .map((pageDef) => {
+                      const tabs = previewTabs(pageDef);
+                      const name = isEn ? pageDef.name_en : pageDef.name_zh;
+                      return (
+                        <div
+                          key={pageDef.key}
+                          className="px-3.5 py-2 text-sm text-[#262626]"
+                        >
+                          <div className="flex items-center justify-between gap-2.5">
+                            <span>{name}</span>
+                            {editable && !pageDef.fixed && (
+                              <button
+                                type="button"
+                                aria-label={t("tenantResources.roles.hideMenu")}
+                                title={t("tenantResources.roles.hideMenu")}
+                                className="text-[#bfbfbf] transition-colors hover:text-[#595959]"
+                                onClick={() => toggleMenu(pageDef, false)}
+                              >
+                                <X className="h-[14px] w-[14px]" />
+                              </button>
+                            )}
+                          </div>
+                          {tabs && (
+                            <ul
+                              aria-label={name}
+                              className="ml-1.5 mt-1.5 space-y-1.5 border-l border-[#e5e7eb] pl-3 text-[13px] leading-5 text-[#595959]"
+                            >
+                              {tabs.length ? (
+                                tabs.map((tab) => (
+                                  <li key={tab.key}>{tab.label}</li>
+                                ))
+                              ) : (
+                                <li className="text-[#8c8c8c]">
+                                  {t("tenantResources.tabs.noPermission")}
+                                </li>
+                              )}
+                            </ul>
+                          )}
+                        </div>
+                      );
+                    })}
                   {editable && hiddenMenus.length > 0 && (
                     <div className="mt-1 border-t border-[#f0f0f0] px-3.5 pb-1 pt-2">
                       <div className="mb-1 text-xs text-[#8c8c8c]">

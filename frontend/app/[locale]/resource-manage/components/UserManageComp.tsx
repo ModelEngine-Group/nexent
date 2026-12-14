@@ -2,7 +2,13 @@
 "use client";
 
 import { ResourceDenylistPanel } from "@/components/resource-picker/ResourceDenylistPanel";
-import { effectiveRoles, isOperationsOnly, isSuperAdmin as isSuperAdminRole, isTenantAdmin, roleLabelKey } from "@/lib/roles";
+import {
+  effectiveRoles,
+  isOperationsOnly,
+  isSuperAdmin as isSuperAdminRole,
+  isTenantAdmin,
+  roleLabelKey,
+} from "@/lib/roles";
 
 import { UserIdentity } from "@/components/auth/UserIdentity";
 import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
@@ -71,6 +77,7 @@ import AgentList from "./resources/AgentList";
 import TenantMemorySettingsTab from "./resources/TenantMemorySettingsTab";
 import McpList from "./resources/McpList";
 import SkillList from "./resources/SkillList";
+import { getManagementTabs } from "@/lib/resourceTabs";
 import RoleList from "./resources/RoleList";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
@@ -375,7 +382,10 @@ export function TenantList({
         try {
           await onTenantsRefetch();
         } catch (refreshError) {
-          console.error("Failed to refresh tenant list after update:", refreshError);
+          console.error(
+            "Failed to refresh tenant list after update:",
+            refreshError
+          );
           message.warning(t("tenantResources.tenants.refreshFailed"));
         }
         message.success(t("tenantResources.tenants.updated"));
@@ -397,7 +407,10 @@ export function TenantList({
         try {
           await onTenantsRefetch();
         } catch (refreshError) {
-          console.error("Failed to refresh tenant list after create:", refreshError);
+          console.error(
+            "Failed to refresh tenant list after create:",
+            refreshError
+          );
           message.warning(t("tenantResources.tenants.refreshFailed"));
         }
         onSelect(newTenant.tenant_id);
@@ -1128,7 +1141,8 @@ export default function UserManageComp() {
   const { t } = useTranslation("common");
   const { message } = App.useApp();
   const { user, permissions } = useAuthorizationContext();
-  const { isSpeedMode, enableAidpKnowledge, enableInvitation } = useDeployment();
+  const { isSpeedMode, enableAidpKnowledge, enableInvitation } =
+    useDeployment();
   const params = useParams();
   const locale = (params as { locale?: string })?.locale || "en";
 
@@ -1282,171 +1296,76 @@ export default function UserManageComp() {
     }
   };
 
-  // Tabs follow the permission points; roles and configuration stay reserved
-  // to administrators, and a user without any visible tab sees an empty state.
-  const tabItems = [
-    ...(can("user:view")
-      ? [
-          {
-            key: "users",
-            label: t("tenantResources.tabs.users") || "Users",
-            children: (
-              <UserList
-                tenantId={tenantId}
-                readOnly={readOnly}
-                refreshKey={userListRefreshKey}
-              />
-            ),
-          },
-        ]
-      : []),
-    ...(can("group:view")
-      ? [
-          {
-            key: "groups",
-            label: t("tenantResources.tabs.groups") || "Groups",
-            children: (
-              <GroupList
-                tenantId={tenantId}
-                readOnly={readOnly}
-                refreshKey={groupRefreshKey}
-              />
-            ),
-          },
-        ]
-      : []),
-    ...(isTenantAdmin(user) || isSpeedMode
-      ? [
-          {
-            key: "roles",
-            label: t("tenantResources.tabs.roles") || "Roles",
-            children: tenantId ? (
-              <RoleList
-                tenantId={tenantId}
-                readOnly={readOnly}
-                onRolesChanged={() => {
-                  setUserListRefreshKey((prev) => prev + 1);
-                  setInvitationListRefreshKey((prev) => prev + 1);
-                }}
-              />
-            ) : null,
-          },
-        ]
-      : []),
-    ...(can("model:view")
-      ? [
-          {
-            key: "models",
-            label: t("tenantResources.tabs.models") || "Models",
-            children: <ModelList tenantId={tenantId} readOnly={readOnly} />,
-          },
-        ]
-      : []),
-    // When AIDP knowledge is enabled, the knowledge tab is managed via the
-    // unified `/knowledges` entry and must not appear here.
-    ...(!enableAidpKnowledge && can("kb:view")
-      ? [
-          {
-            key: "knowledge",
-            label: t("tenantResources.tabs.knowledge") || "Knowledge Base",
-            children: <KnowledgeList tenantId={tenantId} readOnly={readOnly} />,
-          },
-        ]
-      : []),
-    ...(can("agent:view")
-      ? [
-          {
-            key: "agents",
-            label: t("tenantResources.tabs.agents") || "Agents",
-            children: <AgentList tenantId={tenantId} readOnly={readOnly} />,
-          },
-        ]
-      : []),
-    ...(tenantId === user?.tenantId && isTenantAdmin(user)
-      ? [
-          {
-            key: "resource-configuration",
-            label: t("resourceDenylist.configurationTab"),
-            children: (
-              <ResourceDenylistPanel
-                key={tenantId}
-                scope="tenant"
-                tenantId={tenantId}
-              />
-            ),
-          },
-        ]
-      : []),
-    ...(tenantId === user?.tenantId && can("mem.tenant:view")
-      ? [
-          {
-            key: "memory",
-            label: t("tenantResources.tabs.memory"),
-            children: (
-              <TenantMemorySettingsTab userId={user.id} tenantId={tenantId} />
-            ),
-          },
-        ]
-      : []),
-    ...(can("mcp:view") || can("mcp_market:view")
-      ? [
-          {
-            key: "mcp",
-            label: t("tenantResources.tabs.mcp") || "MCP",
-            className: "h-full",
-            children: <McpList tenantId={tenantId} readOnly={readOnly} />,
-          },
-        ]
-      : []),
-    ...(can("skill:view") || can("skill_market:view")
-      ? [
-          {
-            key: "skills",
-            label: "Skills",
-            children: <SkillList tenantId={tenantId} readOnly={readOnly} />,
-          },
-        ]
-      : []),
-    ...(can("tag_library:view")
-      ? [
-          {
-            key: "tags",
-            label: t("tenantResources.tabs.tags"),
-            children: tenantId ? <TagList tenantId={tenantId} /> : null,
-          },
-        ]
-      : []),
-    ...(enableInvitation && can("tenant.invite:view")
-      ? [
-          {
-            key: "invitations",
-            label: t("tenantResources.invitation.tab") || "Invitations",
-            children: (
-              <InvitationList
-                tenantId={tenantId}
-                readOnly={readOnly}
-                refreshKey={invitationListRefreshKey}
-              />
-            ),
-          },
-        ]
-      : []),
-    ...(can("api_key:view")
-      ? [
-          {
-            key: "apiKeys",
-            label: t("tenantResources.tabs.apiKeys") || "API Key",
-            children: (
-              <ApiKeyList
-                key={tenantId}
-                tenantId={tenantId}
-                readOnly={readOnly || tenantId !== user?.tenantId}
-              />
-            ),
-          },
-        ]
-      : []),
-  ];
+  const tabContent = {
+    users: (
+      <UserList
+        tenantId={tenantId}
+        readOnly={readOnly}
+        refreshKey={userListRefreshKey}
+      />
+    ),
+    groups: (
+      <GroupList
+        tenantId={tenantId}
+        readOnly={readOnly}
+        refreshKey={groupRefreshKey}
+      />
+    ),
+    roles: tenantId ? (
+      <RoleList
+        tenantId={tenantId}
+        readOnly={readOnly}
+        onRolesChanged={() => {
+          setUserListRefreshKey((prev) => prev + 1);
+          setInvitationListRefreshKey((prev) => prev + 1);
+        }}
+      />
+    ) : null,
+    models: <ModelList tenantId={tenantId} readOnly={readOnly} />,
+    knowledge: <KnowledgeList tenantId={tenantId} readOnly={readOnly} />,
+    agents: <AgentList tenantId={tenantId} readOnly={readOnly} />,
+    "resource-configuration": tenantId ? (
+      <ResourceDenylistPanel
+        key={tenantId}
+        scope="tenant"
+        tenantId={tenantId}
+      />
+    ) : null,
+    memory:
+      user && tenantId ? (
+        <TenantMemorySettingsTab userId={user.id} tenantId={tenantId} />
+      ) : null,
+    mcp: <McpList tenantId={tenantId} readOnly={readOnly} />,
+    skills: <SkillList tenantId={tenantId} readOnly={readOnly} />,
+    tags: tenantId ? <TagList tenantId={tenantId} /> : null,
+    invitations: (
+      <InvitationList
+        tenantId={tenantId}
+        readOnly={readOnly}
+        refreshKey={invitationListRefreshKey}
+      />
+    ),
+    apiKeys: (
+      <ApiKeyList
+        key={tenantId}
+        tenantId={tenantId}
+        readOnly={readOnly || tenantId !== user?.tenantId}
+      />
+    ),
+  };
+
+  const tabItems = getManagementTabs(can, {
+    enableAidpKnowledge,
+    enableInvitation,
+    isSpeedMode,
+    tenantAdmin: isTenantAdmin(user),
+    ownTenant: tenantId === user?.tenantId,
+  }).map(({ key, label }) => ({
+    key,
+    label: t(label),
+    className: key === "mcp" ? "h-full" : undefined,
+    children: tabContent[key],
+  }));
 
   return (
     <div className="flex flex-col gap-6 w-full h-full px-4 py-8 sm:px-6 sm:py-10 xl:px-16">
@@ -1471,43 +1390,43 @@ export default function UserManageComp() {
       <div className="flex-1 min-h-0 h-full">
         <div className="flex h-full gap-6">
           {isSuperAdmin && (
-              <Col
-                className="flex h-full shrink-0 flex-col"
-                style={{ width: 300 }}
-              >
-                <div className="h-full">
-                  <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md shadow-sm p-3 h-full">
-                    <TenantList
-                      selected={tenantId}
-                      onSelect={(id) => {
-                        setTenantId(id);
-                      }}
-                      tenants={tenantData?.data || []}
-                      total={tenantData?.total}
-                      page={tenantData?.page}
-                      pageSize={tenantData?.page_size}
-                      totalPages={tenantData?.total_pages}
-                      onPageChange={handlePageChange}
-                      onTenantsRefetch={async () => {
-                        setCurrentPage(1);
-                        // Reject on refresh failure (TanStack keeps errors in
-                        // the result by default) so the delete/update flows
-                        // can surface the dedicated refresh-failure feedback.
-                        return refetchTenants({ throwOnError: true });
-                      }}
-                      loading={tenantsLoading}
-                      t={t}
-                      onUserListRefresh={() =>
-                        setUserListRefreshKey((prev) => prev + 1)
-                      }
-                      onInvitationListRefresh={() =>
-                        setInvitationListRefreshKey((prev) => prev + 1)
-                      }
-                      locale={locale}
-                    />
-                  </div>
+            <Col
+              className="flex h-full shrink-0 flex-col"
+              style={{ width: 300 }}
+            >
+              <div className="h-full">
+                <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md shadow-sm p-3 h-full">
+                  <TenantList
+                    selected={tenantId}
+                    onSelect={(id) => {
+                      setTenantId(id);
+                    }}
+                    tenants={tenantData?.data || []}
+                    total={tenantData?.total}
+                    page={tenantData?.page}
+                    pageSize={tenantData?.page_size}
+                    totalPages={tenantData?.total_pages}
+                    onPageChange={handlePageChange}
+                    onTenantsRefetch={async () => {
+                      setCurrentPage(1);
+                      // Reject on refresh failure (TanStack keeps errors in
+                      // the result by default) so the delete/update flows
+                      // can surface the dedicated refresh-failure feedback.
+                      return refetchTenants({ throwOnError: true });
+                    }}
+                    loading={tenantsLoading}
+                    t={t}
+                    onUserListRefresh={() =>
+                      setUserListRefreshKey((prev) => prev + 1)
+                    }
+                    onInvitationListRefresh={() =>
+                      setInvitationListRefreshKey((prev) => prev + 1)
+                    }
+                    locale={locale}
+                  />
                 </div>
-              </Col>
+              </div>
+            </Col>
           )}
           <Col className="min-w-0 min-h-0 flex-1 flex flex-col">
             <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md shadow-sm h-full flex flex-col gap-4 overflow-hidden p-4 px-8">
