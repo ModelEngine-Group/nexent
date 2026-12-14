@@ -12,6 +12,7 @@ export interface User {
   roles?: string[];
   role_names?: Record<string, string>;
   group_names?: string[];
+  group_ids?: number[];
   email?: string;
   tenant_id?: string;
   created_at?: string;

@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import Path, Request
-from pydantic import AfterValidator, StringConstraints
+from pydantic import AfterValidator, FiniteFloat, Strict, StrictInt, StringConstraints
 
 from ext_components.aidp.apps.aidp_mgmt_common import _auth
 from contracts.errors.codes import ErrorCode
@@ -94,13 +94,15 @@ MetadataValue = (
         StringConstraints(max_length=256),
         AfterValidator(_utf8_max_bytes(256)),
     ]
+    | StrictInt
+    | Annotated[FiniteFloat, Strict()]
     | None
 )
 
 
 def _validate_metadata_json(
-    value: dict[str, str | None],
-) -> dict[str, str | None]:
+    value: dict[str, str | int | float | None],
+) -> dict[str, str | int | float | None]:
     if not value:
         raise ValueError("metadata_json must not be empty")
     if len(value) > 20:

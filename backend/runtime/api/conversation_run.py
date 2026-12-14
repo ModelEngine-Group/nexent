@@ -31,6 +31,8 @@ from contracts.errors.exceptions import (
 from backend.http.server.request_context import ConversationRunRoute, get_request_id
 from gateway.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
+from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
+from runtime.agentos.capacity import runtime_capacity_response
 from runtime.agentos.conversation_ingress import (
     open_conversation,
     open_debug_conversation,
@@ -108,6 +110,8 @@ async def run_conversation(
         if is_first_key(idempotency_key):
             return await open_first_conversation(payload, agent_request, actor)
         return await open_conversation(payload, actor)
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+        return runtime_capacity_response(exc)
     except AgentNotFoundError as exc:
         return JSONResponse(status_code=404, content=domain_error_body(exc, get_request_id(request)))
     except ForbiddenError as exc:

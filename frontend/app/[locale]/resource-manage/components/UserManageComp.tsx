@@ -1141,7 +1141,9 @@ export default function UserManageComp() {
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Get paginated tenant data from API
+  // The active tab and a counter that the Groups tab re-reads its data on.
+  const [activeTab, setActiveTab] = useState("users");
+  const [groupRefreshKey, setGroupRefreshKey] = useState(0);
   const {
     data: tenantData,
     isLoading: tenantsLoading,
@@ -1303,7 +1305,13 @@ export default function UserManageComp() {
           {
             key: "groups",
             label: t("tenantResources.tabs.groups") || "Groups",
-            children: <GroupList tenantId={tenantId} readOnly={readOnly} />,
+            children: (
+              <GroupList
+                tenantId={tenantId}
+                readOnly={readOnly}
+                refreshKey={groupRefreshKey}
+              />
+            ),
           },
         ]
       : []),
@@ -1539,7 +1547,19 @@ export default function UserManageComp() {
                 <div className="flex h-full w-full">
                   {tenantId && tabItems.length > 0 ? (
                     <Tabs
-                      defaultActiveKey="users"
+                      activeKey={
+                        tabItems.some((item) => item.key === activeTab)
+                          ? activeTab
+                          : tabItems[0].key
+                      }
+                      // Users are added, removed and moved between groups on
+                      // the Users tab. Each return to the Groups tab re-reads
+                      // the tree and the member lists so they show those changes.
+                      onChange={(key) => {
+                        setActiveTab(key);
+                        if (key === "groups")
+                          setGroupRefreshKey((prev) => prev + 1);
+                      }}
                       className="h-full flex flex-col tenant-resource-tabs w-full overflow-hidden"
                       items={tabItems}
                     />
@@ -1575,10 +1595,6 @@ export default function UserManageComp() {
 <style>{`
   .tenant-resource-tabs .ant-tabs-content {
     width: 100%;
-    max-width: 100%;
-    overflow: hidden;
-  }
-  .tenant-resource-tabs .ant-tabs-tabpane {
     max-width: 100%;
     overflow: hidden;
   }

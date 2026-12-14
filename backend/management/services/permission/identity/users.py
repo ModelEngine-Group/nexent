@@ -8,13 +8,13 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from contracts.errors.exceptions import ForbiddenError, NotFoundException
-from contracts.roles import CUSTOM_ROLE_PATTERN, primary_role, roles_from_record
-from management.db.identity.custom_role import role_names_for
+from contracts.roles import primary_role, roles_from_record
 from permissions.rbac import has_permission
 from permissions.roles import is_super_admin, is_tenant_admin
 from management.db.conversation.repository import soft_delete_all_conversations_by_user
 from management.db.identity.account import delete_account
 from management.db.identity.group import (
+    query_group_ids_by_users,
     query_groups_by_users,
     remove_user_from_all_groups,
 )
@@ -33,7 +33,7 @@ from management.db.knowledge_base.repository import (
 from management.db.memory.config import soft_delete_all_configs_by_user_id
 from management.services.knowledge_base import management as knowledge_management
 from management.services.knowledge_base.common import get_vector_db_core
-from management.services.permission.identity.display import enrich_cas_usernames
+from management.services.permission.identity.display import enrich_cas_usernames, enrich_role_names
 from management.services.permission.identity.roles import replace_roles
 
 logger = logging.getLogger(__name__)
@@ -73,9 +73,12 @@ def get_users(tenant_id: str, page: Optional[int] = 1, page_size: Optional[int] 
     else:
         result = get_users_by_tenant_id(tenant_id, page, page_size, sort_by, sort_order)
 
-    # Batch fetch group names for all users in a single query
+    # Batch fetch group names and IDs for all users in one query each.
+    # group_ids lets consumers resolve memberships unambiguously when group
+    # names repeat under different parents; group_names stays for compatibility.
     tenant_user_ids = [r["user_id"] for r in result["users"]]
     user_group_map = query_groups_by_users(tenant_user_ids)
+    user_group_id_map = query_group_ids_by_users(tenant_user_ids)
 
     users = [
         {
@@ -85,15 +88,12 @@ def get_users(tenant_id: str, page: Optional[int] = 1, page_size: Optional[int] 
             "roles": list(roles_from_record(r)),
             "tenant_id": r["tenant_id"],
             "group_names": user_group_map.get(r["user_id"], []),
+            "group_ids": user_group_id_map.get(r["user_id"], []),
         }
         for r in result["users"]
     ]
 
-    custom_ids = {code for user in users for code in user["roles"] if CUSTOM_ROLE_PATTERN.fullmatch(code)}
-    if custom_ids:
-        names = role_names_for(sorted(custom_ids))
-        for user in users:
-            user["role_names"] = {code: names[code] for code in user["roles"] if code in names}
+    enrich_role_names(users)
     enrich_cas_usernames(users, {"cas_username": "id"})
 
     # Calculate pagination info only if pagination is used

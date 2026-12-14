@@ -27,6 +27,15 @@ export function roleDisplayName(
   return roleNames?.[role] ?? role;
 }
 
+export function localizedRoleLabel(
+  role: string,
+  names: Record<string, string> | undefined,
+  translate: (key: string) => string
+): string {
+  const key = roleLabelKey(role);
+  return key ? translate(key) : (names?.[role] ?? role);
+}
+
 type RoleInput =
   Pick<User, "role" | "roles"> | readonly string[] | string | null | undefined;
 
