@@ -21,12 +21,13 @@ from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
 from contracts.constants.environment import (
     APP_VERSION, NEXENT_RECOVERY_MODE, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS, RUNTIME_CANCEL_POLL_INTERVAL_SECONDS,
 )
-from contracts.errors.exceptions import RuntimeQueueTimeoutError, sampling_configuration_error_payload
+from contracts.errors.exceptions import sampling_configuration_error_payload
 from infrastructure.redis.run_state import runtime_state_service
 from nexent.core.concurrency import ManagedTaskSpec, ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context
 from runtime.adapters.nexent.runner import DeferredAgentRun, agent_run
 from backend.http.server.agentos_lifecycle import run_until_disconnect
+from runtime.agentos.capacity import runtime_capacity_response
 from runtime.agentos.debug import debug_owner
 from runtime.agentos.prepared_evaluation import discard_prepared_workspace, load_prepared_run, prepare_run_snapshot
 from runtime.agentos.prepared_agent_creator import prepare_agent_creator_run
@@ -304,14 +305,8 @@ async def open_ephemeral_run(request, payload, actor, *, watch_disconnect: bool 
     try:
         execution = _open_ephemeral(payload, actor)
         return await run_until_disconnect(request, execution) if watch_disconnect else await execution
-    except ThreadQueueTimedOut as exc:
-        return JSONResponse({
-            "code": "RUNTIME_QUEUE_TIMEOUT", "message": "Agent runtime queue wait timed out.", "retryable": True,
-        }, status_code=429, headers={"Retry-After": str(RuntimeQueueTimeoutError(exc.timeout_seconds).retry_after_seconds)})
-    except (ThreadCapacityExceeded, AgentRunConcurrencyExceededError):
-        return JSONResponse({
-            "code": "RUNTIME_CAPACITY_FULL", "message": "Agent runtime is at capacity.", "retryable": True,
-        }, status_code=429, headers={"Retry-After": "1"})
+    except (ThreadQueueTimedOut, ThreadCapacityExceeded, AgentRunConcurrencyExceededError) as exc:
+        return runtime_capacity_response(exc)
 
 
 def create_ephemeral_run_router() -> APIRouter:

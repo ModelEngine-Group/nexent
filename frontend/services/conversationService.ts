@@ -1603,6 +1603,12 @@ export const conversationService = {
             error.details
           );
         }
+        if (error.code === "THREAD_POOL_CAPACITY_FULL") {
+          throw new ApiError(error.code, translate("chat.threadPoolCapacityFull"), error.details);
+        }
+        if (error.code === "THREAD_POOL_QUEUE_TIMEOUT") {
+          throw new ApiError(error.code, translate("chat.threadPoolQueueTimeout"), error.details);
+        }
         const limitMessage = getConversationResourceLimitMessage(
           error,
           translate

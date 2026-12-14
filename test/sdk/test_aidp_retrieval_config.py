@@ -42,6 +42,9 @@ def test_complete_payload_filters_channels(method):
 
     # Default caps are omitted from the payload; AIDP fills in its own values.
     default_payload = build_payload(validate_config({"search_method": method, "multi_modal": False}), "query", ["kb"])
+    legacy = validate_config({"search_method": method, "multi_modal": False, "hybrid_top_k": 0, "graph_top_k": 0})
+    assert legacy["hybrid_top_k"] == legacy["graph_top_k"] == 5
+    assert build_payload(legacy, "query", ["kb"]) == default_payload
     if channels & set(CHANNELS[:2]):
         assert "hybrid_top_k" not in default_payload["hybrid_search_config"]
     if "graph_search" in channels:
@@ -68,7 +71,7 @@ def test_fixed_candidates_ignore_null_layers_and_do_not_mutate_input():
 @pytest.mark.parametrize("config,field", [
     ({"top_k":0},"top_k"), ({"top_k":True},"top_k"), ({"top_k":1.5},"top_k"),
     ({"vector_candidates":0},"vector_candidates"), ({"vector_candidates":501},"vector_candidates"),
-    ({"hybrid_top_k":0},"hybrid_top_k"), ({"graph_top_k":0},"graph_top_k"),
+    *[({key: value}, key) for key in ("hybrid_top_k", "graph_top_k") for value in ("0", 0.0, False, -1)],
     ({"hybrid_top_k":101},"hybrid_top_k"), ({"graph_top_k":101},"graph_top_k"),
     ({"full_text_candidates":"7"},"full_text_candidates"), ({"score_threshold":math.nan},"score_threshold"),
     ({"graph_score_threshold":math.inf},"graph_score_threshold"), ({"score_threshold":True},"score_threshold"),

@@ -32,6 +32,7 @@ from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.conversation_admission_state import PreparedTurn, SavedUserTurn
 from infrastructure.rdb.first_conversation_submission import FirstTurnJob
+from nexent.core.concurrency.errors import ThreadCapacityExceeded
 from runtime.agentos import conversation_ingress, conversation_preparation, conversation_projection
 from test.backend.services.model_profile_helpers import canonical_record, legacy_record
 
@@ -263,6 +264,22 @@ async def test_wrong_confirmed_reference_does_not_open_another_stream(services):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["confirm", "replay"])
+async def test_overload_before_opening_sse_returns_429_with_admitted_run_id(services, stage):
+    manager, _, replay = services
+    target = manager.confirm if stage == "confirm" else replay
+    target.side_effect = ThreadCapacityExceeded("control-io", 48, 32)
+
+    response = await conversation_ingress.open_conversation(PAYLOAD, ACTOR)
+
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "1"
+    assert response.headers["x-agentos-run-id"] == REFERENCE.run_id
+    assert json.loads(response.body)["code"] == "THREAD_POOL_CAPACITY_FULL"
+    manager.project.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_rejection_releases_staged_turn_without_subscribing(services, monkeypatch):
     manager, admission, resume = services
     cleanup = AsyncMock()
@@ -360,7 +377,8 @@ async def test_capacity_rejection_preserves_response_when_local_cleanup_is_defer
     assert response.headers["x-agentos-run-id"] == REFERENCE.run_id
     cleanup.assert_awaited_once_with(
         "agentos-reject-prepared-turn", conversation_ingress.reject_unconfirmed_turn,
-        REFERENCE, ACTOR.user_id, ACTOR.tenant_id, lane="control-io", owner="runtime",
+        REFERENCE, ACTOR.user_id, ACTOR.tenant_id, lane="run-finalization", owner="runtime",
+        error_code="THREAD_POOL_CAPACITY_FULL",
     )
     manager.confirm.assert_not_awaited()
     replay.assert_not_awaited()
