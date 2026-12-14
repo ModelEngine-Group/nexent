@@ -39,8 +39,6 @@ def _verify_upgrade(previous_pr):
     def sql(statement):
         return psql(statement).stdout.strip()
 
-    preflight = (repo / "deploy/sql/migrations/v2.9.1_004_review_preflight.sql").read_text(encoding="utf-8")
-    read_only_preflight = "BEGIN READ ONLY;\n" + preflight + "\nCOMMIT;"
     baseline = "a76f24a5e"  # develop immediately before the review migrations.
     created = False
     try:
@@ -59,6 +57,9 @@ def _verify_upgrade(previous_pr):
                     with tarfile.open(saved) as old:
                         for item in old:
                             if item.isfile() and item.name.endswith(".sql"):
+                                # Seed obsolete listings before their cleanup migration has run.
+                                if label == "baseline" and item.name == "migrations/v2.9.0_020_retire_obsolete_skill_listings.sql":
+                                    continue
                                 source = old.extractfile(item)
                                 item.name = label + "/" + item.name
                                 tar.addfile(item, source)
@@ -100,11 +101,15 @@ VALUES ('legacy-mcp','https://example.invalid','url','rsc-upgrade','{outsider}',
         sql(f"""INSERT INTO nexent.notification_t(event_type,resource_type,unique_id,scope,tenant_id,created_by)
         SELECT 'repository_review_pending','mcp_repository',market_id,'TENANT_ADMIN',tenant_id,'{actor}'
         FROM nexent.mcp_market_record_t WHERE mcp_name='legacy-mcp'""")
+        sql(f"""
+INSERT INTO nexent.ag_skill_info_t(skill_id,skill_name,tenant_id,source,created_by,delete_flag)
+VALUES (99,'deleted-skill','rsc-upgrade','repository','{actor}','Y');
+INSERT INTO nexent.ag_skill_repository_t(skill_id,name,skill_info_json,skill_zip_base64,publisher_tenant_id,publisher_user_id,content,status,update_time,delete_flag)
+VALUES (99,'obsolete-pending-skill','{{}}','UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==','rsc-upgrade','{actor}','legacy note','pending_review','2026-01-02 03:04:05','N');
+""")
         baseline_execution = sql("SELECT max(executed_at) FROM nexent.schema_migrations WHERE migration_id LIKE 'v2.9.0_014%'")
 
         def expect_failed_upgrade():
-            preflight_result = psql(read_only_preflight, success=False)
-            assert preflight_result.returncode != 0 and "listing=" in preflight_result.stderr
             assert sql("SELECT to_regclass('nexent.ag_resource_review_t') IS NULL") == "t"
             failed = migrate("target", success=False)
             assert failed.returncode != 0
@@ -131,15 +136,32 @@ VALUES ('legacy-mcp','https://example.invalid','url','rsc-upgrade','{outsider}',
             assert sql(f"SELECT count(*) FROM nexent.ag_resource_review_t WHERE submitted_user_id='{outsider}'") == "3"
             old_ids = sql("SELECT array_agg(review_id ORDER BY review_id) FROM nexent.ag_resource_review_t")
         sql(f"""
-INSERT INTO nexent.ag_skill_info_t(skill_id,skill_name,tenant_id,source,created_by,delete_flag)
-VALUES (99,'deleted-skill','rsc-upgrade','repository','{actor}','Y');
-INSERT INTO nexent.ag_skill_repository_t(skill_id,name,skill_info_json,skill_zip_base64,publisher_tenant_id,publisher_user_id,content,status,update_time,delete_flag)
-VALUES (99,'obsolete-pending-skill','{{}}','UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==','rsc-upgrade','{actor}','legacy note','pending_review','2026-01-02 03:04:05','N');
+INSERT INTO nexent.ag_tenant_agent_t(agent_id,version_no,tenant_id,name,created_by,delete_flag)
+VALUES (1,2,'rsc-upgrade','deleted-agent-version','{actor}','Y');
+INSERT INTO nexent.ag_agent_repository_t(agent_id,version_no,name,agent_info_json,publisher_tenant_id,publisher_user_id,content,status,update_time,delete_flag)
+VALUES (1,2,'deleted-agent-version','{{"agent_id":1,"agent_info":{{}},"mcp_info":[]}}','rsc-upgrade','{actor}','original submission','pending_review','2026-01-02','N');
+INSERT INTO nexent.notification_t(event_type,resource_type,unique_id,scope,tenant_id,created_by)
+SELECT 'repository_review_pending','agent_repository',agent_repository_id,'TENANT_ADMIN',publisher_tenant_id,'{actor}'
+FROM nexent.ag_agent_repository_t WHERE agent_id=1 AND version_no=2;
 """)
-        psql(read_only_preflight)
-        assert sql("SELECT delete_flag FROM nexent.ag_skill_repository_t WHERE skill_id=99") == "N"
+        if not previous_pr:
+            # A source with no deletion record still fails and rolls back the retirement.
+            sql("""
+INSERT INTO nexent.ag_agent_repository_t(agent_id,version_no,name,agent_info_json,publisher_tenant_id,publisher_user_id,content,status,update_time,delete_flag)
+SELECT agent_id,3,name,agent_info_json,publisher_tenant_id,publisher_user_id,content,status,update_time,delete_flag
+FROM nexent.ag_agent_repository_t WHERE agent_id=1 AND version_no=2;
+""")
+            expect_failed_upgrade()
+            assert sql("SELECT delete_flag FROM nexent.ag_agent_repository_t WHERE agent_id=1 AND version_no=2") == "N"
+            sql("DELETE FROM nexent.ag_agent_repository_t WHERE agent_id=1 AND version_no=3")
         ledger = sql("SELECT max(executed_at) FROM nexent.schema_migrations WHERE migration_id LIKE 'v2.9.0_014%'")
-        migrate("target")
+        upgraded = migrate("target")
+        assert "retired pending listing for deleted source" in upgraded.stderr
+        assert sql("SELECT delete_flag, content FROM nexent.ag_agent_repository_t WHERE agent_id=1 AND version_no=2") == "Y|original submission"
+        assert sql("""SELECT n.is_active FROM nexent.notification_t n
+JOIN nexent.ag_agent_repository_t r ON r.agent_repository_id=n.unique_id AND r.publisher_tenant_id=n.tenant_id
+WHERE n.resource_type='agent_repository' AND n.event_type='repository_review_pending' AND r.agent_id=1 AND r.version_no=2""") == "f"
+        assert sql("SELECT count(*) FROM nexent.ag_resource_review_t WHERE resource_type='agent' AND source_resource_id=1 AND version_no=2") == "0"
         assert sql("SELECT delete_flag FROM nexent.ag_skill_repository_t WHERE skill_id=99") == "Y"
         assert sql("SELECT count(*) FROM nexent.ag_resource_review_t WHERE resource_type='skill' AND source_resource_id=99") == "0"
         assert sql("SELECT max(executed_at) FROM nexent.schema_migrations WHERE migration_id LIKE 'v2.9.0_014%'") == ledger
@@ -159,6 +181,17 @@ VALUES (99,'obsolete-pending-skill','{{}}','UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==','r
         ids_before = sql("SELECT string_agg(review_id::text,',' ORDER BY review_id) FROM nexent.ag_resource_review_t")
         migrate("target")
         assert sql("SELECT count(*) FROM nexent.schema_migrations") == ledger_before
+        assert sql("SELECT string_agg(review_id::text,',' ORDER BY review_id) FROM nexent.ag_resource_review_t") == ids_before
+        # An installation upgraded from the split migrations still has a ledger row for 004.
+        sql("""
+INSERT INTO nexent.schema_migrations(migration_id, checksum, status)
+VALUES ('v2.9.1_004_review_preflight.sql', 'previous-preflight-checksum', 'applied');
+UPDATE nexent.schema_migrations SET checksum='previous-import-checksum'
+WHERE migration_id='v2.9.1_005_resource_review_submissions.sql';
+""")
+        rerun = migrate("target")
+        assert "reapply v2.9.1_005_resource_review_submissions.sql" in rerun.stdout
+        assert sql("SELECT count(*) FROM nexent.schema_migrations") == str(int(ledger_before) + 1)
         assert sql("SELECT string_agg(review_id::text,',' ORDER BY review_id) FROM nexent.ag_resource_review_t") == ids_before
         smoke = f"""
 from fastapi import FastAPI
