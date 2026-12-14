@@ -151,6 +151,7 @@ def test_runtime_packages_aidp_search_without_management_extensions():
         f"{aidp}/consts",
         f"{aidp}/database",
         f"{aidp}/services/aidp_access_service.py",
+        f"{aidp}/services/aidp_client.py",
         f"{aidp}/services/aidp_permission_service.py",
         f"{aidp}/services/aidp_service.py",
     } <= sources

@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 
 import httpx
 import pytest
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from test.ext_components.aidp.test_aidp_mgmt_app import (  # noqa: F401
     _bearer,
@@ -647,6 +647,18 @@ def test_metadata_json_boundaries():
         ontology_validation._validate_metadata_json({})
     with pytest.raises(ValueError):
         ontology_validation._validate_metadata_json({f"f{i}": "v" for i in range(21)})
+
+
+def test_metadata_json_keeps_number_values_and_strings():
+    adapter = TypeAdapter(ontology_validation.MetadataJson)
+    values = {"year": 2025, "ratio": 3.5, "zero": 0, "code": "0025", "date": "2026-12-12", "deleted": None}
+    data = adapter.validate_python(values)
+    assert data == values
+    assert type(data["year"]) is int
+    assert type(data["ratio"]) is float
+    for invalid in (True, False, float("nan"), float("inf")):
+        with pytest.raises(ValidationError):
+            adapter.validate_python({"year": invalid})
 
 
 def test_utf8_byte_validator():
