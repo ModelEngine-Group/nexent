@@ -123,8 +123,23 @@ sqlalchemy_mock.exc.SQLAlchemyError = MockSQLAlchemyError
 sys.modules['sqlalchemy'] = sqlalchemy_mock
 sys.modules['sqlalchemy.exc'] = sqlalchemy_mock.exc
 
+# Mock the group database module for the import below. Tenant creation hands
+# its default group to add_group, and importing the real module needs the
+# SQLAlchemy dialects that were just replaced by a mock.
+group_db_mock = MagicMock()
+group_db_mock.add_group = MagicMock(name="add_group")
+_real_group_db_module = sys.modules.get("management.db.identity.group")
+sys.modules["management.db.identity.group"] = group_db_mock
+
 # Now we can safely import the module under test
 from management.db.configuration.tenant import get_all_configs_by_tenant_id, get_configs_by_tenant_id_and_keys, get_tenant_config_info, get_single_config_info, insert_config, delete_config_by_tenant_config_id, delete_config, update_config_by_tenant_config_id, update_config_by_tenant_config_id_and_data, get_all_tenant_ids, create_tenant_with_default_group, tenant_exists, get_existing_tenant_ids
+
+# The double is meant for the module under test only. Give the entry back so
+# that files collected later still import the real group database module.
+if _real_group_db_module is None:
+    sys.modules.pop("management.db.identity.group", None)
+else:
+    sys.modules["management.db.identity.group"] = _real_group_db_module
 
 
 def test_get_existing_tenant_ids_returns_live_identity_rows(monkeypatch, mock_session):
@@ -746,10 +761,14 @@ def test_create_tenant_provisions_default_tag_libraries(monkeypatch, mock_sessio
     monkeypatch.setattr(module, "get_db_session", lambda: manager)
     monkeypatch.setattr(module, "_count_real_tenants", lambda _: 0)
     monkeypatch.setattr(module, "get_config_snapshot", lambda: _system_config_snapshot(MAX_TENANT_COUNT=1))
-    monkeypatch.setattr(module, "TenantGroupInfo", lambda **kwargs: MagicMock(group_id=23))
+    add_group = MagicMock(return_value=23)
+    monkeypatch.setattr(module, "add_group", add_group)
     monkeypatch.setattr(module, "text", lambda statement: statement)
 
     assert create_tenant_with_default_group("tenant-new", "New tenant", "operator") == 23
+    add_group.assert_called_once()
+    assert add_group.call_args.kwargs["db_session"] is session
+    assert add_group.call_args.kwargs["tenant_id"] == "tenant-new"
     session.execute.assert_any_call(
         "SELECT nexent.provision_unified_tag_management(:tenant_id, :actor)",
         {"tenant_id": "tenant-new", "actor": "operator"},

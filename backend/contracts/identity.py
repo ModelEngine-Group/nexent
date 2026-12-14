@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from typing import Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
@@ -180,23 +180,133 @@ class PaginationRequest(BaseModel):
 
 # Group Management Data Models
 # ---------------------------------------------------------------------------
+# A group name is stored in a column of this length and is shown inside the
+# slash-separated location of a group in the tree, so it is bounded and may
+# not contain the path separator. Surrounding whitespace is never part of it.
+GROUP_NAME_MAX_LENGTH = 100
+GROUP_NAME_PATH_SEPARATOR = "/"
+
+
+def normalize_group_name(group_name: Any) -> str:
+    """
+    Return a group name without surrounding whitespace.
+
+    This is the one definition of an acceptable group name. The request models
+    apply the same rules through their field constraints and validators, and
+    the group write applies it again for callers that do not come through HTTP.
+
+    Args:
+        group_name (Any): Name as supplied by the caller
+
+    Returns:
+        str: The trimmed name
+
+    Raises:
+        ValueError: When the name is not text, is empty after trimming, is
+            longer than GROUP_NAME_MAX_LENGTH or contains the path separator
+    """
+    if not isinstance(group_name, str):
+        raise ValueError("Group name must be text")
+    name = group_name.strip()
+    if not name:
+        raise ValueError("Group name cannot be empty")
+    if len(name) > GROUP_NAME_MAX_LENGTH:
+        raise ValueError(f"Group name cannot exceed {GROUP_NAME_MAX_LENGTH} characters")
+    if GROUP_NAME_PATH_SEPARATOR in name:
+        raise ValueError(f"Group name cannot contain '{GROUP_NAME_PATH_SEPARATOR}'")
+    return name
+
+
+def _trim_group_name(value: Any) -> Any:
+    """Request-model validator: surrounding whitespace is removed before the length limits apply."""
+    return value.strip() if isinstance(value, str) else value
+
+
+def _reject_group_name_separator(value: Optional[str]) -> Optional[str]:
+    """Request-model validator: a name may not contain the separator of the tree location."""
+    if value is not None and GROUP_NAME_PATH_SEPARATOR in value:
+        raise ValueError(f"Group name cannot contain '{GROUP_NAME_PATH_SEPARATOR}'")
+    return value
+
+
 class GroupCreateRequest(BaseModel):
     """Request model for creating a group"""
 
     tenant_id: str = Field(
         ..., min_length=1, description="Tenant ID where the group belongs"
     )
-    group_name: str = Field(..., min_length=1, description="Group display name")
+    group_name: str = Field(
+        ...,
+        min_length=1,
+        max_length=GROUP_NAME_MAX_LENGTH,
+        description=(
+            "Group display name without surrounding whitespace; 1 to "
+            f"{GROUP_NAME_MAX_LENGTH} characters and no '{GROUP_NAME_PATH_SEPARATOR}'"
+        ),
+    )
     group_description: Optional[str] = Field(
         None, description="Optional group description"
+    )
+    parent_group_id: Optional[int] = Field(
+        None, description="Parent group ID; omit or null to create a top-level group"
+    )
+    user_ids: Optional[List[str]] = Field(
+        None, description="User IDs to join the new group in the same transaction"
+    )
+
+    _trim_group_name = field_validator("group_name", mode="before")(_trim_group_name)
+    _reject_separator = field_validator("group_name")(_reject_group_name_separator)
+
+
+class GroupTreeRequest(BaseModel):
+    """Request model for fetching the full group tree of a tenant"""
+
+    tenant_id: str = Field(..., description="Tenant ID to fetch the group tree for")
+
+
+class GroupMoveRequest(BaseModel):
+    """Request model for moving a group under a new parent"""
+
+    parent_group_id: Optional[int] = Field(
+        ..., description="New parent group ID; explicit null moves the group to top level"
+    )
+
+
+class GroupBatchDeleteRequest(BaseModel):
+    """Request model for deleting several groups in one call"""
+
+    group_ids: List[int] = Field(
+        ..., min_length=1, description="Group IDs to delete; whole active subtrees are removed"
+    )
+
+
+class GroupBatchMoveRequest(BaseModel):
+    """Request model for moving several groups under one new parent"""
+
+    group_ids: List[int] = Field(
+        ..., min_length=1, description="Group IDs to move; each keeps its own subtree"
+    )
+    parent_group_id: Optional[int] = Field(
+        ..., description="New parent group ID; explicit null moves them to top level"
     )
 
 
 class GroupUpdateRequest(BaseModel):
     """Request model for updating group information"""
 
-    group_name: Optional[str] = Field(None, description="New group name")
+    group_name: Optional[str] = Field(
+        None,
+        min_length=1,
+        max_length=GROUP_NAME_MAX_LENGTH,
+        description=(
+            "New group display name without surrounding whitespace; 1 to "
+            f"{GROUP_NAME_MAX_LENGTH} characters and no '{GROUP_NAME_PATH_SEPARATOR}'"
+        ),
+    )
     group_description: Optional[str] = Field(None, description="New group description")
+
+    _trim_group_name = field_validator("group_name", mode="before")(_trim_group_name)
+    _reject_separator = field_validator("group_name")(_reject_group_name_separator)
 
 
 class GroupListRequest(BaseModel):
@@ -255,6 +365,14 @@ class GroupMembersUpdateRequest(BaseModel):
 
     user_ids: List[str] = Field(
         ..., description="List of user IDs to set as group members"
+    )
+
+
+class GroupMembersBatchRemoveRequest(BaseModel):
+    """Request model for removing several members from one group in one call"""
+
+    user_ids: List[str] = Field(
+        ..., min_length=1, description="User IDs to remove from the group"
     )
 
 
