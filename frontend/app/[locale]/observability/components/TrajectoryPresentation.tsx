@@ -27,6 +27,16 @@ export function agentCoreLabel(node: TrajectoryNode) {
 export function trajectoryNodeName(node: TrajectoryNode, t: TFunction): string {
   if (
     node.kind === "tool" &&
+    node.attributes["nexent.tool.is_executor"] === true
+  ) {
+    return t("trajectory.tools.python_interpreter", {
+      defaultValue: node.name,
+    });
+  }
+  if (
+    node.kind === "tool" &&
+    (node.name !== "python_interpreter" ||
+      !node.attributes["nexent.tool.source"]) &&
     ["python_interpreter", "code", "parallel_executor"].includes(node.name)
   )
     return t(`trajectory.tools.${node.name}`, { defaultValue: node.name });

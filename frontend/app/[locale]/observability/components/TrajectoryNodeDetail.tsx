@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { Alert, Tag } from "antd";
+import { Alert, Tag, Typography } from "antd";
 import { ChevronDown, ChevronRight, GitBranch } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { BodyCache, formatMetric } from "@/lib/trajectory";
@@ -32,7 +32,11 @@ function RejectedToolCall({ rejection }: { rejection: ToolArgumentRejection }) {
         ]);
   return (
     <div className="space-y-1 [overflow-wrap:anywhere]">
-      <p>{t("trajectory.argumentRejection.notExecuted", { reason })}</p>
+      <p>
+        {rejection.reason.startsWith("action_")
+          ? reason
+          : t("trajectory.argumentRejection.notExecuted", { reason })}
+      </p>
       <dl>
         {rejection.tool_name && (
           <div className="flex flex-wrap gap-x-2">
@@ -42,13 +46,63 @@ function RejectedToolCall({ rejection }: { rejection: ToolArgumentRejection }) {
             </dd>
           </div>
         )}
-        <div className="flex flex-wrap gap-x-2">
-          <dt>{t("trajectory.argumentRejection.requestId")}</dt>
-          <dd>
-            <code>{rejection.request_id}</code>
-          </dd>
-        </div>
+        {rejection.request_id && (
+          <div className="flex flex-wrap gap-x-2">
+            <dt>{t("trajectory.argumentRejection.requestId")}</dt>
+            <dd>
+              <code>{rejection.request_id}</code>
+            </dd>
+          </div>
+        )}
       </dl>
+    </div>
+  );
+}
+
+function isPreparation(node: TrajectoryNode) {
+  return node.kind === "phase" && node.name === "agent.before_first_call";
+}
+
+function FailureDescription({ node }: { node: TrajectoryNode }) {
+  const { t } = useTranslation();
+  const preparation = isPreparation(node);
+  const agent = node.kind === "agent" || preparation;
+  const runId = node.attributes["nexent.agent_run_id"];
+  const hasRunId = typeof runId === "string" && /^[0-9a-f]{32}$/.test(runId);
+  const noCalls =
+    preparation ||
+    (agent && node.model_call_count === 0 && node.tool_call_count === 0);
+  let reason = node.failure_reason?.trim();
+  if (
+    node.kind === "tool" &&
+    (!reason || reason === "Exception" || reason === "builtins.Exception")
+  ) {
+    reason = hasRunId
+      ? t("trajectory.toolFailureMissing")
+      : t("trajectory.failureReasonMissing");
+  } else if (agent && reason === "First turn preparation failed") {
+    reason = t("trajectory.firstTurnPreparationMissing");
+  } else if (agent && reason === "Agent runtime preparation failed") {
+    reason = t("trajectory.runtimePreparationMissing");
+  }
+  return (
+    <div className="space-y-1 [overflow-wrap:anywhere]">
+      <div className="whitespace-pre-wrap">
+        {reason ||
+          t(
+            noCalls
+              ? "trajectory.agentFailureNoCalls"
+              : "trajectory.failureReasonMissing"
+          )}
+      </div>
+      {hasRunId && (
+        <div className="flex flex-wrap items-center gap-x-2">
+          <span>{t("trajectory.runId")}</span>
+          <Typography.Text code copyable>
+            {runId}
+          </Typography.Text>
+        </div>
+      )}
     </div>
   );
 }
@@ -96,7 +150,12 @@ export function TrajectoryNodeDetail({
     ...(node.kind === "agent"
       ? [
           [t("trajectory.modelCalls"), formatMetric(node.model_call_count, 0)],
-          [t("trajectory.toolCalls"), formatMetric(node.tool_call_count, 0)],
+          node.business_tool_call_count === undefined
+            ? [t("trajectory.toolCalls"), formatMetric(node.tool_call_count, 0)]
+            : [
+                t("trajectory.businessToolCalls"),
+                formatMetric(node.business_tool_call_count, 0),
+              ],
         ]
       : []),
   ];
@@ -105,13 +164,32 @@ export function TrajectoryNodeDetail({
   const output = node.usage?.output ?? known?.output;
   const failed = node.status === "failed" || node.status === "error";
   const rejection = node.tool_argument_rejection;
+  const identifiers = [
+    [
+      "trajectory.argumentRejection.requestId",
+      node.attributes["nexent.model.request_id"],
+    ],
+    [
+      "trajectory.toolCallId",
+      node.attributes["nexent.tool.local_call_id"] ??
+        node.attributes["nexent.call_id"],
+    ],
+    [
+      "trajectory.parentToolCallId",
+      node.attributes["nexent.tool.parent_call_id"],
+    ],
+    [
+      "trajectory.providerToolCallId",
+      node.attributes["nexent.tool.provider_call_id"],
+    ],
+  ] as const;
+  const preparation = isPreparation(node);
   const showFailure =
     failed &&
-    (node.kind === "tool" || node.kind === "model" || node.kind === "agent");
-  const noAgentCalls =
-    node.kind === "agent" &&
-    node.model_call_count === 0 &&
-    node.tool_call_count === 0;
+    (node.kind === "tool" ||
+      node.kind === "model" ||
+      node.kind === "agent" ||
+      preparation);
   return (
     <div
       className="trajectory-node-detail"
@@ -221,21 +299,16 @@ export function TrajectoryNodeDetail({
             showIcon
             title={t(
               rejection
-                ? "trajectory.argumentRejection.title"
+                ? rejection.reason.startsWith("action_")
+                  ? "trajectory.actionRejected"
+                  : "trajectory.argumentRejection.title"
                 : "trajectory.failureReason"
             )}
             description={
               rejection ? (
                 <RejectedToolCall rejection={rejection} />
               ) : (
-                <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                  {node.failure_reason?.trim() ||
-                    t(
-                      noAgentCalls
-                        ? "trajectory.agentFailureNoCalls"
-                        : "trajectory.failureReasonMissing"
-                    )}
-                </div>
+                <FailureDescription node={node} />
               )
             }
           />
@@ -279,6 +352,30 @@ export function TrajectoryNodeDetail({
                 <dd>{agentCoreLabel(node) ?? t("trajectory.unknownCore")}</dd>
               </div>
             )}
+            {node.kind === "agent" &&
+              node.executor_call_count !== undefined && (
+                <div>
+                  <dt>{t("trajectory.executorCalls")}</dt>
+                  <dd>{formatMetric(node.executor_call_count, 0)}</dd>
+                </div>
+              )}
+            {identifiers.map(([key, value]) =>
+              typeof value === "string" &&
+              value &&
+              value !== rejection?.request_id ? (
+                <div key={key}>
+                  <dt>{t(key)}</dt>
+                  <dd title={value}>{value}</dd>
+                </div>
+              ) : null
+            )}
+            {node.kind === "tool" &&
+              node.attributes["nexent.tool.result.is_error"] === true && (
+                <div>
+                  <dt>{t("trajectory.toolResult")}</dt>
+                  <dd>{t("trajectory.toolReturnedError")}</dd>
+                </div>
+              )}
             <div>
               <dt>{t("trajectory.models")}</dt>
               <dd title={node.model || undefined}>{node.model || "—"}</dd>
@@ -294,26 +391,36 @@ export function TrajectoryNodeDetail({
           </dl>
         )}
       </section>
-      {(["input", "reasoning", "output"] as const)
-        .filter(
-          (slot) =>
-            slot !== "reasoning" ||
-            node.kind === "model" ||
-            node.reasoning.availability !== "not_returned"
-        )
-        .map((slot) => (
-          <TrajectoryBody
-            key={`${node.id}:${slot}`}
-            reference={node[slot]}
-            slot={slot}
-            model={node.kind === "model"}
-            conversationId={conversationId}
-            nodeId={node.id}
-            cache={cache}
-            onLoaded={onLoaded}
-            onInvalidated={onInvalidated}
-          />
-        ))}
+      {preparation ? (
+        <p className="mx-[18px] mt-3 text-sm text-[var(--color-text-secondary)]">
+          {t(
+            node.status === "completed"
+              ? "trajectory.preparationBoundary"
+              : "trajectory.preparationStopped"
+          )}
+        </p>
+      ) : (
+        (["input", "reasoning", "output"] as const)
+          .filter(
+            (slot) =>
+              slot !== "reasoning" ||
+              node.kind === "model" ||
+              node.reasoning.availability !== "not_returned"
+          )
+          .map((slot) => (
+            <TrajectoryBody
+              key={`${node.id}:${slot}`}
+              reference={node[slot]}
+              slot={slot}
+              model={node.kind === "model"}
+              conversationId={conversationId}
+              nodeId={node.id}
+              cache={cache}
+              onLoaded={onLoaded}
+              onInvalidated={onInvalidated}
+            />
+          ))
+      )}
     </div>
   );
 }

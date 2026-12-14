@@ -4,7 +4,7 @@ change:
   change_type: bugfix
   bug_id: CHAT-TRAJECTORY-ROOT-FAILURE-20261214
   title: 智能体在第一次模型调用前失败时显示原因
-  description: 覆盖已进入工作线程的异常和失败终态，安全读取历史诊断并在详情提示原因缺失。
+  description: 覆盖首轮容量校验、工作线程异常和失败终态，读取历史诊断并在详情提示原因缺失。
   observed_behavior: 一轮只有失败的智能体根节点，模型和工具调用均为零，右侧只有输入和空输出。
   expected_behavior: 失败节点显示已记录或能可靠识别的原因，未知原因明确提示，不回显原始异常和地址。
   escaped_stage: production
@@ -25,11 +25,14 @@ change:
   traditional_ut:
     decision: strengthen
     test_selectors:
+    - test/backend/runtime/test_preparation_failure_trajectory.py
+    - test/sdk/core/models/test_capacity_budget.py
     - test/sdk/core/model_service/test_run_capture.py
     - test/backend/services/trajectory/test_nodes.py
     - frontend/tests/component/trajectoryDisplay.test.tsx
     - frontend/tests/component/trajectoryToolArgumentRejection.test.tsx
     behaviors:
+    - 区分上下文窗口过小与旧版预算，准备失败可按有效运行 ID 查询日志，不改变会话失败回执。
     - 验证抛出异常与终态失败的分类、敏感信息隔离、历史归档及取消行为。
     - 验证详情区分明确原因和原因缺失，并保留工具参数诊断优先级。
     reason: UT 验证各类输入边界，D3 核对真实工作线程、归档发布、冷读和 ZIP 读取。

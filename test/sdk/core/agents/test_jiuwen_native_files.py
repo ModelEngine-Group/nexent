@@ -57,7 +57,7 @@ def test_executor_registration_owns_sandbox_and_keeps_self_out_of_bindings(mocke
     assert card.properties["resilience"]["timeout_s"] == 900
     assert handler.call_args.kwargs["lane"] == "sandbox"
     result = json.loads(handler.call_args.args[1]("print('created.docx')"))
-    execute.assert_called_once_with(executor, "print('created.docx')")
+    execute.assert_called_once_with(executor, "print('created.docx')", trace_execution=True)
     executor.send_tools.assert_called_once_with(adapter.resource_bridge.bindings())
     assert result == {"output": "created.docx", "logs": "written", "is_final_answer": False}
     assert NATIVE_EXECUTION_TOOL not in adapter.visible_tool_names

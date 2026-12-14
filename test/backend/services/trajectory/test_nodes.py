@@ -484,3 +484,12 @@ def test_dropped_otlp_facts_make_subtree_metrics_partial(dropped):
     assert nodes[1]["usage"]["complete"]
     assert nodes[0]["model_call_count"] is None and not nodes[0]["usage"]["complete"]
     assert nodes[0]["usage"]["total"] is None and nodes[0]["usage"]["known"]["total"] == 13_610
+
+
+@pytest.mark.parametrize("run_id", ["a" * 32, "not-an-id", "a" * 32 + "\n", None])
+def test_preparation_failure_only_exposes_valid_run_id(run_id):
+    attrs = {"nexent.business_status": "failed", "nexent.preparation.failure_reason": "First turn preparation failed"}
+    if run_id is not None:
+        attrs["nexent.agent_run_id"] = run_id
+    nodes, _, _ = build_nodes(request(span("root", **attrs)), conversation_id="30")
+    assert nodes[0]["attributes"].get("nexent.agent_run_id") == (run_id if run_id == "a" * 32 else None)

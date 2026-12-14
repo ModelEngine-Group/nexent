@@ -175,3 +175,43 @@ it("does not infer a rejection from the arguments in historical model output", a
   expect(screen.getByText("成功")).toBeVisible();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
+
+it("explains a rejected code action without reporting a JSON argument error", async () => {
+  await mount(
+    detail(
+      traceNode({
+        kind: "phase",
+        name: "agent.action.rejected",
+        status: "failed",
+        tool_argument_rejection: {
+          request_id: "action-1",
+          reason: "action_malformed",
+        },
+      })
+    )
+  );
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent("模型输出校验失败");
+  expect(alert).toHaveTextContent("未执行该操作");
+  expect(alert).toHaveTextContent("action-1");
+  expect(alert).not.toHaveTextContent("JSON");
+});
+
+it("shows an unlinked failure without an empty request ID", async () => {
+  await mount(
+    detail(
+      traceNode({
+        kind: "phase",
+        name: "agent.tool_arguments.rejected",
+        status: "failed",
+        tool_argument_rejection: {
+          reason: "arguments_required",
+          missing_fields: ["value"],
+        },
+      })
+    )
+  );
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent("缺少必填字段 value");
+  expect(alert).not.toHaveTextContent("模型请求 ID");
+});

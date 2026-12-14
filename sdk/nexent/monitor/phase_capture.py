@@ -53,8 +53,11 @@ class Phase:
     def __init__(self, attributes=None, span=None):
         self.attributes = attributes
         self.span = span
+        self.failed = False
 
     def set_attribute(self, key, value):
+        if key == "nexent.business_status" and value == "failed":
+            self.failed = True
         try:
             if self.attributes is not None:
                 self.attributes[key] = value
@@ -129,7 +132,9 @@ def trace_phase(name, *, input_value=None, attributes=None):
                 raise
             else:
                 if span is not None:
-                    _status(span, Status(StatusCode.OK))
+                    _status(span, Status(StatusCode.ERROR if phase.failed else StatusCode.OK))
+                if phase.failed and record is not None:
+                    record["status"] = "error"
     finally:
         finished_ns = time.time_ns()
         for key, value in duration_attributes(started, time.perf_counter()).items():

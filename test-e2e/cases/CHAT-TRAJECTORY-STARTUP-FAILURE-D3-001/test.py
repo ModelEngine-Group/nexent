@@ -35,7 +35,14 @@ from nexent.core.concurrency.context import (
     clear_default_thread_manager,
     set_default_thread_manager,
 )
-from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
+from nexent.core.models.capacity_budget import (
+    CapacityReservePolicy,
+    ContextBudgetCalculator,
+)
+from nexent.core.models.capacity_resolver import (
+    ProviderCapabilityUnknown,
+    resolve_capacity,
+)
 from nexent.core.utils.observer import MessageObserver
 from nexent.monitor import (
     AgentRunMetadata,
@@ -93,6 +100,19 @@ def archive(tmp_path, monkeypatch):
     assert not root.exists()
 
 
+def _failed_preparation(snapshot):
+    root, step = snapshot["nodes"]
+    assert root["id"] == snapshot["root_node_id"] and root["parent_id"] is None
+    assert step["kind"] == "phase" and step["name"] == "agent.before_first_call"
+    assert step["parent_id"] == root["id"] and step["status"] == root["status"] == "failed"
+    assert step["attributes"].get("nexent.agent_run_id") == root["attributes"].get("nexent.agent_run_id")
+    for field in ("started_at", "finished_at", "duration_ms", "failure_reason"):
+        assert step[field] == root[field]
+    assert root["direct_child_count"] == 1 and step["direct_child_count"] == 0
+    assert step["usage"] is None and step["input"]["text"] is None and step["output"]["text"] is None
+    return root
+
+
 def test_preparation_failures_publish_separate_readable_turns(archive, monkeypatch):
     directory, processor, registration = archive
     conversation_id, agent_id = int(IDENTITY.conversation_id), int(IDENTITY.root_agent_id)
@@ -142,7 +162,7 @@ def test_preparation_failures_publish_separate_readable_turns(archive, monkeypat
         assert item["publication_no"] is not None and item["confirmed_bytes"] > 0
         assert str(item["root_agent_id"]) == IDENTITY.root_agent_id
         detail = service.snapshot(admin, IDENTITY.conversation_id, item["trajectory_id"])
-        node, = detail["nodes"]
+        node = _failed_preparation(detail)
         assert node["id"] == detail["root_node_id"] and node["parent_id"] is None
         assert node["kind"] == "agent" and node["status"] == "failed"
         assert node["failure_reason"] == reason
@@ -182,9 +202,52 @@ def test_worker_failure_before_first_model_call(archive, monkeypatch):
     exported = export_conversation(service, admin, IDENTITY.conversation_id)
     imported, = import_archive(io.BytesIO(exported))["pages"]
     for snapshot in (online, imported["snapshot"]):
-        node, = snapshot["nodes"]
+        node = _failed_preparation(snapshot)
         assert node["kind"] == "agent" and node["status"] == "failed"
         assert "MCP" in node["failure_reason"] and "连接超时" in node["failure_reason"]
         assert node["model_call_count"] == node["tool_call_count"] == 0
         assert node["output"]["text"] is None
+    assert all(PRIVATE_DETAIL.encode() not in path.read_bytes() for path in directory.rglob("*.otlp.jsonl"))
+
+
+def test_first_turn_context_window_diagnostic(archive, monkeypatch):
+    directory, processor, registration = archive
+    submission = CompatibilityConversationRun(
+        request={"query": "你好", "agent_id": int(IDENTITY.root_agent_id)}, language="zh",
+        idempotency_key="first-" + uuid4().hex,
+    )
+    reference = AgentRunReference(conversation_id=int(IDENTITY.conversation_id), run_id=uuid4().hex)
+    job = FirstTurnJob(submission, OWNER, reference, SavedUserTurn(1, 0, "CHAT"), uuid4().hex)
+
+    async def prepare(*args, **kwargs):
+        capacity = resolve_capacity(
+            model_id=PRIVATE_DETAIL, provider="fixture", operator_overrides={"context_window_tokens": 1},
+            capability_profiles={},
+        )
+        ContextBudgetCalculator().calculate_context_budget(
+            capacity_snapshot=capacity, reserve_policy=CapacityReservePolicy(),
+        )
+
+    monkeypatch.setattr(first_conversation, "_stage_claimed", prepare)
+    saved = Mock(return_value=True)
+    monkeypatch.setattr(first_conversation, "fail_queued_turn", saved)
+    asyncio.run(first_conversation._prepare_job(job))
+    saved.assert_called_once_with(job, None)
+    assert processor.force_flush(5000)
+    registration.begin.assert_called_once()
+    reader = TrajectoryFileStore(directory, authorize=lambda _: None)
+    run, = reader.manifest(IDENTITY)["runs"]
+    assert run["business_status"] == "failed" and run["capture_state"] == "ready"
+    service = TrajectoryService(reader, Catalog(), ReferenceStore())
+    admin = Actor("admin", OWNER.tenant_id, "OPS")
+    online = service.snapshot(admin, IDENTITY.conversation_id, run["trajectory_id"])
+    exported = export_conversation(service, admin, IDENTITY.conversation_id)
+    imported, = import_archive(io.BytesIO(exported))["pages"]
+    for snapshot in (online, imported["snapshot"]):
+        node = _failed_preparation(snapshot)
+        assert node["kind"] == "agent" and node["status"] == "failed"
+        assert node["model_call_count"] == node["tool_call_count"] == 0
+        assert node["attributes"]["nexent.agent_run_id"] == reference.run_id
+        assert "上下文窗口过小" in node["failure_reason"] and "至少需要 2" in node["failure_reason"]
+        assert "NoSafeInputCapacity" in node["failure_reason"]
     assert all(PRIVATE_DETAIL.encode() not in path.read_bytes() for path in directory.rglob("*.otlp.jsonl"))

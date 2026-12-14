@@ -1809,12 +1809,18 @@ Additional Args:
                              content=code_action, level=LogLevel.INFO)
         exec_start = time.time()
         try:
+            from nexent.core.agents.resources.tool_tracing import record_returned_tool, tool_execution_trace
+
             monitoring_manager = get_monitoring_manager()
-            with monitoring_manager.trace_tool_call(
-                "python_interpreter",
-                self.name,
-                {"code": code_action, "step_number": memory_step.step_number},
-                safe_diagnostics=guardrail_engine is not None,
+            request_id = getattr(getattr(memory_step, "model_output_message", None), "model_request_id", None)
+            with tool_execution_trace(
+                lambda: monitoring_manager, "python_interpreter", self.name,
+                {
+                    "nexent.model.request_id": request_id if isinstance(request_id, str) else None,
+                    "nexent.runtime.step_number": memory_step.step_number,
+                    "nexent.tool.source": "sandbox",
+                },
+                tool_input={"code": code_action, "step_number": memory_step.step_number}, observer=self.observer,
             ):
                 from nexent.core.agents.sandbox.execution import _execute_with_tool_context
 
@@ -1837,7 +1843,8 @@ Additional Args:
                 trace_output = {"observation": screened} if masking_result is not None else {
                     "output": value, "logs": logs,
                 }
-                monitoring_manager.set_tool_output(trace_output)
+                if not record_returned_tool(trace_output):
+                    monitoring_manager.set_tool_output(trace_output)
         except Exception as e:
             memory_step.execution_failed = True
             # Guardrail ③ block: end the run with the stashed refusal (no retry loop).
@@ -2402,6 +2409,10 @@ Additional Args:
                 )
                 self._log_protocol_rejection(protocol_error, action_step)
                 action_has_executed = bool(getattr(action_step, "tool_calls", None))
+                if not action_has_executed:
+                    from nexent.monitor.tool_arguments import record_action_rejection
+
+                    record_action_rejection(getattr(action_step, "model_output_message", None), protocol_error)
                 repair_enabled = getattr(self, "enable_protocol_repair_retry", False)
                 internal_markup = (
                     protocol_error.protocol == "code_action"

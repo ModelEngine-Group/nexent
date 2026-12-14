@@ -44,6 +44,63 @@ const phase = traceNode({
 });
 
 describe("trajectory preparation phases", () => {
+  it.each(["completed", "failed", "cancelled"])(
+    "shows a %s pre-call phase with its own boundary and no empty bodies",
+    (status) => {
+      const runId = "b".repeat(32);
+      const onParent = vi.fn();
+      const step = {
+        ...phase,
+        name: "agent.before_first_call",
+        status,
+        duration_ms: 108,
+        attributes: { "nexent.agent_run_id": runId },
+        failure_reason: "NoSafeInputCapacity",
+      };
+      for (const [dictionary, label] of [
+        [zh, "调用前准备"],
+        [en, "Pre-call preparation"],
+      ] as const) {
+        const translate = ((key: string) =>
+          dictionary[key as keyof typeof dictionary] ?? key) as TFunction;
+        expect(trajectoryNodeName(step, translate)).toBe(label);
+      }
+      render(
+        <App>
+          <TrajectoryNodeDetail
+            node={step}
+            conversationId="30"
+            cache={new BodyCache()}
+            onParent={onParent}
+            onLoaded={vi.fn()}
+          />
+        </App>
+      );
+      expect(screen.getByText("108 ms")).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          status === "completed"
+            ? "trajectory.preparationBoundary"
+            : "trajectory.preparationStopped"
+        )
+      ).toBeInTheDocument();
+      expect(screen.queryByText("trajectory.input")).toBeNull();
+      expect(screen.queryByText("trajectory.output")).toBeNull();
+      if (status === "failed") {
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          "NoSafeInputCapacity"
+        );
+        expect(screen.getByRole("alert")).toHaveTextContent(runId);
+      } else {
+        expect(screen.queryByRole("alert")).toBeNull();
+      }
+      fireEvent.click(
+        screen.getByRole("button", { name: /trajectory.parent/ })
+      );
+      expect(onParent).toHaveBeenCalledWith("root");
+    }
+  );
+
   it.each([
     ["zh", zh, "代码执行", "Python 调用", "并行执行"],
     ["en", en, "Code execution", "Python call", "Parallel execution"],

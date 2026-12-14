@@ -154,10 +154,10 @@ async def _prepare_job(job):
         await admit_staged_conversation(prepared, job.actor)
     except Exception as exc:
         timing.finish()
-        error_code = "model_capacity_not_configured" if isinstance(exc, ProviderCapabilityUnknown) else None
-        if isinstance(exc, HTTPException) and isinstance(exc.detail, dict):
-            if exc.detail.get("code") == "model_capacity_not_configured":
-                error_code = "model_capacity_not_configured"
+        trace_code = exc.detail.get("code") if isinstance(exc, HTTPException) and isinstance(exc.detail, dict) else None
+        if isinstance(exc, ProviderCapabilityUnknown):
+            trace_code = "model_capacity_not_configured"
+        error_code = trace_code if trace_code == "model_capacity_not_configured" else None
         logger.warning("First conversation preparation failed run_id=%s error=%s status=%s",
                        job.reference.run_id, type(exc).__name__, getattr(exc, "status_code", None))
         if await _io("first-conversation-failure", fail_queued_turn, job, error_code):
@@ -174,7 +174,7 @@ async def _prepare_job(job):
                     "trajectory_source_message_id": str(job.source.message_id),
                 },
             )
-            await record_preparation_failure(metadata, timing, "first_turn", error_code)
+            await record_preparation_failure(metadata, timing, "first_turn", trace_code, failure=exc)
 
 
 async def recover_first_turns():

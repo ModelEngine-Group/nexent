@@ -71,7 +71,7 @@ def archive(tmp_path, monkeypatch):
     assert not root.exists()
 
 
-async def run(archive, url, *, tool=None, delegate=False, cancel_at=None, workspace=None, query=None):
+async def run(archive, url, *, tool=None, delegate=False, cancel_at=None, workspace=None, query=None, lang="en"):
     children = [AgentConfig(name="child", agent_core="jiuwen", agent_id=8, description="Delegate task",
                             model_name="child", tools=[], max_steps=3)] if delegate else []
     config = AgentConfig(agent_core="jiuwen", name="root", agent_id=7, description="Solve the request",
@@ -80,7 +80,7 @@ async def run(archive, url, *, tool=None, delegate=False, cancel_at=None, worksp
     if delegate:
         models.append(model_config(url, "source", "child", 8))
     info = AgentRunInfo(query=query or ("Delegate twice and then answer" if delegate else "Compute 2 plus 3"),
-                        agent_config=config, model_config_list=models, history=[], observer=MessageObserver(lang="en"),
+                        agent_config=config, model_config_list=models, history=[], observer=MessageObserver(lang=lang),
                         stop_event=Event(), conversation_id=123, user_id="owner", tenant_id="source")
     if workspace is not None:
         info.sandbox_config = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM)
@@ -237,7 +237,12 @@ def test_jiuwen_root_and_local_tool(archive, monkeypatch, sandbox):
         assert body(client, root, "output") == answer
         prepare, = [node for node in nodes if node["name"] == "agent.runtime.prepare"]
         initialize, = [node for node in nodes if node["name"] == "agent.sandbox.initialize"]
-        assert prepare["kind"] == "phase" and prepare["parent_id"] == root["id"]
+        before, = [node for node in nodes if node["name"] == "agent.before_first_call"]
+        first = min(node["started_at"] for node in nodes if node["kind"] in ("model", "tool"))
+        assert before["parent_id"] == root["id"] and before["status"] == "completed"
+        assert before["started_at"] == root["started_at"] and before["finished_at"] == first
+        assert before["usage"] is None and root["model_call_count"] == 2 and root["tool_call_count"] == 1
+        assert prepare["kind"] == "phase" and prepare["parent_id"] == initialize["parent_id"] == before["id"]
         assert root["started_at"] <= prepare["started_at"] <= prepare["finished_at"] <= initialize["started_at"]
         manifest = json.loads(next(archive.root.rglob("meta.json")).read_bytes())
         saved = {span["spanId"]: span for span in assert_ended_spans(archive, manifest["runs"][0]["trajectory_id"])}
@@ -249,7 +254,7 @@ def test_jiuwen_root_and_local_tool(archive, monkeypatch, sandbox):
             work, = [node for node in nodes if node["name"] == "agent.sandbox.workspace"]
             model = next(node for node in nodes if node["kind"] == "model")
             assert initialize["kind"] == work["kind"] == "phase"
-            assert initialize["parent_id"] == work["parent_id"] == root["id"]
+            assert initialize["parent_id"] == work["parent_id"] == before["id"]
             assert initialize["started_at"] <= initialize["finished_at"] <= work["started_at"]
             assert work["started_at"] <= work["finished_at"] <= model["started_at"]
             assert json.loads(body(client, initialize, "output")) == {"backend": "docker", "fallback": False}
@@ -262,6 +267,43 @@ def test_jiuwen_root_and_local_tool(archive, monkeypatch, sandbox):
             duration = next(next(iter(item["value"].values())) for item in source["attributes"]
                             if item["key"] == "nexent.duration_ms")
             assert phase["duration_ms"] == pytest.approx(float(duration))
+
+
+def test_jiuwen_directory_failure_then_recovery(archive):
+    with TemporaryDirectory(dir=archive.root.parent) as work:
+        tool = ToolConfig(
+            name="list_directory", class_name="ListDirectoryTool", source="local", params={"init_path": work},
+        )
+        arguments = ['{"directory_path":"missing-subdirectory"}', '{"directory_path":"."}']
+
+        async def execute():
+            async with tool_provider("normal", "native", native_arguments=arguments, native_tool=tool.name) as (url, peer):
+                info, _ = await run(archive, url, tool=tool, query="先查询不存在的目录，再查询当前工作区", lang="zh")
+            assert not peer["server_errors"] and len(peer["requests"]) == 3
+            assert info.attempt_outcome == "completed"
+
+        asyncio.run(execute())
+        with snapshot(archive, "completed") as (client, nodes):
+            root, = [n for n in nodes if n["parent_id"] is None]
+            failed, recovered = [n for n in nodes if n["kind"] == "tool"]
+            assert root["tool_call_count"] == 2 and root["model_call_count"] == 3
+            assert root["business_tool_call_count"] == 2 and root["executor_call_count"] == 0
+            models = [node for node in nodes if node["kind"] == "model"]
+            for call, model in zip((failed, recovered), models[:2], strict=True):
+                assert json.loads(body(client, call, "input")) == {
+                    "directory_path": "missing-subdirectory" if call is failed else ".",
+                    "max_depth": 3, "show_hidden": False, "show_size": True,
+                }
+                assert call["attributes"]["nexent.model.request_id"] == model["attributes"]["nexent.model.request_id"]
+                assert call["attributes"]["nexent.call_id"] and call["attributes"]["nexent.tool.provider_call_id"]
+            assert failed["name"] == recovered["name"] == "list_directory"
+            assert failed["status"] == "failed" and recovered["status"] == "completed"
+            assert "目录不存在" in failed["failure_reason"] and "FileNotFoundError" in failed["failure_reason"]
+            assert work not in failed["failure_reason"] and "missing-subdirectory" not in failed["failure_reason"]
+            assert failed["output"]["text"] is None and failed["output"]["content_id"] is None
+            assert "failure_reason" not in recovered and "failure_reason" not in root
+            assert json.loads(body(client, recovered, "output"))["status"] == "success"
+    assert not Path(work).exists()
 
 
 def test_jiuwen_delegated_tool_bodies(archive):

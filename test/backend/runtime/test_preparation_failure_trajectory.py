@@ -13,8 +13,11 @@ from infrastructure.rdb import first_conversation_submission
 from infrastructure.rdb.conversation_admission_state import SavedUserTurn
 from runtime import trajectory
 from runtime.agentos import first_conversation, prepared_run
+from test.backend.app import test_agentos_prepared_run as prepared_fixtures
+from test.backend.app.test_agentos_prepared_run import ACTOR, RUN_ID
 
-from test.backend.app.test_agentos_prepared_run import ACTOR, RUN_ID, payload, runtime
+payload = prepared_fixtures.payload
+runtime = prepared_fixtures.runtime
 
 
 @pytest.fixture
@@ -175,3 +178,62 @@ def test_fail_queued_turn_reports_only_a_committed_failure(lease, mocker):
     else:
         assert saved is False
         insert.assert_not_called()
+
+
+@pytest.mark.parametrize("lang, expected", [("zh", "上下文窗口"), ("en", "context window")])
+async def test_first_turn_capacity_failure_keeps_safe_explanation_and_original_receipt(captured, mocker, lang, expected):
+    from nexent.core.models.capacity_budget import NoSafeInputCapacity
+
+    job = SimpleNamespace(
+        payload=CompatibilityConversationRun(request={"query": "test", "agent_id": 7}, language=lang),
+        actor=ACTOR, agent_id=7, reference=AgentRunReference(conversation_id=42, run_id=RUN_ID),
+        source=SavedUserTurn(9, 0, "CHAT"),
+    )
+    failure = NoSafeInputCapacity("private URL or provider response")
+    mocker.patch.object(first_conversation, "_stage_claimed", side_effect=failure)
+    io = mocker.patch.object(first_conversation, "_io", return_value=True)
+    await first_conversation._prepare_job(job)
+    io.assert_awaited_once_with("first-conversation-failure", first_conversation.fail_queued_turn, job, None)
+    (_, _, span), = captured
+    attrs = dict(call.args for call in span.set_attribute.call_args_list)
+    reason = attrs["nexent.preparation.failure_reason"]
+    assert expected in reason and "NoSafeInputCapacity" in reason
+    assert "private" not in str(span.mock_calls)
+
+
+@pytest.mark.parametrize("reason, keyword", [
+    ("small_window", "至少需要 2"),
+    ("missing_window", "未配置"),
+    ("legacy_budget", "旧版"),
+])
+async def test_runtime_capacity_failure_uses_typed_cause(payload, runtime, captured, reason, keyword):
+    from nexent.core.models.capacity_budget import NoSafeInputCapacity
+
+    failure = RuntimeError("private wrapper")
+    failure.__cause__ = NoSafeInputCapacity("private detail", reason=reason)
+    runtime.prepare.side_effect = failure
+    identity = prepared_run.RunIdentity(ACTOR.tenant_id, ACTOR.user_id, 42, RUN_ID)
+    with pytest.raises(RuntimeError) as received:
+        await prepared_run._run_snapshot(payload.model_copy(update={"language": "zh"}), ACTOR, identity, runtime.journal())
+    assert received.value is failure
+    (_, _, span), = captured
+    attrs = dict(call.args for call in span.set_attribute.call_args_list)
+    diagnostic = attrs["nexent.preparation.failure_reason"]
+    assert keyword in diagnostic and "NoSafeInputCapacity" in diagnostic
+    assert "private" not in str(span.mock_calls)
+
+
+def test_preparation_diagnostics_accept_only_known_capacity_errors_and_codes():
+    from nexent.core.models.capacity_budget import InvalidReservePolicy
+    from nexent.core.models.capacity_resolver import InvalidCapacityConfiguration
+
+    for error, text in [
+        (InvalidReservePolicy("private"), "预留策略"),
+        (InvalidCapacityConfiguration("private"), "模型容量配置"),
+    ]:
+        reason = trajectory._preparation_reason("first_turn", None, error, "zh")
+        assert text in reason and type(error).__name__ in reason
+        assert "private" not in reason
+    assert trajectory._preparation_reason("first_turn", "private", ValueError("private"), "zh") == (
+        "First turn preparation failed"
+    )

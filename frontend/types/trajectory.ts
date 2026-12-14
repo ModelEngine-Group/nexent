@@ -133,7 +133,7 @@ export interface ContentReference {
   char_count?: number;
 }
 export interface ToolArgumentRejection {
-  request_id: string;
+  request_id?: string;
   reason: string;
   tool_name?: string;
   missing_fields?: string[];
@@ -162,6 +162,8 @@ export interface TrajectoryNode {
   direct_child_count: number;
   model_call_count: number | null;
   tool_call_count: number | null;
+  business_tool_call_count?: number | null;
+  executor_call_count?: number | null;
   model: string | null;
   user: string;
   user_id: string;

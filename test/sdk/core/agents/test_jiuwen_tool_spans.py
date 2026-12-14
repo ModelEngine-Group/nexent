@@ -286,3 +286,62 @@ def test_local_tool_bodies_are_redacted_and_excluded_from_remote_export(adapter,
     assert 'nexent.tool.output.sha256' in public.attributes
     assert 'business error' not in str(public.attributes)
     assert all(secret not in str(span.attributes) for secret in ('input-secret', 'output-secret'))
+
+
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize("target, reason, expected", [
+    ("missing", "目录不存在", FileNotFoundError),
+    ("file", "不是目录", NotADirectoryError),
+    ("../outside", "权限", PermissionError),
+])
+def test_directory_failure_has_a_controlled_reason_before_recovery(
+    adapter, spans, tmp_path, target, reason, expected, local,
+):
+    from nexent.core.tools.list_directory_tool import ListDirectoryTool
+
+    manager, exporter = spans
+    manager._config = SimpleNamespace(capture_local_traces=local)
+    (tmp_path / "file").touch()
+    tool = ListDirectoryTool(init_path=str(tmp_path), observer=None)
+    with pytest.raises(expected), adapter._observe_tool("list_directory", {"directory_path": target}):
+        tool.forward(target)
+    with adapter._observe_tool("list_directory", {"directory_path": "."}):
+        adapter._resource_result(tool.forward("."))
+    failure, success = exporter.get_finished_spans()
+    message = failure.attributes["error.message"]
+    assert reason in message and message == failure.status.description
+    assert str(tmp_path) not in message and target not in message
+    assert failure.attributes["agent.tool.success"] is False
+    assert "nexent.local.output.value" not in failure.attributes
+    assert success.attributes["agent.tool.success"] is True
+    assert "error.message" not in success.attributes
+
+
+@pytest.mark.parametrize("cause, expected", [(TimeoutError, "超时"), (PermissionError, "权限"), (TypeError, "类型")])
+def test_tool_diagnostic_preserves_wrapped_reason_without_raw_exception(adapter, spans, cause, expected):
+    _, exporter = spans
+    outer = RuntimeError("api_key=private")
+    outer.__cause__ = cause("/private/secret")
+    with pytest.raises(RuntimeError) as received, adapter._observe_tool("local", {}):
+        raise outer
+    assert received.value is outer
+    span, = exporter.get_finished_spans()
+    assert expected in span.attributes["error.message"]
+    assert "private" not in span.to_json()
+
+
+def test_diagnostic_formatter_failure_never_replaces_the_original_exception(spans):
+    manager, exporter = spans
+    original = ValueError("private input")
+
+    def unavailable(error):
+        raise RuntimeError("private formatter error")
+
+    with pytest.raises(ValueError) as caught, manager.trace_tool_call(
+        "lookup", "agent", safe_diagnostics=True, safe_error_message=unavailable,
+    ):
+        raise original
+    assert caught.value is original
+    span, = exporter.get_finished_spans()
+    assert span.attributes["error.message"] == span.status.description == "ValueError"
+    assert "private" not in span.to_json()

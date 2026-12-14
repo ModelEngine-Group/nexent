@@ -85,3 +85,28 @@ def test_request_id_cannot_link_different_traces_or_expose_unrecognized_errors()
     assert nodes["matching"]["tool_argument_rejection"] == nodes["phase"]["tool_argument_rejection"]
     for identity in ("foreign", "invalid", "old", "root"):
         assert "tool_argument_rejection" not in nodes[identity]
+
+
+@pytest.mark.parametrize(("phase_name", "reason"), [
+    ("agent.action.rejected", "action_malformed"),
+    ("agent.tool_arguments.rejected", "arguments_required"),
+])
+def test_core_neutral_rejections_link_only_their_own_response(phase_name, reason):
+    event = rejection("phase", "request", reason)
+    event["name"] = phase_name
+    nodes = project(span("root"), model("accepted", "request"), event, model("next", "later"))
+    assert nodes["accepted"]["attributes"]["nexent.model.request_id"] == "request"
+    assert nodes["accepted"]["tool_argument_rejection"]["reason"] == reason
+    assert nodes["accepted"]["status"] == "completed"
+    assert nodes["phase"]["status"] == "failed" and "tool_argument_rejection" not in nodes["next"]
+    assert nodes["root"]["business_tool_call_count"] == 0
+
+
+def test_missing_identity_keeps_only_the_local_diagnostic_and_rejects_mixed_categories():
+    event = rejection("phase", "id")
+    event["attributes"] = [a for a in event["attributes"] if a["key"] != "nexent.logical_request_id"]
+    nodes = project(span("root"), model("model", "id"), event, rejection("invalid", "id", "action_malformed"))
+    assert nodes["phase"]["tool_argument_rejection"] == {
+        "reason": "arguments_required", "tool_name": "lookup", "missing_fields": ["query"],
+    }
+    assert all("tool_argument_rejection" not in nodes[key] for key in ("model", "invalid", "root"))

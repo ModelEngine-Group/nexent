@@ -21,6 +21,7 @@ def manager(sink="local_file"):
 @pytest.mark.parametrize(("status", "category", "reason", "expected"), [
     ("failed", "INVALID_TOOL_ARGUMENTS", "arguments_invalid_json", True),
     ("failed", "INVALID_TOOL_ARGUMENTS", "private-value", False),
+    ("failed", "INVALID_TOOL_ARGUMENTS", "action_malformed", False),
     ("failed", "MODEL_TIMEOUT", "arguments_invalid_json", False),
     ("stopped", "INVALID_TOOL_ARGUMENTS", "arguments_invalid_json", False),
 ])
@@ -358,4 +359,24 @@ def test_diagnostic_error_does_not_hide_failed_outcome(monkeypatch):
     attrs = {key: value for call in span.set_attributes.call_args_list for key, value in call.args[0].items()}
     assert attrs["nexent.business_status"] == "failed"
     assert attrs["nexent.trajectory.gap"] is True
+    assert "private" not in str(attrs)
+
+
+@pytest.mark.parametrize("trusted", [True, False])
+def test_action_exhaustion_only_uses_a_known_protocol_failure(trusted):
+    from nexent.core.agents.cores.smolagents.output_protocol import (
+        ModelOutputProtocolError,
+        ModelOutputProtocolExhaustedError,
+        ProtocolErrorReason,
+    )
+
+    cause = ModelOutputProtocolError(ProtocolErrorReason.MALFORMED_ACTION, "code_action") if trusted else ValueError()
+    cause.trajectory_rejection = ("req", "action_malformed")
+    failure = ModelOutputProtocolExhaustedError("private")
+    failure.__cause__ = cause
+    span = Mock()
+    capture_run_result(manager(), span, outcome="failed", failure=failure)
+    attrs = span.set_attributes.call_args.args[0]
+    assert attrs.get("nexent.local.nexent.terminal.request_id") == ("req" if trusted else None)
+    assert attrs.get("nexent.local.nexent.terminal.error_category") == ("INVALID_ACTION" if trusted else None)
     assert "private" not in str(attrs)

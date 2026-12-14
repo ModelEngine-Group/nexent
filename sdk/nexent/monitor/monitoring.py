@@ -1620,6 +1620,7 @@ class MonitoringManager:
         agent_name: str,
         tool_input: Optional[Dict] = None,
         safe_diagnostics: bool = False,
+        safe_error_message: Optional[Callable[[Exception], str]] = None,
         **attributes: Any
     ) -> Iterator[Optional[Any]]:
         """
@@ -1630,6 +1631,8 @@ class MonitoringManager:
             tool_name: Name of the tool being called
             agent_name: Name of the agent making the call
             tool_input: Input parameters for the tool (will be JSON serialized)
+            safe_diagnostics: Suppress raw exception messages and stack traces.
+            safe_error_message: Optional trusted formatter for safe diagnostics.
             **attributes: Additional attributes to add to the span
         """
         if not self.is_enabled or not OPENTELEMETRY_AVAILABLE or not self._tracer:
@@ -1692,6 +1695,11 @@ class MonitoringManager:
                     raise
                 success = False
                 detail = type(e).__name__ if safe_diagnostics else str(e)
+                if safe_diagnostics and safe_error_message is not None and isinstance(e, Exception):
+                    try:
+                        detail = safe_error_message(e) or detail
+                    except Exception:
+                        logger.debug("Tool failure diagnostic unavailable")
                 span.set_status(Status(StatusCode.ERROR, detail))
                 span.set_attribute("error.type", type(e).__name__)
                 span.set_attribute("error.message", detail)

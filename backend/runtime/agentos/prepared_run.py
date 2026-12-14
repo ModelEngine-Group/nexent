@@ -198,7 +198,7 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
                 metadata, agent_name=payload.resource.name, agent_version_no=payload.resource.version_no,
                 extra_metadata={**metadata.extra_metadata, "core_type": NEXENT_AGENT_CORE},
             )
-            await record_preparation_failure(failed_metadata, timing, "runtime", code)
+            await record_preparation_failure(failed_metadata, timing, "runtime", code, failure=exc)
         raise
 
 

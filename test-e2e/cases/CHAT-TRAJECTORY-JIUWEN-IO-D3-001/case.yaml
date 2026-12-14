@@ -4,7 +4,7 @@ module: CHAT-MESSAGE
 case:
   case_id: CHAT-TRAJECTORY-JIUWEN-IO-D3-001
   feature_id: CHAT-TRAJECTORY
-  requirement_ids: [CHAT-LOCAL-TRAJECTORY-20261103, CHAT-TRAJECTORY-FINISH-ONLY-CAPTURE-20261202, CHAT-TRAJECTORY-OTLP-PARITY-20261211, CHAT-TRAJECTORY-CORE-20261214]
+  requirement_ids: [CHAT-TRAJECTORY-CORE-PARITY-20261214, CHAT-TRAJECTORY-PRE-CALL-20261214, CHAT-LOCAL-TRAJECTORY-20261103, CHAT-TRAJECTORY-FINISH-ONLY-CAPTURE-20261202, CHAT-TRAJECTORY-OTLP-PARITY-20261211, CHAT-TRAJECTORY-CORE-20261214]
   business_rule_ids: [TRJ-RULE-001, TRJ-RULE-004, TRJ-RULE-007]
   title: 从会话归档读取九问智能体的最终回复和工具输入输出
   type: AGENT-IT
@@ -29,7 +29,7 @@ case:
     expected: 运行保留失败或取消状态。取消前的刷盘不生成活动片段；终态归档只包含已结束的实际Span。没有最终答复时，根节点没有输出正文引用或预览。
   - order: 4
     action: 通过九问运行器准备工具、启动受控 Docker 执行器、设置工作区并运行模型。记录工具构建、执行器获取与工作区设置的实际时间，归档后读取 Ops 快照。
-    expected: 运行准备包含沙箱分配前的工具构建，沙箱初始化覆盖执行器获取，工作区初始化随后独立计时，三个阶段同属当前智能体。冷读快照保留原始时间和耗时，模型调用次数和答复保持一致。
+    expected: 根节点下的调用前准备覆盖本轮起点到首次调用开始，归组准备工作且不重复累计耗时。运行准备包含沙箱分配前的工具构建，沙箱初始化覆盖执行器获取，工作区初始化随后独立计时，三个阶段同属当前智能体。冷读快照保留原始时间和耗时，模型调用次数和答复保持一致。
   - order: 5
     action: 让模型返回含无效 JSON 的工具参数，下一次提供正确参数。另一次运行连续返回缺少必填字段的参数。分别归档并从新建 Ops 服务读取节点。
     expected: 参数拒绝阶段与对应的已完成模型节点能通过请求标识定位到同一诊断。纠正成功的运行执行一次工具；持续失败的运行没有执行工具，根节点展示最后一次拒绝的诊断。
@@ -39,14 +39,18 @@ case:
   - order: 7
     action: 用与实际执行不一致的入口元数据运行九问，检查成功委派及失败时的清单、冷读节点和 OTLP。
     expected: 清单、根节点、本地子智能体和远端根节点均记录 jiuwen。
+  - order: 8
+    action: 让九问先列出不存在的子目录，再列出临时工作区，完成后从新的 Ops 服务读取两个工具节点。
+    expected: 工具可关联到模型请求，业务工具计数为二，执行器计数为零。首次调用明确提示目录不存在，未返回正常输出。第二次调用成功且没有旧错误，本轮成功。
   expected_results:
   - 普通工具的执行参数、返回值和根最终答复能从快照预览及正文引用读取，成功归档只包含已结束的实际Span。
   - 委派工具的任务、结果和子智能体调用归属一致，根答复独立于子智能体返回值。
   - 失败和取消保留各自状态，根节点没有最终答复正文。执行中的刷盘不生成活动片段，终态归档只包含已结束的实际Span。
-  - 运行准备、沙箱初始化和工作区初始化分别对应实际操作，冷读快照保留三段时间及其智能体归属。
+  - 调用前准备在首次模型或工具调用开始时结束。运行准备、沙箱初始化和工作区初始化分别对应实际操作，冷读快照保留三段时间及其智能体归属。
   - 已收到完整响应的模型节点保留已完成状态。无效 JSON 和缺少必填字段分别有准确诊断，包含可确认的缺失字段。诊断不包含参数原文或值，后续有效响应不继承拒绝诊断。
   - 完整导出保留归档中的真实 ID、父子关系、时间、状态、属性、事件和链接，长正文能在两侧完整还原。单次会话 span 不重复发送，合成凭证不进入轨迹。
   - 入口旧值不覆盖实际运行核心，委派与失败轨迹都可查到 jiuwen。
+  - 工具调用按执行器与业务工具分别统计，关联模型请求。两个独立工具节点分别保留目录不存在的安全诊断和成功结果。诊断不含路径或原始异常，不产生虚假输出。
   forbidden_side_effects:
   - 采集不得额外触发模型调用、工具或委派执行。
   - 不留下运行线程、HTTP 服务或本用例创建的轨迹目录。
@@ -86,9 +90,14 @@ case:
     steps: [7]
     expected_results: [7]
     forbidden_side_effects: [1, 2]
+  - id: AC-08
+    description: 真实目录工具失败且恢复后，失败诊断在冷读中可见，调用次数和最终状态与实际执行一致。
+    steps: [8]
+    expected_results: [8]
+    forbidden_side_effects: [1, 2]
   source:
     spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md
-    acceptance_criteria: [AC-003, AC-009, AC-JIUWEN-ARGUMENT-DIAGNOSTIC, AC-OTLP-PARITY, AC-CORE]
+    acceptance_criteria: [AC-003, AC-009, AC-JIUWEN-ARGUMENT-DIAGNOSTIC, AC-OTLP-PARITY, AC-CORE, AC-TOOL-FAILURE-01]
   execution:
     profiles:
     - name: mock

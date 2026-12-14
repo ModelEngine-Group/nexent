@@ -14,13 +14,14 @@ from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
 from pydantic import BaseModel
 
+from nexent.core.agents.contracts.adapter import ModelOutputProtocolExhaustedError
 from nexent.core.agents.contracts.output import RunResult
 
 from .agent_core import CORE_PACKAGES, recorded_core
 from .agent_failure import worker_failure_reason
 from .duration import duration_attributes
 from .local_content import local_capture_enabled, local_content_value, safe_local_content, set_local_span_content
-from .tool_arguments import TOOL_ARGUMENT_REASON_CODES, valid_diagnostic_name
+from .tool_arguments import ACTION_REASON_CODES, TOOL_ARGUMENT_REASON_CODES, valid_diagnostic_name
 
 
 def _gap(span, field):
@@ -125,6 +126,20 @@ def capture_run_result(manager, span, *, outcome, result=None, failure=None, lan
                     'nexent.local.nexent.terminal.error_category': error.category,
                     'nexent.local.nexent.terminal.diagnostic_code': error.diagnostic_code,
                 })
+            if local and isinstance(failure, ModelOutputProtocolExhaustedError):
+                from nexent.core.agents.cores.smolagents.output_protocol import ModelOutputProtocolError
+
+                cause = failure.__cause__
+                rejected = (
+                    getattr(cause, "trajectory_rejection", None) if isinstance(cause, ModelOutputProtocolError) else None
+                )
+                if (isinstance(rejected, tuple) and len(rejected) == 2 and valid_diagnostic_name(rejected[0])
+                        and isinstance(rejected[1], str) and rejected[1] in ACTION_REASON_CODES):
+                    attributes.update({
+                        "nexent.local.nexent.terminal.request_id": rejected[0],
+                        "nexent.local.nexent.terminal.error_category": "INVALID_ACTION",
+                        "nexent.local.nexent.terminal.diagnostic_code": rejected[1],
+                    })
         span.set_attributes(attributes)
     except Exception:
         _gap(span, 'business_status')

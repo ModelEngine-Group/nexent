@@ -581,7 +581,13 @@ export function TrajectoryTimeline({
                       size={14}
                       className="shrink-0 text-[var(--color-warning-bold)]"
                       role="img"
-                      aria-label={t("trajectory.argumentRejection.title")}
+                      aria-label={t(
+                        node.tool_argument_rejection?.reason.startsWith(
+                          "action_"
+                        )
+                          ? "trajectory.actionRejected"
+                          : "trajectory.argumentRejection.title"
+                      )}
                     />
                   )}
                   {failed && (

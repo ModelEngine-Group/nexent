@@ -36,6 +36,7 @@ from nexent.core.agents.cores.jiuwen.parallel import (
 from nexent.core.agents.cores.jiuwen.tool_tracing import record_tool_result, tool_execution_trace
 from nexent.core.agents.resources.monitoring import _is_retriever_tool, _wrap_tool_with_monitoring
 from nexent.core.agents.resources.provider import AgentResources
+from nexent.core.agents.resources.tool_tracing import tool_result_state
 from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
 from nexent.core.concurrency import ManagedTaskSpec, RunCancellationScope
 from nexent.core.prompts import load_prompt, render_prompt_text
@@ -383,26 +384,8 @@ class JiuwenAdapter(AgentCoreAdapter):
 
     def _resource_result(self, result):
         workflow_output = getattr(self.run_info.agent_config, "response_mode", "chat") == "python_workflow"
-        value = result.model_dump() if hasattr(result, "model_dump") else result
-        if isinstance(value, str):
-            try:
-                value = json.loads(value)
-            except ValueError:
-                pass
         active = self._active_resource.get()
-        failure_value = value
-        if active is not None and active[3] == "mcp" and isinstance(value, dict) and set(value) == {"result"}:
-            if isinstance(value["result"], str):
-                try:
-                    failure_value = json.loads(value["result"])
-                except ValueError:
-                    pass
-        is_error = isinstance(failure_value, dict) and (
-            failure_value.get("success") is False or failure_value.get("isError") is True
-            or failure_value.get("status") in ("error", "failed")
-            or (failure_value.get("success") is not True and failure_value.get("status") != "success"
-                and isinstance(failure_value.get("error"), str) and bool(failure_value["error"]))
-        )
+        value, is_error = tool_result_state(result, active[3] if active is not None else None)
         if active is not None:
             rendered = result if isinstance(result, str) else json.dumps(value, ensure_ascii=False, default=str)
             record_tool_result(is_error, result, fingerprint_value=value)
@@ -467,7 +450,9 @@ class JiuwenAdapter(AgentCoreAdapter):
                 tool = self.resources.create_tool(config)
                 if _is_retriever_tool(tool):
                     # Retain the distinct retrieval phase, not a second TOOL span.
-                    tool = _wrap_tool_with_monitoring(tool, info.agent_config.name, observer=info.observer)
+                    tool = _wrap_tool_with_monitoring(
+                        tool, info.agent_config.name, observer=info.observer, retriever_only=True,
+                    )
                 name = config.name or tool.name
                 self.business_tools[name] = tool
                 if name in self.visible_tool_names:
@@ -937,7 +922,7 @@ class JiuwenAdapter(AgentCoreAdapter):
             # Native and text calls share the exact ability, including MCP deadlines/identity.
             executor.send_tools(self.resource_bridge.bindings())
             try:
-                output = _execute_with_tool_context(executor, code)
+                output = _execute_with_tool_context(executor, code, trace_execution=True)
             except AgentError as error:
                 logs = getattr(error, "execution_logs", None)
                 if not isinstance(logs, str):

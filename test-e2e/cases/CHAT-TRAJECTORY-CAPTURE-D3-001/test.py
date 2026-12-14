@@ -235,7 +235,7 @@ def test_capture_tool_failure_reason_survives_cold_read(runtime, monkeypatch):
     from nexent.core.agents.cores.smolagents import agent as module
 
     calls = []
-    reason = 'The controlled tool rejected the request.'
+    reason = "缺少访问所需文件或服务的权限。 [PermissionError]"
 
     class CaptureFailureTool(Tool):
         name = 'capture_failure'
@@ -245,7 +245,7 @@ def test_capture_tool_failure_reason_survives_cold_read(runtime, monkeypatch):
 
         def forward(self) -> str:
             calls.append(True)
-            raise ValueError(reason)
+            raise PermissionError("private tool detail")
 
     monkeypatch.setattr(module, 'CaptureFailureTool', CaptureFailureTool, raising=False)
     config = AgentConfig(name='root', description='Controlled Agent', model_name='model', max_steps=2,
@@ -262,11 +262,54 @@ def test_capture_tool_failure_reason_survives_cold_read(runtime, monkeypatch):
         assert len(requests) == 2 and calls == [True]
     tool_span = next(s for s in runtime.spans() if attrs(s).get('tool.name') == 'capture_failure')
     assert attrs(tool_span)['error.message'] == reason
+    assert 'private tool detail' not in json.dumps(tool_span)
     with runtime.client() as client:
         view = snapshot(runtime, client)
         node = next(n for n in view['nodes'] if n['name'] == 'capture_failure')
         assert node['source']['span_id'] == tool_span['spanId']
         assert node['status'] == 'failed' and node['failure_reason'] == reason
+
+
+def test_capture_core_parity_directory_recovery(runtime, tmp_path):
+    from tempfile import TemporaryDirectory
+
+    def reply(request, number, emit):
+        if number <= 2:
+            path = "missing-subdirectory" if number == 1 else "."
+            emit(f'<code>\nlist_directory(directory_path="{path}")\n</code>')
+        else:
+            emit("<final_answer>done</final_answer>")
+        emit(done=True)
+
+    with TemporaryDirectory(dir=tmp_path) as work:
+        config = AgentConfig(name="root", description="Controlled Agent", model_name="model", max_steps=3,
+                             tools=[ToolConfig(class_name="ListDirectoryTool", name="list_directory",
+                                               source="local", params={"init_path": work})])
+        with runtime.http(reply) as (base, requests):
+            info, _ = runtime.run(base, config=config, query="先查询不存在的目录，再查询当前工作区")
+            assert info.attempt_outcome == "completed" and len(requests) == 3
+        with runtime.client() as client:
+            nodes = snapshot(runtime, client)["nodes"]
+        root, = [node for node in nodes if node["parent_id"] is None]
+        assert root["business_tool_call_count"] == root["executor_call_count"] == 2
+        assert root["tool_call_count"] == 4 and root["model_call_count"] == 3
+        prepare, = [node for node in nodes if node["name"] == "agent.runtime.prepare"]
+        before, = [node for node in nodes if node["name"] == "agent.before_first_call"]
+        assert prepare["parent_id"] == before["id"] and prepare["status"] == "completed"
+        failed, recovered = [n for n in nodes if n["name"] == "list_directory"]
+        models = [n for n in nodes if n["kind"] == "model"]
+        for call, model in zip((failed, recovered), models[:2], strict=True):
+            assert json.loads(call["input"]["text"]) == {
+                "directory_path": "missing-subdirectory" if call is failed else ".",
+                "max_depth": 3, "show_hidden": False, "show_size": True,
+            }
+            assert call["attributes"]["nexent.model.request_id"] == model["attributes"]["nexent.model.request_id"]
+            assert call["attributes"]["nexent.call_id"] and call["attributes"]["nexent.tool.parent_call_id"]
+        assert failed["status"] == "failed" and "目录不存在" in failed["failure_reason"]
+        assert "missing-subdirectory" not in failed["failure_reason"] and failed["output"]["text"] is None
+        assert recovered["status"] == "completed" and "failure_reason" not in recovered
+        assert json.loads(recovered["output"]["text"])["status"] == "success"
+    assert not Path(work).exists()
 
 
 def test_capture_parallel_tools_nested_output_and_full_local_body(runtime, monkeypatch):
@@ -330,6 +373,7 @@ def test_capture_parallel_tools_nested_output_and_full_local_body(runtime, monke
         assert result['coverage']['complete']
         root = next(n for n in result['nodes'] if n['parent_id'] is None)
         assert root['tool_call_count'] == 4
+        assert root['business_tool_call_count'] == 3 and root['executor_call_count'] == 1
         assert not {'python_interpreter', 'code.execute'} & {node['name'] for node in result['nodes']}
         parent = next(n for n in result['nodes'] if n['name'] == 'parallel_executor')
         assert parent['parent_id'] == root['id']
@@ -657,6 +701,13 @@ def test_capture_rejected_protocol_retains_output_without_executing_code(runtime
     assert any('capture_canary()' in attrs(s)['output.value'] for s in models)
     assert any('safe-answer' in attrs(s)['output.value'] for s in models)
     assert not [s for s in runtime.spans() if attrs(s).get('tool.name') == 'capture_canary']
+    with runtime.client() as client:
+        nodes = snapshot(runtime, client)['nodes']
+        rejected, = [node for node in nodes if node['name'] == 'agent.action.rejected']
+        first, second = [node for node in nodes if node['kind'] == 'model']
+        assert rejected['status'] == 'failed' and first['status'] == 'completed'
+        assert first['tool_argument_rejection'] == rejected['tool_argument_rejection']
+        assert 'tool_argument_rejection' not in second
 
 
 def test_capture_independent_process_reads_published_facts_without_runtime_caches(runtime):
@@ -900,7 +951,10 @@ def test_capture_creator_entrypoints_bind_saved_identity_and_cold_read(runtime, 
     ))
 
     def reply(request, number, emit):
-        answer = 'created' if kind == 'agent' else '<skill>\n# created\n</skill>'
+        answer = 'created' if kind == 'agent' else (
+            '<skill_metadata>\n{"name":"demo","description":"Controlled skill","tags":["demo"]}\n</skill_metadata>\n'
+            '<skill>\n# created\n</skill>\n<summary>\nCreated.\n</summary>'
+        )
         emit(f'<final_answer>{answer}</final_answer>')
         emit(done=True)
 
@@ -1045,7 +1099,12 @@ def test_capture_preparation_phases_survive_authorized_worker_and_cold_read(runt
         prepare_node = next(n for n in phases if n["name"] == "agent.prepare")
         grouped = [n for n in phases if n["name"] == "memory.prepare"]
         root = next(n for n in result["nodes"] if n["parent_id"] is None)
-        assert len(grouped) == 2 and prepare_node["parent_id"] == root["id"]
+        before, = [n for n in phases if n["name"] == "agent.before_first_call"]
+        assert before["parent_id"] == root["id"] and before["started_at"] == root["started_at"]
+        assert before["finished_at"] == min(
+            n["started_at"] for n in result["nodes"] if n["kind"] in ("model", "tool")
+        )
+        assert len(grouped) == 2 and prepare_node["parent_id"] == before["id"]
         assert {n["attributes"]["agent.display_name"] for n in grouped} == {"子智能体", "主智能体"}
         assert {n["attributes"]["agent.name"] for n in grouped} == {"agent_1", "agent_2"}
         for node in grouped:

@@ -32,8 +32,7 @@ from nexent.core.model_service.profiles.resolved_profile import ResolvedModelPro
 from nexent.core.model_service.resource_conversion import ResourceConverterRegistry
 from nexent.core.model_service.service import ModelServiceError
 from nexent.core.prompts import load_prompt
-from nexent.monitor.phase_capture import trace_phase
-from nexent.monitor.tool_arguments import MAX_MISSING_FIELDS, TOOL_ARGUMENT_REJECTION_SPAN, valid_diagnostic_name
+from nexent.monitor.tool_arguments import MAX_MISSING_FIELDS, TOOL_ARGUMENT_REJECTION_SPAN, rejection_phase
 
 
 logger = logging.getLogger(__name__)
@@ -159,15 +158,10 @@ class JiuwenServiceModel(Model):
             reason, self.run_id, request.request_id, call.name, call.index, rule, schema_path, missing_fields,
         )
         # The provider response is complete. Record this rejection separately from the HTTP attempt.
-        attributes = {"nexent.diagnostic_code": reason, "nexent.call_index": call.index}
-        if valid_diagnostic_name(request.request_id):
-            attributes["nexent.logical_request_id"] = request.request_id
-        if valid_diagnostic_name(call.name):
-            attributes["tool.name"] = call.name
-        fields = tuple(field for field in missing_fields if valid_diagnostic_name(field))
-        if fields:
-            attributes["nexent.missing_fields"] = fields
-        with trace_phase(TOOL_ARGUMENT_REJECTION_SPAN, attributes=attributes):
+        with rejection_phase(
+            request.request_id, reason, call.name, missing_fields,
+            span_name=TOOL_ARGUMENT_REJECTION_SPAN, call_index=call.index,
+        ):
             self._fail(request, "INVALID_TOOL_ARGUMENTS", reason=reason)
 
     def _completion(self, message, request, definitions):

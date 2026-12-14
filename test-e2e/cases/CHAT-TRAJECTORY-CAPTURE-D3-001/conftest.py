@@ -143,6 +143,9 @@ class Catalog:
     def builtin_agent_ids(self, tenants, ids):
         return set()
 
+    def agent_deleted(self, tenants, ids):
+        return set()
+
     def agent_names(self, tenants, ids):
         return {(tenant, agent_id): 'Controlled Agent' for tenant in tenants for agent_id in ids}
 

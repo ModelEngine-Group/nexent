@@ -84,8 +84,9 @@ def _legacy_payload():
     return payload
 
 def test_verified_legacy_budget_requires_rebuilding_from_current_capabilities():
-    with pytest.raises(budget.NoSafeInputCapacity, match="rebuilt"):
+    with pytest.raises(budget.NoSafeInputCapacity, match="rebuilt") as error:
         budget.parse_context_budget_snapshot(_legacy_payload())
+    assert error.value.reason == "legacy_budget"
 
 
 def test_invalid_v1_fingerprint_is_rejected():
@@ -102,17 +103,19 @@ def test_request_override_recomputes_effective_limit():
     assert snapshot.effective_input_limit_tokens == 128_000
     assert snapshot.requested_output_tokens is None
 
-def test_no_effective_capacity_is_rejected():
+@pytest.mark.parametrize("window, reason", [(None, "missing_window"), (1, "small_window")])
+def test_no_effective_capacity_is_rejected(window, reason):
     calculator = budget.ContextBudgetCalculator()
     capacity_snapshot = _capacity(
-        context_window_tokens=None,
+        context_window_tokens=window,
         max_input_tokens=None,
         requested_output_tokens=4_096,
         unknown_capabilities=[],
     )
     reserve_policy = budget.CapacityReservePolicy()
-    with pytest.raises(budget.NoSafeInputCapacity):
+    with pytest.raises(budget.NoSafeInputCapacity) as error:
         calculator.calculate_context_budget(
             capacity_snapshot=capacity_snapshot,
             reserve_policy=reserve_policy,
         )
+    assert error.value.reason == reason

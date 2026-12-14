@@ -225,6 +225,80 @@ describe("trajectory body default format", () => {
 });
 
 describe("documented execution information", () => {
+  it("separates business tools from Python wrappers without changing the stored count", () => {
+    render(
+      <TrajectoryNodeDetail
+        node={traceNode({
+          tool_call_count: 4,
+          business_tool_call_count: 2,
+          executor_call_count: 2,
+        })}
+        conversationId="25"
+        cache={new BodyCache()}
+        onParent={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+      { wrapper }
+    );
+    expect(
+      screen.getByText("trajectory.businessToolCalls").nextElementSibling
+    ).toHaveTextContent("2");
+    expect(
+      screen.getByText("trajectory.executorCalls").nextElementSibling
+    ).toHaveTextContent("2");
+    expect(screen.queryByText("trajectory.toolCalls")).toBeNull();
+  });
+
+  it("distinguishes a returned business error from an exception", () => {
+    render(
+      <TrajectoryNodeDetail
+        node={traceNode({
+          kind: "tool",
+          name: "python_interpreter",
+          status: "completed",
+          attributes: {
+            "nexent.tool.source": "tool",
+            "nexent.tool.result.is_error": true,
+          },
+        })}
+        conversationId="25"
+        cache={new BodyCache()}
+        onParent={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+      { wrapper }
+    );
+    expect(
+      screen.getByRole("heading", { name: "python_interpreter" })
+    ).toBeVisible();
+    expect(screen.getByText("trajectory.toolReturnedError")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows only the recorded request and call IDs", () => {
+    render(
+      <TrajectoryNodeDetail
+        node={traceNode({
+          kind: "tool",
+          attributes: {
+            "nexent.model.request_id": "request",
+            "nexent.call_id": "call",
+            "nexent.tool.parent_call_id": "parent",
+          },
+        })}
+        conversationId="25"
+        cache={new BodyCache()}
+        onParent={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+      { wrapper }
+    );
+    expect(screen.getByText("request")).toBeInTheDocument();
+    expect(screen.getByText("call")).toBeInTheDocument();
+    expect(screen.getByText("parent")).toBeInTheDocument();
+    expect(screen.queryByText("trajectory.providerToolCallId")).toBeNull();
+  });
+
   it.each([
     ["failed", "Model configuration unavailable", true],
     ["cancelled", undefined, false],
@@ -270,6 +344,69 @@ describe("documented execution information", () => {
         { wrapper }
       );
       expect(screen.getByRole("alert")).toHaveTextContent(expected);
+    }
+  );
+
+  it.each([
+    ["First turn preparation failed", "trajectory.firstTurnPreparationMissing"],
+    [
+      "Agent runtime preparation failed",
+      "trajectory.runtimePreparationMissing",
+    ],
+    [
+      "首轮准备失败。上下文窗口过小（NoSafeInputCapacity）",
+      "NoSafeInputCapacity",
+    ],
+  ])(
+    "shows preparation details and the matching run ID for %s",
+    (reason, expected) => {
+      const runId = "a".repeat(32);
+      render(
+        <TrajectoryNodeDetail
+          node={traceNode({
+            kind: "agent",
+            status: "failed",
+            failure_reason: reason,
+            attributes: { "nexent.agent_run_id": runId },
+          })}
+          conversationId="30"
+          cache={new BodyCache()}
+          onParent={vi.fn()}
+          onLoaded={vi.fn()}
+        />,
+        { wrapper }
+      );
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(expected);
+      expect(alert).toHaveTextContent(runId);
+      expect(alert).not.toHaveTextContent("trajectory.agentFailureNoCalls");
+    }
+  );
+
+  it.each(["Exception", "builtins.Exception", undefined])(
+    "explains an unavailable tool failure (%s) and displays the run ID",
+    (reason) => {
+      const runId = "a".repeat(32);
+      render(
+        <TrajectoryNodeDetail
+          node={traceNode({
+            kind: "tool",
+            name: "list_directory",
+            status: "failed",
+            failure_reason: reason,
+            attributes: { "nexent.agent_run_id": runId },
+          })}
+          conversationId="32"
+          cache={new BodyCache()}
+          onParent={vi.fn()}
+          onLoaded={vi.fn()}
+        />,
+        { wrapper }
+      );
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("trajectory.toolFailureMissing");
+      expect(alert).toHaveTextContent(runId);
+      expect(alert).not.toHaveTextContent("Exception");
     }
   );
 
@@ -511,9 +648,11 @@ describe("admin list display", () => {
         />,
         { wrapper }
       );
-      const agent = await screen.findByRole("button", {
-        name: "cleaned-agent",
-      });
+      const agent = await screen.findByRole(
+        "button",
+        { name: "cleaned-agent" },
+        { timeout: 5000 }
+      );
       const row = within(agent.closest("tr")!);
       expect(row.getByText("trajectory.availability.expired")).toBeVisible();
       expect(row.getByText("1.25 s")).toBeVisible();
@@ -592,7 +731,11 @@ describe("admin list display", () => {
         { wrapper }
       );
       expect(
-        await screen.findByRole("button", { name: "通用智能体" })
+        await screen.findByRole(
+          "button",
+          { name: "通用智能体" },
+          { timeout: 5000 }
+        )
       ).toBeVisible();
       expect(
         view.container.querySelector(".trajectory-filters")

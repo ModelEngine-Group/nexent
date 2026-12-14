@@ -9,7 +9,10 @@ from contracts.constants import environment
 from infrastructure.rdb.trajectory.repository import ExecutionRepository
 from infrastructure.trace.trajectory_notifications import publish
 from infrastructure.trace.trajectory_runtime import create_local_processor
+from nexent.consts.mcp_errors import iter_leaf_exceptions
 from nexent.core.concurrency import run_blocking
+from nexent.core.models.capacity_budget import InvalidReservePolicy, NoSafeInputCapacity
+from nexent.core.models.capacity_resolver import InvalidCapacityConfiguration
 from nexent.monitor import get_agent_monitoring_context, get_monitoring_manager
 from nexent.monitor.local_content import local_capture_enabled
 
@@ -26,21 +29,69 @@ _PREPARATION_CODES = frozenset({
 })
 
 
+_CAPACITY_DETAILS = {
+    "small_window": (
+        "模型的上下文窗口过小，至少需要 2 个 Token。请按模型实际支持的输入和输出总长度设置上下文窗口。",
+        "The context window is too small. Set it to the model's combined input and output limit (at least 2 tokens).",
+    ),
+    "missing_window": (
+        "未配置模型的上下文窗口。请填写模型支持的输入和输出总长度。",
+        "The context window is missing. Configure the model's combined input and output limit.",
+    ),
+    "legacy_budget": (
+        "当前上下文预算使用了旧版配置。请按最新的模型容量配置重新生成预算。",
+        "The context budget is outdated. Rebuild it using the current model capacity settings.",
+    ),
+    "NoSafeInputCapacity": (
+        "无法确定模型可用的输入容量。请检查模型的上下文窗口和上下文预算配置。",
+        "Unable to determine the available input capacity. Check the model's context window and budget settings.",
+    ),
+    "InvalidCapacityConfiguration": (
+        "模型容量配置无效。请检查上下文窗口和最大输出长度，最大输出长度不能超过上下文窗口。",
+        "Invalid model capacity settings. Check that the maximum output length does not exceed the context window.",
+    ),
+    "InvalidReservePolicy": (
+        "上下文预留策略无效。请检查上下文剩余空间的预留比例。",
+        "Invalid context reserve policy. Check the ratio of space reserved in the context window.",
+    ),
+}
+
+
+def _preparation_reason(stage, code, failure, language):
+    """Keep the diagnostic independent of the public chat receipt and exception text."""
+    first = stage == "first_turn"
+    title = "First turn preparation failed" if first else "Agent runtime preparation failed"
+    if failure is not None:
+        for cause in iter_leaf_exceptions(failure):
+            if type(cause) not in (NoSafeInputCapacity, InvalidCapacityConfiguration, InvalidReservePolicy):
+                continue
+            name = type(cause).__name__
+            key = cause.reason if isinstance(cause, NoSafeInputCapacity) else None
+            zh, en = _CAPACITY_DETAILS.get(key, _CAPACITY_DETAILS[name])
+            if language == "zh":
+                title = "首轮准备失败" if first else "智能体运行准备失败"
+                return f"{title}（{name}）\n{zh}"
+            return f"{title} ({name})\n{en}"
+    if isinstance(code, str) and code in _PREPARATION_CODES:
+        return f"{title} ({code})"
+    return title
+
+
 class _PreparationFailure(Exception):
     """A diagnostic safe for OTel exception events and status descriptions."""
 
 
-async def record_preparation_failure(metadata, timing, stage: Literal["first_turn", "runtime"], code=None) -> None:
+async def record_preparation_failure(
+    metadata, timing, stage: Literal["first_turn", "runtime"], code=None, *, failure=None,
+) -> None:
     """Record a failed preparation that will never enter the SDK worker."""
     manager = get_monitoring_manager()
     if not local_capture_enabled(manager):
         return
-    reason = "First turn preparation failed" if stage == "first_turn" else "Agent runtime preparation failed"
-    if isinstance(code, str) and code in _PREPARATION_CODES:
-        reason += f" ({code})"
 
     def record():
         try:
+            reason = _preparation_reason(stage, code, failure, metadata.language)
             with manager.start_agent_run(metadata, run_timing=timing) as span:
                 if span is not None:
                     span.set_attribute("nexent.business_status", "failed")

@@ -284,3 +284,21 @@ def test_unsupported_body_encoding_is_explicit(captured):
         "complete": False,
         "content_id": None,
     }
+
+
+def test_preparation_uses_the_full_execution_before_pagination(tmp_path):
+    service, run_id = capture(tmp_path, [
+        ("root", "AGENT", {"nexent.trajectory.root": "true"}),
+        ("model", "LLM", {"input.value": "question"}),
+    ])
+    page = service.snapshot(ACTOR, "1", run_id, limit=1)
+    root, = page["nodes"]
+    assert root["id"] == "root" and root["model_call_count"] == 1
+    page = service.snapshot(ACTOR, "1", run_id, limit=1, cursor=page["next_cursor"])
+    step, = page["nodes"]
+    assert step["name"] == "agent.before_first_call" and step["duration_ms"] == 1
+    assert page["context_nodes"] == [root]
+    page = service.snapshot(ACTOR, "1", run_id, limit=1, cursor=page["next_cursor"])
+    model, = page["nodes"]
+    assert model["parent_id"] == root["id"] and step["finished_at"] == model["started_at"]
+    assert page["next_cursor"] is None

@@ -265,3 +265,32 @@ def test_code_missing_output_does_not_borrow_unrelated_or_unavailable_results(bo
     assert "output" not in nodes["code"]["_bodies"]
     if boundary == "named_tool":
         assert nodes["read"]["_bodies"]["output"] == "read output"
+
+
+@pytest.mark.parametrize("executor", ["python_interpreter", "nexent_execute_block", "nexent_execute_python"])
+def test_business_and_executor_counts_are_independent_of_visibility(executor):
+    values = [
+        span("root"), code_node("exec", "root", kind="tool", name=executor),
+        code_node("code", "exec"), code_node("read", "code", kind="tool", name="read_file"),
+        span("sub", "root"), python_node("nested", "sub"),
+        code_node("failed", "nested", kind="tool", name="list_directory",
+                  **{"nexent.business_status": "failed"}),
+    ]
+    nodes = indexed(*values)
+    assert "exec" not in nodes and "code" not in nodes
+    assert nodes["read"]["parent_id"] == "root"
+    for key, total in (("root", 2), ("sub", 1)):
+        assert nodes[key]["business_tool_call_count"] == nodes[key]["executor_call_count"] == total
+        assert nodes[key]["tool_call_count"] == total * 2
+    partial, _, _ = build_nodes(request(*values), conversation_id="123", complete=False)
+    assert partial[0]["business_tool_call_count"] is None and partial[0]["executor_call_count"] is None
+
+
+def test_same_named_business_tool_is_neither_counted_nor_folded_as_an_executor():
+    nodes = indexed(
+        span("root"), python_node(**{"nexent.tool.source": "tool"}),
+        code_node("code", "python"), code_node("read", "code", kind="tool", name="read_file"),
+    )
+    assert nodes["root"]["business_tool_call_count"] == 2
+    assert nodes["root"]["executor_call_count"] == 0
+    assert nodes["read"]["parent_id"] == "code" and nodes["code"]["parent_id"] == "python"
