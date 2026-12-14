@@ -1,20 +1,21 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import logging
-from types import SimpleNamespace
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
+from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.orm import as_dict
 from pydantic import EmailStr
-from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
 
 from contracts.constants.constants import (
     ADMIN_INVITE_CODE_TYPE,
-    ASSET_OWNER_INVITE_CODE_TYPE,
-    ASSET_OWNER_ROLE,
     ASSET_OWNER_SIGNUP_USE_OAUTH_DETAIL,
-    ASSET_OWNER_TENANT_ID,
     INVITATION_REGISTRATION_DISABLED_DETAIL,
+)
+from contracts.constants.constants import (
+    ASSET_OWNER_ROLE as ASSET_OWNER_ROLE,
 )
 from contracts.constants.environment import INVITE_CODE, JWT_SECRET
 from contracts.errors.codes import ErrorCode
@@ -22,9 +23,7 @@ from contracts.errors.exceptions import (
     AppException,
     IncorrectInviteCodeException,
     NoInviteCodeException,
-    TenantResourceLimitError,
     UnauthorizedError,
-    UserRegistrationException,
     ValidationError,
 )
 from contracts.roles import (
@@ -32,20 +31,11 @@ from contracts.roles import (
     primary_role,
     roles_from_record,
 )
-from permissions.roles import is_asset_owner, is_tenant_admin
-from management.services.permission.identity.session import (
-    get_current_user_id,
-    require_active_account,
-    resolve_tenant_id_from_user_tenant_record,
-)
-from management.services.permission.identity.local_session import issue_local_session, rotate_local_session
-from management.utils.account_passwords import hash_password, verify_password
-from infrastructure.rdb.client import get_db_session
 from management.db.identity.account import (
     change_password,
-    create_account,
     get_account_by_email,
 )
+from management.db.identity.custom_role import role_names_for
 from management.db.identity.group import query_group_ids_by_user
 from management.db.identity.local_session import revoke_local_sessions_by_user
 from management.db.identity.oauth_account import list_oauth_accounts_by_user_id
@@ -65,28 +55,31 @@ from management.db.identity.token import (
 )
 from management.db.identity.user_tenant import (
     get_user_tenant_by_user_id,
-    insert_user_tenant,
 )
 from management.db.models import RolePermission, UserAccount
-from management.db.identity.custom_role import role_names_for
 from management.services.permission.asset_owner import (
     filter_accessible_routes_for_asset_owner_feature,
     require_asset_owner_enabled,
 )
-from permissions.rbac import permissions_for_roles
-from management.services.permission.identity.groups import add_user_to_groups
 from management.services.permission.identity.invitations import (
-    check_invitation_available,
     get_invitation_by_code,
     is_invitation_enabled,
-    use_invitation_code,
 )
+from management.services.permission.identity.local_session import issue_local_session, rotate_local_session
 from management.services.permission.identity.registration import (
     register_invited_account,
 )
+from management.services.permission.identity.session import (
+    require_active_account,
+    resolve_tenant_id_from_user_tenant_record,
+)
 from management.services.skill.transfer import init_skill_list_for_tenant
 from management.services.tool.configuration import init_tool_list_for_tenant
-from infrastructure.rdb.orm import as_dict
+from management.utils.account_passwords import hash_password, verify_password
+from permissions.catalog.tab_visibility import effective_hidden_tabs
+from permissions.rbac import permissions_for_roles
+from permissions.roles import is_asset_owner, is_tenant_admin
+
 
 logging.getLogger("user_management_service").setLevel(logging.INFO)
 
@@ -248,6 +241,7 @@ async def get_user_info(user_id: str) -> Optional[Dict[str, Any]]:
                 "role_names": role_names_for(roles),
                 "permissions": granted_permissions,
                 "accessiblePages": permissions_data["accessiblePages"],
+                "hiddenTabs": effective_hidden_tabs(permissions),
             }
         }
 

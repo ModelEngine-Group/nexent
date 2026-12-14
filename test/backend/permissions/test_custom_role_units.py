@@ -63,7 +63,7 @@ def test_role_detail_returns_rows_for_ordinary_builtin(monkeypatch):
         "get_role_permission_rows",
         lambda role_id: [
             {"permission_category": "RESOURCE", "permission_type": "kb", "permission_subtype": "view"},
-            {"permission_category": "VISIBILITY", "permission_subtype": "/knowledges"},
+            {"permission_category": "VISIBILITY", "permission_type": "LEFT_NAV_MENU", "permission_subtype": "/knowledges"},
         ],
     )
     detail = custom_roles._role_detail({"role_id": "DEV", "is_builtin": True})
@@ -230,13 +230,13 @@ def test_partial_update_preserves_hidden_menu(transaction, mocker):
         "role_id": "R10001", "role_name": "editor", "is_builtin": False,
     })
     mocker.patch.object(custom_roles, "get_role_permission_rows", return_value=[
-        {"permission_category": "VISIBILITY", "permission_subtype": "/agents"},
+        {"permission_category": "VISIBILITY", "permission_type": "LEFT_NAV_MENU", "permission_subtype": "/agents"},
     ])
     mocker.patch.object(custom_roles, "custom_role_name_exists_in_session", return_value=False)
     save = mocker.patch.object(custom_roles, "_save_permissions")
     custom_roles.update_role("ADMIN", "R10001", "t", "actor", "t", role_name=None, description=None,
                              permissions=["kb:view"], menus=None)
-    save.assert_called_once_with(transaction, "R10001", "t", ["kb:view"], ["/agents"])
+    save.assert_called_once_with(transaction, "R10001", "t", ["kb:view"], ["/agents"], [])
     assert transaction.get.return_value.update_time is not None
     custom_roles.refresh_permissions.assert_called_once()
 
@@ -262,13 +262,66 @@ def test_menu_only_update_preserves_permission_and_allows_clear(transaction, moc
     })
     mocker.patch.object(custom_roles, "get_role_permission_rows", return_value=[
         {"permission_category": "RESOURCE", "permission_type": "kb", "permission_subtype": "view"},
-        {"permission_category": "VISIBILITY", "permission_subtype": "/agents"},
+        {"permission_category": "VISIBILITY", "permission_type": "LEFT_NAV_MENU", "permission_subtype": "/agents"},
     ])
     mocker.patch.object(custom_roles, "custom_role_name_exists_in_session", return_value=False)
     save = mocker.patch.object(custom_roles, "_save_permissions")
     custom_roles.update_role("ADMIN", "R10001", "t", "actor", "t", role_name=" New ",
                              description="about", permissions=None, menus=[])
-    save.assert_called_once_with(transaction, "R10001", "t", ["kb:view"], [])
+    save.assert_called_once_with(transaction, "R10001", "t", ["kb:view"], [], [])
     assert transaction.get.return_value.role_name == "New"
     assert transaction.get.return_value.description == "about"
     custom_roles.refresh_permissions.assert_called_once()
+
+def test_hidden_tabs_round_trip_without_removing_grants(monkeypatch):
+    session = FakeSession()
+    custom_roles._save_permissions(
+        session, "R10001", "t", ["group:view"], ["/resource-manage"],
+        ["resource.groups", "resource.groups", "repository.review"],
+    )
+    monkeypatch.setattr(custom_roles, "get_role_permission_rows", lambda _: [vars(row) for row in session.added])
+    detail = custom_roles._role_detail({"role_id": "R10001", "is_builtin": False})
+    assert detail["permissions"] == ["group:view"]
+    assert detail["menus"] == ["/resource-manage"]
+    assert detail["hidden_tabs"] == ["resource.groups", "repository.review"]
+    with pytest.raises(custom_roles.ValidationError, match="Unknown menu tab"):
+        custom_roles._save_permissions(session, "R10001", "t", [], [], ["resource.roles"])
+
+
+def test_role_update_preserves_omitted_hidden_tabs_and_can_clear_them(transaction, mocker):
+    mocker.patch.object(custom_roles, "get_role_record", return_value={
+        "role_id": "R10001", "role_name": "Editor", "is_builtin": False,
+    })
+    mocker.patch.object(custom_roles, "get_role_permission_rows", return_value=[
+        {"permission_category": "RESOURCE", "permission_type": "user", "permission_subtype": "view"},
+        {"permission_category": "VISIBILITY", "permission_type": "LEFT_NAV_MENU", "permission_subtype": "/resource-manage"},
+        {"permission_category": "VISIBILITY", "permission_type": "HIDDEN_TAB", "permission_subtype": "resource.users"},
+    ])
+    mocker.patch.object(custom_roles, "custom_role_name_exists_in_session", return_value=False)
+    save = mocker.patch.object(custom_roles, "_save_permissions")
+    args = ("ADMIN", "R10001", "t", "actor", "t")
+    custom_roles.update_role(*args, role_name=None, description=None, permissions=None, menus=[])
+    save.assert_called_with(transaction, "R10001", "t", ["user:view"], [], ["resource.users"])
+    custom_roles.update_role(*args, role_name=None, description=None, permissions=None, menus=None, hidden_tabs=[])
+    save.assert_called_with(transaction, "R10001", "t", ["user:view"], ["/resource-manage"], [])
+
+
+def test_tab_visibility_combines_only_matching_routes_and_permissions():
+    from permissions.catalog.tab_visibility import effective_hidden_tabs
+
+    def row(role, kind, value):
+        return {"user_role": role, "permission_category": "VISIBILITY" if kind.isupper() else "RESOURCE",
+                "permission_type": kind, "permission_subtype": value}
+
+    assert effective_hidden_tabs([]) == []
+    rows = [row("A", "LEFT_NAV_MENU", "/resource-manage"), row("A", "group", "view"),
+            row("A", "HIDDEN_TAB", "resource.groups"), row("A", "HIDDEN_TAB", "repository.review"),
+            row("B", "LEFT_NAV_MENU", "/resource-manage"), row("B", "user", "view"),
+            row("C", "group", "view"), row("B", "mcp_market", "audit")]
+    assert effective_hidden_tabs(rows) == ["repository.review", "resource.groups"]
+    rows.append(row("B", "LEFT_NAV_MENU", "/resource-space"))
+    assert effective_hidden_tabs(rows) == ["resource.groups"]
+    rows.append(row("B", "group", "view"))
+    assert effective_hidden_tabs(rows) == []
+    rows.append(row("B", "HIDDEN_TAB", "resource.groups"))
+    assert effective_hidden_tabs(rows) == ["resource.groups"]

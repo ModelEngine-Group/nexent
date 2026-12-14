@@ -23,7 +23,7 @@ import {
   Copy,
   Edit,
   Plus,
-  RotateCcw,
+  EyeOff,
   Search,
   Settings,
   Trash2,
@@ -54,7 +54,6 @@ import {
   type RoleUser,
 } from "@/services/roleService";
 import { listUsers, type User } from "@/services/userService";
-import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { useGroupTree } from "@/hooks/group/useGroupTree";
 import { buildDisplayNameMap } from "@/hooks/group/groupDisplay";
 import { roleLabelKey } from "@/lib/roles";
@@ -230,6 +229,9 @@ export default function RoleList({
     new Set()
   );
   const [draftMenus, setDraftMenus] = useState<Set<string>>(new Set());
+  const [draftHiddenTabs, setDraftHiddenTabs] = useState<Set<string>>(
+    new Set()
+  );
   const [saving, setSaving] = useState(false);
 
   const [userSearch, setUserSearch] = useState("");
@@ -493,6 +495,7 @@ export default function RoleList({
     setDraftDescription("");
     setDraftPermissions(new Set());
     setDraftMenus(new Set());
+    setDraftHiddenTabs(new Set());
     resetPicker();
   };
 
@@ -509,6 +512,7 @@ export default function RoleList({
     setDraftDescription(role.description || "");
     setDraftPermissions(new Set());
     setDraftMenus(new Set());
+    setDraftHiddenTabs(new Set());
     try {
       const data = await getRoleDetail(role.role_id, tenantId);
       setDetail(data);
@@ -521,6 +525,7 @@ export default function RoleList({
       setDraftPermissions(permissions);
       // Saved menus include the administrator's explicit visibility choices.
       setDraftMenus(new Set(data.menus));
+      setDraftHiddenTabs(new Set(data.hidden_tabs));
     } catch (error) {
       message.error(
         (error as Error)?.message || t("tenantResources.roles.loadFailed")
@@ -564,6 +569,7 @@ export default function RoleList({
         }
       });
       setDraftMenus(menus);
+      setDraftHiddenTabs(new Set(copyFrom.hidden_tabs));
     }
   };
 
@@ -584,7 +590,7 @@ export default function RoleList({
 
     // Menus follow the permission points that open a page (model:use is a
     // capability only). Dependencies added above get their own menus too,
-    // while the preview X can still hide a page for this role.
+    // The preview can independently hide a page or any of its tabs.
     setDraftMenus((prev) => {
       const menus = new Set(prev);
       if (checked) {
@@ -616,6 +622,15 @@ export default function RoleList({
     });
   };
 
+  const setTabHidden = (id: string, hidden: boolean) => {
+    setDraftHiddenTabs((prev) => {
+      const next = new Set(prev);
+      if (hidden) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
   const persistRole = async (name: string) => {
     setSaving(true);
     try {
@@ -627,6 +642,7 @@ export default function RoleList({
           description: draftDescription.trim() || undefined,
           permissions: [...draftPermissions],
           menus: [...menus],
+          hidden_tabs: [...draftHiddenTabs],
           user_ids: selectedUserIds,
         });
         refreshRoleConsumers();
@@ -640,6 +656,7 @@ export default function RoleList({
           description: draftDescription.trim(),
           permissions: [...draftPermissions],
           menus: [...menus],
+          hidden_tabs: [...draftHiddenTabs],
         });
         refreshRoleConsumers();
         message.success(t("tenantResources.roles.saved"));
@@ -1037,27 +1054,22 @@ export default function RoleList({
     );
   };
 
-  const groupColumn = (value: number[], update: (ids: number[]) => void) => ({
-    title: (
-      <div className="flex items-center gap-2">
-        <span className="shrink-0">{t("tenantResources.users.userGroup")}</span>
-        <GroupTreeSelect
-          compact
-          multiple
-          allowClear
-          groups={groups}
-          value={value}
-          disabled={groupLoadFailed}
-          placeholder={t(
-            groupLoadFailed
-              ? "tenantResources.invitation.loadGroupsFailed"
-              : "tenantResources.users.filterGroup"
-          )}
-          className="min-w-0 flex-1 font-normal"
-          onChange={(ids) => update(Array.isArray(ids) ? ids : [])}
-        />
-      </div>
+  const groupColumn = (value: number[]) => ({
+    title: groupLoadFailed ? (
+      <Tooltip title={t("tenantResources.invitation.loadGroupsFailed")}>
+        {t("tenantResources.users.userGroup")}
+      </Tooltip>
+    ) : (
+      t("tenantResources.users.userGroup")
     ),
+    filters: groupLoadFailed
+      ? undefined
+      : Array.from(groupNames, ([id, name]) => ({
+          text: name,
+          value: id,
+        })),
+    filterSearch: true,
+    filteredValue: value.length ? value : null,
     dataIndex: "group_ids",
     key: "group_ids",
     width: "27%",
@@ -1106,6 +1118,10 @@ export default function RoleList({
             ? { emptyText: t("tenantResources.roles.loadFailed") }
             : undefined
         }
+        onChange={(_, filters) => {
+          setUserGroupIds((filters.group_ids ?? []).map(Number));
+          searchCandidates();
+        }}
         dataSource={candidates.data?.users ?? []}
         pagination={false}
         rowSelection={{
@@ -1122,10 +1138,7 @@ export default function RoleList({
               <span className="break-all">{user.email || user.username}</span>
             ),
           },
-          groupColumn(userGroupIds, (ids) => {
-            setUserGroupIds(ids);
-            searchCandidates();
-          }),
+          groupColumn(userGroupIds),
           {
             title: t("tenantResources.roles.currentRole"),
             key: "currentRole",
@@ -1420,11 +1433,51 @@ export default function RoleList({
     return null;
   };
 
-  const hiddenMenus = displayCatalog.filter(
-    (pageDef) =>
-      !pageDef.fixed &&
-      !menuEnabled(pageDef) &&
-      pageHasMenuPoint(pageDef, draftPermissions)
+  const previewMenus = displayCatalog.map((page) => {
+    const tabs = previewTabs(page)?.map((tab) => ({
+      ...tab,
+      id: page.key + "." + tab.key,
+    }));
+    const visible = tabs?.filter(({ id }) => !draftHiddenTabs.has(id));
+    const hidden = tabs?.filter(({ id }) => draftHiddenTabs.has(id)) ?? [];
+    const enabled = menuEnabled(page);
+    const allHidden = !!hidden.length && !visible?.length;
+    return {
+      page,
+      name: isEn ? page.name_en : page.name_zh,
+      visible,
+      hidden,
+      enabled,
+      allHidden,
+    };
+  });
+
+  const hiddenMenus = previewMenus.filter(({ page, enabled, hidden }) =>
+    enabled ? hidden.length > 0 : pageHasMenuPoint(page, draftPermissions)
+  );
+
+  const hideButton = (label: string, hide: () => void) => (
+    <Tooltip title={t("tenantResources.roles.hideMenu")}>
+      <button
+        type="button"
+        aria-label={t("tenantResources.roles.hideMenu") + " " + label}
+        className="inline-flex shrink-0 items-center rounded p-1 text-[#8c8c8c] hover:bg-[#f0f5ff] hover:text-[#0067d1]"
+        onClick={hide}
+      >
+        <EyeOff aria-hidden size={15} />
+      </button>
+    </Tooltip>
+  );
+
+  const restoreButton = (label: string, restore: () => void) => (
+    <button
+      type="button"
+      aria-label={t("tenantResources.roles.restoreMenu") + " " + label}
+      className="shrink-0 py-0.5 text-xs text-[#0067d1] hover:underline"
+      onClick={restore}
+    >
+      {t("tenantResources.roles.restoreMenu")}
+    </button>
   );
 
   return (
@@ -1565,8 +1618,9 @@ export default function RoleList({
         destroyOnHidden
       >
         {drawerMode === "create" && (
-          <div className="border-b border-[#f0f0f0] px-6 py-4">
-            <div className="mx-auto w-full max-w-[720px]">
+          <div className="overflow-hidden border-b border-[#f0f0f0] py-4">
+            {/* Vertical labels center each step in its half. Place the centers at 17% and 83%. */}
+            <div className="-mx-[16%]">
               <Steps
                 size="small"
                 titlePlacement="vertical"
@@ -1713,38 +1767,37 @@ export default function RoleList({
                         : FIXED_PREVIEW_LABELS[key].zh}
                     </div>
                   ))}
-                  {displayCatalog
-                    .filter((pageDef) => menuEnabled(pageDef))
-                    .map((pageDef) => {
-                      const tabs = previewTabs(pageDef);
-                      const name = isEn ? pageDef.name_en : pageDef.name_zh;
-                      return (
+                  {previewMenus.map(
+                    ({ page, name, visible, enabled, allHidden }) =>
+                      enabled &&
+                      !allHidden && (
                         <div
-                          key={pageDef.key}
-                          className="px-3.5 py-2 text-sm text-[#262626]"
+                          key={page.key}
+                          className="px-3.5 py-1.5 text-sm text-[#262626]"
                         >
-                          <div className="flex items-center justify-between gap-2.5">
+                          <div className="flex items-center justify-between gap-2">
                             <span>{name}</span>
-                            {editable && !pageDef.fixed && (
-                              <button
-                                type="button"
-                                aria-label={t("tenantResources.roles.hideMenu")}
-                                title={t("tenantResources.roles.hideMenu")}
-                                className="text-[#bfbfbf] transition-colors hover:text-[#595959]"
-                                onClick={() => toggleMenu(pageDef, false)}
-                              >
-                                <X className="h-[14px] w-[14px]" />
-                              </button>
-                            )}
+                            {editable &&
+                              !page.fixed &&
+                              hideButton(name, () => toggleMenu(page, false))}
                           </div>
-                          {tabs && (
+                          {visible && (
                             <ul
                               aria-label={name}
-                              className="ml-1.5 mt-1.5 space-y-1.5 border-l border-[#e5e7eb] pl-3 text-[13px] leading-5 text-[#595959]"
+                              className="ml-1.5 mt-1.5 space-y-1 border-l border-[#e5e7eb] pl-3 text-[13px] leading-5 text-[#595959]"
                             >
-                              {tabs.length ? (
-                                tabs.map((tab) => (
-                                  <li key={tab.key}>{tab.label}</li>
+                              {visible.length ? (
+                                visible.map((tab) => (
+                                  <li
+                                    key={tab.id}
+                                    className="flex items-center justify-between gap-2"
+                                  >
+                                    <span>{tab.label}</span>
+                                    {editable &&
+                                      hideButton(name + " / " + tab.label, () =>
+                                        setTabHidden(tab.id, true)
+                                      )}
+                                  </li>
                                 ))
                               ) : (
                                 <li className="text-[#8c8c8c]">
@@ -1754,32 +1807,51 @@ export default function RoleList({
                             </ul>
                           )}
                         </div>
-                      );
-                    })}
+                      )
+                  )}
                   {editable && hiddenMenus.length > 0 && (
-                    <div className="mt-1 border-t border-[#f0f0f0] px-3.5 pb-1 pt-2">
-                      <div className="mb-1 text-xs text-[#8c8c8c]">
+                    <div className="mt-2 space-y-2 border-t border-[#f0f0f0] px-3.5 pb-1 pt-2">
+                      <div className="text-xs text-[#8c8c8c]">
                         {t("tenantResources.roles.hiddenMenus")}
                       </div>
-                      {hiddenMenus.map((pageDef) => (
-                        <div
-                          key={pageDef.key}
-                          className="flex items-center justify-between gap-2.5 py-1 text-sm text-[#595959]"
-                        >
-                          <span>
-                            {isEn ? pageDef.name_en : pageDef.name_zh}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label={t("tenantResources.roles.restoreMenu")}
-                            title={t("tenantResources.roles.restoreMenu")}
-                            className="text-[#bfbfbf] transition-colors hover:text-[#0067d1]"
-                            onClick={() => toggleMenu(pageDef, true)}
-                          >
-                            <RotateCcw className="h-[14px] w-[14px]" />
-                          </button>
-                        </div>
-                      ))}
+                      {hiddenMenus.map(
+                        ({ page, name, enabled, hidden, allHidden }) => (
+                          <div key={page.key}>
+                            <div className="flex items-center justify-between gap-2 text-sm text-[#595959]">
+                              <span>{name}</span>
+                              {!enabled &&
+                                restoreButton(name, () =>
+                                  toggleMenu(page, true)
+                                )}
+                              {enabled &&
+                                allHidden &&
+                                restoreButton(name, () => {
+                                  setDraftHiddenTabs((prev) => {
+                                    const next = new Set(prev);
+                                    hidden.forEach(({ id }) => next.delete(id));
+                                    return next;
+                                  });
+                                })}
+                            </div>
+                            {enabled && (
+                              <ul className="ml-1.5 mt-1 space-y-1 border-l border-[#e5e7eb] pl-3 text-[13px] text-[#595959]">
+                                {hidden.map((tab) => (
+                                  <li
+                                    key={tab.id}
+                                    className="flex items-center justify-between gap-2"
+                                  >
+                                    <span>{tab.label}</span>
+                                    {restoreButton(
+                                      name + " / " + tab.label,
+                                      () => setTabHidden(tab.id, false)
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        )
+                      )}
                     </div>
                   )}
                 </div>
@@ -1812,6 +1884,10 @@ export default function RoleList({
             rowKey="user_id"
             size="small"
             loading={members.isFetching}
+            onChange={(_, filters) => {
+              setMemberGroupIds((filters.group_ids ?? []).map(Number));
+              setMemberPage(1);
+            }}
             dataSource={memberRows}
             pagination={false}
             columns={[
@@ -1822,10 +1898,7 @@ export default function RoleList({
                   <span className="break-all text-sm">{row.email || "-"}</span>
                 ),
               },
-              groupColumn(memberGroupIds, (ids) => {
-                setMemberGroupIds(ids);
-                setMemberPage(1);
-              }),
+              groupColumn(memberGroupIds),
               {
                 title: t("tenantResources.roles.currentRole"),
                 key: "roles",

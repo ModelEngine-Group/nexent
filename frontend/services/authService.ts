@@ -8,7 +8,10 @@
  * - expires_at is readable from a non-HttpOnly cookie
  */
 import { API_ENDPOINTS } from "@/services/api";
-import { sessionService, withLocalSessionLock } from "@/services/sessionService";
+import {
+  sessionService,
+  withLocalSessionLock,
+} from "@/services/sessionService";
 
 import { Session, SessionResponse, AuthInfoResponse } from "@/types/auth";
 import { ASSET_OWNER_TENANT_ID, STATUS_CODES, USER_ROLES } from "@/const/auth";
@@ -307,7 +310,10 @@ export const authService = {
     try {
       const response = await withLocalSessionLock(async () => {
         if (getSessionScope() !== scope) return null;
-        return fetch(API_ENDPOINTS.user.logout, { method: "POST", keepalive: true });
+        return fetch(API_ENDPOINTS.user.logout, {
+          method: "POST",
+          keepalive: true,
+        });
       });
       const data = await response?.json().catch(() => null);
       if (getSessionScope() !== scope) {
@@ -388,6 +394,7 @@ export const authService = {
           permissions: data.data.user.permissions.map((permission: string) =>
             permission.toLowerCase()
           ),
+          hiddenTabs: data.data.user.hiddenTabs ?? [],
           accessiblePages: data.data.user.accessiblePages.map(
             (pageId: string) => pageId.toLowerCase()
           ),

@@ -208,6 +208,7 @@ async def create_role_endpoint(
             description=request.description,
             permissions=request.permissions,
             menus=request.menus,
+            hidden_tabs=request.hidden_tabs,
             user_ids=request.user_ids,
         )
         return JSONResponse(status_code=HTTPStatus.CREATED, content={"message": "Role created", "data": data})
@@ -236,6 +237,7 @@ async def update_role_endpoint(
             description=request.description,
             permissions=request.permissions,
             menus=request.menus,
+            hidden_tabs=request.hidden_tabs,
         )
         return JSONResponse(status_code=HTTPStatus.OK, content={"message": "Role updated", "data": data})
     except NotFoundException as exc:

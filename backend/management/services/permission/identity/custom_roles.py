@@ -24,6 +24,7 @@ from management.db.identity.membership import api_only_account, locked_members
 from management.db.identity.models import Role, RolePermission
 from management.db.identity.roles import write_roles
 from permissions.catalog import MENUS, is_valid_permission
+from permissions.catalog.tab_visibility import HIDDEN_TAB, HIDEABLE_TABS
 from permissions.rbac import refresh as refresh_permissions
 from permissions.roles import is_su_or_asset_owner, is_super_admin, is_tenant_admin
 
@@ -66,7 +67,8 @@ def _split_permission(code: str) -> tuple[str, str] | None:
     return resource, action
 
 
-def _save_permissions(session, role_id: str, tenant_id: str, permissions: List[str], menus: List[str]) -> None:
+def _save_permissions(session, role_id: str, tenant_id: str, permissions: List[str], menus: List[str],
+                      hidden_tabs: Optional[List[str]] = None) -> None:
     session.query(RolePermission).filter(RolePermission.user_role == role_id).delete()
     seen = set()
     for code in permissions:
@@ -85,6 +87,12 @@ def _save_permissions(session, role_id: str, tenant_id: str, permissions: List[s
         session.add(RolePermission(user_role=role_id, permission_category="VISIBILITY",
                                    permission_type="LEFT_NAV_MENU", permission_subtype=route,
                                    tenant_id=tenant_id))
+    for tab in dict.fromkeys(hidden_tabs or []):
+        if tab not in HIDEABLE_TABS:
+            raise ValidationError("Unknown menu tab")
+        session.add(RolePermission(user_role=role_id, permission_category="VISIBILITY",
+                                   permission_type=HIDDEN_TAB, permission_subtype=tab,
+                                   tenant_id=tenant_id))
 
 
 def _role_detail(role: Dict[str, Any]) -> Dict[str, Any]:
@@ -100,9 +108,13 @@ def _role_detail(role: Dict[str, Any]) -> Dict[str, Any]:
     menus = [
         row["permission_subtype"]
         for row in rows
-        if row.get("permission_category") == "VISIBILITY"
+        if row.get("permission_category") == "VISIBILITY" and row.get("permission_type") == "LEFT_NAV_MENU"
     ]
-    return {**role, "permissions": permissions, "menus": menus, "simplified": False}
+    hidden_tabs = [
+        row["permission_subtype"] for row in rows
+        if row.get("permission_category") == "VISIBILITY" and row.get("permission_type") == HIDDEN_TAB
+    ]
+    return {**role, "permissions": permissions, "menus": menus, "hidden_tabs": hidden_tabs, "simplified": False}
 
 
 def _load_role(role_id: str, tenant_id: str) -> Dict[str, Any]:
@@ -210,7 +222,7 @@ def get_role_options(actor_roles, tenant_id: str, actor_tenant_id: str) -> List[
 
 def create_role(actor_roles, tenant_id: str, actor_id: str, actor_tenant_id: str, *,
                 role_name: str, description: Optional[str], permissions: List[str],
-                menus: List[str], user_ids: List[str]) -> Dict[str, Any]:
+                menus: List[str], user_ids: List[str], hidden_tabs: Optional[List[str]] = None) -> Dict[str, Any]:
     _require_role_manager(actor_roles, tenant_id, actor_tenant_id)
     role_name = _normalize_role_name(role_name)
 
@@ -224,7 +236,7 @@ def create_role(actor_roles, tenant_id: str, actor_id: str, actor_tenant_id: str
         session.add(Role(role_id=role_id, tenant_id=tenant_id, role_name=role_name,
                          description=description, is_builtin=False, created_by=actor_id, updated_by=actor_id))
         session.flush()
-        _save_permissions(session, role_id, tenant_id, permissions, menus)
+        _save_permissions(session, role_id, tenant_id, permissions, menus, hidden_tabs)
         if user_ids:
             targets = locked_members(session, user_ids)
             for user_id in dict.fromkeys(user_ids):
@@ -236,7 +248,7 @@ def create_role(actor_roles, tenant_id: str, actor_id: str, actor_tenant_id: str
 
 def update_role(actor_roles, role_id: str, tenant_id: str, actor_id: str, actor_tenant_id: str, *,
                 role_name: Optional[str], description: Optional[str], permissions: Optional[List[str]],
-                menus: Optional[List[str]]) -> Dict[str, Any]:
+                menus: Optional[List[str]], hidden_tabs: Optional[List[str]] = None) -> Dict[str, Any]:
     _require_role_manager(actor_roles, tenant_id, actor_tenant_id)
     role = get_role_record(role_id, tenant_id)
     if not role:
@@ -253,14 +265,15 @@ def update_role(actor_roles, role_id: str, tenant_id: str, actor_id: str, actor_
         entity.description = description if description is not None else entity.description
         entity.updated_by = actor_id
         entity.update_time = func.now()
-        if permissions is not None or menus is not None:
-            existing = _role_detail(role) if permissions is None or menus is None else {}
+        if permissions is not None or menus is not None or hidden_tabs is not None:
+            existing = _role_detail(role) if None in (permissions, menus, hidden_tabs) else {}
             _save_permissions(
                 session,
                 role_id,
                 tenant_id,
                 permissions if permissions is not None else existing["permissions"],
                 menus if menus is not None else existing["menus"],
+                hidden_tabs if hidden_tabs is not None else existing["hidden_tabs"],
             )
     refresh_permissions()
     return _load_role(role_id, tenant_id)

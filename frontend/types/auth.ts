@@ -11,6 +11,7 @@ export interface User {
   role: UserRole;
   roles?: string[];
   roleNames?: Record<string, string>;
+  hiddenTabs?: string[];
   avatarUrl?: string;
   tenantId?: string;
   authProvider?: "local" | "cas";

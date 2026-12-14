@@ -140,8 +140,10 @@ export default function ResourceRepositoryPage() {
   const parsed = parseResourceRepositoryTarget(params);
   if (!parsed.valid)
     return <Result status="404" title={t("resourceCenter.invalidTarget")} />;
-  const { availableTabs, canBrowse, canOpenMine } =
-    getRepositoryTabAccess(hasPermission);
+  const { availableTabs, canBrowse, canOpenMine } = getRepositoryTabAccess(
+    hasPermission,
+    user?.hiddenTabs
+  );
   const tab = params.get("tab") ? parsed.target.tab : availableTabs[0];
   const defaultView = (key: string) =>
     canOpenMine(key) && !canBrowse(key) ? "mine" : "repository";

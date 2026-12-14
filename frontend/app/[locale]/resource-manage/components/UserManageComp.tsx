@@ -1360,6 +1360,7 @@ export default function UserManageComp() {
     isSpeedMode,
     tenantAdmin: isTenantAdmin(user),
     ownTenant: tenantId === user?.tenantId,
+    hiddenTabs: user?.hiddenTabs,
   }).map(({ key, label }) => ({
     key,
     label: t(label),

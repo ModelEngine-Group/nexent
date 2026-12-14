@@ -19,6 +19,8 @@ import { authEvents, authzEventUtils } from "@/lib/authEvents";
 import { AUTH_EVENTS } from "@/const/auth";
 import { OPS_PAGES } from "@/const/navigationPages";
 import { getEffectiveRoutePath } from "@/lib/auth";
+import { useDeployment } from "@/components/providers/deploymentProvider";
+import { filterEmptyTabRoutes } from "@/lib/resourceTabs";
 import { resolveAccessibleRoutes } from "@/lib/navigationPages";
 import log from "@/lib/logger";
 import { checkSessionValid } from "@/lib/session";
@@ -33,6 +35,8 @@ export function useAuthorization(): AuthorizationContextType {
   const router = useRouter();
   const pathname = usePathname();
   const isNotFound = useContext(NotFoundRouteContext);
+  const { enableInvitation, enableAidpKnowledge, isSpeedMode } =
+    useDeployment();
 
   // Authorization state
   const [user, setUser] = useState<User | null>(null);
@@ -77,37 +81,51 @@ export function useAuthorization(): AuthorizationContextType {
   });
 
   // Apply authorization data to state
-  const applyAuthzData = useCallback((data: AuthInfoResponse) => {
-    const { user: userData } = data;
-    if (!userData) {
-      log.warn("No user data in authorization response");
-      return false;
-    }
+  const applyAuthzData = useCallback(
+    (data: AuthInfoResponse) => {
+      const { user: userData } = data;
+      if (!userData) {
+        log.warn("No user data in authorization response");
+        return false;
+      }
 
-    const { permissions, accessiblePages, groupIds, ...userInfo } = userData;
-    if (!permissions || !accessiblePages) {
-      log.warn("Missing permissions or accessiblePages", {
-        hasPermissions: !!permissions,
-        hasAccessiblePages: !!accessiblePages,
+      const { permissions, accessiblePages, groupIds, ...userInfo } = userData;
+      if (!permissions || !accessiblePages) {
+        log.warn("Missing permissions or accessiblePages", {
+          hasPermissions: !!permissions,
+          hasAccessiblePages: !!accessiblePages,
+        });
+        return false;
+      }
+
+      const accessibleRoutes = filterEmptyTabRoutes(
+        resolveAccessibleRoutes(accessiblePages),
+        (code) => permissions.includes(code),
+        {
+          enableInvitation,
+          enableAidpKnowledge,
+          isSpeedMode,
+          tenantAdmin: isTenantAdmin(userInfo),
+          ownTenant: true,
+          hiddenTabs: userInfo.hiddenTabs,
+        }
+      );
+      setUser(userInfo as User);
+      setGroupIds(groupIds);
+      setPermissions(permissions);
+      setAccessibleRoutes(accessibleRoutes);
+      setIsAuthzReady(true);
+
+      authzEventUtils.emitPermissionsReady({
+        ...userInfo,
+        permissions,
+        accessibleRoutes,
       });
-      return false;
-    }
 
-    const accessibleRoutes = resolveAccessibleRoutes(accessiblePages);
-    setUser(userInfo as User);
-    setGroupIds(groupIds);
-    setPermissions(permissions);
-    setAccessibleRoutes(accessibleRoutes);
-    setIsAuthzReady(true);
-
-    authzEventUtils.emitPermissionsReady({
-      ...userInfo,
-      permissions,
-      accessibleRoutes,
-    });
-
-    return true;
-  }, []);
+      return true;
+    },
+    [enableInvitation, enableAidpKnowledge, isSpeedMode]
+  );
 
   // Clear authorization data from state
   const clearAuthzData = useCallback(() => {
@@ -211,7 +229,9 @@ export function useAuthorization(): AuthorizationContextType {
   const isWithinAccessiblePrefix = accessibleRoutes.some(
     (route) =>
       route !== "/" &&
-      !(route === "/knowledges" && cleanPath.startsWith("/knowledges/ontology")) &&
+      !(
+        route === "/knowledges" && cleanPath.startsWith("/knowledges/ontology")
+      ) &&
       cleanPath.startsWith(route + "/")
   );
 

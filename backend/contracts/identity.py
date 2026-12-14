@@ -484,6 +484,7 @@ class RoleCreateRequest(BaseModel):
     description: Optional[str] = Field(None, max_length=200)
     permissions: List[str] = Field(default_factory=list)
     menus: List[str] = Field(default_factory=list)
+    hidden_tabs: List[str] = Field(default_factory=list)
     user_ids: List[str] = Field(default_factory=list)
 
 
@@ -495,6 +496,7 @@ class RoleUpdateRequest(BaseModel):
     description: Optional[str] = Field(None, max_length=200)
     permissions: Optional[List[str]] = None
     menus: Optional[List[str]] = None
+    hidden_tabs: Optional[List[str]] = None
 
 
 class RoleUserBindingRequest(BaseModel):

@@ -15,6 +15,7 @@ export interface RoleSummary {
 export interface RoleDetail extends RoleSummary {
   permissions: string[];
   menus: string[];
+  hidden_tabs?: string[];
   simplified?: boolean;
 }
 
@@ -110,6 +111,7 @@ export async function createRole(payload: {
   description?: string;
   permissions?: string[];
   menus?: string[];
+  hidden_tabs?: string[];
   user_ids?: string[];
 }): Promise<RoleDetail> {
   const response = await fetchWithAuth(API_ENDPOINTS.role.create, {
@@ -129,6 +131,7 @@ export async function updateRole(
     description?: string;
     permissions?: string[];
     menus?: string[];
+    hidden_tabs?: string[];
   }
 ): Promise<RoleDetail> {
   const response = await fetchWithAuth(API_ENDPOINTS.role.update(roleId), {

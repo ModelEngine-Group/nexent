@@ -13,6 +13,7 @@ interface ManagementContext {
   isSpeedMode: boolean;
   tenantAdmin: boolean;
   ownTenant: boolean;
+  hiddenTabs?: readonly string[];
 }
 
 // Both the live page and the role preview use this order and these labels.
@@ -91,10 +92,15 @@ export function getManagementTabs(can: Can, context: ManagementContext) {
       visible: can("api_key:view"),
     },
   ] as const;
-  return tabs.filter((tab) => tab.visible);
+  return tabs.filter(
+    (tab) => tab.visible && !context.hiddenTabs?.includes("resource." + tab.key)
+  );
 }
 
-export function getRepositoryTabAccess(can: Can) {
+export function getRepositoryTabAccess(
+  can: Can,
+  hiddenTabs?: readonly string[]
+) {
   const canBrowse = (tab: string) => can(`${tab}_market:view`);
   const canOpenMine = (tab: string) =>
     (tab === "mcp" || tab === "skill") && can(`${tab}:view`);
@@ -103,8 +109,36 @@ export function getRepositoryTabAccess(can: Can) {
       can(`${kind}_market:${action}`)
     )
   );
-  const availableTabs = RESOURCE_REPOSITORY_TABS.filter((tab) =>
-    tab === "review" ? canReview : canBrowse(tab) || canOpenMine(tab)
+  const availableTabs = RESOURCE_REPOSITORY_TABS.filter(
+    (tab) =>
+      !hiddenTabs?.includes("repository." + tab) &&
+      (tab === "review" ? canReview : canBrowse(tab) || canOpenMine(tab))
   );
   return { availableTabs, canBrowse, canOpenMine };
+}
+
+// The stored parent remains enabled when the last tab is hidden so that
+// restoring a child can bring it back without losing the other preferences.
+export function filterEmptyTabRoutes(
+  routes: string[],
+  can: Can,
+  context: ManagementContext
+) {
+  const hidden = context.hiddenTabs;
+  if (!hidden?.length) return routes;
+  return routes.filter((route) => {
+    if (
+      route === "/resource-manage" &&
+      hidden.some((key) => key.startsWith("resource."))
+    ) {
+      return getManagementTabs(can, context).length > 0;
+    }
+    if (
+      route === "/resource-space" &&
+      hidden.some((key) => key.startsWith("repository."))
+    ) {
+      return getRepositoryTabAccess(can, hidden).availableTabs.length > 0;
+    }
+    return true;
+  });
 }
