@@ -37,6 +37,7 @@ import {
   Building2,
   Check,
   ListChecks,
+  Pencil,
   Plus,
   RefreshCw,
   Trash2,
@@ -62,7 +63,7 @@ import GroupBatchDeleteModal from "./group-tree/GroupBatchDeleteModal";
 import SelectionActionBar from "./group-tree/SelectionActionBar";
 import GroupMembersPanel from "./group-tree/GroupMembersPanel";
 
-const { Text, Title } = Typography;
+const { Paragraph, Text, Title } = Typography;
 
 /** Droppable id of the tree container blank area: drop here = top level. */
 const ROOT_DROP_ID = "group-tree-root";
@@ -482,6 +483,9 @@ export default function GroupList({
 
   const selectedGroup =
     effectiveSelectedId != null ? byId.get(effectiveSelectedId) : undefined;
+  // Whitespace-only notes read as empty: the block disappears entirely
+  // instead of showing a "no description" placeholder.
+  const selectedDescription = selectedGroup?.group_description?.trim() ?? "";
   const childCount = useMemo(
     () =>
       effectiveSelectedId != null
@@ -502,6 +506,47 @@ export default function GroupList({
           })}
         </Tag>
       </div>
+      {/* The note sits between the name and the location/member meta row:
+          secondary 12px text keeps the name dominant, two clamped lines cap
+          the header height, and the ellipsis tooltip carries the full text.
+          Managers can edit it in the existing modal (pencil when a note
+          exists, a lightweight add entry when it does not); viewers see the
+          note only, and nothing at all when it is absent. */}
+      {selectedDescription ? (
+        <div className="mt-1 flex items-start gap-1">
+          <Paragraph
+            type="secondary"
+            className="!mb-0 min-w-0 flex-1 text-xs"
+            ellipsis={{ rows: 2, tooltip: selectedDescription }}
+          >
+            {selectedDescription}
+          </Paragraph>
+          {canManage && (
+            <Tooltip title={t("tenantResources.groups.editDescription")}>
+              <Button
+                type="text"
+                size="small"
+                aria-label={t("tenantResources.groups.editDescription")}
+                className="!h-6 !w-6 shrink-0 !p-0"
+                icon={<Pencil className="h-3.5 w-3.5" />}
+                onClick={() => setEditGroup(selectedGroup)}
+              />
+            </Tooltip>
+          )}
+        </div>
+      ) : (
+        canManage && (
+          <Button
+            type="link"
+            size="small"
+            className="mt-1 !h-auto self-start !px-0 text-xs"
+            icon={<Pencil className="h-3 w-3" />}
+            onClick={() => setEditGroup(selectedGroup)}
+          >
+            {t("tenantResources.groups.addDescription")}
+          </Button>
+        )
+      )}
       <div className="mt-2 mb-3 flex flex-wrap gap-x-6 gap-y-1 text-xs">
         <Text type="secondary">
           {t("tenantResources.groups.locationLabel")}:{" "}

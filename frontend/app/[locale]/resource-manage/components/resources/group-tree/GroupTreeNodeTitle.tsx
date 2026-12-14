@@ -105,6 +105,16 @@ export default function GroupTreeNodeTitle({
 
   const dropHighlighted =
     dragEnabled && isOver && dragActiveId !== group.group_id;
+  // The note rides on the name's hover tooltip so scanning the tree surfaces
+  // it without opening the detail pane. Without a note the name stays bare
+  // (no tooltip), keeping the browsing behavior unchanged. pre-wrap keeps
+  // line breaks the author typed into the description textarea.
+  const description = group.group_description?.trim();
+  const name = (
+    <span className="flex-1 truncate">
+      <HighlightedName name={group.group_name} keyword={keyword} />
+    </span>
+  );
   const action = (
     label: string,
     icon: React.ReactNode,
@@ -158,9 +168,15 @@ export default function GroupTreeNodeTitle({
       {renderGroupNodeIcon(group, hasChildren, {
         color: selected ? token.colorPrimary : token.colorTextTertiary,
       })}
-      <span className="flex-1 truncate">
-        <HighlightedName name={group.group_name} keyword={keyword} />
-      </span>
+      {description ? (
+        <Tooltip
+          title={<span className="whitespace-pre-wrap">{description}</span>}
+        >
+          {name}
+        </Tooltip>
+      ) : (
+        name
+      )}
       <Tooltip title={t("tenantResources.groups.subtreeUserCountTooltip")}>
         <span
           className={`flex shrink-0 items-center gap-1 text-xs ${
