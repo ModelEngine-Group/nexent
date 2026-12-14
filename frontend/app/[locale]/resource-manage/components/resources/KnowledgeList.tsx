@@ -272,7 +272,9 @@ export default function KnowledgeList({
       setEditingQuotaKb(null);
       fetchQuotaUsage();
     } catch (err: any) {
-      message.error(err.message || "Failed to update quota");
+      message.error(
+        err.message || t("tenantResources.personalCapacity.quotaUpdateFailed")
+      );
     } finally {
       setSavingQuota(false);
     }

@@ -14,7 +14,6 @@ import type {
   MyEditableSkillListParams,
   SkillRepositoryListingListParams,
 } from "@/types/skillRepository";
-import type { MarketAgentListParams } from "@/types/market";
 import type { NotificationListParams } from "@/types/notification";
 
 export const API_BASE_URL = withBasePath("/api");
@@ -184,6 +183,7 @@ export const API_ENDPOINTS = {
     list: `${API_BASE_URL}/agent/list`,
     listPage: `${API_BASE_URL}/agent/list/page`,
     publishedList: `${API_BASE_URL}/agent/published_list`,
+    collaboratorCandidates: `${API_BASE_URL}/agent/collaborator_candidates`,
     publishedDiscovery: `${API_BASE_URL}/agent/published_list/page`,
     publishedDetail: (agentId: number) =>
       `${API_BASE_URL}/agent/${agentId}/published`,
@@ -926,27 +926,6 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/repository/skill/${skillRepositoryId}/status`,
     createListing: (skillId: number) =>
       `${API_BASE_URL}/repository/skill/${skillId}`,
-  },
-  market: {
-    agents: (params?: MarketAgentListParams) => {
-      const queryParams = new URLSearchParams();
-      if (params?.page) queryParams.append("page", params.page.toString());
-      if (params?.page_size)
-        queryParams.append("page_size", params.page_size.toString());
-      if (params?.category) queryParams.append("category", params.category);
-      if (params?.tag) queryParams.append("tag", params.tag);
-      if (params?.search) queryParams.append("search", params.search);
-      if (params?.lang) queryParams.append("lang", params.lang);
-
-      const queryString = queryParams.toString();
-      return `${API_BASE_URL}/market/agents${queryString ? `?${queryString}` : ""}`;
-    },
-    agentDetail: (agentId: number) =>
-      `${API_BASE_URL}/market/agents/${agentId}`,
-    categories: `${API_BASE_URL}/market/categories`,
-    tags: `${API_BASE_URL}/market/tags`,
-    mcpServers: (agentId: number) =>
-      `${API_BASE_URL}/market/agents/${agentId}/mcp_servers`,
   },
   tenant: {
     list: `${API_BASE_URL}/tenants/tenant-list`,

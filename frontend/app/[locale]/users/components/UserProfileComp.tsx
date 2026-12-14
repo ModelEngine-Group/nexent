@@ -284,14 +284,19 @@ export default function UserProfileComp() {
                     {t("profile.profileInfo") || "Account Info"}
                   </span>
                 </div>
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<Edit className="h-4 w-4" />}
-                  disabled
-                >
-                  {t("common.edit") || "Edit"}
-                </Button>
+                <Tooltip title={t("profile.basicInfoEditUnavailable")}>
+                  <span className="inline-flex cursor-not-allowed">
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<Edit className="h-4 w-4" />}
+                      className="pointer-events-none"
+                      disabled
+                    >
+                      {t("common.edit") || "Edit"}
+                    </Button>
+                  </span>
+                </Tooltip>
               </div>
 
               {/* Info Items */}

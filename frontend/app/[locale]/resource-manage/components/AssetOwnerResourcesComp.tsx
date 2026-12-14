@@ -60,6 +60,7 @@ export default function AssetOwnerResourcesComp() {
           <Tabs
             defaultActiveKey="users"
             className="h-full flex flex-col overflow-hidden [&_.ant-tabs-contentHolder]:flex-1 [&_.ant-tabs-contentHolder]:overflow-hidden asset-owner-tabs"
+            classNames={{ body: "h-full" }}
             items={[
               {
                 key: "users",
@@ -95,6 +96,7 @@ export default function AssetOwnerResourcesComp() {
               {
                 key: "mcp",
                 label: t("tenantResources.tabs.mcp"),
+                className: "h-full",
                 children: <McpList tenantId={ASSET_OWNER_TENANT_ID} />,
               },
               {

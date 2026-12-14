@@ -45,7 +45,7 @@ export default function AnnotationLabels({
   });
 
   const TYPE_OPTIONS = [
-    { value: "classification", label: t("分类") },
+    { value: "classification", label: t("agentEvaluation.classificationLabel") },
     { value: "boolean", label: t("agentEvaluation.booleanLabel") },
     { value: "number", label: t("agentEvaluation.numberLabel") },
     { value: "text", label: t("agentEvaluation.textLabel") },

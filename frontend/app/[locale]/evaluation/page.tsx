@@ -2503,7 +2503,7 @@ function SetsTab() {
       setNewTurn(null);
       loadSetCasesPage(detailSet.evaluation_set_id, setCasePage);
     } catch {
-      message.error("Network error");
+      message.error(t("agentEvaluation.uploadErrorNetwork"));
     }
   };
   const saveEditCase = async () => {
@@ -2537,7 +2537,7 @@ function SetsTab() {
       setEditingCase(null);
       loadSetCasesPage(detailSet.evaluation_set_id, setCasePage);
     } catch {
-      message.error("Network error");
+      message.error(t("agentEvaluation.uploadErrorNetwork"));
     }
   };
   const startEdit = (r: any) => {
@@ -2828,7 +2828,7 @@ function SetsTab() {
                   }
                   loadSetCasesPage(detailSet.evaluation_set_id, setCasePage);
                 } catch {
-                  message.error("Network error");
+                  message.error(t("agentEvaluation.uploadErrorNetwork"));
                 }
               }}
             >
@@ -3357,7 +3357,7 @@ function SetsTab() {
                     setSelKeys([]);
                     loadSetCasesPage(detailSet.evaluation_set_id, setCasePage);
                   } catch {
-                    message.error("Network error");
+                    message.error(t("agentEvaluation.uploadErrorNetwork"));
                   } finally {
                     setBatchDeleting(false);
                   }

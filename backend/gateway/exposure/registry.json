@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-749-rows",
+  "revision": "generated-750-rows",
   "routes": [
     {
       "method": "GET",
@@ -581,6 +581,17 @@
       "target": "management",
       "source": "backend/management/api/agent/agent.py",
       "route_id": "route-617f5eb608363e0b",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agent/collaborator_candidates",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/agent.py",
+      "route_id": "route-92270f4c2923ba2d",
       "credential_kinds": [
         "session"
       ]

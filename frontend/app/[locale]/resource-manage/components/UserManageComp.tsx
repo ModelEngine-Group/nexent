@@ -1393,6 +1393,7 @@ export default function UserManageComp() {
           {
             key: "mcp",
             label: t("tenantResources.tabs.mcp") || "MCP",
+            className: "h-full",
             children: <McpList tenantId={tenantId} readOnly={readOnly} />,
           },
         ]
@@ -1561,6 +1562,7 @@ export default function UserManageComp() {
                           setGroupRefreshKey((prev) => prev + 1);
                       }}
                       className="h-full flex flex-col tenant-resource-tabs w-full overflow-hidden"
+                      classNames={{ body: "h-full" }}
                       items={tabItems}
                     />
                   ) : tenantId ? (
