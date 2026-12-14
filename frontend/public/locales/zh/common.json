@@ -8839,7 +8839,7 @@
   "tenantResources.roles.members": "成员列表",
   "tenantResources.roles.selectedUsers": "已选 {{count}} 人",
   "tenantResources.roles.tenantMemory": "仅控制租户记忆",
-  "tenantResources.roles.memoryHint": "个人记忆入口始终可见。左侧勾选项只控制租户记忆权限。",
+  "tenantResources.roles.memoryHint": "个人记忆入口始终可见。“查看”权限用于查看租户记忆设置。",
   "tenantResources.roles.menuPreviewReadOnly": "该角色登录后可见的菜单。",
   "tenantResources.roles.menuPreviewHint": "点击 × 可隐藏菜单。需要恢复时，请在下方“已隐藏菜单”中操作。",
   "tenantResources.roles.grayMenuHint": "灰色的菜单不会显示。记忆配置的菜单对所有角色固定显示，这里的开关只控制它的权限。",
