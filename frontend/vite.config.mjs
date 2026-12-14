@@ -96,6 +96,14 @@ export default defineConfig(({ command }) => ({
   },
   build: {
     rolldownOptions: {
+      output: {
+        // Serve module workers as JavaScript even on hosts without an mjs MIME mapping.
+        // A new URL also avoids cached octet-stream responses for the PDF worker.
+        assetFileNames: ({ names }) =>
+          names.some((name) => name.endsWith(".mjs"))
+            ? "assets/[name]-[hash].js"
+            : "assets/[name]-[hash][extname]",
+      },
       onwarn(warning, warn) {
         // Client-only bundles do not need the React Server Component directive.
         if (
