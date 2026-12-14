@@ -366,7 +366,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
         user_config=SimpleNamespace(memory_switch=False),
     ))
     mocker.patch("management.services.skill.service.SkillService.get_enabled_skills_for_agent", return_value=[])
-    mocker.patch.object(compiler, "get_config_snapshot", return_value={"RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS": 37})
+    mocker.patch.object(compiler, "get_config_snapshot", return_value={"RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS": 37.25})
     mocker.patch.object(run, "_ensure_agent_reasoning_snapshot")
     mocker.patch.object(run, "create_model_config_list", return_value=[model])
     if persisted_parameters:
@@ -644,14 +644,14 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
             assert [tool.name for tool in agent.tools] == expected
             config = agent.tools[0]
             tool = create_local_tool(config)
-            assert tool.default_timeout_seconds == 37
-            assert tool.inputs["timeout"]["default"] == 37
+            assert tool.default_timeout_seconds == 37.25
+            assert tool.inputs["timeout"]["default"] == 37.25
             assert tool.forward([(echo, {"value": "answer"})]) == ["ANSWER"]
     finally:
         await manager.shutdown(timeout=2)
 
 
-@pytest.mark.parametrize("value", [0, True, "37", 1.5])
+@pytest.mark.parametrize("value", [0, True, "37", -1.5, float("inf"), float("nan")])
 def test_parallel_executor_rejects_nonpositive_or_coerced_timeout(mocker, value):
     payload = evaluation_payload()
     payload["resource"]["tools"] = [{

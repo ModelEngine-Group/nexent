@@ -9,7 +9,7 @@ from nexent.core.tools.create_scheduled_task_tool import CreateScheduledTaskProp
 from nexent.core.tools.parallel_executor import ParallelExecutorTool
 
 
-def build_parallel_executor_tool_config(default_timeout_seconds: int) -> ToolConfig:
+def build_parallel_executor_tool_config(default_timeout_seconds: int | float) -> ToolConfig:
     return ToolConfig(
         class_name=ParallelExecutorTool.__name__,
         name=ParallelExecutorTool.name,

@@ -62,6 +62,7 @@ import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import { Nl2SkillChatPanel } from "@/app/newchat/assistant-ui/nl2skill-chat-panel";
 import type { Nl2SkillStreamEvent } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import { readSkillDraftMetadata } from "@/lib/skillDraftMetadata";
+import { getExplicitlyDeletedSkillFiles } from "@/lib/skillFileEdit";
 
 const { TextArea } = Input;
 
@@ -200,6 +201,7 @@ export default function SkillBuildModal({
     null
   );
   const [editFilesError, setEditFilesError] = useState<string | null>(null);
+  const explicitlyDeletedFilePathsRef = useRef<Set<string>>(new Set());
   const [allSkills, setAllSkills] = useState<SkillListItem[]>([]);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadExtractedSkillName, setUploadExtractedSkillName] =
@@ -312,6 +314,7 @@ export default function SkillBuildModal({
       streamHasDraftRef.current = false;
       previousTabsRef.current = null;
       previousDraftFieldsRef.current = null;
+      explicitlyDeletedFilePathsRef.current = new Set();
       setLoadedEditSkillId(null);
       setEditFilesError(null);
       setIsLoadingEditFiles(false);
@@ -352,6 +355,7 @@ export default function SkillBuildModal({
     };
 
     setActiveTab("interactive");
+    explicitlyDeletedFilePathsRef.current = new Set();
     setGroupStep(false);
     setEditFilesError(null);
     setLoadedEditSkillId(null);
@@ -504,7 +508,13 @@ export default function SkillBuildModal({
           // preserved on edit; new assignments use the structured modal.
           tags: isEditMode ? (editingSkill?.tags ?? []) : [],
           content,
-          files: extraFiles.length > 0 ? extraFiles : undefined,
+          files: isEditMode ? extraFiles : extraFiles.length > 0 ? extraFiles : undefined,
+          deleted_files: isEditMode
+            ? getExplicitlyDeletedSkillFiles(
+                explicitlyDeletedFilePathsRef.current,
+                skillTabs.map((tab) => tab.path)
+              )
+            : undefined,
         } as SkillData,
         allSkills,
         onSuccess,
@@ -899,6 +909,12 @@ export default function SkillBuildModal({
       form={form}
       skillTabs={skillTabs}
       setSkillTabs={setSkillTabs}
+      onFileDeleted={(path) => {
+        explicitlyDeletedFilePathsRef.current.add(path);
+      }}
+      onFileRenamed={(fromPath) => {
+        explicitlyDeletedFilePathsRef.current.add(fromPath);
+      }}
       activeSkillTab={activeSkillTab}
       setActiveSkillTab={setActiveSkillTab}
       repositoryEditor={repositoryLayout}
