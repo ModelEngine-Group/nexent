@@ -199,6 +199,7 @@ jobs:
           name: ut-shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/ut-shard-${{ matrix.shard }}
           if-no-files-found: error
+          overwrite: true
 
       - name: Set up cached Codecov CLI
         if: ${{ !inputs.pytest_shard_experiment }}
@@ -292,3 +293,4 @@ jobs:
           name: ut-shard-coverage
           path: test/coverage.xml
           if-no-files-found: error
+          overwrite: true
