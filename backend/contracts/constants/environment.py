@@ -19,6 +19,10 @@ _CONFIG_DIRECTORY = Path(__file__).resolve().parents[2] / 'configs'
 # One deployment owns the execution Core; persisted Agent fields are legacy metadata.
 NEXENT_AGENT_CORE = parse_agent_core(os.getenv('NEXENT_AGENT_CORE', 'smolagents'))
 
+# Shared repository listings can be visible across tenants when enabled.
+# Install operations still create a copy owned by the caller tenant.
+ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY = os.getenv('ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY', 'false').lower() in ('true', '1', 'yes', 'on')
+
 # Operations service configuration
 OPS_PORT = parse_port(os.getenv('OPS_PORT'), 'OPS_PORT', 5016)
 OPS_MONITORING_ENABLED = (os.getenv('OPS_MONITORING_ENABLED') or 'true').lower() == 'true'
@@ -193,6 +197,7 @@ IMAGE_FILTER = os.getenv('IMAGE_FILTER', 'false').lower() == 'true'
 MAX_TENANT_COUNT = parse_positive_int(os.getenv('MAX_TENANT_COUNT'), 'MAX_TENANT_COUNT', 100)
 MAX_USERS_PER_TENANT = parse_positive_int(os.getenv('MAX_USERS_PER_TENANT'), 'MAX_USERS_PER_TENANT', 10000)
 MAX_GROUPS_PER_TENANT = parse_positive_int(os.getenv('MAX_GROUPS_PER_TENANT'), 'MAX_GROUPS_PER_TENANT', 1000)
+MAX_GROUP_MEMBERS = parse_positive_int(os.getenv('MAX_GROUP_MEMBERS'), 'MAX_GROUP_MEMBERS', 1000)
 MAX_SUPER_ADMIN_COUNT = parse_positive_int(os.getenv('MAX_SUPER_ADMIN_COUNT'), 'MAX_SUPER_ADMIN_COUNT', 1)
 MAX_ADMINS_PER_TENANT = parse_positive_int(os.getenv('MAX_ADMINS_PER_TENANT'), 'MAX_ADMINS_PER_TENANT', 1000)
 MAX_KNOWLEDGE_BASES_PER_TENANT = parse_positive_int(os.getenv('MAX_KNOWLEDGE_BASES_PER_TENANT'), 'MAX_KNOWLEDGE_BASES_PER_TENANT', 10000)

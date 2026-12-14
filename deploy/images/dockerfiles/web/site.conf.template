@@ -168,11 +168,18 @@ server {
         add_header Cache-Control "no-cache";
     }
     location / {
+        error_page 404 =404 @nexent_not_found;
         if ($request_method !~ ^(GET|HEAD)$) { return 405; }
         if ($legacy_brand_asset) { rewrite ^ /api/web_branding/assets$uri last; }
         if ($nexent_unlocalized_page) { return 307 ${WEB_PREFIX}/$chosen_locale$nexent_relative_request; }
         if ($nexent_localized_page) { rewrite ^ /index.html last; }
         try_files $uri =404;
+    }
+    location @nexent_not_found {
+        if ($nexent_not_found_page = 0) { return 404; }
+        root /run/nexent-web;
+        add_header Cache-Control "no-cache" always;
+        try_files /index.html =404;
     }
 
     include /etc/nexent-web/routes.d/*.conf;

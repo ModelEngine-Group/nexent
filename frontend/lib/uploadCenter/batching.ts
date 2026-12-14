@@ -60,7 +60,9 @@ const splitDirectory = (
   return batches;
 };
 
-/** Group by directory before applying the adapter's per-request limits. */
+const directoryDepth = (path: string) => (path ? path.split("/").length : 0);
+
+/** Send parents before descendants, preserving the order within each depth. */
 export const buildUploadBatches = (
   files: UploadFileRecord[],
   capabilities: UploadCapabilities
@@ -76,7 +78,9 @@ export const buildUploadBatches = (
   }
   return Array.from(groups, ([directory, group]) =>
     splitDirectory(group, capabilities, directory)
-  ).flat();
+  )
+    .flat()
+    .sort((a, b) => directoryDepth(a.directory) - directoryDepth(b.directory));
 };
 
 export interface UploadCenterSummary {

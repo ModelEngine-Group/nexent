@@ -5,6 +5,7 @@ import {
   summarizeUploadFiles,
 } from "@/lib/uploadCenter/batching";
 import type {
+  UploadBatchContext,
   UploadBatchRecord,
   UploadBatchFile,
   UploadBatchResult,
@@ -45,7 +46,8 @@ export class UploadCenterStore {
   private draining = false;
   private idCounter = 0;
   private lastProgressNotify = 0;
-  private readonly concurrency = 2;
+  // Successful uploads may share a directory across jobs in the same tab.
+  private readonly directories = new Map<string, Set<string>>();
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -160,9 +162,6 @@ export class UploadCenterStore {
       fileIds: records.map((record) => record.id),
       batchIds: batches.map((batch) => batch.id),
       status: batches.length > 0 ? "queued" : "completed",
-      directoryStates: Object.fromEntries(
-        batches.map((batch) => [batch.directory ?? "", "unregistered"])
-      ),
     };
 
     const files = { ...this.snapshot.files };
@@ -240,14 +239,7 @@ export class UploadCenterStore {
         loadedBytes: 0,
         directory: plan.directory,
       }));
-      const directoryStates = { ...(job.directoryStates ?? {}) };
       for (const batch of retryBatches) {
-        const directory = batch.directory ?? "";
-        if (directoryStates[directory] === "blocked") {
-          directoryStates[directory] = "unregistered";
-        } else if (!directoryStates[directory]) {
-          directoryStates[directory] = "unregistered";
-        }
         batches[batch.id] = batch;
         newBatchIds.push(batch.id);
       }
@@ -255,7 +247,6 @@ export class UploadCenterStore {
         ...job,
         batchIds: [...job.batchIds, ...retryBatches.map((batch) => batch.id)],
         status: "queued",
-        directoryStates,
       };
       this.completedCallbacks.delete(jobId);
     }
@@ -267,7 +258,7 @@ export class UploadCenterStore {
       batches,
       cancelling: false,
     };
-    this.queue.unshift(...newBatchIds);
+    this.queue.push(...newBatchIds);
     this.notify();
     void this.drain();
   }
@@ -334,51 +325,53 @@ export class UploadCenterStore {
     return true;
   }
 
-  private batchMode(
-    job: UploadJobRecord | undefined,
-    batch: UploadBatchRecord
-  ): "create" | "flat" | "blocked" {
-    const directory = batch.directory ?? "";
-    if (!directory) return "flat";
-    const state = job?.directoryStates?.[directory] ?? "unregistered";
-    if (state === "blocked") return "blocked";
-    return state === "registered" ? "flat" : "create";
-  }
-
-  private targetKeyForBatch(batchId: string): string {
-    const batch = this.snapshot.batches[batchId];
-    const job = batch ? this.snapshot.jobs[batch.jobId] : undefined;
-    const base = (job?.context.targetFolder || "/").replace(/\/+$/, "") || "/";
-    const directory = (batch?.directory ?? "").replace(/^\/+|\/+$/g, "");
-    const target =
-      directory === ""
-        ? base
-        : base === "/"
-          ? `/${directory}`
-          : `${base}/${directory}`;
-    return `${job?.context.knowledgeBaseId ?? ""}\u0000${target}`;
-  }
-
-  private setDirectoryState(
-    jobId: string,
-    directory: string,
-    state: "unregistered" | "registered" | "blocked"
+  /** Keep the session registry in sync with successful folder changes. */
+  updateDirectory(
+    knowledgeBaseId: string,
+    oldPath: string,
+    newPath?: string
   ): void {
-    const job = this.snapshot.jobs[jobId];
-    if (!job) return;
-    this.snapshot = {
-      ...this.snapshot,
-      jobs: {
-        ...this.snapshot.jobs,
-        [jobId]: {
-          ...job,
-          directoryStates: {
-            ...(job.directoryStates ?? {}),
-            [directory]: state,
-          },
-        },
-      },
+    const paths = this.directories.get(knowledgeBaseId);
+    if (!paths) return;
+    for (const path of Array.from(paths)) {
+      if (path !== oldPath && !path.startsWith(oldPath + "/")) continue;
+      paths.delete(path);
+      if (newPath) paths.add(newPath + path.slice(oldPath.length));
+    }
+  }
+
+  private batchContext(
+    job: UploadJobRecord,
+    directory: string
+  ): UploadBatchContext {
+    const paths = this.directories.get(job.context.knowledgeBaseId);
+    const base = (job.context.targetFolder || "/").replace(/\/+$/, "");
+    let relativeRoot = directory;
+    while (relativeRoot && !paths?.has(base + "/" + relativeRoot)) {
+      relativeRoot = relativeRoot.slice(
+        0,
+        Math.max(0, relativeRoot.lastIndexOf("/"))
+      );
+    }
+    return {
+      directory,
+      relativeRoot,
+      mode: relativeRoot === directory ? "flat" : "create",
     };
+  }
+
+  private registerDirectory(job: UploadJobRecord, directory: string): void {
+    const { knowledgeBaseId, targetFolder } = job.context;
+    const paths = this.directories.get(knowledgeBaseId) ?? new Set<string>();
+    let path = "";
+    for (const part of [targetFolder, directory]
+      .join("/")
+      .split("/")
+      .filter(Boolean)) {
+      path += "/" + part;
+      paths.add(path);
+    }
+    this.directories.set(knowledgeBaseId, paths);
   }
 
   private failPendingDirectoryBatches(
@@ -392,7 +385,8 @@ export class UploadCenterStore {
         (batch): batch is UploadBatchRecord =>
           Boolean(batch) &&
           batch.jobId === jobId &&
-          (batch.directory ?? "") === directory &&
+          (batch.directory === directory ||
+            batch.directory?.startsWith(directory + "/") === true) &&
           batch.status === "pending"
       );
     if (pending.length === 0) return;
@@ -410,24 +404,15 @@ export class UploadCenterStore {
     }
   }
 
-  private drain(): void {
+  private async drain(): Promise<void> {
     if (this.draining) return;
     this.draining = true;
     try {
-      while (this.activeBatches.size < this.concurrency) {
-        const activeTargets = new Set(
-          Array.from(this.activeBatches).map((id) => this.targetKeyForBatch(id))
-        );
-        const index = this.queue.findIndex((batchId) => {
-          const batch = this.snapshot.batches[batchId];
-          return (
-            batch?.status === "pending" &&
-            !activeTargets.has(this.targetKeyForBatch(batchId))
-          );
-        });
-        if (index === -1) break;
-        const [batchId] = this.queue.splice(index, 1);
-        void this.runBatch(batchId);
+      // AIDP creates missing ancestors non-idempotently. Finish each batch
+      // before deciding which path segments the next request should create.
+      while (this.queue.length) {
+        const batchId = this.queue.shift();
+        if (batchId) await this.runBatch(batchId);
       }
     } finally {
       this.draining = false;
@@ -440,28 +425,8 @@ export class UploadCenterStore {
     const job = this.snapshot.jobs[batch.jobId];
     const transport = this.transports.get(batch.jobId);
     if (!job || !transport) return;
-    const mode = this.batchMode(job, batch);
-
-    if (mode === "blocked") {
-      this.updateFiles(batch.fileIds, {
-        status: "upload_failed",
-        error: undefined,
-        errorKey: "uploadCenter.error.directoryRegistration",
-        errorParams: undefined,
-        retryable: true,
-      });
-      this.updateBatch(batchId, { status: "failed" });
-      this.failPendingDirectoryBatches(
-        batch.jobId,
-        batch.directory ?? "",
-        true
-      );
-      this.finalizeJob(batch.jobId);
-      this.notify();
-      this.drain();
-      return;
-    }
-
+    const context = this.batchContext(job, batch.directory ?? "");
+    const { mode } = context;
     this.activeBatches.add(batchId);
     this.updateBatch(batchId, {
       status: "uploading",
@@ -485,7 +450,7 @@ export class UploadCenterStore {
       const result = await transport.uploadBatch(
         batchFiles,
         job.context,
-        { directory: batch.directory ?? "", mode },
+        context,
         controller.signal,
         (loaded, total) => this.updateBatchProgress(batchId, loaded, total)
       );
@@ -530,7 +495,6 @@ export class UploadCenterStore {
       }
       this.finalizeJob(batch.jobId);
       this.notify();
-      this.drain();
     }
   }
 
@@ -599,11 +563,10 @@ export class UploadCenterStore {
     if (mode === "create" && directory) {
       if (result.requestFailed) {
         const retryable = result.failed[0]?.retryable !== false;
-        this.setDirectoryState(batch.jobId, directory, "blocked");
         this.failPendingDirectoryBatches(batch.jobId, directory, retryable);
       } else {
         // A 200 response registers the directory even when some files failed.
-        this.setDirectoryState(batch.jobId, directory, "registered");
+        this.registerDirectory(this.snapshot.jobs[batch.jobId], directory);
       }
     }
   }
