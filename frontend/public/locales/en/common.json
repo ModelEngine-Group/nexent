@@ -8825,5 +8825,6 @@
   "tenantResources.groups.batchDeleteConfirmMembers_other": "{{count}} member bindings",
   "tenantResources.groups.batchDeleteConfirmCheckbox": "I understand {{selected}} will be deleted (including {{descendants}}) and {{members}} will be unbound",
   "tenantResources.groups.batchDeleteConfirmCheckboxChildrenOnly": "I understand {{selected}} will be deleted (including {{descendants}})",
-  "tenantResources.groups.batchDeleteConfirmCheckboxMembersOnly": "I understand {{selected}} will be deleted and {{members}} will be unbound"
+  "tenantResources.groups.batchDeleteConfirmCheckboxMembersOnly": "I understand {{selected}} will be deleted and {{members}} will be unbound",
+  "tenantResources.groups.subtreeMembersLabelPrefix": "Members including child groups: "
 }

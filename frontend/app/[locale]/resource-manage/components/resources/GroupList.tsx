@@ -565,9 +565,12 @@ export default function GroupList({
         {childCount > 0 &&
           subtreeMembers?.groupId === selectedGroup.group_id && (
             <Text type="secondary">
-              {t("tenantResources.groups.subtreeMembersLabel", {
-                count: subtreeMembers.count,
-              })}
+              {t("tenantResources.groups.subtreeMembersLabelPrefix")}
+              <Text>
+                {t("tenantResources.groups.memberCount", {
+                  count: subtreeMembers.count,
+                })}
+              </Text>
             </Text>
           )}
         <Text type="secondary">

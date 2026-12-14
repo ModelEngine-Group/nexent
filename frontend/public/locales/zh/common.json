@@ -8805,5 +8805,6 @@
   "tenantResources.groups.batchDeleteConfirmMembers_other": "{{count}} 条成员绑定",
   "tenantResources.groups.batchDeleteConfirmCheckbox": "我已了解将删除 {{selected}}（含 {{descendants}}）并解除 {{members}}",
   "tenantResources.groups.batchDeleteConfirmCheckboxChildrenOnly": "我已了解将删除 {{selected}}（含 {{descendants}}）",
-  "tenantResources.groups.batchDeleteConfirmCheckboxMembersOnly": "我已了解将删除 {{selected}}并解除 {{members}}"
+  "tenantResources.groups.batchDeleteConfirmCheckboxMembersOnly": "我已了解将删除 {{selected}}并解除 {{members}}",
+  "tenantResources.groups.subtreeMembersLabelPrefix": "含下级用户组共: "
 }
