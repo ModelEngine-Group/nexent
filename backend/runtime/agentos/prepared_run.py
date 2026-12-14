@@ -23,6 +23,7 @@ from contracts.constants.environment import (
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import (
     ActiveExecutionError, RunIdentity, begin_execution, finish_execution, mark_running, stop_requested, track_execution,
+    untrack_execution,
 )
 from infrastructure.rdb.conversation_state import load_execution_result_record
 from infrastructure.redis.agent_events import RunJournal
@@ -310,7 +311,10 @@ async def _finish_producer(runner, monitor, identity, journal, status, slot=None
             "agentos-prepared-finish", _commit_terminal, identity, journal, status, error_code,
             lane="run-finalization", owner="runtime",
         )
-    except (SQLAlchemyError, RuntimeError, ThreadQueueTimedOut):
+    except (SQLAlchemyError, RuntimeError, ThreadQueueTimedOut) as exc:
+        if isinstance(exc, THREAD_CAPACITY_ERRORS):
+            # The worker has exited and finish_execution never started. Allow lease expiry.
+            untrack_execution(identity)
         logger.exception("Prepared AgentOS terminal will be reconciled run_id=%s", identity.run_id)
         return False
 
@@ -381,7 +385,9 @@ async def _start_journal(identity, *, agent_scope=None):
         try:
             await run_blocking("agentos-prepared-reject", finish_execution, identity, "failed",
                                lane="run-finalization", owner="runtime")
-        except (SQLAlchemyError, RuntimeError, ThreadQueueTimedOut):
+        except (SQLAlchemyError, RuntimeError, ThreadQueueTimedOut) as cleanup_error:
+            if isinstance(cleanup_error, THREAD_CAPACITY_ERRORS):
+                untrack_execution(identity)
             logger.exception("Prepared AgentOS admission cleanup will be reconciled run_id=%s", identity.run_id)
         if isinstance(exc, THREAD_CAPACITY_ERRORS):
             raise
