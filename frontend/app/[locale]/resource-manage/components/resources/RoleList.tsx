@@ -1333,6 +1333,7 @@ export default function RoleList({
                 {point && (
                   <Tooltip
                     title={isEn ? point.description_en : point.description_zh}
+                    styles={{ root: { pointerEvents: "none" } }}
                   >
                     <Checkbox
                       aria-label={`${name} · ${label}`}
