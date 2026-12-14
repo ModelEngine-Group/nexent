@@ -1,0 +1,116 @@
+schema_version: '1.0'
+stage: D3
+module: AGENT-EVOLUTION
+case:
+  case_id: AGENT-EVOLUTION-D3-001
+  feature_id: MGMT-AGENT-EVOLUTION
+  requirement_ids:
+  - MGMT-AGENT-EVOLUTION-V29
+  business_rule_ids:
+  - EV-R01
+  - EV-R03
+  title: 模型看到真实输入，跨阶段重建历史且不混用执行环境
+  type: AGENT-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: 以真实 AgentOS 协议、Runtime 资源装配和模拟模型协议服务核对候选是否生效。仅替代外部模型，按运行 ID 观察真实请求、文件读取、根回复与评分。
+  preconditions:
+  - 分别在预置的 Smolagents 和 JiuwenCore 测试环境运行同一组断言。当前部署允许相应场景。另备两种关键构建的隔离执行端用于身份变体，不改变公共部署配置。
+  - 使用本次用例专属的隔离租户或业务资源。执行前登记原始状态及本次新建资源的归属，失败路径也按清单回收。
+  test_data:
+    profile: mock
+    fixtures:
+    - 财务助手基线和仅业务段改变的候选，两个 CSV 为 USD 100、CNY 200、USD 20 或 USD 50。
+    - E 含六条输入，其中同会话第一轮满分，第二、三轮为本轮目标，其余三例为对照。
+    - 子调用正确返回 USD 120 与 CNY 200，根调用错误合并成 320。
+  steps:
+  - order: 1
+    action: 记录普通评测模型请求，按原配置再次经候选准备路径运行，随后只改业务段再次运行。比较请求中的业务文本、模型参数和工具授权。
+    expected: 排除临时执行 ID 与路径后无修改输入等价。变更版实际请求含指定规则且其余配置不变，用户历史、正式发布版本与草稿哈希不变。
+  - order: 2
+    action: 使用相同问题上传两份不同的 CSV，读取并解析文件，按第一次期望值、第二次期望值、混币总额及未读取文件便回答的情形构造模型协议返回变体。
+    expected: 读取内容与各自上传文件一致。第一份 USD 120、第二份 USD 150，CNY 均为 200。第二份照搬 120、未读文件或附加跨币种总额时对应断言不通过。
+  - order: 3
+    action: 按相同轨迹返回正确的子结果和错误的根回复，继续发送下一轮。从任务中的报告引用打开智能体评估逐例详情，核对模型请求和评分入参。
+    expected: 演进主分为有效 0 分，下一轮助手历史为 320，子调用正确结果仍可在过程证据中查到。普通评测的拼接协议保持。查看报告没有新增模型执行。
+  - order: 4
+    action: 在六例上分别执行初筛失败和初筛成功两组实验。按阶段和用例记录真实被测 Agent 执行数与历史来源。
+    expected: 初筛仅顺序运行第 1、2、3 轮，只有第 2、3 轮需提分。失败共 9 次，进入完整回归共 15 次。每阶段后续轮使用本阶段候选先前的根回复。
+  - order: 5
+    action: 在隔离环境的基线完成后，使下一阶段返回真实的另一构建身份或 Core 身份，再于新环境重新发起任务。
+    expected: 旧任务明确提示条件变化，仍能打开原报告，不采纳新环境分数，新任务独立执行完整 E 并记录新标识。
+  expected_results:
+  - 无修改对照与普通评测输入一致，定向变更只改变目标业务段。
+  - 相同查询更换附件后小计跟随真实输入，错误总额和固定答案不能通过。
+  - 多调用情况下只基于用户可见根回复判分和续接。
+  - 多轮初筛共同执行前缀一次，完整回归重新生成候选自己的历史。
+  - 关键构建或 Core 身份变化使原任务停止比较，新实验重建基线。
+  forbidden_side_effects:
+  - 不得将请求中的候选 ID 当成内容生效回执。
+  - 不得把标准金额或评分代码作为模型输入。
+  - 不得将过程中的正确值拼入演进的根答案或下一轮用户可见历史。
+  - 不得复制父本回答、重复执行相同前序轮或要求满分前序轮提分。
+  - 不得混合两个部署的分数或从用户请求切换 Core。
+  source:
+    spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
+    acceptance_criteria:
+    - AC-001
+    - AC-002
+    - AC-003
+    - AC-004
+    - AC-016
+  execution:
+    profiles:
+    - name: mock
+      required_services:
+      - model-provider
+  cleanup:
+  - 终止未结束的测试执行，释放测试端，清理附件、会话、候选和测试版本。若启用第二个隔离实例，确认原部署配置未改变。
+  - 按用例创建清单反向回收专属资源。核对运行中任务和临时工作区均无残留，未选业务对象与初始记录一致。
+  integration_boundary:
+  - Management 候选准备 → AgentOS → Runtime 资源装配与 SDK → 模型协议服务 → 演进评分与历史重建
+  observations:
+  - 按用例比对实际模型请求摘要、工具与附件读取、每次根回复、阶段执行 ID 和构建身份。
+  - 区分被测 Agent 与裁判、算法适配层 的调用次数。
+  acceptance:
+  - id: AC-001
+    description: 无修改对照与普通评测输入一致，定向变更只改变目标业务段。
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-002
+    description: 相同查询更换附件后小计跟随真实输入，错误总额和固定答案不能通过。
+    steps:
+    - 2
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 2
+  - id: AC-003
+    description: 多调用情况下只基于用户可见根回复判分和续接。
+    steps:
+    - 3
+    expected_results:
+    - 3
+    forbidden_side_effects:
+    - 3
+  - id: AC-004
+    description: 多轮初筛共同执行前缀一次，完整回归重新生成候选自己的历史。
+    steps:
+    - 4
+    expected_results:
+    - 4
+    forbidden_side_effects:
+    - 4
+  - id: AC-016
+    description: 关键构建或 Core 身份变化使原任务停止比较，新实验重建基线。
+    steps:
+    - 5
+    expected_results:
+    - 5
+    forbidden_side_effects:
+    - 5

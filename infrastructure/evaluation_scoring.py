@@ -668,6 +668,39 @@ def _call_one_llm_evaluator(
     return eid, ev["name"], score, str(data.get("reason", ""))
 
 
+def evaluate_code(ev, query, expected, actual, runtime_events):
+    """Return the evaluator's original result before legacy zero fallback."""
+    local_vars = {}
+    # Compile first so ``exec`` never receives the raw stored string
+    # directly; authoring-time validation already gated the same source.
+    exec(  # nosec B102  # NOSONAR
+        compile(ev["code"], _EVALUATOR_FILENAME, "exec"),
+        {"__builtins__": ALLOWED_BUILTINS, "json": json},
+        local_vars,
+    )
+    fn = local_vars.get("evaluate")
+    return fn(
+        query=query,
+        expected=expected,
+        actual=actual,
+        runtime_events=runtime_events or [],
+    )
+
+
+def evaluation_measurement(evaluator: dict, result, *, evidence_ref=None) -> dict:
+    """A rejected judge response is not comparable to an actual wrong answer."""
+    raw = result.get("score") if isinstance(result, dict) else None
+    low = evaluator.get("score_range_min", 0)
+    high = evaluator.get("score_range_max", 1)
+    valid = (type(raw) in (float, int) and isfinite(raw) and low < high and low <= raw <= high)
+    return {
+        "evaluator_id": evaluator["evaluator_id"], "status": "VALID" if valid else "INVALID",
+        "raw_score": raw if valid else None, "quality_score": (raw - low) / (high - low) if valid else None,
+        "reason": str(result.get("reason", "")) if valid else "invalid_evaluator_result",
+        "evidence_ref": evidence_ref,
+    }
+
+
 def _run_code_evaluators(
     code_evals: dict[int, dict[str, Any]],
     query: str,
@@ -688,21 +721,7 @@ def _run_code_evaluators(
     for eid, ev in code_evals.items():
         name = ev["name"]
         try:
-            local_vars = {}
-            # Compile first so ``exec`` never receives the raw stored string
-            # directly; authoring-time validation already gated the same source.
-            exec(  # nosec B102  # NOSONAR
-                compile(ev["code"], _EVALUATOR_FILENAME, "exec"),
-                {"__builtins__": ALLOWED_BUILTINS, "json": json},
-                local_vars,
-            )
-            fn = local_vars.get("evaluate")
-            result = fn(
-                query=query,
-                expected=expected,
-                actual=actual,
-                runtime_events=runtime_events or [],
-            )
+            result = evaluate_code(ev, query, expected, actual, runtime_events)
             scores[name] = float(result.get("score", 0))
             reasons[name] = str(result.get("reason", ""))
         except Exception as exc:

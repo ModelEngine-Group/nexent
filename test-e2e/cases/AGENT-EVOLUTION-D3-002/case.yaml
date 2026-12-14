@@ -1,0 +1,136 @@
+schema_version: '1.0'
+stage: D3
+module: AGENT-EVOLUTION
+case:
+  case_id: AGENT-EVOLUTION-D3-002
+  feature_id: MGMT-AGENT-EVOLUTION
+  requirement_ids:
+  - MGMT-AGENT-EVOLUTION-V29
+  business_rule_ids:
+  - EV-R04
+  - EV-R09
+  title: 单角色优化产生受控差异，完整回归与初始保护决定唯一父本
+  type: AGENT-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: 运行真实算法适配层的诊断、假设编译、规划和单角色优化，由 Management 执行质量比较。控制外部模型协议响应，保留真实规划请求、候选装配和用例执行。
+  preconditions:
+  - 在 Management 后台加载固定版本的真实算法库，提供可加载的单角色包、可映射的 Prompt 和受控模型协议服务。使用经审核、可复现的样本，固定阈值为 0.05。
+  - 使用本次用例专属的隔离租户或业务资源。执行前登记原始状态及本次新建资源的归属，失败路径也按清单回收。
+  test_data:
+    profile: mock
+    fixtures:
+    - 同一诊断批次含两个可执行问题和一个满分对照。
+    - 测试主评估器按可核验输出返回预定连续分数。真实业务错误输出得零分，异常变体分别使用判分执行异常和无效返回。
+    - 起点 A=0.20、B=0.90，S 仅含 A。在独立实验上运行各个边界变体。
+    - 准备可改业务 Prompt、同一技能的摘要和正文、流水工具说明与模型可见的 amount 入参说明、检索绑定已开放的 params.top_k。另备未绑定工具版本、缺少金额单位的失败例及正常对照。
+    - 模型协议替身提供指令、技能、工具说明和运行配置问题。另给出两种 control 诊断，一种是求和前未核对币种，分别提供缺少指令或已读技能步骤错误的证据，另一种必须由运行时强制校验权限。
+  steps:
+  - order: 1
+    action: 发起诊断，将包含两个有效问题的分析交给单角色优化器。检查假设引用、选中的问题和实际文件差异。
+    expected: 两个问题各有假设，提交的目标集合不含满分对照。仅一个业务字段有实际差异，候选可加载并经 Runtime 执行。
+  - order: 2
+    action: 分别令可观察验收行为缺失、生成越界文件或无变化，再就同一父本更换反馈重试。
+    expected: 缺验收行为显示诊断失败，越界差异不能进入复评，空改动不重测。新尝试使用独立产物目录，不误用旧待验证候选。
+  - order: 3
+    action: 对全批为 0.95 的例子尝试提升至 1，再让起点 0.20 的目标分别提升至 0.25 和 0.250000002。对照上游原始判定。
+    expected: 0.95 留在 E 中保护，全批无资格则正常结束且无候选。提升到 0.25 不通过，0.250000002 满足初筛质量阈值。
+  - order: 4
+    action: 分别触发业务答错、判分器异常、空裁判输出、无效判分格式及必要判据缺失，检查原始状态和本轮结论。
+    expected: 业务错误保留有效 0 分。评分或证据无效时报告无法比较，不改变父本，保留失败原因。
+  - order: 5
+    action: 初筛 A 达 0.40。使完整回归 A、B 分别为 (0.20,1.00)、(0.40,0.84)、(0.22,0.88)。另测得分满足但必要断言失败，以及 F=(0.40,0.85) 且所有必要断言通过。核对独立执行 ID。
+    expected: 分别因目标不再提升、非目标下降超限、全量均分未严格提升、必要断言失败而拒绝。F=(0.40,0.85) 的非目标降幅恰在边界，允许晋级。上游父本规则与平台对应判定一致。
+  - order: 6
+    action: 连续优化两轮，令每次初筛 A 和该轮完整 A 同分，完整结果分别为 C1=(0.40,0.86)、C2=(0.60,0.82)。检查尝试的父本、任务获选项、批准 C1 前后的执行计数。
+    expected: 两轮原生父本判定均通过，C2 的 B 比起点下降 0.08，平台拒绝。第二次候选尝试的 parent_id 与任务 selected_candidate_id 均指向 C1。批准复用 C1 报告，被测 Agent 执行增量为零。
+  - order: 7
+    action: 先让智能选择处理已读退款技能缺少去重的例子，再以自定义只选 Prompt 重跑。自定义六个二级项分别单选后多选，检查原诊断、Jiuwen 实收规划请求、生成时可写范围和导回差异。针对同一混币 control 问题分别只选 prompt、只选 skill_content 和同时允许两者，改变证据以检验落点。对每个有效候选核对装配、真实执行、目标初筛和全量复评。再尝试直接改控制逻辑、额外文件、未选或多个字段，最后运行必须硬控制的批次。
+    expected: 保留原 diagnosis_category 和 recommended_action。自动模式可选实际读取的技能正文，未开启配置时不下发配置修改目标。自定义仅 Prompt 时仍保留技能诊断，只能修改指令或说明缺口。规划收到全部获准且有证据支持的可行字段及约束，按证据仅选一处，返回绑定、字段、理由和预期行为。即使诊断为 control，指令缺失可改业务 Prompt，技能步骤错可改已读正文。实际生效且目标逐例提升后才重新执行全量。越界输出不可导入。硬控制无可行方案时返回 no_supported_issue，保留诊断和原因，不生成候选、不复评、不丢弃既有父本。
+  expected_results:
+  - 全部有效问题先编译出假设，再选择一个问题和一项可改资源，失败的分析不产生虚假候选。
+  - 目标资格和逐例阈值采用严格比较。
+  - 真实错误的 0 分与异常评分可在报告中区分。
+  - 进入 E 后重新执行所有用例，对父本逐条及平均比较。
+  - 累计退化使用同一份完整结果比较起点，拒绝后继续保留最近有效候选。
+  - 智能选择与自定义均完整诊断。规划可比较多个获准字段，生成和导回只允许选定的一处。按真实执行证据判定改动，区分可借助 Prompt 或 Skill 纠正的问题与必须硬控制的问题。
+  forbidden_side_effects:
+  - 不得调用独立旧提示词调优任务、修改系统模板或直接发布算法适配层产物。
+  - 不得降低门槛或按平均提升替代逐例判定。
+  - 不得把评分异常归零计入均分或标为无改进。
+  - 不得拿初筛分数拼接完整报告，或将被拒候选设为父本。
+  - 不得因 C2 均分更高丢失 C1，或在审批时重复执行全量。
+  - 不得因类别不同拦截可行改法、把硬性权限校验替换成文字提示、擅自扩大授权或一次修改多个字段。
+  source:
+    spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
+    acceptance_criteria:
+    - AC-018
+    - AC-005
+    - AC-006
+    - AC-007
+    - AC-008
+    - AC-023
+  execution:
+    profiles:
+    - name: mock
+      required_services:
+      - model-provider
+  cleanup:
+  - 回收算法工作目录、候选、测试报告、实验、测试集和评分器。核对基线及正式绑定未被修改。
+  - 按用例创建清单反向回收专属资源。核对运行中任务和临时工作区均无残留，未选业务对象与初始记录一致。
+  integration_boundary:
+  - Management → 算法适配层 → 原生分析及单角色优化 → 候选导入 → AgentOS → Runtime → 平台评分决策
+  observations:
+  - 保存脱敏的假设 ID、原诊断与建议、规划输入中的可选字段、实际落点及理由、候选差异与生效证据、有效目标、真实评测 ID、逐例评分状态、父本与起始比较及拒绝原因。
+  - 对照上游 targets_improved 与 full_evaluation_decision，单列平台对起点的额外保护结果。
+  acceptance:
+  - id: AC-018
+    description: 全部有效问题先编译出假设，再选择一个问题和一项可改资源，失败的分析不产生虚假候选。
+    steps:
+    - 1
+    - 2
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-005
+    description: 目标资格和逐例阈值采用严格比较。
+    steps:
+    - 3
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 2
+  - id: AC-006
+    description: 真实错误的 0 分与异常评分可在报告中区分。
+    steps:
+    - 4
+    expected_results:
+    - 3
+    forbidden_side_effects:
+    - 3
+  - id: AC-007
+    description: 进入 E 后重新执行所有用例，对父本逐条及平均比较。
+    steps:
+    - 5
+    expected_results:
+    - 4
+    forbidden_side_effects:
+    - 4
+  - id: AC-008
+    description: 累计退化使用同一份完整结果比较起点，拒绝后继续保留最近有效候选。
+    steps:
+    - 6
+    expected_results:
+    - 5
+    forbidden_side_effects:
+    - 5
+  - id: AC-023
+    description: 智能选择与自定义均完整诊断。规划可比较多个获准字段，生成和导回只允许选定的一处。按真实执行证据判定改动，区分可借助 Prompt 或 Skill 纠正的问题与必须硬控制的问题。
+    steps:
+    - 7
+    expected_results:
+    - 6
+    forbidden_side_effects:
+    - 6

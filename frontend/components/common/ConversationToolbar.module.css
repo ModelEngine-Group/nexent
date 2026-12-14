@@ -9,6 +9,21 @@
   padding-inline: 32px;
 }
 
+/* Leave the floating sidebar controls free when the thread list is collapsed. */
+.leading {
+  margin-inline-end: auto;
+}
+
+.page:has([data-floating-sidebar-trigger]) .leading {
+  margin-inline-start: 76px;
+}
+
+@container agent-chat (min-width: 1189px) {
+  .page:has([data-floating-sidebar-trigger] .back) .leading {
+    margin-inline-start: clamp(124px, calc((100cqw - 922px) / 2 - 16px), 380px);
+  }
+}
+
 .discovery [data-active="true"]:not(:hover) {
   background-color: transparent;
 }

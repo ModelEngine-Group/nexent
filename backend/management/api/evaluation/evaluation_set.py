@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from contracts.evaluation import BatchDeleteRequest, GenerateCasesRequest, UpdateCaseRequest
+from contracts.reply_trace import TraceImport, TracePreview
 from contracts.constants.constants import CASE_ANSWER_MAX_LEN, CASE_QUERY_MAX_LEN, MAX_EVALUATION_SETS, SET_NAME_MAX_LEN, SET_NAME_MIN_LEN
 from contracts.errors.exceptions import AppException, UnauthorizedError
 import io
@@ -77,6 +78,28 @@ def _validate_evaluation_set_file_size(raw: bytes, filename: str | None) -> None
 
 
 # ── Endpoints ───────────────────────────────────────────────────────
+
+
+@router.post("/trace-preview")
+async def preview_from_trace(request: TracePreview, authorization: str | None = Header(None)):
+    from management.services.evaluation.trace_cases import preview_cases
+
+    user_id, tenant_id = get_current_user_id(authorization)
+    return await config_thread_manager.run(
+        "control-io", ManagedTaskSpec(task_name="trace-preview", owner=__name__),
+        preview_cases, request, user_id, tenant_id,
+    )
+
+
+@router.post("/trace-import")
+async def import_from_trace(request: TraceImport, authorization: str | None = Header(None)):
+    from management.services.evaluation.trace_cases import import_cases
+
+    user_id, tenant_id = get_current_user_id(authorization)
+    return await config_thread_manager.run(
+        "control-io", ManagedTaskSpec(task_name="trace-import", owner=__name__),
+        import_cases, request, user_id, tenant_id,
+    )
 
 
 @router.get("")

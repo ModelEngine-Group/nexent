@@ -1,0 +1,195 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Resolve immutable data and direct root bindings with the same access as the calling user."""
+
+from types import SimpleNamespace
+
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import AgentDraftEditError, AgentNotFoundError, AppException, ForbiddenError
+from infrastructure.skill_execution import capture_skill_files
+from management.db.agent.version import query_agent_snapshot, search_version_by_version_no
+from management.db.evaluation.evaluator import get_evaluator
+from management.db.evaluation.runs import get_agent_evaluation
+from management.db.evaluation.sets import get_evaluation_set, get_evaluation_set_cases_all
+from management.db.evolution.repository import bound_tools, report_inputs
+from management.db.skill.repository import get_skill_by_id, query_skill_instances_by_agent_id
+from management.services.agent.authorization import authorize_debug_version, require_agent_draft_edit
+from management.services.evolution.preflight import compile_plan, expand_cases
+from management.services.skill.permission import _can_edit_skill
+from nexent.core.agents.resources.tool_schemas import parse_mcp_tool_inputs
+from nexent.skills.skill_loader import SkillLoader
+
+
+def fail(reason, code=ErrorCode.AGENT_EVOLUTION_INVALID):
+    raise AppException(code, details={"reason": reason})
+
+
+def conflict(reason):
+    fail(reason, ErrorCode.AGENT_EVOLUTION_CONFLICT)
+
+
+def require_edit(agent_id, tenant, user):
+    try:
+        return require_agent_draft_edit(agent_id=agent_id, tenant_id=tenant, user_id=user)
+    except AgentDraftEditError as exc:
+        raise AppException(ErrorCode.COMMON_FORBIDDEN, details={"reason": "agent_edit_required"}) from exc
+
+
+def tool_targets(binding, tool):
+    name = tool.get("origin_name") or tool["name"]
+    source = dict(name=name, binding_id=binding["tool_instance_id"], tool_id=tool["tool_id"])
+    description = binding.get("description_override") or tool.get("description")
+    if description:
+        yield dict(source, component="tool_description", field_path="description", value=description)
+    if tool.get("inputs"):
+        try:
+            schema = parse_mcp_tool_inputs(SimpleNamespace(**tool))
+        except ValueError:
+            schema = {}
+        overrides = binding.get("parameter_description_overrides") or {}
+        for key, definition in schema.get("properties", schema).items():
+            if not isinstance(definition, dict) or "." in key:
+                continue
+            value = overrides.get(key) or definition.get("description") or definition.get("description_zh")
+            if value:
+                yield dict(
+                    source,
+                    component="tool_parameter_description",
+                    field_path=f"inputs.{key}.description",
+                    value=value,
+                )
+    params = binding.get("params")
+    if isinstance(params, dict):
+        for key, expected, low, high in (("top_k", int, 1, 10), ("threshold", float, 0.0, 1.0)):
+            value = params.get(key)
+            if type(value) is expected and low <= value <= high:
+                yield dict(
+                    source,
+                    component="tool_config",
+                    field_path=f"params.{key}",
+                    value=value,
+                    type="integer" if expected is int else "number",
+                    min=low,
+                    max=high,
+                )
+
+
+def root_targets(agent, bindings, resource, user, tenant):
+    if agent.get("prompt"):
+        yield dict(
+            component="prompt", field_path="agent_info.prompt", name=agent["name"], value=agent["prompt"]
+        )
+    tool_ids = {row["parameters"].get("instance_id") for row in resource["tools"]}
+    direct = [b for b in bindings if b["enabled"] and b["tool_instance_id"] in tool_ids]
+    tools = bound_tools([b["tool_id"] for b in direct])
+    for binding in direct:
+        tool = tools.get(binding["tool_id"])
+        if tool:
+            yield from tool_targets(binding, tool)
+    attached = {ref["instance_id"] for ref in resource["skill_refs"]}
+    if not attached:
+        return
+    for binding in query_skill_instances_by_agent_id(agent["agent_id"], tenant, agent["version_no"]):
+        sid = binding["skill_instance_id"]
+        if not binding["enabled"] or sid not in attached:
+            continue
+        skill = get_skill_by_id(binding["skill_id"], tenant)
+        if not skill or not _can_edit_skill(skill, user):
+            continue
+        files = capture_skill_files(tenant, skill["name"])
+        text = files["SKILL.md"].decode("utf-8-sig")
+        fields = SkillLoader.parse(text)
+        _, body = SkillLoader._split_frontmatter(text)
+        if fields["name"] != skill["name"]:
+            continue
+        source = dict(name=skill["name"], binding_id=sid, skill_id=binding["skill_id"])
+        yield dict(
+            source, component="skill_description", field_path="description", value=fields["description"]
+        )
+        yield dict(source, component="skill_content", field_path="content", value=body.strip())
+
+
+def load_evaluation(request, tenant):
+    dataset = get_evaluation_set(request.evaluation_set_id, tenant)
+    if not dataset:
+        fail("evaluation_set_unavailable", ErrorCode.COMMON_RESOURCE_NOT_FOUND)
+    cases = get_evaluation_set_cases_all(request.evaluation_set_id, tenant)
+    reasons = []
+    evaluators = []
+    for eid in [request.primary_evaluator_id, *sorted(request.required_evaluator_ids)]:
+        evaluator = get_evaluator(eid, tenant)
+        if not evaluator or evaluator["status"] != "PUBLISHED":
+            reasons.append("evaluator_unavailable")
+            continue
+        if (
+            evaluator["score_range_min"] is None
+            or evaluator["score_range_max"] is None
+            or (evaluator["score_range_min"] >= evaluator["score_range_max"])
+        ):
+            reasons.append("invalid_score_range")
+        evaluators.append(evaluator)
+    settings = {"evaluation_set_name": dataset["name"], "evaluators": evaluators}
+    if request.source_evaluation_id:
+        original = get_agent_evaluation(request.source_evaluation_id, tenant)
+        config = original.get("evaluator_config") or {}
+        if (
+            original["status"] != "COMPLETED"
+            or config.get("no_set_mode")
+            or original["agent_id"] != request.agent_id
+            or original["agent_version_no"] != request.agent_version_no
+            or original["evaluation_set_id"] != request.evaluation_set_id
+        ):
+            reasons.append("source_evaluation_mismatch")
+            return cases, settings, reasons
+        inputs = report_inputs(tenant, request.source_evaluation_id)
+        current = {row["evaluation_set_case_id"]: (row["inputs"], row["label"]) for row in cases}
+        if any(k not in inputs or current.get(k) != inputs[k] for k in request.focus_case_ids):
+            reasons.append("source_case_changed")
+        settings.update(
+            source_case_count=original["progress_total"],
+            judge_model_id=original.get("judge_model_id"),
+            field_mappings=config.get("field_mappings", {}),
+        )
+    return cases, settings, reasons
+
+
+async def resolve(request, user, tenant):
+    from management.services.evolution.execution import freeze_execution, session_plan
+
+    try:
+        authorize_debug_version(request.agent_id, request.agent_version_no, user, tenant)
+    except (ForbiddenError, AgentNotFoundError) as exc:
+        raise AppException(ErrorCode.COMMON_RESOURCE_NOT_FOUND) from exc
+    require_edit(request.agent_id, tenant, user)
+    version = search_version_by_version_no(request.agent_id, tenant, request.agent_version_no)
+    if not version or version["status"] == "DISABLED":
+        fail("agent_version_unavailable", ErrorCode.COMMON_RESOURCE_NOT_FOUND)
+    agent, tools, _ = query_agent_snapshot(request.agent_id, tenant, request.agent_version_no)
+    if not agent or agent["tenant_id"] != tenant or agent.get("agent_origin") == "SYSTEM":
+        fail("invalid_root_agent")
+    cases, settings, reasons = load_evaluation(request, tenant)
+    settings.update(
+        agent_name=agent.get("display_name") or agent["name"],
+        policy={"min_gain": 0.05, "max_regression": 0.05},
+    )
+    targets = []
+    try:
+        ids = request.case_ids or [row["evaluation_set_case_id"] for row in cases]
+        session_plan(cases, ids)
+        frozen = await freeze_execution(
+            agent_id=request.agent_id,
+            agent_version_no=request.agent_version_no,
+            cases=expand_cases(cases, ids),
+            user_id=user,
+            tenant_id=tenant,
+        )
+        settings.update(frozen)
+        resource = frozen["prepared"]["resource"]
+        targets = list(root_targets(agent, tools, resource, user, tenant))
+        if any(row["enabled"] for row in tools):
+            settings["unavailable"] = dict(
+                tool_description="tool_description_unverifiable",
+                tool_parameter_description="tool_description_unverifiable",
+            )
+    except ValueError as exc:
+        reasons.append(str(exc) if str(exc).isidentifier() else "input_unavailable")
+    return compile_plan(request, cases, targets, settings, reasons)

@@ -68,17 +68,22 @@ beforeEach(() => {
 test.each([false, true])(
   "collapsed sidebar retains account-scoped activity synchronization (agentChat=%s)",
   (newChatDesign) => {
+    const serverConversationIds = new Map([["thread-1", "42"]]);
+    const generatedTitles = new Map([["thread-1", "Invoice audit"]]);
     render(
       <TooltipProvider>
         <ThreadListSidebar
           collapseToFloatingButton
           newChatDesign={newChatDesign}
+          serverConversationIds={serverConversationIds}
+          generatedTitles={generatedTitles}
         />
       </TooltipProvider>
     );
     expect(activitySync).toHaveBeenCalledWith(
       "sidebar-user:sidebar-tenant",
-      newChatDesign ? "agent_chat" : "workbench"
+      newChatDesign ? "agent_chat" : "workbench",
+      { serverConversationIds, generatedTitles }
     );
   }
 );

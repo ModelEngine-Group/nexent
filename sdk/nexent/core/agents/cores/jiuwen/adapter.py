@@ -908,6 +908,9 @@ class JiuwenAdapter(AgentCoreAdapter):
         def on_step(_request):
             nonlocal step
             step += 1
+            probe = getattr(info.observer, "_evaluation_probe", None)
+            if probe is not None and probe.resource.agent_id == info.agent_config.agent_id:
+                probe.model_request(_request.messages, _request.tools)
             self.events.begin_step(_request)
 
         def on_event(event):

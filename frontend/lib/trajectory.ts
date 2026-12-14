@@ -60,6 +60,7 @@ export function resetFilters(
   ];
   const next = { ...filters, [field]: value, id_query: "" };
   for (const child of order.slice(order.indexOf(field) + 1)) delete next[child];
+  if (field !== "conversation_id") delete next.agent_version_no;
   return next;
 }
 

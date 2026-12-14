@@ -1,0 +1,21 @@
+schema_version: '1.0'
+case_id: AGENT-EVOLUTION-D3-004
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_evolution_publication
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >
+  Owns a temporary PostgreSQL container and a temporary skill bundle. Agent, tenant,
+  workbench, versions, bindings and approval rows are isolated to that container.
+  Stage results, object storage and the external runtime profile are controlled inputs.
+  Actual Management transactions, version snapshots, skill service writes, rollbacks and
+  Workbench updates are checked before teardown drops all synthetic records.
+acceptance_bindings:
+  AC-009: [test_evolution_publication]
+  AC-010: [test_evolution_publication]
+  AC-021: [test_evolution_publication]

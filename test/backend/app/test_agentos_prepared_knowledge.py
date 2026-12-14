@@ -23,6 +23,82 @@ def knowledge_tool():
     )
 
 
+@pytest.fixture
+def workbench_knowledge(mocker):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as db:
+        db.exec_driver_sql("ATTACH DATABASE ':memory:' AS nexent")
+        db.exec_driver_sql("CREATE TABLE nexent.ag_tenant_agent_t (agent_id, version_no, tenant_id,"
+                           " system_key, agent_origin, delete_flag, enabled)")
+        db.exec_driver_sql("CREATE TABLE nexent.ag_tool_info_t (tool_id, name, author, class_name, source, usage,"
+                           " params, description, inputs, output_type, delete_flag, is_available)")
+        db.exec_driver_sql("CREATE TABLE nexent.ag_tool_instance_t (tool_instance_id, agent_id, version_no,"
+                           " tenant_id, tool_id, params, description_override, parameter_description_overrides,"
+                           " enabled, delete_flag)")
+        db.exec_driver_sql("INSERT INTO nexent.ag_tenant_agent_t VALUES (7, 2, ?, 'workbench_main', 'SYSTEM', 'N', 1)",
+                           (ASSET_OWNER_TENANT_ID,))
+        db.exec_driver_sql("INSERT INTO nexent.ag_tool_info_t VALUES (3, 'knowledge_base_search', ?,"
+                           " 'KnowledgeBaseSearchTool', 'local', NULL, NULL, NULL, NULL, NULL, 'N', 1)",
+                           (ASSET_OWNER_TENANT_ID,))
+        db.exec_driver_sql("INSERT INTO nexent.ag_tool_instance_t VALUES (?, 7, ?, ?, 3, NULL, NULL, NULL, 1, 'N')",
+                           [(6, 2, ASSET_OWNER_TENANT_ID), (7, 2, "tenant-b"), (8, 1, ASSET_OWNER_TENANT_ID),
+                            (9, 2, "tenant-a")])
+    mocker.patch("infrastructure.rdb.client.get_db_session", side_effect=lambda: Session(engine))
+    yield
+    engine.dispose()
+
+
+@pytest.mark.parametrize("origin, scope, instance, version, accepted", [
+    ("SYSTEM", "conversation", 6, 2, True),
+    ("SYSTEM", "evaluation", 6, 2, True),
+    ("SYSTEM", "evaluation", 7, 2, False),  # Foreign instance.
+    ("SYSTEM", "evaluation", 8, 1, False),  # No published root at v1.
+    ("SYSTEM", "conversation", 9, 2, False),  # Tenant instance on a platform root.
+    ("SYSTEM", None, 6, 2, False),
+    ("PERSISTED", "conversation", 6, 2, False),
+    ("PERSISTED", None, 9, 2, True),
+])
+def test_knowledge_binding_requires_an_admitted_platform_root(
+    mocker, workbench_knowledge, origin, scope, instance, version, accepted,
+):
+    from contracts.agentos import AgentResource, AgentRunReference
+    from test.backend.app.test_agentos_prepared_evaluation import evaluation_payload
+
+    raw = evaluation_payload()["resource"]
+    resource = AgentResource.model_validate(dict(raw, origin=origin, version_no=version, tools=[{
+        "tool_id": "knowledge_base_search", "version": "1", "parameters": {
+            "description": {}, "index_names": [], "display_name_to_index": {}, "allowed": [], "instance_id": instance,
+        },
+    }]))
+    probe = mocker.Mock() if scope == "evaluation" else None
+    if probe:
+        probe.scope.new_skill = None
+    mcp = mocker.Mock()
+    mcp.materialize.return_value = []
+    actor = ServicePrincipal("user-a", "tenant-a")
+
+    def build():
+        return prepared_evaluation._materialize_agent(
+            resource, actor, "workspace", "run", {"evaluation_llm"}, set(), mcp, language="en", sandbox_enabled=False,
+            root_alias="evaluation_llm", workbench_version=1 if scope == "conversation" else None,
+            public_reference=AgentRunReference(run_id="a" * 32, conversation_id=5) if scope == "conversation" else None,
+            workbench_debug_run_id="b" * 32 if probe else None, evaluation_probe=probe,
+        )
+
+    if accepted:
+        assert build().tools[0].name == "knowledge_base_search"
+        if probe:
+            probe.bind_tool.assert_not_called()
+    else:
+        with pytest.raises(ValueError, match="Knowledge search binding changed"):
+            build()
+
+
 @pytest.mark.parametrize(("change", "status"), [
     ("none", None), ("deny_all", None), ("revoked", 403), ("stale", 409), ("stale_model", 409), ("foreign", 404),
 ])

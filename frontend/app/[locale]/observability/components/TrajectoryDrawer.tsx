@@ -17,13 +17,17 @@ import { TrajectoryTimeline } from "./TrajectoryTimeline";
 import { TrajectoryNodeDetail } from "./TrajectoryNodeDetail";
 import { CopyTraceId, nodeDuration } from "./TrajectoryPresentation";
 
+import type { Source } from "@/types/evolution";
+import { sourceKey } from "@/lib/evolution";
 export function TrajectoryDrawer({
+  focusSource,
   row,
   imported,
   onClose,
   onReset,
 }: {
   row: TrajectoryRecord;
+  focusSource?: Source;
   imported?: ImportedTrajectory;
   onClose: () => void;
   onReset?: () => void;
@@ -62,7 +66,22 @@ export function TrajectoryDrawer({
     ],
     [pages]
   );
-  const selected = nodes.find((node) => node.id === selectedId) ?? nodes[0];
+  const rootFor = (id?: string) =>
+    pages?.find((p) => p.run?.trajectory_id === id)?.run?.source;
+  const wanted =
+    !selectedId &&
+    focusSource &&
+    nodes.find((n) => {
+      const s = rootFor(n.trajectory_id);
+      return (
+        n.execution_root_id === n.id &&
+        s &&
+        sourceKey(s) === sourceKey(focusSource)
+      );
+    });
+  const selected =
+    nodes.find((node) => node.id === selectedId) ??
+    (wanted || (!focusSource ? nodes[0] : undefined));
   const unavailable = useMemo(
     () =>
       (pages ?? [])
@@ -96,6 +115,9 @@ export function TrajectoryDrawer({
   const canLoad = query.hasNextPage && !query.isFetching && !query.isError;
   const { fetchNextPage } = query;
   const loadNext = useCallback(() => void fetchNextPage(), [fetchNextPage]);
+  useEffect(() => {
+    if (focusSource && !selected && !selectedId && canLoad) loadNext();
+  }, [focusSource, selected, selectedId, canLoad, loadNext]);
   const complete = !query.hasNextPage && !query.hasPreviousPage;
   const empty = !nodes.length && complete;
   const availability = pages?.[0]?.directory?.availability ?? row.availability;
@@ -192,10 +214,24 @@ export function TrajectoryDrawer({
                   onSelect={(node) => setSelectedId(node.id)}
                   onEndReached={canLoad ? loadNext : undefined}
                 />
+                {!selected && focusSource && (
+                  <span>
+                    {t(
+                      query.hasNextPage
+                        ? "evolution.working"
+                        : "evolution.replyMissing"
+                    )}
+                  </span>
+                )}
                 {selected && (
                   <TrajectoryNodeDetail
                     key={selected.id}
                     node={selected}
+                    source={
+                      !imported && selected.id === selected.execution_root_id
+                        ? rootFor(selected.trajectory_id)
+                        : undefined
+                    }
                     conversationId={row.conversation_id}
                     cache={cache}
                     onLoaded={() => setContentRevision((value) => value + 1)}

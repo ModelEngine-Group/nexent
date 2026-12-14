@@ -136,6 +136,11 @@ export interface ApiMessage {
   role: "user" | "assistant";
   message: ApiMessageItem[] | string;
   message_id?: number;
+  source_run_id?: string;
+  reply_revision?: number;
+  opinion_flag?: "Y" | "N" | null;
+  feedback_revision?: number;
+  comment?: string | null;
   message_index?: number;
   create_time?: number | null;
   picture?: string[];
@@ -166,6 +171,8 @@ export interface StreamingMessage {
 }
 
 export interface ApiConversationDetail {
+  online_evolution_enabled?: boolean;
+  online_evolution_epoch?: number;
   create_time: number;
   last_activity_time?: number;
   // The history endpoint currently serializes this id as a string, while
@@ -177,11 +184,13 @@ export interface ApiConversationDetail {
   agent_system_key?: string | null;
   chat_mode?: "planning" | "execution";
   knowledge_scope?:
-    import("./knowledgeScope").ConversationKnowledgeScope | null;
+    | import("./knowledgeScope").ConversationKnowledgeScope
+    | null;
   runtime_metadata?: Record<string, unknown>;
   runtime_metadata_version?: number;
   workbench_config?:
-    import("@/features/workbench").WorkbenchSessionConfig | null;
+    | import("@/features/workbench").WorkbenchSessionConfig
+    | null;
   workbench_config_version?: number;
   message: ApiMessage[];
   streaming_message?: StreamingMessage;

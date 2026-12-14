@@ -832,6 +832,7 @@ def _get_version_detail_or_draft(
     agent_id: int,
     tenant_id: str,
     version_no: int,
+    user_id: Optional[str] = None,
 ) -> dict:
     """
     Get version detail for published versions, or draft data for version 0.
@@ -875,6 +876,10 @@ def _get_version_detail_or_draft(
     else:
         # Get published version detail (already includes skills from get_version_detail_impl)
         result = get_version_detail_impl(agent_id, tenant_id, version_no)
+        if user_id:
+            from management.services.evolution.publication import enrich_version
+
+            enrich_version(result, agent_id, version_no, user_id, tenant_id)
 
     # Get model names from model_ids array
     detail_model_ids = result.get("model_ids") or []

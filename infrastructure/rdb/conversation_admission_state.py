@@ -95,12 +95,12 @@ def prepared_turn_scope(reference: AgentRunReference, user_id: str, tenant_id: s
 def close_prepared_turn(
     session, conversation, reference: AgentRunReference, user_id: str, tenant_id: str,
     *, failure_status: str | None = None, only_unconfirmed: bool = False,
-) -> None:
-    """Close the exact turn after the caller has locked the scoped conversation."""
+) -> bool:
+    """Close the locked turn once and report whether its original consent is still active."""
     conversation_id = reference.conversation_id
     row = session.scalar(pending_prepared_turn(*prepared_turn_scope(reference, user_id, tenant_id)).with_for_update())
     if row is None or (only_unconfirmed and row.prepared_assistant_id is not None):
-        return
+        return False
     if row.prepared_assistant_id is None:
         row.status = "rejected"
         row.journal_available = False
@@ -130,6 +130,11 @@ def close_prepared_turn(
           and memory_context.get("memory_agent_id") is not None) else None
     row.prepared_automation_context = None
     row.prepared_message_index = None
+    return (
+        failure_status is None and row.prepared_assistant_id is not None and row.evolution_enabled_at_admission
+        and conversation is not None and conversation.online_evolution_enabled
+        and row.evolution_epoch == conversation.online_evolution_epoch
+    )
 
 
 def reject_unconfirmed_turn(reference: AgentRunReference, user_id: str, tenant_id: str) -> None:
@@ -471,6 +476,7 @@ def confirm_turn_in_session(session, conversation, turn: PreparedTurn) -> Prepar
         row.prepared_assistant_id = insert_conversation_message(session, {
             "conversation_id": conversation_id, "message_idx": row.prepared_message_index,
             "role": "assistant", "content": "",
+            "source_run_id": row.run_id, "source_user_message_id": source_message_id,
         }, turn.user_id, status="streaming", streaming_owner="management", **source_options)
         conversation.chat_mode = user_turn["chat_mode"]
         if workbench is None:
@@ -527,12 +533,12 @@ def read_pending_turn(conversation_id: int, user_id: str, tenant_id: str) -> Pre
         return prepared_turn_view(row, session) if row is not None else None
 
 
-def close_turn(turn: PreparedTurn, *, failure_status: str | None = None) -> None:
+def close_turn(turn: PreparedTurn, *, failure_status: str | None = None) -> bool:
     with get_db_session() as session:
         conversation = None
         if tenant_membership_matches(session, turn.user_id, turn.tenant_id):
             conversation = owned_conversation(session, turn.reference.conversation_id, turn.user_id, lock=True)
-        close_prepared_turn(
+        return close_prepared_turn(
             session, conversation, turn.reference, turn.user_id, turn.tenant_id, failure_status=failure_status,
         )
 

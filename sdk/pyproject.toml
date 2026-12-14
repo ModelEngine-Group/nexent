@@ -39,7 +39,7 @@ dependencies = [
     "botocore>=1.37.34",
     "python-multipart>=0.0.20",
     "mcpadapt>=0.1.13",
-    "mcp>=1.24.0,<1.30",
+    "mcp>=1.24.0,<1.31",
     "fastmcp>=2.14.2,<3.0",
     "docker>=7.0.0",
     "kubernetes>=29.0.0",
@@ -70,7 +70,7 @@ index-strategy = "unsafe-first-match"
 
 [project.optional-dependencies]
 jiuwen = [
-    "openjiuwen[all-a2a]==0.1.19",
+    "openjiuwen[all-a2a]==0.1.22",
     "jsonschema>=4.18,<5",
 ]
 quality = [

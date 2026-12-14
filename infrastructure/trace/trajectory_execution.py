@@ -46,6 +46,8 @@ def execution_observer(*, capturing, store=None, repository=None):
             identity,
             trajectory_id,
             agent_version_no=metadata.agent_version_no,
+            **({"source_run_id": metadata.extra_metadata["agentos_run_id"]}
+               if (metadata.extra_metadata or {}).get("agentos_run_id") else {}),
             capturing=capturing,
             **({"prior_turn": prior_turn} if store is not None else {}),
         )

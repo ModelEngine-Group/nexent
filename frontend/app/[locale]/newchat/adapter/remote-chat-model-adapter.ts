@@ -2921,6 +2921,18 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         ),
         metadata: {
           custom: {
+            ...(!isAgentDebug &&
+            !isNl2Agent &&
+            !isNl2Skill &&
+            (backendRunId || isResume)
+              ? {
+                  evolutionReply: {
+                    conversationId: backendConversationId,
+                    runId: isResume ? undefined : backendRunId,
+                    messageId: isResume ? custom?.resumeMessageId : undefined,
+                  },
+                }
+              : {}),
             ...(nl2a ? { nl2a } : {}),
             ...(workflowStates.length ? { nl2agentStates: workflowStates } : {}),
             stepTokenCounts: [...streamTokenCounts.values()],

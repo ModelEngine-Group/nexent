@@ -1,0 +1,27 @@
+schema_version: '1.0'
+case_id: AGENT-EVOLUTION-D5-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_evolution_access
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Uses context_database to own one disposable postgres:15-alpine container per test.
+  The two tenants, accounts, permissions, Agent versions, Workbench scopes, task records, Skill
+  and reply evidence are synthetic. Actual requests exercise Management and Ops routes and
+  persisted permission checks. Authentication headers, object storage, the archive and the
+  authorized runtime profile are controlled fixtures. Background dispatch is counted to
+  detect any model work from rejected operations. Test teardown stops the manager and drops
+  the disposable container, including all records. No shared service data is changed.
+acceptance_bindings:
+  AC-012:
+  - test_evolution_access_retired_route
+  AC-019:
+  - test_evolution_access_private_evidence
+  AC-009:
+  - test_evolution_access_release_rechecks
+  AC-020:
+  - test_evolution_access_skill_scope

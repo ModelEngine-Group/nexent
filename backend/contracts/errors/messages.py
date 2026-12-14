@@ -181,6 +181,8 @@ class ErrorMessage:
         ErrorCode.AGENT_EVALUATION_GENERATION_FAILED: "Generation failed.",
         ErrorCode.AGENT_EVALUATION_GENERATION_BAD_FORMAT: "Generation returned invalid format.",
         ErrorCode.AGENT_EVALUATION_GENERATION_NO_VALID_CASES: "No valid cases generated.",
+        ErrorCode.AGENT_EVOLUTION_INVALID: "Invalid evolution input or action.",
+        ErrorCode.AGENT_EVOLUTION_CONFLICT: "The agent version or evolution state has changed.",
         ErrorCode.AGENT_EVALUATION_SET_IN_USE: "Evaluation set is referenced by active runs and cannot be deleted.",
         ErrorCode.AGENT_EVALUATION_EVALUATOR_IN_USE: "Evaluator is referenced by active evaluation runs and cannot be deleted.",
         ErrorCode.AGENT_EVALUATION_VERSION_NOT_FOUND: "Evaluator version not found.",

@@ -31,7 +31,7 @@ class NexentSkillRail(SkillUseRail):
         self.system_prompt_builder = agent.system_prompt_builder
         self.attachment_manager = agent.prompt_attachment_manager
 
-    async def _read_skill_text(self, path: Path, *, head=None):
+    async def _read_skill_text(self, path: Path, *, head=None, metadata_only=False):
         path = path.resolve()
         if path.name != "SKILL.md" or path.parent.name not in self._names:
             raise PermissionError("Skill is outside the authorized snapshot")
@@ -39,13 +39,18 @@ class NexentSkillRail(SkillUseRail):
                    for root, allowed in self._authorized_by_root.items()):
             raise PermissionError("Skill path escapes the authorized snapshot")
         text = path.read_text(encoding="utf-8-sig")
+        if head is not None:
+            return "\n".join(text.splitlines()[:head])
+        if metadata_only:
+            return text
         try:
             from nexent.monitor.skill_usage import observe_skill_usage
             observe_skill_usage(self._skill_name_to_id.get(path.parent.name), path.parent.name, "guide_read")
         except Exception as error:
             logger.warning("Skill monitoring failed after Jiuwen guide read error=%s", type(error).__name__)
-        return "\n".join(text.splitlines()[:head]) if head is not None else text
+        return text
 
     async def _load_yaml(self, path: Path):
-        text = await self._read_skill_text(path)
+        # Jiuwen retries a catalog lookup with the full file for long front matter.
+        text = await self._read_skill_text(path, metadata_only=True)
         return self._split_front_matter(text) or (None, text)

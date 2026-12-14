@@ -1,6 +1,12 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import type { MatchedReply, Source } from "@/types/evolution";
 export interface TrajectoryFilters {
+  agent_version_no?: number;
+  opinion?: "Y" | "N" | "none";
+  has_comment?: boolean;
+  reply_started_from?: string;
+  reply_started_to?: string;
   tenant_id?: string;
   target_user_id?: string;
   agent_id?: string;
@@ -18,9 +24,16 @@ export interface TrajectoryFilters {
   started_to?: string;
 }
 export type DirectoryField =
-  "tenant_id" | "target_user_id" | "agent_id" | "conversation_id";
+  | "tenant_id"
+  | "target_user_id"
+  | "agent_id"
+  | "conversation_id";
 export type TrajectoryFacet =
-  "tenants" | "users" | "agents" | "conversations" | "models";
+  | "tenants"
+  | "users"
+  | "agents"
+  | "conversations"
+  | "models";
 export interface DirectoryOption {
   id: string;
   name: string | null;
@@ -61,6 +74,8 @@ export interface TrajectoryRecord {
   root_agent_name: string | null;
   /** True when the root Agent was soft-deleted; the name is preserved. */
   root_agent_deleted?: boolean;
+  matched_replies?: MatchedReply[];
+  matched_reply_count?: number;
   root_agent_version_no: number | null;
   root_agent_version_name: string | null;
   models: string[];
@@ -94,6 +109,8 @@ export interface TrajectorySummary {
   coverage: Coverage;
 }
 export interface RecordsPage {
+  matched_reply_count?: number;
+  agent_version_options?: number[];
   as_of: string;
   items: TrajectoryRecord[];
   total: number;
@@ -102,6 +119,7 @@ export interface RecordsPage {
   summary: TrajectorySummary;
 }
 export interface RecordsRequest extends TrajectoryFilters {
+  include_replies?: boolean;
   view?: "execution" | "conversation";
   page?: number;
   page_size?: number;
@@ -195,6 +213,7 @@ export interface CleanupResult {
 }
 
 export interface TrajectoryExecution {
+  source?: Source;
   trajectory_id: string;
   round_no: number;
   turn_no: number;

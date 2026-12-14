@@ -2506,7 +2506,7 @@ def test_get_version_detail_api_success(mocker, mock_auth_header):
 
     assert response.status_code == 200
     mock_get_version_detail.assert_called_once_with(
-        agent_id=123, tenant_id="test_tenant_id", version_no=1
+        agent_id=123, tenant_id="test_tenant_id", version_no=1, user_id="test_user_id"
     )
     assert "agent_snapshot" in response.json()
 
@@ -2535,7 +2535,7 @@ def test_get_version_detail_api_draft_version_success(mocker, mock_auth_header):
 
     assert response.status_code == 200
     mock_get_version_detail.assert_called_once_with(
-        agent_id=123, tenant_id="test_tenant_id", version_no=0
+        agent_id=123, tenant_id="test_tenant_id", version_no=0, user_id="test_user_id"
     )
     assert response.json()["name"] == "Draft Agent"
 

@@ -30,7 +30,7 @@ def records(
     ):
         raise QueryError("invalid_parameters")
     tenants = authorize(service.catalog, actor, filters.get("tenant_id"))
-    items, total = service.execution_catalog.list_records(
+    page_result = service.execution_catalog.list_records(
         tenants,
         filters,
         view=view,
@@ -39,6 +39,11 @@ def records(
         sort_by=sort_by,
         sort_order=sort_order,
     )
+    reply_data = {}
+    if filters.get("include_replies"):
+        items, total, reply_data = page_result
+    else:
+        items, total = page_result
     if all_items and total > service.max_candidates:
         raise QueryError("candidate_budget_exceeded", 503, retry_after=2)
     as_of = datetime.now(UTC).isoformat().replace("+00:00", "Z")
@@ -66,6 +71,7 @@ def records(
     result = {
         "as_of": as_of,
         "total": total,
+        **reply_data,
         "page": page,
         "page_size": page_size,
         "summary": summary,

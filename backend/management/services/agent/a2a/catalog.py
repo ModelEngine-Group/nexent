@@ -15,6 +15,7 @@ from management.db.a2a import repository as a2a_agent_db
 from contracts.constants.constants import PROTOCOL_HTTP_JSON, PROTOCOL_JSONRPC
 from management.services.agent.a2a.http_client import AGENT_CARD_TIMEOUT, A2AHttpClient, A2AHttpStatusError, build_a2a_headers
 from management.services.agent.a2a.validation import validate_a2a_agent_name
+from management.utils.a2a import _find_interface_by_protocol_type
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,13 @@ class AgentDiscoveryError(A2AClientServiceError):
 class AgentCallError(A2AClientServiceError):
     """Raised when calling an external agent fails."""
     pass
+
+
+def _card_streaming(card: dict[str, Any], interface: dict[str, Any] | None) -> bool | None:
+    """Read A2A 1.0 card capabilities, falling back to a legacy interface declaration."""
+    capabilities = card.get("capabilities") or {}
+    legacy = (interface or {}).get("capabilities") or {}
+    return capabilities.get("streaming", legacy.get("streaming"))
 
 
 class A2AClientService:
@@ -104,20 +112,11 @@ class A2AClientService:
             # Extract supported interfaces (A2A v1.0 standard format)
             supported_interfaces = card.get("supportedInterfaces", [])
 
-            # Extract protocol info from supported_interfaces (A2A 1.0 spec)
-            # protocol_version and streaming are properties of each interface, not top-level
             first_interface = supported_interfaces[0] if supported_interfaces else {}
-            interface_capabilities = first_interface.get("capabilities", {})
             protocol_version = first_interface.get("protocolVersion", "1.0")
-            streaming = interface_capabilities.get("streaming", False)
-
-            # Fallback to top-level capabilities if no supported_interfaces
             if not supported_interfaces:
-                card_capabilities = card.get("capabilities", {})
-                if protocol_version == "1.0" and card_capabilities.get("protocolVersion"):
-                    protocol_version = card_capabilities.get("protocolVersion")
-                if not streaming and card_capabilities.get("streaming"):
-                    streaming = card_capabilities.get("streaming")
+                protocol_version = (card.get("capabilities") or {}).get("protocolVersion") or "1.0"
+            streaming = _card_streaming(card, first_interface) or False
 
             # Store in database
             result = a2a_agent_db.create_external_agent_from_url(
@@ -308,9 +307,8 @@ class A2AClientService:
 
                         # Extract protocol info from supported_interfaces
                         first_interface = supported_interfaces[0] if supported_interfaces else {}
-                        capabilities = first_interface.get("capabilities", {})
                         protocol_version = first_interface.get("protocolVersion", "1.0")
-                        streaming = capabilities.get("streaming", False)
+                        streaming = _card_streaming(card, first_interface) or False
 
                         # Merge raw_card: Agent Card takes precedence over Nacos info
                         agent_info = card
@@ -571,6 +569,7 @@ class A2AClientService:
                 new_description = card.get("description")
 
                 # The selected protocol and its endpoint must survive incomplete Card refreshes.
+                selected = _find_interface_by_protocol_type(new_supported_interfaces, agent.get("protocol_type"))
                 result = a2a_agent_db.refresh_external_agent_cache(
                     external_agent_id=external_agent_id,
                     tenant_id=tenant_id,
@@ -580,6 +579,7 @@ class A2AClientService:
                     new_name=new_name,
                     new_description=new_description,
                     new_supported_interfaces=new_supported_interfaces,
+                    new_streaming=_card_streaming(card, selected),
                     new_security_schemes=card.get("securitySchemes", {}),
                     new_security_requirements=card.get("securityRequirements", []),
                 )

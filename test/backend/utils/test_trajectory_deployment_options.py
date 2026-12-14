@@ -2,15 +2,24 @@
 """Deployment settings preserve independent trace destinations and fixed query defaults."""
 
 import runpy
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from dotenv import dotenv_values
+
+
+ENV_DIR = Path(__file__).resolve().parents[3] / "deploy" / "env"
 
 
 @pytest.mark.parametrize(
     ('variables', 'provider', 'enabled', 'local', 'reads'),
     [
         ({}, 'otlp', False, True, True),
+        pytest.param(
+            {**dotenv_values(ENV_DIR / '.env.example'), **dotenv_values(ENV_DIR / 'monitoring.env.example')},
+            'otlp', False, True, True, id='compose-example-without-generated-overrides',
+        ),
         ({'ENABLE_TELEMETRY': 'true'}, 'otlp', True, True, True),
         ({'LOCAL_FILE_MONITORING_ENABLED': 'false'}, 'otlp', False, False, False),
         ({'MONITORING_PROVIDER': 'local_file'}, 'local_file', True, True, True),

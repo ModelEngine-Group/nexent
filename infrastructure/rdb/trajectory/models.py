@@ -47,6 +47,10 @@ class TrajectoryExecution(TableBase):
     conversation_id = Column(
         Integer, nullable=False, comment="Existing conversation business identifier"
     )
+    source_run_id = Column(
+        String(32), nullable=True,
+        comment="AgentOS logical run shared by archived execution segments for one business reply",
+    )
     turn_no = Column(
         Integer,
         nullable=False,

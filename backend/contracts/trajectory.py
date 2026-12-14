@@ -29,6 +29,12 @@ class RecordsQuery(BaseModel):
     started_from: str | None = None
     started_to: str | None = None
     id_query: str = Field("", max_length=200)
+    include_replies: bool = False
+    agent_version_no: int | None = Field(None, ge=0)
+    opinion: Literal["Y", "N", "none"] | None = None
+    has_comment: bool | None = None
+    reply_started_from: str | None = None
+    reply_started_to: str | None = None
     sort_by: Literal["started_at", "duration_ms", "total_tokens"] = "started_at"
     sort_order: Literal["asc", "desc"] = "desc"
     page: int = Field(1, ge=1, le=1_000_000)
@@ -47,7 +53,7 @@ class RecordsQuery(BaseModel):
             business_id(value)
         return value
 
-    @field_validator("started_from", "started_to")
+    @field_validator("started_from", "started_to", "reply_started_from", "reply_started_to")
     @classmethod
     def validate_time(cls, value):
         if value is None:
@@ -64,6 +70,17 @@ class RecordsQuery(BaseModel):
 
     @model_validator(mode="after")
     def validate_range(self):
+        reply_fields = (self.agent_version_no, self.opinion, self.has_comment,
+                        self.reply_started_from, self.reply_started_to)
+        if self.include_replies and (self.view != "conversation" or self.facet):
+            raise ValueError("Reply details require the conversation list")
+        if not self.include_replies and any(value is not None for value in reply_fields):
+            raise ValueError("Reply filters require include_replies")
+        if self.agent_version_no is not None and not self.agent_id:
+            raise ValueError("An execution version belongs to one root agent")
+        if (self.reply_started_from and self.reply_started_to
+                and datetime.fromisoformat(self.reply_started_from) > datetime.fromisoformat(self.reply_started_to)):
+            raise ValueError("Reply start must not exceed end")
         if self.view != "conversation" and self.status in {"not_captured", "expired"}:
             raise ValueError("Availability filters require the conversation view")
         if (
@@ -87,6 +104,8 @@ class RecordsQuery(BaseModel):
                 "started_from",
                 "started_to",
                 "id_query",
+                *(("include_replies", "agent_version_no", "opinion", "has_comment",
+                   "reply_started_from", "reply_started_to") if self.include_replies else ()),
             },
             exclude_none=True,
         )

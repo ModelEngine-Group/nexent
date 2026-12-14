@@ -24,6 +24,14 @@ class ConversationRunAdmission(TableBase):
     request_sha256 = Column(String(64), nullable=False, doc="Digest of the normalized submitted request.")
     status = Column(String(30), nullable=False, server_default=text("'pending'"), doc="Admission outcome.")
     conversation_id = Column(Integer, doc="Conversation bound to the admitted run.")
+    evolution_enabled_at_admission = Column(
+        Boolean, nullable=False, server_default=text("false"),
+        comment="Snapshot of online analysis consent at original business turn admission",
+    )
+    evolution_epoch = Column(
+        Integer, nullable=False, server_default=text("0"),
+        comment="Original conversation consent epoch preserved during recovery",
+    )
     journal_available = Column(Boolean, nullable=False, server_default=text("false"), doc="Run output journal opened.")
     prepared_user_turn = Column(JSONB(none_as_null=True), doc="Pending turn settings and retained prompt scope for assistant-only Memory work.")
     prepared_message_index = Column(Integer, doc="Assistant message index while Management projection is outstanding.")

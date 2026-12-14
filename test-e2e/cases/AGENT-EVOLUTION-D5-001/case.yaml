@@ -1,0 +1,110 @@
+schema_version: '1.0'
+stage: D5
+module: AGENT-EVOLUTION
+case:
+  case_id: AGENT-EVOLUTION-D5-001
+  feature_id: MGMT-AGENT-EVOLUTION
+  requirement_ids:
+  - MGMT-AGENT-EVOLUTION-V29
+  business_rule_ids:
+  - EV-R08
+  - EV-R07
+  title: 共享 Agent 不扩大私人证据、草稿或技能的访问与修改权限
+  type: SECURITY
+  priority: P0
+  status: active
+  automation: automated
+  objective: 通过部署的业务入口和受控账号验证当前身份及权限边界，检查拒绝后资源与正常业务仍可用。
+  preconditions:
+  - 准备隔离测试租户、专属用户、同租户共享 Agent 的编辑者、可读取但无权修改目标的协作者以及另一测试租户。用授权观察者记录初始状态和业务调用计数。
+  - 使用本次用例专属的隔离租户或业务资源。执行前登记原始状态及本次新建资源的归属，失败路径也按清单回收。
+  test_data:
+    profile: mock
+    fixtures:
+    - 只含合成标记的原始回复、评论、附件、归档及卡片。
+    - 已批准的候选和有独立修改的目标草稿。测试 Skill 及一个无关工作台。
+  steps:
+  - order: 1
+    action: 原用户保存评价。同租户协作者与其他租户分别查询带命中明细的会话表、导出筛选结果，尝试查看、更新、导入受限来源以及预检和启动离线任务。另一名授权人员预览后被撤销读取权限，再提交导入和离线请求。
+    expected: 原用户操作成功。未授权回复不计入匹配数，不出现在展开摘要或导出中。预览 200，受限来源仅标为缺项。不可见资源返回 404，可见但无权操作时 403。拒绝请求不含来源标记，评价、评测用例及离线任务数均不增加。
+  - order: 2
+    action: 已获批准的操作人在发布前失去写权限，恢复权限后再针对被独立编辑的草稿尝试发布。另用可读任务但无审批权的账号查看历史差异，尝试批准。用不可读任务的版本查看者检查回链。对照版本和草稿。
+    expected: 已可见但无权发布时 403，独立编辑冲突时 409。只读者可查看获准内容，强行批准返回 403，不可读任务的回链不返回。正式版本和编辑者内容均不变。
+  - order: 3
+    action: 由共享 Agent 但无原回复访问权的用户查看建议。对可见但不可编辑的技能和工作台尝试应用变更，再用有权限的用户恢复正常处理。
+    expected: 私有建议对协作者不可见。无修改权限时请求 403，源技能、无关挂载和其他用户的会话状态无变化，恢复后正常操作可完成。
+  - order: 4
+    action: 有权读取来源者、同租户只读者、已撤权人员和外租户账号分别向旧手动在线接口提交同一条有效回复及不存在的回复，比较响应和处理前后的记录。
+    expected: 所有请求均返回 422、160601 和 manual_online_retired。响应不暴露回复是否存在、权限或归档内容，未产生任务及模型调用。
+  expected_results:
+  - 无权人员不能评价他人回复、读取或导入受限材料，也不能借共享只读权限预检或启动离线任务。
+  - 丧失发布权或有独立草稿编辑时不发布。
+  - 授权范围外的建议、技能与挂载保持原状。
+  - 旧手动在线接口的拒绝结果与来源是否存在、调用者是否可读无关。
+  forbidden_side_effects:
+  - 拒绝操作不得触发模型、写入样本或泄露受限回复、评论、摘要和附件内容。
+  - 不得通过持有旧审批代替现有权限或覆盖独立草稿。
+  - 不得向共享 Agent 使用者广播个人卡片，不得修改未授权技能或其他租户挂载。
+  - 旧接口不得读取私有归档、泄露来源、创建任务或触发模型。
+  source:
+    spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
+    acceptance_criteria:
+    - AC-019
+    - AC-009
+    - AC-020
+    - AC-012
+  execution:
+    profiles:
+    - name: mock
+      required_services:
+      - model-provider
+  cleanup:
+  - 恢复原授权和测试挂载，回收指定测试资源。核对另一租户及无关业务对象的关键内容摘要未变。
+  - 按用例创建清单反向回收专属资源。核对运行中任务和临时工作区均无残留，未选业务对象与初始记录一致。
+  risk_type: SECURITY
+  risk: 将 Agent 协作权限错误扩展到私人执行证据或正式资产，审批后撤权未生效。
+  condition:
+  - 同租户不同身份与另一租户依次执行，保留授权成功对照。
+  - 分别在导入和发布前变更测试对象授权，再读取真实结果。
+  metrics:
+  - 未授权成功次数
+  - 受限标记外泄次数
+  - 未经批准的版本、样本、挂载、任务和反馈写入次数
+  - 拒绝后模型调用增量
+  thresholds:
+  - 四项指标均为 0，所有授权对照满足各自业务预期。
+  recovery_expectations:
+  - 恢复有效权限后本人可继续正常处理，已拒绝的旧操作不会自动执行。
+  acceptance:
+  - id: AC-019
+    description: 无权人员不能评价他人回复、读取或导入受限材料，也不能借共享只读权限预检或启动离线任务。
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-009
+    description: 丧失发布权或有独立草稿编辑时不发布。
+    steps:
+    - 2
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 2
+  - id: AC-020
+    description: 授权范围外的建议、技能与挂载保持原状。
+    steps:
+    - 3
+    expected_results:
+    - 3
+    forbidden_side_effects:
+    - 3
+  - id: AC-012
+    description: 旧接口在所有登录身份下统一拒绝，不读取归档或披露来源，不创建任务。
+    steps:
+    - 4
+    expected_results:
+    - 4
+    forbidden_side_effects:
+    - 4

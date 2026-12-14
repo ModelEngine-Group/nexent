@@ -508,3 +508,22 @@ def test_portable_prompt_bundle_defers_core_protocol_to_the_adapter(language, ro
     assert not {"system:execution_flow", "system:code_norms", "system:final_answer_guidance",
                 "system:self_verification_guidance"}.intersection(by_id)
     assert set(composer.portable_stage_templates()) == {f"{role}_agent"}
+
+
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_evolution_only_changes_the_business_duty(language):
+    composer = AgentPromptComposer(AgentPromptBundle.from_resource(role="managed", language=language, portable=True))
+
+    def render(prompt):
+        items = composer.compose_context_inputs(
+            language=language, is_manager=False, prompt=prompt,
+            skills=[{"name": "refund", "description": "Deduplicate refunds"}],
+            tools={"query": {"description": "Lookup in cents"}},
+        )
+        return {item.id: item.model_dump() for item in items}
+
+    baseline = render("Sum the transactions")
+    candidate = render("Group transactions by currency")
+    assert [key for key in baseline if baseline[key] != candidate[key]] == ["system:duty"]
+    assert "Group transactions by currency" in candidate["system:duty"]["content"]["text"]
+    assert render("Sum the transactions") == baseline

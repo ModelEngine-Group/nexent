@@ -9,6 +9,8 @@ from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop
+from contracts.constants import environment
+from contracts.conversation import MessageSource
 from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agent_output.prepared_projection import read_assistant_projection
 from infrastructure.agentos_identity import ServicePrincipal
@@ -20,6 +22,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.conversation_confirmation import confirm_conversation
 from runtime.agentos.resume import acknowledge_projection, inspect_run, resume_run, stop_run
+from runtime.trajectory import notify_projected_reply
 
 logger = logging.getLogger(__name__)
 _STAGED_TIMEOUT = timedelta(minutes=1)
@@ -83,7 +86,10 @@ async def finish_projection(turn: store.PreparedTurn, actor: ServicePrincipal) -
     except (TimeoutError, HTTPException, SQLAlchemyError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
         logger.warning("Deferred projection journal cleanup run_id=%s error=%s", reference.run_id, type(exc).__name__)
     metrics = await _io("prepared-turn-metrics", finalize_turn_metrics, turn)
-    await _io("prepared-turn-finished", store.close_turn, turn)
+    enabled = await _io("prepared-turn-finished", store.close_turn, turn)
+    if (enabled and turn.message_source == MessageSource.CHAT and environment.LOCAL_FILE_MONITORING_ENABLED
+            and environment.REDIS_BACKEND_URL and (receipt[1] if receipt else output.status) == "completed"):
+        await _io("prepared-turn-notify-reply", notify_projected_reply, turn)
     return metrics
 
 

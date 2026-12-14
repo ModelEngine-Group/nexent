@@ -326,6 +326,11 @@ class AgentOSClient:
             background=BackgroundTask(close_upstream),
         )
 
+    async def evaluation_profile(self, payload: PreparedEvaluationRun, user_id: str, tenant_id: str) -> dict:
+        return await self._post_json(
+            AgentOperation.EVALUATION_PROFILE, payload, user_id, tenant_id, _REQUEST_TIMEOUT,
+        )
+
     async def run_prepared_evaluation(self, payload: PreparedEvaluationRun, user_id: str, tenant_id: str) -> EvaluationAgentResult:
         result = await self._post_json(
             AgentOperation.EVALUATION_CASE, payload, user_id, tenant_id, _STREAM_TIMEOUT,

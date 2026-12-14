@@ -7,9 +7,7 @@ import { ErrorCode } from "@/const/errorCode";
 import { withBasePath } from "@/lib/basePath";
 import { handleSessionExpired } from "@/lib/session";
 import log from "@/lib/logger";
-import type {
-  AgentRepositoryListingListParams,
-} from "@/types/agentRepository";
+import type { AgentRepositoryListingListParams } from "@/types/agentRepository";
 import type {
   MyEditableSkillListParams,
   SkillRepositoryListingListParams,
@@ -48,6 +46,27 @@ export const API_ENDPOINTS = {
   resourceDenylist: {
     global: `${API_BASE_URL}/system_configurations/resource_denylist`,
     tenant: `${API_BASE_URL}/tenant_config/resource_denylist`,
+  },
+  evolution: {
+    tasks: (params?: object) => {
+      const query = new URLSearchParams();
+      Object.entries(params || {}).forEach(([key, value]) => {
+        if (value != null && value !== "") query.set(key, String(value));
+      });
+      return (
+        API_BASE_URL +
+        "/evolution/tasks" +
+        (query.size ? "?" + query.toString() : "")
+      );
+    },
+    preview: API_BASE_URL + "/evolution/tasks/preview",
+    task: (id: number, action?: string) =>
+      API_BASE_URL + "/evolution/tasks/" + id + (action ? "/" + action : ""),
+    candidate: (id: number, action?: string) =>
+      API_BASE_URL +
+      "/evolution/candidates/" +
+      id +
+      (action ? "/" + action : ""),
   },
   trajectory: {
     records: `${API_BASE_URL}/trajectory/records`,
@@ -123,6 +142,8 @@ export const API_ENDPOINTS = {
     renew: `${API_BASE_URL}/user/cas/renew`,
   },
   conversation: {
+    onlineEvolution: (id: number) =>
+      API_BASE_URL + "/conversations/" + id + "/online-evolution",
     creatorHistories: `${API_BASE_URL}/conversation/creator_histories`,
     modelSelection: (conversationId: number) =>
       `${API_BASE_URL}/conversation/${conversationId}/model_preferences`,
@@ -267,6 +288,8 @@ export const API_ENDPOINTS = {
     updateLabels: `${API_BASE_URL}/tool/labels`,
   },
   evaluationSets: {
+    tracePreview: API_BASE_URL + "/evaluation-sets/trace-preview",
+    traceImport: API_BASE_URL + "/evaluation-sets/trace-import",
     list: `${API_BASE_URL}/evaluation-sets`,
     config: `${API_BASE_URL}/evaluation-sets/config`,
     detail: (id: number) => `${API_BASE_URL}/evaluation-sets/${id}`,

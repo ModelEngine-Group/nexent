@@ -1,0 +1,168 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""The preview must predict exactly what will be frozen by start."""
+
+import pytest
+from pydantic import ValidationError
+
+from management.services.evolution.preflight import TaskInput, compile_plan, expand_cases
+
+
+def config(**kw):
+    return dict(
+        title="Audit", agent_id=2, agent_version_no=7, evaluation_set_id=12, primary_evaluator_id=1, **kw
+    )
+
+
+def freeze(**kw):
+    cases = [
+        {
+            "evaluation_set_case_id": i,
+            "session_id": "s" if i < 3 else "t",
+            "turn_order": i,
+            "inputs": {"question": str(i)},
+        }
+        for i in (1, 2, 3)
+    ]
+    targets = [
+        dict(component="prompt", field_path="agent_info.prompt", value="sum"),
+        dict(
+            component="tool_config",
+            binding_id=4,
+            tool_id=5,
+            field_path="params.top_k",
+            value=3,
+            type="integer",
+            min=1,
+            max=10,
+        ),
+    ]
+    return compile_plan(TaskInput(**config(**kw)), cases, targets, {"core": "native", "runtime_build": "abc"})
+
+
+def test_minimum_budget_and_automatic_exclusions():
+    result, snapshot = freeze(max_agent_runs=6)
+    assert not result["can_start"] and "budget_insufficient" in result["reasons"]
+    result, snapshot = freeze(max_agent_runs=7)
+    assert result["can_start"] and result["resolved_components"] == ["prompt"]
+    assert len(result["component_options"]) == 6
+    assert snapshot["targets"][0]["value"] == "sum" and len(snapshot["targets"]) == 1
+    assert result["config_digest"] != freeze(max_agent_runs=7, allow_tool_config=True)[0]["config_digest"]
+    assert freeze(allow_tool_config=True)[1]["resolved_components"] == ["prompt", "tool_config"]
+
+
+def test_custom_scope_is_a_set_but_never_silently_shrinks():
+    def custom(*fields):
+        return freeze(scope_mode="custom", components=list(fields))[0]
+
+    assert (
+        custom("prompt", "tool_config")["config_digest"] == custom("tool_config", "prompt")["config_digest"]
+    )
+    assert custom("prompt")["config_digest"] != freeze()[0]["config_digest"]
+    invalid = custom("skill_content", "prompt")
+    assert not invalid["can_start"] and invalid["resolved_components"] == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"components": ["prompt"]},
+        {"scope_mode": "custom"},
+        {"scope_mode": "custom", "components": []},
+        {"scope_mode": "custom", "components": ["tool"]},
+        {"scope_mode": "custom", "components": ["prompt", "prompt"]},
+        {"scope_mode": "custom", "components": ["prompt"], "allow_tool_config": False},
+        {"required_evaluator_ids": [1]},
+        {"case_ids": []},
+        {"max_rounds": 0},
+        {"agent_core": "x"},
+        {"case_ids": [1], "focus_case_ids": [2]},
+    ],
+)
+def test_ambiguous_or_untrusted_config(args):
+    with pytest.raises(ValidationError):
+        TaskInput(**config(**args))
+
+
+def test_prefix_is_executed_but_not_scored_and_focus_never_shrinks_coverage():
+    result, state = freeze(case_ids=[2])
+    assert result["case_count"] == 1
+    assert state["case_ids"] == [2]
+    assert state["available_case_count"] == result["available_case_count"] == 3
+    assert [r["evaluation_set_case_id"] for r in state["cases"]] == [1, 2]
+    assert freeze(focus_case_ids=[2])[1]["case_ids"] == [1, 2, 3]
+    assert not freeze(case_ids=[77])[0]["can_start"]
+    assert "invalid_case_selection" in freeze(focus_case_ids=[77])[0]["reasons"]
+    assert len(expand_cases(freeze()[1]["cases"], [2, 1])) == 2
+
+
+def test_token_budget_uses_prepared_context_limit():
+    options = {"context_budget_snapshot": {"effective_input_limit_tokens": 8192}}
+    execution = {"prepared": {"resource": {"evaluation_options": options}}}
+    result, _ = compile_plan(
+        TaskInput(**config()),
+        [{"evaluation_set_case_id": 1}],
+        [{"component": "prompt", "field_path": "agent_info.prompt"}],
+        execution,
+    )
+    assert result["token_budget"] == 8192 * result["run_estimate"]
+
+
+def test_preview_separates_current_coverage_and_unscored_prefixes():
+    full, _ = freeze(focus_case_ids=[2])
+    assert full["source_case_count"] is None
+    assert full["available_case_count"] == full["case_count"] == 3
+    assert full["prefix_case_ids"] == []
+    subset, _ = freeze(case_ids=[2], max_agent_runs=4)
+    assert subset["source_case_count"] is None
+    assert subset["case_count"] == 1 and subset["available_case_count"] == 3
+    assert subset["prefix_case_ids"] == [1]
+    assert subset["baseline_runs"] == 2 and subset["min_agent_runs"] == 5
+    assert not subset["can_start"] and "budget_insufficient" in subset["reasons"]
+
+
+@pytest.mark.parametrize("matches, changed", [(True, False), (True, True), (False, False)])
+def test_preview_shows_only_matching_report_count(monkeypatch, matches, changed):
+    from unittest.mock import Mock
+
+    from management.services.evolution import context
+
+    request = TaskInput(**config(source_evaluation_id=4, focus_case_ids=[2]))
+    cases = [
+        {"evaluation_set_case_id": i, "inputs": {"query": str(i)}, "label": {"answer": "ok"}}
+        for i in (1, 2, 3)
+    ]
+    report = {
+        "status": "COMPLETED",
+        "agent_id": 2,
+        "agent_version_no": 7 if matches else 8,
+        "evaluation_set_id": 12,
+        "progress_total": 2,
+        "judge_model_id": 27,
+    }
+    inputs = Mock(return_value={i + 1: (r["inputs"], r["label"]) for i, r in enumerate(cases[:2])})
+    if changed:
+        cases[1]["label"] = {"answer": "revised"}
+    monkeypatch.setattr(context, "get_evaluation_set", lambda *_: {"name": "ledger"})
+    monkeypatch.setattr(context, "get_evaluation_set_cases_all", lambda *_: cases)
+    monkeypatch.setattr(context, "get_agent_evaluation", lambda *_: report)
+    monkeypatch.setattr(context, "report_inputs", inputs)
+    monkeypatch.setattr(
+        context,
+        "get_evaluator",
+        lambda *_: {"status": "PUBLISHED", "score_range_min": 0, "score_range_max": 1},
+    )
+    loaded, settings, reasons = context.load_evaluation(request, "tenant")
+    preview, snapshot = compile_plan(
+        request, loaded, [{"component": "prompt", "field_path": "prompt"}], settings, reasons
+    )
+    assert preview["available_case_count"] == preview["case_count"] == 3
+    assert snapshot["available_case_count"] == 3
+    if matches:
+        assert preview["source_case_count"] == 2
+        assert preview["can_start"] is (not changed)
+        if changed:
+            assert "source_case_changed" in preview["reasons"]
+    else:
+        assert preview.get("source_case_count") is None and "judge_model_id" not in settings
+        assert "source_evaluation_mismatch" in preview["reasons"]
+        inputs.assert_not_called()

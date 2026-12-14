@@ -567,17 +567,21 @@ class ExternalA2AAgentProxy:
                 if text := self._extract_text_from_message_object(event.get("message") or {}):
                     return text
                 status_update = event.get("statusUpdate") or event.get("task") or {}
-                state = status_update.get("status", {}).get("state", "").removeprefix("TASK_STATE_")
-                if state == "COMPLETED":
-                    for artifact in status_update.get("artifacts", []):
-                        artifacts[artifact["artifactId"]] = "".join(
-                            part.get("text", "") for part in artifact.get("parts", [])
-                        )
-                    return ("".join(artifacts.values()) or self._find_text_in_status_message(status_update)
-                            or "No response received")
-                if state in self.TERMINAL_STATE_KEYWORDS:
-                    raise RuntimeError(f"Remote agent did not complete ({state})")
+                answer = self._terminal_task_answer(status_update, artifacts)
+                if answer is not None:
+                    return answer
         raise RuntimeError("Remote agent stream ended before completion")
+
+    def _terminal_task_answer(self, task: Dict[str, Any], artifacts: Dict[str, str]) -> Optional[str]:
+        """Use the same terminal Task snapshot for SendMessage and streaming responses."""
+        state = task.get("status", {}).get("state", "").removeprefix("TASK_STATE_")
+        if state not in self.TERMINAL_STATE_KEYWORDS:
+            return None
+        if state != "COMPLETED":
+            raise RuntimeError(f"Remote agent did not complete ({state})")
+        for artifact in task.get("artifacts", []):
+            artifacts[artifact["artifactId"]] = "".join(part.get("text", "") for part in artifact.get("parts", []))
+        return "".join(artifacts.values()) or self._find_text_in_status_message(task) or "No response received"
 
     def _find_agent_text_in_messages(self, result: Dict[str, Any]) -> Optional[str]:
         """Extract text from result.messages where role is ROLE_AGENT."""
@@ -636,7 +640,12 @@ class ExternalA2AAgentProxy:
             if text:
                 return text
 
-        # A2A Task response: result = {"messages": [...], "status": {...}}
+        if isinstance(result.get("task"), dict):
+            answer = self._terminal_task_answer(result["task"], {})
+            if answer is not None:
+                return answer
+
+        # Legacy task responses have status or messages directly on the result.
         text = self._find_agent_text_in_messages(result)
         if text is not None:
             return text

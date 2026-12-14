@@ -1,7 +1,10 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Authorize and reconstruct prepared evaluation attachment inputs."""
 
+import hashlib
+from contextlib import closing
 from functools import cache
+from pathlib import Path
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -15,7 +18,30 @@ from infrastructure.object_storage.read_access import build_attachment_proxy_url
 from nexent.multi_modal.utils import parse_s3_url
 
 
-def materialize_evaluation_input(run_input, actor, language, *, include_history_in_query=True):
+def _attachment_text(ref, expected):
+    """Read the authorized bytes at replay time and verify them against the frozen input."""
+    from infrastructure.object_storage.client import minio_client
+
+    bucket, key = parse_s3_url(ref.url)
+    success, stream = minio_client.get_file_stream(key, bucket)
+    if not success:
+        raise HTTPException(status_code=409, detail={"code": "AGENTOS_ATTACHMENT_UNAVAILABLE"})
+    inline = Path(ref.name).suffix.lower() in {".txt", ".csv", ".tsv", ".json", ".md"}
+    checksum = hashlib.sha256()
+    data = bytearray()
+    with closing(stream):
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            checksum.update(chunk)
+            if inline:
+                data.extend(chunk)
+    if checksum.hexdigest() != expected:
+        raise HTTPException(status_code=409, detail={"code": "AGENTOS_ATTACHMENT_CHANGED"})
+    if not inline:
+        return ""
+    return f"\n\n[{ref.name}]\n" + data.decode("utf-8-sig")
+
+
+def materialize_evaluation_input(run_input, actor, language, *, include_history_in_query=True, attachment_digests=None):
     refs = [*run_input.attachment_refs, *(item for turn in run_input.history for item in turn.attachment_refs)]
     try:
         validate_attachment_references(list({file.url for file in refs}), actor.user_id, actor.tenant_id)
@@ -38,6 +64,13 @@ def materialize_evaluation_input(run_input, actor, language, *, include_history_
             for file in files
         ]
 
+    if attachment_digests is not None and refs:
+        run_input = run_input.model_copy(deep=True)
+        content = {ref.url: _attachment_text(ref, attachment_digests.get(ref.url)) for ref in refs}
+        run_input.query += "".join(content[ref.url] for ref in run_input.attachment_refs)
+        for turn in run_input.history:
+            if turn.role == "user":
+                turn.content += "".join(content[ref.url] for ref in turn.attachment_refs)
     current = rebuild(run_input.attachment_refs)
     history = [
         SimpleNamespace(role=turn.role, content=turn.content, minio_files=rebuild(turn.attachment_refs))

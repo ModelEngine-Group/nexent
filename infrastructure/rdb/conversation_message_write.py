@@ -195,6 +195,9 @@ def insert_conversation_message(
     data = {"conversation_id": conversation_id, "message_index": message_idx, "message_role": message_role,
             "message_content": message_data['content'], "minio_files": minio_files, "opinion_flag": None,
             "delete_flag": 'N', "status": status, "message_source": message_source.value}
+    if streaming_owner == "management" and message_role == "assistant":
+        data["source_run_id"] = message_data.get("source_run_id")
+        data["source_user_message_id"] = message_data.get("source_user_message_id")
     if streaming_owner is not None:
         data["streaming_owner"] = streaming_owner
     if user_id:

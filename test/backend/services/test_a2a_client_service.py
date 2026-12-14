@@ -1060,6 +1060,7 @@ class TestDiscoverSingleFromNacos:
                     )
 
                     assert result is not None
+                    assert mock_db.create_external_agent_from_nacos.call_args.kwargs["streaming"] is True
                     MockClient.assert_called_once_with(timeout=10.0, max_retries=1)
                     # Verify NacosClient was instantiated with correct params
                     mock_nacos_module.NacosClient.assert_called_once_with(
@@ -1182,7 +1183,7 @@ class TestRefreshAgentCard:
             "url": "https://example.com/rpc",
             "supportedInterfaces": [
                 {"protocolBinding": "http-json-rpc", "url": "https://example.com/rpc"},
-                {"protocolBinding": "httprest", "url": "https://example.com/rest"},
+                {"protocolBinding": "httprest", "url": "https://example.com/rest", "capabilities": {"streaming": True}},
             ],
         }
         refreshed_agent = {"id": 1, "agent_url": "https://example.com/rest"}
@@ -1200,6 +1201,7 @@ class TestRefreshAgentCard:
         refresh_kwargs = mock_db.refresh_external_agent_cache.call_args.kwargs
         assert refresh_kwargs["new_supported_interfaces"] == card["supportedInterfaces"]
         assert "new_protocol_type" not in refresh_kwargs
+        assert refresh_kwargs["new_streaming"] is True
 
     @pytest.mark.asyncio
     async def test_preserves_endpoint_when_card_has_no_protocol_interfaces(self):
@@ -1240,6 +1242,7 @@ class TestRefreshAgentCard:
             new_name="Test-Agent",
             new_description="Updated endpoint",
             new_supported_interfaces=[],
+            new_streaming=None,
             new_security_schemes={},
             new_security_requirements=[],
         )

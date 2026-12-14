@@ -1,0 +1,101 @@
+schema_version: '1.0'
+stage: D2
+module: AGENT-EVOLUTION
+case:
+  case_id: AGENT-EVOLUTION-D2-002
+  feature_id: MGMT-AGENT-EVOLUTION
+  requirement_ids:
+  - MGMT-AGENT-EVOLUTION-V29
+  business_rule_ids:
+  - EV-R02
+  - EV-R08
+  - EV-R07
+  title: 回复评价可编辑，多段执行只形成一条审核草稿
+  type: API-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: 用公开接口验证消息身份、历史客户端兼容、按会话分页的回复匹配与回流审核边界。
+  preconditions:
+  - 由原会话所有者评价。回流使用有权查看该 Trace、使用来源且可以写目标集的运营账号。准备原回复、一条分支回复及一次恢复产生的两段已归档执行。
+  - 使用本次用例专属的隔离租户或业务资源。执行前登记原始状态及本次新建资源的归属，失败路径也按清单回收。
+  test_data:
+    profile: mock
+    fixtures:
+    - Y、N、null 和可选评论。
+    - 专用智能体下会话 A 含两条 v7 点踩且有评论的回复，其中混币错答恢复后有两段执行，最新回复为 v8 点赞。会话 B 含 v7 点踩无评论、v8 点赞有评论。另一智能体有 v7 和独有 v6。另备无归档回复、可授权附件及人工核对的正确小计。
+  steps:
+  - order: 1
+    action: 用原 POST /api/conversation/message/update_opinion 请求只提交 message_id 和 N，再补充评论，重复同极性旧请求。
+    expected: 写入 200，跳过评论仍为 N，同极性请求未传评论不清空已保存内容。
+  - order: 2
+    action: 显式清空评论后再补写，切换为 Y，再撤回。查询重生成和分支回复。对无归档回复单独点踩。
+    expected: 显式空白清除评论，切换不继承旧评论，撤回后无活跃评价。其他回复没有继承该评价，无归档回复能保存反馈并标明缺轨迹。
+  - order: 3
+    action: 先请求原会话列表，再请求 GET /trajectory/records?view=conversation&include_replies=true，先单传版本，再选择单个智能体，以 agent_id 和 agent_version_no=7、opinion=N、has_comment=true，reply_started_from 和 reply_started_to 取 A 两条 v7 回复首次根执行开始时间，含时区。单独切换至 v8 并放宽时间，或收窄时间仅含恢复回复首次根执行。以该回复调用 POST /api/evaluation-sets/trace-preview，分别不选目标、选择已有来源的集和空集。
+    expected: 单传版本返回 422。未筛选版本时允许查全部智能体且版本选项为空。指定智能体查询 200，data.agent_version_options 为该智能体可见的 [8,7]，不受分页影响，不含另一个助手的 v6 或其同号回复，原列表与统计不变。首组条件只命中 A，data.total=1、data.matched_reply_count=2，data.items[0].root_agent_version_no=8，行内 matched_reply_count=2，matched_replies 含两条 v7 回复，恢复回复 execution_count=2。B 不跨回复拼接条件。v8 点踩为空，时间收窄后只留一条。预览 200 返回一份保留两段证据及版本的临时草稿，仅已有来源的集标重复，不写集、不启动分析。
+  - order: 4
+    action: 先提交未审样本，再修改评论后提交旧预览。重新预览，填写经人工核准的小计，用 POST /api/evaluation-sets/trace-import 分别新建和追加。两次提交相同来源到同一集合。
+    expected: 未审样本 422，旧预览 409，集合不变。有效写入 200。每个目标集新增一条，再次提交返回 skipped_sources。标准答案与人工输入一致，原答和评论独立保留。
+  - order: 5
+    action: 检查旧 POST /api/evolution/tasks/from-trace 的 OpenAPI 声明，以已登录运营身份分别提交一条可读回复、不可用来源及多条合法来源。
+    expected: 旧路径和 sources 结构保留，操作标记为 deprecated。均返回 HTTP 422、code 160601 和 details.reason=manual_online_retired，提示改走离线流程。
+  expected_results:
+  - 评价作用于指定回复版本，编辑和撤回不污染其他回复。
+  - 执行版本依赖单个智能体，所有回复条件须命中同一条逻辑回复，保留会话最近版本并区分会话数与匹配回复数。预览和导入按目标集和回复修订去重，参考答案由用户核准。
+  - 旧请求契约仍可解析，旧入口统一拒绝手动在线创建。
+  forbidden_side_effects:
+  - 不得把评价复制给重生成或分支消息，不得更改原轨迹。
+  - 不得混用同号版本的不同智能体或拼接不同回复的属性或按恢复片段重复计数。不得把评论、错答或未核准的草稿用于判分，导入不得隐式触发在线分析。
+  - 拒绝旧请求不得读取 Trace 归档或触发分析。
+  source:
+    spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
+    acceptance_criteria:
+    - AC-011
+    - AC-019
+    - AC-012
+  execution:
+    profiles:
+    - name: mock
+      required_services:
+      - model-provider
+  cleanup:
+  - 撤回用例提交的评价，回收其创建的分支、会话、草稿、评测集及上传附件。
+  - 按用例创建清单反向回收专属资源。核对运行中任务和临时工作区均无残留，未选业务对象与初始记录一致。
+  contract:
+    protocol: HTTP JSON
+    request_expectations:
+    - 使用原有评价请求以及可选评论，按已授权回复和目标评测集选择回流。
+    - 沿用会话查询，include_replies=true 时按授权范围展开回复，指定 agent_id 后可组合执行版本、评价、评论与回复时间，单传 agent_version_no 返回 422。预览可传目标 ID，导入提交来源引用与已审核预期。
+    - 旧接口保留非空 sources 列表。
+    response_expectations:
+    - 更新、预览、审核导入及查询 200，同一目标集重复导入返回 skipped_sources。
+    - data.total 按会话统计，data.matched_reply_count 为跨页匹配回复总数，data.items[].matched_replies 只含本会话的匹配回复。预览可关联回复、执行组、目标集合、审核状态和反馈版本。
+    - 旧手动在线请求统一返回 422、160601、manual_online_retired。
+  acceptance:
+  - id: AC-011
+    description: 评价作用于指定回复版本，编辑和撤回不污染其他回复。
+    steps:
+    - 1
+    - 2
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-019
+    description: 执行版本依赖单个智能体，所有回复条件须命中同一条逻辑回复，保留会话最近版本并区分会话数与匹配回复数。预览和导入按目标集和回复修订去重，参考答案由用户核准。
+    steps:
+    - 3
+    - 4
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 2
+  - id: AC-012
+    description: 旧手动在线请求统一拒绝，且不读归档、不触发分析。
+    steps:
+    - 5
+    expected_results:
+    - 3
+    forbidden_side_effects:
+    - 3

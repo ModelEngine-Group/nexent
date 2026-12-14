@@ -74,7 +74,10 @@ import {
 import { isDictationConfigured } from "@/lib/dictationConfig";
 import { conversationService } from "@/services/conversationService";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createConversationDetailLoader } from "@/lib/conversationDetails";
+import {
+  ConversationDetailContext,
+  createConversationDetailLoader,
+} from "@/lib/conversationDetails";
 import type { ConversationDetailLoader } from "@/types/conversation";
 import { getWorkbenchPinStorageKey } from "./assistant-ui/thread-pins";
 import {
@@ -274,27 +277,29 @@ const PersistentChatHome: FC = () => {
   }, []);
 
   return (
-    <AssistantRuntimeProvider runtime={runtime}>
-      <TooltipProvider>
-        <ConversationModelControlsProvider
-          key={JSON.stringify([user?.tenantId, user?.id])}
-        >
-          <HomeContent
-            conversationDetails={conversationDetails}
-            automationEntry={automationEntry}
-            runtime={runtime}
-            selectedAgent={selectedAgent}
-            restoreViewTarget={restoreViewTarget}
-            setSelectedAgent={setSelectedAgent}
-            isLoadingStartupAgent={restoreViewTarget === undefined || startupAgent.isLoading}
-            identity={identity}
-            onAgentSelected={handleAgentSelected}
-            onBack={handleBack}
-            isDictationConfigured={isDictationConfigured(modelConfig?.stt)}
-          />
-        </ConversationModelControlsProvider>
-      </TooltipProvider>
-    </AssistantRuntimeProvider>
+    <ConversationDetailContext.Provider value={conversationDetails}>
+      <AssistantRuntimeProvider runtime={runtime}>
+        <TooltipProvider>
+          <ConversationModelControlsProvider
+            key={JSON.stringify([user?.tenantId, user?.id])}
+          >
+            <HomeContent
+              conversationDetails={conversationDetails}
+              automationEntry={automationEntry}
+              runtime={runtime}
+              selectedAgent={selectedAgent}
+              restoreViewTarget={restoreViewTarget}
+              setSelectedAgent={setSelectedAgent}
+              isLoadingStartupAgent={restoreViewTarget === undefined || startupAgent.isLoading}
+              identity={identity}
+              onAgentSelected={handleAgentSelected}
+              onBack={handleBack}
+              isDictationConfigured={isDictationConfigured(modelConfig?.stt)}
+            />
+          </ConversationModelControlsProvider>
+        </TooltipProvider>
+      </AssistantRuntimeProvider>
+    </ConversationDetailContext.Provider>
   );
 };
 

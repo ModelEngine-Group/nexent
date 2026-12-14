@@ -1,0 +1,91 @@
+schema_version: '1.0'
+stage: D3
+module: AGENT-EVOLUTION
+case:
+  case_id: AGENT-EVOLUTION-D3-003
+  feature_id: MGMT-AGENT-EVOLUTION
+  requirement_ids:
+  - MGMT-AGENT-EVOLUTION-V29
+  business_rule_ids:
+  - EV-R05
+  - EV-R07
+  title: 按真实 Trace 归因已有技能，在指定绑定一次验证新技能
+  type: AGENT-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: 分别验证离线技能摘要与正文的生效证据，以及在线纠错、未验证草稿和采用到目标环境时的验收条件。
+  preconditions:
+  - 提供两个可识别来源的同名 Skill、静态根绑定、测试工作台、受控模型协议服务及启用的 Trace 归档和技能使用证据。
+  - 使用本次用例专属的隔离租户或业务资源。执行前登记原始状态及本次新建资源的归属，失败路径也按清单回收。
+  test_data:
+    profile: mock
+    fixtures:
+    - 默认技能 A，工作台同名临时挂载 B。另备不受遮蔽的 A、用途相近的干扰技能、应选 A 的目标例和不应触发 A 的正常例。
+    - 已真实读取指南的用户纠正、无归因的点踩、可复用的成功流程。
+    - 已有技能使用缺陷和正常例。新技能使用原成功流程、金额变化的月报、无关请求及目标环境内另一正常用例。
+  steps:
+  - order: 1
+    action: 保持 B 挂载，对 A 应用候选。去除遮蔽后分别只改 A 的摘要或正文。检查最终模型请求的技能目录和实际选择，构造摘要缺失、选错技能、仅列目录未读正文及正确读取候选的执行。各有效变体先核对装配，再真实执行目标初筛，达标后重跑全量。
+    expected: 遮蔽或候选内容未生效时记录 candidate_not_effective。摘要须在最终目录中可见，目标例选中 A，对照不误选。正文须能按节点、绑定和内容摘要定位到实际读取的候选文件。未见摘要、误选和未读正文的对应变体均不能晋级。合格变体有独立的目标初筛与全量复评结果。
+  - order: 2
+    action: 沿真实 Trace 分别测试点踩和可归因的明确纠正。让模型协议返回独立正文追加、带合并目标的追加、合并、替换、跳过及脚本变体。
+    expected: 只采纳一条独立且不重复的正文追加。存在 merge_target 的结果即使解析为 append 也不能采纳。缺少核准样本时只保留建议。
+  - order: 3
+    action: 给已读取的 A 制作派生副本并指定目标 Agent 绑定。运行原绑定基线、目标初筛、全量回归，再确认发布。比较两个正式版本下一次读取的文件。 在另一独立任务先后修改同一技能摘要和正文，核查下次运行使用的派生 ID 与获批两项内容。
+    expected: 复评可定位到正确技能及其正文。新版本读取派生技能，旧版本继续读取原文件。原始技能正文未被改写，批准时未重跑有效回归。 两次改动列为同一绑定的修订 1 和 2，发布只派生一个技能 ID，摘要来自第一轮、正文来自第二轮，未覆盖原资源。
+  - order: 4
+    action: 从成功的 Trace 确认生成 NL2Skill 草稿，先仅保存，再选定最终名称与目标 Agent。一次验证包含适用、变化输入、不适用和正常例。分别用照抄、误调用、正常例退化的独立变体验证拒绝，再用有效候选确认绑定。
+    expected: 保存草稿不跑评测、不创建正式技能。选目标后同一环境下正例及变体应随输入变化，反例不触发，正常例通过必要条件且质量不降。三种错误变体均不通过。确认绑定复用有效报告。
+  expected_results:
+  - 摘要候选验证模型可见并选对技能，正文候选验证真实读取。仅同名或列出目录不足以证明正文生效。
+  - 只对可归因的一条独立正文经验生成派生候选，通过验证再显式改变绑定。
+  - 新技能保存草稿时不要求评测，采用时一次验证四类行为，场景或内容不匹配时不能复用报告。
+  forbidden_side_effects:
+  - 不得因同名修改 B、把目录出现当作选对技能或把未读正文登记为改善依据。离线改摘要不应改正文，改正文不应改摘要。
+  - 不得把非追加操作强制追加、改写原技能、将初始信号分展示为改善概率。
+  - 不得将保存草稿当作已验证或已绑定，不得在有效报告和目标不变时重复执行同一组验证。
+  source:
+    spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
+    acceptance_criteria:
+    - AC-013
+    - AC-020
+    - AC-015
+  execution:
+    profiles:
+    - name: mock
+      required_services:
+      - model-provider
+  cleanup:
+  - 恢复本次专属 Agent 版本和工作台挂载，再删除本次创建的技能副本、文件和临时任务，核对源文件摘要不变。
+  - 按用例创建清单反向回收专属资源。核对运行中任务和临时工作区均无残留，未选业务对象与初始记录一致。
+  integration_boundary:
+  - 真实 Trace → Management 归因 → OpenJiuwen 正文经验或 Nexent NL2Skill 草稿 → 目标环境装配、Runtime 读取与评测 → 现有技能和版本管理
+  observations:
+  - 记录模型所见的技能目录与摘要、所选绑定、正文实际读取节点与内容摘要、候选及阶段执行 ID、入库 ID 和前后版本的执行证据。
+  acceptance:
+  - id: AC-013
+    description: 摘要候选验证模型可见并选对技能，正文候选验证真实读取。仅同名或列出目录不足以证明正文生效。
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-020
+    description: 只对可归因的一条独立正文经验生成派生候选，通过验证再显式改变绑定。
+    steps:
+    - 2
+    - 3
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 2
+  - id: AC-015
+    description: 新技能保存草稿时不要求评测，采用时一次验证四类行为，场景或内容不匹配时不能复用报告。
+    steps:
+    - 4
+    expected_results:
+    - 3
+    forbidden_side_effects:
+    - 3

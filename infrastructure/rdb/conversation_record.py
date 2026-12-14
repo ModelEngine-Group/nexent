@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from sqlalchemy import TIMESTAMP, Column, Integer, Sequence, String, text
+from sqlalchemy import TIMESTAMP, Boolean, Column, Integer, Sequence, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from infrastructure.rdb.base import SCHEMA, TableBase
@@ -16,6 +16,14 @@ class ConversationRecord(TableBase):
     conversation_id = Column(Integer, Sequence(
         "conversation_record_t_conversation_id_seq", schema=SCHEMA), primary_key=True, nullable=False)
     conversation_title = Column(String(100), doc="Conversation title")
+    online_evolution_enabled = Column(
+        Boolean, nullable=False, server_default=text("false"),
+        comment="Owner opt-in to analyze future business replies in this conversation",
+    )
+    online_evolution_epoch = Column(
+        Integer, nullable=False, server_default=text("0"),
+        comment="Consent epoch incremented for each actual change of the online switch",
+    )
     title_version = Column(
         Integer, nullable=False, server_default=text("0"),
         comment="Monotonic title revision; every stored rename advances it independently of activity",
@@ -93,6 +101,26 @@ class ConversationMessage(TableBase):
     message_content = Column(String, doc="The complete content of the message")
     minio_files = Column(
         String, doc="Images or documents uploaded by the user on the chat page, stored as a list")
+    opinion_comment = Column(
+        Text, nullable=True,
+        comment="Private optional comment accompanying the current owner rating",
+    )
+    feedback_revision = Column(
+        Integer, nullable=False, server_default=text("0"),
+        comment="Revision identifying the feedback reviewed during case import",
+    )
+    reply_revision = Column(
+        Integer, nullable=False, server_default=text("1"),
+        comment="Version of the persisted assistant response independent of feedback",
+    )
+    source_run_id = Column(
+        String(32), nullable=True,
+        comment="AgentOS root run that produced the reply, absent on legacy and copied messages",
+    )
+    source_user_message_id = Column(
+        Integer, nullable=True,
+        comment="User input authorized for the original run including regenerated responses",
+    )
     opinion_flag = Column(String(
         1), doc="User evaluation of the conversation. Enumeration value \"Y\" represents a positive review, \"N\" represents a negative review")
     status = Column(

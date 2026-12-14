@@ -21,6 +21,13 @@ import { recordsPage } from "./trajectoryFixtures";
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({
+    isAuthzReady: true,
+    user: { role: "SU" },
+    canAccessRoute: (path: string) => path === "/observability",
+  }),
+}));
 vi.mock("@/services/trajectoryService", () => ({
   trajectoryService: { records: vi.fn(), facets: vi.fn() },
 }));
@@ -142,7 +149,9 @@ describe("trajectory time filter", () => {
       await userEvent.click(date.querySelector(".ant-picker-cell-inner")!);
       await userEvent.click(screen.getByRole("button", { name: /确\s*定/ }));
       fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
-      await userEvent.click(screen.getByRole("heading"));
+      await userEvent.click(
+        screen.getByRole("heading", { name: "trajectory.title" })
+      );
       const field = placeholder === "开始日期" ? "started_from" : "started_to";
       const empty = placeholder === "开始日期" ? "started_to" : "started_from";
       await waitFor(() =>
@@ -156,4 +165,102 @@ describe("trajectory time filter", () => {
       ).toBe(true);
     }
   );
+});
+
+describe("reply filters", () => {
+  const startLabel = "evolution.replyFrom";
+  const endLabel = "evolution.replyTo";
+  const enter = async (field: HTMLElement, text: string) => {
+    await userEvent.click(field);
+    fireEvent.change(field, { target: { value: text } });
+    fireEvent.keyDown(field, { key: "Enter", keyCode: 13 });
+  };
+  const clear = async (field: HTMLElement) => {
+    const control = field.closest(".ant-picker")!;
+    await userEvent.hover(control);
+    fireEvent.click(
+      within(control as HTMLElement).getByRole("button", { name: "清除" })
+    );
+  };
+  const latest = () => api.records.mock.lastCall?.[0];
+
+  it.each(["from", "to"] as const)(
+    "uses an independent %s bound and clears either without losing the other",
+    async (side) => {
+      const { container } = center();
+      const panel = within(
+        container.querySelector<HTMLElement>(".trajectory-filters")!
+      );
+      for (const label of ["executionVersion", "opinion", "comment"]) {
+        expect(
+          panel.getByRole("combobox", { name: "evolution." + label })
+        ).toBeVisible();
+      }
+      const start = panel.getByLabelText(startLabel);
+      const end = panel.getByLabelText(endLabel);
+      expect(start.closest(".ant-picker")).not.toBe(end.closest(".ant-picker"));
+      const first = side === "from" ? start : end;
+      const second = side === "from" ? end : start;
+      const firstKey =
+        side === "from" ? "reply_started_from" : "reply_started_to";
+      const secondKey =
+        side === "from" ? "reply_started_to" : "reply_started_from";
+      const from = "2026-11-10 08:22:00";
+      const to = "2026-11-10 09:54:00";
+      const iso = (date: string) =>
+        new Date(date.replace(" ", "T")).toISOString();
+      await enter(first, side === "from" ? from : to);
+      await waitFor(() =>
+        expect(latest()?.[firstKey]).toBe(iso(side === "from" ? from : to))
+      );
+      expect(latest()?.[secondKey]).toBeUndefined();
+      expect(second).toHaveValue("");
+      await enter(second, side === "from" ? to : from);
+      await waitFor(() =>
+        expect(latest()).toMatchObject({
+          reply_started_from: iso(from),
+          reply_started_to: iso(to),
+          page: 1,
+        })
+      );
+      await clear(first);
+      await waitFor(() => expect(latest()?.[firstKey]).toBeUndefined());
+      expect(latest()?.[secondKey]).toBe(iso(side === "from" ? to : from));
+      expect(latest()?.started_from).toBeUndefined();
+      expect(latest()?.started_to).toBeUndefined();
+      await userEvent.click(
+        panel.getByRole("button", { name: "trajectory.clear" })
+      );
+      await waitFor(() => expect(latest()?.[secondKey]).toBeUndefined());
+      expect(first).toHaveValue("");
+      expect(second).toHaveValue("");
+    }
+  );
+
+  it("keeps the previous query when either same-day time crosses the other and allows equality", async () => {
+    center();
+    const start = screen.getByLabelText(startLabel);
+    const end = screen.getByLabelText(endLabel);
+    const time = "2026-11-10 09:10:00";
+    const iso = new Date("2026-11-10T09:10:00").toISOString();
+    await enter(start, time);
+    await enter(end, time);
+    await waitFor(() =>
+      expect(latest()).toMatchObject({
+        reply_started_from: iso,
+        reply_started_to: iso,
+      })
+    );
+    const sent = api.records.mock.calls.length;
+    await enter(start, "2026-11-10 09:10:01");
+    expect(
+      await screen.findByText("evolution.invalidReplyRange")
+    ).toBeVisible();
+    await enter(end, "2026-11-10 09:09:59");
+    await waitFor(() => {
+      expect(start).toHaveValue(time);
+      expect(end).toHaveValue(time);
+    });
+    expect(api.records).toHaveBeenCalledTimes(sent);
+  });
 });

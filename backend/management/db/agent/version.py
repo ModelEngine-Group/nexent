@@ -679,6 +679,56 @@ def delete_relation_snapshot(
 # Used by rollback: copies a published version's data back into draft (version_no=0)
 
 
+_IGNORED_DRAFT_FIELDS = {
+    "version_no", "current_version_no", "created_by", "updated_by", "create_time", "update_time", "delete_flag",
+}
+
+
+def draft_matches(draft, snapshot):
+    """Compare saved business fields and stable binding IDs, independent of query order."""
+    def business(row):
+        return {key: value for key, value in row.items() if key not in _IGNORED_DRAFT_FIELDS}
+
+    def state(rows):
+        agent, tools, relations, skills = rows
+        return (
+            business(agent),
+            {row["tool_instance_id"]: business(row) for row in tools},
+            {row["relation_id"]: business(row) for row in relations},
+            {row["skill_instance_id"]: business(row) for row in skills},
+        )
+
+    return state(draft) == state(snapshot)
+
+
+def require_unmodified_draft(session, agent_id, tenant_id, version_no):
+    """Protect independent edits before a release or restoration in this transaction."""
+    from contracts.errors.codes import ErrorCode
+    from contracts.errors.exceptions import AppException
+    from management.db.skill.repository import query_skill_instances_by_agent_id
+
+    rows = lock_agent_versions(session, agent_id, tenant_id, 0)
+    if not rows or rows[0].current_version_no != version_no:
+        raise AppException(ErrorCode.AGENT_EVOLUTION_CONFLICT, details={"reason": "agent_version_changed"})
+
+    def state(number):
+        return (*query_agent_snapshot(agent_id, tenant_id, number, db_session=session),
+                query_skill_instances_by_agent_id(agent_id, tenant_id, number, db_session=session))
+
+    base = state(version_no)
+    if not base[0] or not draft_matches(state(0), base):
+        raise AppException(ErrorCode.AGENT_EVOLUTION_CONFLICT, details={"reason": "draft_changed"})
+    return rows[0]
+
+
+def draft_bindings(session, model, agent_id, tenant_id):
+    """Lock only this agent's draft bindings. Published instances share the same IDs."""
+    return session.scalars(select(model).where(
+        model.agent_id == agent_id, model.tenant_id == tenant_id,
+        model.version_no == 0, model.enabled.is_(True), model.delete_flag == "N",
+    ).with_for_update()).all()
+
+
 def restore_agent_draft(
     agent_id: int,
     tenant_id: str,
@@ -702,8 +752,11 @@ def restore_agent_draft(
     """
 
     with get_db_session() as session:
-        if not lock_agent_versions(session, agent_id, tenant_id, 0):
+        draft = lock_agent_versions(session, agent_id, tenant_id, 0)
+        if not draft:
             raise ValueError("Agent draft not found")
+        if draft[0].current_version_no:
+            require_unmodified_draft(session, agent_id, tenant_id, draft[0].current_version_no)
         require_collaborator_snapshots(session, tenant_id, [
             row for row in target_relation_snapshots if (row.get("selected_agent_version_no") or 0) > 0
         ])

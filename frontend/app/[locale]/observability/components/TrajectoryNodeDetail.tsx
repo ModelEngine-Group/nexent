@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { Alert, Tag } from "antd";
+import { Alert, Flex, Tag } from "antd";
 import { ChevronDown, ChevronRight, GitBranch } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { BodyCache, formatMetric } from "@/lib/trajectory";
@@ -17,7 +17,10 @@ import {
   trajectoryNodeName,
 } from "./TrajectoryPresentation";
 
+import { TraceActions } from "./ReplySelection";
+import type { Source } from "@/types/evolution";
 export function TrajectoryNodeDetail({
+  source,
   node,
   conversationId,
   cache,
@@ -26,6 +29,7 @@ export function TrajectoryNodeDetail({
   onInvalidated,
 }: {
   node: TrajectoryNode;
+  source?: Source;
   conversationId: string;
   cache: BodyCache;
   onParent: (id: string) => void;
@@ -251,6 +255,11 @@ export function TrajectoryNodeDetail({
             onInvalidated={onInvalidated}
           />
         ))}
+      {source && (
+        <Flex gap={8} className="my-3">
+          <TraceActions sources={[source]} />
+        </Flex>
+      )}
     </div>
   );
 }

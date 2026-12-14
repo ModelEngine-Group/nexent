@@ -488,3 +488,55 @@ def test_workbench_snapshot_allows_only_knowledge_tools_omitted_by_authorized_sc
     resource = agent_snapshot._export_resource(agent, {}, "tenant-a", "en", None, {}, **options)
     assert [ref.skill_id for ref in resource.workbench_skill_refs] == [53]
     assert all(tool.tool_id != "catalog_search" for tool in resource.tools)
+
+
+@pytest.mark.parametrize("component", ["skill_description", "skill_content"])
+def test_evolution_candidate_prepares_only_exact_binding(component):
+    from infrastructure.skill_execution import derived_skill_name
+    from nexent.skills.skill_loader import SkillLoader
+    from runtime.agentos.evolution import overlay_skill
+
+    source = {"SKILL.md": b"---\nname: refunds\ndescription: refunds by number\n---\nRead payments",
+              "scripts/example.py": b"print(1)"}
+    row = {"name": "refunds", "skill_id": 3, "instance_id": 17}
+    change = {"component": component, "binding_id": 17, "skill_id": 3,
+              "field_path": component.removeprefix("skill_"), "after": "Deduplicate refunds"}
+    assert overlay_skill(dict(row, instance_id=18), source, [change]) is source
+    with pytest.raises(ValueError, match="skill_binding_changed"):
+        overlay_skill(dict(row, skill_id=4), source, [change])
+    with pytest.raises(ValueError, match="skill_name_changed"):
+        overlay_skill(dict(row, name="changed"), source, [change])
+    authorized = overlay_skill(row, source, [change], candidate_id=4)
+    result = SkillLoader.parse(authorized["SKILL.md"].decode())
+    assert result["name"] == derived_skill_name("refunds", 4, 17)
+    assert result["content"] == (change["after"] if component == "skill_content" else "Read payments")
+    assert result["description"] == (change["after"] if component == "skill_description" else "refunds by number")
+    assert authorized["scripts/example.py"] == source["scripts/example.py"]
+    assert b"Deduplicate" not in source["SKILL.md"]
+
+
+def test_evolution_first_skill_is_available_only_in_run_directory(tmp_path):
+    from contracts.agentos import EvaluationSkillTool
+    from runtime.agentos.evolution import EvaluationProbe
+    from runtime.agentos.prepared_skills import materialize_skill_tools
+
+    resource = SimpleNamespace(
+        agent_id=7, version_no=2, skill_refs=[], workbench_skill_refs=[], subagents=[], external_a2a=[],
+        tools=[], evaluation_options=SimpleNamespace(context_items=[]),
+    )
+    draft = {"name": "refunds", "description": "Apply refunds by reference", "content": "Use the order number"}
+    scope = SimpleNamespace(new_skill=draft, candidate_id=4, changes=[])
+    probe = EvaluationProbe(scope, resource)
+    tools, _ = materialize_skill_tools(
+        resource, SimpleNamespace(tenant_id="example"), str(tmp_path / "runs" / "tmp" / "evolution-test"),
+        evaluation_probe=probe,
+    )
+    assert set(tools) == set(EvaluationSkillTool)
+    settings = next(iter(tools.values())).params
+    assert settings["authorized_skill_names"] == ["refunds"]
+    guide = Path(settings["local_skills_dir"]) / "example" / "refunds" / "SKILL.md"
+    assert draft["content"] in guide.read_text(encoding="utf-8")
+    assert not guide.is_relative_to(tmp_path / "runs")
+    assert probe.guides["refunds"] == draft["content"] and not probe.skills["refunds"]["skill_read"]
+    card = next(item for item in probe.items if item["type"] == "skill")
+    assert card["content"]["description"] == draft["description"]

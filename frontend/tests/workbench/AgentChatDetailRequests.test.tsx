@@ -42,11 +42,18 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
 vi.mock("@/components/providers/deploymentProvider", () => ({
   useDeployment: () => ({ enableAidpKnowledge: false }),
 }));
-vi.mock("@/hooks/agent/usePublishedAgentList", () => ({
-  usePublishedAgentList: () => ({
-    agents: fixture.agents,
-    availableMainAgents: fixture.agents,
-    isLoading: false,
+vi.mock("@/services/agentConfigService", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/agentConfigService")>()),
+  fetchPublishedAgentForChat: async (id: number) => ({
+    ...fixture.agents[0],
+    id: String(id),
+    agent_id: id,
+    name: id === 8 ? "Researcher" : "Analyst",
+    description: "Test agent",
+    model: "test-model",
+    max_step: 1,
+    provide_run_summary: false,
+    tools: [],
   }),
 }));
 vi.mock("@/hooks/chat/useComposerResources", () => ({

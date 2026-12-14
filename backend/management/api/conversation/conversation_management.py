@@ -662,8 +662,14 @@ async def update_opinion_endpoint(request: OpinionRequest, authorization: Option
         ConversationResponse object
     """
     try:
-        update_message_opinion_service(request.message_id, request.opinion)
+        user_id, tenant_id = get_current_user_id(authorization)
+        source = update_message_opinion_service(request, user_id, tenant_id)
+        if source:
+            from management.services.conversation.reply_wakeup import notify_reply
+            notify_reply(source, user_id, tenant_id)
         return ConversationResponse(code=0, message="success", data=True)
+    except (AppException, TokenExpiredError, UnauthorizedError):
+        raise
     except ConversationNotFoundError as exc:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc)) from exc
     except Exception as e:

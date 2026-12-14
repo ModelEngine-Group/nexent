@@ -212,6 +212,9 @@ def stage_turn(
                 **({"selected_model_id": selected_model_id} if selected_model_id is not None else {}),
                 **({"model_parameter_preferences": model_parameter_preferences} if model_parameter_preferences else {}),
             )
+        if initial_title is None:
+            row.evolution_enabled_at_admission = conversation.online_evolution_enabled
+            row.evolution_epoch = conversation.online_evolution_epoch
         row.status = "dispatching"
         row.conversation_id = reference.conversation_id
         row.prepared_automation_context = user_turn.get("automation")

@@ -2,6 +2,11 @@
 
 "use client";
 
+import {
+  EvolutionConversation,
+  EvolutionSwitch,
+  ReplyActions,
+} from "@/components/evolution/Conversation";
 import { useMessageSources } from "../ui/message-sources";
 
 import { useConversationModelControls } from "@/features/model-controls/useConversationModelControls";
@@ -183,7 +188,9 @@ const HistorySummaryCard: FC<{ data: HistorySummaryData }> = ({ data }) => {
     );
   }
   const markdown =
-    typeof data.summary === "string" ? data.summary : data.summary?.markdown || "";
+    typeof data.summary === "string"
+      ? data.summary
+      : data.summary?.markdown || "";
   if (!markdown) return null;
   const before = data.history_tokens_before;
   const after = data.history_tokens_after;
@@ -871,7 +878,10 @@ const ThreadView: FC<ThreadViewProps> = ({
   );
   const aui = useAui();
   const visibleConversationId =
-    !configurationLayout && !debugLayout && variant !== "embedded" && !isShareMode
+    !configurationLayout &&
+    !debugLayout &&
+    variant !== "embedded" &&
+    !isShareMode
       ? conversationId
       : undefined;
   const suggestions = deriveWelcomeSuggestions(
@@ -937,7 +947,12 @@ const ThreadView: FC<ThreadViewProps> = ({
   const activeQuestionId = useActiveQuestionId(questionDirectory);
   const contentThreadId = useAuiState((state) => state.threads.mainThreadId);
 
-  return (
+  const evolutionEnabled =
+    annotationsEnabled &&
+    variant !== "embedded" &&
+    workbenchPresentation?.mode !== "skill_create" &&
+    workbenchPresentation?.mode !== "agent_create";
+  const threadContent = (
     <ThreadPrimitive.Root
       data-conversation-content={contentThreadId}
       className={cn(
@@ -1022,7 +1037,10 @@ const ThreadView: FC<ThreadViewProps> = ({
             </header>
           )}
 
-        <ConversationToolbar conversationId={visibleConversationId} />
+        <ConversationToolbar
+          conversationId={visibleConversationId}
+          leading={evolutionEnabled && <EvolutionSwitch />}
+        />
         <QuestionDirectoryRail
           questions={questionDirectory}
           onJump={handleJumpToQuestion}
@@ -1221,6 +1239,15 @@ const ThreadView: FC<ThreadViewProps> = ({
         />
       ) : null}
     </ThreadPrimitive.Root>
+  );
+  return (
+    <EvolutionConversation
+      id={visibleConversationId}
+      running={isRunning}
+      enabled={evolutionEnabled}
+    >
+      {threadContent}
+    </EvolutionConversation>
   );
 };
 
@@ -1702,14 +1729,15 @@ const AssistantMessage: FC<{
   const skillFileAttachments =
     streamedSkillFileAttachments ??
     (messageId ? skillFileUploadsRegistry.get(messageId) : undefined);
-  const resourceCard = nl2a?.content.subtype === "requirement_resources" ? (
-    <InstalledResourceBindingCard
-      key={nl2a.content.card_id}
-      payload={nl2a.content}
-      unifiedPayload={nl2a.content}
-      disabled={readOnly || !isLatestResourceCard}
-    />
-  ) : null;
+  const resourceCard =
+    nl2a?.content.subtype === "requirement_resources" ? (
+      <InstalledResourceBindingCard
+        key={nl2a.content.card_id}
+        payload={nl2a.content}
+        unifiedPayload={nl2a.content}
+        disabled={readOnly || !isLatestResourceCard}
+      />
+    ) : null;
 
   if (compactResourceCard) {
     return (
@@ -1718,6 +1746,20 @@ const AssistantMessage: FC<{
       </MessagePrimitive.Root>
     );
   }
+
+  const footer = (feedback: ReactNode, more?: ReactNode) => (
+    <div
+      data-slot="aui_assistant-message-footer"
+      className={cn("ml-2 flex items-center", ACTION_BAR_HEIGHT)}
+    >
+      {!readOnly && <BranchPicker />}
+      {!readOnly && (
+        <AssistantActionBar conversationId={conversationId} more={more}>
+          {feedback}
+        </AssistantActionBar>
+      )}
+    </div>
+  );
 
   return (
     <MessagePrimitive.Root
@@ -2025,28 +2067,32 @@ const AssistantMessage: FC<{
           }}
         </MessagePrimitive.GroupedParts>
         <SearchResultsButton />
-        {resourceCard ?? (nl2a?.content.subtype === "prompt_generation" ? (
-          <PromptGenerationCard
-            key={nl2a.content.card_id}
-            payload={nl2a.content}
-            disabled={readOnly || !isLatestPromptCard}
-          />
-        ) : nl2a?.content.subtype === "requirement_clarification" ? (
-          <RequirementClarificationCard
-            payload={nl2a.content}
-            sourceMessageId={messageId}
-            submission={requirementSubmission}
-            disabled={readOnly || !isLatestMessage}
-          />
-        ) : nl2a?.content.subtype === "local_mcp_recommendation" ? (
-          <ToolRecommendations payload={nl2a.content} disabled={readOnly} />
-        ) : nl2a?.content.subtype === "agent_draft" ? (
-          <AgentDraftCard draft={nl2a.content} disabled={readOnly} />
-        ) : nl2a?.content.subtype === "suggested_resource_installation" ? (
-          <SuggestedResourceInstallationCard payload={nl2a.content} disabled />
-        ) : nl2a?.content.subtype === "installed_resource_binding" ? (
-          <InstalledResourceBindingCard payload={nl2a.content} disabled />
-        ) : null)}
+        {resourceCard ??
+          (nl2a?.content.subtype === "prompt_generation" ? (
+            <PromptGenerationCard
+              key={nl2a.content.card_id}
+              payload={nl2a.content}
+              disabled={readOnly || !isLatestPromptCard}
+            />
+          ) : nl2a?.content.subtype === "requirement_clarification" ? (
+            <RequirementClarificationCard
+              payload={nl2a.content}
+              sourceMessageId={messageId}
+              submission={requirementSubmission}
+              disabled={readOnly || !isLatestMessage}
+            />
+          ) : nl2a?.content.subtype === "local_mcp_recommendation" ? (
+            <ToolRecommendations payload={nl2a.content} disabled={readOnly} />
+          ) : nl2a?.content.subtype === "agent_draft" ? (
+            <AgentDraftCard draft={nl2a.content} disabled={readOnly} />
+          ) : nl2a?.content.subtype === "suggested_resource_installation" ? (
+            <SuggestedResourceInstallationCard
+              payload={nl2a.content}
+              disabled
+            />
+          ) : nl2a?.content.subtype === "installed_resource_binding" ? (
+            <InstalledResourceBindingCard payload={nl2a.content} disabled />
+          ) : null)}
         {skillFileAttachments?.length ? (
           <AssistantMessageAttachments attachments={skillFileAttachments} />
         ) : null}
@@ -2062,25 +2108,22 @@ const AssistantMessage: FC<{
         <MessageError />
       </div>
 
-      <div
-        data-slot="aui_assistant-message-footer"
-        className={cn("ml-2 flex items-center", ACTION_BAR_HEIGHT)}
-      >
-        {!readOnly && <BranchPicker />}
-        {!readOnly && <AssistantActionBar conversationId={conversationId} />}
-      </div>
+      {readOnly ? footer(null) : <ReplyActions renderBar={footer} />}
     </MessagePrimitive.Root>
   );
 };
 
-const AssistantActionBar: FC<{ conversationId?: number }> = ({
-  conversationId,
-}) => {
+const AssistantActionBar: FC<{
+  conversationId?: number;
+  children: ReactNode;
+  more?: ReactNode;
+}> = ({ conversationId, children, more }) => {
   const { t } = useTranslation();
   const aui = useAui();
   const creationMode = useAuiState((s) => {
     const custom = s.thread.composer.runConfig.custom as
-      { runtimeMode?: string } | undefined;
+      | { runtimeMode?: string }
+      | undefined;
     return (
       custom?.runtimeMode === "nl2skill" || custom?.runtimeMode === "nl2agent"
     );
@@ -2093,7 +2136,8 @@ const AssistantActionBar: FC<{ conversationId?: number }> = ({
   const reloadMessage = () => {
     const runConfig = aui.thread.composer().getState().runConfig;
     const custom = runConfig.custom as
-      { runtimeMode?: string; [key: string]: unknown } | undefined;
+      | { runtimeMode?: string; [key: string]: unknown }
+      | undefined;
     if (custom?.runtimeMode === "agent-debug") {
       aui.message.reload();
       return;
@@ -2139,6 +2183,7 @@ const AssistantActionBar: FC<{ conversationId?: number }> = ({
         >
           <RefreshCwIcon />
         </TooltipIconButton>
+        {children}
         <ActionBarMorePrimitive.Root>
           <ActionBarMorePrimitive.Trigger asChild>
             <TooltipIconButton
@@ -2156,6 +2201,7 @@ const AssistantActionBar: FC<{ conversationId?: number }> = ({
           >
             <ConversationShareMenuItem />
             <ConversationBranchMenuItem />
+            {more}
             <ActionBarPrimitive.ExportMarkdown asChild>
               <ActionBarMorePrimitive.Item className="aui-action-bar-more-item hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none select-none">
                 <DownloadIcon className="size-4" />

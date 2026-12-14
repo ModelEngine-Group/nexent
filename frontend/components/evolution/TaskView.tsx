@@ -1,0 +1,489 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import { useState } from "react";
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  Collapse,
+  Flex,
+  Space,
+  Spin,
+  Tag,
+  Typography,
+} from "antd";
+import Link from "next/link";
+import { ChevronRight, GitCompare } from "lucide-react";
+import {
+  inProgress,
+  useEvolutionAccess,
+  useTask,
+  useCandidate,
+  useEvolutionText,
+  useEvolutionError,
+  useEvolutionMutation,
+} from "@/hooks/evolution/useEvolution";
+import { evolutionService } from "@/services/evolutionService";
+import {
+  artifactKey,
+  changeKey,
+  candidateFor,
+  candidateStep,
+  reviewRejected,
+} from "@/lib/evolution";
+import type {
+  EvolutionAttempt,
+  EvolutionTask,
+  TaskAction,
+  TaskRow,
+} from "@/types/evolution";
+import { Artifacts } from "./Artifacts";
+import {
+  Readable,
+  Report,
+  Verification,
+  ReleaseInfo,
+  EvaluationScope,
+} from "./Evidence";
+import { StartTask } from "./StartTask";
+
+export function TaskBadge({ task }: { task: TaskRow }) {
+  const e = useEvolutionText();
+  const status = (task.display_status || task.status).toLowerCase();
+  if (
+    status === "completed" &&
+    reviewRejected(task.candidate_status, task.validation_summary?.reason)
+  )
+    return <Tag>{e("reviewRejected")}</Tag>;
+  return (
+    <Tag
+      color={
+        ["published", "mounted"].includes(status)
+          ? "success"
+          : status === "failed"
+            ? "error"
+            : task.actions?.length || task.candidate_actions?.length
+              ? "processing"
+              : "default"
+      }
+    >
+      {e(status === "failed" ? "failedState" : status)}
+      {task.release?.agent_version_no && " v" + task.release.agent_version_no}
+    </Tag>
+  );
+}
+
+export function TaskButtons({ task }: { task: TaskRow }) {
+  const { modal } = App.useApp();
+  const e = useEvolutionText();
+  const mutation = useEvolutionMutation((action: TaskAction) =>
+    evolutionService.taskAction(
+      task.task_id,
+      action,
+      action === "retry"
+        ? ((task as EvolutionTask).attempts?.at(-1)?.attempt_id ??
+            task.latest_attempt_id)
+        : undefined
+    )
+  );
+  const labels = {
+    draft: e("toDraft"),
+    retry: e("retry"),
+    cancel: e("stop"),
+    dismiss: e("dismiss"),
+  };
+  return (
+    <Space wrap>
+      {task.actions?.map((a) => (
+        <Button
+          key={a}
+          type={a === "draft" ? "primary" : "default"}
+          loading={mutation.isPending && mutation.variables === a}
+          disabled={mutation.isPending}
+          onClick={() =>
+            modal.confirm({
+              centered: true,
+              title: labels[a],
+              content: task.suggestion?.summary || task.title,
+              okText: e("confirm"),
+              cancelText: e("cancel"),
+              onOk: () => mutation.mutate(a),
+            })
+          }
+        >
+          {labels[a]}
+        </Button>
+      ))}
+    </Space>
+  );
+}
+
+function DiagnosticGaps({ gaps }: Pick<EvolutionAttempt, "gaps">) {
+  const e = useEvolutionText();
+  const access = useEvolutionAccess();
+  if (!access.center || !gaps?.length) return null;
+  return (
+    <div>
+      <strong>{e("diagnosticGaps")}</strong>
+      <ul aria-label={e("diagnosticGaps")} className="mt-1 space-y-1">
+        {gaps.map(({ issue_id, reason }) => (
+          <li key={issue_id}>
+            <Tag>{issue_id}</Tag> {e(reason)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+interface Resume {
+  candidateId?: number;
+  setId?: number;
+}
+export function TaskView({ id, resume }: { id: number; resume?: Resume }) {
+  const task = useTask(id);
+  const failure = useEvolutionError();
+  const e = useEvolutionText();
+  if (task.error)
+    return (
+      <Alert
+        type="error"
+        title={failure(task.error)}
+        action={<Button onClick={() => task.refetch()}>{e("load")}</Button>}
+      />
+    );
+  if (!task.data) return <Spin />;
+  return <TaskDetail task={task.data} resume={resume} />;
+}
+const completedPhase: Record<string, string> = {
+  DIAGNOSING: "diagnosisStage",
+  GENERATING: "generationStage",
+  VALIDATING: "validationStage",
+};
+
+function TaskDetail({
+  task: t,
+  resume,
+}: {
+  task: EvolutionTask;
+  resume?: Resume;
+}) {
+  const e = useEvolutionText();
+  const access = useEvolutionAccess();
+  const preferred = candidateFor(t);
+  const step = preferred && candidateStep(t);
+  const current = useCandidate(preferred, t);
+  const [open, setOpen] = useState<(Resume & { key?: string }) | undefined>(
+    () =>
+      resume?.candidateId &&
+      t.attempts.some((a) => a.candidate_id === resume.candidateId)
+        ? resume
+        : undefined
+  );
+  const [start, setStart] = useState(false);
+  const latest = t.attempts.at(-1);
+  const c = current.error ? undefined : current.data;
+  const a =
+    (preferred
+      ? t.attempts.find((a) => a.candidate_id === preferred)
+      : undefined) ?? latest;
+  const validation = c?.validation ?? t.validation_summary;
+  const stopInResults =
+    t.stop_reason &&
+    (t.stop_reason === validation?.reason || t.stop_reason === c?.reason);
+  const release = t.release ?? c?.release;
+  const version = release?.agent_version_no;
+  const destination = c?.approved_target;
+  const agentId = destination
+    ? destination.agent_id
+    : t.kind === "offline" || !release
+      ? t.agent_id
+      : undefined;
+  const source = t.source_summary;
+  const rebuild = t.kind === "offline" && t.stop_reason === "runtime_mismatch";
+  return (
+    <Flex vertical gap={16}>
+      <Flex align="center" justify="space-between" wrap gap={12}>
+        <div>
+          <Space wrap>
+            <Typography.Title level={3} className="!m-0">
+              {t.title}
+            </Typography.Title>
+            <TaskBadge task={t} />
+          </Space>
+          <div className="mt-2 text-[var(--color-text-secondary)]">
+            {e(t.kind)} · {t.agent_name || "#" + t.agent_id} · v
+            {t.base_version ?? t.agent_version_no ?? "—"} ·{" "}
+            {source?.evaluation_set_name ||
+              (t.kind === "online"
+                ? e(t.trigger === "auto" ? "autoTrace" : "manualTrace")
+                : "")}
+          </div>
+        </div>
+        <Space wrap>
+          <TaskButtons task={t} />
+          {t.kind === "offline" &&
+            (rebuild || ["CANCELLED", "NO_IMPROVEMENT"].includes(t.status)) && (
+              <Button
+                type={rebuild ? "primary" : "default"}
+                onClick={() => setStart(true)}
+              >
+                {e(rebuild ? "rebuildBaseline" : "new")}
+              </Button>
+            )}
+          {preferred && !step && (
+            <Button
+              type="primary"
+              icon={<GitCompare size={16} />}
+              onClick={() => setOpen({})}
+            >
+              {e("artifacts")}
+            </Button>
+          )}
+        </Space>
+      </Flex>
+      <EvaluationScope scope={t.evaluation_scope} />
+      {step && (
+        <Alert
+          showIcon
+          type="info"
+          title={e(step + "Hint")}
+          action={
+            <Button type="primary" onClick={() => setOpen({})}>
+              {e(step)}
+            </Button>
+          }
+        />
+      )}
+      {!step && t.stop_reason && (!stopInResults || !!latest?.gaps?.length) && (
+        <Alert
+          showIcon
+          type={t.status === "FAILED" ? "error" : "info"}
+          title={e(t.stop_reason)}
+          description={
+            access.center && latest?.gaps?.length ? (
+              <DiagnosticGaps gaps={latest.gaps} />
+            ) : undefined
+          }
+        />
+      )}
+      <div className="grid grid-cols-2 gap-4">
+        <Card title={e("question")} size="small">
+          <Flex vertical gap={8}>
+            {t.suggestion && (
+              <>
+                <strong>{t.suggestion.title}</strong>
+                <Readable value={t.suggestion.summary} />
+                <Readable value={t.suggestion.requirements} />
+              </>
+            )}
+            {t.scope_mode && (
+              <Space wrap>
+                {e(t.scope_mode)} ·{" "}
+                {t.resolved_components?.map((k) => (
+                  <Tag key={k}>{e(k)}</Tag>
+                ))}
+              </Space>
+            )}
+            {a?.actual_answer && (
+              <div>
+                {e("answer")} · {a.actual_answer}
+              </div>
+            )}
+            {a?.expected_answer && (
+              <div>
+                {e("expected")} · {a.expected_answer}
+              </div>
+            )}
+            <div>
+              {e("diagnosis")} · {a?.diagnosis_category || "—"} {a?.diagnosis}
+            </div>
+            <div>
+              {e("recommendation")} · {a?.recommended_action || "—"}
+            </div>
+            {!!a?.evidence && <Readable value={a.evidence} />}
+            {!t.stop_reason && <DiagnosticGaps gaps={a?.gaps} />}
+          </Flex>
+        </Card>
+        <Card title={e("changes")} size="small" loading={current.isLoading}>
+          <Flex vertical gap={8}>
+            {a?.rationale && (
+              <div>
+                {e("rationale")} · {a.rationale}
+              </div>
+            )}
+            {a?.expected_behavior && (
+              <div>
+                {e("outcome")} · {a.expected_behavior}
+              </div>
+            )}
+            {c?.cumulative_diff.map((d) => (
+              <button
+                key={changeKey(d)}
+                className="flex cursor-pointer items-center justify-between gap-4 rounded border border-[var(--color-border)] p-3 text-left hover:bg-[var(--color-hover)]"
+                onClick={() => setOpen({ key: artifactKey(d) })}
+              >
+                <strong>{e(d.component)}</strong>
+                <span>
+                  {d.name} · {d.field_path}
+                </span>
+                <ChevronRight size={16} />
+              </button>
+            ))}
+            {!c && (
+              <Typography.Text type="secondary">
+                {e(current.error ? "restricted" : "noChange")}
+              </Typography.Text>
+            )}
+          </Flex>
+        </Card>
+        <Card title={e("effect")} size="small">
+          <Verification
+            validation={validation}
+            candidateStatus={c?.status ?? t.candidate_status}
+            reason={c?.reason}
+            reportId={a?.report_evaluation_id}
+          />
+        </Card>
+        <Card title={e("destination")} size="small">
+          <Flex vertical gap={8}>
+            {version && (
+              <strong>
+                {e("publishedAt")} v{version}
+              </strong>
+            )}
+            {t.production_version != null && agentId === t.agent_id && (
+              <div>
+                {e("live")} v{t.production_version}
+              </div>
+            )}
+            {c?.approved_target && (
+              <div>
+                {e(c.approved_target.kind)} #
+                {c.approved_target.agent_id ??
+                  c.approved_target.conversation_id}
+              </div>
+            )}
+            <ReleaseInfo release={release} source={source} />
+            <Space wrap>
+              {access.agents && !!agentId && (
+                <Link href={"/agents/" + agentId + "?versions=1"}>
+                  {e("versions")}
+                </Link>
+              )}
+              {access.observe && !!agentId && version && (
+                <Link
+                  href={
+                    "/observability?replies=1&agent_id=" +
+                    agentId +
+                    "&agent_version_no=" +
+                    version
+                  }
+                >
+                  {e("production")}
+                </Link>
+              )}
+              {access.observe && source?.conversation_id && (
+                <Link
+                  href={
+                    "/observability?replies=1&conversation_id=" +
+                    source.conversation_id
+                  }
+                >
+                  {e("traceSource")}
+                </Link>
+              )}
+            </Space>
+          </Flex>
+        </Card>
+      </div>
+      <Space wrap size={16}>
+        <strong>{e("history")}</strong>
+        {t.consumed_runs != null && (
+          <span>
+            {e("consumedRuns")} {t.consumed_runs}
+          </span>
+        )}
+        {t.kind === "offline" && t.max_agent_runs !== undefined && (
+          <span>
+            {e("budgetLimit")} {t.max_agent_runs ?? e("unlimited")}
+          </span>
+        )}
+      </Space>
+      {step && t.stop_reason && !stopInResults && (
+        <Typography.Text type="secondary">{e(t.stop_reason)}</Typography.Text>
+      )}
+      <Collapse
+        items={t.attempts.map((r) => ({
+          key: r.attempt_id,
+          label: (
+            <Space>
+              #{r.attempt_no}{" "}
+              {e(
+                r === latest && inProgress(t) && !r.result
+                  ? r.phase.toLowerCase()
+                  : (completedPhase[r.phase] ?? r.phase.toLowerCase())
+              )}{" "}
+              {r.component && e(r.component)}{" "}
+              {r.run_count != null && (
+                <span>
+                  {e("attemptRuns")} {r.run_count}
+                </span>
+              )}
+              {r.result && (
+                <Tag>
+                  {e(
+                    r.result === "ACCEPTED" && r.candidate_status === "REJECTED"
+                      ? "reviewRejectedAfterPass"
+                      : r.result.toLowerCase()
+                  )}
+                </Tag>
+              )}
+              {r.reason && r.result !== "ACCEPTED" && e(r.reason)}
+            </Space>
+          ),
+          children: (
+            <Flex vertical gap={8}>
+              <span>
+                {r.diagnosis_category} {r.recommended_action}
+              </span>
+              <span>
+                {r.field_path} {r.rationale} {r.expected_behavior}
+              </span>
+              <DiagnosticGaps gaps={r.gaps} />
+              <Readable value={r.evidence} />
+              <Report id={r.report_evaluation_id} />
+            </Flex>
+          ),
+        }))}
+      />
+      {open && (
+        <Artifacts
+          id={t.task_id}
+          initialKey={open.key}
+          candidateId={open.candidateId}
+          resumeSet={open.setId}
+          onClose={() => setOpen(undefined)}
+        />
+      )}
+      {start && (
+        <StartTask
+          seed={{
+            title: t.title,
+            evaluation_set_id: source?.evaluation_set_id,
+            agent_id: t.agent_id,
+            agent_version_no: t.agent_version_no,
+            max_rounds: t.max_rounds,
+            max_agent_runs: t.max_agent_runs ?? undefined,
+            objective: t.objective,
+            scope_mode: t.scope_mode,
+            components: t.resolved_components,
+            allow_tool_config: t.allow_tool_config,
+          }}
+          onClose={() => setStart(false)}
+        />
+      )}
+    </Flex>
+  );
+}

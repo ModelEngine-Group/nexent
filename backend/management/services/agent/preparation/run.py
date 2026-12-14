@@ -132,6 +132,7 @@ async def create_agent_run_info(
     user_query: str | None = None,
     northbound_run: bool = False,
     memory_query_deadline: float | None = None,
+    evaluation_prompt: str | None = None,
 ):
     if override_model_id is not None:
         from management.services.model.run_controls import validate_selected_record
@@ -179,6 +180,8 @@ async def create_agent_run_info(
         "enable_planning": enable_planning,
         "portable_evaluation": True,
     }
+    if evaluation_prompt is not None:
+        create_config_kwargs["evaluation_prompt"] = evaluation_prompt
     if memory_query_deadline is not None:
         create_config_kwargs["memory_query_deadline"] = memory_query_deadline
     if runtime_knowledge_context is not None:

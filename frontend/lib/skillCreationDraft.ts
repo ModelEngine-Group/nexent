@@ -2,7 +2,7 @@
 
 import JSZip from "jszip";
 import { load, JSON_SCHEMA } from "js-yaml";
-import type { SkillFileContent } from "../types/skill";
+import type { SkillFileContent, SkillFormData } from "../types/skill";
 
 /** Parse locally without uploading; keep the original ZIP for lossless submission. */
 export async function parseSkillCreationFile(file: File) {
@@ -109,4 +109,16 @@ export function isValidSkillDraftPath(path: string) {
       .split("/")
       .every((part) => part !== "" && part !== "." && part !== "..")
   );
+}
+
+/** An evolution draft only carries SKILL.md and its editable metadata. */
+export function skillDraftValue(
+  form: SkillFormData,
+  files: SkillFileContent[]
+) {
+  return {
+    name: form.name.trim(),
+    description: form.description.trim(),
+    content: files.find((file) => file.path === "SKILL.md")?.content ?? "",
+  };
 }

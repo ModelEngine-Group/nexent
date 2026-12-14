@@ -236,8 +236,10 @@ class BatchDeleteConversationRequest(BaseModel):
 
 
 class OpinionRequest(BaseModel):
-    message_id: int
-    opinion: Optional[str] = None
+    message_id: int = Field(gt=0)
+    opinion: Literal["Y", "N"] | None = None
+    comment: str | None = None
+    reply_revision: int | None = Field(None, gt=0)
 
 
 class GenerateTitleRequest(BaseModel):

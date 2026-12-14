@@ -286,6 +286,8 @@ const sourceHits = [
   },
 ];
 type SourceTestPart = SourceAttributes & {
+  id?: string;
+  mediaType?: string;
   type: string;
   url?: string;
   imageKey?: string;
@@ -373,6 +375,13 @@ it("restores per-hit snapshots into historical tool content and final source par
   const parts = history.messages[0].message
     .content as unknown as SourceTestPart[];
   const sources = parts.filter((part) => part.type === "source");
+  expect(sources).toHaveLength(2);
+  expect(sources.map((part) => part.id)).toEqual([
+    expect.any(String),
+    expect.any(String),
+  ]);
+  expect(sources[0].id).not.toBe(sources[1].id);
+  expect(sources[0].mediaType).toEqual(expect.any(String));
   expect(sources.map((part) => part.sourceMetadata)).toEqual(
     sourceHits.map((hit) => hit.score_details.metadata)
   );
@@ -556,6 +565,10 @@ it("restores separate image hits with the same URL and different metadata", asyn
   const history = await adapter.load();
   const parts = history.messages[0].message
     .content as unknown as SourceTestPart[];
+  const ids = parts
+    .filter((part) => part.type === "source")
+    .map((part) => part.id);
+  expect(new Set(ids).size).toBe(2);
   expect(
     parts
       .filter((part) => part.type === "source")

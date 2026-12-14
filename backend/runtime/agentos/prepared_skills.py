@@ -40,7 +40,7 @@ def skill_stage_path(workspace_path: str, *, create: bool = False) -> Path | Non
 def materialize_skill_tools(
     resource, actor, workspace_path: str, *, publish_artifacts: bool = False,
     public_reference=None, workbench_version: int | None = None,
-    debug_run_id: str | None = None,
+    debug_run_id: str | None = None, evaluation_probe=None,
 ) -> tuple[dict[str, ToolConfig], list[dict]]:
     bindings = [binding for binding in resource.tools if binding.tool_id in set(EvaluationSkillTool)]
     context_items = resource.evaluation_options.context_items if resource.evaluation_options is not None else None
@@ -49,13 +49,16 @@ def materialize_skill_tools(
     if workbench_refs and (resource.skill_refs or not (persisted_scope or debug_run_id) or resource.origin != "SYSTEM"):
         raise ValueError("Workbench Skills require the admitted Workbench root")
     refs = workbench_refs or resource.skill_refs
-    if not refs and not bindings:
+    draft = evaluation_probe.scope.new_skill if evaluation_probe else None
+    if not refs and not bindings and not draft:
         validate_skill_context(context_items, [])
         return {}, []
     ids = {ref.skill_id for ref in workbench_refs} if workbench_refs else {ref.instance_id for ref in refs}
-    if not refs or len(ids) != len(refs) or {binding.tool_id for binding in bindings} != set(EvaluationSkillTool):
+    if (not refs and not draft) or len(ids) != len(refs):
+        raise ValueError("Inconsistent evaluation skill references")
+    if refs and {binding.tool_id for binding in bindings} != set(EvaluationSkillTool):
         raise ValueError("Inconsistent evaluation skill bindings")
-    if len(bindings) != len(EvaluationSkillTool):
+    if refs and len(bindings) != len(EvaluationSkillTool):
         raise ValueError("Duplicate evaluation skill tool")
 
     tenant = actor.tenant_id
@@ -72,6 +75,8 @@ def materialize_skill_tools(
             rows = read_workbench_skill_rows(resource.agent_id, resource.version_no, actor, mounts, ids)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail={"code": "AGENTOS_SKILL_REVISION_MISMATCH"}) from exc
+    elif not refs:
+        rows = {}
     else:
         rows = {
             row["instance_id"]: row for row in read_bound_skills(resource.agent_id, resource.version_no, tenant)
@@ -99,6 +104,12 @@ def materialize_skill_tools(
             raise HTTPException(status_code=409, detail={"code": "AGENTOS_SKILL_REVISION_MISMATCH"}) from exc
         if not compare_digest(revision, ref.revision):
             raise HTTPException(status_code=409, detail={"code": "AGENTOS_SKILL_REVISION_MISMATCH"})
+        if evaluation_probe is not None:
+            effective_row = dict(row, instance_id=row["skill_id"]) if workbench_refs else row
+            files = evaluation_probe.stage_skill(effective_row, files)
+            name = evaluation_probe.names[name]
+        if name in configs:
+            raise ValueError("Duplicate evaluation skill name")
         configs[name] = row["config"]
         root = stage / skill_path_segment(tenant) / skill_path_segment(name)
         for relative_path, contents in files.items():
@@ -106,10 +117,21 @@ def materialize_skill_tools(
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             path.write_bytes(contents)
 
+    if draft:
+        name = skill_path_segment(draft["name"])
+        if name in configs:
+            raise ValueError("Duplicate evaluation skill name")
+        guide = evaluation_probe.install_skill(tenant)
+        root = stage / skill_path_segment(tenant) / name
+        root.mkdir(parents=True, mode=0o700)
+        (root / "SKILL.md").write_bytes(guide["SKILL.md"])
+        configs[name] = {}
+        bindings = [binding for binding in resource.tools if binding.tool_id in set(EvaluationSkillTool)]
     metadata = {"agent_id": resource.agent_id, "version_no": resource.version_no, "tenant_id": tenant}
     params = {"local_skills_dir": str(stage), "isolated_skills_root": True, "authorized_skill_names": sorted(configs)}
+    names = evaluation_probe.names if evaluation_probe else {}
     skill_name_to_id = {
-        row["name"]: row["skill_id"]
+        names.get(row["name"], row["name"]): row["skill_id"]
         for row in rows.values()
         if row.get("name") and row.get("skill_id") is not None
     }

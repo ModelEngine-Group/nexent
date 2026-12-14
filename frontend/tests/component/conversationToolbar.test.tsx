@@ -56,6 +56,29 @@ it.each([undefined, 0, -1, 10.5, NaN, Number.MAX_SAFE_INTEGER + 1])(
   }
 );
 
+it("keeps the leading control before the saved ID even when a new thread has no ID", () => {
+  locale.current = "en";
+  const view = (conversationId?: number) => (
+    <App>
+      <ConversationToolbar
+        conversationId={conversationId}
+        leading={<button>Online evolution</button>}
+      />
+    </App>
+  );
+  const { rerender } = render(view());
+  expect(
+    screen.getByRole("button", { name: "Online evolution" })
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: /Copy conversation ID/ })
+  ).toBeNull();
+  rerender(view(42));
+  const buttons = screen.getAllByRole("button");
+  expect(buttons[0]).toHaveAccessibleName("Online evolution");
+  expect(buttons[1]).toHaveAccessibleName("Copy conversation ID 42");
+});
+
 it("displays and copies only the current saved ID without affecting artifacts", async () => {
   locale.current = "en";
   copy.mockResolvedValue(undefined);

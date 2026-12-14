@@ -107,8 +107,25 @@ def _collect_final_answer(events: list[dict]) -> str:
     return "\n".join(a for a in answers if a.strip())
 
 
+def collect_root_answer(events: list[dict]) -> str:
+    """Only the root invocation contributes to the next simulated user turn."""
+    return _collect_final_answer([event for event in events if _event_invocation_key(event) is None])
+
+
 def create_evaluation_router() -> APIRouter:
     router = APIRouter()
+
+    @router.post(AgentOperation.EVALUATION_PROFILE.value, include_in_schema=False)
+    async def evaluation_profile(request: Request):
+        if request.scope.get(PRINCIPAL_KEY) is None:
+            return JSONResponse({"code": "AGENTOS_UNAUTHORIZED"}, status_code=401)
+        from runtime.agentos.evolution import runtime_profile, verify_replay
+
+        try:
+            payload = PreparedEvaluationRun.model_validate_json(request.scope[BODY_KEY])
+        except ValidationError:
+            return JSONResponse({"code": "AGENTOS_INVALID_REQUEST"}, status_code=422)
+        return {**runtime_profile(), "replayable": await verify_replay(payload, request.scope[PRINCIPAL_KEY])}
 
     @router.post(AgentOperation.EVALUATION_CASE.value, include_in_schema=False)
     async def run_prepared_case(request: Request):

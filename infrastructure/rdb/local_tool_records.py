@@ -24,6 +24,7 @@ def _bound_catalog_tools(agent_id: int, version_no: int, tenant_id: str, names: 
     tool, instance = ToolInfo, ToolInstance
     return select(
         instance.tool_instance_id, instance.params.label("instance_params"), tool.tool_id, tool.name,
+        instance.description_override, instance.parameter_description_overrides,
         tool.class_name, tool.source, tool.usage, tool.params, tool.description, tool.inputs, tool.output_type,
     ).join(instance, instance.tool_id == tool.tool_id).where(
         instance.agent_id == agent_id, instance.version_no == version_no, instance.tenant_id == tenant_id,
@@ -33,7 +34,15 @@ def _bound_catalog_tools(agent_id: int, version_no: int, tenant_id: str, names: 
 
 
 def read_workbench_default_aidp_tools(agent_id: int, version_no: int) -> list[dict]:
-    """Read the platform AIDP instance of the exact published Workbench root."""
+    return _read_workbench_defaults(agent_id, version_no, "aidp_search", "AidpSearchTool")
+
+
+def read_workbench_default_knowledge_tools(agent_id: int, version_no: int) -> list[dict]:
+    return _read_workbench_defaults(agent_id, version_no, "knowledge_base_search", "KnowledgeBaseSearchTool")
+
+
+def _read_workbench_defaults(agent_id: int, version_no: int, name: str, class_name: str) -> list[dict]:
+    """Read platform-owned instances of the exact published Workbench root."""
     from infrastructure.rdb.client import get_db_session
 
     published_root = text("""
@@ -47,8 +56,8 @@ def read_workbench_default_aidp_tools(agent_id: int, version_no: int) -> list[di
     """).bindparams(
         workbench_agent_id=agent_id, workbench_version_no=version_no, asset_owner=ASSET_OWNER_TENANT_ID,
     )
-    statement = _bound_catalog_tools(agent_id, version_no, ASSET_OWNER_TENANT_ID, ["aidp_search"], "local").where(
-        ToolInfo.author == ASSET_OWNER_TENANT_ID, ToolInfo.class_name == "AidpSearchTool", published_root,
+    statement = _bound_catalog_tools(agent_id, version_no, ASSET_OWNER_TENANT_ID, [name], "local").where(
+        ToolInfo.author == ASSET_OWNER_TENANT_ID, ToolInfo.class_name == class_name, published_root,
     )
     with get_db_session() as session:
         return [dict(row) for row in session.execute(statement).mappings()]

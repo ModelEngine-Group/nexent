@@ -1,0 +1,44 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Private object storage for frozen inputs, reports and candidate artifacts."""
+
+import json
+from uuid import uuid4
+
+from management.db.file.attachment import get_file_stream, upload_file_bytes
+
+
+def put(tenant, category, value):
+    key = f"evolution/{tenant}/{category}/{uuid4().hex}.json"
+    content = json.dumps(value, ensure_ascii=False, default=str, allow_nan=False).encode()
+    ok, _ = upload_file_bytes(content, key)
+    if not ok:
+        raise OSError("evolution_write_failed")
+    return key
+
+
+def read(tenant, key):
+    if not key.startswith(f"evolution/{tenant}/"):
+        raise ValueError("invalid_material_reference")
+    stream = get_file_stream(key)
+    if stream is None:
+        raise ValueError("missing_material")
+    with stream:
+        return json.load(stream)
+
+
+def persist_snapshot(tenant, snapshot):
+    result = snapshot.copy()
+    for key, fields in (
+        ("dataset_ref", ("cases",)),
+        ("evaluator_bundle_ref", ("evaluators",)),
+        ("asset_ref", ("prepared", "targets", "diagnosis_fields", "attachments")),
+    ):
+        result[key] = put(tenant, key, {field: result.pop(field) for field in fields})
+    return result
+
+
+def restore_snapshot(tenant, record):
+    snapshot = record.copy()
+    for key in ("dataset_ref", "evaluator_bundle_ref", "asset_ref"):
+        snapshot.update(read(tenant, record[key]))
+    return snapshot

@@ -1,6 +1,8 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
-import { API_ENDPOINTS } from "./api";
+import { API_ENDPOINTS, fetchWithErrorHandling } from "./api";
 import { STATUS_CODES } from "@/const/auth";
 import { getAuthHeaders } from "@/lib/auth";
 import { buildEvaluationTaskQuery } from "@/lib/evaluationTaskFilters";
@@ -12,7 +14,42 @@ import type {
   EvaluationSetCase,
 } from "@/types/agentEvaluation";
 
+import type { Source, TraceCase, TraceReview } from "@/types/evolution";
+
 export const evaluationService = {
+  async tracePreview(
+    sources: Source[],
+    evaluation_set_id?: number
+  ): Promise<TraceReview> {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.evaluationSets.tracePreview,
+      {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ sources, evaluation_set_id }),
+      }
+    );
+    return response.json();
+  },
+  async traceImport(request: {
+    evaluation_set_id?: number;
+    new_set_name?: string;
+    cases: (TraceCase & { review: "human_verified" })[];
+  }): Promise<{
+    evaluation_set_id: number;
+    added_case_ids: number[];
+    skipped_sources: Source[];
+  }> {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.evaluationSets.traceImport,
+      {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify(request),
+      }
+    );
+    return response.json();
+  },
   downloadEvaluationSetTemplate: async (): Promise<Blob> => {
     const resp = await fetch(API_ENDPOINTS.evaluationSets.template, {
       headers: getAuthHeaders(),

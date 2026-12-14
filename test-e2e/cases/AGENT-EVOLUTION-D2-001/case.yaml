@@ -1,0 +1,108 @@
+schema_version: '1.0'
+stage: D2
+module: AGENT-EVOLUTION
+case:
+  case_id: AGENT-EVOLUTION-D2-001
+  feature_id: MGMT-AGENT-EVOLUTION
+  requirement_ids:
+  - MGMT-AGENT-EVOLUTION-V29
+  business_rule_ids:
+  - EV-R01
+  - EV-R09
+  title: 预检显示真实可用范围，运行中的编辑或取消不改变已冻结输入
+  type: API-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: 从公开 API 核对任务接纳、预算、取消及对用户可见的实验状态。
+  preconditions:
+  - 已登录的维护者拥有一个已发布的非系统 Agent、评测集和主评估器。另有正在运行的独立业务会话。模型协议服务可控制完成时机。
+  - 使用本次用例专属的隔离租户或业务资源。执行前登记原始状态及本次新建资源的归属，失败路径也按清单回收。
+  test_data:
+    profile: mock
+    fixtures:
+    - 同一会话两条已审核用例，仅第二轮可提分。另备一条不满足审核条件的样本、同一评估器的两版规则。单独使用两条均有提升空间的用例测试晋级后耗尽预算。
+    - 按被测 Agent 执行次数分别配置预算 2、5 和 6。基线两次，初筛因历史需要两次，完整回归还需两次。
+    - 第一版具备业务指令、已绑定技能、带 amount 入参的只读流水工具和检索工具。检索绑定仅开放已有预设 params.top_k，当前值 3，允许整数 1 至 10。另备无工具及有工具但未开放预设的版本。保留金额单位错误和正常对照。 补同类部分绑定可用、全部无可改目标、同一工具首次修改失败后从原父本重做且另改技能的独立样本，按各自完整执行次数配置充足预算。
+  steps:
+  - order: 1
+    action: 向 /api/evolution/tasks/preview 提交合法请求，再分别尝试非法轮数、含未审核例、预算 2 的预检和强行创建。
+    expected: 合法预检返回 200，含核心类型、可改对象、执行次数及估算费用依据。价格未知时给出调用次数及 Token 预算，不报虚构金额。预算 2 时 can_start=false、reasons 包含 budget_insufficient，未审样本不能静默加入。非法字段及强行提交不足预算均返回 422，不新建任务。
+  - order: 2
+    action: 以过期 config_digest 创建任务，再使用预算 5 预检取得有效摘要并向 /api/evolution/tasks 提交合法任务。受理后变更评测集和评分规则并查询任务。
+    expected: 过期摘要返回 409。有效请求受理 202，响应包含任务 ID。首次快照仍是两例与原规则，剩余 3 次不足以执行含前序的初筛及完整回归，不再发起本轮评测，NO_IMPROVEMENT 且 stop_reason=budget_exhausted。
+  - order: 3
+    action: 以预算 6 和两轮上限启动独立实验。只改进会话第 2 轮，第 1 轮仍有提升空间。检查任务及尝试记录。
+    expected: 恰好消耗 6 次，下一轮无预算。任务为 COMPLETED，stop_reason=budget_exhausted。selected_candidate_id 指向唯一晋级候选，该尝试从基线开始。
+  - order: 4
+    action: 在另一个预算足够的运行中使主评估器返回一次解析错误，记录失败轮和父本，恢复服务后请求 POST /api/evolution/tasks/{id}/retry。
+    expected: 失败轮标明评分异常。重试响应 202，原父本、集合与评分配置保持，人工重跑产生独立尝试，之前已消耗的预算仍在。
+  - order: 5
+    action: 运行预算充足的实验，再运行一个原本全对的变体。比对列表与详情的阶段、起始版本、候选数量、推荐与获批项、当前正式版本和报告引用。再读取该任务的历史候选详情。 另核查有同一绑定失败重做和另一绑定变更的任务。
+    expected: 列表和详情均返回 200，显示阶段与当前尝试一致，候选数不含基线，尝试中 artifact_revision 按绑定的实际变化计数，失败与从原父本重做的两次改动父修订相同，其他绑定变更不重复计数。候选详情含同任务父本、本轮改动、累计差异、可用证据与操作。已获选但未批准时 selected_candidate_id 有值、approved_candidate_id 为空，线上不变。全对变体在预算充足且无可执行问题时为 NO_IMPROVEMENT，无获选项。
+  - order: 6
+    action: 对仍在运行的任务发起 cancel，等待终态后重复一次。独立业务会话继续发送下一轮。
+    expected: 取消 200，终态为 CANCELLED。重复已完成动作返回原结果 200，原业务会话可正常回复。
+  - order: 7
+    action: 默认智能选择省略 components，分别不传、关闭和开启 allow_tool_config。自定义逐一单选及组合六个二级 ID，另试缺失、空、重复、一级组名、rail、config 及两种模式混传字段。分别验证同类部分可用、无工具、无可调键、完全无可用目标。切换模式、授权或约束后用旧摘要提交，再用对应摘要提交有效范围。
+    expected: 非法参数返回 422。合法预检 200，component_options 列出六项可用性、数量及原因。智能选择默认只纳入可用文本项，明确授权才可增加已开放的 params.top_k、绑定、原值 3 和整数范围 1 至 10。无可用目标时不能启动。自定义任一所选项完全不可用时 can_start=false，resolved_components 为空，提示 no_bound_tool 或 no_tunable_parameter。两种模式均只纳入该类可用绑定。旧摘要 409，有效提交 202，冻结模式与实际范围。
+  expected_results:
+  - 预检、输入拒绝、冻结与预算停止的返回值均可区分。
+  - 详情能区分实验状态和生产版本，取消动作只终止指定实验。
+  - 预检按模式解析可改字段，按六项返回可用性，冻结 resolved_components 及实际可用绑定。
+  forbidden_side_effects:
+  - 不得按编辑后的评测集静默替换任务输入，预检不得写正式资产。
+  - 不得将任务完成或取消视为已发布，不得停止原业务运行。
+  - 不得在自定义模式静默替换或跳过不可用项、把选择说明扩为配置授权、暴露未开放配置或在无效提交时创建任务。
+  source:
+    spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
+    acceptance_criteria:
+    - AC-017
+    - AC-022
+    - AC-023
+  execution:
+    profiles:
+    - name: mock
+      required_services:
+      - model-provider
+  cleanup:
+  - 释放模型等待，取消未终止实验，回收本次实验、会话、集合和评估器。
+  - 按用例创建清单反向回收专属资源。核对运行中任务和临时工作区均无残留，未选业务对象与初始记录一致。
+  contract:
+    protocol: HTTP JSON
+    endpoint: /api/evolution/tasks
+    request_expectations:
+    - 预检和创建提交 Agent 版本、集合、主评估器、scope_mode 和对应模式的范围参数 及轮次。客户端仅引用受管资源，不传可写路径或 Jiuwen 动作。
+    - 创建附带预检返回的 config_digest，使用服务端返回的任务 ID 查询和取消，人工重试附失败的 attempt_id。
+    response_expectations:
+    - 预检及查询 200，异步新任务 202，取消 200，非法字段 422。
+    - 响应显示获选候选、尝试阶段、终止原因及报告引用，正式版本与实验结果分开。
+  acceptance:
+  - id: AC-017
+    description: 预检、输入拒绝、冻结与预算停止的返回值均可区分。
+    steps:
+    - 1
+    - 2
+    - 3
+    - 4
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-022
+    description: 详情能区分实验状态和生产版本，取消动作只终止指定实验。
+    steps:
+    - 5
+    - 6
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 2
+  - id: AC-023
+    description: 智能选择无需预选对象，自定义显式限制范围，工具配置仅由智能选择下显式授权或自定义明确选中才可被修改。
+    steps:
+    - 7
+    expected_results:
+    - 3
+    forbidden_side_effects:
+    - 3

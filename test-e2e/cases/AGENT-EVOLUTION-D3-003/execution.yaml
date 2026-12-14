@@ -1,0 +1,21 @@
+schema_version: '1.0'
+case_id: AGENT-EVOLUTION-D3-003
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_evolution_skill
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Uses a disposable tenant, a signed in-process AgentOS service and a loopback OpenAI
+  endpoint. The model protocol is controlled. All original and derived skill files live in the
+  private temporary directory. The fixture drains managed threads and drops its isolated database.
+acceptance_bindings:
+  AC-013:
+  - test_evolution_skill_effects
+  AC-020:
+  - test_evolution_skill_correction
+  AC-015:
+  - test_evolution_skill_draft

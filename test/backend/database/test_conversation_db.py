@@ -39,6 +39,7 @@ def _reset_captured():
 # Stub sqlalchemy with minimal API used by conversation_db
 sa_mod = types.ModuleType("sqlalchemy")
 sa_mod.and_ = MagicMock(name="and_")
+sa_mod.case = MagicMock(name="case")
 sa_mod.asc = MagicMock(name="asc")
 sa_mod.desc = MagicMock(name="desc")
 sa_mod.func = MagicMock(name="func")
@@ -133,6 +134,8 @@ db_models_mod = types.ModuleType("management.db.models")
 
 
 class ConversationRecord:
+    online_evolution_epoch = MagicMock()
+    online_evolution_enabled = MagicMock()
     conversation_id = MagicMock(name="ConversationRecord.conversation_id")
     last_activity_time = MagicMock(name="ConversationRecord.last_activity_time")
     conversation_title = MagicMock(name="ConversationRecord.conversation_title")
@@ -150,6 +153,10 @@ class ConversationRecord:
 
 
 class ConversationMessage:
+    source_run_id = MagicMock()
+    feedback_revision = MagicMock()
+    reply_revision = MagicMock()
+    opinion_comment = MagicMock()
     message_id = MagicMock(name="ConversationMessage.message_id")
     message_index = MagicMock(name="ConversationMessage.message_index")
     message_source = MagicMock(name="ConversationMessage.message_source")
@@ -1659,21 +1666,12 @@ def test_update_message_unit_content(monkeypatch):
 
 
 def test_update_message_opinion(monkeypatch):
-    """update_message_opinion runs an UPDATE with new opinion_flag."""
-    session = MagicMock()
-    result_mock = MagicMock()
-    result_mock.rowcount = 1
-    session.execute.return_value = result_mock
-    ctx = MagicMock()
-    ctx.__enter__.return_value = session
-    ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    ok = update_message_opinion(7, "Y", user_id="actor")
-
-    assert ok is True
-    assert _captured_update_values["opinion_flag"] == "Y"
-    assert _captured_update_values["updated_by"] == "actor"
+    """The signed actor must accompany the feedback update."""
+    save = MagicMock(return_value={"assistant_message_id": 7})
+    monkeypatch.setattr("management.db.conversation.reply.save_opinion", save)
+    request = MagicMock(message_id=7, opinion="Y")
+    assert update_message_opinion(request, "actor", "tenant") == {"assistant_message_id": 7}
+    save.assert_called_once_with(request, "actor", "tenant")
 
 
 # =============================================================================
@@ -2861,38 +2859,10 @@ def test_create_source_search_with_published_date(monkeypatch, fresh_insert_mock
     assert fresh_insert_mock["published_date"] == published
 
 
-def test_update_message_opinion_returns_false_when_not_found(monkeypatch):
-    """update_message_opinion returns False when message not found."""
-    session = MagicMock()
-    result_mock = MagicMock()
-    result_mock.rowcount = 0
-    session.execute.return_value = result_mock
-    ctx = MagicMock()
-    ctx.__enter__.return_value = session
-    ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    ok = update_message_opinion(999, "Y", user_id="actor")
-
-    assert ok is False
-
-
-def test_update_message_opinion_without_user(monkeypatch):
-    """update_message_opinion works without user_id."""
-    session = MagicMock()
-    result_mock = MagicMock()
-    result_mock.rowcount = 1
-    session.execute.return_value = result_mock
-    ctx = MagicMock()
-    ctx.__enter__.return_value = session
-    ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    ok = update_message_opinion(7, "N")
-
-    assert ok is True
-    assert _captured_update_values["opinion_flag"] == "N"
-    assert "updated_by" not in _captured_update_values
+def test_update_message_opinion_without_user():
+    """Calls lacking a signed actor are rejected before writing."""
+    with pytest.raises(TypeError):
+        update_message_opinion(MagicMock(message_id=7, opinion="N"))
 
 
 def test_update_message_minio_files_with_existing_files(monkeypatch, mock_session_ctx):

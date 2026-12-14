@@ -1,0 +1,24 @@
+schema_version: '1.0'
+case_id: AGENT-EVOLUTION-D2-002
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_evolution_reply
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Owns one disposable postgres:15-alpine container per test through context_database.
+  The isolated database owns all seeded accounts, feedback, messages, branches, execution records and sets.
+  FastAPI routes, membership and role checks, PostgreSQL filtering and import transactions are real.
+  Only identity headers, directory labels, analysis dispatch and the archive filesystem boundary are controlled.
+  A private temporary manifest and attachment fixture are removed with the managed threads and temporary database.
+  Requires Docker, no pre-existing accounts or product data.
+acceptance_bindings:
+  AC-012:
+  - test_evolution_reply_retired_route
+  AC-011:
+  - test_evolution_reply_feedback
+  AC-019:
+  - test_evolution_reply_review_and_import

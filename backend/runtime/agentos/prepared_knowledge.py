@@ -77,7 +77,7 @@ def _authorize_indexes(binding, actor):
     return names
 
 
-def materialize_knowledge_search(bindings, actor):
+def materialize_knowledge_search(bindings, actor, *, resource=None, workbench_root=False, evaluation_probe=None):
     prepared = []
     seen = set()
     for reference in bindings:
@@ -93,10 +93,32 @@ def materialize_knowledge_search(bindings, actor):
             raise ValueError("Unsupported knowledge search tool binding")
         seen.add(reference.tool_id)
         prepared.append((reference.tool_id, catalog_name, KnowledgeSearchBinding.model_validate(reference.parameters)))
-    return {
+    tools = {
         tool_id: _materialize_knowledge_search_tool(binding, actor, catalog_name)
         for tool_id, catalog_name, binding in prepared
     }
+    direct = [(tid, name, b.instance_id) for tid, name, b in prepared if b.instance_id is not None]
+    if direct:
+        from infrastructure.rdb.local_tool_records import read_bound_local_tools, read_workbench_default_knowledge_tools
+        from runtime.agentos.evolution import overlay_tool
+
+        if workbench_root:
+            rows = read_workbench_default_knowledge_tools(resource.agent_id, resource.version_no)
+        else:
+            rows = read_bound_local_tools(
+                resource.agent_id, resource.version_no, actor.tenant_id, [name for _, name, _ in direct],
+            )
+        by_id = {(row["name"], row["tool_instance_id"]): row for row in rows}
+        for tool_id, name, instance_id in direct:
+            row = by_id.get((name, instance_id))
+            if row is None or row["class_name"] != "KnowledgeBaseSearchTool":
+                raise ValueError("Knowledge search binding changed")
+            tool = tools[tool_id]
+            if evaluation_probe and not workbench_root:
+                tools[tool_id] = evaluation_probe.bind_tool(tool, row)
+            else:
+                tools[tool_id] = overlay_tool(tool, row, ())
+    return tools
 
 
 def _materialize_knowledge_search_tool(binding, actor, catalog_name):

@@ -1,11 +1,16 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { createContext } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { conversationService } from "@/services/conversationService";
 import type {
   ApiConversationDetail,
   ConversationDetailLoader,
 } from "@/types/conversation";
+
+export const ConversationDetailContext = createContext<
+  ConversationDetailLoader | undefined
+>(undefined);
 
 let nextScope = 0;
 

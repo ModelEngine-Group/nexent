@@ -1,5 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import type { ReactNode } from "react";
+import toolbarStyles from "@/components/common/ConversationToolbar.module.css";
 import { ActionBarMorePrimitive } from "@assistant-ui/react";
 import { App, Button } from "antd";
 import { Copy } from "lucide-react";
@@ -32,32 +34,41 @@ function useConversationIdCopy(conversationId?: number) {
 
 export function ConversationToolbar({
   conversationId,
+  leading,
 }: {
   conversationId?: number;
+  leading?: ReactNode;
 }) {
   const { t } = useTranslation();
   const action = useConversationIdCopy(conversationId);
-  if (!action) return <ConversationArtifactsToolbarEntry />;
+  if (!action && !leading) return <ConversationArtifactsToolbarEntry />;
 
-  const { id, handleCopy } = action;
-  const label = t("chat.thread.conversationId");
-  const copyLabel = t("chat.thread.copyConversationId", { id });
+  const copyLabel = action
+    ? t("chat.thread.copyConversationId", { id: action.id })
+    : undefined;
 
   return (
-    <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-end gap-x-3 px-4">
-      <Button
-        type="text"
-        size="small"
-        className="max-w-full min-w-0 !text-xs !text-[var(--color-text-secondary)]"
-        aria-label={copyLabel}
-        title={copyLabel}
-        onClick={handleCopy}
-      >
-        <span className="truncate">
-          {label}: <span className="font-mono">{id}</span>
-        </span>
-        <Copy size={14} aria-hidden="true" className="shrink-0" />
-      </Button>
+    <div
+      data-slot="conversation-toolbar"
+      className="relative flex min-h-12 shrink-0 flex-wrap items-center justify-end gap-x-3 px-4"
+    >
+      {leading && <div className={toolbarStyles.leading}>{leading}</div>}
+      {action && (
+        <Button
+          type="text"
+          size="small"
+          className="max-w-full min-w-0 !text-xs !text-[var(--color-text-secondary)]"
+          aria-label={copyLabel}
+          title={copyLabel}
+          onClick={action.handleCopy}
+        >
+          <span className="truncate">
+            {t("chat.thread.conversationId")}:{" "}
+            <span className="font-mono">{action.id}</span>
+          </span>
+          <Copy size={14} aria-hidden="true" className="shrink-0" />
+        </Button>
+      )}
       <ConversationArtifactsToolbarEntry className="!px-0" />
     </div>
   );

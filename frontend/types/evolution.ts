@@ -1,0 +1,328 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+export type ComponentId =
+  | "prompt"
+  | "skill_description"
+  | "skill_content"
+  | "tool_description"
+  | "tool_parameter_description"
+  | "tool_config";
+export interface Source {
+  conversation_id: number;
+  assistant_message_id: number;
+  reply_revision: number;
+  feedback_revision: number;
+}
+export interface MatchedReply {
+  source: Source;
+  root_agent_id: string;
+  agent_version_no?: number | null;
+  started_at: string;
+  question_preview: string;
+  answer_preview: string;
+  opinion_flag: "Y" | "N" | null;
+  has_comment: boolean;
+  comment_preview?: string;
+  execution_count: number;
+}
+export interface TraceCase {
+  source: Source;
+  inputs: { query: string; attachment_refs?: string[]; context?: string };
+  label: { answer: string; requirements?: string[] };
+  session_id?: string;
+  turn_order?: number;
+}
+export interface TraceDraft extends TraceCase {
+  answer?: string;
+  opinion_flag?: "Y" | "N" | null;
+  comment?: string;
+  agent_id?: number | null;
+  agent_version_no?: number | null;
+  duplicate?: boolean;
+  verified?: boolean;
+}
+export interface TraceReview {
+  drafts: TraceDraft[];
+  missing: { source: Source; reason: string }[];
+}
+export type EvolutionScope =
+  | { scope_mode: "auto"; allow_tool_config: boolean }
+  | { scope_mode: "custom"; components: ComponentId[] };
+export interface EvaluationParams {
+  evaluation_set_id: number;
+  primary_evaluator_id: number;
+  required_evaluator_ids?: number[];
+}
+export interface StartValues extends Partial<EvaluationParams> {
+  title?: string;
+  objective?: string;
+  source_evaluation_id?: number;
+  agent_id?: number;
+  agent_version_no?: number;
+  focus_case_ids?: number[];
+  case_ids?: number[];
+  max_rounds?: number;
+  batch_size?: number;
+  max_agent_runs?: number;
+  scope_mode?: "auto" | "custom";
+  components?: ComponentId[];
+  allow_tool_config?: boolean;
+}
+export interface ScopeOption {
+  component: ComponentId;
+  available: boolean;
+  target_count: number;
+  reason?: string;
+  targets?: {
+    binding_id: number;
+    tool_id: number;
+    field_path: string;
+    value: number | string;
+    type: string;
+    min?: number;
+    max?: number;
+  }[];
+}
+export interface Preview {
+  can_start: boolean;
+  reasons: string[];
+  case_count: number;
+  source_case_count?: number | null;
+  available_case_count: number;
+  prefix_case_ids: number[];
+  run_estimate: number;
+  baseline_runs?: number;
+  min_agent_runs?: number;
+  component_options: ScopeOption[];
+  resolved_components: ComponentId[];
+  core: string;
+  runtime_build: string;
+  config_digest: string;
+}
+export interface Target {
+  kind: "agent_version" | "workbench_mount";
+  agent_id?: number;
+  base_version?: number;
+  binding_id?: number;
+  conversation_id?: number;
+  expected_version?: number;
+  skill_id?: number;
+}
+export interface Release {
+  agent_version_no?: number;
+  skill_id?: number;
+  skill_ids?: number[];
+  workbench_version?: number;
+  reason?: string;
+  published_at?: string;
+  published_by?: string;
+}
+export interface SkillValue {
+  name: string;
+  description: string;
+  content: string;
+}
+export type FieldValue = string | number | boolean | null | SkillValue;
+export interface Change {
+  component: ComponentId | "new_skill";
+  field_path: string;
+  before?: FieldValue;
+  after?: FieldValue;
+  binding_id?: number;
+  skill_id?: number;
+  tool_id?: number;
+  name?: string;
+  restricted?: boolean;
+}
+export interface Revision {
+  kind: "prompt" | "skill" | "tool";
+  binding_id?: number;
+  revision_no: number;
+  parent_revision_no: number;
+  component: Change["component"];
+  field_path: string;
+}
+export interface EvolutionAttempt {
+  attempt_id: number;
+  attempt_no: number;
+  parent_id?: number | null;
+  candidate_id?: number;
+  candidate_status?: string;
+  artifact_revision?: Revision;
+  phase: string;
+  run_count?: number;
+  result: string;
+  reason?: string;
+  report_ref?: string;
+  report_evaluation_id?: number;
+  diagnosis_category?: string;
+  gaps?: { issue_id: string; reason: string }[];
+  recommended_action?: string;
+  target_ids?: number[];
+  component?: Change["component"];
+  field_path?: string;
+  binding_id?: number;
+  tool_id?: number;
+  skill_id?: number;
+  rationale?: string;
+  expected_behavior?: string;
+  diagnosis?: string;
+  evidence?: unknown;
+  actual_answer?: string;
+  expected_answer?: string;
+}
+export interface StageSummary {
+  process?: {
+    evaluator_id: number;
+    name: string;
+    counts: Record<string, [number, number]>;
+  }[];
+  total?: number;
+  passed?: number;
+  before_passed?: number;
+  after_passed?: number;
+  score?: number;
+  report_evaluation_id?: number;
+  reason?: string;
+  regressions?: number[];
+  improvements?: number[];
+}
+export interface ExecutionEvidence {
+  case_id: number;
+  execution_id: string;
+  effects?: {
+    component: string;
+    binding_id?: number;
+    field_path: string;
+    observed: boolean;
+    skill_read?: boolean;
+    called?: boolean;
+    values?: (number | boolean)[];
+  }[];
+}
+export interface Validation extends StageSummary, Partial<EvaluationParams> {
+  destination?: Target;
+  case_groups?: CaseGroups;
+  target?: StageSummary;
+  full?: StageSummary;
+  joint?: StageSummary;
+  target_ids?: number[];
+  evidence?: ExecutionEvidence[];
+}
+export type CandidateAction =
+  | "revise"
+  | "validate"
+  | "approve"
+  | "reject"
+  | "publish";
+export type TaskAction = "cancel" | "retry" | "draft" | "dismiss";
+export interface EvolutionCandidate {
+  candidate_id: number;
+  task_id: number;
+  attempt_id: number;
+  parent_id?: number;
+  status: string;
+  content_digest: string;
+  delta: Change;
+  cumulative_diff: Change[];
+  actions: CandidateAction[];
+  reason?: string;
+  can_publish?: boolean;
+  validation?: Validation;
+  target?: Target;
+  approved_target?: Target;
+  release?: Release;
+  evidence_refs?: unknown;
+}
+export interface TaskRow {
+  latest_attempt_id?: number;
+  task_id: number;
+  title: string;
+  kind: "online" | "offline";
+  trigger?: "auto" | "manual";
+  agent_id?: number;
+  agent_name?: string;
+  agent_version_no?: number;
+  scope_mode?: "auto" | "custom";
+  resolved_components?: ComponentId[];
+  allow_tool_config?: boolean;
+  source_summary?: Partial<Source> & {
+    evaluation_set_id?: number;
+    source_evaluation_id?: number;
+    evaluation_set_name?: string;
+    workbench_version?: number;
+  };
+  suggestion?: {
+    title?: string;
+    summary?: string;
+    requirements?: string | string[];
+  };
+  created_at?: string;
+  display_status: string;
+  status: string;
+  stop_reason?: string;
+  candidate_count: number;
+  selected_candidate_id?: number | null;
+  approved_candidate_id?: number | null;
+  candidate_status?: string;
+  actions: TaskAction[];
+  candidate_actions?: CandidateAction[];
+  validation_summary?: Validation;
+  release?: Release;
+}
+export interface EvolutionTask extends TaskRow {
+  evaluation_scope?: {
+    case_count: number;
+    available_case_count: number | null;
+    focus_case_count: number;
+  };
+  attempts: EvolutionAttempt[];
+  base_version?: number;
+  production_version?: number;
+  max_rounds?: number;
+  max_agent_runs?: number | null;
+  consumed_runs?: number;
+  objective?: string;
+}
+export interface TaskFilters {
+  kind?: "online" | "offline";
+  status?: string;
+  display_status?: string;
+  agent_id?: number;
+  conversation_id?: number;
+  keyword?: string;
+  pending_only?: boolean;
+  page?: number;
+  page_size?: number;
+}
+export interface TaskList {
+  items: TaskRow[];
+  total: number;
+  page: number;
+  page_size: number;
+  pending_count?: number;
+}
+export type CaseGroups = Record<
+  "positive" | "varied_input" | "negative" | "regression",
+  number[]
+>;
+export interface CandidateInput extends Partial<EvaluationParams> {
+  target?: Target;
+  release_note?: string;
+  reason?: string;
+  value?: FieldValue;
+  case_groups?: CaseGroups;
+  target_case_ids?: number[];
+}
+export interface ReportInput {
+  status: string;
+  agent_evaluation_id: number;
+  agent_id: number;
+  agent_version_no: number;
+  evaluation_set_id: number;
+  evaluator_config?: { evaluator_ids?: number[]; no_set_mode?: boolean };
+}
+export interface EvolutionSource {
+  task_id: number;
+  candidate_id: number;
+}

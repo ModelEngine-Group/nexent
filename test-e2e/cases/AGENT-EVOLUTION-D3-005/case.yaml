@@ -1,0 +1,68 @@
+schema_version: '1.0'
+stage: D3
+module: AGENT-EVOLUTION
+case:
+  case_id: AGENT-EVOLUTION-D3-005
+  feature_id: MGMT-AGENT-EVOLUTION
+  requirement_ids:
+  - MGMT-AGENT-EVOLUTION-V29
+  business_rule_ids:
+  - EV-R10
+  title: 工具说明、单个入参说明或开放预设只在目标绑定生效并随版本恢复
+  type: AGENT-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: 以真实 Runtime 请求及只读工具执行验证 Jiuwen 生成的单字段候选。分别核对模型可见说明、工具实取配置、业务结果、发布和恢复时的绑定隔离。
+  preconditions:
+  - 独占测试租户中助手 A 和 B 分别绑定同一只读流水工具和同一检索工具。每个独立变体从 A 的 v7 与一致草稿起步。记录两个助手的绑定、共享定义、实现引用、配置、权限及版本。使用真实数据库、Management、算法适配、Runtime 与版本服务。
+  - 受控模型协议服务按实收工具和入参说明决定调用，测试数据源记录有效查询和返回结果。分别在支持的 Core 与语言环境运行，保留真实工具装配、参数合并和版本逻辑。
+  test_data:
+    profile: mock
+    fixtures:
+    - query_transactions 的 amount 使用整数分。原工具说明和入参说明均缺少单位。分别只改 description 或 inputs.amount.description，核查 12.34 元、已给 1234 分与无需查询的对照。检索绑定已开放 params.top_k，当前 3，允许整数 1 至 10，目标记录排第 6，正常例排第 1。
+    - 另备同名异绑定、失效绑定、说明未传到模型、配置未被执行采用、未开放键、无原值的键及修改 Schema 结构的变体。
+  steps:
+  - order: 1
+    action: 在三组独立实验中仅为 A 分别勾选 tool_description、tool_parameter_description、tool_config。记录基线，再分别将金额单位写入工具说明或单个 amount 说明，或将检索绑定 params.top_k 从 3 调至 8。核对装配后运行目标初筛，捕获模型实收定义、工具调用、有效配置、业务结果及 A、B 线上对照。
+    expected: 前两组模型仅见对应说明改变，12.34 元传 1234，已给分值不重复换算。第三组工具实际采用 8，能返回原先未命中的第 6 条记录，说明和查询词不变。每组只改一个绑定字段，发布前两助手线上仍为原值。
+  - order: 2
+    action: 分别替换或失效绑定、丢弃说明、保留生效值 3。尝试同时改两处说明、变更入参名、类型、必填关系、默认值或结构。尝试未选配置、未开放键、无原值键、固化本次 amount、top_k 为 0、11 或 3.5，另试整数边界 1 和 10。
+    expected: 同名异绑定不被选中。越权、越界及不符合类型或 Schema 约束的改动不能导入。整数 1 和 10 可通过配置校验，仍须验证业务结果。绑定失效、说明未送达模型或工具未采用目标值均不得晋级或发布。
+  - order: 3
+    action: 每组只在目标初筛通过后独立重跑全量，核对调用和评分。确认晋升后单独发布 A 的 v8，读取该版本工具绑定详情与产物来源，分别在 A、B 开新会话重放查询和对照。 增加一组工具说明重做，先产生重复换算而退化的候选，再从其父本修正。查看同一工具绑定的修订并发布合格整版。
+    expected: 全量复评记录独立执行 ID，金额不重复换算、无需查询不误调用、检索正常例仍命中。通过并获批后仅 A 的 v8 使用对应说明或预设，版本只读详情反映实际工具说明、参数说明和允许显示的配置值及来源，回链该次批准候选。执行与已评测结果一致。B、共享定义、其余绑定、业务 Prompt、技能和权限不变。 两次工具说明修订均源自修订 0，修订 1 被拒，修订 2 才进入本组正式绑定，旧版和其他助手读取不变。
+  - order: 4
+    action: 各组分别通过现有版本管理恢复 A 的 v7，重放新会话，核对两助手的工具定义、实取值、执行结果及原任务记录。
+    expected: A 恢复两类原说明和原预设 3，实际调用及结果回到基线。B 与共享定义保持原样，原任务仍可追溯当次 v8 的发布。
+  expected_results:
+  - 工具说明、单个模型可见入参说明或开放预设仅在指定绑定生效。候选、发布和恢复后的实际定义、执行值与逐例结果均可核对。
+  forbidden_side_effects:
+  - 不得更改共享定义、工具实现、入参 Schema 结构与默认值、权限、其他绑定或业务指令。不得将本次调用实参固化为配置，或把候选文件变化当作实际生效。
+  source:
+    spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
+    acceptance_criteria:
+    - AC-024
+  execution:
+    profiles:
+    - name: mock
+      required_services:
+      - model-provider
+  cleanup:
+  - 使用版本管理恢复测试助手初始版本。只清理本次创建的任务、候选、会话、测试绑定与只读测试数据，核对共享工具和非目标绑定，失败后按相同清单清理。
+  integration_boundary:
+  - Nexent 选定工具绑定 → Jiuwen 单字段提案 → 已签名的评测准备与真实工具重建 → 受控模型请求及真实只读查询 → 版本发布、恢复与新会话
+  observations:
+  - 保留基线、候选、正式及恢复版本的绑定身份、最终工具与入参说明、Schema、工具实取配置、实际调用和结果。比较 A、B、共享定义和业务 Prompt。分开记录协议替身和真实模型证据。
+  acceptance:
+  - id: AC-024
+    description: 工具说明、单个模型可见入参说明或开放预设仅在指定绑定生效。候选、发布和恢复后的实际定义、执行值与逐例结果均可核对。
+    steps:
+    - 1
+    - 2
+    - 3
+    - 4
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1

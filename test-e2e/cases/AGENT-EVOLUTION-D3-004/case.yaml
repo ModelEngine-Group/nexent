@@ -1,0 +1,85 @@
+schema_version: '1.0'
+stage: D3
+module: AGENT-EVOLUTION
+case:
+  case_id: AGENT-EVOLUTION-D3-004
+  feature_id: MGMT-AGENT-EVOLUTION
+  requirement_ids:
+  - MGMT-AGENT-EVOLUTION-V29
+  business_rule_ids:
+  - EV-R06
+  title: 发布保留两轮累计差异且回退后原绑定仍可执行
+  type: AGENT-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: 在真实版本事务、技能管理与业务 Runtime 之间核验评测版本和实际生效内容。
+  preconditions:
+  - 准备独占测试 Agent 的已发布初始版本，正式草稿有效配置与起点一致。独立编辑者和发布者均限该测试 Agent。
+  - 使用本次用例专属的隔离租户或业务资源。执行前登记原始状态及本次新建资源的归属，失败路径也按清单回收。
+  test_data:
+    profile: mock
+    fixtures:
+    - 连续晋级 C1 和 C2 分别修改业务 Prompt 的两个位置。C3 退化被拒。准备主副两套任务分别选择 C2 和 C1，并备报告不完整及目标已过期样本。另准备编辑者草稿中新增加的一项工具配置。
+    - 另备一对分别绑定原技能和派生技能的 Agent 历史版本、独立工作台挂载、一份旧技能正文及其摘要。
+  steps:
+  - order: 1
+    action: 在已批准候选等待发布时只改变草稿中的工具，线上版本号不变。提交相同候选摘要进行发布，读取草稿和正式版本。
+    expected: 返回 409，展示冲突原因。草稿仍含编辑者的工具，当前生产版本未变，不能显示发布成功。合并后的新候选须重验。
+  - order: 2
+    action: 在独立无冲突样本上核对从起点到 C2 的累计差异。审批后检查线上版本，只改发布说明再发布两次并运行新版本。另备一份审批后更改业务内容的变体。在副任务先尝试晋升 C3，再批准 C1，读取推荐和获批 ID。依次尝试批准 C2、发布 C2，再单独发布 C1 检查实际输入和回链。另试不完整、过期样本。
+    expected: 审批未切换生产，主任务发布成功 200 且重复请求复用结果。仅生成一次正式版本，模型实际输入同时包含两处指令，与最终获批内容一致。修改说明未触发复评，变更业务内容后原审批失效。副任务保留推荐 C2，唯一批准 C1。晋升 C3、再次批准不同候选、错发 C2 和不完整或过期请求均返回 409。发布 C1 只含首轮改动，evolution_source 指向副任务和 C1。
+  - order: 3
+    action: 保留新版本在途执行，从任务的关联链接进入通用版本管理。先用有独立草稿编辑的样本检查冲突，再在无冲突样本恢复旧版本并发起会话。分别核对带派生技能的版本、工作台临时挂载及原任务记录。通过工作台配置恢复临时挂载。
+    expected: 通用版本管理提示草稿影响且不覆盖无关编辑。回退切换当前版本并恢复草稿，无需演进专用参数。新会话读取旧指令及旧技能，原任务仍记录曾发布的版本。在途执行和独立工作台不随之切换。工作台自行恢复后只影响选中的后续执行。
+  expected_results:
+  - 审批不能夹带或覆盖实验期间产生的独立编辑。
+  - 每个任务只发布获批整版。C2 含两处累计改动，选择 C1 只有首处。重复发布不产生额外版本。
+  - 通用版本管理恢复旧绑定和草稿，工作台独立恢复临时挂载，历史发布事实仍可查。
+  forbidden_side_effects:
+  - 不得丢弃他人编辑、把未评测工具写入版本或以来源版本号代替内容检查。
+  - 不得以推荐代替批准、同时批准两份、拼装字段或只发布 C2 最后一轮差异，未确认的新摘要不能沿用旧审批。
+  - 不得删除旧技能资源或回写原任务的发布结论，不得用 Agent 回退替代工作台配置变更。
+  source:
+    spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
+    acceptance_criteria:
+    - AC-009
+    - AC-010
+    - AC-021
+  execution:
+    profiles:
+    - name: mock
+      required_services:
+      - model-provider
+  cleanup:
+  - 仅在测试目标恢复原配置和版本引用，回收测试专用发布记录所在的隔离 Agent、派生技能与会话。
+  - 按用例创建清单反向回收专属资源。核对运行中任务和临时工作区均无残留，未选业务对象与初始记录一致。
+  integration_boundary:
+  - 候选批准 → 版本锁及事务 → Agent 与技能绑定快照 → 新会话 AgentOS 和 Runtime → 版本管理及工作台各自恢复
+  observations:
+  - 记录已审批摘要、草稿有效配置、已有及新版本号、模型实际输入、Skill 读取身份和重复操作计数。
+  acceptance:
+  - id: AC-009
+    description: 审批不能夹带或覆盖实验期间产生的独立编辑。
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-010
+    description: 每个任务只发布获批整版。C2 含两处累计改动，选择 C1 只有首处。重复发布不产生额外版本。
+    steps:
+    - 2
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 2
+  - id: AC-021
+    description: 通用版本管理恢复旧绑定和草稿，工作台独立恢复临时挂载，历史发布事实仍可查。
+    steps:
+    - 3
+    expected_results:
+    - 3
+    forbidden_side_effects:
+    - 3

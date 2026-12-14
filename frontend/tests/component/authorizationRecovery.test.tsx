@@ -354,6 +354,8 @@ test.each([
 
 test.each([
   { pathname: "/en/evaluation/run-1", routes: ["/evaluation"] },
+  { pathname: "/zh/evolution/71", routes: ["/evolution"] },
+  { pathname: "/en/evolution/71", routes: ["/evolution"] },
   { pathname: "/zh/share/shared-1", routes: ["/newchat"] },
 ])("preserves authorization for $pathname", async ({ pathname, routes }) => {
   state.pathname = pathname;

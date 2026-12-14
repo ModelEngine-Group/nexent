@@ -1,0 +1,25 @@
+schema_version: '1.0'
+case_id: AGENT-EVOLUTION-D4-001
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: AGENT-EVOLUTION-D4-001
+timeout_seconds: 600
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >
+  Uses the actual desktop application and case-local controlled HTTP responses for
+  deterministic histories, cross-page reply selection, evaluation and revision lineage.
+  No writes go to a shared backend. The browser fixture owns and clears synthetic data,
+  routes and cookies. PostgreSQL release and rollback are verified separately by D3.
+acceptance_bindings:
+  AC-011: [AGENT-EVOLUTION-D4-001]
+  AC-019: [AGENT-EVOLUTION-D4-001]
+  AC-017: [AGENT-EVOLUTION-D4-001]
+  AC-022: [AGENT-EVOLUTION-D4-001]
+  AC-010: [AGENT-EVOLUTION-D4-001]
+  AC-023: [AGENT-EVOLUTION-D4-001]
+  AC-024: [AGENT-EVOLUTION-D4-001]

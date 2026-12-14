@@ -16,6 +16,7 @@ from management.db.base import (
     _PUBLISHER_USER_ID_DOC,
     _TENANT_ID_DOC,
 )
+from management.db.evolution.models import EvolutionAttempt, EvolutionCandidate, EvolutionTask
 from management.db.conversation.models import (
     ConversationRecord,
     ConversationMessage,

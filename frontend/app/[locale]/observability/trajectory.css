@@ -43,13 +43,19 @@
 .trajectory-filters {
   display: grid;
   grid-template-columns:
-    repeat(var(--trajectory-directory-columns, 4), minmax(0, 1fr))
-    minmax(200px, 1.4fr) auto;
+    repeat(3, minmax(0, 1fr))
+    repeat(2, minmax(188px, 1.2fr)) auto;
   gap: 12px;
   align-items: end;
 }
-.trajectory-filters[data-role="OPS"] {
-  --trajectory-directory-columns: 3;
+.trajectory-id-filter {
+  grid-column: span 2;
+}
+.trajectory-filters[data-role="OPS"] .trajectory-id-filter {
+  grid-column: span 3;
+}
+.trajectory-filters > button {
+  justify-self: end;
 }
 .trajectory-filters label {
   display: flex;
@@ -62,7 +68,9 @@
   width: 180px;
   max-width: 100%;
 }
-.trajectory-filters .trajectory-directory {
+.trajectory-filters .ant-select,
+.trajectory-filters .ant-picker,
+.trajectory-filters .ant-input-affix-wrapper {
   width: 100%;
   height: 28px;
 }
@@ -850,9 +858,6 @@
   .trajectory-filters {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .trajectory-id-filter {
-    grid-column: span 2;
-  }
   .trajectory-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -892,6 +897,9 @@
   }
   .trajectory-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .trajectory-filters[data-role="OPS"] .trajectory-id-filter {
+    grid-column: span 2;
   }
   .trajectory-summary {
     gap: 8px;

@@ -2,6 +2,12 @@
 
 "use client";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { StartTask } from "@/components/evolution/StartTask";
+import {
+  useCandidate,
+  useEvolutionAccess,
+} from "@/hooks/evolution/useEvolution";
+import { compareReportCase, reportSeed } from "@/lib/evolution";
 import { useParams, useRouter } from "next/navigation";
 import {
   Alert,
@@ -135,6 +141,28 @@ export default function EvaluationDetailPage() {
   // ── Core data state ────────────────────────────────────────
   // `run` = top-level metadata (status, overall score, judge model, config).
   const [run, setRun] = useState<any>(null);
+  const access = useEvolutionAccess();
+  const [launch, setLaunch] = useState(false);
+  const [priority, setPriority] = useState<
+    { agent_evaluation_case_id: number; evaluation_set_case_id: number }[]
+  >([]);
+  const seed = run && reportSeed(run, priority);
+  const origin = run?.evaluator_config?.evolution;
+  const validation = useCandidate(
+    access.center ? origin?.candidate_id : undefined
+  ).data?.validation;
+  const comparison = [
+    validation?.target,
+    validation?.full,
+    validation?.joint,
+    validation,
+  ].find((stage) => stage?.report_evaluation_id === Number(id));
+  const [reportId, setReportId] = useState(run?.agent_evaluation_id);
+  if (reportId !== run?.agent_evaluation_id) {
+    setReportId(run?.agent_evaluation_id);
+    setPriority([]);
+    setLaunch(false);
+  }
 
   // ── Case table state (paginated, server-driven) ─────────────
   // Cases are NOT fully local — we fetch `casePageSize` rows per page
@@ -466,7 +494,7 @@ export default function EvaluationDetailPage() {
         .then((d) => {
           if (controller.signal.aborted) return;
           const data = d.data || d;
-          let items = data.items || [];
+          const items = data.items || [];
           // NOTE: server-side default ORDER BY already guarantees session-level
           // ordering (NULL session_ids first, then by session_id ASC, turn_order ASC,
           // then by PK) so session context is preserved *across* page boundaries
@@ -690,6 +718,49 @@ export default function EvaluationDetailPage() {
         ellipsis: true,
         render: (_: any, r: any) => r.inputs?.query || r.input?.query || "-",
       },
+      ...(comparison
+        ? [
+            {
+              title: t("evolution.caseComparison"),
+              key: "evolution",
+              width: 116,
+              render: (
+                _: unknown,
+                r: {
+                  evaluation_set_case_id: number;
+                  predict?: {
+                    evolution?: {
+                      case_id: number;
+                      status: string;
+                      reason?: string;
+                    };
+                  };
+                }
+              ) => {
+                const evidence = r.predict?.evolution;
+                const outcome = compareReportCase(
+                  comparison,
+                  r.evaluation_set_case_id,
+                  evidence,
+                  validation?.case_groups?.regression
+                );
+                const color =
+                  outcome === "improvements"
+                    ? "success"
+                    : outcome === "regressions"
+                      ? "error"
+                      : outcome === "unchanged"
+                        ? "default"
+                        : "warning";
+                return (
+                  <Tooltip title={evidence?.reason}>
+                    <Tag color={color}>{t("evolution." + outcome)}</Tag>
+                  </Tooltip>
+                );
+              },
+            },
+          ]
+        : []),
       ...(isNoSet
         ? []
         : [
@@ -926,6 +997,8 @@ export default function EvaluationDetailPage() {
   }, [
     t,
     isNoSet,
+    comparison,
+    validation?.case_groups,
     activeSchemaIds,
     schemas,
     annotations,
@@ -1203,6 +1276,20 @@ export default function EvaluationDetailPage() {
                 >
                   {t("agentEvaluation.downloadReport")}
                 </Button>
+                {access.center && (
+                  <Tooltip title={!seed ? t("evolution.noSet") : undefined}>
+                    <Button
+                      type="primary"
+                      disabled={!seed}
+                      onClick={() => setLaunch(true)}
+                    >
+                      {t("evolution.launch")}
+                    </Button>
+                  </Tooltip>
+                )}
+                {launch && seed && (
+                  <StartTask seed={seed} onClose={() => setLaunch(false)} />
+                )}
               </>
             )}
           </Space>
@@ -1856,7 +1943,39 @@ export default function EvaluationDetailPage() {
             </Flex>
           )}
         </Flex>
+        {!!priority.length && (
+          <Space>
+            <Text>{t("evolution.priority", { count: priority.length })}</Text>
+            <Button type="link" onClick={() => setPriority([])}>
+              {t("evolution.clear")}
+            </Button>
+          </Space>
+        )}
         <Table
+          rowSelection={
+            access.center && seed
+              ? {
+                  preserveSelectedRowKeys: true,
+                  selectedRowKeys: priority.map(
+                    (c) => c.agent_evaluation_case_id
+                  ),
+                  getCheckboxProps: (row) => ({
+                    disabled:
+                      !row.evaluation_set_case_id ||
+                      (row.pass_status
+                        ? row.pass_status !== "fail"
+                        : caseTab !== "fail"),
+                  }),
+                  onChange: (_, rows) =>
+                    setPriority(
+                      rows.map((row) => ({
+                        agent_evaluation_case_id: row.agent_evaluation_case_id,
+                        evaluation_set_case_id: row.evaluation_set_case_id,
+                      }))
+                    ),
+                }
+              : undefined
+          }
           columns={caseCols}
           dataSource={cases}
           rowKey="agent_evaluation_case_id"

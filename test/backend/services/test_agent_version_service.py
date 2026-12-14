@@ -377,6 +377,9 @@ def mock_skills_draft():
 def test_publish_version_impl_success(monkeypatch, mock_agent_draft, mock_tools_draft, mock_relations_draft, mock_skills_draft):
     """Test successfully publishing a version"""
     mock_agent_draft["enable_protocol_repair_retry"] = False
+    mock_tools_draft[0].update(description_override="currency",
+                               parameter_description_overrides={"unit": "cents"}, params={"top_k": 6})
+    mock_tools_draft[1].update(description_override=None, parameter_description_overrides=None)
     # Mock query_agent_draft
     mock_query_draft = MagicMock(return_value=(mock_agent_draft, mock_tools_draft, mock_relations_draft))
     monkeypatch.setattr(agent_version_service_module, "query_agent_draft", mock_query_draft)
@@ -434,6 +437,11 @@ def test_publish_version_impl_success(monkeypatch, mock_agent_draft, mock_tools_
     tool_snapshot_1 = mock_insert_tool.call_args_list[1][0][0]
     assert tool_snapshot_0["updated_by"] == "user1"
     assert tool_snapshot_1["updated_by"] == "user1"
+    assert tool_snapshot_0["description_override"] == "currency"
+    assert tool_snapshot_0["parameter_description_overrides"] == {"unit": "cents"}
+    assert tool_snapshot_0["params"]["top_k"] == 6
+    assert tool_snapshot_1["description_override"] is None
+    assert tool_snapshot_1["parameter_description_overrides"] is None
 
     assert relation_snapshot["updated_by"] == "user1"
 

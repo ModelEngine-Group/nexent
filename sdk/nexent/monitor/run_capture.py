@@ -56,7 +56,7 @@ def _configuration(value, availability, path='effective_config'):
 
 
 def capture_run_input(manager, span, *, query, agent_config, model_configs, history=None,
-                      context_items=None, attachments=None, app_version=None):
+                      context_items=None, attachments=None, app_version=None, core_type='smolagents'):
     """Keep the user query separate from authorized execution snapshots."""
     if not local_capture_enabled(manager) or span is None:
         return
@@ -74,12 +74,13 @@ def capture_run_input(manager, span, *, query, agent_config, model_configs, hist
             'nexent.local.nexent.run.snapshot': safe_local_content(body),
             'nexent.config_fingerprint_version': 1,
             'nexent.config_fingerprint': hashlib.sha256(canonical.encode()).hexdigest(),
-            'nexent.core_type': 'smolagents',
+            'nexent.core_type': core_type,
             'nexent.core_adapter_version': 1,
             'nexent.trajectory.schema_version': 1,
             'nexent.availability.connection': 'redacted',
         }
-        for package, field in (('nexent', 'sdk_version'), ('smolagents', 'core_version')):
+        core_package = 'openjiuwen' if core_type == 'jiuwen' else 'smolagents'
+        for package, field in (('nexent', 'sdk_version'), (core_package, 'core_version')):
             try:
                 attributes[f'nexent.{field}'] = version(package)
             except PackageNotFoundError:

@@ -82,6 +82,7 @@ import { resolveRestoredWorkbench } from "./conversationRestore";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { Nl2AgentFlowProvider, useNl2AgentFlow } from "@/contexts/nl2AgentFlow";
 import { useTranslation } from "react-i18next";
+import { WorkbenchRefresh } from "@/hooks/evolution/useEvolution";
 import type {
   ConversationKnowledgeScope,
   KnowledgeCapabilities,
@@ -814,6 +815,20 @@ const HomeContent: FC = () => {
     [t]
   );
 
+  const refreshWorkbench = useCallback(async (conversationId: number) => {
+    const current = await conversationDetails.refresh(String(conversationId));
+    if (Number(activeConversationIdRef.current) !== conversationId) return;
+    if (current.workbench_config) {
+      dispatchWorkbench({
+        type: "restore",
+        config: current.workbench_config,
+        version: current.workbench_config_version ?? 0,
+      });
+      setKnowledgeScope(current.workbench_config.knowledge_scope ?? null);
+      setKnowledgePreview(null);
+    }
+  }, [conversationDetails, dispatchWorkbench, setKnowledgeScope, setKnowledgePreview]);
+
   const saveWorkbenchConfig = useCallback(
     async (
       conversationId: number,
@@ -852,20 +867,9 @@ const HomeContent: FC = () => {
           error instanceof ApiError &&
           error.code === "WORKBENCH_CONFIG_VERSION_CONFLICT"
         ) {
-          const current = await conversationDetails.refresh(
-            String(conversationId)
-          );
+          await refreshWorkbench(conversationId);
           if (Number(activeConversationIdRef.current) !== conversationId)
             throw error;
-          if (current.workbench_config) {
-            dispatchWorkbench({
-              type: "restore",
-              config: current.workbench_config,
-              version: current.workbench_config_version ?? 0,
-            });
-            setKnowledgeScope(current.workbench_config.knowledge_scope ?? null);
-            setKnowledgePreview(null);
-          }
           message.warning(t("ui.localization.configurationUpdated"));
         }
         throw error;
@@ -875,8 +879,7 @@ const HomeContent: FC = () => {
       dispatchWorkbench,
       t,
       workbenchState.configVersion,
-      setKnowledgeScope,
-      setKnowledgePreview,
+      refreshWorkbench,
       conversationDetails,
     ]
   );
@@ -1066,19 +1069,8 @@ const HomeContent: FC = () => {
         activeConversationIdRef.current === activeConversationId &&
         dispatchWorkbench({ type: "set-version", version }),
       onWorkbenchConfigConflict: async (query: string) => {
-        const current = await conversationDetails.refresh(
-          String(activeConversationId)
-        );
+        await refreshWorkbench(Number(activeConversationId));
         if (activeConversationIdRef.current !== activeConversationId) return;
-        if (current.workbench_config) {
-          dispatchWorkbench({
-            type: "restore",
-            config: current.workbench_config,
-            version: current.workbench_config_version ?? 0,
-          });
-          setKnowledgeScope(current.workbench_config.knowledge_scope ?? null);
-          setKnowledgePreview(null);
-        }
         if (!runtime.thread.composer.getState().text)
           runtime.thread.composer.setText(query);
         message.warning(t("ui.localization.reloadRetainedInput"));
@@ -1198,10 +1190,8 @@ const HomeContent: FC = () => {
     workbenchState,
     effectiveWorkbenchConfig,
     dispatchWorkbench,
-    setKnowledgeScope,
-    setKnowledgePreview,
+    refreshWorkbench,
     t,
-    conversationDetails,
   ]);
 
   // Restore historical plan and chat mode from the same conversation detail
@@ -1479,7 +1469,7 @@ const HomeContent: FC = () => {
   };
 
   const content = (
-    <>
+    <WorkbenchRefresh.Provider value={refreshWorkbench}>
       <div className="shrink-0 h-full">
         <ThreadListSidebar
           collapseToFloatingButton
@@ -1714,7 +1704,7 @@ const HomeContent: FC = () => {
           />
         </div>
       </WorkbenchLoadingBoundary>
-    </>
+    </WorkbenchRefresh.Provider>
   );
 
   return (

@@ -69,6 +69,10 @@ class EvaluationSetCase(TableBase):
     tenant_id = Column(String(100), nullable=False, doc=_TENANT_ID_DOC)
     evaluation_set_id = Column(BigInteger, nullable=False, doc="Evaluation set id")
 
+    source_ref = Column(
+        JSONB, nullable=True,
+        comment="Reviewed trace reference with message and feedback revisions, execution IDs and reviewer",
+    )
     case_id = Column(String(128), doc="External case_id from JSONL (optional)")
 
     inputs = Column(JSONB, nullable=False, doc="Case inputs JSON")

@@ -1,0 +1,23 @@
+schema_version: '1.0'
+case_id: AGENT-EVOLUTION-D4-002
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: AGENT-EVOLUTION-D4-002
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Real Nexent pages, user-visible routes and HTTP payloads. A private browser context
+  owns the controlled workbench and Ops account, reply timeline and task state. No writes reach a deployment.
+  The fixture schedules delayed publication, recovered segments and a partial binding response.
+  It checks UI behavior against this interface, not deployed model output or database persistence.
+  Remove routes, cookies and client state on cleanup. Needs a configured product web URL.
+acceptance_bindings:
+  AC-019: [AGENT-EVOLUTION-D4-002]
+  AC-012: [AGENT-EVOLUTION-D4-002]
+  AC-020: [AGENT-EVOLUTION-D4-002]
+  AC-013: [AGENT-EVOLUTION-D4-002]
+  AC-014: [AGENT-EVOLUTION-D4-002]
+  AC-022: [AGENT-EVOLUTION-D4-002]

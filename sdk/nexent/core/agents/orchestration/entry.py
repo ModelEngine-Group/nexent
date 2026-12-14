@@ -210,6 +210,10 @@ def agent_run_thread(agent_run_info: AgentRunInfo):
     run_id = str(getattr(agent_run_info, "workspace_run_id", None) or uuid4())
     metadata = replace(
         current,
+        extra_metadata={
+            **(current.extra_metadata or {}),
+            "core_type": getattr(agent_run_info.agent_config, "agent_core", "smolagents"),
+        },
         monitoring_run_id=run_id,
         monitoring_root_run_id=run_id,
         monitoring_mcp_servers=getattr(agent_run_info, "monitoring_mcp_servers", None) or current.monitoring_mcp_servers,
@@ -239,7 +243,8 @@ def agent_run_thread(agent_run_info: AgentRunInfo):
                     model_configs=agent_run_info.model_config_list, history=_get_authorized_history(agent_run_info),
                     context_items=_get_authorized_context_items(agent_run_info),
                     attachments=getattr(agent_run_info, "minio_files", None),
-                    app_version=(metadata.extra_metadata or {}).get("app_version"),
+                    app_version=metadata.extra_metadata.get("app_version"),
+                    core_type=metadata.extra_metadata["core_type"],
                 )
             _agent_run_thread(agent_run_info, observation=observation)
         finally:

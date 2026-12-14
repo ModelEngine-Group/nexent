@@ -3194,3 +3194,28 @@ class TestTrialRunEvaluatorImpl:
                 service_module.trial_run_evaluator_impl("t1", "u1", 1, 2, "q", 99, [1])
             )
         eval_mock.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_evolution_requires_each_frozen_assertion_and_scores_the_same_answer():
+    from management.services.evolution.scoring import assess_case
+
+    snapshot = {
+        "primary_evaluator_id": 17, "required_evaluator_ids": [18],
+        "evaluators": [{"name": "exact", "evaluator_type": "code", "evaluator_id": 17,
+                        "code": "def evaluate(query, expected, actual, runtime_events):\n"
+                                "    return {'score': int(expected == actual), 'reason': actual}"}],
+    }
+    case = {"evaluation_set_case_id": 3, "inputs": {"query": "a"}, "label": {"answer": "b"}}
+    receipt = {"execution_id": "run", "root_answer": "c"}
+    row = await assess_case(snapshot, case, receipt, [], [], "u", "t")
+    assert row["scores"][0]["raw_score"] == 0
+    assert row["scores"][0]["reason"] == "c"
+    assert row["status"] == "INVALID" and row["quality_score"] is None
+    assert row["scores"][1]["status"] == "INVALID" and row["required_passed"] is False
+
+    snapshot["evaluators"].append(dict(snapshot["evaluators"][0], name="assertion", evaluator_id=18))
+    row = await assess_case(snapshot, case, receipt, [], [], "u", "t")
+    assert row["status"] == "VALID" and row["quality_score"] == 0
+    assert [m["evidence_ref"] for m in row["scores"]] == ["run", "run"]
+    assert row["passed"] is False and row["required_passed"] is False

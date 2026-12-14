@@ -19,6 +19,7 @@ import {
   ArchiveRestore,
   Edit
 } from "lucide-react";
+import { VersionContents } from "@/components/evolution/VersionContents";
 import { useTranslation } from "react-i18next";
 import {
   Flex,
@@ -482,6 +483,16 @@ export function VersionCardItem({
                 column={1}
                 className="[&_.ant-descriptions-item]:!pb-0"
               />
+
+              {agentVersionDetail && (
+                <Flex wrap>
+                  <VersionContents
+                    agentId={agentId}
+                    version={version.version_no}
+                    detail={agentVersionDetail}
+                  />
+                </Flex>
+              )}
 
               {/* Tools detail */}
               {agentVersionDetail?.tools && agentVersionDetail.tools.length > 0 && (

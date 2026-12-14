@@ -1,0 +1,47 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-EVOLUTION-SEARCH-20261214
+  change_type: bugfix
+  bug_id: AGENT-EVOLUTION-SEARCH-20261214
+  title: 恢复共享 AIDP 检索的演进回放和业务指令候选生成
+  description: 补全 Runtime 检索依赖，允许共享检索按原权限回放，修复 Jiuwen 对已有指令重复登记以及并发任务跨事件循环共享资源的问题。
+  observed_behavior: >-
+    普通评测在模型调用前因缺少 aidp_client.py 失败。演进预检将共享 aidp_search 误判为不可回放。
+    并发任务跨事件循环复用 Jiuwen 的回调锁和 HTTP 连接，导致诊断或规划失败。修改已有 duty.md 时，规划器给出的助手名可能使同一文件登记两次，候选校验失败并反复进入修复流程。
+  expected_behavior: >-
+    Runtime 可加载共享检索依赖，回放沿用原绑定与知识库权限。编辑已有业务指令只改正文，
+    保留唯一登记、原段名和优先级，候选仍须通过原生校验及实际复评。并发任务在同一个 SDK 事件循环中使用 Jiuwen 的共享资源。
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_boundary
+    description: 既有预检用例替换了执行快照，Runtime 用例未从部署镜像加载共享 AIDP，规划用例只给出正确的 duty 段名，未覆盖跨事件循环共用同一模型。
+  feature_contract_changed: false
+  affected_features:
+    existing: [MGMT-AGENT-EVOLUTION]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [AGENT-EVOLUTION-D3-001, AGENT-EVOLUTION-D3-002]
+    added: []
+    modified: [AGENT-EVOLUTION-D2-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - Runtime 镜像包含检索客户端，排除管理端扩展。
+      - 共享检索保留原绑定及运行时检查，未获准的子工具仍不可回放。
+      - 验证两个评测线程上的诊断和规划共享 Jiuwen 事件循环，且可同时推进。
+      - 规划器指定其他段名、优先级或省略约束时，修改已有指令均保持原注册表不变。
+    reason: 直接断言构建清单、资源准入和候选文件变更范围，避免由业务答案推断接入正确。
+    test_selectors:
+      - test/backend/deploy/test_service_image_sources.py::test_runtime_packages_aidp_search_without_management_extensions
+      - test/backend/services/test_evolution_execution.py::test_shared_aidp_replay_keeps_the_signed_binding_and_runtime_check
+      - test/backend/services/test_evolution_execution.py::test_shared_aidp_replay_still_rejects_unapproved_child_tools
+      - test/backend/services/test_evolution_jiuwen.py::test_prompt_edit_preserves_registered_section
+      - test/backend/services/test_evolution_runner.py::test_concurrent_proposals_share_jiuwen_loop
+  notes: >-
+    nexent-doc/docs/Developing/management-agent-evolution-loop/design.md 第 3 节与 task.md 检索回放专项。
+    D2-001 在隔离应用内启动并清理 Jiuwen 所需的线程管理器，保持原验收断言。D3 用例覆盖相邻功能，镜像和在线模型调用另作部署专项验证。
+    EV-R01、EV-R03、EV-R04 分别对应预检、候选实际输入与两阶段验证。
+    AIDP-RETRIEVAL 的检索策略、并行调度规则与知识库授权契约均不变。

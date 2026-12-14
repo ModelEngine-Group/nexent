@@ -883,9 +883,10 @@ async def get_version_detail_api(
     Get version detail including snapshot data
     """
     try:
-        _, tenant_id = get_current_user_id(authorization)
+        user_id, tenant_id = get_current_user_id(authorization)
         result = _get_version_detail_or_draft(
             agent_id=agent_id,
+            user_id=user_id,
             tenant_id=tenant_id,
             version_no=version_no,
         )
@@ -925,6 +926,8 @@ async def rollback_version_api(
             details={"agent_id": agent_id, "version_no": version_no},
         )
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
+    except AppException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
     except Exception as e:

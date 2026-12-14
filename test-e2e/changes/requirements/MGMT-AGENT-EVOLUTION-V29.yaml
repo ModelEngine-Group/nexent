@@ -1,0 +1,63 @@
+schema_version: '1.0'
+change:
+  change_id: MGMT-AGENT-EVOLUTION-V29
+  change_type: requirement
+  requirement_id: MGMT-AGENT-EVOLUTION-V29
+  title: Nexent 单智能体离线自演进与在线技能建议
+  description: 先选择智能体再筛选执行版本。在会话轨迹表内筛选和勾选匹配回复，可从单条或多条 Trace 核对问题和参考答案，导入评测集后预填离线任务。用户确认主评估器和优化范围后启动。保留完整诊断，默认由 Jiuwen 从实际可用项中智能选择一处，用户可显式限定范围，按冻结用例验证候选。按候选和绑定修订对照产物版本，整版晋升后单独发布。只有自动触发能新建在线任务，历史手动任务仍可继续处理。在线建议允许保存未验证草稿，在目标环境验证后确认发布或挂载。现有模块负责观察、补充用例或恢复版本。
+  feature_contract_changed: true
+  affected_features:
+    existing:
+    - CHAT-TRAJECTORY
+    added:
+    - MGMT-AGENT-EVOLUTION
+    modified: []
+    retired: []
+  affected_cases:
+    existing:
+    - CHAT-TRAJECTORY-CAPTURE-D3-001
+    added:
+    - AGENT-EVOLUTION-D2-001
+    - AGENT-EVOLUTION-D2-002
+    - AGENT-EVOLUTION-D3-001
+    - AGENT-EVOLUTION-D3-002
+    - AGENT-EVOLUTION-D3-003
+    - AGENT-EVOLUTION-D3-004
+    - AGENT-EVOLUTION-D3-005
+    - AGENT-EVOLUTION-D4-001
+    - AGENT-EVOLUTION-D4-002
+    - AGENT-EVOLUTION-D5-001
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    reason: 现有测试覆盖多调用回答拼接和会话聚合，未证明根回复选择、同一回复多条件匹配、诊断与修改分离、评分、审批及授权分支。补充前后端单元测试，接口和真实运行另行取证。
+    test_selectors:
+    - frontend/tests/component/evolution.test.tsx
+    - frontend/tests/component/evolutionInteractions.test.tsx
+    - frontend/tests/workbench/EvolutionReply.test.ts
+    - test/backend/api/test_evolution.py
+    - test/backend/services/test_evolution_access.py
+    - test/backend/services/test_evolution_decisions.py
+    - test/backend/services/test_evolution_execution.py
+    - test/backend/services/test_evolution_jiuwen.py
+    - test/backend/services/test_evolution_mutations.py
+    - test/backend/services/test_evolution_preflight.py
+    - test/backend/services/test_evolution_publication.py
+    - test/backend/services/test_evolution_runner.py
+    - test/backend/services/test_evolution_views.py
+    - test/backend/services/test_online_evolution.py
+    - test/backend/services/test_online_evolution_validation.py
+    - test/backend/services/test_reply_trace.py
+    - test/sdk/core/agents/test_agent_invocation_config.py
+    - test/sdk/core/agents/test_agent_prompt_composer.py
+    - test/sdk/core/agents/test_managed_mcp.py
+    behaviors:
+    - 核对六个对象独立选择、评估器重点切换、过程证据和任务办理入口。
+    - 核对根回答分支、历史前缀合并、附件切换及单阶段身份。普通评测原行为保持。
+    - 验证不可提升边界、评分异常与有效零分、有效目标并集、逐例阈值、父本回归与起点累计保护。
+    - 验证单角色假设完整性、授权字段差异、空候选、预算和重试。阶段来自当前尝试，只有已接受候选能更新任务的获选引用。验证多智能体同号版本隔离、切换清空、技能和工具绑定的修订分支与继承、候选整版差异、历史获选晋升、推荐与实际发布不同时的任务回链。
+    - 验证在线自动触发的授权周期、逻辑回复归并、历史手动任务兼容和旧接口统一拒绝。覆盖归因分支、正文追加、未验证草稿、目标变更后的重验。
+    - 验证作用范围、审核和发布权限、累计变更、独立草稿保护与旧绑定恢复。覆盖同一回复多条件匹配、最近版本与执行版本区分、会话分页和回复计数、跨页勾选导出、导入查重、单条或批量来源审核后预填离线任务、取消和确认启动、任务表、两处建议同步及关联跳转。
+    - 验证默认智能选择与自定义范围、三组六项可用性、预检摘要和配置单独授权。保留诊断类别，按证据为规划提供可行字段，校验单一落点与无可行方案。区分技能摘要可见和正文读取，验证两类说明的版本、绑定、语言、空值回退、Schema 结构不变及配置键的类型、范围、快照重建与恢复。
+  notes: SPEC 位于 nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md。新 Feature 的描述首段匹配已登记的智能体评估类别，主责任域 evaluation，十项新用例继承该路由。仅回归引用 CHAT-TRAJECTORY-CAPTURE-D3-001，当前基线为 blocked，不能作为通过证明。未添加重复 D1。十项新用例的脚本和执行绑定见各自用例目录。

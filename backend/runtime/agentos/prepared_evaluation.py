@@ -179,7 +179,7 @@ def _materialize_agent(
     resource, actor, workspace_path, workspace_run_id, model_aliases, used_aliases, mcp,
     *, language, sandbox_enabled, root_alias=None, publish_skill_artifacts=False, public_reference=None,
     root_only_alias=None, allow_scoped_aidp=False, native_knowledge=False, memory_conversation_id=None,
-    workbench_version=None, allow_debug_planning=False, workbench_debug_run_id=None,
+    workbench_version=None, allow_debug_planning=False, workbench_debug_run_id=None, evaluation_probe=None,
 ):
     if any((
         resource.mcp_server_refs, resource.knowledge_base_refs,
@@ -203,10 +203,11 @@ def _materialize_agent(
     ):
         raise ValueError("Unsupported prepared planning bindings")
 
+    evidence = {"evaluation_probe": evaluation_probe} if evaluation_probe is not None else {}
     local_tools, mounted_skills = materialize_skill_tools(
         resource, actor, workspace_path, publish_artifacts=publish_skill_artifacts,
         public_reference=public_reference, workbench_version=workbench_version,
-        debug_run_id=workbench_debug_run_id,
+        debug_run_id=workbench_debug_run_id, **evidence,
     )
     try:
         mounted_tools = read_workbench_derived_tools(
@@ -229,25 +230,29 @@ def _materialize_agent(
         workbench_lookup = WorkbenchDebugSkillLookup(
             run_id=workbench_debug_run_id, agent_id=resource.agent_id, agent_version=resource.version_no,
         )
+    workbench_root = resource.origin == "SYSTEM" and (
+        workbench_version is not None or workbench_debug_run_id is not None
+    )
     local_tools.update(materialize_local_tools(
         resource, actor, language, allow_scoped_aidp=allow_scoped_aidp or native_knowledge,
         require_scoped_aidp_instance=native_knowledge,
-        allow_workbench_default_aidp=workbench_version is not None or workbench_debug_run_id is not None,
-        workbench_tools=mounted_tools, workbench_lookup=workbench_lookup,
+        allow_workbench_default_aidp=workbench_root,
+        workbench_tools=mounted_tools, workbench_lookup=workbench_lookup, **evidence,
     ))
     local_tools.update(_materialize_parallel_executor(
         [binding for binding in resource.tools if binding.tool_id == "parallel_executor"],
     ))
     local_tools.update(materialize_knowledge_search(
         [binding for binding in resource.tools if binding.tool_id == "knowledge_base_search"
-         or binding.tool_id.startswith(KNOWLEDGE_TOOL_BINDING_PREFIX)], actor,
+         or binding.tool_id.startswith(KNOWLEDGE_TOOL_BINDING_PREFIX)], actor, resource=resource,
+        workbench_root=workbench_root, **evidence,
     ))
     local_tools.update(materialize_analysis_tools(
         [binding for binding in resource.tools if binding.tool_id in set(EvaluationAnalysisTool)
          or binding.tool_id.startswith(ANALYSIS_TOOL_BINDING_PREFIX)], actor,
     ))
     ordered_tools = {
-        "mcp": iter(mcp.materialize(resource, workbench_tools=mounted_tools)),
+        "mcp": iter(mcp.materialize(resource, workbench_tools=mounted_tools, **evidence)),
         "langchain": iter(materialize_langchain_tools(resource, actor, workbench_tools=mounted_tools)),
     }
     files = iter(_materialize_file_tools(
@@ -259,6 +264,10 @@ def _materialize_agent(
         else next(ordered_tools.get(binding.tool_id, files))
         for binding in resource.tools
     ]
+    from runtime.agentos.evolution import synchronize_catalog
+
+    if resource.evaluation_options:
+        synchronize_catalog(resource.evaluation_options.context_items, tools)
     options = _agent_options(resource, language, sandbox_enabled)
     legacy_root = root_alias is not None and resource.model_alias is None
     return AgentConfig(
@@ -380,6 +389,16 @@ def prepare_run_snapshot(
     )):
         raise HTTPException(status_code=422, detail={"code": "AGENTOS_RESOURCE_UNSUPPORTED"})
 
+    probe = None
+    if isinstance(payload, PreparedEvaluationRun) and payload.evolution_scope is not None:
+        from runtime.agentos.evolution import EvaluationProbe, runtime_profile
+
+        scope = payload.evolution_scope
+        if runtime_profile() != {"core": scope.expected_core, "runtime_build": scope.expected_runtime_build}:
+            raise HTTPException(status_code=409, detail={"code": "AGENTOS_RUNTIME_MISMATCH"})
+        payload = payload.model_copy(deep=True)
+        probe = EvaluationProbe(scope, payload.resource)
+        probe.language = payload.language
     workbench_version = payload.workbench_config_version if isinstance(payload, PreparedAgentRun) else None
     root_generation = payload.models.llm.root_generation
     turn_generation = payload.models.llm.turn_generation
@@ -387,6 +406,8 @@ def prepare_run_snapshot(
     workbench_debug = debug and payload.resource.origin == "SYSTEM" and (
         payload.workbench_debug is True or root_generation is not None
     )
+    if probe is not None and probe.scope.workbench_run_id:
+        workbench_debug = True
     native_run = isinstance(payload, PreparedAgentRun) or debug
     native_knowledge = native_run and payload.native_knowledge is True
     if (
@@ -407,6 +428,7 @@ def prepare_run_snapshot(
     )
     query, history, files = materialize_evaluation_input(
         payload.input, actor, payload.language, include_history_in_query=NEXENT_AGENT_CORE != "jiuwen",
+        **({"attachment_digests": probe.scope.attachment_digests} if probe else {}),
     )
     mcp = PreparedMCP(actor)
     bindings = [payload.models.llm, *payload.models.additional_llms]
@@ -446,7 +468,9 @@ def prepare_run_snapshot(
                 ) if isinstance(payload, PreparedAgentRun) else None,
                 memory_conversation_id=payload.conversation_id if isinstance(payload, PreparedAgentRun) else None,
                 workbench_version=workbench_version, allow_debug_planning=debug,
-                workbench_debug_run_id=payload.run_id if workbench_debug else None,
+                workbench_debug_run_id=(
+                    probe.scope.workbench_run_id if probe is not None else payload.run_id if workbench_debug else None
+                ), evaluation_probe=probe,
             )
             apply_agent_core_policy(agent_config, NEXENT_AGENT_CORE)
             if used_aliases != aliases:
@@ -507,6 +531,9 @@ def prepare_run_snapshot(
                     )
         if lifecycle is not None:
             info.__dict__["_runtime_run_lifecycle"] = lifecycle
+        if probe is not None:
+            probe.items_from_config(agent_config)
+            info.observer._evaluation_probe = probe
         info.context_input = build_authorized_context_input(info, historical_context)
         cleanup.pop_all()
     return info
@@ -586,6 +613,8 @@ async def execute_prepared_evaluation(
         status = "failed"
         try:
             result = await collect_observer_output(info, agent_run, runtime_thread_manager)
+            if payload.evolution_scope is not None:
+                result.receipt = info.observer._evaluation_probe.receipt(execution_id, result.events)
             status = info.attempt_outcome or "completed"
             return result
         except asyncio.CancelledError:

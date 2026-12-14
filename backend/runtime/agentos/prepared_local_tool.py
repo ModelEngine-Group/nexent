@@ -91,7 +91,7 @@ def _materialize_scoped_shared_aidp(reference, resource, actor, language, *, all
 
 def materialize_local_tools(
     resource: AgentResource, actor: ServicePrincipal, language: str, *, allow_scoped_aidp: bool = False,
-    require_scoped_aidp_instance: bool = False, allow_workbench_default_aidp: bool = False, workbench_tools=(),
+    require_scoped_aidp_instance: bool = False, allow_workbench_default_aidp: bool = False, workbench_tools=(), evaluation_probe=None,
     workbench_lookup: WorkbenchSkillLookup | WorkbenchDebugSkillLookup | None = None,
 ) -> dict[str, ToolConfig]:
     references = {}
@@ -215,5 +215,12 @@ def materialize_local_tools(
             from infrastructure.object_storage.client import minio_client
 
             tool.metadata = {"minio_client": minio_client, "user_id": actor.user_id, "tenant_id": actor.tenant_id}
+        if isinstance(reference, StoredLocalToolBinding):
+            if evaluation_probe is not None:
+                tool = evaluation_probe.bind_tool(tool, row)
+            elif row.get("description_override") or row.get("parameter_description_overrides"):
+                from runtime.agentos.evolution import overlay_tool
+
+                tool = overlay_tool(tool, row, ())
         tools[binding_id] = tool
     return tools

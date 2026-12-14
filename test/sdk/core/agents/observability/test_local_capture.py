@@ -100,3 +100,29 @@ def test_worker_input_uses_original_request_query_with_prepared_fallback(spans, 
     expected = request_query if request_query is not None else info.query
     assert captured[0]['nexent.local.input.value'] == expected
     assert root.attributes.get('input.preview', '') == expected
+
+
+@pytest.mark.parametrize('core,package', [('jiuwen', 'openjiuwen'), ('smolagents', 'smolagents')])
+def test_worker_records_selected_core_before_root_and_in_capture(spans, monkeypatch, core, package):
+    from nexent.monitor import AgentRunMetadata, agent_monitoring_context
+
+    module = importlib.import_module('nexent.core.agents.orchestration.entry')
+    monkeypatch.setattr(spans.manager._config, 'provider', 'local_file')
+    monkeypatch.setattr('nexent.monitor.run_capture.version', lambda name: f'{name}-version')
+    info = SimpleNamespace(agent_config=SimpleNamespace(agent_core=core), query='question',
+                           model_config_list=[], history=[], attempt_outcome='completed')
+    captured = []
+
+    def worker(run, **kwargs):
+        captured.append(module.get_agent_monitoring_context().extra_metadata)
+        captured.append(dict(trace.get_current_span().attributes))
+
+    monkeypatch.setattr(module, '_agent_run_thread', worker)
+    original = {'agentos_run_id': 'run1', 'app_version': 'v1'}
+    with agent_monitoring_context(AgentRunMetadata(extra_metadata=original)):
+        module.agent_run_thread(info)
+    assert captured[0] == {**original, 'core_type': core}
+    assert 'core_type' not in original
+    assert captured[1]['nexent.core_type'] == core
+    assert captured[1]['nexent.core_version'] == f'{package}-version'
+    assert captured[1]['nexent.app_version'] == 'v1'

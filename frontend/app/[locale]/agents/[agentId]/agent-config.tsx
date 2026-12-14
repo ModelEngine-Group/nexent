@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { VersionContents } from "@/components/evolution/VersionContents";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "next/navigation";
 import { App, Alert, Button, ConfigProvider, Form, Card } from "antd";
@@ -193,6 +194,7 @@ interface AgentConfigProps {
   publicationVisible?: boolean;
   onPublication?: () => void;
   published?: boolean;
+  currentVersionNo?: number;
   canManualUnlock: boolean;
   onManualUnlock: () => void;
   onToggleDebug: () => void;
@@ -210,6 +212,7 @@ export default function AgentConfig({
   publicationVisible = false,
   onPublication,
   published = false,
+  currentVersionNo,
   canManualUnlock,
   onManualUnlock,
   onToggleDebug,
@@ -707,7 +710,18 @@ export default function AgentConfig({
                         handleSectionOpenChange("skills", open)
                       }
                       containerRef={skillsSectionRef}
-                      headerActions={actions}
+                      headerActions={
+                        <>
+                          {agentId && currentVersionNo ? (
+                            <VersionContents
+                              agentId={agentId}
+                              version={currentVersionNo}
+                              tab="skill"
+                            />
+                          ) : null}
+                          {actions}
+                        </>
+                      }
                     >
                       {content}
                     </ConfigSection>
@@ -728,7 +742,18 @@ export default function AgentConfig({
                         handleSectionOpenChange("tools", open)
                       }
                       containerRef={toolsSectionRef}
-                      headerActions={actions}
+                      headerActions={
+                        <>
+                          {agentId && currentVersionNo ? (
+                            <VersionContents
+                              agentId={agentId}
+                              version={currentVersionNo}
+                              tab="tool"
+                            />
+                          ) : null}
+                          {actions}
+                        </>
+                      }
                     >
                       {content}
                     </ConfigSection>

@@ -87,7 +87,9 @@ it("Workbench bootstrap and published preview carry the authenticated identity",
   await fetchWorkbenchBootstrap();
   await previewWorkbenchAgent(8, 3);
   for (const [, options] of fetch.mock.calls)
-    expect(options.headers.Authorization).toBe("Bearer fixture");
+    expect(new Headers(options.headers).get("Authorization")).toBe(
+      "Bearer fixture"
+    );
   expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
     agent_id: 8,
     version_no: 3,

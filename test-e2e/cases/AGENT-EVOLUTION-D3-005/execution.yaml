@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: AGENT-EVOLUTION-D3-005
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_evolution_tool
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Creates a disposable postgres:15-alpine database and isolated versions for two assistants.
+  Each scenario calls a loopback OpenAI protocol model and a local read-only FastMCP server.
+  Signed AgentOS requests pass through the Runtime router and use the deployed core. Fixture
+  teardown drains threads and stops both local services before discarding database fixtures.
+acceptance_bindings:
+  AC-024:
+  - test_evolution_tool_replay

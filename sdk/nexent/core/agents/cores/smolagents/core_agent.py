@@ -1471,6 +1471,9 @@ Additional Args:
             self._emit_step_count_before_model()
 
             self.context_runtime.capture_request(input_messages, self._context_tools(), self.model)
+            probe = getattr(self, "_evaluation_probe", None)
+            if probe is not None:
+                probe.model_request(input_messages)
             chat_message: ChatMessage = self.model(
                 input_messages,
                 stop_sequences=stop_sequences,
@@ -2679,6 +2682,9 @@ Additional Args:
             if getattr(self.model, "supports_deferred_attempt_commit", False) is True:
                 model_kwargs["_defer_attempt_commit"] = True
             self.context_runtime.capture_request(messages, self._context_tools(), self.model)
+            probe = getattr(self, "_evaluation_probe", None)
+            if probe is not None:
+                probe.model_request(messages)
             chat_message = self.model(messages, **model_kwargs)
             model_output = chat_message.content or ""
         except ModelInvocationTerminalError:

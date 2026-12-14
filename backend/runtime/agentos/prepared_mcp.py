@@ -26,7 +26,7 @@ class PreparedMCP:
         self._servers = None
         self._tool_servers = {}
 
-    def materialize(self, resource, *, workbench_tools=()):
+    def materialize(self, resource, *, workbench_tools=(), evaluation_probe=None):
         bindings = [
             (binding.version, self._reference(binding)) for binding in resource.tools if binding.tool_id == "mcp"
         ]
@@ -124,7 +124,15 @@ class PreparedMCP:
             allowed = self.hosts[server_id]["allowed_tools"]
             if allowed.setdefault(origin_name, tool.class_name) != tool.class_name:
                 raise ValueError("Ambiguous MCP tool name")
-            tools.append(apply_mcp_argument_overrides(tool, binding.argument_overrides))
+            tool = apply_mcp_argument_overrides(tool, binding.argument_overrides)
+            if version == "1":
+                if evaluation_probe is not None:
+                    tool = evaluation_probe.bind_tool(tool, row)
+                elif row.get("description_override") or row.get("parameter_description_overrides"):
+                    from runtime.agentos.evolution import overlay_tool
+
+                    tool = overlay_tool(tool, row, ())
+            tools.append(tool)
         return tools
 
     @staticmethod

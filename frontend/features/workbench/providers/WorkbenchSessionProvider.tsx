@@ -4,7 +4,10 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { conversationService } from "@/services/conversationService";
-import { createConversationDetailLoader } from "@/lib/conversationDetails";
+import {
+  ConversationDetailContext,
+  createConversationDetailLoader,
+} from "@/lib/conversationDetails";
 import type { ConversationDetailLoader } from "@/types/conversation";
 import {
   removeDeletedWorkbenchPins,
@@ -253,10 +256,12 @@ export function WorkbenchSessionProvider({
     isDictationConfigured: isDictationConfigured(modelConfig?.stt),
   };
   return (
-    <AssistantRuntimeProvider runtime={runtime}>
-      <SessionContext.Provider value={value}>
-        <TooltipProvider>{children}</TooltipProvider>
-      </SessionContext.Provider>
-    </AssistantRuntimeProvider>
+    <ConversationDetailContext.Provider value={conversationDetails}>
+      <AssistantRuntimeProvider runtime={runtime}>
+        <SessionContext.Provider value={value}>
+          <TooltipProvider>{children}</TooltipProvider>
+        </SessionContext.Provider>
+      </AssistantRuntimeProvider>
+    </ConversationDetailContext.Provider>
   );
 }

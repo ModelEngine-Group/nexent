@@ -549,6 +549,7 @@ function AgentSetupContent({
                       setIsPublicationVisible(true);
                     }}
                     published={currentVersionNo > 0}
+                    currentVersionNo={currentVersionNo}
                     actionAreaRef={actionAreaRef}
                     versionAction={
                       <Tooltip
@@ -648,7 +649,10 @@ export default function AgentEditor() {
     Number.isInteger(requestedAgentId) && requestedAgentId > 0;
   const currentAgentId = useAgentStore((state) => state.currentAgentId);
   const reset = useAgentStore((state) => state.reset);
-  const [isVersionManageOpen, setIsVersionManageOpen] = useState(false);
+  const versionParams = useSearchParams();
+  const [isVersionManageOpen, setIsVersionManageOpen] = useState(
+    versionParams.get("versions") === "1"
+  );
   const isReturningRef = useRef(false);
   const { agentInfo, refetch: refetchAgentInfo } = useAgentInfo(currentAgentId);
   const { isLoading: isDraftLoading, error: draftLoadError } =

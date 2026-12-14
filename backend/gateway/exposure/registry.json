@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-733-rows",
+  "revision": "generated-751-rows",
   "routes": [
     {
       "method": "GET",
@@ -2214,6 +2214,17 @@
       ]
     },
     {
+      "method": "PATCH",
+      "path": "/api/conversations/{conversation_id}/online-evolution",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/conversation/online_evolution.py",
+      "route_id": "route-9b85456b1eb290f9",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "POST",
       "path": "/api/datamate/sync_datamate_knowledges",
       "transport": "http",
@@ -2396,6 +2407,28 @@
       "target": "management",
       "source": "backend/management/api/evaluation/evaluation_set.py",
       "route_id": "route-06f6601557965e45",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/evaluation-sets/trace-import",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "route_id": "route-fd9d794029f74ce8",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/evaluation-sets/trace-preview",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "route_id": "route-cc8112bd8226203a",
       "credential_kinds": [
         "session"
       ]
@@ -2627,6 +2660,171 @@
       "target": "management",
       "source": "backend/management/api/evaluation/evaluator.py",
       "route_id": "route-3b98a7b7d32e0e97",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/evolution/candidates/{candidate_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-781097164ed7df4b",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/evolution/candidates/{candidate_id}/approve",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-0308b524453befe6",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/evolution/candidates/{candidate_id}/publish",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-07cb569f19a09af6",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/evolution/candidates/{candidate_id}/reject",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-d48efe6d5ac77943",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/evolution/candidates/{candidate_id}/revisions",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-67723d14360824da",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/evolution/candidates/{candidate_id}/validate",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-f409035a61bd68f4",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/evolution/tasks",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-8062ddeda1b879d5",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/evolution/tasks",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-5a1424712b6f2e16",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/evolution/tasks/from-trace",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-371653903fc4b8ca",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/evolution/tasks/preview",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-5f176ba564a67a3e",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/evolution/tasks/{task_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-57eb875fbbf472ea",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/evolution/tasks/{task_id}/cancel",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-c66685638724d8a4",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/evolution/tasks/{task_id}/dismiss",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-e826aa8f0616d167",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/evolution/tasks/{task_id}/draft",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-4ad9ffdf9785f622",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/evolution/tasks/{task_id}/retry",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-ed97334cf44667dc",
       "credential_kinds": [
         "session"
       ]

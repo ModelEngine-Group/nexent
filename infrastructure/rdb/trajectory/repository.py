@@ -140,6 +140,15 @@ def detach_owner(session, user_id, old_tenant, new_tenant):
 
 class ExecutionRepository:
     @staticmethod
+    def latest_for_run(conversation_id, user_id, run_id):
+        """One segment identifies the entire reply, including any resumed execution."""
+        with get_db_session() as session:
+            return session.execute(select(Execution.trajectory_id, Execution.agent_id).where(
+                Execution.conversation_id == conversation_id, Execution.created_by == user_id,
+                Execution.source_run_id == run_id, Execution.delete_flag == "N",
+            ).order_by(Execution.turn_no.desc()).limit(1)).first()
+
+    @staticmethod
     def _owner(session, identity, *, allow_missing=False):
         session.execute(text("SET LOCAL lock_timeout = '2s'"))
         session.execute(text("SET LOCAL statement_timeout = '30000ms'"))
@@ -182,6 +191,7 @@ class ExecutionRepository:
         agent_version_no=None,
         capturing=True,
         prior_turn=0,
+        source_run_id=None,
     ):
         with get_db_session() as session:
             self._owner(session, identity)
@@ -219,6 +229,7 @@ class ExecutionRepository:
                     trajectory_id=trajectory_id,
                     conversation_id=int(identity.conversation_id),
                     turn_no=turn,
+                    source_run_id=source_run_id,
                     agent_id=int(identity.root_agent_id)
                     if identity.root_agent_id
                     else None,

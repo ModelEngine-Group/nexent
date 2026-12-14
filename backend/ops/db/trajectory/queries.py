@@ -171,9 +171,16 @@ class ExecutionCatalog:
             """
             fields = "jsonb_build_array(jsonb_build_object('id', e.trajectory_id, 'status', e.status)) AS runs"
             enrichment = ""
+        extra_ctes = ""
+        if filters.get("include_replies"):
+            from ops.db.trajectory.replies import reply_projection
+
+            extra_ctes, restriction, reply_fields = reply_projection(filters, params, CONVERSATION_SCOPE)
+            candidates = f"SELECT v.* FROM ({candidates}) v {restriction}"
+            fields += reply_fields
         # A left join preserves the total on empty pages. Both come from one PG statement.
         sql = f"""
-            WITH scope AS ({scope}),
+            WITH scope AS ({scope}), {extra_ctes}
             candidates AS MATERIALIZED ({candidates}),
             page AS MATERIALIZED (
                 SELECT c.* FROM candidates c ORDER BY {_page_order('c', sort_order, view)}
@@ -193,6 +200,11 @@ class ExecutionCatalog:
             rows = session.execute(_statement(sql), params).mappings().all()
         total = rows[0]["total"]
         items = [self._dto(dict(row), view) for row in rows if row["trajectory_id"] is not None]
+        if filters.get("include_replies"):
+            return items, total, {
+                "matched_reply_count": rows[0]["total_replies"],
+                "agent_version_options": rows[0]["agent_version_options"],
+            }
         return items, total
 
     @staticmethod
@@ -233,6 +245,9 @@ class ExecutionCatalog:
             "cleanup_reason": None,
             "_runs": row["runs"],
         }
+        if "matched_replies" in row:
+            replies = row["matched_replies"] or []
+            result.update(matched_replies=replies, matched_reply_count=len(replies))
         if view == "conversation":
             result.update(
                 round_count=row["execution_count"],

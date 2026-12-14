@@ -89,6 +89,7 @@ class AgentOperation(str, Enum):
     RUN = NAMESPACE + "v1/agent/run"
     RUN_EPHEMERAL = NAMESPACE + "v1/agent/run-ephemeral"
     APPLY_CREATOR_PROMPT = NAMESPACE + "v1/creator/apply-prompt"
+    EVALUATION_PROFILE = NAMESPACE + "v1/agent/evaluation-profile"
     EVALUATION_CASE = NAMESPACE + "v1/agent/evaluation-case"
     RESUME = NAMESPACE + "v1/agent/resume"
     ACKNOWLEDGE_PROJECTION = NAMESPACE + "v1/agent/acknowledge-projection"
@@ -522,6 +523,15 @@ class LangChainToolBinding(RunSpecModel):
 
 
 class KnowledgeSearchBinding(RunSpecModel):
+    instance_id: PositiveInt | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_binding(self, handler):
+        data = handler(self)
+        if self.instance_id is None:
+            data.pop("instance_id", None)
+        return data
+
     description: FileToolDescription
     index_names: list[str]
     allowed: list[KnowledgeSearchIndexBinding]
@@ -884,16 +894,49 @@ class PreparedAgentCreatorRun(PreparedCreatorRun):
         return data
 
 
+class EvolutionScope(RunSpecModel):
+    """Management-authorized experiment, accepted only by the evaluation operation."""
+
+    task_id: PositiveInt
+    attempt_id: PositiveInt
+    phase: str = Field(min_length=1)
+    case_id: PositiveInt
+    candidate_id: PositiveInt | None = None
+    expected_core: str
+    expected_runtime_build: str
+    asset_digest: str
+    changes: list[dict[str, JsonValue]] = Field(default_factory=list)
+    new_skill: dict[str, str] | None = None
+    attachment_digests: dict[str, str] = Field(default_factory=dict)
+    workbench_run_id: str | None = Field(default=None, pattern=RUN_ID_PATTERN)
+
+
 class PreparedEvaluationRun(AgentRunSpec):
     """Execute an authorized resource snapshot under a synthetic evaluation key."""
 
     conversation_id: Annotated[int, Field(le=0)] = 0
+    evolution_scope: EvolutionScope | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_evolution_scope(self, handler):
+        value = handler(self)
+        if self.evolution_scope is None:
+            value.pop("evolution_scope", None)
+        return value
 
 
 class EvaluationAgentResult(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     answer: str
     events: list[dict[str, JsonValue]]
+    receipt: dict[str, JsonValue] | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_receipt(self, handler):
+        value = handler(self)
+        if self.receipt is None:
+            value.pop("receipt", None)
+        return value
 
 
 class ModelOperation(str, Enum):

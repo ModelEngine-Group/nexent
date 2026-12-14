@@ -381,6 +381,13 @@ class ToolResources:
             tool_obj = self.create_builtin_tool(tool_config)
         else:
             raise ValueError(f"unsupported tool source: {source}")
+        if getattr(tool_config, "_binding_override", False) is True and source != "mcp":
+            tool_obj.description = tool_config.description
+            if tool_config.inputs:
+                tool_obj.inputs = json.loads(tool_config.inputs)
+        probe = getattr(getattr(self, "observer", None), "_evaluation_probe", None)
+        if probe is not None and source != "mcp":
+            probe.observe_tool(tool_obj, tool_config)
         mapping = getattr(self, "workspace_mapping", None)
         if mapping is not None and class_name in {
             "CreateFileTool", "ReadFileTool", "DeleteFileTool", "DownloadFromS3Tool", "UploadToS3Tool",

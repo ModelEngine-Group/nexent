@@ -44,6 +44,13 @@ vi.mock("antd", async (importOriginal) => ({
     </button>
   ),
 }));
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({
+    isAuthzReady: true,
+    user: { role: "SU" },
+    canAccessRoute: (path: string) => path === "/observability",
+  }),
+}));
 vi.mock("@/services/trajectoryService", () => ({
   trajectoryService: {
     records: vi.fn(),
@@ -225,7 +232,7 @@ describe("trajectory body default format", () => {
 describe("documented execution information", () => {
   it.each(["tool", "model"])(
     "shows the %s failure reason as text and keeps its partial output",
-    (kind) => {
+    async (kind) => {
       const reason = "**Timed out**\n<img src=invalid>";
       render(
         <TrajectoryNodeDetail
@@ -246,6 +253,15 @@ describe("documented execution information", () => {
       expect(alert).toHaveTextContent("trajectory.failureReason");
       expect(alert).toHaveTextContent("**Timed out** <img src=invalid>");
       expect(alert.querySelector("img, strong")).toBeNull();
+      if (kind === "tool") {
+        const output = screen
+          .getByRole("button", { name: "trajectory.output" })
+          .closest("section")!;
+        expect(output.querySelector("pre code")?.textContent).toBe(
+          JSON.stringify({ content: "partial output" }, null, 2)
+        );
+        await userEvent.click(within(output).getByText("trajectory.text"));
+      }
       expect(screen.getByText("partial output")).toBeVisible();
     }
   );

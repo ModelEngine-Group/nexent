@@ -247,7 +247,24 @@ it("preserves literal formulas inside code and ordinary currency", () => {
   const { container } = render(<MarkdownText />);
   expect(container.querySelector(".katex")).toBeNull();
   expect(container.textContent).toContain("$20 and $30");
+  expect(container.textContent).toContain(String.raw`$\sin\theta$ and \(x\)`);
   expect(container.textContent).toContain(String.raw`$\frac{1}{2}$ and \(x\)`);
+});
+
+it("normalizes math only outside inline code and code fences", () => {
+  fixture.part.text = [
+    "Outside \\(x\\), inside ``one ` \\(y\\)``.",
+    "",
+    "~~~text",
+    "\\[z\\]",
+    "~~~",
+    "",
+    "After \\(w\\)",
+  ].join("\n");
+  const { container } = render(<MarkdownText />);
+  expect(container.querySelectorAll(".katex")).toHaveLength(2);
+  expect(container.textContent).toContain("one ` \\(y\\)");
+  expect(container.textContent).toContain("\\[z\\]");
 });
 
 it("preserves common Markdown, citations, images and Mermaid dispatch", () => {

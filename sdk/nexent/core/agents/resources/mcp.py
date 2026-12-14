@@ -24,6 +24,7 @@ from nexent.consts.mcp_errors import (
     MCPToolTimeoutError,
 )
 from nexent.core.agents.contracts.run import AgentRunInfo
+from nexent.core.agents.resources.tool_user_context import USER_CONTEXT_FIELDS
 from nexent.core.concurrency import ManagedExecution, ManagedTaskSpec, RunCancellationScope, ThreadManager
 from nexent.monitor.mcp_fact import observe_mcp_tool_call, resolve_mcp_server_identity
 
@@ -34,6 +35,25 @@ logger = logging.getLogger("managed_mcp")
 # caller waiting on its future. The adapter drops CallToolResult.isError, so
 # the raw protocol outcome travels through this token instead.
 _tool_call_token: ContextVar[object | None] = ContextVar("mcp_tool_call_token", default=None)
+
+
+def _read_only_hints(tools):
+    return {
+        tool.name: getattr(getattr(tool, "annotations", None), "readOnlyHint", None) is True
+        for tool in tools
+    }
+
+
+async def supports_read_only_replay(server):
+    """Check annotations without invoking any business tool."""
+    from mcpadapt.core import mcptools
+
+    params = _normalize_mcp_config(server)
+    for key in ("allowed_tools", "on_tool_result", "name"):
+        params.pop(key, None)
+    async with mcptools(params, client_session_timeout_seconds=None) as (_, tools):
+        hints = _read_only_hints(tools)
+        return all(hints.get(name) for name in server["allowed_tools"])
 
 
 class ManagedMCPToolCollection:
@@ -63,6 +83,7 @@ class ManagedMCPToolCollection:
         connect_timeout_seconds: float | None = None,
         session_context_factory: Callable[..., Any] | None = None,
         tool_builder: Callable[..., Any] | None = None,
+        evaluation_probe=None,
     ):
         if tool_timeout_seconds <= 0:
             raise ValueError("MCP tool timeout must be greater than zero")
@@ -83,6 +104,7 @@ class ManagedMCPToolCollection:
         self.connect_timeout_seconds = connect_timeout_seconds
         self._session_context_factory = session_context_factory
         self._tool_builder = tool_builder
+        self._evaluation_probe = evaluation_probe
         # Normalize once so lazy routing works whether callers pass raw
         # strings/dicts or already-normalized entries; entries may carry a
         # server "name" for tool->server routing.
@@ -171,7 +193,12 @@ class ManagedMCPToolCollection:
         wire_name = self._wire_name_for(tool_config)
 
         def call_fn(arguments=None):
-            return self.call_tool(server_key, wire_name, arguments)
+            result = self.call_tool(server_key, wire_name, arguments)
+            if self._evaluation_probe is not None:
+                visible = {k: v for k, v in (arguments or {}).items() if k not in USER_CONTEXT_FIELDS}
+                settings = {k: visible[k] for k in ("top_k", "threshold") if k in visible}
+                self._evaluation_probe.record_call(tool_config, visible, result, settings)
+            return result
 
         tool = self._tool_builder(tool_config, call_fn)
         # Non-invasive binding: managed_forward resolves the monitoring
@@ -211,6 +238,8 @@ class ManagedMCPToolCollection:
             )
         )
         session, mcp_tools = connection
+        if self._evaluation_probe is not None:
+            self._live_read_only[server_key] = _read_only_hints(mcp_tools)
         return session, {mcp_tool.name for mcp_tool in mcp_tools}
 
     def _on_session_ready(self, server_key: str) -> None:
@@ -337,6 +366,10 @@ class ManagedMCPToolCollection:
             raise MCPToolNotFoundError(
                 tool=wire_name, server=str(self._servers[server_key].get("url", "unknown"))
             )
+        probe = self._evaluation_probe
+        if probe is not None and not self._live_read_only.get(server_key, {}).get(wire_name):
+            probe.blocked = True
+            raise PermissionError("Only live read-only MCP tools may be replayed")
         return await session.call_tool(wire_name, arguments)
 
     def call_tool(self, server_key: str, wire_name: str, arguments: dict | None = None) -> Any:

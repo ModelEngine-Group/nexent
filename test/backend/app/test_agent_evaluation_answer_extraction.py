@@ -169,3 +169,15 @@ async def test_collect_observer_output_skips_unparseable_chunks():
     info = Mock(observer=observer)
     result = await collect_observer_output(info, runner, thread_manager=None)
     assert result.answer == "legacy answer"
+
+
+def test_evolution_filters_subagents_before_rebuilding_the_answer():
+    from runtime.agentos.evaluation import collect_root_answer
+
+    events = [
+        _complete(accepted="right", invocation_id="child"),
+        _body("wrong"), _complete(reclassify=True),
+    ]
+    assert _collect_final_answer(events) == "right\nwrong"
+    assert collect_root_answer(events) == "wrong"
+    assert not collect_root_answer(events[:1])

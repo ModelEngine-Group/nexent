@@ -5,12 +5,19 @@ import type { ComponentProps } from "react";
 import { AssistantRuntimeProvider, useLocalRuntime } from "@assistant-ui/react";
 import { ReadableStream } from "node:stream/web";
 import { Nl2AgentFlowProvider } from "@/contexts/nl2AgentFlow";
+import {
+  SourcesPanelProvider,
+  useSourcesPanelState,
+} from "@/app/newchat/ui/sources-panel-context";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThreadMessages } from "@/app/newchat/assistant-ui/thread";
 import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
 
 const service = vi.hoisted(() => ({ runAgent: vi.fn() }));
 afterEach(() => vi.unstubAllGlobals());
+vi.mock("@/hooks/useConfig", () => ({
+  useConfig: () => ({ modelConfig: {} }),
+}));
 vi.mock("@/services/conversationService", () => ({
   conversationService: service,
 }));
@@ -58,32 +65,35 @@ function reply(payload: unknown) {
 }
 function Scenario() {
   const runtime = useLocalRuntime(remoteChatModelAdapter);
+  const panel = useSourcesPanelState();
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <Nl2AgentFlowProvider>
-        <TooltipProvider>
-          <button
-            onClick={() => {
-              runtime.thread.composer.setRunConfig(runConfig);
-              runtime.thread.append({
-                role: "user",
-                content: [{ type: "text", text: "Create an Agent" }],
-                runConfig,
-              });
-            }}
-          >
-            Start
-          </button>
-          <ThreadMessages
-            agent={
-              {
-                id: "42",
-                name: "Creator",
-                display_name: "Creator",
-              } as unknown as ComponentProps<typeof ThreadMessages>["agent"]
-            }
-          />
-        </TooltipProvider>
+        <SourcesPanelProvider value={panel}>
+          <TooltipProvider>
+            <button
+              onClick={() => {
+                runtime.thread.composer.setRunConfig(runConfig);
+                runtime.thread.append({
+                  role: "user",
+                  content: [{ type: "text", text: "Create an Agent" }],
+                  runConfig,
+                });
+              }}
+            >
+              Start
+            </button>
+            <ThreadMessages
+              agent={
+                {
+                  id: "42",
+                  name: "Creator",
+                  display_name: "Creator",
+                } as unknown as ComponentProps<typeof ThreadMessages>["agent"]
+              }
+            />
+          </TooltipProvider>
+        </SourcesPanelProvider>
       </Nl2AgentFlowProvider>
     </AssistantRuntimeProvider>
   );

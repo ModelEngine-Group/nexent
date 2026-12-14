@@ -427,6 +427,15 @@ class TrajectoryService:
             }
             for run in runs[:limit]
         ]
+        if self.execution_catalog is not None:
+            from ops.db.trajectory.replies import execution_sources
+
+            sources = execution_sources(conversation_id, row["user_id"], [
+                item["trajectory_id"] for item in items if item["availability"] in {"available", "partial"}
+            ])
+            for item in items:
+                if item["trajectory_id"] in sources:
+                    item["source"] = sources[item["trajectory_id"]]
         apply_builtin_versions(self.catalog, [row["tenant_id"]], items)
         result = {
             "snapshot_id": self.references.issue("conversation", state),

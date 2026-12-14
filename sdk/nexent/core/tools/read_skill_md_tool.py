@@ -175,6 +175,7 @@ class ReadSkillMdTool(Tool):
                 return f"Skill directory not found: {skill_name}"
 
             result_parts = []
+            guide_read = not additional_files
 
             # If no additional_files specified, read SKILL.md by default
             if not additional_files:
@@ -187,13 +188,15 @@ class ReadSkillMdTool(Tool):
                 for file_path in additional_files:
                     file_content, found = self._read_skill_file(local_path, file_path)
                     if found:
+                        if file_path == "SKILL.md":
+                            guide_read = True
                         result_parts.append(f"\n\n---\n\n## {file_path}\n\n")
                         result_parts.append(file_content)
                     else:
                         result_parts.append(f"\n\n[Warning: {file_path} not found]\n")
 
             skill_id = self.skill_id_by_name.get(skill_name)
-            if not additional_files and skill_id is not None:
+            if guide_read and skill_id is not None:
                 try:
                     from nexent.monitor.skill_usage import observe_skill_usage
                     observe_skill_usage(skill_id, skill_name, "guide_read")

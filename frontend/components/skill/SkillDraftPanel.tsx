@@ -47,6 +47,7 @@ interface SkillDraftPanelProps {
   onRetryFile?: (path: string) => void;
   isStreaming?: boolean;
   readOnly?: boolean;
+  fixedFiles?: boolean;
   repositoryLayout?: boolean;
   repositoryEditor?: boolean;
   showRepositoryGroups?: boolean;
@@ -75,6 +76,7 @@ export default function SkillDraftPanel({
   onRetryFile,
   isStreaming = false,
   readOnly = false,
+  fixedFiles = false,
   repositoryLayout = false,
   repositoryEditor = false,
   showRepositoryGroups = false,
@@ -139,7 +141,7 @@ export default function SkillDraftPanel({
     !showMarkdownPreview &&
     activeFileIsPreviewable &&
     (readOnly || isStreaming || !isEditingActiveFile);
-  const canEditFiles = !readOnly && !isStreaming;
+  const canEditFiles = !readOnly && !isStreaming && !fixedFiles;
   const expandedEditorIsPreview =
     readOnly || sourceEditorPath !== expandedEditorPath;
 
@@ -356,7 +358,7 @@ export default function SkillDraftPanel({
               </Col>
             </Row>
 
-            {!readOnly && !repositoryEditor ? (
+            {!readOnly && !repositoryEditor && !fixedFiles ? (
               <Can permission="group:read">
                 <Row gutter={16}>
                   <Col span={12}>

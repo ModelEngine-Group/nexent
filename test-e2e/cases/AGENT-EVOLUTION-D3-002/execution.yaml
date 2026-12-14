@@ -1,0 +1,31 @@
+schema_version: '1.0'
+case_id: AGENT-EVOLUTION-D3-002
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_evolution_algorithm
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >
+  Creates a loopback OpenAI protocol endpoint, a temporary harness directory and disposable
+  PostgreSQL databases. The native optimizer test drives real diagnosis, planning and edits.
+  The scoring and two-round tests isolate the generated values, use real signed AgentOS
+  invocations, compare independent reports and approve the surviving version. Object storage
+  is in memory. Context managers stop the servers, drain the runtime and remove the databases.
+acceptance_bindings:
+  AC-018:
+  - test_evolution_algorithm_native
+  AC-005:
+  - test_evolution_algorithm_thresholds
+  AC-006:
+  - test_evolution_algorithm_quality
+  AC-007:
+  - test_evolution_algorithm_comparison
+  - test_evolution_algorithm_parent
+  AC-008:
+  - test_evolution_algorithm_parent
+  AC-023:
+  - test_evolution_algorithm_native

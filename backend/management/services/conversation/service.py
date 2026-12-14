@@ -1062,7 +1062,11 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                     'message': processed_units,
                     'message_id': message_id,
                     'create_time': msg.get('create_time'),
-                    'opinion_flag': msg['opinion_flag']
+                    'opinion_flag': msg['opinion_flag'],
+                    'comment': msg.get('opinion_comment'),
+                    'reply_revision': msg.get('reply_revision', 1),
+                    'feedback_revision': msg.get('feedback_revision', 0),
+                    'source_run_id': msg.get('source_run_id'),
                 }
 
                 if isinstance(turn_metrics, dict):
@@ -1113,6 +1117,8 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
             'agent_system_key': history_data.get('agent_system_key'),
             'chat_mode': history_data.get('chat_mode') or 'execution',
             'knowledge_scope': history_data.get('knowledge_scope'),
+            'online_evolution_enabled': history_data.get('online_evolution_enabled', False),
+            'online_evolution_epoch': history_data.get('online_evolution_epoch', 0),
             'runtime_metadata': history_data.get('runtime_metadata') or {},
             'runtime_metadata_version': int(history_data.get('runtime_metadata_version') or 0),
             'workbench_config': history_data.get('workbench_config'),
@@ -1296,21 +1302,9 @@ async def generate_conversation_title_service(conversation_id: int, question: st
         raise Exception(str(e))
 
 
-def update_message_opinion_service(message_id: int, opinion: Optional[str]) -> bool:
-    """
-    Update message like/dislike status
-
-    Args:
-        message_id: Message ID
-        opinion: Opinion value ('Y' or 'N' or None)
-
-    Returns:
-        bool: Whether the update was successful
-    """
-    success = update_message_opinion(message_id, opinion)
-    if not success:
-        raise ConversationNotFoundError("Message does not exist or has been deleted")
-    return True
+def update_message_opinion_service(request, user_id: str, tenant_id: str) -> dict | None:
+    """Return a source reference only for a newly stored, analyzable rating."""
+    return update_message_opinion(request, user_id, tenant_id)
 
 
 async def get_message_id_by_index_impl(conversation_id: int, message_index: int) -> Optional[int]:

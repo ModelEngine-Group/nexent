@@ -579,6 +579,10 @@ async def finish_conversation_projection(turn, client):
         logger.warning("Deferred statistics projection run_id=%s", reference.run_id)
         return None
     await _io("prepared-turn-finished", store.close_turn, turn)
+    if source == MessageSource.CHAT:
+        from management.services.conversation.reply_wakeup import notify_run
+
+        notify_run(reference.run_id, turn.user_id, turn.tenant_id)
     return metrics
 
 

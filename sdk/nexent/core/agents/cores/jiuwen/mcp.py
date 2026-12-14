@@ -41,7 +41,7 @@ class JiuwenMCPCollection(ManagedMCPToolCollection):
 
     def __init__(self, *, observe, emit_result=None, user_context=None, observer=None, **kwargs):
         kwargs.setdefault("tool_builder", self._build_tool)
-        super().__init__(**kwargs)
+        super().__init__(evaluation_probe=getattr(observer, "_evaluation_probe", None), **kwargs)
         self.observe = observe
         self.emit_result = emit_result
         self.observer = observer
@@ -56,13 +56,10 @@ class JiuwenMCPCollection(ManagedMCPToolCollection):
         server_key = self._resolve_server_key(tool_config)
         wire_name = self._wire_name_for(tool_config)
 
-        def lazy_call(arguments=None):
-            return self.call_tool(server_key, wire_name, arguments)
-
         properties = parse_mcp_tool_inputs(tool_config)
         hidden = [name for name in USER_CONTEXT_FIELDS if name in properties]
         proxy = _ManagedNativeClient(
-            self, lazy_call, wire_name, hidden, tool_config.params,
+            self, call_fn, wire_name, hidden, tool_config.params,
             server_url=self._servers[server_key].get("url"),
         )
         card_properties = {name: spec for name, spec in properties.items() if name not in hidden}

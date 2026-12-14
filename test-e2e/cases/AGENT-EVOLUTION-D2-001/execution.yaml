@@ -1,0 +1,24 @@
+schema_version: '1.0'
+case_id: AGENT-EVOLUTION-D2-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_evolution_contract
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Each HTTP fixture owns a disposable PostgreSQL container through context_database,
+  isolated user and chat rows, in-memory object storage, an independent business reply and
+  controlled model, prepared Agent and evaluator responses. The actual task runner,
+  content digest, promotion policy, PostgreSQL transactions and task routes run unchanged.
+  No selected object can reach a deployment. Shutdown closes TestClient and the disposable database.
+  Requires local Docker plus postgres:15-alpine and the project Python dependencies.
+acceptance_bindings:
+  AC-017:
+  - test_evolution_contract_budget_freeze_retry
+  AC-022:
+  - test_evolution_contract_history_cancel
+  AC-023:
+  - test_evolution_contract_scope

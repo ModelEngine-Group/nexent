@@ -12,6 +12,11 @@ export interface ToolInstance {
   tool_id: number;
   agent_id: number;
   params: Record<string, any>;
+  visible_params?: Record<string, string | number | boolean>;
+  description?: string;
+  description_override?: string;
+  parameter_descriptions?: Record<string, string>;
+  parameter_description_overrides?: Record<string, string>;
   user_id: string;
   tenant_id: string;
   enabled: boolean;
@@ -54,7 +59,12 @@ export interface Agent {
   is_available?: boolean;
   unavailable_reasons?: string[];
   tools: ToolInstance[];
-  skills?: Array<{ skill_id: number; name?: string }>;
+  skills?: Array<{
+    skill_id: number;
+    name?: string;
+    description?: string;
+    content?: string;
+  }>;
   sub_agent_relations?: Array<{
     agent_id: number;
     agent_name?: string;
@@ -89,6 +99,7 @@ export interface FetchAgentVersionResult {
  * Agent version detail - extends Agent with version metadata
  */
 export interface AgentVersionDetail extends Agent {
+  evolution_source?: { task_id: number; candidate_id: number };
   version: AgentVersion;
 }
 

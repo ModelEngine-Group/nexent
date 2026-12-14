@@ -1,10 +1,14 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
+import processEvaluator from "@/const/process_evaluator.py?raw";
+import { StartTask } from "@/components/evolution/StartTask";
+import { useEvolutionAccess, useReviewOrigin } from "@/hooks/evolution/useEvolution";
 import { hasRole } from "@/lib/roles";
 
 import {
   useState,
   useEffect,
+  useEffectEvent,
   useRef,
   useCallback,
   type Key,
@@ -1785,8 +1789,27 @@ function EvaluatorsTab() {
                       <Text type="danger">*</Text>
                     </Text>
                     <Text className="text-xs" type="secondary">
-                      {t("agentEvaluation.evaluatorCodeHintCode")}
+                      {t("agentEvaluation.evaluatorCodeHintRuntime")}
                     </Text>
+                    <Flex gap={8} align="center">
+                      <Text type="secondary">{t("evolution.useTemplate")}</Text>
+                      {(["efficiency", "steps"] as const).map((mode) => (
+                        <Button
+                          key={mode}
+                          size="small"
+                          disabled={!!f.code.trim()}
+                          onClick={() => setF({
+                            ...f,
+                            name: f.name || t("evolution." + mode),
+                            code: processEvaluator.replace('mode = "efficiency"', 'mode = "' + mode + '"'),
+                            sMin: 0, sMax: 1, threshold: 1,
+                          })}
+                        >
+                          {t("evolution." + mode)}
+                        </Button>
+                      ))}
+                    </Flex>
+                    <Text type="secondary" className="text-xs">{t("evolution.templateHint")}</Text>
                     <Input.TextArea
                       rows={6}
                       maxLength={20000}
@@ -2156,11 +2179,24 @@ function EvaluatorsTab() {
   );
 }
 
+async function loadEvaluationSets() {
+  const response = await fetch(API_ENDPOINTS.evaluationSets.list, {
+    headers: getAuthHeaders(),
+  });
+  const data = await response.json();
+  return data.data || data.items || [];
+}
+
 function SetsTab() {
+  const access = useEvolutionAccess();
+  const router = useRouter();
+  const requestedSet = Number(useSearchParams()?.get("set"));
+  const origin = useReviewOrigin();
+  const [launch, setLaunch] = useState(false);
   const { t } = useTranslation("common");
   const { message } = App.useApp();
   const [sets, setSets] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [uploadD, setUploadD] = useState(false);
   const [genD, setGenD] = useState(false);
   const [detailD, setDetailD] = useState(false);
@@ -2278,12 +2314,7 @@ function SetsTab() {
   const [setCaseTotal, setSetCaseTotal] = useState(0);
   const SET_CASE_PAGE_SIZE = 10;
 
-  const refreshSets = () =>
-    fetch(API_ENDPOINTS.evaluationSets.list, { headers: getAuthHeaders() })
-      .then((r) => r.json())
-      .then((d) => {
-        setSets(d.data || d.items || []);
-      });
+  const refreshSets = useCallback(() => loadEvaluationSets().then(setSets), []);
 
   useEffect(() => {
     let active = true;
@@ -2303,18 +2334,13 @@ function SetsTab() {
     };
   }, []);
 
-  useEffect(() => {
-    setLoading(true);
-    refreshSets().finally(() => setLoading(false));
-  }, []);
-
   // Poll when any set is GENERATING
   useEffect(() => {
     const hasGen = sets.some((s: any) => s.generation_status === "GENERATING");
     if (!hasGen) return;
     const t = setInterval(refreshSets, 2000);
     return () => clearInterval(t);
-  }, [sets]);
+  }, [sets, refreshSets]);
 
   const loadSetCasesPage = async (setId: number, page: number, q?: string) => {
     const sq = q ?? setCaseQuery;
@@ -2335,6 +2361,19 @@ function SetsTab() {
     setSetCaseTotal(0);
     await loadSetCasesPage(s.evaluation_set_id, 1, "");
   };
+
+  const openRequestedSet = useEffectEvent((rows: typeof sets) => {
+    const item = rows.find((s) => s.evaluation_set_id === requestedSet);
+    if (item) void showDetail(item);
+  });
+  useEffect(() => {
+    loadEvaluationSets()
+      .then((rows) => {
+        setSets(rows);
+        openRequestedSet(rows);
+      })
+      .finally(() => setLoading(false));
+  }, []);
 
   const cols = [
     {
@@ -2854,6 +2893,16 @@ function SetsTab() {
       <Flex justify="space-between" align="center" style={{ marginBottom: 16 }}>
         <Text strong>{t("agentEvaluation.setsHeader")}</Text>
         <Space>
+          {access.center && origin && (
+            <Button onClick={() => router.push(origin.resume(requestedSet))}>
+              {t("evolution.returnCandidate")}
+            </Button>
+          )}
+          {access.observe && (
+            <Button onClick={() => router.push("/observability?replies=1" + (origin?.query ?? ""))}>
+              {t("evolution.importTrace")}
+            </Button>
+          )}
           <Button onClick={() => setUploadD(true)}>
             {t("agentEvaluation.uploadButton")}
           </Button>
@@ -3317,6 +3366,12 @@ function SetsTab() {
           </Flex>
         </Spin>
       </Drawer>
+      {launch && detailSet && (
+        <StartTask
+          seed={{ evaluation_set_id: detailSet.evaluation_set_id }}
+          onClose={() => setLaunch(false)}
+        />
+      )}
       <Drawer
         title={t("agentEvaluation.casesTitle", { name: detailSet?.name || "" })}
         open={detailD}
@@ -3332,6 +3387,16 @@ function SetsTab() {
         size="large"
         extra={
           <Space>
+            {access.center && origin && detailSet && (
+              <Button disabled={adding || editingCase != null} onClick={() => router.push(origin.resume(detailSet.evaluation_set_id))}>
+                {t("evolution.returnCandidate")}
+              </Button>
+            )}
+            {access.center && detailSet && (
+              <Button disabled={adding || editingCase != null} type="primary" onClick={() => setLaunch(true)}>
+                {t("evolution.launch")}
+              </Button>
+            )}
             {selKeys.length > 0 && (
               <Popconfirm
                 title={t("agentEvaluation.deleteSelectedCasesConfirm", {
@@ -3433,6 +3498,7 @@ export default function EvaluationPage() {
       <Tabs
         destroyOnHidden={false}
         size="large"
+        key={searchParams?.toString()}
         defaultActiveKey={defaultTab}
         items={[
           {

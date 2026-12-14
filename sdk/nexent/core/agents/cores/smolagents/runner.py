@@ -116,5 +116,6 @@ def _run_smolagents(agent_run_info):
         close_timeout_seconds=agent_run_info.mcp_close_timeout_seconds,
         connect_timeout_seconds=_resolve_mcp_request_timeout_seconds(agent_run_info),
         tool_builder=build_lazy_smolagents_tool,
+        evaluation_probe=getattr(agent_run_info.observer, "_evaluation_probe", None),
     ) as tool_collection:
         return _run_with_resources(agent_run_info, tool_collection)

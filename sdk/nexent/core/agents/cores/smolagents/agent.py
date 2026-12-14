@@ -624,6 +624,8 @@ class NexentAgent(AgentResources):
                 workspace_path=self.workspace_path,
             )
             agent.stop_event = self.stop_event
+            if not _managed_context:
+                agent._evaluation_probe = getattr(self.observer, "_evaluation_probe", None)
             agent._delegation_collaborators = [
                 *agent_config.worker_agents, *external_a2a_agents,
             ]

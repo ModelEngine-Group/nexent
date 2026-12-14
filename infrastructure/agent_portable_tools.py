@@ -158,6 +158,8 @@ def compile_portable_tool_records(
             paths = (override or {}).get("document_paths") or (overrides.get("knowledge_base_search") or {}).get("document_paths")
             if not prepare_knowledge_search(tool, user_id, tenant_id, paths):
                 raise ValidationError(f"Unsupported knowledge search tool configuration: {identifier}")
+            if record.get("tool_instance_id") and runtime_knowledge_tools is None:
+                tool.metadata["prepared_knowledge_search"]["instance_id"] = record["tool_instance_id"]
 
         tools.append(tool)
     return tools

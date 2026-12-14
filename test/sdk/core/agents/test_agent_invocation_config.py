@@ -168,3 +168,18 @@ def test_child_invocations_inherit_fastpath_policy_and_release_distinct_executor
         factory._close_subagent_invocations()
         factory._cleanup_sandbox()
     assert cleanup.call_count == expected_children + (0 if enabled else 1)
+
+
+def test_evaluation_request_probe_follows_root_even_after_runtime_rename(mocker):
+    observer = MessageObserver()
+    probe = observer._evaluation_probe = SimpleNamespace(resource=SimpleNamespace(name="finance", invocation_name=None))
+    factory = NexentAgent(observer=observer, model_config_list=[], stop_event=Event())
+    mocker.patch.object(factory, "create_model", return_value=Mock())
+    config = AgentConfig(
+        name="finance", display_name="财务助手", description="test", model_name="model", tools=[],
+        invocation_name="agent_12_v4",
+    )
+    root = factory.create_single_agent(config)
+    child = factory.create_single_agent(config, _managed_context=True)
+    assert root._evaluation_probe is probe
+    assert getattr(child, "_evaluation_probe", None) is None

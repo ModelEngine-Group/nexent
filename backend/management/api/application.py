@@ -67,6 +67,8 @@ from management.api.monitoring.monitoring import router as monitoring_router
 from management.api.a2a.a2a_server import router as a2a_server_router
 from management.api.knowledge_base.haotian import router as haotian_router
 from management.api.knowledge_base.ind_aidp import router as ind_aidp_router
+from management.api.evolution.tasks import router as evolution_router
+from management.api.conversation.online_evolution import router as online_evolution_router
 from management.api.evaluation.evaluation_set import router as evaluation_set_router
 from management.api.evaluation.agent_evaluation import router as agent_evaluation_router
 from management.api.evaluation.evaluator import router as evaluator_router
@@ -169,6 +171,7 @@ async def _watch_creator_execution_leases():
 async def config_lifespan(_app):
     from contracts.constants.environment import NEXENT_RECOVERY_MODE
     from management.services.conversation.creator_runtime import shutdown_creator_streams
+    from management.services.conversation.reply_wakeup import reply_lifespan
 
     # One Management manager owns ordinary and Northbound requests and recovery.
     async with northbound_lifespan(_app):
@@ -183,7 +186,7 @@ async def config_lifespan(_app):
             await validate_external_service_configuration()
             dreaming_started = True
             await start_dreaming_scheduler()
-            async with automation_lifespan():
+            async with automation_lifespan(), reply_lifespan():
                 if NEXENT_RECOVERY_MODE == "fixed_replicas":
                     lease_watcher = asyncio.create_task(_watch_creator_execution_leases())
                 yield
@@ -289,6 +292,8 @@ app.include_router(a2a_client_router)
 app.include_router(a2a_server_router)
 app.include_router(haotian_router)
 app.include_router(ind_aidp_router)
+app.include_router(evolution_router)
+app.include_router(online_evolution_router)
 app.include_router(evaluation_set_router)
 app.include_router(agent_evaluation_router)
 app.include_router(evaluator_router)

@@ -14,6 +14,12 @@ MAX_SKILL_FILES = 256
 MAX_SKILL_BYTES = 16 * 1024 * 1024
 
 
+def derived_skill_name(name: str, candidate_id: int, binding_id: int) -> str:
+    """Use the exact proposed publication name during replay and adoption."""
+    suffix = f"-e{candidate_id}-{binding_id}"
+    return name[:100-len(suffix)] + suffix
+
+
 def skill_path_segment(value: str) -> str:
     if (not value or value in {".", ".."} or value[-1] in " ." or PureWindowsPath(value).is_reserved()
             or any(char in value for char in '/\\:\x00')):

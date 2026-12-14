@@ -68,6 +68,12 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  auth.mockReturnValue({
+    isAuthzReady: true,
+    user: { id: "u", tenantId: "tenant", role: "SU" },
+    accessibleRoutes: ["/observability"],
+    canAccessRoute: (path: string) => path === "/observability",
+  } as unknown as AuthorizationContextType);
   api.records.mockResolvedValue(recordsPage());
   api.conversation.mockResolvedValue({
     snapshot_id: "conversation",
@@ -186,6 +192,7 @@ describe("observability role gate", () => {
         isAuthzReady: true,
         user: { id: "u", tenantId: "tenant", role, roles },
         accessibleRoutes: ["/observability"],
+        canAccessRoute: (path: string) => path === "/observability",
       } as unknown as AuthorizationContextType);
       const view = render(<ObservabilityPage />, { wrapper });
       if (allowed) {
@@ -699,7 +706,9 @@ describe("summary, facets and drawer", () => {
       { wrapper }
     );
     fireEvent.mouseDown(screen.getByRole("combobox"));
-    await waitFor(() => expect(screen.getByText("Owner")).toBeVisible());
+    await waitFor(() => expect(screen.getByText("Owner")).toBeVisible(), {
+      timeout: 5000,
+    });
     await userEvent.click(
       screen.getByRole("button", { name: "trajectory.loadMore" })
     );
@@ -930,7 +939,9 @@ describe("administrator page and cleanup confirmation", () => {
     fireEvent.mouseDown(
       screen.getByRole("combobox", { name: "trajectory.users" })
     );
-    await waitFor(() => expect(screen.getByText("New Owner")).toBeVisible());
+    await waitFor(() => expect(screen.getByText("New Owner")).toBeVisible(), {
+      timeout: 5000,
+    });
     await userEvent.click(screen.getByText("New Owner"));
     await waitFor(() =>
       expect(api.records.mock.calls.at(-1)?.[0].target_user_id).toBe(

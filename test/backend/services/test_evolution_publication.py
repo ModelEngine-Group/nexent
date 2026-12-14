@@ -1,0 +1,184 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Publication reads the approved cumulative changes and never edits the shared asset."""
+
+from contextlib import nullcontext
+from types import SimpleNamespace as Row
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from contracts.errors.exceptions import AppException
+from management.db.agent.version import draft_matches
+from management.services.evolution import publication as release
+
+
+def test_draft_matches_the_entire_current_version_ignoring_only_audit_and_order():
+    draft = (dict(prompt="one", current_version_no=8, version_no=0),
+             [dict(tool_instance_id=7, description_override=None), dict(tool_instance_id=9)],
+             [dict(relation_id=4, selected_agent_version_no=1)], [dict(skill_instance_id=4, skill_id=42)])
+    snapshot = (dict(prompt="one", version_no=8, update_time="new"),
+                list(reversed(draft[1])), draft[2], draft[3])
+    assert draft_matches(draft, snapshot)
+    assert not draft_matches(draft, (dict(prompt="other"), *snapshot[1:]))
+    assert not draft_matches(draft, (*snapshot[:3], [dict(skill_instance_id=4, skill_id=43)]))
+    assert not draft_matches(draft, (snapshot[0], [dict(tool_instance_id=7, description_override="edit"),
+                                                   dict(tool_instance_id=9)], *snapshot[2:]))
+    assert not draft_matches(draft, (*snapshot[:2], [], snapshot[3]))
+
+
+def test_tool_fields_only_change_the_exact_binding_and_preset():
+    row = Row(tool_id=5, tool_instance_id=2, enabled=True, params={"top_k": 2, "scope": "self"},
+              description_override=None, parameter_description_overrides={"original": "ok"})
+    tool = dict(name="query", tool_id=5, description="query", inputs=None)
+    changes = [dict(binding_id=2, tool_id=5, component="tool_description", before="query",
+                    after="currency", field_path="description"),
+               dict(binding_id=2, tool_id=5, component="tool_config", before=2, after=6, field_path="params.top_k")]
+    release.apply_tool(row, tool, changes)
+    assert row.params == {"scope": "self", "top_k": 6}
+    assert row.description_override == "currency"
+    assert row.parameter_description_overrides == {"original": "ok"}
+    assert tool["description"] == "query"
+    for patch in ({"tool_id": 9}, {"binding_id": 5}, {"before": "changed"}):
+        with pytest.raises(AppException):
+            release.apply_tool(row, tool, [{**changes[0], "before": "currency", **patch}])
+
+
+def test_workbench_mount_keeps_other_config_and_checks_source():
+    base = {"mode": "generic_chat", "skill_mounts": [
+        {"skill_id": 2, "config_values": {"unit": "fen"}}, {"skill_id": 9, "config_values": {}}]}
+    updated = release.replace_mount(base, 2, 7)
+    assert updated["skill_mounts"][0] == {"skill_id": 7, "config_values": {"unit": "fen"}}
+    assert updated["skill_mounts"][1] == base["skill_mounts"][1]
+    assert base["skill_mounts"][0]["skill_id"] == 2
+    assert release.replace_mount(base, None, 5)["skill_mounts"][-1]["skill_id"] == 5
+    with pytest.raises(AppException):
+        release.replace_mount(base, 22, 7)
+
+
+def test_only_the_approved_candidate_own_completed_full_report_is_eligible(monkeypatch):
+    task = Row(task_id=51, selected_candidate_id=9)
+    candidate = Row(candidate_id=5, attempt_id=41, validation={"full": {"report_evaluation_id": 80}})
+    identity = dict(task_id=51, candidate_id=5, attempt_id=41, phase="FULL_EVAL")
+    report = dict(status="COMPLETED", evaluator_config=dict(evolution=identity))
+    read = Mock(return_value=report)
+    monkeypatch.setattr(release, "get_agent_evaluation", read)
+    assert release.checked_report(task, candidate, "t") == 80
+    read.assert_called_once_with(80, "t")
+    for key, value in (("phase","TARGET_EVAL"), ("candidate_id",9), ("attempt_id",33), ("task_id",83)):
+        report["evaluator_config"]["evolution"] = {**identity, key:value}
+        with pytest.raises(AppException):
+            release.checked_report(task, candidate, "t")
+    read.side_effect = AppException(release.ErrorCode.COMMON_RESOURCE_NOT_FOUND)
+    with pytest.raises(AppException) as err:
+        release.checked_report(task, candidate, "t")
+    assert err.value.error_code == release.ErrorCode.AGENT_EVOLUTION_CONFLICT
+    assert err.value.details["reason"] == "validation_changed"
+
+
+def test_derives_one_new_skill_from_two_fields_preserving_scripts_and_binding(monkeypatch):
+    source = dict(name="refund", tool_ids=[2], config_schemas={"a":{}}, created_by="u", skill_id=5)
+    monkeypatch.setattr(release, "get_skill_by_id", lambda *_: source)
+    monkeypatch.setattr(release, "_can_edit_skill", lambda *_: True)
+    files = {"SKILL.md": b"---\nname: refund\ndescription: before\n---\nold", "scripts/test.py": b"test"}
+    monkeypatch.setattr(release, "capture_skill_files", lambda *_: files)
+    changes = [dict(component="skill_content", field_path="content", before="old", after="deduplicate",
+                    name="refund", skill_id=5, binding_id=7),
+               dict(component="skill_description", field_path="description", before="before", after="after",
+                    name="refund", skill_id=5, binding_id=7)]
+    data, extras = release.skill_copy(changes, 51, "u", "t")
+    assert data["name"] != source["name"]
+    assert (data["description"], data["content"]) == ("after","deduplicate")
+    assert data["config_schemas"] == source["config_schemas"] and data["tool_ids"] == [2]
+    assert extras == {"scripts/test.py": b"test"}
+    assert files["SKILL.md"].endswith(b"old")
+    changes[0]["before"] = "another revision"
+    with pytest.raises(AppException):
+        release.skill_copy(changes, 51, "u", "t")
+
+
+
+def test_version_lookup_returns_only_permitted_fields_and_actual_published_candidate(monkeypatch):
+    detail = {"tools": [dict(tool_id=3, tool_instance_id=7, params={"top_k": 4, "other": "hidden"},
+                              description_override="override")],
+              "skills": [dict(skill_id=12)]}
+    monkeypatch.setattr(release, "get_skill_by_id", lambda *_: dict(name="refund-e11-9", description="summary",
+                                                                  content="private"))
+    monkeypatch.setattr(release, "_can_edit_skill", lambda *_: False)
+    monkeypatch.setattr(release, "bound_tools", lambda _: {3: dict(tool_id=3, description="base", name="query")})
+    source = Row(task_id=51, candidate_id=11, selected_candidate_id=14)
+    lookup = Mock(return_value=source)
+    monkeypatch.setattr(release, "published_source", lookup)
+    monkeypatch.setattr(release, "authorized", lambda *_: True)
+    release.enrich_version(detail, 3, 8, "u", "t")
+    lookup.assert_called_once_with("t", 3, 8)
+    assert detail["evolution_source"] == dict(task_id=51, candidate_id=11)
+    assert detail["skills"] == [dict(skill_id=12, name="refund-e11-9", description="summary")]
+    assert detail["tools"][0]["visible_params"] == {"top_k": 4}
+    assert detail["tools"][0]["description"] == "override"
+    monkeypatch.setattr(release, "authorized", Mock(side_effect=AppException(release.ErrorCode.COMMON_RESOURCE_NOT_FOUND)))
+    hidden = {}
+    release.enrich_version(hidden, 3, 8, "other", "t")
+    assert "evolution_source" not in hidden
+
+
+def test_approval_requires_current_version_and_edit_rights(monkeypatch):
+    target = dict(kind="agent_version", agent_id=3, base_version=7)
+    edit = Mock()
+    monkeypatch.setattr(release, "require_edit", edit)
+    monkeypatch.setattr(release, "search_version_by_version_no", lambda *_: {"status": "RELEASED"})
+    monkeypatch.setattr(release, "query_current_version_no", lambda *_: 7)
+    release.check_destination(Row(), target, "u", "t")
+    edit.assert_called_once_with(3,"t","u")
+    with pytest.raises(AppException) as exc:
+        release.check_destination(Row(), {**target, "base_version": 6}, "u", "t")
+    assert exc.value.details == {"reason": "agent_version_changed"}
+    edit.side_effect = AppException(release.ErrorCode.COMMON_FORBIDDEN)
+    with pytest.raises(AppException) as exc:
+        release.check_destination(Row(), target, "u", "t")
+    assert exc.value.error_code == release.ErrorCode.COMMON_FORBIDDEN
+
+
+@pytest.mark.asyncio
+async def test_partial_release_retains_skill_and_does_not_publish_or_rebind(monkeypatch):
+    session = Mock()
+    session.begin_nested.return_value = nullcontext()
+    monkeypatch.setattr(release, "checked_report", lambda *_: 91)
+    monkeypatch.setattr(release, "_check_environment", AsyncMock())
+    monkeypatch.setattr(release, "require_unmodified_draft", lambda *_: Row(agent_id=3))
+    monkeypatch.setattr(release, "draft_bindings", lambda *_: [])
+    create = Mock(return_value=12)
+    monkeypatch.setattr(release, "_create_skill", create)
+    bind = Mock(side_effect=AppException(release.ErrorCode.AGENT_EVOLUTION_CONFLICT, details={"reason":"binding_changed"}))
+    monkeypatch.setattr(release, "_bind_agent", bind)
+    c = Row(candidate_id=11, approved_target=dict(kind="agent_version",agent_id=3,base_version=7), release_note="note")
+    edit = dict(component="new_skill", after=dict(name="refund",description="summary",content="deduplicate"))
+    result = await release.publish(session, Row(), c, [edit], "u", "t")
+    assert result["skill_id"] == 12 and result["reason"] == "binding_changed"
+    assert "agent_version_no" not in result and "published_at" not in result
+    create.assert_called_once()
+    bind.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_stale_validation_environment_stops_before_any_child_assets(monkeypatch):
+    from management.services.evolution import execution
+
+    monkeypatch.setattr(release.material, "read", lambda *_: {"cases": []})
+    current = dict(asset_digest="changed", core="x", runtime_build="a")
+    monkeypatch.setattr(execution, "freeze_execution", AsyncMock(return_value=current))
+    task = Row(kind="offline", agent_id=3, base_version=7, snapshot={**current, "dataset_ref":"set", "asset_digest":"old"})
+    with pytest.raises(AppException) as exc:
+        await release._check_environment(task, Row(approved_target={}), "u", "t")
+    assert exc.value.details == {"reason":"environment_changed"}
+
+
+def test_version_rule_rejection_is_an_invalid_publication(monkeypatch):
+    from management.services.agent import versions
+    from nexent.core.agent_names import validate_agent_name
+
+    draft = Row(agent_id=10, name="legacy-name")
+    monkeypatch.setattr(versions, "publish_version_impl", lambda **_: validate_agent_name(draft.name))
+    with pytest.raises(AppException) as exc:
+        release._bind_agent(Mock(), draft, [], {}, {}, "", "u", "t")
+    assert exc.value.error_code == release.ErrorCode.AGENT_EVOLUTION_INVALID
+    assert exc.value.details["reason"] == "invalid_agent_version"

@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Sequence, Set
 
-from sqlalchemy import and_, asc, desc, func, insert, or_, select, update
+from sqlalchemy import and_, asc, case, desc, func, insert, or_, select, update
 from sqlalchemy.orm import Session
 
 from infrastructure.system_configuration.runtime import get_config_snapshot
@@ -801,9 +801,18 @@ def update_conversation_message_content(message_id: int, content: str, user_id: 
     """
     with get_db_session() as session:
         message_id = int(message_id)
+        message = ConversationMessage
+        changed = and_(
+            message.message_role == "assistant", message.status == "completed", message.message_content != content,
+        )
         update_data = {
             "message_content": content,
             "update_time": func.current_timestamp(),
+            "reply_revision": case((changed, message.reply_revision + 1), else_=message.reply_revision),
+            "feedback_revision": case((changed, 0), else_=message.feedback_revision),
+            "opinion_flag": case((changed, None), else_=message.opinion_flag),
+            "opinion_comment": case((changed, None), else_=message.opinion_comment),
+            "source_run_id": case((changed, None), else_=message.source_run_id),
         }
         if user_id:
             update_data = add_update_tracking(update_data, user_id)
@@ -1610,43 +1619,10 @@ def soft_delete_all_conversations_by_user(user_id: str) -> int:
         return len(conv_ids)
 
 
-def update_message_opinion(message_id: int, opinion: str, user_id: Optional[str] = None) -> bool:
-    """
-    Update message like/dislike status
+def update_message_opinion(request, user_id: str, tenant_id: str) -> dict | None:
+    from management.db.conversation.reply import save_opinion
 
-    Args:
-        message_id: Message ID (integer)
-        opinion: Opinion flag, 'Y' for like, 'N' for dislike, None for no opinion
-        user_id: Reserved parameter for updated_by field
-
-    Returns:
-        bool: Whether the operation was successful
-    """
-    with get_db_session() as session:
-        # Ensure message_id is of integer type
-        message_id = int(message_id)
-
-        # Prepare update data
-        update_data = {
-            "opinion_flag": opinion,
-            # Use the database's CURRENT_TIMESTAMP function
-            "update_time": func.current_timestamp(),
-        }
-        if user_id:
-            update_data = add_update_tracking(update_data, user_id)
-
-        # Build the update statement
-        stmt = (
-            update(ConversationMessage)
-            .where(ConversationMessage.message_id == message_id, ConversationMessage.delete_flag == "N")
-            .values(update_data)
-        )
-
-        # Execute the update statement
-        result = session.execute(stmt)
-
-        # Check if any rows were affected
-        return result.rowcount > 0
+    return save_opinion(request, user_id, tenant_id)
 
 
 def get_conversation_history(conversation_id: int, user_id: Optional[str] = None) -> Optional[ConversationHistory]:
@@ -1675,6 +1651,8 @@ def get_conversation_history(conversation_id: int, user_id: Optional[str] = None
             ConversationRecord.knowledge_scope,
             ConversationRecord.runtime_metadata,
             ConversationRecord.runtime_metadata_version,
+            ConversationRecord.online_evolution_enabled,
+            ConversationRecord.online_evolution_epoch,
             _optional_conversation_column("workbench_config", None),
             _optional_conversation_column("workbench_config_version", 0),
             (func.extract("epoch", ConversationRecord.create_time) * 1000).label("create_time"),
@@ -1730,6 +1708,10 @@ def get_conversation_history(conversation_id: int, user_id: Optional[str] = None
                 ConversationMessage.status,
                 ConversationMessage.minio_files,
                 ConversationMessage.opinion_flag,
+                ConversationMessage.opinion_comment,
+                ConversationMessage.reply_revision,
+                ConversationMessage.feedback_revision,
+                ConversationMessage.source_run_id,
                 (func.extract("epoch", ConversationMessage.create_time) * 1000).label("create_time"),
                 subquery.label("units"),
             )
@@ -1790,6 +1772,8 @@ def get_conversation_history(conversation_id: int, user_id: Optional[str] = None
             "agent_id": conversation.get("agent_id"),
             "target": conversation.get("target"),
             "agent_system_key": conversation.get("agent_system_key"),
+            "online_evolution_enabled": conversation.get("online_evolution_enabled", False),
+            "online_evolution_epoch": conversation.get("online_evolution_epoch", 0),
             "chat_mode": conversation.get("chat_mode") or "execution",
             "knowledge_scope": conversation.get("knowledge_scope"),
             "runtime_metadata": strip_reserved_runtime_metadata_fields(conversation.get("runtime_metadata")),

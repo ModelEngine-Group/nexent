@@ -23,6 +23,7 @@ import {
   Building2,
   CalendarClock,
   ClipboardCheck,
+  Sparkles,
   Code,
   Database,
   Globe,
@@ -157,6 +158,13 @@ const ROUTE_CONFIG: RouteConfig[] = [
     Icon: ClipboardCheck,
     labelKey: "sidebar.agentEvaluation",
     order: 8,
+    parentKey: "/agent-dev",
+  },
+  {
+    path: "/evolution",
+    Icon: Sparkles,
+    labelKey: "sidebar.evolution",
+    order: 8.5,
     parentKey: "/agent-dev",
   },
   {

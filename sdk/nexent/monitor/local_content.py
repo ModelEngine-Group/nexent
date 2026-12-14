@@ -19,6 +19,7 @@ _CREDENTIAL_FIELDS = frozenset(
         "set_cookie",
         "api_key",
         "apikey",
+        "token",
         "access_token",
         "refresh_token",
         "secret_key",
@@ -38,7 +39,7 @@ _URL_CREDENTIAL_FIELDS = _CREDENTIAL_FIELDS | {
     "x_amz_signature", "x_amz_credential", "x_amz_security_token",
     "awsaccesskeyid", "signature", "securitytoken", "x_goog_signature",
     "x_goog_credential", "googleaccessid", "ossaccesskeyid", "x_oss_signature",
-    "x_oss_credential", "sig", "token", "auth", "key",
+    "x_oss_credential", "sig", "auth", "key",
 }
 _URL_REDACTED = "REDACTED_CREDENTIAL"
 

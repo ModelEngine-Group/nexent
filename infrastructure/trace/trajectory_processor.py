@@ -196,6 +196,9 @@ class LocalTrajectoryProcessor(SpanProcessor):
                     "nexent.trajectory.root": True,
                 }
                 core = (metadata.extra_metadata or {}).get("core_type", "smolagents")
+                workbench_version = (metadata.extra_metadata or {}).get("workbench_version")
+                if workbench_version is not None:
+                    values["nexent.workbench_version"] = workbench_version
                 source = (metadata.extra_metadata or {}).get("trajectory_source_message_id")
                 try:
                     source = business_id(source) if source is not None else None

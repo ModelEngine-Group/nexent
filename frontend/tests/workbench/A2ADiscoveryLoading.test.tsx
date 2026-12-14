@@ -140,8 +140,10 @@ describe.each(["url", "nacos"] as const)("%s discovery loading", (mode) => {
         if (failure === "unexpected rejection") reject(new Error("unexpected"));
         else resolve({ success: false, message: errorMessage });
       });
-      expect(await screen.findByText(errorMessage)).toBeTruthy();
-      expect(button.className).not.toContain("ant-btn-loading");
+      await waitFor(() => {
+        expect(screen.getByText(errorMessage)).toBeVisible();
+        expect(button).not.toHaveClass("ant-btn-loading");
+      });
       if (mode === "url")
         expect(screen.queryByText(t("a2a.discovery.discovering"))).toBeNull();
       expect(onSuccess).not.toHaveBeenCalled();
@@ -157,9 +159,11 @@ describe.each(["url", "nacos"] as const)("%s discovery loading", (mode) => {
         operation.mockResolvedValueOnce({ success: true, data: agent });
       else operation.mockResolvedValueOnce({ success: true, data: [agent] });
       fireEvent.click(button);
-      await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+      await waitFor(() => {
+        expect(onSuccess).toHaveBeenCalledTimes(1);
+        expect(button).not.toHaveClass("ant-btn-loading");
+      });
       expect(operation).toHaveBeenCalledTimes(2);
-      expect(button.className).not.toContain("ant-btn-loading");
     }
   );
 });

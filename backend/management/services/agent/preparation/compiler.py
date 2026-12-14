@@ -101,6 +101,7 @@ async def create_agent_config(
     runtime_sub_agent_mounts: Optional[List[Dict[str, Any]]] = None,
     *,
     portable_evaluation: bool = False,
+    evaluation_prompt: str | None = None,
     authorized_knowledge_tools: dict | None = None,
     runtime_model_records: Optional[Dict[int, Dict[str, Any]]] = None,
     memory_query_deadline: float | None = None,
@@ -309,6 +310,11 @@ async def create_agent_config(
                     language=language,
                 )
             )
+
+    if evaluation_prompt is not None:
+        if not portable_evaluation or agent_info.get("agent_origin") == "SYSTEM":
+            raise ValueError("unsupported_prompt_owner")
+        agent_info = {**agent_info, "prompt": evaluation_prompt}
 
     # Build the system prompt from the single stored Agent instruction field
     prompt = agent_info.get("prompt", "")

@@ -1657,16 +1657,36 @@ export const conversationService = {
     throw new ApiError(data.code, data.message);
   },
 
+  async setOnlineEvolution(
+    id: number,
+    enabled: boolean,
+    expected_epoch: number
+  ): Promise<{ conversation_id: number; enabled: boolean; epoch: number }> {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.conversation.onlineEvolution(id),
+      {
+        method: "PATCH",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ enabled, expected_epoch }),
+      }
+    );
+    return response.json();
+  },
   // Like/dislike message
   async updateOpinion(params: {
     message_id: number;
     opinion: "Y" | "N" | null;
+    reply_revision?: number;
+    comment?: string | null;
   }) {
-    const response = await fetch(API_ENDPOINTS.conversation.opinion, {
-      method: "POST",
-      headers: getAuthHeaders(),
-      body: JSON.stringify(params),
-    });
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.conversation.opinion,
+      {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify(params),
+      }
+    );
     const data = await response.json();
     if (data.code === 0) {
       return true;

@@ -12,9 +12,16 @@ import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ThreadMessages } from "@/app/newchat/assistant-ui/thread";
+import {
+  SourcesPanelProvider,
+  useSourcesPanelState,
+} from "@/app/newchat/ui/sources-panel-context";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { Agent } from "@/types/agentConfig";
 
+vi.mock("@/hooks/useConfig", () => ({
+  useConfig: () => ({ modelConfig: {} }),
+}));
 vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
   useTranslation: () => ({
@@ -55,17 +62,20 @@ function Harness({ readOnly = false, shareMode = false } = {}) {
   useEffect(() => {
     runtime = localRuntime;
   }, [localRuntime]);
+  const panel = useSourcesPanelState();
   return (
     <AssistantRuntimeProvider runtime={localRuntime}>
-      <TooltipProvider>
-        <ThreadPrimitive.Root>
-          <ThreadMessages
-            agent={agent}
-            readOnly={readOnly}
-            shareMode={shareMode}
-          />
-        </ThreadPrimitive.Root>
-      </TooltipProvider>
+      <SourcesPanelProvider value={panel}>
+        <TooltipProvider>
+          <ThreadPrimitive.Root>
+            <ThreadMessages
+              agent={agent}
+              readOnly={readOnly}
+              shareMode={shareMode}
+            />
+          </ThreadPrimitive.Root>
+        </TooltipProvider>
+      </SourcesPanelProvider>
     </AssistantRuntimeProvider>
   );
 }

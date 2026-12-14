@@ -18,7 +18,7 @@ from starlette.responses import JSONResponse
 
 from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, AgentOperation, AgentRunReference, PreparedAgentRun
 from contracts.constants.environment import (
-    NEXENT_RECOVERY_MODE, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS, RUNTIME_CANCEL_POLL_INTERVAL_SECONDS,
+    APP_VERSION, NEXENT_RECOVERY_MODE, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS, RUNTIME_CANCEL_POLL_INTERVAL_SECONDS,
 )
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import (
@@ -212,7 +212,12 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
             user_id=actor.user_id, tenant_id=actor.tenant_id, conversation_id=identity.conversation_id,
             agent_id=payload.resource.agent_id, query=payload.input.trace_query, language=payload.language,
             is_debug=False, memory_enabled=bool(payload.memory_enabled), history_count=len(payload.input.history),
-            minio_files_count=len(payload.input.attachment_refs), extra_metadata={"agentos_run_id": identity.run_id},
+            minio_files_count=len(payload.input.attachment_refs), extra_metadata={
+                "agentos_run_id": identity.run_id,
+                "app_version": APP_VERSION,
+                **({"workbench_version": payload.workbench_config_version}
+                   if payload.workbench_config_version is not None else {}),
+            },
         )
         checkpoint = payload.historical_context.history_summary if payload.historical_context is not None else None
         history = ExecutionHistory(read_conversation_result=partial(

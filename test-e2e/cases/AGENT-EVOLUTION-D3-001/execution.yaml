@@ -1,0 +1,29 @@
+schema_version: '1.0'
+case_id: AGENT-EVOLUTION-D3-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_evolution_runtime
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Uses one disposable postgres:15-alpine container per scenario, with isolated Agent versions
+  and a resolved test model pointing to a loopback OpenAI protocol server. A signed HTTPX ASGI
+  transport enters the real Runtime router and deployment policy for each core. Only external
+  model output, monitoring and object storage are controlled. CSV bytes live in the private
+  pytest temporary directory. The fixture drains the managed threads, shuts down the model
+  server and disposes the database after each scenario. No external model API key is used.
+acceptance_bindings:
+  AC-001:
+  - test_evolution_runtime_matrix
+  - test_evolution_runtime_alias
+  AC-002:
+  - test_evolution_runtime_files
+  AC-003:
+  - test_evolution_runtime_delegation
+  AC-004:
+  - test_evolution_runtime_matrix
+  AC-016:
+  - test_evolution_runtime_matrix

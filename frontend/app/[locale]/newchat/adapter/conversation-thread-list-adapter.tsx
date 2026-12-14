@@ -700,6 +700,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
                 metadata?.score_details
               ),
               type: "source",
+              id: `${messageId}:image:${restoredImages.length}`,
               sourceType: "url",
               url: imageUrl,
               title,
@@ -1359,7 +1360,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         // already-aggregated `msg.search` data instead of rebuilding it from
         // the raw SSE chunks.
         if (Array.isArray(msg.search) && msg.search.length > 0) {
-          for (const searchItem of msg.search) {
+          for (const [index, searchItem] of msg.search.entries()) {
             if (typeof searchItem === "object" && searchItem !== null) {
               const item = searchItem as Record<string, unknown>;
               const scoreDetails = item.score_details as
@@ -1378,9 +1379,16 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
                 (item.title as string | undefined) || filename || url;
               if (!url && !filename && !title) continue;
               const citeIndex = (item.cite_index as number | undefined) ?? 0;
+              // assistant-ui validates stored source IDs and document MIME types.
               content.push({
                 type: "source",
-                sourceType: item.source_type === "file" ? "document" : "url",
+                id: `${messageId}:source:${index}`,
+                ...(item.source_type === "file"
+                  ? {
+                      sourceType: "document",
+                      mediaType: item.mime_type || "application/octet-stream",
+                    }
+                  : { sourceType: "url" }),
                 url,
                 title,
                 text: item.text as string | undefined,
@@ -1455,6 +1463,15 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       const metadata = {
         ...(timing ? { timing } : {}),
         custom: {
+          ...(msg.role === "assistant" && msg.message_id
+            ? {
+                evolutionReply: {
+                  messageId: msg.message_id,
+                  conversationId: Number(detail.conversation_id),
+                  runId: msg.source_run_id,
+                },
+              }
+            : {}),
           ...(historicalCardAction
             ? { nl2agentCardAction: historicalCardAction }
             : {}),

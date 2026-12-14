@@ -132,6 +132,8 @@ class ToolInstance(TableBase):
     tool_id = Column(Integer, doc="Tenant tool ID")
     agent_id = Column(Integer, doc="Agent ID")
     params = Column(JSON, doc="Parameter configuration")
+    description_override = Column(Text, comment="Version-specific model-facing tool description")
+    parameter_description_overrides = Column(JSON, comment="Binding input paths to model-facing descriptions")
     user_id = Column(String(100), doc="User ID")
     tenant_id = Column(String(100), doc="Tenant ID")
     enabled = Column(Boolean, doc="Enabled")
@@ -146,6 +148,7 @@ def read_bound_mcp_tools(agent_id: int, version_no: int, tenant_id: str, names: 
     with get_db_session() as session:
         rows = session.execute(select(
             instance.tool_instance_id, instance.params.label("instance_params"), tool.name, tool.class_name,
+            instance.description_override, instance.parameter_description_overrides, tool.tool_id,
             tool.usage, tool.origin_name, tool.params, tool.description, tool.inputs, tool.output_type,
         ).join(instance, instance.tool_id == tool.tool_id).where(
             instance.agent_id == agent_id, instance.version_no == version_no, instance.tenant_id == tenant_id,

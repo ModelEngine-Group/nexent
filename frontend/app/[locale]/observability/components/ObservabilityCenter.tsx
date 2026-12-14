@@ -1,6 +1,8 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { useState } from "react";
+import { ReplyFilters, useReplySelection } from "./ReplySelection";
+import type { Source } from "@/types/evolution";
 import Link from "next/link";
 import {
   DatePicker,
@@ -60,7 +62,20 @@ export function ObservabilityCenter({ user }: { user: User }) {
   const isSuperAdmin = hasRole(user, "SU");
   const initial = (): TrajectoryFilters =>
     isSuperAdmin ? {} : { tenant_id: user.tenantId };
-  const [filters, setFilters] = useState<TrajectoryFilters>(initial);
+  const params = new URLSearchParams(window.location.search);
+  const [filters, setFilters] = useState<TrajectoryFilters>(() => {
+    const agent_id = params.get("agent_id");
+    const version = params.get("agent_version_no");
+    const conversation_id = params.get("conversation_id");
+    return {
+      ...initial(),
+      agent_id: agent_id ?? undefined,
+      agent_version_no: agent_id && version ? Number(version) : undefined,
+      conversation_id: conversation_id ?? undefined,
+    };
+  });
+  const [reply, setReply] = useState<Source>();
+  const [expanded, setExpanded] = useState<string[] | undefined>();
   const [directoryLabels, setDirectoryLabels] = useState<
     Partial<Record<DirectoryField, string>>
   >({});
@@ -74,15 +89,37 @@ export function ObservabilityCenter({ user }: { user: User }) {
   const [scheduling, setScheduling] = useState(false);
   const scope = JSON.stringify([user.id, user.tenantId, effectiveRoles(user)]);
   const select = (row: TrajectoryRecord | null) => {
+    setReply(undefined);
     setSelected(row);
   };
-  const records = useTrajectoryRecords(scope, {
+  const request: RecordsRequest = {
+    include_replies: true,
     view: "conversation",
     ...filters,
     ...paging,
     ...sorting,
-  });
+  };
+  const records = useTrajectoryRecords(scope, request);
+  const selection = useReplySelection(request, records.data);
+  const expandedKeys =
+    expanded ??
+    (params.get("replies") === "1"
+      ? (records.data?.items || [])
+          .filter((r) => r.matched_replies?.length)
+          .slice(0, 2)
+          .map(recordKey)
+      : []);
+  const toggleExpand = (row: TrajectoryRecord) => {
+    const id = recordKey(row);
+    setExpanded(
+      expandedKeys.includes(id)
+        ? expandedKeys.filter((k) => k !== id)
+        : [...expandedKeys, id]
+    );
+  };
   const change = (next: TrajectoryFilters) => {
+    setExpanded([]);
+    selection.clear();
     setFilters(next);
     setPaging((value) => ({ ...value, page: 1 }));
     select(null);
@@ -207,6 +244,18 @@ export function ObservabilityCenter({ user }: { user: User }) {
           <span>
             {formatMetric(row.round_count, 0)} {t("trajectory.roundUnit")}
           </span>
+          {!!row.matched_replies?.length && (
+            <button
+              className="trajectory-link"
+              aria-expanded={expandedKeys.includes(recordKey(row))}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                toggleExpand(row);
+              }}
+            >
+              {t("evolution.matches", { count: row.matched_replies.length })}
+            </button>
+          )}
         </div>
       ),
     },
@@ -503,12 +552,26 @@ export function ObservabilityCenter({ user }: { user: User }) {
             }}
           />
         </label>
+        <ReplyFilters
+          value={filters}
+          versions={records.data?.agent_version_options ?? []}
+          change={change}
+        />
         <Button onClick={clear}>{t("trajectory.clear")}</Button>
       </section>
       <div className="trajectory-active-filters">
         {Object.entries(filters)
           .filter(
-            ([key, value]) => !!value && !(!isSuperAdmin && key === "tenant_id")
+            ([key, value]) =>
+              !!value &&
+              ![
+                "agent_version_no",
+                "opinion",
+                "has_comment",
+                "reply_started_from",
+                "reply_started_to",
+              ].includes(key) &&
+              !(!isSuperAdmin && key === "tenant_id")
           )
           .map(([key, value]) => (
             <Tag
@@ -554,7 +617,7 @@ export function ObservabilityCenter({ user }: { user: User }) {
         <div
           role="toolbar"
           aria-label={t("trajectory.recordList")}
-          className="mb-3 flex flex-wrap items-center justify-between gap-3"
+          className="mb-3 flex flex-wrap items-center gap-3"
         >
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-medium">
@@ -566,20 +629,33 @@ export function ObservabilityCenter({ user }: { user: User }) {
               </span>
             )}
           </div>
-          <Button
-            icon={<RefreshCw size={14} />}
-            loading={records.isFetching}
-            disabled={records.isFetching}
-            onClick={refresh}
-          >
-            {t("trajectory.refreshData")}
-          </Button>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            {selection.toolbar}
+            <Button
+              icon={<RefreshCw size={14} />}
+              loading={records.isFetching}
+              disabled={records.isFetching}
+              onClick={refresh}
+            >
+              {t("trajectory.refreshData")}
+            </Button>
+          </div>
         </div>
         <Table<TrajectoryRecord>
           className="trajectory-table [&_.ant-table-tbody>tr.ant-table-measure-row>td]:!h-0 [&_.ant-table-tbody>tr.ant-table-measure-row>td]:!border-0"
           size="middle"
           rowKey={recordKey}
-          columns={columns}
+          columns={[selection.column, ...columns]}
+          expandable={{
+            expandedRowKeys: expandedKeys,
+            showExpandColumn: false,
+            rowExpandable: (r) => !!r.matched_replies?.length,
+            expandedRowRender: (row) =>
+              selection.renderRows(row, (source) => {
+                setReply(source);
+                setSelected(row);
+              }),
+          }}
           dataSource={records.data?.items ?? []}
           loading={records.isFetching}
           pagination={false}
@@ -633,6 +709,7 @@ export function ObservabilityCenter({ user }: { user: User }) {
       </section>
       {selected && (
         <TrajectoryDrawer
+          focusSource={reply}
           key={recordKey(selected)}
           row={selected}
           onReset={refresh}

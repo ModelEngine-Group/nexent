@@ -32,7 +32,9 @@ if TYPE_CHECKING:
     from management.services.agent.workbench import PreparedWorkbench
 
 
-async def prepare_evaluation_snapshot(request: EvaluationAgentRun, user_id: str, tenant_id: str):
+async def prepare_evaluation_snapshot(
+    request: EvaluationAgentRun, user_id: str, tenant_id: str, *, evaluation_prompt: str | None = None,
+):
     from management.services.agent.preparation.run import create_agent_run_info
 
     history = AgentRequest(
@@ -43,6 +45,7 @@ async def prepare_evaluation_snapshot(request: EvaluationAgentRun, user_id: str,
         tenant_id=tenant_id, user_id=user_id, allow_memory_search=False, is_debug=True,
         override_version_no=request.version_no, conversation_id=request.conversation_id,
         enable_automation_tool=False,
+        **({"evaluation_prompt": evaluation_prompt} if evaluation_prompt is not None else {}),
     )
 
 

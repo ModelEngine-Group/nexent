@@ -980,3 +980,31 @@ def test_mcp_tool_result_errors_are_tracked_per_invocation():
     assert [result.isError for result in results] == [True, False]
     terminal = [fact for fact in facts if fact["record_revision"] == 2]
     assert sorted(fact["outcome"] for fact in terminal) == ["failed", "succeeded"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hint", [None, False, True])
+async def test_evolution_rechecks_live_mcp_annotation_before_dispatch(hint):
+    from unittest.mock import AsyncMock
+
+    from nexent.core.agents.resources.mcp import _read_only_hints
+
+    server = "ledger"
+    tool = SimpleNamespace(name="lookup", annotations=SimpleNamespace(readOnlyHint=hint))
+    call = AsyncMock(return_value="record")
+    probe = SimpleNamespace(blocked=False)
+    owner = SimpleNamespace(
+        _ensure_session_coro=AsyncMock(return_value=SimpleNamespace(call_tool=call)),
+        _live_tool_names={server: {tool.name}}, _evaluation_probe=probe,
+        _live_read_only={server: _read_only_hints([tool])},
+    )
+    invoke = ManagedMCPToolCollection._ensure_and_call_coro(owner, server, tool.name, {})
+    if hint:
+        assert await invoke == "record"
+        call.assert_awaited_once_with(tool.name, {})
+        assert not probe.blocked
+    else:
+        with pytest.raises(PermissionError):
+            await invoke
+        call.assert_not_awaited()
+        assert probe.blocked

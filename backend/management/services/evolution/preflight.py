@@ -1,0 +1,188 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Resolve coverage, allowed edit surfaces and a reproducible preview without running a model."""
+
+import hashlib
+import json
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
+
+from contracts.constants.constants import MAX_EVALUATORS_PER_RUN
+
+Component = Literal[
+    "prompt",
+    "skill_description",
+    "skill_content",
+    "tool_description",
+    "tool_parameter_description",
+    "tool_config",
+]
+UNAVAILABLE = {
+    "prompt": "prompt_unavailable",
+    "skill_description": "no_bound_skill",
+    "skill_content": "no_bound_skill",
+    "tool_description": "no_bound_tool",
+    "tool_parameter_description": "no_bound_tool",
+    "tool_config": "no_tunable_parameter",
+}
+
+
+class TaskInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+
+    title: str = Field(min_length=1, max_length=100)
+    agent_id: PositiveInt
+    agent_version_no: PositiveInt
+    evaluation_set_id: PositiveInt
+    source_evaluation_id: PositiveInt | None = None
+    primary_evaluator_id: PositiveInt
+    required_evaluator_ids: list[PositiveInt] = Field(
+        default_factory=list, max_length=MAX_EVALUATORS_PER_RUN - 1
+    )
+    scope_mode: Literal["auto", "custom"] = "auto"
+    allow_tool_config: bool = False
+    components: list[Component] | None = Field(default=None, min_length=1)
+    case_ids: list[PositiveInt] | None = Field(default=None, min_length=1)
+    focus_case_ids: list[PositiveInt] = Field(default_factory=list)
+    objective: str | None = None
+    max_rounds: PositiveInt = 3
+    batch_size: PositiveInt = 5
+    max_agent_runs: PositiveInt | None = None
+
+    @model_validator(mode="after")
+    def check_sets(self):
+        if self.scope_mode == "auto":
+            if "components" in self.model_fields_set:
+                raise ValueError("automatic_scope_conflict")
+        elif not self.components or "allow_tool_config" in self.model_fields_set:
+            raise ValueError("custom_scope_conflict")
+        for values in (
+            self.components,
+            self.case_ids,
+            self.focus_case_ids,
+            [self.primary_evaluator_id, *self.required_evaluator_ids],
+        ):
+            if values and len(values) != len(set(values)):
+                raise ValueError("duplicate_selection")
+        if self.case_ids and not set(self.focus_case_ids).issubset(self.case_ids):
+            raise ValueError("focus_outside_coverage")
+        return self
+
+    def normalized(self):
+        fields = self.model_dump(exclude={"allow_tool_config" if self.components else "components"})
+        return {key: sorted(value) if isinstance(value, list) else value for key, value in fields.items()}
+
+
+class StartInput(TaskInput):
+    config_digest: str
+
+
+def digest(value) -> str:
+    data = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return "sha256:" + hashlib.sha256(data.encode()).hexdigest()
+
+
+def expand_cases(cases, ids):
+    """Include earlier turns once; unrelated single-turn rows have no session identity."""
+    selected = set(ids)
+    last = {}
+    for row in cases:
+        group = row.get("session_id")
+        if group and row["evaluation_set_case_id"] in selected:
+            last[group] = max(last.get(group, 0), row.get("turn_order") or 0)
+    return [
+        row
+        for row in cases
+        if row["evaluation_set_case_id"] in selected
+        or (row.get("session_id") in last and (row.get("turn_order") or 0) <= last[row["session_id"]])
+    ]
+
+
+def compile_plan(request: TaskInput, cases, targets, execution, reasons=()):
+    reasons = list(reasons)
+    args = request.normalized()
+    args.pop("config_digest", None)
+    available = {row["evaluation_set_case_id"] for row in cases}
+    ids = args["case_ids"] or sorted(available)
+    selected = set(ids)
+    if not selected or not selected <= available or not set(request.focus_case_ids) <= selected:
+        reasons.append("invalid_case_selection")
+    covered = expand_cases(cases, ids)
+    n = len(covered)
+    if any(
+        c.get("source_ref")
+        and (
+            not c["source_ref"].get("reviewed_by")
+            or not c["source_ref"].get("reviewed_at")
+            or not (c.get("label", {}).get("answer") or "").strip()
+        )
+        for c in covered
+    ):
+        reasons.append("unreviewed_case")
+    resource = (execution.get("prepared") or {}).get("resource", {})
+    options = resource.get("evaluation_options") or {}
+    capacity = options.get("capacity_snapshot") or {}
+    context = options.get("context_budget_snapshot") or {}
+    limit = (
+        context.get("effective_input_limit_tokens")
+        or capacity.get("max_input_tokens")
+        or context.get("input_budget")
+        or context.get("hard_input_budget_tokens")
+    )
+    run_estimate = n * (1 + 2 * request.max_rounds)
+    if request.max_agent_runs is not None and request.max_agent_runs < 2 * n + 1:
+        reasons.append("budget_insufficient")
+    requested = set(request.components or UNAVAILABLE)
+    if request.scope_mode == "auto" and not request.allow_tool_config:
+        requested.remove("tool_config")
+    options, resolved = [], []
+    targets = sorted(targets, key=lambda x: (x["component"], x.get("binding_id", 0), x["field_path"]))
+    for name, unavailable in UNAVAILABLE.items():
+        matches = [t for t in targets if t["component"] == name]
+        reason = None if matches else execution.get("unavailable", {}).get(name, unavailable)
+        option = dict(component=name, available=bool(matches), target_count=len(matches), reason=reason)
+        if name == "tool_config":
+            option["targets"] = matches
+        options.append(option)
+        if name in requested:
+            if matches:
+                resolved.append(name)
+            elif request.components:
+                reasons.append(reason)
+    if request.components and len(resolved) != len(requested):
+        resolved = []
+    elif not resolved:
+        reasons.append("no_available_component")
+    snapshot = {
+        **args,
+        **execution,
+        "case_ids": ids,
+        "available_case_count": len(available),
+        "cases": covered,
+        "resolved_components": resolved,
+        "diagnosis_fields": targets,
+        "targets": [t for t in targets if t["component"] in resolved],
+    }
+    # Prepared runtime credentials and transient handles are not part of the configuration identity.
+    fingerprint = {k: v for k, v in snapshot.items() if k not in {"prepared", "attachments"}}
+    snapshot["config_digest"] = digest(fingerprint)
+    return dict(
+        can_start=not reasons,
+        reasons=list(dict.fromkeys(reasons)),
+        source_case_count=execution.get("source_case_count"),
+        available_case_count=snapshot["available_case_count"],
+        case_count=len(ids),
+        prefix_case_ids=[
+            c["evaluation_set_case_id"] for c in covered if c["evaluation_set_case_id"] not in selected
+        ],
+        baseline_runs=n,
+        min_agent_runs=2 * n + 1,
+        run_estimate=run_estimate,
+        token_budget=limit * run_estimate if limit else None,
+        token_budget_basis="max_input_tokens_per_run",
+        component_options=options,
+        resolved_components=resolved,
+        core=execution.get("core"),
+        runtime_build=execution.get("runtime_build"),
+        config_digest=snapshot["config_digest"],
+    ), snapshot

@@ -1,0 +1,1526 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import { useState, type ReactNode } from "react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App, ConfigProvider } from "antd";
+import { vi, expect, it, beforeEach } from "vitest";
+import EvolutionPage from "@/app/evolution/page";
+import { TraceActions } from "@/app/observability/components/ReplySelection";
+import { ScopePicker, StartTask } from "@/components/evolution/StartTask";
+import { WorkbenchRefresh } from "@/hooks/evolution/useEvolution";
+import { Verification } from "@/components/evolution/Evidence";
+import { Artifacts } from "@/components/evolution/Artifacts";
+import { TaskBadge, TaskView } from "@/components/evolution/TaskView";
+import {
+  Feedback,
+  ReplyActions,
+  EvolutionConversation,
+  EvolutionSwitch,
+} from "@/components/evolution/Conversation";
+import {
+  ConversationDetailContext,
+  createConversationDetailLoader,
+} from "@/lib/conversationDetails";
+import { AgentInputs, EvaluationInputs } from "@/components/evolution/Inputs";
+import { VersionContents } from "@/components/evolution/VersionContents";
+import type { Change, StartValues, Preview, TaskRow } from "@/types/evolution";
+import type { AgentVersionDetail } from "@/services/agentVersionService";
+
+vi.mock("@assistant-ui/react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@assistant-ui/react")>()),
+  useAuiState: (select: (state: unknown) => unknown) =>
+    select({
+      message: {
+        status: { type: "complete" },
+        metadata: {
+          custom: { evolutionReply: { conversationId: 3, runId: "run-8" } },
+        },
+      },
+    }),
+}));
+
+const api = vi.hoisted(() => ({
+  tracePreview: vi.fn(),
+  traceImport: vi.fn(),
+  push: vi.fn(),
+  task: vi.fn(),
+  preview: vi.fn(),
+  start: vi.fn(),
+  candidate: vi.fn(),
+  candidateAction: vi.fn(),
+  updateOpinion: vi.fn(),
+  sets: vi.fn(),
+  agents: vi.fn(),
+  versions: vi.fn(),
+  getById: vi.fn(),
+  tasks: vi.fn(),
+  evaluators: vi.fn(),
+  cases: vi.fn(),
+  canAccessRoute: vi.fn(),
+}));
+vi.mock("@/services/evolutionService", () => ({ evolutionService: api }));
+vi.mock("@/services/evaluationService", () => ({ evaluationService: api }));
+vi.mock("@/services/conversationService", () => ({ conversationService: api }));
+vi.mock("next/link", () => ({ default: "a" }));
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ locale: "en" }),
+  useRouter: () => ({ push: api.push }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock("react-i18next", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react-i18next")>()),
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, string>) =>
+      key.startsWith("evolution.frozen") && params
+        ? [key.slice(10), params.count, params.total]
+            .filter((v) => v != null)
+            .join(" ")
+        : key.slice(10) + (params?.candidate ? " " + params.candidate : ""),
+  }),
+}));
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({
+    isAuthzReady: true,
+    canAccessRoute: api.canAccessRoute,
+    user: { id: "owner", tenantId: "t", roles: ["OPS"] },
+  }),
+}));
+
+function mount(element: ReactNode) {
+  const qc = new QueryClient();
+  return render(
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <App>
+        <QueryClientProvider client={qc}>{element}</QueryClientProvider>
+      </App>
+    </ConfigProvider>
+  );
+}
+function Scope() {
+  const [value, set] = useState<StartValues>({});
+  return (
+    <ScopePicker
+      value={value}
+      change={(v) => set({ ...value, ...v })}
+      preview={
+        {
+          component_options: [
+            {
+              component: "skill_content",
+              available: false,
+              reason: "no_bound_skill",
+            },
+          ],
+        } as Preview
+      }
+    />
+  );
+}
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const checkbox = (name: string) => screen.getByRole("checkbox", { name });
+it("selects only concrete fields and never grants presets through another field", () => {
+  mount(<Scope />);
+  fireEvent.click(checkbox("authorize"));
+  expect(checkbox("authorize")).toBeChecked();
+  fireEvent.click(screen.getByText("custom"));
+  expect(screen.getAllByRole("checkbox")).toHaveLength(6);
+  expect(screen.queryByRole("checkbox", { name: /group\./ })).toBeNull();
+  expect(checkbox("tool_config")).not.toBeChecked();
+  for (const id of [
+    "prompt",
+    "skill_description",
+    "tool_description",
+    "tool_parameter_description",
+  ]) {
+    expect(checkbox(id)).not.toBeChecked();
+    fireEvent.click(checkbox(id));
+    expect(checkbox(id)).toBeChecked();
+  }
+  expect(checkbox("tool_config")).not.toBeChecked();
+  expect(checkbox("skill_content")).toBeDisabled();
+  fireEvent.click(checkbox("tool_config"));
+  fireEvent.click(screen.getByText("auto"));
+  expect(checkbox("authorize")).not.toBeChecked();
+});
+
+const changes: Change[] = [
+  {
+    component: "prompt",
+    field_path: "agent_info.prompt",
+    before: "original",
+    after: "rule",
+  },
+  {
+    component: "tool_description",
+    binding_id: 7,
+    tool_id: 2,
+    field_path: "description",
+    before: "query",
+    after: "bad",
+  },
+  {
+    component: "tool_description",
+    binding_id: 7,
+    tool_id: 2,
+    field_path: "description",
+    before: "query",
+    after: "currency",
+  },
+  {
+    component: "skill_content",
+    binding_id: 9,
+    skill_id: 4,
+    field_path: "content",
+    before: "refund",
+    after: "deduplicate",
+  },
+];
+const attempts = changes.map(({ component, field_path, binding_id }, i) => ({
+  candidate_id: i + 11,
+  attempt_id: i + 1,
+  attempt_no: i + 1,
+  parent_id: [null, 11, 11, 13][i],
+  phase: "FULL_EVAL",
+  result: i === 1 ? "REJECTED" : "ACCEPTED",
+  candidate_status: i === 1 ? "REJECTED" : "VALIDATED",
+  component,
+  artifact_revision: {
+    kind: ["prompt", "tool", "tool", "skill"][i],
+    binding_id,
+    component,
+    field_path,
+    revision_no: i === 2 ? 2 : 1,
+    parent_revision_no: 0,
+  },
+}));
+const task = {
+  task_id: 5,
+  agent_id: 3,
+  base_version: 7,
+  title: "test",
+  kind: "offline",
+  status: "COMPLETED",
+  display_status: "pending_review",
+  actions: [],
+  candidate_count: 4,
+  selected_candidate_id: 14,
+  attempts,
+};
+beforeEach(() => {
+  api.canAccessRoute.mockReturnValue(false);
+  api.candidateAction.mockReset().mockResolvedValue({});
+  api.task.mockResolvedValue(task);
+  api.candidate.mockImplementation(async (id: number) => ({
+    candidate_id: id,
+    task_id: 5,
+    attempt_id: id - 10,
+    status: id === 12 ? "REJECTED" : "VALIDATED",
+    delta: changes[id - 11],
+    cumulative_diff: [[0], [0, 1], [0, 2], [0, 2, 3]][id - 11].map(
+      (i) => changes[i]
+    ),
+    actions: id === 12 ? [] : ["approve"],
+    content_digest: "sha",
+  }));
+});
+it.each([
+  [4, "frozenAll 4"],
+  [9, "frozenPartial 4 9"],
+  [null, "frozenCount 4"],
+] as const)(
+  "uses the frozen denominator %s on the task and comparison",
+  async (total, label) => {
+    api.task.mockResolvedValue({
+      ...task,
+      evaluation_scope: {
+        case_count: 4,
+        available_case_count: total,
+        focus_case_count: 2,
+      },
+    });
+    mount(<TaskView id={5} />);
+    const group = await screen.findByRole("group", { name: "rangeLabel" });
+    const check = (container: HTMLElement) => {
+      const scope = within(container);
+      expect(scope.getByText(label)).toBeVisible();
+      expect(scope.getByText("frozenFocus 2")).toBeVisible();
+      if (total === 9) expect(scope.getByText("frozenOutside 5")).toBeVisible();
+      else expect(scope.queryByText(/frozenOutside/)).toBeNull();
+    };
+    check(group);
+    fireEvent.click(button("artifacts"));
+    check(
+      await within(await screen.findByRole("dialog")).findByRole("group", {
+        name: "rangeLabel",
+      })
+    );
+  }
+);
+
+it("does not infer missing coverage from a historical candidate report", async () => {
+  mount(<TaskView id={5} />);
+  await screen.findByText("test");
+  expect(screen.queryByRole("group", { name: "rangeLabel" })).toBeNull();
+});
+
+const full = {
+  report_evaluation_id: 82,
+  total: 3,
+  before_passed: 2,
+  after_passed: 3,
+};
+const success = "two_stage_improvement_confirmed";
+const validation = {
+  ...full,
+  target: { report_evaluation_id: 81, total: 1, passed: 1 },
+  full,
+  reason: success,
+};
+it("renders distinct stages once in the drawer and approval dialog, with no warning on success", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  api.candidate.mockResolvedValue({
+    candidate_id: 14,
+    task_id: 5,
+    attempt_id: 4,
+    status: "VALIDATED",
+    delta: changes[3],
+    cumulative_diff: [changes[3]],
+    actions: ["approve"],
+    content_digest: "sha",
+    reason: success,
+    validation,
+  });
+  mount(<Artifacts id={5} onClose={vi.fn()} />);
+  const approve = await screen.findByText("approve C4", {}, { timeout: 6000 });
+  expect(screen.getAllByText("report #82")).toHaveLength(1);
+  expect(screen.getByText("report #81")).toBeVisible();
+  expect(screen.queryByText("validation")).toBeNull();
+  expect(screen.getAllByText(success)).toHaveLength(1);
+  expect(document.querySelector(".ant-alert-warning")).toBeNull();
+  fireEvent.click(approve);
+  const confirm = await screen.findByText("confirmApprove");
+  const modal = within(confirm.closest<HTMLElement>('[role="dialog"]')!);
+  expect(modal.getAllByText("report #82")).toHaveLength(1);
+  await waitFor(() => expect(modal.getByText("report #81")).toBeVisible());
+  expect(modal.queryByText("validation")).toBeNull();
+  expect(document.querySelector(".ant-alert-warning")).toBeNull();
+});
+
+it("keeps a single rejection warning on joint validation and still supports flat reports", () => {
+  const view = mount(
+    <Verification
+      validation={{ ...full, joint: full, reason: "joint_failed" }}
+      reason="joint_failed"
+    />
+  );
+  expect(screen.getByText("joint")).toBeVisible();
+  expect(screen.queryByText("validation")).toBeNull();
+  expect(
+    screen.getByText("joint_failed").closest(".ant-alert-warning")
+  ).toBeVisible();
+  view.unmount();
+  mount(<Verification validation={full} />);
+  expect(screen.getByText("validation")).toBeVisible();
+  expect(screen.getByText("2 → 3 / 3")).toBeVisible();
+});
+
+it("keeps a warning alongside a successful validation when there is no rejection", () => {
+  mount(
+    <Verification
+      validation={{ ...full, joint: full, reason: "joint_passed" }}
+      reason="Please confirm the exchange rate"
+    />
+  );
+  expect(
+    screen.getByText("joint_passed").closest(".ant-alert-success")
+  ).toBeVisible();
+  expect(
+    screen
+      .getByText("Please confirm the exchange rate")
+      .closest(".ant-alert-warning")
+  ).toBeVisible();
+});
+
+it("distinguishes reviewer rejection from automatic validation failure on each candidate", () => {
+  const failed = { ...validation, reason: "joint_failed" };
+  mount(
+    <>
+      <TaskBadge
+        task={
+          {
+            ...task,
+            display_status: "completed",
+            candidate_status: "REJECTED",
+            validation_summary: validation,
+          } as TaskRow
+        }
+      />
+      <TaskBadge
+        task={
+          {
+            ...task,
+            display_status: "completed",
+            candidate_status: "REJECTED",
+            validation_summary: failed,
+          } as TaskRow
+        }
+      />
+      <Verification validation={failed} candidateStatus="REJECTED" />
+      <Verification
+        validation={{ ...full, joint: full, reason: "joint_passed" }}
+        candidateStatus="REJECTED"
+      />
+    </>
+  );
+  expect(screen.getAllByText("reviewRejected")).toHaveLength(1);
+  expect(screen.getByText("completed")).toBeVisible();
+  expect(screen.getByText("reviewRejectedAfterPass")).toBeVisible();
+  expect(
+    screen.getByText("joint_failed").closest(".ant-alert-warning")
+  ).toBeVisible();
+  expect(document.querySelector(".ant-alert-success")).toBeNull();
+});
+
+it("preserves the rejected review with its reports and allows inspection of an earlier passing candidate", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  api.task.mockResolvedValue({
+    ...task,
+    display_status: "completed",
+    candidate_status: "REJECTED",
+    validation_summary: validation,
+    stop_reason: success,
+    attempts: attempts.map((a) =>
+      a.candidate_id === 14 ? { ...a, candidate_status: "REJECTED" } : a
+    ),
+  });
+  api.candidate.mockImplementation(async (id: number) => ({
+    candidate_id: id,
+    task_id: 5,
+    attempt_id: id - 10,
+    status: id === 14 ? "REJECTED" : "VALIDATED",
+    delta: changes[id - 11],
+    cumulative_diff: [changes[id - 11]],
+    actions: id === 14 ? [] : ["approve"],
+    reason: id === 14 ? "Please confirm the exchange rate" : success,
+    validation,
+  }));
+  mount(<TaskView id={5} />);
+  await screen.findByText("Please confirm the exchange rate");
+  expect(screen.getAllByText("reviewRejectedAfterPass")).toHaveLength(2);
+  expect(screen.getByText("report #82")).toBeVisible();
+  expect(screen.queryByText(success)).toBeNull();
+  fireEvent.click(screen.getByText("artifacts"));
+  const drawer = await screen.findByRole("dialog");
+  await within(drawer).findByText("Please confirm the exchange rate");
+  expect(within(drawer).getByText("reviewRejectedAfterPass")).toBeVisible();
+  expect(drawer.querySelector(".ant-alert-success")).toBeNull();
+  fireEvent.click(within(drawer).getByText("C3"));
+  await within(drawer).findByText("approve C3");
+  expect(
+    within(drawer).getByText(success).closest(".ant-alert-success")
+  ).toBeVisible();
+  expect(within(drawer).queryByText("reviewRejectedAfterPass")).toBeNull();
+});
+
+it("shows completed attempt names and links to each validation report only once", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  api.task.mockResolvedValue({
+    ...task,
+    kind: "online",
+    stop_reason: success,
+    validation_summary: validation,
+    attempts: [
+      { ...attempts[0], phase: "GENERATING", result: null },
+      { ...attempts[3], report_evaluation_id: 82 },
+    ],
+  });
+  api.candidate.mockResolvedValue({
+    candidate_id: 14,
+    reason: success,
+    cumulative_diff: [changes[3]],
+    validation,
+  });
+  mount(<TaskView id={5} />);
+  await screen.findByText("generationStage", {}, { timeout: 6000 });
+  expect(screen.queryByText("generating")).toBeNull();
+  expect(screen.getAllByText(success)).toHaveLength(1);
+  expect(screen.getAllByText("report #82")).toHaveLength(1);
+  expect(document.querySelector(".ant-alert-warning")).toBeNull();
+});
+
+const traceSources = [11, 12].map((assistant_message_id) => ({
+  conversation_id: 8,
+  assistant_message_id,
+  reply_revision: 1,
+  feedback_revision: 0,
+}));
+
+async function openTraceReview(versions: number[], action = "startOffline") {
+  const sources = traceSources.slice(0, versions.length);
+  api.canAccessRoute.mockReturnValue(true);
+  api.tracePreview.mockReset().mockResolvedValue({
+    drafts: sources.map((source, i) => ({
+      source,
+      agent_id: 3,
+      agent_version_no: versions[i],
+      inputs: { query: "query " + i },
+      answer: "incorrect response",
+      label: { answer: "" },
+    })),
+    missing: [],
+  });
+  api.traceImport.mockReset().mockResolvedValue({
+    evaluation_set_id: 15,
+    added_case_ids: versions.map((_, i) => 41 + i),
+    skipped_sources: [],
+  });
+  api.start.mockReset().mockResolvedValue({ task_id: 87 });
+  api.push.mockReset();
+  api.agents.mockResolvedValue([{ agent_id: 3, name: "Reporting" }]);
+  api.versions.mockResolvedValue([{ version_no: 7, status: "PUBLISHED" }]);
+  api.sets.mockResolvedValue([
+    { evaluation_set_id: 15, name: "Trace set", case_count: 3 },
+  ]);
+  api.evaluators.mockResolvedValue([
+    { evaluator_id: 4, name: "Accuracy", status: "PUBLISHED" },
+  ]);
+  mount(<TraceActions sources={sources} />);
+  fireEvent.click(button(action));
+  await screen.findByText("query 0");
+  expect(api.tracePreview).toHaveBeenCalledWith(sources, undefined);
+  fireEvent.click(screen.getByText("newSet"));
+  fireEvent.change(screen.getByPlaceholderText("newSetName"), {
+    target: { value: "Trace set" },
+  });
+  screen.getAllByRole("textbox", { name: "expected" }).forEach((box, i) => {
+    expect(box).toHaveValue("");
+    fireEvent.change(box, { target: { value: "verified " + i } });
+    fireEvent.click(screen.getAllByRole("checkbox", { name: "reviewed" })[i]);
+  });
+  expect(api.traceImport).not.toHaveBeenCalled();
+  await waitFor(
+    () =>
+      expect(
+        button(action === "convert" ? "import" : "importAndConfigure")
+      ).toBeEnabled(),
+    { timeout: 6000 }
+  );
+}
+
+it("keeps a single Trace offline, uses only reviewed answers and waits for explicit start", async () => {
+  await openTraceReview([7]);
+  api.preview.mockReset().mockResolvedValue({
+    available_case_count: 3,
+    case_count: 3,
+    run_estimate: 6,
+    resolved_components: ["prompt"],
+    component_options: [],
+    can_start: true,
+    reasons: [],
+    config_digest: "checked",
+  });
+  fireEvent.click(button("importAndConfigure"));
+  await screen.findByText("Reporting");
+  expect(screen.getByText("v7")).toBeVisible();
+  expect(api.traceImport.mock.calls[0][0].cases[0].label.answer).toBe(
+    "verified 0"
+  );
+  expect(button("start")).toBeDisabled();
+  fireEvent.change(screen.getByRole("textbox", { name: "name" }), {
+    target: { value: "Test Trace" },
+  });
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "evaluators" }));
+  fireEvent.click(
+    await screen.findByText("Accuracy", {
+      selector: ".ant-select-item-option-content",
+    })
+  );
+  await waitFor(() => expect(button("start")).toBeEnabled(), { timeout: 6000 });
+  expect(api.start).not.toHaveBeenCalled();
+  fireEvent.click(button("start"));
+  await waitFor(() => expect(api.push).toHaveBeenCalledWith("/evolution/87"));
+  const input = api.start.mock.calls[0][0];
+  expect(input).toMatchObject({
+    evaluation_set_id: 15,
+    agent_id: 3,
+    agent_version_no: 7,
+    focus_case_ids: [41],
+    primary_evaluator_id: 4,
+    scope_mode: "auto",
+    config_digest: "checked",
+  });
+  expect(input.case_ids).toBeUndefined();
+});
+
+it("leaves mixed Trace versions unselected and cancels without starting a task", async () => {
+  await openTraceReview([7, 8]);
+  expect(screen.getByText("chooseTraceTarget")).toBeVisible();
+  fireEvent.click(button("importAndConfigure"));
+  await screen.findByText("Reporting");
+  expect(api.traceImport.mock.calls[0][0].cases).toHaveLength(2);
+  expect(screen.queryByText("v7")).toBeNull();
+  expect(screen.getByText("focus")).toBeVisible();
+  fireEvent.click(button("cancel"));
+  expect(api.start).not.toHaveBeenCalled();
+  expect(api.push).not.toHaveBeenCalled();
+});
+
+it("does not open a full-set task if the import skipped all replies", async () => {
+  await openTraceReview([7]);
+  api.traceImport.mockResolvedValueOnce({
+    evaluation_set_id: 15,
+    added_case_ids: [],
+    skipped_sources: [traceSources[0]],
+  });
+  fireEvent.click(button("importAndConfigure"));
+  await screen.findByText("noNewCases");
+  expect(screen.queryByText("new")).toBeNull();
+  expect(api.start).not.toHaveBeenCalled();
+});
+
+it("still opens the imported set when only converting a Trace", async () => {
+  await openTraceReview([7], "convert");
+  fireEvent.click(button("import"));
+  await waitFor(() =>
+    expect(api.push).toHaveBeenCalledWith("/evaluation?tab=sets&set=15")
+  );
+  expect(api.start).not.toHaveBeenCalled();
+});
+
+it("does not offer offline creation without access to the task center", () => {
+  api.canAccessRoute.mockImplementation((path) => path !== "/evolution");
+  mount(<TraceActions sources={traceSources} />);
+  expect(screen.queryByText("startOffline")).toBeNull();
+  expect(button("convert")).toBeEnabled();
+});
+
+it("keeps priority cases in a partial evaluation and restores all cases without dropping focus", async () => {
+  api.agents.mockResolvedValue([{ agent_id: 3, name: "Reporting" }]);
+  api.versions.mockResolvedValue([{ version_no: 7, status: "PUBLISHED" }]);
+  api.sets.mockResolvedValue([
+    { evaluation_set_id: 15, name: "test cases", case_count: 3 },
+  ]);
+  api.evaluators.mockResolvedValue([
+    { evaluator_id: 4, name: "primary", status: "PUBLISHED" },
+  ]);
+  api.cases.mockResolvedValue(
+    [41, 42, 43].map((id) => ({
+      evaluation_set_case_id: id,
+      inputs: { query: "case " + id },
+      label: { answer: "expected " + id },
+    }))
+  );
+  api.preview.mockReset().mockImplementation(async (args) => ({
+    available_case_count: 3,
+    case_count: args.case_ids?.length ?? 3,
+    prefix_case_ids: [],
+    resolved_components: ["prompt"],
+    component_options: [],
+    can_start: true,
+    reasons: [],
+    config_digest: "frozen",
+  }));
+  mount(
+    <StartTask
+      seed={{
+        agent_id: 3,
+        agent_version_no: 7,
+        evaluation_set_id: 15,
+        primary_evaluator_id: 4,
+        title: "monthly",
+      }}
+      onClose={vi.fn()}
+    />
+  );
+  const lastPreview = () => api.preview.mock.calls.at(-1)?.[0];
+  await waitFor(() => expect(lastPreview()?.evaluation_set_id).toBe(15));
+  expect(lastPreview().case_ids).toBeUndefined();
+  fireEvent.click(button("selectFocus"));
+  await screen.findByText("case 41");
+  fireEvent.change(screen.getByRole("textbox", { name: "caseSearch" }), {
+    target: { value: "expected 42" },
+  });
+  expect(screen.queryByText("case 41")).toBeNull();
+  fireEvent.click(button("selectAll"));
+  fireEvent.click(button("confirmCases"));
+  await waitFor(() => expect(lastPreview().focus_case_ids).toEqual([42]));
+  expect(lastPreview().case_ids).toBeUndefined();
+  fireEvent.click(screen.getByText("advanced"));
+  fireEvent.click(await screen.findByRole("radio", { name: "subset" }));
+  await waitFor(() => expect(lastPreview().case_ids).toEqual([42]));
+  fireEvent.click(button("selectRange"));
+  expect(
+    await screen.findByRole("checkbox", { name: "caseNo #42" })
+  ).toBeDisabled();
+  fireEvent.click(checkbox("caseNo #41"));
+  fireEvent.click(button("confirmCases"));
+  await waitFor(() =>
+    expect(lastPreview().case_ids.slice().sort()).toEqual([41, 42])
+  );
+  fireEvent.click(button("selectFocus"));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "caseNo #43" }));
+  fireEvent.click(button("confirmCases"));
+  await waitFor(() =>
+    expect(lastPreview().case_ids.slice().sort()).toEqual([41, 42, 43])
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "allCases" }));
+  await waitFor(() => expect(lastPreview().case_ids).toBeUndefined());
+  expect(lastPreview().focus_case_ids).toEqual([42, 43]);
+  fireEvent.click(button("clearFocus"));
+  await waitFor(() => expect(lastPreview().focus_case_ids).toEqual([]));
+}, 40000);
+
+it.each([true, false])(
+  "separates historical and current coverage, prefix turns and the start budget (report %s)",
+  async (fromReport) => {
+    api.agents.mockResolvedValue([{ agent_id: 3, name: "Reporting" }]);
+    api.versions.mockResolvedValue([{ version_no: 7, status: "PUBLISHED" }]);
+    api.sets.mockResolvedValue([
+      { evaluation_set_id: 15, name: "test cases", case_count: 8 },
+    ]);
+    api.evaluators.mockResolvedValue([
+      { evaluator_id: 4, name: "primary", status: "PUBLISHED" },
+    ]);
+    api.cases.mockResolvedValue([
+      { evaluation_set_case_id: 43, inputs: { query: "turn three" } },
+    ]);
+    api.preview.mockResolvedValue({
+      source_case_count: fromReport ? 6 : null,
+      available_case_count: 8,
+      case_count: fromReport ? 1 : 8,
+      prefix_case_ids: fromReport ? [41, 42] : [],
+      baseline_runs: fromReport ? 3 : 8,
+      min_agent_runs: fromReport ? 7 : 17,
+      run_estimate: fromReport ? 21 : 56,
+      resolved_components: ["prompt"],
+      component_options: [],
+      can_start: !fromReport,
+      reasons: fromReport ? ["budget_insufficient"] : [],
+      core: "default",
+      runtime_build: "build-1",
+      config_digest: "digest",
+    });
+    mount(
+      <StartTask
+        seed={{
+          title: "monthly",
+          source_evaluation_id: fromReport ? 30 : undefined,
+          agent_id: 3,
+          agent_version_no: 7,
+          case_ids: fromReport ? [43] : undefined,
+          evaluation_set_id: 15,
+          primary_evaluator_id: 4,
+          max_agent_runs: fromReport ? 6 : undefined,
+        }}
+        onClose={vi.fn()}
+      />
+    );
+    expect(await screen.findByText("availableCases 8")).toBeVisible();
+    if (fromReport) {
+      expect(screen.getByText("sourceCases 6")).toBeVisible();
+      expect(screen.getByText("coveredCases 1")).toBeVisible();
+      expect(screen.getByText(/#41, #42/)).toBeVisible();
+      expect(screen.getByText("baselineRuns 3")).toBeVisible();
+      expect(screen.getByText("minimumRuns 7")).toBeVisible();
+      expect(screen.getByText("budgetLimit 6")).toBeVisible();
+      expect(screen.getByText("estimatedRuns 21")).toBeVisible();
+      expect(button("start")).toBeDisabled();
+    } else {
+      expect(screen.queryByText(/sourceCases/)).toBeNull();
+      expect(screen.queryByText(/prefixCases/)).toBeNull();
+      expect(screen.getByText("coveredCases 8")).toBeVisible();
+      expect(screen.getByText("budgetLimit unlimited")).toBeVisible();
+      expect(button("start")).toBeEnabled();
+    }
+    expect(api.start).not.toHaveBeenCalled();
+  }
+);
+it.each([null, 18])(
+  "shows zero consumption and the exact task limit %s independently",
+  async (cap) => {
+    api.task.mockResolvedValue({
+      ...task,
+      max_agent_runs: cap,
+      consumed_runs: 0,
+      attempts: [{ ...attempts[3], run_count: 0 }],
+    });
+    mount(<TaskView id={5} />);
+    expect(await screen.findByText("consumedRuns 0")).toBeVisible();
+    expect(screen.getByText("attemptRuns 0")).toBeVisible();
+    expect(
+      screen.getByText("budgetLimit " + (cap ?? "unlimited"))
+    ).toBeVisible();
+  }
+);
+it("offers a new baseline for a stale offline run, keeping the original report available without retrying", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  api.agents.mockResolvedValue([]);
+  api.versions.mockResolvedValue([]);
+  api.sets.mockResolvedValue([]);
+  api.evaluators.mockResolvedValue([]);
+  api.task.mockResolvedValue({
+    ...task,
+    agent_version_no: 7,
+    source_summary: { evaluation_set_id: 15 },
+    status: "FAILED",
+    display_status: "stale",
+    stop_reason: "runtime_mismatch",
+    selected_candidate_id: null,
+    candidate_count: 0,
+    actions: [],
+    attempts: [
+      {
+        attempt_id: 1,
+        attempt_no: 0,
+        phase: "BASELINE",
+        result: "INCONCLUSIVE",
+        report_evaluation_id: 19,
+      },
+    ],
+  });
+  mount(<TaskView id={5} />);
+  expect(await screen.findByText("runtime_mismatch")).toBeVisible();
+  expect(screen.getByText("report #19")).toHaveAttribute(
+    "href",
+    "/evaluation/19"
+  );
+  expect(screen.queryByRole("button", { name: "retry" })).toBeNull();
+  fireEvent.click(button("rebuildBaseline"));
+  expect(await screen.findByDisplayValue("test")).toBeVisible();
+  expect(button("start")).toBeDisabled();
+});
+const gaps = [
+  { issue_id: "auth-3", reason: "runtime_enforcement_required" },
+  { issue_id: "tool-8", reason: "no_observed_field" },
+  { issue_id: "score-2", reason: "no_improvable_target" },
+];
+const lastAttempt = {
+  attempt_id: 8,
+  attempt_no: 5,
+  phase: "DIAGNOSING",
+  result: "NO_CHANGE",
+  reason: "no_supported_issue",
+  gaps,
+};
+it("shows the final diagnosis gaps beside the stop reason even with an earlier selected candidate", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  api.task.mockResolvedValue({
+    ...task,
+    stop_reason: "no_supported_issue",
+    attempts: [
+      {
+        ...attempts[0],
+        gaps: [{ issue_id: "old-1", reason: "no_improvable_target" }],
+      },
+      ...attempts.slice(1),
+      lastAttempt,
+    ],
+  });
+  mount(<TaskView id={5} />);
+  const list = await screen.findByRole(
+    "list",
+    { name: "diagnosticGaps" },
+    { timeout: 5000 }
+  );
+  expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+  for (const gap of gaps) {
+    expect(
+      within(list).getByText(gap.issue_id).closest("li")
+    ).toHaveTextContent(gap.reason);
+  }
+  expect(screen.queryByText("old-1")).toBeNull();
+  fireEvent.click(screen.getAllByText("full_eval")[0]);
+  expect(await screen.findByText("old-1")).toBeVisible();
+});
+
+it.each([
+  { access: true, provided: false },
+  { access: false, provided: true },
+])(
+  "hides diagnosis gaps without authorized details ($access, $provided)",
+  async ({ access, provided }) => {
+    api.canAccessRoute.mockReturnValue(access);
+    api.task.mockResolvedValue({
+      ...task,
+      stop_reason: "no_supported_issue",
+      selected_candidate_id: null,
+      attempts: [{ ...lastAttempt, gaps: provided ? gaps : undefined }],
+    });
+    mount(<TaskView id={5} />);
+    expect(
+      await screen.findByRole("alert", {}, { timeout: 5000 })
+    ).toHaveTextContent("no_supported_issue");
+    fireEvent.click(screen.getByText("diagnosisStage"));
+    expect(screen.queryByRole("list", { name: "diagnosticGaps" })).toBeNull();
+    expect(screen.queryByText("auth-3")).toBeNull();
+  }
+);
+
+it("links to the approved destination when a new workbench skill ships to another agent", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  const release = { agent_version_no: 9, skill_id: 15 };
+  api.task.mockResolvedValue({
+    ...task,
+    kind: "online",
+    approved_candidate_id: 14,
+    source_summary: { conversation_id: 81, workbench_version: 3 },
+    release,
+  });
+  api.candidate.mockResolvedValue({
+    task_id: 5,
+    candidate_id: 14,
+    status: "PUBLISHED",
+    approved_target: { kind: "agent_version", agent_id: 44, base_version: 8 },
+    release,
+    cumulative_diff: [changes[3]],
+    actions: [],
+  });
+  mount(<TaskView id={5} />);
+  const versions = await screen.findByRole(
+    "link",
+    { name: "versions" },
+    { timeout: 5000 }
+  );
+  await waitFor(() =>
+    expect(versions).toHaveAttribute(
+      "href",
+      expect.stringContaining("/agents/44?versions=1")
+    )
+  );
+  expect(screen.getByRole("link", { name: "production" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("agent_id=44&agent_version_no=9")
+  );
+  expect(screen.getByRole("link", { name: "traceSource" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("conversation_id=81")
+  );
+});
+
+it.each([
+  [1, false],
+  [2, true],
+])(
+  "validates an existing workbench binding only with a separate control case, case count %i",
+  async (count, allowed) => {
+    api.sets.mockResolvedValue([{ evaluation_set_id: 10, name: "demo" }]);
+    api.evaluators.mockResolvedValue([
+      { evaluator_id: 7, name: "quality", status: "PUBLISHED" },
+    ]);
+    api.cases.mockResolvedValue(
+      Array.from({ length: count as number }, (_, i) => ({
+        evaluation_set_case_id: i + 1,
+        inputs: { query: "case " + (i + 1) },
+      }))
+    );
+    api.task.mockResolvedValue({
+      ...task,
+      kind: "online",
+      source_summary: { conversation_id: 81, workbench_version: 3 },
+    });
+    api.candidate.mockResolvedValue({
+      task_id: 5,
+      candidate_id: 14,
+      status: "DRAFT",
+      content_digest: "sha",
+      delta: changes[3],
+      cumulative_diff: [changes[3]],
+      actions: ["validate"],
+      validation: {
+        evaluation_set_id: 10,
+        primary_evaluator_id: 7,
+        target_ids: [1],
+      },
+    });
+    mount(<Artifacts id={5} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByText("validate", {}, { timeout: 5000 }));
+    const hint = await screen.findByText("validateHint", {}, { timeout: 5000 });
+    const dialog = within(hint.closest<HTMLElement>('[role="dialog"]')!);
+    expect(dialog.queryByRole("radio", { name: "agent_version" })).toBeNull();
+    expect(dialog.getByText("controlHint")).toBeInTheDocument();
+    const submit = dialog.getByRole("button", { name: "validate" });
+    if (!allowed) {
+      expect(submit).toBeDisabled();
+      return;
+    }
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() =>
+      expect(api.candidateAction).toHaveBeenCalledWith(
+        expect.anything(),
+        "validate",
+        expect.objectContaining({
+          target: {
+            kind: "workbench_mount",
+            conversation_id: 81,
+            expected_version: 3,
+            skill_id: 4,
+          },
+          target_case_ids: [1],
+        })
+      )
+    );
+  }
+);
+it("refreshes an open candidate on validation completion without reopening the drawer", async () => {
+  api.task.mockResolvedValueOnce({
+    ...task,
+    status: "RUNNING",
+    attempts: attempts.map((a) =>
+      a.candidate_id === 14
+        ? { ...a, candidate_status: "DRAFT", result: null }
+        : a
+    ),
+  });
+  api.candidate.mockResolvedValueOnce({
+    candidate_id: 14,
+    task_id: 5,
+    attempt_id: 4,
+    status: "DRAFT",
+    delta: changes[3],
+    cumulative_diff: [changes[3]],
+    actions: [],
+    content_digest: "sha",
+  });
+  mount(<Artifacts id={5} onClose={vi.fn()} />);
+  await screen.findByRole(
+    "button",
+    { name: "skill_contentviewRevision" },
+    { timeout: 5000 }
+  );
+  expect(screen.queryByText("approve C4")).toBeNull();
+  expect(
+    await screen.findByText("approve C4", {}, { timeout: 7000 })
+  ).toBeVisible();
+  expect(api.candidateAction).not.toHaveBeenCalled();
+});
+it("returns from a shared revision's source to the inspected revision and then the actual C4, never C3", async () => {
+  mount(<Artifacts id={5} onClose={vi.fn()} />);
+  fireEvent.click(
+    await screen.findByRole(
+      "button",
+      { name: "tool_descriptionviewRevision" },
+      { timeout: 5000 }
+    )
+  );
+  fireEvent.click(await screen.findByText("origin C3", {}, { timeout: 5000 }));
+  expect(button("returnRevision")).toBeVisible();
+  fireEvent.click(button("returnRevision"));
+  fireEvent.click(button("backTo C4"));
+  expect(
+    await screen.findByText("approve C4", {}, { timeout: 5000 })
+  ).toBeVisible();
+  expect(api.candidateAction).not.toHaveBeenCalled();
+});
+it("can approve a previous winner, while rejecting attempts cannot be approved and approval never starts a release", async () => {
+  api.candidateAction.mockResolvedValue({ status: "APPROVED" });
+  mount(<Artifacts id={5} onClose={vi.fn()} />);
+  await screen.findByText("approve C4", {}, { timeout: 5000 });
+  fireEvent.click(button(/^C2/));
+  await screen.findByText("bad");
+  expect(screen.queryByRole("button", { name: "approve C2" })).toBeNull();
+  fireEvent.click(button(/^C1/));
+  fireEvent.click(await screen.findByText("approve C1", {}, { timeout: 5000 }));
+  fireEvent.click(button("revert"));
+  expect(api.candidateAction).not.toHaveBeenCalled();
+  fireEvent.click(button("approve C1"));
+  fireEvent.click(button("confirmApprove"));
+  await waitFor(() => expect(api.candidateAction).toHaveBeenCalledTimes(1));
+  expect(api.candidateAction.mock.calls[0]).toMatchObject([
+    { candidate_id: 11 },
+    "approve",
+    { target: { agent_id: 3, base_version: 7 } },
+  ]);
+});
+it("opens the historical approved item from a version without altering the active tool tab", async () => {
+  const detail = {
+    name: "A",
+    tools: [
+      {
+        tool_instance_id: 1,
+        description_override: "query unit",
+        visible_params: { top_k: 5 },
+        params: { secret: "hidden value" },
+      },
+    ],
+    skills: [],
+    evolution_source: { task_id: 5, candidate_id: 11 },
+  } as unknown as AgentVersionDetail;
+  mount(<VersionContents agentId={3} version={8} tab="tool" detail={detail} />);
+  fireEvent.click(button("versionContent"));
+  expect(screen.queryByText(/hidden value/)).toBeNull();
+  fireEvent.click(
+    screen.getAllByRole("button", { name: "versionArtifacts" }).at(-1)!
+  );
+  expect(
+    await screen.findByRole("button", { name: /^C1/ }, { timeout: 6000 })
+  ).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(button("close"));
+  expect(screen.getByText(/query unit/)).toBeVisible();
+  expect(screen.getByRole("tab", { name: /group.tool/ })).toHaveAttribute(
+    "aria-selected",
+    "true"
+  );
+});
+const source = {
+  conversation_id: 3,
+  assistant_message_id: 8,
+  reply_revision: 2,
+  feedback_revision: 2,
+};
+const reply = {
+  role: "assistant" as const,
+  message: "data",
+  message_id: 8,
+  reply_revision: 2,
+  feedback_revision: 2,
+};
+const noChange: TaskRow = {
+  task_id: 3,
+  title: "latest",
+  kind: "online",
+  status: "NO_IMPROVEMENT",
+  display_status: "no_improvement",
+  source_summary: source,
+  candidate_count: 0,
+  actions: [],
+  stop_reason: "missing_correction",
+};
+it("refreshes the original workbench after a real mount, but never announces a partial write as success", async () => {
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const approved = {
+    task_id: 5,
+    candidate_id: 14,
+    content_digest: "sha",
+    status: "APPROVED",
+    actions: ["publish"],
+    approved_target: {
+      kind: "workbench_mount",
+      conversation_id: 81,
+      expected_version: 3,
+    },
+    cumulative_diff: [changes[3]],
+    delta: changes[3],
+  };
+  api.canAccessRoute.mockReturnValue(true);
+  api.task.mockResolvedValue({
+    ...task,
+    kind: "online",
+    approved_candidate_id: 14,
+    source_summary: { conversation_id: 81, workbench_version: 3 },
+  });
+  api.candidate.mockResolvedValue(approved);
+  const renderTask = () =>
+    mount(
+      <WorkbenchRefresh.Provider value={refresh}>
+        <Artifacts id={5} onClose={vi.fn()} />
+      </WorkbenchRefresh.Provider>
+    );
+  const publish = async () => {
+    fireEvent.click(await screen.findByText("mount", {}, { timeout: 5000 }));
+    await screen.findByText("publishHint");
+    fireEvent.click(screen.getAllByText("mount").at(-1)!);
+  };
+  api.candidateAction.mockResolvedValue({
+    release: { skill_id: 13, reason: "workbench_changed" },
+  });
+  const view = renderTask();
+  await publish();
+  await waitFor(() => expect(api.candidateAction).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText("writeSuccess")).toBeNull();
+  expect(refresh).not.toHaveBeenCalled();
+  view.unmount();
+  api.candidateAction.mockResolvedValue({
+    release: { skill_id: 14, workbench_version: 4 },
+  });
+  renderTask();
+  await publish();
+  await waitFor(() => expect(refresh).toHaveBeenCalledWith(81));
+});
+it("dismissed suggestions stay in history but disappear from the chat", () => {
+  mount(
+    <Feedback
+      source={source}
+      reply={reply}
+      tasks={[{ ...noChange, status: "CANCELLED", stop_reason: "dismissed" }]}
+    />
+  );
+  expect(screen.queryByText("suggestion")).toBeNull();
+  expect(screen.queryByText("dismissed")).toBeNull();
+});
+
+it("shows a partial workbench release in chat with its actionable links", () => {
+  api.canAccessRoute.mockReturnValue(true);
+  mount(
+    <Feedback
+      source={source}
+      reply={reply}
+      tasks={[
+        {
+          ...noChange,
+          status: "COMPLETED",
+          display_status: "unbound",
+          candidate_status: "APPROVED",
+          source_summary: { ...source, workbench_version: 3 },
+          stop_reason: undefined,
+          release: { skill_id: 178, reason: "workbench_changed" },
+        },
+      ]}
+    />
+  );
+  expect(screen.getByText(/#178/)).toBeVisible();
+  expect(screen.getByText("workbench_changed")).toBeVisible();
+  expect(screen.getByRole("link", { name: "skills" })).toHaveAttribute(
+    "href",
+    "/resource-space?tab=skill&view=mine"
+  );
+  expect(screen.getByRole("link", { name: "openWorkbench" })).toHaveAttribute(
+    "href",
+    "/workbench?conversation_id=" + source.conversation_id
+  );
+});
+it("compares both reports, rendering per-case runtime evidence as labelled fields", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  api.candidate.mockImplementation(async (id: number) => ({
+    task_id: 5,
+    candidate_id: id,
+    status: "VALIDATED",
+    delta: changes[id - 11],
+    cumulative_diff: [
+      changes[0],
+      changes[2],
+      ...(id === 14 ? [changes[3]] : []),
+    ],
+    actions: [],
+    validation: {
+      full: { report_evaluation_id: id + 80, total: 4, passed: 4 },
+      evidence: [
+        {
+          case_id: 21,
+          execution_id: "exec-21",
+          effects: [
+            {
+              component: "tool_parameter_description",
+              binding_id: 7,
+              field_path: "inputs.amount.description",
+              observed: true,
+              called: true,
+              values: [1234],
+            },
+            {
+              component: "skill_content",
+              binding_id: 9,
+              field_path: "content",
+              observed: false,
+              skill_read: false,
+            },
+          ],
+        },
+      ],
+    },
+  }));
+  mount(<Artifacts id={5} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByText("onlyRound", {}, { timeout: 5000 }));
+  expect(await screen.findByText("report #93")).toBeVisible();
+  expect(screen.getByText("report #94")).toBeVisible();
+  fireEvent.click(screen.getAllByText("evidence").at(-1)!);
+  expect(await screen.findByText(/1234/)).toBeVisible();
+  expect(screen.getByText("skillNotRead")).toBeVisible();
+  expect(screen.queryByText("skill_read")).toBeNull();
+  expect(screen.queryByText("execution_id")).toBeNull();
+});
+it("hides suggestions when the active analysis has no improvement", () => {
+  mount(
+    <Feedback
+      source={source}
+      reply={reply}
+      tasks={[
+        {
+          ...noChange,
+          task_id: 4,
+          title: "unrelated",
+          source_summary: { ...source, reply_revision: 1 },
+        },
+        noChange,
+        {
+          ...noChange,
+          task_id: 2,
+          title: "history",
+          stop_reason: "no_new_skill",
+          source_summary: { ...source, feedback_revision: 1 },
+        },
+      ]}
+    />
+  );
+  expect(screen.queryByText("suggestion")).toBeNull();
+  expect(screen.queryByText("missing_correction")).toBeNull();
+  expect(screen.queryByText("unrelated")).toBeNull();
+  expect(screen.queryByText("history")).toBeNull();
+});
+it("keeps a validated candidate accessible after a later no-op analysis", () => {
+  mount(
+    <Feedback
+      source={source}
+      reply={reply}
+      tasks={[
+        noChange,
+        {
+          ...noChange,
+          task_id: 2,
+          title: "approved draft",
+          status: "COMPLETED",
+          candidate_status: "VALIDATED",
+          candidate_count: 1,
+          stop_reason: undefined,
+          source_summary: { ...source, feedback_revision: 1 },
+        },
+      ]}
+    />
+  );
+  expect(screen.getAllByText("suggestion")).toHaveLength(1);
+  expect(screen.getByText("approved draft")).toBeVisible();
+  expect(button("suggestionReady")).toBeEnabled();
+});
+it("keeps the same toolbar while sharing the pending history read and revalidates feedback after a run", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  const details = createConversationDetailLoader(new QueryClient(), "owner");
+  const message = { ...reply, source_run_id: "run-8", status: "completed" };
+  let finish!: (data: unknown) => void;
+  api.getById
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    )
+    .mockResolvedValueOnce({ message: [{ ...message, opinion_flag: "Y" }] });
+  api.tasks.mockResolvedValue({ items: [] });
+  const history = details.load("3");
+  function View() {
+    const [running, setRunning] = useState(true);
+    return (
+      <ConversationDetailContext.Provider value={details}>
+        <EvolutionConversation id={3} enabled running={running}>
+          <ReplyActions
+            renderBar={(controls, more) => (
+              <div>
+                <button>copy</button>
+                {controls}
+                <button data-conversion={!!more}>more</button>
+              </div>
+            )}
+          />
+          <button onClick={() => setRunning(false)}>finish</button>
+        </EvolutionConversation>
+      </ConversationDetailContext.Provider>
+    );
+  }
+  mount(<View />);
+  const copy = button("copy");
+  const more = button("more");
+  const like = button("like");
+  expect(like).toBeDisabled();
+  expect(button("dislike")).toBeDisabled();
+  expect(button("feedback")).toBeDisabled();
+  expect(more).toHaveAttribute("data-conversion", "false");
+  finish({ message: [message] });
+  await history;
+  await waitFor(() => expect(like).toBeEnabled());
+  expect(button("copy")).toBe(copy);
+  expect(button("more")).toBe(more);
+  expect(more).toHaveAttribute("data-conversion", "true");
+  expect(api.getById).toHaveBeenCalledTimes(1);
+  fireEvent.click(button("finish"));
+  await waitFor(() => expect(like).toHaveAttribute("aria-pressed", "true"));
+  expect(button("feedback")).toBeEnabled();
+  expect(button("more")).toBe(more);
+  expect(api.getById).toHaveBeenCalledTimes(2);
+});
+
+it("does not enable feedback or conversion for a different run", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  api.getById.mockResolvedValue({
+    message: [{ ...reply, status: "completed", source_run_id: "old-run" }],
+  });
+  api.tasks.mockResolvedValue({ items: [] });
+  mount(
+    <EvolutionConversation id={3} enabled running={false}>
+      <EvolutionSwitch />
+      <ReplyActions
+        renderBar={(controls, more) => (
+          <>
+            {controls}
+            {more && "conversion"}
+          </>
+        )}
+      />
+    </EvolutionConversation>
+  );
+  await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());
+  expect(button("like")).toBeDisabled();
+  expect(button("dislike")).toBeDisabled();
+  expect(screen.queryByText("conversion")).toBeNull();
+  expect(api.updateOpinion).not.toHaveBeenCalled();
+});
+
+it("explains when a new chat can opt in", async () => {
+  mount(
+    <EvolutionConversation enabled running={false}>
+      <EvolutionSwitch />
+    </EvolutionConversation>
+  );
+  expect(screen.getByRole("switch")).toBeDisabled();
+  fireEvent.mouseEnter(screen.getByText("online"));
+  expect(
+    await screen.findByRole("tooltip", {}, { timeout: 3000 })
+  ).toHaveTextContent("createFirst");
+});
+it("checks once for an asynchronously archived reply after streaming finishes", async () => {
+  api.getById.mockResolvedValue({ online_evolution_enabled: true });
+  api.tasks.mockClear().mockResolvedValue({ items: [] });
+  function Conversation() {
+    const [running, setRunning] = useState(true);
+    return (
+      <EvolutionConversation id={3} enabled running={running}>
+        <EvolutionSwitch />
+        <button onClick={() => setRunning(false)}>complete</button>
+      </EvolutionConversation>
+    );
+  }
+  mount(<Conversation />);
+  await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
+  fireEvent.click(button("complete"));
+  await waitFor(() => expect(api.tasks).toHaveBeenCalledTimes(3), {
+    timeout: 4600,
+  });
+});
+it("offers published evaluators and excludes disabled versions but retains archived versions", async () => {
+  api.sets.mockResolvedValue([]);
+  api.agents.mockResolvedValue([{ agent_id: 4, name: "agent" }]);
+  api.versions.mockResolvedValue([
+    { version_no: 2, status: "DISABLED" },
+    { version_no: 3, status: "RELEASED" },
+    { version_no: 1, status: "ARCHIVED" },
+  ]);
+  api.evaluators.mockResolvedValue([
+    { evaluator_id: 4, name: "Draft score", status: "DRAFT" },
+    { evaluator_id: 5, name: "Active score", status: "PUBLISHED" },
+  ]);
+  mount(
+    <>
+      <AgentInputs value={{ agent_id: 4 }} change={vi.fn()} />
+      <EvaluationInputs value={{}} change={vi.fn()} />
+    </>
+  );
+  expect(screen.queryByText("roleHint")).toBeNull();
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "version" }));
+  await screen.findAllByText("v3");
+  expect(screen.queryAllByText("v1").length).toBeGreaterThan(0);
+  expect(screen.queryByText("v2")).toBeNull();
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "evaluators" }));
+  await screen.findAllByText("Active score");
+  expect(screen.queryByText("Draft score")).toBeNull();
+});
+
+it("keeps an unsubmitted comment after an error and submits the durable message and revision only once", async () => {
+  api.updateOpinion.mockRejectedValue(new Error("failed"));
+  mount(
+    <Feedback
+      source={{
+        conversation_id: 3,
+        assistant_message_id: 8,
+        reply_revision: 2,
+        feedback_revision: 1,
+      }}
+      reply={{
+        message: "same",
+        role: "assistant",
+        message_id: 8,
+        reply_revision: 2,
+        opinion_flag: "N",
+        comment: "previous",
+      }}
+      tasks={[]}
+    />
+  );
+  fireEvent.click(button("feedback"));
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "wrong currency" },
+  });
+  fireEvent.click(button("save"));
+  await waitFor(() => expect(api.updateOpinion).toHaveBeenCalledTimes(1));
+  expect(api.updateOpinion.mock.calls[0][0]).toEqual({
+    message_id: 8,
+    reply_revision: 2,
+    opinion: "N",
+    comment: "wrong currency",
+  });
+  expect(screen.getByRole("textbox")).toHaveValue("wrong currency");
+});
+
+it("keeps task title links and offers one permission-aware next step", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  api.agents.mockResolvedValue([]);
+  api.tasks.mockResolvedValue({
+    total: 3,
+    items: [
+      { ...noChange, task_id: 8, candidate_count: 0, title: "Empty" },
+      {
+        ...noChange,
+        task_id: 9,
+        candidate_count: 1,
+        status: "COMPLETED",
+        display_status: "pending_review",
+        title: "Review",
+        candidate_actions: ["approve"],
+      },
+      {
+        ...noChange,
+        task_id: 10,
+        candidate_count: 0,
+        status: "WAITING_CONFIRMATION",
+        display_status: "waiting_confirmation",
+        title: "Suggestion",
+        actions: ["draft", "dismiss"],
+      },
+    ],
+  });
+  mount(<EvolutionPage />);
+  await screen.findByRole("button", { name: "goReview" });
+  expect(screen.getByRole("link", { name: "viewSuggestion" })).toBeVisible();
+  const links = screen.getAllByRole("link", {
+    name: /^(Empty|Review|Suggestion)$/,
+  });
+  expect(links.map((link) => link.getAttribute("href")?.split("?")[0])).toEqual(
+    ["/evolution/8", "/evolution/9", "/evolution/10"]
+  );
+  expect(
+    screen.queryByRole("button", { name: /^(artifacts|toDraft|dismiss)$/ })
+  ).toBeNull();
+});
+
+it("switches the optimization focus without losing the other evaluator", async () => {
+  api.evaluators.mockResolvedValue([
+    { evaluator_id: 1, name: "Answers", status: "PUBLISHED" },
+    { evaluator_id: 2, name: "Tools", status: "PUBLISHED" },
+  ]);
+  const change = vi.fn();
+  mount(
+    <EvaluationInputs
+      value={{ primary_evaluator_id: 1, required_evaluator_ids: [2] }}
+      change={change}
+    />
+  );
+  fireEvent.click(await screen.findByRole("radio", { name: "Tools" }));
+  expect(change).toHaveBeenCalledWith({
+    primary_evaluator_id: 2,
+    required_evaluator_ids: [1],
+  });
+});
