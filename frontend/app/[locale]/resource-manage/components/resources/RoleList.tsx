@@ -18,7 +18,7 @@ import {
   Tooltip,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { ReloadOutlined } from "@ant-design/icons";
+import { QuestionCircleOutlined, ReloadOutlined } from "@ant-design/icons";
 import {
   Copy,
   Edit,
@@ -870,6 +870,16 @@ export default function RoleList({
     ) : null;
   };
 
+  const renderMemberCount = (role: RoleSummary) => (
+    <button
+      type="button"
+      className="cursor-pointer text-sm text-[#0067d1] hover:text-[#0055b3] hover:underline"
+      onClick={() => openMembers(role)}
+    >
+      {role.user_count}
+    </button>
+  );
+
   const roleColumnDefs: Record<
     RoleColumnKey,
     ColumnsType<RoleSummary>[number]
@@ -932,15 +942,7 @@ export default function RoleList({
             ? "ascend"
             : "descend"
           : null,
-      render: (value: number, role) => (
-        <button
-          type="button"
-          className="text-sm text-[#0067d1] hover:text-[#0055b3]"
-          onClick={() => openMembers(role)}
-        >
-          {value}
-        </button>
-      ),
+      render: (_, role) => renderMemberCount(role),
     },
     create_time: {
       title: t("tenantResources.roles.createTime"),
@@ -1032,28 +1034,27 @@ export default function RoleList({
     );
   };
 
-  const renderGroupFilter = (
-    value: number[],
-    update: (ids: number[]) => void
-  ) => (
-    <GroupTreeSelect
-      multiple
-      allowClear
-      groups={groups}
-      value={value}
-      disabled={groupLoadFailed}
-      placeholder={t(
-        groupLoadFailed
-          ? "tenantResources.invitation.loadGroupsFailed"
-          : "tenantResources.users.filterGroup"
-      )}
-      style={{ width: 260, maxWidth: "100%" }}
-      onChange={(ids) => update(Array.isArray(ids) ? ids : [])}
-    />
-  );
-
-  const groupColumn = {
-    title: t("tenantResources.users.userGroup"),
+  const groupColumn = (value: number[], update: (ids: number[]) => void) => ({
+    title: (
+      <div className="flex items-center gap-2">
+        <span className="shrink-0">{t("tenantResources.users.userGroup")}</span>
+        <GroupTreeSelect
+          compact
+          multiple
+          allowClear
+          groups={groups}
+          value={value}
+          disabled={groupLoadFailed}
+          placeholder={t(
+            groupLoadFailed
+              ? "tenantResources.invitation.loadGroupsFailed"
+              : "tenantResources.users.filterGroup"
+          )}
+          className="min-w-0 flex-1 font-normal"
+          onChange={(ids) => update(Array.isArray(ids) ? ids : [])}
+        />
+      </div>
+    ),
     dataIndex: "group_ids",
     key: "group_ids",
     width: "27%",
@@ -1066,7 +1067,7 @@ export default function RoleList({
         </Tooltip>
       );
     },
-  };
+  });
 
   const searchCandidates = () => {
     setUserKeyword(userSearch.trim());
@@ -1090,10 +1091,6 @@ export default function RoleList({
           }}
           onPressEnter={searchCandidates}
         />
-        {renderGroupFilter(userGroupIds, (ids) => {
-          setUserGroupIds(ids);
-          searchCandidates();
-        })}
         <Button onClick={searchCandidates}>{t("common.search")}</Button>
       </div>
       <Table<User>
@@ -1122,7 +1119,10 @@ export default function RoleList({
               <span className="break-all">{user.email || user.username}</span>
             ),
           },
-          groupColumn,
+          groupColumn(userGroupIds, (ids) => {
+            setUserGroupIds(ids);
+            searchCandidates();
+          }),
           {
             title: t("tenantResources.roles.currentRole"),
             key: "currentRole",
@@ -1216,18 +1216,7 @@ export default function RoleList({
           <div className="mb-1.5 text-sm font-medium text-[#595959]">
             {t("tenantResources.roles.memberCount")}
           </div>
-          <div className="flex items-center gap-2 text-sm text-[#262626]">
-            <span>{detail?.user_count ?? 0}</span>
-            {detail && detail.user_count > 0 && (
-              <Button
-                type="link"
-                size="small"
-                onClick={() => openMembers(detail)}
-              >
-                {t("tenantResources.roles.viewMembers")}
-              </Button>
-            )}
-          </div>
+          {detail && renderMemberCount(detail)}
         </div>
         {!simplified && (
           <div>
@@ -1328,11 +1317,6 @@ export default function RoleList({
           }`}
         >
           {name}
-          {menu.key === "memory" && (
-            <div className="mt-0.5 text-xs font-normal text-[#595959]">
-              {t("tenantResources.roles.tenantMemory")}
-            </div>
-          )}
         </th>
         {resource ? (
           catalogActions.map((action) => {
@@ -1557,7 +1541,7 @@ export default function RoleList({
       >
         {drawerMode === "create" && (
           <div className="border-b border-[#f0f0f0] px-6 py-4">
-            <div className="mx-auto w-full max-w-[440px]">
+            <div className="mx-auto w-full max-w-[720px]">
               <Steps
                 size="small"
                 titlePlacement="vertical"
@@ -1634,8 +1618,22 @@ export default function RoleList({
                     </div>
                   ) : (
                     <>
-                      <div className="mb-2 mt-2.5 text-[15px] font-semibold">
+                      <div className="mb-2 mt-2.5 flex items-center gap-1.5 text-[15px] font-semibold">
                         {t("tenantResources.roles.menuAndPermission")}
+                        <Tooltip
+                          title={t("tenantResources.roles.permissionHelp")}
+                          trigger={["hover", "focus"]}
+                        >
+                          <button
+                            type="button"
+                            aria-label={t(
+                              "tenantResources.roles.permissionHelpLabel"
+                            )}
+                            className="inline-flex cursor-help text-sm text-[#8c8c8c] hover:text-[#0067d1]"
+                          >
+                            <QuestionCircleOutlined />
+                          </button>
+                        </Tooltip>
                       </div>
                       <div className="overflow-x-auto rounded-lg border border-[#f0f0f0]">
                         <table className="w-full min-w-[660px] table-fixed border-collapse text-sm">
@@ -1697,14 +1695,7 @@ export default function RoleList({
                         key={pageDef.key}
                         className="group flex items-center justify-between gap-2.5 px-3.5 py-2 text-sm text-[#262626]"
                       >
-                        <span>
-                          {isEn ? pageDef.name_en : pageDef.name_zh}
-                          {pageDef.key === "memory" && (
-                            <span className="mt-1 block text-xs font-normal text-[#595959]">
-                              {t("tenantResources.roles.memoryHint")}
-                            </span>
-                          )}
-                        </span>
+                        <span>{isEn ? pageDef.name_en : pageDef.name_zh}</span>
                         {editable && !pageDef.fixed && (
                           <button
                             type="button"
@@ -1764,12 +1755,6 @@ export default function RoleList({
         footer={null}
       >
         <div className="flex h-full min-h-0 flex-col">
-          <div className="mb-3">
-            {renderGroupFilter(memberGroupIds, (ids) => {
-              setMemberGroupIds(ids);
-              setMemberPage(1);
-            })}
-          </div>
           <Table<RoleUser>
             tableLayout="fixed"
             locale={
@@ -1790,7 +1775,10 @@ export default function RoleList({
                   <span className="break-all text-sm">{row.email || "-"}</span>
                 ),
               },
-              groupColumn,
+              groupColumn(memberGroupIds, (ids) => {
+                setMemberGroupIds(ids);
+                setMemberPage(1);
+              }),
               {
                 title: t("tenantResources.roles.currentRole"),
                 key: "roles",

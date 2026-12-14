@@ -36,6 +36,8 @@ export interface GroupTreeSelectProps {
   onChange?: (value: number | number[] | null) => void;
   /** Checkbox multi-select; parent/child checks stay independent (direct membership). */
   multiple?: boolean;
+  /** Keep the selection on one line in narrow table headers. */
+  compact?: boolean;
   /** Nodes that cannot be selected (e.g. the moving group and its subtree). */
   disabledIds?: number[];
   /** Optional reason text shown on disabled nodes. */
@@ -105,6 +107,7 @@ export default function GroupTreeSelect({
   value,
   onChange,
   multiple = false,
+  compact = false,
   disabledIds,
   disabledLabels,
   placeholder,
@@ -179,6 +182,9 @@ export default function GroupTreeSelect({
       style={{ width: "100%", ...style }}
       value={selectValue}
       onChange={handleChange}
+      size={compact ? "small" : undefined}
+      maxTagCount={compact ? "responsive" : undefined}
+      popupMatchSelectWidth={compact ? 280 : undefined}
       treeData={treeData}
       treeCheckable={multiple}
       treeCheckStrictly={multiple}
