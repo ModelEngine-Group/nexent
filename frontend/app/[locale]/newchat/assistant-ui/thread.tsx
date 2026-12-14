@@ -21,7 +21,7 @@ import {
 } from "react";
 import type { CompleteAttachment } from "@assistant-ui/react";
 import { useTranslation } from "react-i18next";
-import { MarkdownText } from "../ui/markdown-text";
+import { MarkdownText, MessageFilesContext } from "../ui/markdown-text";
 import { UserMessageBubble } from "@/components/interaction/user-message-bubble";
 import { UserMessageEditComposer } from "../components/user-message-edit-composer";
 import {
@@ -1928,7 +1928,11 @@ const AssistantMessage: FC<{
                     </div>
                   );
                 }
-                return <MarkdownText />;
+                return (
+                  <MessageFilesContext.Provider value={skillFileAttachments}>
+                    <MarkdownText />
+                  </MessageFilesContext.Provider>
+                );
               }
               case "reasoning":
                 return <Reasoning {...part} />;

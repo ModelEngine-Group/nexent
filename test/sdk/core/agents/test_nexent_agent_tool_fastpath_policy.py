@@ -7,12 +7,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-
-from nexent.core.agents.cores.smolagents import agent as agent_module
-from nexent.core.agents.sandbox import execution as sandbox
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
+from nexent.core.agents.cores.smolagents import agent as agent_module
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
 from nexent.core.agents.cores.smolagents.tool_fastpath import DeferredToolExecutor
+from nexent.core.agents.sandbox import execution as sandbox
 from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
 from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
 from nexent.core.utils.observer import MessageObserver
@@ -121,6 +120,39 @@ def test_filtered_same_class_mcp_tool_does_not_gain_official_host_eligibility(po
     apply_policy(e.config, [e.knowledge.name, e.read.name])
     e.factory.agent = e.factory.create_single_agent(e.config)
     assert e.factory.agent.python_executor._allowed_tools == {e.read.name: e.read}
+    e.build.assert_not_called()
+
+
+def test_collection_owned_mcp_binding_dispatches_without_allocating_a_kernel(policy_factory, mocker):
+    from mcp.types import CallToolResult, TextContent
+    from nexent.core.agents.resources.compatibility.smolagents_tools import (
+        build_lazy_smolagents_tool,
+    )
+    from nexent.core.agents.resources.mcp import ManagedMCPToolCollection
+    from nexent.core.concurrency import RunCancellationScope
+
+    e = policy_factory
+    endpoint = "http://fixture.invalid/mcp"
+    collection = ManagedMCPToolCollection(
+        manager=Mock(), server_parameters=[endpoint], cancellation_scope=RunCancellationScope(),
+        tool_timeout_seconds=2, close_timeout_seconds=1, tool_builder=build_lazy_smolagents_tool,
+    )
+    mocker.patch.object(collection, "wrap_tool", side_effect=lambda binding: binding)
+    rpc = mocker.patch.object(collection, "call_tool", return_value=CallToolResult(
+        content=[TextContent(type="text", text="remote-result")],
+    ))
+    e.factory.mcp_tool_collection = collection
+    e.create_tool.side_effect = collection.create_tool
+    e.config.tools = [ToolConfig(
+        source="mcp", class_name="echo", name="echo", usage=endpoint,
+        inputs='{"text":{"type":"string","description":"Fixture input"}}',
+    )]
+    e.factory.agent = e.factory.create_single_agent(e.config)
+    wrapper = e.factory.agent.python_executor
+    binding, = collection.tools
+    wrapper.send_tools({"echo": binding})
+    assert wrapper('echo(text="input")').output == "remote-result"
+    rpc.assert_called_once_with(endpoint, "echo", {"text": "input"})
     e.build.assert_not_called()
 
 

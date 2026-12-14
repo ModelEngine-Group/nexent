@@ -18,11 +18,14 @@ from smolagents import ActionStep, AgentText, TaskStep, Timing
 from smolagents.tools import Tool
 
 from nexent.consts.mcp_errors import (
-    classify_mcp_failure, find_mcp_server_url, is_mcp_timeout_error, mcp_failure_message,
+    classify_mcp_failure,
+    find_mcp_server_url,
+    is_mcp_timeout_error,
+    mcp_failure_message,
 )
 from nexent.core.agents.contracts.clarification import choose_clarification_tool_name
-from nexent.core.agents.contracts.identity import root_clarification_allowed
 from nexent.core.agents.contracts.config import AgentConfig
+from nexent.core.agents.contracts.identity import root_clarification_allowed
 from nexent.core.agents.contracts.run import AgentHistory
 from nexent.core.agents.cores.smolagents.core_agent import CoreAgent, convert_code_format
 from nexent.core.agents.cores.smolagents.output_protocol import ModelOutputProtocolExhaustedError
@@ -33,11 +36,12 @@ from nexent.core.agents.resources.monitoring import (
     _tool_name,
     _wrap_tool_with_monitoring,
 )
-from nexent.core.agents.resources.provider import AgentResources
+from nexent.core.agents.resources.provider import AgentResources, SandboxExecutionFacts
 from nexent.core.agents.resources.tool_user_context import (
     apply_model_visible_tool_schemas_to_context_items,
 )
 from nexent.core.agents.resources.workspace import cleanup_run_workspace
+from nexent.core.agents.sandbox_contracts import SandboxWorkspaceError
 from nexent.core.model_errors import ModelInvocationTerminalError
 from nexent.core.models.openai_llm import OpenAIModel
 from nexent.core.tools import *
@@ -226,10 +230,11 @@ class NexentAgent(AgentResources):
                 )
                 tool_configs = list(effective_prompt_tools.execution_tools.values())
 
+            sandbox_execution = SandboxExecutionFacts()
             try:
                 tool_list = [
                     _wrap_tool_with_monitoring(
-                        self.create_tool(tool_config),
+                        sandbox_execution.bind_runtime_tool(self.create_tool(tool_config), tool_config),
                         agent_config.name,
                         observer=self.observer,
                     )
@@ -249,6 +254,8 @@ class NexentAgent(AgentResources):
                 ))
                 for tool in worker_agents_list:
                     worker_tools.setdefault(tool.name, tool)
+                # Capture trusted internal wrappers before adding external A2A agents.
+                delegates = {agent.name: agent for agent in worker_agents_list}
             except Exception as e:
                 raise ValueError(f"Error in creating worker agent: {e}")
 
@@ -275,6 +282,9 @@ class NexentAgent(AgentResources):
                             observer=self.observer,
                             cancellation_scope=self.cancellation_scope,
                             user_context=self.user_context,
+                            require_remote_isolation=getattr(
+                                getattr(self, "core_run_info", None), "require_remote_isolation", False,
+                            ),
                         )
                         agent_id = str(ext_agent_config.agent_id)
                         wrapped = self._wrap_subagent(wrapper, ext_agent_config, agent_id=agent_id)
@@ -297,13 +307,13 @@ class NexentAgent(AgentResources):
                 max_steps=agent_config.max_steps,
                 message_format="codeagent",
             )
-            from nexent.core.agents.prompt.policies import with_common_behavior
             from nexent.core.agents.cores.nl2agent_prompt import nl2agent_protocol
             from nexent.core.agents.cores.nl2skill_prompt import nl2skill_protocol
             from nexent.core.agents.cores.smolagents.prompt import (
                 assemble_portable_prompt, skill_creator_stage_templates, with_builtin_tool_protocols,
                 with_collaboration_tools,
             )
+            from nexent.core.agents.prompt.policies import with_common_behavior
 
             context_items = apply_model_visible_tool_schemas_to_context_items(
                 list(context_items_override)
@@ -382,23 +392,31 @@ class NexentAgent(AgentResources):
             # nested execution deadlocks; session containers can still be shared.
             python_executor = None
             if self.sandbox_config is not None:
-                from nexent.core.agents.sandbox.config import SandboxLevel
+                from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel
+                from nexent.core.agents.sandbox_contracts import SandboxBackendUnavailableError
 
                 deferred = self.tool_fastpath_enabled and self.sandbox_config.level in {
                     SandboxLevel.DOCKER, SandboxLevel.KUBERNETES,
                 }
                 self._sandbox_scope = self.sandbox_config.scope.value
+                protected = isinstance(self.sandbox_config, SandboxConfig) and self.sandbox_config.level in {
+                    SandboxLevel.DOCKER, SandboxLevel.KUBERNETES,
+                }
+                effective_config = replace(self.sandbox_config, failure_policy="error") if protected else self.sandbox_config
+                has_host_tools = _has_host_tools([*tool_list, *worker_agents_list])
+                run_session = self._run_sandbox_session(
+                    getattr(self, "core_run_info", None) if not _managed_context else None,
+                    _sandbox_tree_context.get("run_session"),
+                ) if protected else None
+                if run_session is not None:
+                    _sandbox_tree_context["run_session"] = run_session
 
                 def release_executor(executor):
                     with _sandbox_tree_context["initialization_lock"]:
                         self._release_deferred_executor(executor)
-                        group = _sandbox_tree_context.get("session_container_group")
-                        if group is not None and getattr(group, "_closed", False):
-                            _sandbox_tree_context.pop("session_container_group", None)
 
                 def create_executor():
                     python_executor = None
-                    script_runner = None
                     with _sandbox_tree_context["initialization_lock"]:
                         try:
                             from nexent.core.agents.context.execution_history import ExecutionHistory
@@ -410,74 +428,24 @@ class NexentAgent(AgentResources):
                                 agent_config.worker_agents
                                 or getattr(agent_config, "external_a2a_agents", [])
                             )
+                            host_tools_exist = has_host_tools or isinstance(
+                                getattr(self.observer, "execution_history", None), ExecutionHistory,
+                            )
+                            options = {}
+                            if run_session is not None:
+                                options["session"] = run_session.session
                             python_executor = build_python_executor(
-                                config=self.sandbox_config,
+                                config=effective_config,
                                 logger_=logger,
                                 worker_agents_exist=has_worker,
-                                host_tools_exist=_has_host_tools([
-                                    *tool_list,
-                                    *worker_agents_list,
-                                ]) or isinstance(getattr(self.observer, "execution_history", None), ExecutionHistory),
-                                session_container_group=_sandbox_tree_context.get(
-                                    "session_container_group"
-                                ),
+                                host_tools_exist=host_tools_exist,
                                 cancellation_scope=self.cancellation_scope,
+                                **options,
                             )
                             self._sandbox_executors.append(python_executor)
                             self._check_sandbox_cancelled()
-                            session_container_group = None
-                            if (
-                                self.sandbox_config.level == SandboxLevel.DOCKER
-                                and self.sandbox_config.scope.value == "session"
-                            ):
-                                session_container_group = getattr(
-                                    python_executor,
-                                    "_nexent_session_container_group",
-                                    None,
-                                )
-                            if session_container_group is not None:
-                                existing_group = _sandbox_tree_context.setdefault(
-                                    "session_container_group",
-                                    session_container_group,
-                                )
-                                if existing_group is not session_container_group:
-                                    raise RuntimeError(
-                                        "Agent tree received multiple session sandbox containers"
-                                    )
-                            if self.sandbox_config.level != SandboxLevel.LOCAL:
-                                from nexent.core.agents.sandbox.execution import SandboxSkillScriptRunner
-
-                                configured_timeout = getattr(self.sandbox_config, "timeout_seconds", None)
-                                skill_timeout = (
-                                    max(1, int(configured_timeout))
-                                    if isinstance(configured_timeout, (int, float))
-                                    and not isinstance(configured_timeout, bool)
-                                    else 300
-                                )
-                                runner_type = SandboxSkillScriptRunner
-                                runner_options = {}
-                                if getattr(python_executor, "_nexent_backend", None) == "kubernetes":
-                                    from nexent.core.agents.sandbox_kubernetes_runner import KubernetesSkillScriptRunner
-
-                                    runner_type = KubernetesSkillScriptRunner
-                                    runner_options['workspace_access'] = self.sandbox_config.workspace_access
-                                script_runner = runner_type(
-                                    python_executor,
-                                    timeout_seconds=skill_timeout,
-                                    workspace_path=self.workspace_path,
-                                    network_enabled=not self.sandbox_config.network_disabled,
-                                    workspace_mapping=getattr(self, "workspace_mapping", None),
-                                    **runner_options,
-                                )
-                                for tool in tool_list:
-                                    bind_backend = getattr(tool, "bind_execution_backend", None)
-                                    if callable(bind_backend) and _tool_name(tool) == "run_skill_script":
-                                        bind_backend(
-                                            script_runner,
-                                            on_complete=lambda _result: self._pull_file_workspace_from_sandbox(),
-                                        )
-                                self._sandbox_skill_runners.append(script_runner)
-                            self._check_sandbox_cancelled()
+                            if protected and getattr(python_executor, "_nexent_backend", None) != effective_config.level.value:
+                                raise SandboxBackendUnavailableError("Python requires the configured isolated backend")
                             # Warm up remote executors when they are acquired.
                             if self.sandbox_config.level != SandboxLevel.LOCAL:
                                 try:
@@ -538,7 +506,7 @@ class NexentAgent(AgentResources):
                                     raise
                                 except Exception as warm_err:
                                     self._check_sandbox_cancelled()
-                                    if self.sandbox_config.failure_policy == "error":
+                                    if effective_config.failure_policy == "error":
                                         raise RuntimeError("Sandbox FAILED phase=warmup") from warm_err
                                     logger.warning(
                                         "Sandbox warm-up failed (%s): %s",
@@ -554,26 +522,20 @@ class NexentAgent(AgentResources):
                                 if container is not None:
                                     self._push_file_workspace_to_sandbox(containers=[container])
                                 self._initialize_sandbox_workspaces(executors=[python_executor])
+                            if run_session is not None:
+                                run_session.retain_owner_of(python_executor)
                             return python_executor
                         except BaseException:
                             if deferred and python_executor is not None:
                                 try:
-                                    if script_runner is not None:
-                                        skill_owner = self._sandbox_skill_cleanup_owner
-                                        if skill_owner is self:
-                                            script_runner.cleanup()
-                                        else:
-                                            # A failed child must not remove skills used by sibling invocations.
-                                            with skill_owner._subagent_invocations_lock:
-                                                skill_owner._sandbox_skill_runners.append(script_runner)
-                                        self._sandbox_skill_runners[:] = [
-                                            runner for runner in self._sandbox_skill_runners
-                                            if runner is not script_runner
-                                        ]
-                                finally:
                                     release_executor(python_executor)
+                                except Exception:
+                                    logger.exception("Failed to release a sandbox after executor activation failed")
                             raise
 
+                self._bind_sandbox_skill_scripts(
+                    tool_list, facts=sandbox_execution, session=run_session, host_tools_exist=has_host_tools,
+                )
                 if deferred:
                     from nexent.core.agents.cores.smolagents.tool_fastpath import (
                         OFFICIAL_FASTPATH_TOOL_CLASSES,
@@ -586,10 +548,29 @@ class NexentAgent(AgentResources):
                         if self.tool_fastpath_allowed_tools is None
                         else self.tool_fastpath_allowed_tools
                     )
+                    from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
+
+                    allowed_tools = official_fastpath_tools(tool_configs, tool_list, allowed_classes)
+                    # The AST interpreter only dispatches the official control-plane tool.
+                    # The tool still executes its script in the separately leased sandbox.
+                    allowed_tools.update({
+                        tool.name: tool for config, tool in zip(tool_configs, tool_list, strict=True)
+                        if config.source == "builtin" and config.class_name == "RunSkillScriptTool"
+                        and type(tool) is RunSkillScriptTool
+                    })
+                    from nexent.core.agents.resources.mcp import ManagedMCPToolCollection
+
+                    collection = self.mcp_tool_collection
+                    if isinstance(collection, ManagedMCPToolCollection):
+                        allowed_tools.update({
+                            tool.name: tool for config, tool in zip(tool_configs, tool_list, strict=True)
+                            if config.source == "mcp" and any(tool is binding for binding in collection.tools)
+                        })
                     python_executor = DeferredToolExecutor(
                         create_executor=create_executor,
                         release_executor=release_executor,
-                        allowed_tools=official_fastpath_tools(tool_configs, tool_list, allowed_classes),
+                        allowed_tools=allowed_tools,
+                        delegates=delegates,
                         stop_event=self.stop_event,
                     )
                     self._tool_fastpath_executors.append(python_executor)
@@ -621,9 +602,13 @@ class NexentAgent(AgentResources):
                 output_protocol=getattr(agent_config, "output_protocol", "code_action"),
                 enable_protocol_repair_retry=agent_config.enable_protocol_repair_retry,
                 enable_clarification=enable_clarification,
-                workspace_path=self.workspace_path,
+                workspace_path=str(self.workspace_mapping.container_root) if self.workspace_mapping else self.workspace_path,
             )
             agent.stop_event = self.stop_event
+            agent._sandbox_execution = sandbox_execution
+            # Adapter children enter through the regular runner, legacy children through the factory.
+            child = _managed_context or getattr(self.core_run_info, "run_role", None) == "subagent"
+            agent._managed_workspace = child and self.workspace_mapping is not None
             agent._delegation_collaborators = [
                 *agent_config.worker_agents, *external_a2a_agents,
             ]
@@ -649,7 +634,11 @@ class NexentAgent(AgentResources):
             self._cleanup_sandbox()
             raise
         except Exception as e:
-            if getattr(self.sandbox_config, "failure_policy", None) == "error":
+            from nexent.core.agents.sandbox.config import SandboxLevel
+
+            if getattr(self.sandbox_config, "failure_policy", None) == "error" or (
+                getattr(self.sandbox_config, "level", None) in {SandboxLevel.DOCKER, SandboxLevel.KUBERNETES}
+            ):
                 try:
                     self._cleanup_sandbox()
                 except Exception:
@@ -916,6 +905,13 @@ class NexentAgent(AgentResources):
                         content=str(e),
                         error_code="model_output_protocol_exhausted",
                         retryable=False,
+                    )
+                    raise
+                except SandboxWorkspaceError:
+                    observer.add_message(
+                        agent_name=self.agent.agent_name, process_type=ProcessType.ERROR,
+                        content="Sandbox workspace initialization failed. Check output directory permissions.",
+                        error_code="sandbox_workspace_failed", retryable=False,
                     )
                     raise
                 except ModelInvocationTerminalError as e:

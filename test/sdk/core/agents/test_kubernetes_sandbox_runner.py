@@ -6,10 +6,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-
+from nexent.core.agents.resources.workspace import SandboxWorkspace
 from nexent.core.agents.sandbox_contracts import ScriptProcessResult
 from nexent.core.agents.sandbox_kubernetes_runner import KubernetesSkillScriptRunner
-from nexent.core.agents.resources.workspace import SandboxWorkspace
 
 
 @pytest.fixture
@@ -90,6 +89,28 @@ def test_cleanup_is_limited_to_this_invocation(runner):
     instance, _, _, access, run = runner
     instance.cleanup()
     access.cleanup_skills.assert_called_once_with(str(run), instance._invocation)
+
+
+def test_environment_runner_uses_owned_pod_generation_without_kernel(tmp_path, mocker):
+    from nexent.core.agents.sandbox.execution import SandboxEnvironmentLease
+
+    run = tmp_path / "run"
+    mapping = SandboxWorkspace(run, PurePosixPath("/mnt/nexent/workdir/run"))
+    connection = SimpleNamespace(backend=Mock(), owner=Mock(), profile=Mock(), generation="pod-generation")
+    validate = Mock()
+    environment = SandboxEnvironmentLease(connection, connection.generation, validate, Mock(), None)
+    process = mocker.patch("nexent.core.agents.sandbox_kubernetes_runner.KubernetesProcessAdapter")
+    lifecycle = object()
+    runner = KubernetesSkillScriptRunner(
+        connection, workspace_access=Mock(), workspace_path=str(run), workspace_mapping=mapping,
+        environment_lease=environment, run_lifecycle=lifecycle,
+    )
+    assert runner.available
+    args, options = process.call_args_list[0]
+    assert args == (connection.backend, connection.owner, connection.profile, connection.generation)
+    assert options["run_lifecycle"] is lifecycle
+    options["check_cancelled"]()
+    assert validate.call_count == 2
 
 
 def test_runner_rejects_unscoped_staging_and_nonwritable_outputs(runner):

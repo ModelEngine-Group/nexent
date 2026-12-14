@@ -8,13 +8,20 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
-from nexent.core.agents.orchestration.children import child_invocation_factory, child_run_info
+from nexent.core.agents.orchestration.children import (
+    child_invocation_factory,
+    child_run_info,
+)
 from nexent.core.agents.resources.provider import AgentResources
-from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel, SandboxScope, ShellPolicy
+from nexent.core.agents.sandbox.config import (
+    SandboxConfig,
+    SandboxLevel,
+    SandboxScope,
+    ShellPolicy,
+)
 from nexent.core.concurrency import LanePolicy, RunCancellationScope, ThreadManager
 from nexent.core.utils.observer import MessageObserver
 
@@ -92,20 +99,26 @@ def test_child_initializes_kernel_without_recopying_parent_workspace(tmp_path, m
     initialize.assert_called_once()
 
 
-def test_session_child_leases_kernel_in_parent_container(tmp_path, mocker):
+def test_session_child_leases_only_at_use_with_parent_holder(tmp_path, mocker):
     config = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SESSION)
     parent = run_info(workspace_path=str(tmp_path), sandbox_config=config)
-    group = object()
-    parent._jiuwen_session_container_group = group
+    shared = SimpleNamespace(session=object(), retain_owner_of=Mock())
+    parent._sandbox_run_session = shared
     child = child_run_info(parent, parent.agent_config, RunCancellationScope(), parallel_mode="sandbox")
     adapter = JiuwenAdapter(child)
     adapter.scope = child.cancellation_scope
-    adapter.resources = SimpleNamespace(agent=SimpleNamespace(), _sandbox_executors=[], _sandbox_skill_runners=[])
+    adapter._sandbox_session = child._sandbox_run_session
+    adapter.resources = SimpleNamespace(
+        agent=SimpleNamespace(python_executor=None), _sandbox_executors=[], _bind_sandbox_skill_scripts=Mock(),
+    )
     executor = mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor")
+    executor.return_value._nexent_backend = "docker"
     adapter._bind_skill_sandbox()
-    assert executor.call_args.kwargs["session_container_group"] is group
+    executor.assert_not_called()
+    assert adapter._allocate_python_executor(config) is executor.return_value
+    assert executor.call_args.kwargs["session"] is shared.session
+    shared.retain_owner_of.assert_called_once_with(executor.return_value)
     assert adapter.resources._sandbox_executors == [executor.return_value]
-    assert adapter.resources._sandbox_skill_runners == []
 
 
 @pytest.mark.asyncio

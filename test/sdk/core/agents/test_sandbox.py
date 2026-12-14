@@ -687,7 +687,7 @@ class TestSandboxSkillScriptRunner:
             SimpleNamespace(container=None, _nexent_backend="local")
         )
 
-        with pytest.raises(RuntimeError, match="require a Docker sandbox"):
+        with pytest.raises(RuntimeError, match="configured sandbox executor is unavailable"):
             runner(
                 manager=MagicMock(),
                 skill_name="report",
@@ -1254,6 +1254,28 @@ class TestHostToolBridge:
         try:
             proxy_code = bridge.proxy_code({"host_add": object()})
             assert f"http://nexent-runtime:{bridge.port}/invoke" in proxy_code
+        finally:
+            bridge.close()
+
+    def test_host_tool_proxy_returns_public_rejection_without_traceback(self):
+        from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
+        from unittest.mock import Mock
+
+        log = Mock()
+        bridge = sandbox_module._ToolBridge(log)
+        try:
+            namespace = {}
+            tool = Mock(side_effect=SandboxCallbackPublicError(
+                "missing file", internal_message="private details", status_code=404,
+            ))
+            bridge.register({"upload": tool})
+            exec(bridge.proxy_code({"upload": tool}, bridge_host="127.0.0.1"), namespace)
+            with bridge.execution_context() as execution_id:
+                with pytest.raises(RuntimeError, match="missing file") as error:
+                    namespace["_nexent_make_host_tool"]("upload", execution_id)()
+            assert "private details" not in str(error.value)
+            assert error.value.__cause__.code == 404
+            log.exception.assert_not_called()
         finally:
             bridge.close()
 

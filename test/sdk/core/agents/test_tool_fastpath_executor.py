@@ -12,6 +12,7 @@ from smolagents.local_python_executor import InterpreterError, LocalPythonExecut
 
 from nexent.core.agents.sandbox import execution as sandbox
 from nexent.core.agents.cores.smolagents.tool_fastpath import DeferredToolExecutor
+from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
 from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
 
 
@@ -52,6 +53,59 @@ def test_pure_tool_assignment_print_and_final_answer_never_acquire_remote(execut
     e.wrapper.cleanup()
     e.acquire.assert_not_called()
     e.release.assert_not_called()
+
+
+@pytest.mark.parametrize("action", [
+    'result = list_assistant(task="write purchase.csv")\nprint(result)',
+    'print(list_assistant("write purchase.csv"))',
+])
+def test_only_bound_internal_delegation_stays_cold(action):
+    child = Mock(return_value="purchase.csv")
+    acquire = Mock(side_effect=AssertionError("parent must stay cold"))
+    executor = DeferredToolExecutor(acquire, Mock(), {}, delegates={"list_assistant": child})
+    executor.send_tools({"list_assistant": child, "final_answer": FinalAnswerTool()})
+    assert "purchase.csv" in executor(action).logs
+    child.assert_called_once()
+    assert executor('final_answer("done")').is_final_answer
+    acquire.assert_not_called()
+
+
+@pytest.mark.parametrize("action,rebind", [
+    ('list_assistant(task="write")', True),
+    ('list_assistant(task="write")\nimport os', False),
+    ('list_assistant(task="write", arbitrary=True)', False),
+    ('list_assistant(task=open("x"))', False),
+])
+def test_delegation_rejects_rebinding_and_mixed_code_before_dispatch(action, rebind):
+    child = Mock()
+    acquire = Mock(side_effect=RuntimeError("ordinary executor"))
+    executor = DeferredToolExecutor(acquire, Mock(), {}, delegates={"list_assistant": child})
+    executor.send_tools({"list_assistant": Mock() if rebind else child})
+    with pytest.raises(RuntimeError, match="ordinary executor"):
+        executor(action)
+    child.assert_not_called()
+    acquire.assert_called_once()
+
+
+def test_knowledge_search_batch_preserves_order_and_values_without_promoting(mocker):
+    search = KnowledgeBaseSearchTool(index_names=["fixture"])
+    forward = mocker.patch.object(search, "forward", side_effect=lambda query: f"answer {query}")
+    acquire = Mock(side_effect=AssertionError("The trusted search must stay cold"))
+    executor = DeferredToolExecutor(acquire, Mock(), {search.name: search})
+    executor.send_tools({search.name: search})
+
+    result = executor(
+        'for query in ["one", "two"]:\n'
+        '    result = knowledge_base_search(query=query)\n'
+        '    print("===", query)\n'
+        '    print(result)'
+    )
+
+    assert result.logs.index("answer one") < result.logs.index("answer two")
+    assert [call.kwargs["query"] for call in forward.call_args_list] == ["one", "two"]
+    assert executor.export_user_variables() == {"query": "two", "result": "answer two"}
+    assert executor.container is None
+    acquire.assert_not_called()
 
 
 def test_promotion_exports_only_user_values_and_preserves_reference_aliases(execution):

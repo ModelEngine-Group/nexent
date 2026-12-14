@@ -4,10 +4,11 @@
 
 import ast
 import json
+import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from nexent.core.agents.context.models import ContextItemInput, ContextItemType
@@ -33,6 +34,13 @@ from nexent.core.agents.prompt.policies import (
 from nexent.core.agents.resources.subagents import SubAgentToolWrapper
 from nexent.core.prompts import load_prompt
 from nexent.core.tools.parallel_executor import ParallelExecutorTool
+
+
+@pytest.fixture(scope="module", autouse=True)
+def restore_continuation_test_modules():
+    """Keep the legacy continuation helpers' fake smolagents modules local to these tests."""
+    with patch.dict(sys.modules):
+        yield
 
 
 def worker(name="writer"):
@@ -354,6 +362,26 @@ def test_smolagents_ordered_delegation_keeps_final_and_wrong_target_blocked(task
     assert policy.pending
     policy.record_dispatch("writer")
     assert not policy.pending
+
+
+def test_nested_file_handoff_allows_one_preparation_but_still_requires_the_named_child():
+    task = "将金额核算交给 writer 完成"
+    prepare = 'with open("purchase.csv", "w") as f:\n    f.write("pen,100,3")'
+    root = SmolagentsDelegation(task, [worker()])
+    with pytest.raises(DelegationError):
+        root.validate_code(prepare)
+    nested = SmolagentsDelegation(task, [worker(), worker("other")], managed_workspace=True)
+    for action in ("print(42)", "final_answer('done')", "other(task='wrong')", prepare + "\nwriter(task='mixed')"):
+        with pytest.raises(DelegationError):
+            nested.validate_code(action)
+    assert nested.validate_code(prepare)
+    nested.record_parent_preparation()
+    with pytest.raises(DelegationError):
+        nested.validate_code(prepare)
+    assert not nested.validate_code("writer(task='read purchase.csv')")
+    assert nested.pending
+    nested.record_dispatch("writer")
+    assert not nested.pending
 
 
 _PARALLEL_REQUEST = "请通过并行调用同时启动智慧城市智能体smart_city_agent和安慰智能体sentiment_therapist。"

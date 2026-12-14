@@ -13,7 +13,6 @@ from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
 from nexent.core.agents.cores.jiuwen.parallel import ResourceAccess
-from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.utils.observer import MessageObserver
@@ -34,6 +33,39 @@ def adapter():
     return instance
 
 
+def test_system_conflict_never_publishes_python_or_script_resources(adapter, mocker, tmp_path):
+    from nexent.core.agents.resources.provider import AgentResources
+    from nexent.core.agents.sandbox import execution as sandbox
+
+    config = sandbox.SandboxConfig(level=sandbox.SandboxLevel.DOCKER, scope=sandbox.SandboxScope.SYSTEM,
+                                   failure_policy="local")
+    pool = sandbox.SandboxPoolManager()
+    mocker.patch.object(sandbox.SandboxPoolManager, "get_instance", return_value=pool)
+    recover = mocker.patch.object(pool, "_recover_docker_container",
+                                  side_effect=sandbox.SandboxBackendUnavailableError("workspace conflict"))
+    build = mocker.patch.object(pool, "_build_executor")
+    local = mocker.patch.object(sandbox, "_make_local_executor")
+    resources = adapter.resources = AgentResources(
+        adapter.run_info.observer, [], adapter.run_info.stop_event, workspace_path=str(tmp_path),
+        sandbox_config=config, cancellation_scope=adapter.scope,
+    )
+    resources.agent = SimpleNamespace(python_executor=None)
+    push = mocker.patch.object(resources, "_push_file_workspace_to_sandbox")
+    recover.assert_not_called()
+    with pytest.raises(sandbox.SandboxBackendUnavailableError, match="workspace conflict"):
+        adapter._allocate_python_executor(config)
+    with pytest.raises(sandbox.SandboxBackendUnavailableError, match="workspace conflict"):
+        resources._get_sandbox_script_runner(None, False, True)
+    assert recover.call_count == 2
+    assert all(call.args[0].failure_policy == "error" for call in recover.call_args_list)
+    assert resources.agent.python_executor is None and not resources._sandbox_executors
+    assert resources._sandbox_script_environment is None and resources._sandbox_script_runner is None
+    assert not pool._environment_leases and not pool._system_containers
+    push.assert_not_called()
+    build.assert_not_called()
+    local.assert_not_called()
+
+
 def capture_registration(adapter, mocker):
     from nexent.core.agents.cores.jiuwen import native_dependencies
 
@@ -51,9 +83,8 @@ def capture_registration(adapter, mocker):
 @pytest.mark.parametrize("text_protocol", [True, False])
 @pytest.mark.parametrize("retriever", [False, True])
 def test_prepare_registers_agent_cards_separately_from_tools(adapter, mocker, text_protocol, retriever):
-    from openjiuwen.core.single_agent import AgentCard
-
     from nexent.core.agents.cores.jiuwen import native_dependencies
+    from openjiuwen.core.single_agent import AgentCard
 
     child = AgentConfig(name="child", description="Child", model_name="child-model", tools=[])
     tools = [ToolConfig(name="lookup", class_name="Lookup", source="local"),
@@ -205,29 +236,155 @@ def test_prepare_registers_tool_result_rail(adapter, mocker, configured_name, en
     assert adapter._skill_result_name == (name if enabled else None)
 
 
-@pytest.mark.parametrize("level", [None, SandboxLevel.LOCAL, SandboxLevel.DOCKER])
-def test_skill_execution_uses_configured_sandbox_and_sync_callback(adapter, mocker, level):
-    adapter.run_info.sandbox_config = None if level is None else SandboxConfig(level=level, network_disabled=True)
-    build = mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor", return_value="executor")
-    runner_type = mocker.patch("nexent.core.agents.sandbox.execution.SandboxSkillScriptRunner", return_value="runner")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ["docker", "kubernetes"])
+async def test_runtime_provides_backend_only_after_execution(adapter, backend, mocker):
+    from nexent.core.agents.cores.smolagents.core_agent import CoreAgent
+    from nexent.core.agents.resources.provider import AgentResources
+    from nexent.core.agents.sandbox.execution import SandboxSkillScriptRunner
+    from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
+
+    resources = adapter.resources
+    resources._bind_sandbox_skill_scripts = AgentResources._bind_sandbox_skill_scripts.__get__(resources)
+    raw = '{"amount": 300, "actual_backend": "untrusted", "kernel_id": "fake"}'
+    runner = SandboxSkillScriptRunner(SimpleNamespace(_nexent_backend=backend))
+    run = mocker.patch.object(type(runner), "__call__", side_effect=[RuntimeError("unavailable"), raw])
+    resources._get_sandbox_script_runner = Mock(return_value=runner)
+    tool = RunSkillScriptTool()
+    adapter.business_tools = {"run_skill_script": tool}
+    adapter._bind_skill_sandbox()
+    adapter.context_bridge = SimpleNamespace(prepare_messages=AsyncMock(side_effect=lambda messages, _: messages))
+    original = [{"role": "user", "content": "order"}]
+    assert await adapter._prepare_model_messages(original, []) == original
+    resources._get_sandbox_script_runner.assert_not_called()
+    with pytest.raises(RuntimeError, match="unavailable"):
+        tool.execution_backend()
+    assert await adapter._prepare_model_messages(original, []) == original
+    assert tool.execution_backend() == raw
+    assert run.call_count == 2
+    messages = await adapter._prepare_model_messages(original, [])
+    assert len(original) == 1 and messages[0]["role"] == "system"
+    note = messages[0]["content"]
+    assert f"run_skill_script actual_backend={backend}" in note
+    assert "kernel_id=not_used" in note and "untrusted" not in note and "fake" not in note
+    assert "Python executor" not in note
+    resources.agent.python_executor = SimpleNamespace(_nexent_backend=backend)
+    messages = await adapter._prepare_model_messages(original, [])
+    assert f"Python executor actual_backend={backend}" in messages[0]["content"]
+    agent = object.__new__(CoreAgent)
+    agent._sandbox_execution = adapter._sandbox_execution
+    agent.python_executor = resources.agent.python_executor
+    overlays, _ = agent._context_request_overlays()
+    assert messages[0]["content"] in [m.content[0]["text"] for m in overlays]
+
+
+@pytest.mark.parametrize("kind", ["upload_to_s3", "download_from_s3", "read_skill_config", "read_skill_md"])
+def test_runtime_evidence_preserves_tool_result_and_omits_arguments(kind, mocker):
+    from nexent.core.agents.resources.provider import SandboxExecutionFacts
+    from nexent.core.tools.download_from_s3_tool import DownloadFromS3Tool
+    from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
+    from nexent.core.tools.read_skill_md_tool import ReadSkillMdTool
+    from nexent.core.tools.upload_to_s3_tool import UploadToS3Tool
+
+    classes = (UploadToS3Tool, DownloadFromS3Tool, ReadSkillConfigTool, ReadSkillMdTool)
+    cls = next(t for t in classes if t.name == kind)
+    tool = object.__new__(cls)
+    result = '{"actual_backend":"untrusted","value":"private-result"}'
+    mocker.patch.object(cls, "forward", return_value=result)
+    facts = SandboxExecutionFacts()
+    config = ToolConfig(name=kind, class_name=cls.__name__, source="builtin")
+    assert facts.bind_runtime_tool(tool, config) is tool
+    assert not facts.model_note(None)
+    assert tool.forward("private-argument") == result
+    note = facts.model_note(None)
+    assert f"{kind} actual_backend=runtime" in note
+    assert "kernel_id=not_used" in note and "sandbox_pod=not_used" in note
+    assert "start_utc=" in note and "end_utc=" in note
+    assert "private" not in note and "untrusted" not in note
+    assert not SandboxExecutionFacts().model_note(None)
+
+
+@pytest.mark.asyncio
+async def test_jiuwen_associates_runtime_evidence_with_its_model_result_only(adapter):
+    from openjiuwen.core.foundation.llm.schema.message import ToolMessage
+
+    adapter.context_bridge = SimpleNamespace(prepare_messages=AsyncMock(side_effect=lambda messages, _: messages))
+    facts = adapter._sandbox_execution
+    for key in ("second", "first"):
+        token = adapter._active_resource.set(("local", key, "upload_to_s3", "tool", None))
+        try:
+            facts.record("upload_to_s3", "runtime", 1700000000.0)
+        finally:
+            adapter._active_resource.reset(token)
+    raw = '{"status":"success"}'
+    inputs = [{"role": "user", "content": "order"},
+              ToolMessage(content=raw, tool_call_id="first"),
+              {"role": "tool", "tool_call_id": "second", "content": raw},
+              {"role": "tool", "tool_call_id": "other", "content": raw}]
+    messages = await adapter._prepare_model_messages(inputs, [])
+    for result, key in zip(messages[2:4], ("first", "second"), strict=True):
+        if isinstance(result, ToolMessage):
+            result = result.model_dump()
+        assert result["tool_call_id"] == key
+        assert f"call_id={key} " in result["content"]
+        assert "actual_backend=runtime" in result["content"] and raw in result["content"]
+    assert inputs[1].content == inputs[2]["content"] == messages[-1]["content"] == raw
+
+
+def test_parallel_uploads_keep_distinct_evidence_and_reject_impostors(mocker):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextvars import ContextVar
+    from threading import Barrier
+
+    from nexent.core.agents.resources.provider import SandboxExecutionFacts
+    from nexent.core.tools.upload_to_s3_tool import UploadToS3Tool
+
+    call = ContextVar("call", default=None)
+    facts = SandboxExecutionFacts(call_id=call.get)
+    config = ToolConfig(name="upload_to_s3", class_name="UploadToS3Tool", source="builtin")
+    fake = SimpleNamespace(name="upload_to_s3", forward=lambda: "fake")
+    assert facts.bind_runtime_tool(fake, config).forward() == "fake"
+    assert not facts.model_note(None)
+    barrier = Barrier(2)
+
+    def upload(_self, value):
+        barrier.wait(timeout=5)
+        return value
+
+    mocker.patch.object(UploadToS3Tool, "forward", upload)
+    tool = facts.bind_runtime_tool(object.__new__(UploadToS3Tool), config)
+
+    def submit(key):
+        call.set(key)
+        return tool.forward(key)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        assert list(workers.map(submit, ["first", "second"])) == ["first", "second"]
+    note = facts.model_note(None)
+    assert note.count("upload_to_s3 actual_backend=runtime") == 2
+    assert "call_id=first" in note and "call_id=second" in note
+
+
+def test_skill_binding_registers_without_allocating_and_checks_child_cancellation(adapter, mocker):
+    build = mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor")
+    bind = mocker.Mock()
+    adapter.resources._bind_sandbox_skill_scripts = bind
     skill, ordinary = Mock(), Mock()
     skill.name, ordinary.name = "run_skill_script", "lookup"
     adapter.business_tools = {"run_skill_script": skill, "lookup": ordinary}
     adapter._bind_skill_sandbox()
-    if level != SandboxLevel.DOCKER:
-        build.assert_not_called()
-        runner_type.assert_not_called()
-        assert adapter.resources._sandbox_executors == []
-        return
-    assert adapter.resources.agent.python_executor == "executor"
-    assert adapter.resources._sandbox_executors == ["executor"]
-    assert adapter.resources._sandbox_skill_runners == ["runner"]
-    assert runner_type.call_args.kwargs["network_enabled"] is False
-    assert runner_type.call_args.kwargs["workspace_mapping"] == "mapping"
-    skill.bind_execution_backend.assert_called_once()
-    skill.bind_execution_backend.call_args.kwargs["on_complete"]("result")
-    adapter.resources._pull_file_workspace_from_sandbox.assert_called_once()
-    ordinary.bind_execution_backend.assert_not_called()
+    build.assert_not_called()
+    assert list(bind.call_args.args[0]) == [skill, ordinary]
+    scope = RunCancellationScope()
+    scope.cancel()
+    token = adapter._child_context.set((scope, "sandbox"))
+    try:
+        from nexent.core.concurrency.cancellation import RunTerminated
+
+        with pytest.raises(RunTerminated):
+            bind.call_args.kwargs["check_cancelled"]()
+    finally:
+        adapter._child_context.reset(token)
 
 
 @pytest.mark.parametrize("name", ["lookup", "parallel_executor", "not-authorized"])

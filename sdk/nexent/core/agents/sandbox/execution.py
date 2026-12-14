@@ -68,7 +68,7 @@ from nexent.core.agents.sandbox.tls import (
     load_container_tls,
     require_tls_container,
 )
-from nexent.core.agents.sandbox_callbacks import SandboxCallbackContextError
+from nexent.core.agents.sandbox_callbacks import SandboxCallbackContextError, SandboxCallbackPublicError
 from nexent.core.agents.sandbox_contracts import (
     DEFAULT_PNPM_STORE_PATH,
     SandboxBackendUnavailableError,
@@ -118,6 +118,7 @@ class SandboxSkillScriptRunner:
         network_enabled: bool = False,
         workspace_mapping: Optional[SandboxWorkspace] = None,
         pin_staged_skills: bool = False,
+        environment_lease: Any = None,
     ) -> None:
         self._executor = executor
         self._container = getattr(executor, "container", None)
@@ -128,21 +129,24 @@ class SandboxSkillScriptRunner:
             self._workspace_path = str(workspace_mapping.container_root)
         self._network_enabled = bool(network_enabled)
         self._pin_staged_skills = pin_staged_skills
+        self._environment_lease = environment_lease
         self._pnpm_store_path = ""
         self._pnpm_store_seeded = False
-        self._root = (
-            f"{self._workspace_path}/skills"
-            if self._workspace_path
-            else ""
-        )
+        self._stage_invocation = secrets.token_hex(12) if environment_lease is not None else ""
+        self._root = self._skills_root(self._workspace_path) if self._workspace_path else ""
         self._staged_skills: dict[str, str] = {}
         self._staged_script_fingerprints: dict[tuple[str, str], tuple[int, int]] = {}
         self._stage_lock = threading.RLock()
 
     @property
+    def execution_backend(self) -> str:
+        """Identify the connection used by this runner, independent of deployment defaults."""
+        return getattr(self._executor, "_nexent_backend", "unknown")
+
+    @property
     def available(self) -> bool:
         """Return whether this runner has a real Docker execution target."""
-        return self._container is not None and getattr(self._executor, "_nexent_backend", None) == "docker"
+        return self._container is not None and self.execution_backend == "docker"
 
     @staticmethod
     def _output_text(output: Any) -> str:
@@ -164,6 +168,59 @@ class SandboxSkillScriptRunner:
         """Keep the existing Docker call contract at the process boundary."""
         return self._container.exec_run(command, **kwargs)
 
+    def _run_script_process(self, command: list[str], *, check_cancelled=None, **kwargs: Any) -> Any:
+        if self._environment_lease is None:
+            if check_cancelled is not None:
+                check_cancelled()
+            return self._execute_process(command, **kwargs)
+        from docker.models.containers import ExecResult
+
+        lease = self._environment_lease
+        finish = lease.retain_execution()
+        api = self._container.client.api
+        demux = kwargs.pop("demux", False)
+        started = False
+        exec_id = None
+        try:
+            exec_id = api.exec_create(self._container.id, command, **kwargs)["Id"]
+            lease.connection
+            if check_cancelled is not None:
+                check_cancelled()
+            started = True
+            output = api.exec_start(exec_id, demux=demux)
+            status = api.exec_inspect(exec_id)
+            exit_code = status.get("ExitCode")
+            if status.get("Running") is not False or not isinstance(exit_code, int):
+                raise RuntimeError("Sandbox script exit has not been confirmed")
+        except BaseException:
+            if not started:
+                finish()
+            else:
+                self._settle_interrupted_script(api, exec_id, finish)
+            raise
+        finish()
+        lease.connection
+        return ExecResult(exit_code, output)
+
+    def _settle_interrupted_script(self, api, exec_id, finish: Callable[[], None]) -> None:
+        # The in-container timeout is independent from the host's output stream.
+        deadline = time.monotonic() + self._timeout_seconds + 3
+        while time.monotonic() < deadline:
+            try:
+                state = api.exec_inspect(exec_id)
+            except Exception:
+                # A failed query does not prove the command exited.
+                state = {}
+            if state.get("Running") is False and isinstance(state.get("ExitCode"), int):
+                finish()
+                return
+            time.sleep(0.25)
+        logger.warning("Sandbox script execution state could not be confirmed; execution reference retained")
+
+    def _skills_root(self, workspace_path: str) -> str:
+        root = f"{workspace_path}/skills"
+        return f"{root}/{self._stage_invocation}" if self._stage_invocation else root
+
     def _normalize_staged_shell(self, script: str) -> None:
         self._run_container_command(['sed', '-i', 's/\\r$//', script], user='0')
 
@@ -172,7 +229,7 @@ class SandboxSkillScriptRunner:
         workspace_path = (working_directory or self._workspace_path).rstrip("/")
         if not workspace_path:
             raise RuntimeError("Skill scripts require a run-scoped workspace")
-        skills_root = f"{workspace_path}/skills"
+        skills_root = self._skills_root(workspace_path)
         if self._root and skills_root != self._root:
             raise RuntimeError("Skill script workspace does not match the sandbox runner workspace")
         self._root = skills_root
@@ -334,10 +391,11 @@ class SandboxSkillScriptRunner:
         tenant_id: Optional[str],
         working_directory: Optional[str],
         source: str = "skill",
+        check_cancelled: Optional[Callable[[], None]] = None,
     ) -> str:
         if not self.available:
             raise RuntimeError(
-                "Skill scripts require a Docker sandbox, but the configured sandbox executor is unavailable"
+                "Skill scripts require isolation, but the configured sandbox executor is unavailable"
             )
 
         normalized_source = (source or "skill").strip().lower()
@@ -443,13 +501,16 @@ class SandboxSkillScriptRunner:
         if self._network_enabled and interpreter_args[0] == "bash":
             with self._stage_lock:
                 self._ensure_network_pnpm_store(workspace_dir)
-        result = self._execute_process(
+        result = self._run_script_process(
             command,
+            check_cancelled=check_cancelled,
             user="sandbox",
             workdir=output_dir,
             environment=execution_environment,
             demux=True,
         )
+        if check_cancelled is not None:
+            check_cancelled()
         exit_code = getattr(result, "exit_code", None)
         raw_output = getattr(result, "output", b"")
         if isinstance(raw_output, tuple):
@@ -474,18 +535,20 @@ class SandboxSkillScriptRunner:
                 "output": output if error_output else "",
             })
         logger.info(
-            "Sandbox skill script completed source=%s skill=%s script=%s interpreter=%s exit=%s",
+            "Sandbox skill script completed source=%s skill=%s script=%s interpreter=%s exit=%s actual_backend=%s",
             normalized_source,
             skill_name,
             normalized_script,
             interpreter_args[0],
             exit_code,
+            self.execution_backend,
         )
         return output
 
     def _resolve_network_pnpm_store(self, workspace_dir: str) -> str:
         """Return a writable, container-private pnpm store for one agent run."""
-        store_key = hashlib.sha256(workspace_dir.encode("utf-8")).hexdigest()[:24]
+        store_identity = f"{workspace_dir}:{self._stage_invocation}" if self._stage_invocation else workspace_dir
+        store_key = hashlib.sha256(store_identity.encode("utf-8")).hexdigest()[:24]
         expected_path = f"/tmp/nexent-pnpm-stores/{store_key}"
         if self._pnpm_store_path and self._pnpm_store_path != expected_path:
             raise RuntimeError("pnpm store path does not match the sandbox runner workspace")
@@ -915,6 +978,9 @@ class _ToolBridge:
                     serialized_result = _serialize_tool_bridge_value(result)
                     body = json.dumps({"result": serialized_result}, ensure_ascii=False).encode("utf-8")
                     self.send_response(200)
+                except SandboxCallbackPublicError as exc:
+                    body = json.dumps({"error": exc.public_message}, ensure_ascii=False).encode("utf-8")
+                    self.send_response(exc.status_code)
                 except Exception as exc:
                     bridge._logger.exception("Local tool bridge invocation failed")
                     body = json.dumps({"error": str(exc)}, ensure_ascii=False).encode("utf-8")
@@ -3554,10 +3620,9 @@ class SandboxPoolManager:
                 else False
             ),
         }
-        if (
-            host_tools_exist and not _is_containerized_runtime()
-            and not (config.workspace_mode == "bind" and Path().resolve().drive)
-        ):
+        # Docker Desktop on Windows supplies the Windows host address. Its
+        # Linux bridge gateway reaches the VM, which does not serve Runtime callbacks.
+        if host_tools_exist and not _is_containerized_runtime() and not Path().resolve().drive:
             import docker
 
             docker_client = docker.from_env()
@@ -3662,14 +3727,21 @@ class SandboxPoolManager:
 
         if config.scope == SandboxScope.SYSTEM:
             return executor
-        if host_tools_exist:
-            executor = _install_host_tool_bridge(
-                executor,
-                logger_,
-                request_timeout_seconds=config.host_tool_timeout_seconds,
-                cancellation_scope=cancellation_scope,
-            )
-        return _wrap_executor(executor, config, logger_)
+        try:
+            if host_tools_exist:
+                executor = _install_host_tool_bridge(
+                    executor,
+                    logger_,
+                    request_timeout_seconds=config.host_tool_timeout_seconds,
+                    cancellation_scope=cancellation_scope,
+                )
+            return _wrap_executor(executor, config, logger_)
+        except BaseException:
+            try:
+                executor.cleanup()
+            except Exception:
+                logger_.exception("Failed to release the Docker kernel after bridge setup failed")
+            raise
 
     def _build_wasm_executor(
         self, config: SandboxConfig, logger_: logging.Logger

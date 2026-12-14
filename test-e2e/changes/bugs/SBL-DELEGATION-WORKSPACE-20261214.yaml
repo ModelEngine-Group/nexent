@@ -1,0 +1,40 @@
+schema_version: '1.0'
+change:
+  change_id: SBL-DELEGATION-WORKSPACE-20261214
+  change_type: bugfix
+  bug_id: SBL-DELEGATION-WORKSPACE-20261214
+  title: Keep pure delegation cold and verify sandbox output access
+  description: Three-level procurement delegation in Docker SYSTEM, conversation 13.
+  observed_behavior: The parent acquired a kernel. A root probe hid denied writes and repeated rejected uploads produced no downloadable CSV.
+  expected_behavior: Only workers running Python acquire kernels. Verify writes before READY, correlate child IDs and preserve upload boundaries.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Existing tests did not exercise a pure internal delegation and a root entrypoint dropping privileges.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SBL-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SBL-CORE-D3-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Only identity-bound internal delegation may bypass executor allocation.
+    - Check output access with the actual user, retain child telemetry and reject invalid uploads safely.
+    reason: Verify both positive and negative paths independently of model sampling.
+    test_selectors:
+    - test/sdk/core/agents/test_tool_fastpath_executor.py
+    - test/sdk/core/agents/test_sandbox_workspace.py
+    - test/sdk/core/agents/test_nexent_agent_bind_workspace.py
+    - test/sdk/core/agents/test_nexent_agent.py
+    - test/sdk/core/agents/test_sandbox.py
+    - test/sdk/core/agents/test_core_agent.py
+    - test/sdk/core/agents/test_shared_agent_policy.py
+    - test/sdk/core/tools/test_file_tools_bind_boundary.py
+  notes: Repeat published procurement agents with a real model, authenticated downloads and kernel lifecycle checks in SYSTEM before SESSION.

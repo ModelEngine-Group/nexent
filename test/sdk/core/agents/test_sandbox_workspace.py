@@ -54,6 +54,7 @@ def test_permission_probe_failure_is_not_ignored(mocker):
     container.exec_run.return_value = SimpleNamespace(exit_code=1, output=b'Permission denied')
     with pytest.raises(RuntimeError, match='workspace access failed'):
         probe_workspace(container, Path('/mnt/run'))
+    assert container.exec_run.call_args.kwargs['user'] == 'sandbox'
 
 
 @pytest.mark.parametrize('scope', list(sandbox.SandboxScope))

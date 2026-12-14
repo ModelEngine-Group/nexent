@@ -380,12 +380,23 @@ class TestExecute:
         assert "source must be either" in result
         backend.assert_not_called()
 
-    def test_workspace_source_requires_bound_docker_backend(self, temp_skills_dir):
+    def test_skill_description_uses_configured_sandbox(self):
+        import yaml
+
+        assert "configured sandbox" in RunSkillScriptTool.description
+        prompts = Path(__file__).resolve().parents[4] / "sdk/nexent/core/prompts"
+        for lang, expected in (("en", "configured sandbox"), ("zh", "在已配置的沙箱中执行")):
+            text = (prompts / lang / "agent/context_sections.yaml").read_text(encoding="utf-8")
+            description = yaml.safe_load(text)["builtin_tools"]["run_skill_script"]
+            assert expected in description
+            assert "docker" not in description.lower()
+
+    def test_workspace_source_requires_bound_sandbox_backend(self, temp_skills_dir):
         tool = RunSkillScriptTool(local_skills_dir=temp_skills_dir)
 
         result = tool.execute("docx", "outputs/build.js", source="workspace")
 
-        assert "require an available Docker sandbox" in result
+        assert "require an available sandbox" in result
 
     def test_bind_execution_backend_replaces_completion_callback(self, temp_skills_dir):
         backend = MagicMock(return_value="ok")

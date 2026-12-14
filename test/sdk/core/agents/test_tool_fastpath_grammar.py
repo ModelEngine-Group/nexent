@@ -49,6 +49,34 @@ def test_rejects_unsafe_or_unsupported_complete_actions(code):
     assert not is_simple_whitelisted_action(code, {"search"}, {"metadata": {"key": 1}})
 
 
+@pytest.mark.parametrize("code", [
+    'print(knowledge_base_search(query="first"))',
+    'for query in ["first", "second"]:\n    print(query)\n    print(knowledge_base_search(query=query))',
+    'for query in ("first", "second"):\n    result = knowledge_base_search(query=query)\n    print(result)',
+])
+def test_admits_bounded_official_knowledge_search_batches(code):
+    assert is_simple_whitelisted_action(
+        code, {"knowledge_base_search"}, {}, knowledge_search_names={"knowledge_base_search"},
+    )
+
+
+@pytest.mark.parametrize("code", [
+    'for query in ["first"] * 9:\n    print(knowledge_base_search(query))',
+    'for query in ["0", "1", "2", "3", "4", "5", "6", "7", "8"]:\n    print(knowledge_base_search(query))',
+    'for query in queries:\n    print(knowledge_base_search(query))',
+    'for query in ["first"]:\n    other(query)\n    print(knowledge_base_search(query))',
+    'for query in ["first"]:\n    print(knowledge_base_search(query))\n    final_answer(query)',
+    'for query in ["first"]:\n    for nested in ["second"]:\n        print(knowledge_base_search(nested))',
+    'for query in ["first"]:\n    print(knowledge_base_search(query))\nelse:\n    print("finished")',
+    'for knowledge_base_search in ["first"]:\n    print(knowledge_base_search("query"))',
+])
+def test_rejects_knowledge_batches_with_general_python_or_other_tools(code):
+    assert not is_simple_whitelisted_action(
+        code, {"knowledge_base_search", "other"}, {"queries": ["first"]},
+        knowledge_search_names={"knowledge_base_search"},
+    )
+
+
 @pytest.mark.parametrize("name", ["search", "print", "final_answer"])
 def test_run_variables_cannot_shadow_callable_primitives(name):
     assert not is_simple_whitelisted_action(f'{name}("value")', {"search"}, {name: "shadow"})
