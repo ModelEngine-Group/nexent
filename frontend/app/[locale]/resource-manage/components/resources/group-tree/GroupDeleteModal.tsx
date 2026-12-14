@@ -4,16 +4,7 @@
 
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Alert,
-  Button,
-  Checkbox,
-  Modal,
-  Space,
-  Typography,
-  message,
-} from "antd";
-import { AlertTriangle } from "lucide-react";
+import { Button, Checkbox, Modal, Typography, message } from "antd";
 import { getDescendantIds } from "@/hooks/group/groupDisplay";
 import {
   batchDeleteGroups,
@@ -22,10 +13,14 @@ import {
   type Group,
 } from "@/services/groupService";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
+import DeleteImpactSummary, {
+  DangerModalTitle,
+  type ImpactLine,
+} from "./DeleteImpactSummary";
 
 interface GroupDeleteModalProps {
   group: Group | null;
-  /** Every group of the tenant, used to size the cascade impact list. */
+  /** Every group of the tenant, used to size the cascade impact summary. */
   groups: Group[];
   onClose: () => void;
   /** Reports the deleted group's parent so the owner can reselect it. */
@@ -34,21 +29,34 @@ interface GroupDeleteModalProps {
 
 const { Text } = Typography;
 
+/** Names listed before the rest is folded into a "more" tail. */
+const MAX_LISTED_NAMES = 5;
+
 /**
- * Delete confirmation with structured backend rejections rendered in place.
+ * Delete confirmation for one group.
  *
- * An empty group is deleted by the plain confirm. A non-empty group is
- * refused by the conservative single-delete endpoint; the rejection then
- * reports every blocker at once (children AND members, when the backend
- * supplies both counts) and offers an explicit cascade exit instead of a
- * dead end.
+ * An empty group is deleted by the plain confirm: one sentence and a danger
+ * button. A non-empty group is refused by the conservative single-delete
+ * endpoint. The rejection then swaps that button for an explicit cascade
+ * exit and states its impact once, in a single neutral summary: how many
+ * child groups go with it and how many member bindings are unbound. Rows
+ * that do not apply are not rendered, so a group with members but no child
+ * groups never sees a "0 child groups" line.
  *
  * The cascade exit reuses the batch delete endpoint with this one group as
  * the selection, so the semantics are exactly the batch dialog's: the whole
  * active subtree is removed and every membership of the removed groups is
- * unbound in one transaction. Because that cannot be undone, the impact is
- * listed up front and the danger button only unlocks after an explicit
- * checkbox confirmation, following the batch delete dialog's paradigm.
+ * unbound in one transaction. Because that cannot be undone, the danger
+ * button only unlocks after an explicit checkbox confirmation.
+ *
+ * Counts come from the flat tree, exactly like the batch delete dialog:
+ * descendants via the tree, and member bindings as the sum of the direct
+ * member counts of the group and its descendants (bindings, not distinct
+ * people — a user in several of these groups contributes one binding per
+ * group). The backend rejection only adds the names of the group's own
+ * members, which an older backend may omit; the summary then shows counts
+ * alone. A backend that reports a blocker the loaded tree does not show
+ * (stale list) gets a plain note instead of an empty summary.
  */
 export default function GroupDeleteModal({
   group,
@@ -64,52 +72,97 @@ export default function GroupDeleteModal({
   const [cascadeConfirmed, setCascadeConfirmed] = useState(false);
   const [cascading, setCascading] = useState(false);
 
-  // Cascade impact, counted exactly like the batch delete dialog: descendants
-  // via the flat tree, and member bindings as the sum of the direct member
-  // counts of the group and its descendants (bindings, not distinct people —
-  // a user in several of these groups contributes one binding per group).
-  const descendantIds = useMemo(
-    () => (group ? getDescendantIds(group.group_id, groups) : []),
-    [group, groups]
-  );
-  const cascadeMemberCount = useMemo(() => {
-    if (!group) return 0;
+  const impact = useMemo(() => {
+    if (!group) {
+      return { descendants: 0, descendantNames: [] as string[], bindings: 0 };
+    }
+    const descendantIds = getDescendantIds(group.group_id, groups);
     const covered = new Set<number>([group.group_id, ...descendantIds]);
-    return groups
-      .filter((item) => covered.has(item.group_id))
-      .reduce((sum, item) => sum + (item.user_count ?? 0), 0);
-  }, [group, groups, descendantIds]);
-
-  const rejectionText = (() => {
-    if (!rejection) return null;
-    const members = rejection.memberCount ?? 0;
-    const names = (rejection.memberNames ?? []).join(
-      t("tenantResources.groups.nameSeparator")
+    const nameById = new Map(
+      groups.map((item) => [item.group_id, item.group_name])
     );
-    const etc =
-      (rejection.memberNames?.length ?? 0) < members
-        ? t("tenantResources.groups.etcSuffix")
-        : "";
-    // New backends report both blockers at once; older ones only carry the
-    // primary reason, so the legacy one-blocker texts stay as the fallback.
-    if (
-      rejection.childCount !== undefined &&
-      rejection.childCount > 0 &&
-      members > 0
-    ) {
-      return t("tenantResources.groups.deleteRejectedHasChildrenAndMembers", {
-        children: rejection.childCount,
-        members,
-        names,
-        etc,
+    return {
+      descendants: descendantIds.length,
+      descendantNames: descendantIds
+        .map((id) => nameById.get(id))
+        .filter((name): name is string => Boolean(name)),
+      bindings: groups
+        .filter((item) => covered.has(item.group_id))
+        .reduce((sum, item) => sum + (item.user_count ?? 0), 0),
+    };
+  }, [group, groups]);
+
+  const hasChildren = impact.descendants > 0;
+  const hasMembers = impact.bindings > 0;
+  const hasImpact = hasChildren || hasMembers;
+
+  const separator = t("tenantResources.groups.nameSeparator");
+  const listedChildren = impact.descendantNames.slice(0, MAX_LISTED_NAMES);
+  const hiddenChildren = Math.max(
+    0,
+    impact.descendants - listedChildren.length
+  );
+  const childDetail =
+    listedChildren.join(separator) +
+    (hiddenChildren > 0
+      ? t("tenantResources.groups.cascadeImpactChildrenMore", {
+          count: hiddenChildren,
+        })
+      : "");
+
+  // The backend names the group's own members (a capped list); members of
+  // child groups are counted, not named.
+  const memberNames = rejection?.memberNames ?? [];
+  const memberTotal = rejection?.memberCount ?? memberNames.length;
+  const unnamedMembers = Math.max(0, memberTotal - memberNames.length);
+  const memberDetail =
+    memberNames.join(separator) +
+    (unnamedMembers > 0
+      ? t("tenantResources.groups.cascadeImpactMembersMore", {
+          count: unnamedMembers,
+        })
+      : "") +
+    (hasChildren ? t("tenantResources.groups.cascadeImpactDirectMembers") : "");
+
+  const lines: ImpactLine[] = [];
+  if (hasChildren) {
+    lines.push({
+      key: "children",
+      label: t("tenantResources.groups.cascadeImpactChildrenLabel"),
+      count: t("tenantResources.groups.cascadeImpactChildrenCount", {
+        count: impact.descendants,
+      }),
+      detail: childDetail,
+    });
+  }
+  if (hasMembers) {
+    lines.push({
+      key: "members",
+      label: t("tenantResources.groups.cascadeImpactMembersLabel"),
+      hint: t("tenantResources.groups.cascadeMemberCountHint"),
+      count: t("tenantResources.groups.cascadeImpactMembersCount", {
+        count: impact.bindings,
+      }),
+      detail: memberDetail || undefined,
+    });
+  }
+
+  const confirmLabel = (() => {
+    if (!hasImpact) {
+      return t("tenantResources.groups.cascadeConfirmCheckboxGeneric");
+    }
+    if (hasChildren && hasMembers) {
+      return t("tenantResources.groups.cascadeConfirmCheckbox", {
+        descendants: impact.descendants,
+        members: impact.bindings,
       });
     }
-    return rejection.reason === "HAS_CHILDREN"
-      ? t("tenantResources.groups.deleteRejectedHasChildren")
-      : t("tenantResources.groups.deleteRejectedHasMembers", {
-          count: members,
-          names,
-          etc,
+    return hasChildren
+      ? t("tenantResources.groups.cascadeConfirmCheckboxChildrenOnly", {
+          count: impact.descendants,
+        })
+      : t("tenantResources.groups.cascadeConfirmCheckboxMembersOnly", {
+          count: impact.bindings,
         });
   })();
 
@@ -169,33 +222,23 @@ export default function GroupDeleteModal({
   return (
     <Modal
       title={
-        rejection ? (
-          <Space className="text-red-600">
-            <AlertTriangle className="h-5 w-5" />
-            <span>{t("tenantResources.groups.deleteGroup")}</span>
-          </Space>
-        ) : (
-          t("tenantResources.groups.deleteGroup")
-        )
+        <DangerModalTitle>
+          {t("tenantResources.groups.deleteGroup")}
+        </DangerModalTitle>
       }
       open={group !== null}
       onCancel={onClose}
       width={560}
       destroyOnHidden
       footer={
-        <div className="flex justify-end gap-2">
-          <Button onClick={onClose}>{t("common.close")}</Button>
-          <Button
-            danger
-            type="primary"
-            loading={submitting}
-            disabled={rejection !== null}
-            onClick={handleDelete}
-          >
-            {t("common.delete")}
-          </Button>
-          {rejection && (
+        <div className="flex justify-end gap-4">
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
+          {/* Distinct keys: the two buttons must not share one antd Button
+              instance, or the cascade button would inherit the plain
+              button's loading state and flash a spinner when it appears. */}
+          {rejection ? (
             <Button
+              key="cascade"
               danger
               type="primary"
               loading={cascading}
@@ -203,6 +246,16 @@ export default function GroupDeleteModal({
               onClick={handleCascadeDelete}
             >
               {t("tenantResources.groups.cascadeDelete")}
+            </Button>
+          ) : (
+            <Button
+              key="delete"
+              danger
+              type="primary"
+              loading={submitting}
+              onClick={handleDelete}
+            >
+              {t("common.delete")}
             </Button>
           )}
         </div>
@@ -213,42 +266,42 @@ export default function GroupDeleteModal({
           name: group?.group_name ?? "",
         })}
       </Text>
-      {rejectionText && (
-        <Alert className="mt-3" type="error" showIcon message={rejectionText} />
-      )}
-      {rejection && group && (
-        <div className="mt-3">
-          <Alert
-            type="error"
-            showIcon
-            title={t("common.cannotBeUndone")}
-            description={
-              <ul className="mt-2 list-disc space-y-1 pl-4">
-                <li>
-                  {t("tenantResources.groups.cascadeDeleteImpact", {
-                    name: group.group_name,
-                    descendants: descendantIds.length,
-                    members: cascadeMemberCount,
-                  })}
-                </li>
-              </ul>
-            }
-          />
-          <Text type="secondary" className="mt-2 block text-xs">
-            {t("tenantResources.groups.cascadeMemberCountHint")}
-          </Text>
-          <Checkbox
-            className="mt-3"
-            checked={cascadeConfirmed}
-            onChange={(event) => setCascadeConfirmed(event.target.checked)}
-          >
-            {t("tenantResources.groups.cascadeConfirmCheckbox", {
-              descendants: descendantIds.length,
-              members: cascadeMemberCount,
-            })}
-          </Checkbox>
+      {/* The rejection-only region grows from zero height instead of popping
+          in, so the title and the body sentence stay where they were while
+          the summary and the checkbox unfold below them. */}
+      <div
+        className={`grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none ${
+          rejection ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
+        }`}
+      >
+        <div className="min-h-0 overflow-hidden" aria-live="polite">
+          {rejection && group && (
+            <div className="pt-3">
+              <DeleteImpactSummary
+                caption={
+                  hasImpact
+                    ? t("tenantResources.groups.cascadeImpactCaption")
+                    : undefined
+                }
+                lines={lines}
+                note={
+                  hasImpact
+                    ? undefined
+                    : t("tenantResources.groups.cascadeImpactUnavailable")
+                }
+                warning={t("common.cannotBeUndone")}
+              />
+              <Checkbox
+                className="mt-3"
+                checked={cascadeConfirmed}
+                onChange={(event) => setCascadeConfirmed(event.target.checked)}
+              >
+                {confirmLabel}
+              </Checkbox>
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </Modal>
   );
 }
