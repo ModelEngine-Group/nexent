@@ -1966,10 +1966,7 @@ main_deploy() {
 
   # Prepare optional route fragments and TLS before starting the Web service.
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
-    if ! mkdir -p -- "$ROOT_DIR/nginx/routes.d"; then
-      printf 'Error: could not create Web route directory %s\n' "$ROOT_DIR/nginx/routes.d" >&2
-      exit 1
-    fi
+    mkdir -p "$ROOT_DIR/nginx/routes.d" || exit 1
     deployment_https_prepare || exit 1
     export NEXENT_HTTPS_MODE="$DEPLOYMENT_HTTPS_MODE"
     # Compose recreates Web when its mounted certificate changes.
