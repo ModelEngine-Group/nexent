@@ -15,6 +15,10 @@ from contracts.agent import AgentRequest
 from contracts.agentos import MAX_REQUEST_BYTES, AgentResume
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE, SAFE_AGENT_STREAM_ERROR_MESSAGE
 from contracts.constants.environment import NEXENT_AGENT_CORE
+from contracts.errors.exceptions import (
+    AGENT_QUEUE_TIMEOUT_MESSAGE, AGENT_THREAD_POOL_TERMINATION_MESSAGES, LEGACY_THREAD_POOL_ERROR_CODES,
+    THREAD_POOL_QUEUE_TIMEOUT,
+)
 from infrastructure.agent_knowledge_scope import resolve_root_version
 from infrastructure.agent_output.agentos_events import present_public_resume
 from infrastructure.rdb.agent_admission import AdmissionRequestConflict, AdmissionScopeError
@@ -26,6 +30,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from nexent.monitor import AgentRunMetadata
 from nexent.monitor.run_timing import RunTiming
+from runtime.agentos.capacity import THREAD_CAPACITY_ERRORS, runtime_capacity_code
 from runtime.agentos.conversation_ingress import admit_staged_conversation, project_conversation, sign_outputs
 from runtime.agentos.conversation_preparation import _stage_claimed
 from runtime.agentos.conversation_title import generate_first_title
@@ -70,10 +75,12 @@ async def first_submission_status(actor, key):
     return receipt
 
 
-def _sse(kind, content, *, code=None):
+def _sse(kind, content, *, code=None, retryable=False):
     frame = {"type": kind, "content": content}
     if code is not None:
         frame["code"] = code
+    if retryable:
+        frame["retryable"] = True
     return f"data: {json.dumps(frame, ensure_ascii=False)}\n\n"
 
 
@@ -88,7 +95,10 @@ async def _first_events(receipt, actor, key):
             yield 'event: stream_status\ndata: {"status":"stopped"}\n\n'
             return
         if receipt["status"] != "admitted":
-            yield _sse("error", SAFE_AGENT_STREAM_ERROR_MESSAGE, code=receipt.get("error_code"))
+            code = receipt.get("error_code")
+            code = LEGACY_THREAD_POOL_ERROR_CODES.get(code, code)
+            message = AGENT_THREAD_POOL_TERMINATION_MESSAGES.get(code, SAFE_AGENT_STREAM_ERROR_MESSAGE)
+            yield _sse("error", message, code=code)
             return
         cursor = AgentResume(conversation_id=conversation_id, run_id=receipt["run_id"])
         upstream = await resume_run(cursor, actor)
@@ -106,6 +116,11 @@ async def _first_events(receipt, actor, key):
         async with aclosing(response.body_iterator) as frames:
             async for frame in frames:
                 yield frame
+    except THREAD_CAPACITY_ERRORS as exc:
+        code = runtime_capacity_code(exc)
+        message = (AGENT_QUEUE_TIMEOUT_MESSAGE if code == THREAD_POOL_QUEUE_TIMEOUT
+                   else "The thread pool is at capacity. Please reconnect shortly.")
+        yield _sse("error", message, code=code, retryable=True)
     except (HTTPException, RuntimeError, SQLAlchemyError):
         logger.warning("Could not attach first conversation stream conversation_id=%s", conversation_id)
         yield _sse("error", SAFE_AGENT_STREAM_ERROR_MESSAGE)
@@ -157,10 +172,20 @@ async def _prepare_job(job):
         trace_code = exc.detail.get("code") if isinstance(exc, HTTPException) and isinstance(exc.detail, dict) else None
         if isinstance(exc, ProviderCapabilityUnknown):
             trace_code = "model_capacity_not_configured"
-        error_code = trace_code if trace_code == "model_capacity_not_configured" else None
+        if isinstance(exc, THREAD_CAPACITY_ERRORS):
+            trace_code = error_code = runtime_capacity_code(exc)
+        else:
+            error_code = trace_code if trace_code == "model_capacity_not_configured" else None
         logger.warning("First conversation preparation failed run_id=%s error=%s status=%s",
                        job.reference.run_id, type(exc).__name__, getattr(exc, "status_code", None))
-        if await _io("first-conversation-failure", fail_queued_turn, job, error_code):
+        if error_code in AGENT_THREAD_POOL_TERMINATION_MESSAGES:
+            persisted = await run_blocking(
+                "first-conversation-failure", fail_queued_turn, job, error_code,
+                lane="run-finalization", owner="runtime",
+            )
+        else:
+            persisted = await _io("first-conversation-failure", fail_queued_turn, job, error_code)
+        if persisted:
             # Older queued records have no resolved root ID. Only native requests
             # had their requested Agent and explicit version authorized at enqueue.
             native = request is not None and request.entrypoint != "workbench"

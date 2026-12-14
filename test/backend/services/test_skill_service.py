@@ -5165,6 +5165,72 @@ class TestUploadZipFilesWithZipError:
 class TestSkillServiceExportSkillsByNames:
     """Test SkillService.export_skills_by_names."""
 
+    @pytest.mark.parametrize("source,creator,groups", [
+        ("custom", "viewer", []),
+        ("repository", "viewer", []),
+        ("custom", "other", [4]),
+        ("official", "other", []),
+    ])
+    def test_export_visible_skill_preserves_the_saved_package(self, tmp_path, mocker, source, creator, groups):
+        directory = tmp_path / "example"
+        scripts = directory / "scripts"
+        scripts.mkdir(parents=True)
+        guide = "---\nname: example\ndescription: Example skill\n---\n\nExample guide"
+        (directory / "SKILL.md").write_bytes(guide.encode())
+        (scripts / "example.txt").write_bytes(b"saved file")
+        lookup = mocker.patch(
+            "management.services.skill.service.skill_db.get_skill_by_id",
+            return_value={
+                "name": "example", "created_by": creator, "source": source,
+                "group_ids": groups, "ingroup_permission": "READ_ONLY",
+            },
+        )
+        mocker.patch.object(skill_service, "_get_user_role", return_value=("USER",))
+        mocker.patch.object(skill_service, "query_group_ids_by_user", return_value=[4])
+        service = SkillService()
+        service.skill_manager = MagicMock(local_skills_dir=str(tmp_path))
+        service.skill_manager.resolve_tenant_dir.return_value = str(tmp_path)
+
+        with patch.object(skill_support, "CONTAINER_SKILLS_PATH", str(tmp_path)):
+            archive = service.export_visible_skill(5, "viewer", "tenant-1")
+
+        lookup.assert_called_once_with(5, "tenant-1")
+        with zipfile.ZipFile(io.BytesIO(archive)) as files:
+            assert files.read("example/SKILL.md").decode() == guide
+            assert files.read("example/scripts/example.txt") == b"saved file"
+
+        mocker.patch("management.services.skill.service.skill_db.get_skill_by_name", return_value=None)
+        create = mocker.patch(
+            "management.services.skill.service.skill_db.create_skill",
+            return_value={"skill_id": 6, "name": "example"},
+        )
+        importer = SkillService()
+        import_dir = tmp_path / "imported"
+        import_dir.mkdir()
+        importer.skill_manager = MagicMock(local_skills_dir=str(import_dir))
+        importer.skill_manager.resolve_tenant_dir.return_value = str(import_dir)
+        importer._overlay_params_from_local_config_yaml = lambda skill: skill
+        with patch.object(skill_support, "CONTAINER_SKILLS_PATH", str(tmp_path)):
+            imported = importer.create_skill_from_file(archive, file_type="zip", tenant_id="tenant-2")
+        assert imported["name"] == "example"
+        create.assert_called_once()
+
+    @pytest.mark.parametrize("permission,groups", [("PRIVATE", [4]), ("READ_ONLY", [5])])
+    def test_export_visible_skill_rejects_invisible_skills_before_packaging(self, mocker, permission, groups):
+        mocker.patch(
+            "management.services.skill.service.skill_db.get_skill_by_id",
+            return_value={
+                "name": "example", "created_by": "other", "source": "custom",
+                "group_ids": groups, "ingroup_permission": permission,
+            },
+        )
+        mocker.patch.object(skill_service, "_get_user_role", return_value=("USER",))
+        mocker.patch.object(skill_service, "query_group_ids_by_user", return_value=[4])
+        pack = mocker.patch.object(SkillService, "export_skills_by_names")
+        with pytest.raises(skill_service.ForbiddenError):
+            SkillService().export_visible_skill(5, "viewer", "tenant-1")
+        pack.assert_not_called()
+
     def test_export_skips_missing_local_dir_without_db_record(self, tmp_path, mocker):
         """Test export skips a missing local skill when no DB snapshot exists."""
         mocker.patch(

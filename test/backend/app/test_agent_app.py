@@ -260,8 +260,8 @@ async def test_agent_run_api(mocker, mock_auth_header):
 
 
 @pytest.mark.parametrize(("expected_code", "message", "retry_after"), [
-    ("RUNTIME_CAPACITY_FULL", "Agent runtime is at capacity.", "1"),
-    ("RUNTIME_QUEUE_TIMEOUT", "Agent runtime queue wait timed out.", "3"),
+    ("THREAD_POOL_CAPACITY_FULL", "The thread pool is at capacity.", "1"),
+    ("THREAD_POOL_QUEUE_TIMEOUT", "Thread pool queue wait timed out.", "3"),
 ])
 def test_ut_be_tlm_027_agent_run_overload_is_json_before_sse(mocker, mock_auth_header, expected_code, message, retry_after):
     from contracts.errors.exceptions import RuntimeUpstreamError
@@ -3249,3 +3249,14 @@ def test_publish_version_api_emits_audit_entry(mocker, mock_auth_header, caplog)
     assert "event=agent_version_publish" in messages[0]
     assert '"agent_id":123' in messages[0]
     assert '"version_name":"v1.0.0"' in messages[0]
+
+
+@pytest.fixture(autouse=True)
+def isolate_latest_review_projection(monkeypatch):
+    """Keep paged Agent API unit tests isolated from review-summary persistence."""
+    import sys
+    import types
+    from unittest.mock import MagicMock
+    module = types.ModuleType("management.services.repository.reviews")
+    module.attach_latest_reviews = MagicMock()
+    monkeypatch.setitem(sys.modules, "management.services.repository.reviews", module)

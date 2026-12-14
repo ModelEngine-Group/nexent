@@ -4,25 +4,36 @@
 import asyncio
 import json
 from threading import Event
-from types import SimpleNamespace
 
 import pytest
+from openjiuwen.core.foundation.llm.schema.message import AssistantMessage as NativeAssistantMessage
+from openjiuwen.core.foundation.llm.schema.tool_call import ToolCall as NativeToolCall
 from test_jiuwen_context import make_bridge
 from test_jiuwen_model_service import saved_profile as saved_profile
 
 from nexent.core.concurrency import LanePolicy, ManagedTaskSpec, ThreadManager
 from nexent.core.concurrency.cancellation import RunTerminated
+from nexent.core.model_service.contracts import AssistantMessage, TokenUsage, ToolCall
 from nexent.core.model_service.service import ModelServiceError
 
 
 def accept(bridge, tool):
-    call = SimpleNamespace(id="provider-call", name="lookup", arguments="{}")
-    bridge.accepted_response(SimpleNamespace(
-        usage=SimpleNamespace(origin="provider", input_tokens=100),
+    call = ToolCall(provider_call_id="provider-call", name="lookup", raw_arguments="{}", index=0)
+    finish_reason = "tool_calls" if tool else "stop"
+    response = AssistantMessage(
+        usage=TokenUsage(origin="provider", input_tokens=100),
         content_parts=[{"type": "text", "text": "actual answer"}],
-    ), SimpleNamespace(tool_calls=[call] if tool else []))
+        finish_reason=finish_reason,
+        tool_calls=[call] if tool else [],
+    )
+    native_call = NativeToolCall(id=call.provider_call_id, type="function", name=call.name,
+                                 arguments=call.raw_arguments, index=call.index)
+    bridge.accepted_response(response, NativeAssistantMessage(
+        content="actual answer", finish_reason=finish_reason,
+        tool_calls=[native_call] if tool else None,
+    ))
     if tool:
-        bridge.completed_tool("lookup", "actual result", "local-call", provider_call_id=call.id)
+        bridge.completed_tool(call.name, "actual result", "local-call", provider_call_id=call.provider_call_id)
 
 
 @pytest.mark.asyncio

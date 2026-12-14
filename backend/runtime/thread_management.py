@@ -32,6 +32,14 @@ runtime_thread_manager = ThreadManager(
             cancel_grace_seconds=2,
             shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
         ),
+        "run-finalization": LanePolicy(
+            name="run-finalization",
+            max_workers=4,
+            max_queue_size=RUNTIME_AGENT_THREAD_MAX_WORKERS,
+            queue_timeout_seconds=0,
+            cancel_grace_seconds=2,
+            shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
         "memory-write": LanePolicy(
             name="memory-write", max_workers=8, max_queue_size=0, queue_timeout_seconds=0,
             cancel_grace_seconds=2, shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,

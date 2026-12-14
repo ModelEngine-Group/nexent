@@ -71,12 +71,12 @@ export interface UploadBatchResult {
   requestFailed?: boolean;
 }
 
-export type UploadDirectoryState = "unregistered" | "registered" | "blocked";
-
 /** Per-batch hints for adapters with directory-based upload semantics. */
 export interface UploadBatchContext {
   directory: string;
   mode: "create" | "flat";
+  /** Existing prefix of directory, relative to the selected upload target. */
+  relativeRoot: string;
 }
 
 export type UploadProgressHandler = (loaded: number, total: number) => void;
@@ -113,7 +113,11 @@ export interface UploadFileRecord {
 }
 
 export type UploadBatchStatus =
-  "pending" | "uploading" | "success" | "failed" | "cancelled";
+  | "pending"
+  | "uploading"
+  | "success"
+  | "failed"
+  | "cancelled";
 
 export interface UploadBatchRecord {
   id: string;
@@ -133,7 +137,6 @@ export interface UploadJobRecord {
   fileIds: string[];
   batchIds: string[];
   status: "queued" | "uploading" | "completed";
-  directoryStates?: Record<string, UploadDirectoryState>;
 }
 
 export interface UploadCenterSnapshot {

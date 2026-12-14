@@ -43,7 +43,12 @@ COPY infrastructure/redis /opt/infrastructure/redis
 COPY backend/management/__init__.py /opt/backend/management/
 COPY backend/management/api/__init__.py /opt/backend/management/api/
 COPY backend/management/api/permission /opt/backend/management/api/permission
-COPY backend/management/db/__init__.py backend/management/db/base.py /opt/backend/management/db/
+COPY \
+    backend/management/db/__init__.py \
+    backend/management/db/base.py \
+    backend/management/db/repository_review_fields.py \
+    backend/management/db/resource_review_model.py \
+    /opt/backend/management/db/
 COPY backend/management/db/agent/__init__.py backend/management/db/agent/models.py /opt/backend/management/db/agent/
 COPY \
     backend/management/db/automation/__init__.py \
@@ -130,7 +135,9 @@ COPY \
     infrastructure/rdb/model_monitoring.py \
     infrastructure/rdb/model_record.py \
     infrastructure/rdb/orm.py \
+    infrastructure/rdb/repository_review_fields.py \
     infrastructure/rdb/resource_denylist.py \
+    infrastructure/rdb/resource_review_model.py \
     infrastructure/rdb/skill_execution_records.py \
     infrastructure/rdb/tenant_config_record.py \
     infrastructure/rdb/token_usage.py \

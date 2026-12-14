@@ -1,7 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 """Offline regression for exception selection, opt-in, backups and recovery."""
-from functools import partial
 from pathlib import Path
 import json
 import os
@@ -416,6 +415,30 @@ def test_a2a_retry_profile_verifies_timeout_and_restoration(tmp_path, monkeypatc
     switch.verify({}, "restore-local")
 
 
+@pytest.mark.parametrize("missing_on", [None, "nexent-config", "nexent-runtime"])
+def test_mode_verification_checks_aidp_only_on_its_consumers(tmp_path, monkeypatch, missing_on):
+    switch = modes.ModeSwitch(REPO, tmp_path, tmp_path, {}, {}, None)
+    switch.baseline_values = {"AIDP_API_KEY": "synthetic-aidp-key"}
+
+    async def deployment_mode():
+        return {"enable_aidp_knowledge": False}
+
+    containers = {
+        name: {"Name": "/" + name, "Config": {"Env": ["AIDP_API_KEY=synthetic-aidp-key"]
+                                                if name != missing_on and name in {"nexent-config", "nexent-runtime"} else []}}
+        for name in ("nexent-config", "nexent-runtime", "nexent-web", "nexent-data-process")
+    }
+    monkeypatch.setattr(switch, "_gateway_deployment_mode", deployment_mode)
+    monkeypatch.setattr(modes.subprocess, "check_output",
+                        lambda command, **_: json.dumps([containers[name] for name in command[2:]]))
+    monkeypatch.setattr(modes.time, "sleep", lambda _: None)
+    if missing_on is None:
+        switch.verify(switch.baseline_values, "restore-local")
+    else:
+        with pytest.raises(RuntimeError, match="mode mismatch"):
+            switch.verify(switch.baseline_values, "restore-local")
+
+
 @pytest.mark.asyncio
 async def test_shared_login_and_api_use_gateway_while_readiness_keeps_downstream(tmp_path, monkeypatch):
     import httpx
@@ -490,7 +513,7 @@ def campaign_fixture(tmp_path):
     return repo, home, env_path, original, records, settings
 
 
-@pytest.mark.parametrize("failed_phase", [None, "local", "restore-local"])
+@pytest.mark.parametrize("failed_phase", [None, "local", "jiuwen", "restore-local"])
 def test_dual_core_campaign_publishes_one_result_and_keeps_phase_receipts(tmp_path, failed_phase):
     repo, home, env_path, original, records, settings = campaign_fixture(tmp_path)
     case_id = "JIUWEN-REAL-UI-D4-001"
@@ -500,7 +523,6 @@ def test_dual_core_campaign_publishes_one_result_and_keeps_phase_receipts(tmp_pa
     rules["dual_core_cases"] = {case_id: "roundtrip"}
     rules_path.write_text(yaml.safe_dump(rules), encoding="utf-8")
     case = {"case_id": case_id, "stage": "D4", "status": "active", "execution": {"test": True}}
-    recovery = {**records[-1], "execution": {"test": True}}
     deploys, executions = [], []
 
     def hook(name, _settings, _repo, _home, directory, _env):
@@ -511,8 +533,11 @@ def test_dual_core_campaign_publishes_one_result_and_keeps_phase_receipts(tmp_pa
         record, = group
         label = directory.name
         executions.append(label)
-        if label != "business-smoke":
-            assert deployment_profile == label and core_campaign == directory.parents[1]
+        assert deployment_profile == label and core_campaign == directory.parents[1]
+        if label == failed_phase == "jiuwen":
+            directory.mkdir(parents=True)
+            finalize(directory, group, [], "injected Jiuwen interruption")
+            return 1
         result = "FAIL" if label == failed_phase else "PASS"
         row = {"case_id": record["case_id"], "stage": record["stage"], "result": result,
                "cleanup_exit_code": 0, "acceptance_status": "MAPPED_EXECUTION_PASSED" if result == "PASS" else "FAIL"}
@@ -526,29 +551,31 @@ def test_dual_core_campaign_publishes_one_result_and_keeps_phase_receipts(tmp_pa
             patch("report_ownership.enrich", side_effect=lambda _, selected, __: (selected, [])):
         code = modes.execute_campaign(
             repo, home, [case], {**settings, "command_timeout_seconds": 30},
-            daily=False, publish_latest=False, execute_one=execute, all_records=[case, recovery],
+            daily=False, publish_latest=False, execute_one=execute, all_records=[case],
             hook=hook, machine_env=lambda *_: {},
         )
     assert code == int(failed_phase is not None)
     assert deploys == [("jiuwen", "jiuwen"), ("restore-local", "smolagents")]
-    assert executions == (["local", "business-smoke"] if failed_phase == "local"
-                          else ["local", "jiuwen", "restore-local", "business-smoke"])
+    assert executions == {
+        "local": ["local"],
+        "jiuwen": ["local", "jiuwen"],
+    }.get(failed_phase, ["local", "jiuwen", "restore-local"])
     cleanup.assert_called_once()
     batch = next((home / "runs/repository-daily").iterdir())
     rows = (batch / "checkpoints/results.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(rows) == 1
     row = json.loads(rows[0])
-    assert row["result"] == ("PASS" if failed_phase is None else "FAIL")
-    assert set(row["deployment_variants"]) == ({"local", "jiuwen"} if failed_phase == "local"
+    assert row["result"] == {None: "PASS", "jiuwen": "BLOCKED_BY_DEPENDENCY"}.get(failed_phase, "FAIL")
+    assert set(row["deployment_variants"]) == ({"local", "jiuwen"} if failed_phase in {"local", "jiuwen"}
                                                else set(modes.CORE_PHASES["roundtrip"]))
+    state = json.loads((batch / "status.json").read_text())
+    assert state["stages"]["D4"] == ("INTERRUPTED" if failed_phase == "jiuwen" else "COMPLETE")
     assert env_path.read_bytes() == original
     assert not (home / modes.MARKER).exists()
 
 
-@pytest.mark.parametrize(("failed_switch", "smoke_outcome"), [
-    (False, "PASS"), (True, "PASS"), (False, "FAIL"), (False, "CLEANUP_FAILED"), (False, "INCOMPLETE"),
-])
-def test_jiuwen_campaign_restores_core_once_and_never_starts_the_isolated_case(tmp_path, failed_switch, smoke_outcome):
+@pytest.mark.parametrize("failure", [None, "switch", "restore"])
+def test_jiuwen_restores_core_without_a_knowledge_case_and_skips_isolated_case(tmp_path, failure):
     repo, home, env_path, original, records, settings = campaign_fixture(tmp_path)
     fixed, isolated = "JIUWEN-IMAGE-D3-001", "JIUWEN-RELEASE-D3-001"
     path = repo / modes.CATALOG
@@ -558,7 +585,6 @@ def test_jiuwen_campaign_restores_core_once_and_never_starts_the_isolated_case(t
     path.write_text(yaml.safe_dump(rules), encoding="utf-8")
     selected = [{"case_id": case_id, "stage": "D3", "status": "active", "execution": {"test": True}}
                 for case_id in (fixed, isolated)]
-    recovery = {**records[-1], "execution": {"test": True}}
     calls = []
     validation = {"status": "INCOMPLETE", "ready": True, "blocked_cases": [], "issues": [
         {"code": "DERIVED_VIEW_STALE", "severity": "WARNING", "case_id": None, "location": name, "detail": "stale"}
@@ -569,50 +595,46 @@ def test_jiuwen_campaign_restores_core_once_and_never_starts_the_isolated_case(t
         if name == "deploy":
             core = modes.env_file(env_path)[0].get(modes.CORE_KEY, modes.DEFAULT_CORE)
             calls.append((directory.name, core))
-            if core == "jiuwen" and failed_switch:
+            if core == "jiuwen" and failure == "switch":
                 raise RuntimeError("Controlled switch error")
 
-    def execute(_repo, _home, group, _settings, *, directory, on_result, deployment_profile=None, validation_report):
-        save(directory / "asset-validation.json", validation_report)
-        for record in group:
-            case_id = record["case_id"]
-            assert case_id != isolated
-            if case_id == fixed:
-                assert deployment_profile == "jiuwen"
-            else:
-                assert case_id == recovery["case_id"] and directory.name == "business-smoke"
-            calls.append((directory.name, case_id))
-            result = smoke_outcome if directory.name == "business-smoke" else "PASS"
-            row = {"case_id": case_id, "stage": record["stage"], "result": "FAIL" if result == "FAIL" else "PASS",
-                   "cleanup_exit_code": int(result == "CLEANUP_FAILED")}
-            save(directory / "cases" / case_id / "receipt.json", row)
-            on_result(dict(row))
-            summary = finalize(directory, group, [row], "interrupted" if result == "INCOMPLETE" else None)
-        return int(summary["status"] != "PASSED")
+    def verify(updates, label):
+        if label == "restore-local" and failure == "restore":
+            raise RuntimeError("Core did not return to Local")
 
-    with patch.object(modes.ModeSwitch, "verify"), \
+    def execute(_repo, _home, group, _settings, *, directory, on_result, deployment_profile=None):
+        record, = group
+        assert record["case_id"] == fixed and deployment_profile == "jiuwen"
+        calls.append((directory.name, fixed))
+        row = {"case_id": fixed, "stage": record["stage"], "result": "PASS", "cleanup_exit_code": 0}
+        save(directory / "cases" / fixed / "receipt.json", row)
+        on_result(dict(row))
+        finalize(directory, group, [row])
+        return 0
+
+    with patch.object(modes.ModeSwitch, "verify", side_effect=verify), \
             patch.object(modes, "fingerprint", return_value={"head": "same", "test_assets_sha256": "same"}), \
             patch("report_ownership.enrich", side_effect=lambda _, selected, __: (selected, [])):
         assert modes.execute_campaign(
             repo, home, selected, settings, daily=False, publish_latest=False,
-            execute_one=partial(execute, validation_report=validation),
-            all_records=[*selected, recovery], hook=hook, machine_env=lambda *_: {}, validation_report=validation,
+            execute_one=execute, all_records=selected, hook=hook, machine_env=lambda *_: {}, validation_report=validation,
         ) == 1  # The standalone Case is blocked, or the switch failed before it.
     assert env_path.read_bytes() == original
-    assert calls == [("jiuwen", "jiuwen"), *([] if failed_switch else [("jiuwen", fixed)]),
-                     ("restore-local", "smolagents"), ("business-smoke", recovery["case_id"])]
-    assert (home / modes.MARKER).exists() == (smoke_outcome != "PASS")
+    assert calls == [("jiuwen", "jiuwen"), *([] if failure == "switch" else [("jiuwen", fixed)]),
+                     ("restore-local", "smolagents")]
+    assert (home / modes.MARKER).exists() == (failure == "restore")
     batch = next((home / "runs/repository-daily").iterdir())
     assert json.loads((batch / "asset-validation.json").read_text()) == validation
     assert json.loads((batch / "summary.json").read_text())["coverage_integrity"] == "INCOMPLETE"
-    smoke = json.loads((batch / "restore-local/business-smoke.json").read_text())
-    assert smoke["status"] == ("PASS" if smoke_outcome == "PASS" else "FAILED")
-    if not failed_switch:
+    state = json.loads((batch / "status.json").read_text())
+    assert state["local_restored_and_verified"] == (failure != "restore")
+    assert not (batch / "restore-local/business-smoke").exists()
+    if failure != "switch":
         row = json.loads((batch / "cases" / isolated / "receipt.json").read_text())
         assert row["result"] == "BLOCKED_BY_DEPENDENCY"
 
 
-@pytest.mark.parametrize("outcome", ["missing", "passed", "interrupted", "smoke_failed"])
+@pytest.mark.parametrize("outcome", ["missing", "passed", "interrupted", "kb_failed", "no_kb", "restore_failed"])
 def test_tfp_profile_restores_private_config_and_checks_local_without_duplicate_rows(tmp_path, outcome):
     repo, home, env_path, original, records, settings = campaign_fixture(tmp_path)
     catalog_path = repo / modes.CATALOG
@@ -637,15 +659,19 @@ def test_tfp_profile_restores_private_config_and_checks_local_without_duplicate_
         "  - {id: tenant_b_user, username: b@example.test, password_env_key: TENANT_B_PASSWORD}\n",
         encoding="utf-8",
     )
-    smoke = {**records[-1], "execution": {"implemented": True}}
-    records = [smoke, *({"case_id": case_id, "stage": case_id.split("-")[1], "status": "active",
-                         "execution": {"implemented": True}} for case_id in sorted(modes.TFP_CASES))]
+    kb = {**records[-1], "execution": {"implemented": True}}
+    records = [{"case_id": case_id, "stage": case_id.split("-")[1], "status": "active",
+                "execution": {"implemented": True}} for case_id in sorted(modes.TFP_CASES)]
+    if outcome != "no_kb":
+        records.insert(0, kb)
     touched = []
     settings.update(notify=False, command_timeout_seconds=30)
     original_deploy = ["bash", "{repo}/deploy/docker/deploy.sh", "--use-local-config", "--components", "application"]
     settings["hooks"]["deploy"] = [original_deploy]
 
     def hook(name, hook_settings, _repo, _home, directory, _env):
+        if name == "preflight" and directory.name == "restore-local" and outcome == "restore_failed":
+            raise RuntimeError("Local services unavailable")
         if name != "deploy":
             return
         touched.append(directory.name)
@@ -673,7 +699,7 @@ def test_tfp_profile_restores_private_config_and_checks_local_without_duplicate_
         if directory.name == "tfp" and outcome == "interrupted":
             raise KeyboardInterrupt
         directory.mkdir(parents=True)
-        failed = directory.name == "business-smoke" and outcome == "smoke_failed"
+        failed = directory.name == "local" and outcome == "kb_failed"
         rows = [{"case_id": row["case_id"], "stage": row["stage"],
                  "result": "FAIL" if failed else "PASS", "cleanup_exit_code": 0} for row in selected]
         for row in rows:
@@ -689,23 +715,27 @@ def test_tfp_profile_restores_private_config_and_checks_local_without_duplicate_
             patch("report_ownership.enrich", side_effect=lambda repo, rows, head: (rows, [])):
         assert modes.execute_campaign(repo, home, records, settings, daily=False, publish_latest=False,
                                       execute_one=execute, all_records=records, hook=hook,
-                                      machine_env=lambda *args: env) == int(outcome != "passed")
+                                      machine_env=lambda *args: env) == int(outcome not in {"passed", "no_kb"})
     assert overlay.call_count == int(outcome != "missing")
     directory = next((home / "runs/repository-daily").iterdir())
     assert monitoring_path.read_bytes() == monitoring
     assert config_path.read_bytes() == config
     assert env_path.read_bytes() == original
-    assert (home / modes.MARKER).exists() == (outcome == "smoke_failed")
+    assert (home / modes.MARKER).exists() == (outcome == "restore_failed")
     summary = json.loads((directory / "summary.json").read_text())
-    assert summary["recorded"] == 3 and not summary["duplicate_case_ids"]
-    assert summary["execution_complete"] == (outcome in {"missing", "passed"})
-    assert touched == (["local"] if outcome == "missing" else
-                       ["local", "tfp", "tfp", "restore-local", "business-smoke"])
+    state = json.loads((directory / "status.json").read_text())
+    assert state["local_restored_and_verified"] == (outcome != "restore_failed")
+    assert summary["recorded"] == len(records) and not summary["duplicate_case_ids"]
+    assert summary["execution_complete"] == (outcome not in {"interrupted", "restore_failed"})
+    assert not (directory / "restore-local/business-smoke.json").exists()
+    expected = [] if outcome == "no_kb" else ["local"]
+    if outcome != "missing":
+        expected.extend(["tfp", "tfp", "restore-local"])
+    assert touched == expected
     if outcome == "missing":
         assert summary["counts"] == {"PASS": 1, "BLOCKED_BY_DEPENDENCY": 2}
-    else:
-        receipt = json.loads((directory / "restore-local/business-smoke.json").read_text())
-        assert receipt["status"] == ("FAILED" if outcome == "smoke_failed" else "PASS")
+    elif outcome == "kb_failed":
+        assert summary["status"] == "FAILED" and summary["counts"] == {"FAIL": 1, "PASS": 2}
 
 
 def test_tfp_deploy_keeps_implicit_components_and_overrides_only_monitoring():
@@ -840,3 +870,99 @@ def test_campaign_restores_on_failures_and_accounts_for_every_case(tmp_path, fai
         original_evidence = directories[0] / "profiles/modelengine/cases/CTR-047/evidence.log"
         assert original_evidence.is_file()
         assert (directories[0] / "cases/CTR-047/evidence.log").read_text() == original_evidence.read_text()
+
+
+@pytest.mark.parametrize(("first_result", "last_result", "expected_stage"), [
+    ("PASS", "NOT_EXECUTED", "INTERRUPTED"),
+    ("PASS", "INTERRUPTED", "INTERRUPTED"),
+    ("NOT_EXECUTED", "NOT_EXECUTED", "NOT_EXECUTED"),
+])
+def test_campaign_stage_status_survives_incomplete_child_receipts(tmp_path, first_result, last_result, expected_stage):
+    repo, home, _, _, records, settings = campaign_fixture(tmp_path)
+    local = [
+        {"case_id": case_id, "stage": stage, "status": "active", "execution": {}}
+        for case_id, stage in [("FINISHED", "D1"), ("FIRST", "D2"), ("LAST", "D2")]
+    ]
+    selected = [*local, *records[:2]]
+
+    def execute(_repo, _home, group, _settings, *, directory, on_result):
+        assert directory.name == "local"
+        directory.mkdir(parents=True)
+        results = {"FINISHED": "FAIL", "FIRST": first_result, "LAST": last_result}
+        finished = [
+            {"case_id": case["case_id"], "stage": case["stage"], "result": results[case["case_id"]]}
+            for case in group if results[case["case_id"]] != "NOT_EXECUTED"
+        ]
+        for row in finished:
+            on_result(dict(row))
+        finalize(directory, group, finished, "injected interruption")
+        return 1
+
+    with patch.object(modes.ModeSwitch, "verify"), \
+            patch.object(modes, "fingerprint", return_value={"head": "fixture"}), \
+            patch("report_ownership.enrich", side_effect=lambda _repo, rows, _head: (rows, [])):
+        assert modes.execute_campaign(repo, home, selected, settings, daily=False, publish_latest=False,
+                                      execute_one=execute, all_records=[*local, *records],
+                                      hook=lambda *_: None, machine_env=lambda *_: {}) == 1
+    batch = next((home / "runs/repository-daily").iterdir())
+    summary = json.loads((batch / "summary.json").read_text())
+    stages = json.loads((batch / "status.json").read_text())["stages"]
+    assert not summary["execution_complete"]
+    assert stages["D1"] == "COMPLETE"
+    assert stages["D2"] == expected_stage
+    assert stages["D3"] == stages["D4"] == "NOT_EXECUTED"
+    assert stages["D6"] == "COMPLETE"
+
+
+@pytest.mark.parametrize("failure", ["build", "deploy", "mode-switch"])
+def test_campaign_keeps_first_error_and_recovers_only_after_deployment(tmp_path, monkeypatch, failure):
+    repo, home, env_path, original, records, settings = campaign_fixture(tmp_path)
+    settings["hooks"]["build"] = [["build"]]
+    calls = []
+
+    def hook(name, _settings, _repo, _home, folder, _env):
+        calls.append((folder.name, name))
+        if name == failure == "deploy":
+            env_path.write_bytes(original + b"RENDERED_CONFIG=value\n")
+        if (name == failure and folder.name.startswith("deployment-")) or (
+            failure == "mode-switch" and folder.name == "modelengine" and name == "deploy"
+        ):
+            raise RuntimeError("first " + failure + " error")
+        if folder.name == "restore-local":
+            raise RuntimeError("secondary recovery error")
+
+    def execute(_repo, _home, selected, _settings, *, directory, on_result=None):
+        directory.mkdir(parents=True)
+        rows = [{"case_id": row["case_id"], "stage": row["stage"], "result": "PASS"} for row in selected]
+        for row in rows:
+            on_result(dict(row))
+        finalize(directory, selected, rows)
+        return 0
+
+    monkeypatch.setattr(modes.ModeSwitch, "verify", lambda *_: None)
+    monkeypatch.setattr(modes, "fingerprint", lambda *_: {"head": "fixture"})
+    monkeypatch.setattr(modes.subprocess, "check_output", lambda *_args, **_kwargs: "")
+    with patch("report_ownership.enrich", side_effect=lambda _repo, rows, _head: (rows, [])), \
+         patch("static_assets.inventory", return_value=[]), patch("suite_notify.send_report"):
+        assert modes.execute_campaign(repo, home, records[:2], settings, daily=True, publish_latest=False,
+                                      execute_one=execute, all_records=records, hook=hook,
+                                      machine_env=lambda *_: {"NEXENT_TEST_ASSETS_CONTAINER_HOST": "host"}) == 1
+    batch = next((home / "runs/repository-daily").iterdir())
+    summary = json.loads((batch / "summary.json").read_text())
+    state = json.loads((batch / "status.json").read_text())
+    assert summary["error"] == "first " + failure + " error"
+    assert env_path.read_bytes() == original
+    assert (home / modes.MARKER).exists() is (failure != "build")
+    assert [call for call in calls if call[0] == "restore-local"] == (
+        [("restore-local", "deploy")] if failure == "mode-switch" else [])
+    assert state["stages"]["D0"] == ("COMPLETE" if failure == "mode-switch" else "INTERRUPTED")
+    assert state["stages"]["D4"] == ("COMPLETE" if failure == "mode-switch" else "NOT_EXECUTED")
+    if failure == "build":
+        assert json.loads((batch / "restoration.json").read_text())["status"] == "NOT_REQUIRED"
+        assert "recovery_error" not in summary
+    elif failure == "deploy":
+        assert json.loads((batch / "restoration.json").read_text())["status"] == "UNVERIFIED"
+        assert "recovery_error" not in summary
+    else:
+        assert summary["recovery_error"] == "secondary recovery error"
+        assert "Local 恢复错误" in (batch / "report.md").read_text(encoding="utf-8")

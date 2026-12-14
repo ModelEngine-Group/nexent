@@ -305,7 +305,7 @@ class TestGetAgentCard:
             "name": "Test Agent",
             "description": "A test agent",
             "version": "1.0.0",
-            "streaming": True
+            "streaming": False
         }
 
         mock_agent_info = {
@@ -328,6 +328,10 @@ class TestGetAgentCard:
                     "JSONRPC": expected + "/nb/a2a/test-endpoint/v1",
                     "HTTP+JSON": expected + "/nb/a2a/test-endpoint",
                 }
+                bearer = result["securitySchemes"]["nexentApiKey"]["httpAuthSecurityScheme"]
+                assert bearer["scheme"].lower() == "bearer"
+                assert bearer["bearerFormat"] == "Nexent API Key"
+                assert result["securityRequirements"] == [{"schemes": {"nexentApiKey": {"list": []}}}]
 
 
 # =============================================================================
@@ -680,8 +684,11 @@ class TestGetAgentCardWithCardOverrides:
             "streaming": True,
             "agent_url": None,
             "card_overrides": {
-                "capabilities": {"streaming": False},
-                "provider": {"organization": "Custom Org"}
+                "capabilities": {"streaming": False, "pushNotifications": False},
+                "provider": {"organization": "Custom Org"},
+                "securitySchemes": {},
+                "securityRequirements": [],
+                "security": [],
             }
         }
 
@@ -697,9 +704,11 @@ class TestGetAgentCardWithCardOverrides:
             with patch("management.services.agent.a2a.service.CONFIGURED_NORTHBOUND_EXTERNAL_URL", "https://api.example.com"):
                 result = service.get_agent_card("test-endpoint")
 
-                assert result["capabilities"]["streaming"] is False
+                assert result["capabilities"] == {"streaming": True, "pushNotifications": False}
                 assert result["provider"]["organization"] == "Custom Org"
-                assert "nexentApiKey" in result["securitySchemes"]
+                assert result["securitySchemes"] == {}
+                assert result["securityRequirements"] == []
+                assert result["security"] == []
 
     @pytest.mark.parametrize("overrides", [
         {"securitySchemes": {"custom": {"apiKeySecurityScheme": {"location": "header", "name": "X-API-Key"}}},

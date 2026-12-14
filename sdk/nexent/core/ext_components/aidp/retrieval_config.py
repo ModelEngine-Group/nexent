@@ -131,6 +131,8 @@ def validate_config(config, inherited=None):
             if not _field_active(key, channels):
                 continue
             low, high = INTEGER_RANGES[key]
+            if key in ("hybrid_top_k", "graph_top_k") and type(value) is int and value == 0:
+                continue
             if type(value) is not int or not low <= value <= high:
                 raise ValueError(f"{key}: expected integer {low}-{high}")
         elif key in THRESHOLD_KEYS:

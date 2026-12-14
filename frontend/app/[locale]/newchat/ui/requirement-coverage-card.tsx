@@ -43,11 +43,11 @@ import {
 } from "./suggested-resource-installation-card";
 
 const SkillBuildModal = dynamic(
-  () => import("../../agents/components/capability/SkillBuildModal"),
+  () => import("@/components/skill/SkillBuildModal"),
   { ssr: false }
 );
 const AddMcpServiceModal = dynamic(
-  () => import("../../mcp-space/components/add/AddMcpServiceModal"),
+  () => import("../../resource-space/mcp/components/add/AddMcpServiceModal"),
   { ssr: false }
 );
 

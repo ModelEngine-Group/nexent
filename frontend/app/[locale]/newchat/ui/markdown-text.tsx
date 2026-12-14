@@ -154,6 +154,7 @@ const CiteComponent = memo(function CiteComponent({
   const { t } = useTranslation();
   if (!citekey) return null;
   const source = findMessageSource(model, citekey);
+  if (!source) return null;
   const sourceIndex =
     source?.citeIndex ??
     (Number.parseInt(citekey.replace(/^[a-z]+/i, ""), 10) || 0);
@@ -193,7 +194,6 @@ const CiteComponent = memo(function CiteComponent({
             })
           : undefined
       }
-      loading={!source}
       onClick={
         source && messageId
           ? (citationElement) =>

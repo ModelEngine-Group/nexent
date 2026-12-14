@@ -358,7 +358,8 @@ class TestCollectStreamText:
         from management.services.agent.a2a.service import A2AServerService
 
         service = A2AServerService()
-        valid_event = {"type": "final_answer", "content": "done"}
+        process = {"type": "model_output_thinking", "content": "checking", "step_id": "step-1"}
+        valid_event = {"type": "final_answer", "content": "done", "answer_phase": "delta"}
         mock_stream = MagicMock()
         mock_stream.body_iterator = AsyncMockIterator([
             b"event: ignored\n\n",
@@ -435,8 +436,8 @@ class TestHandleMessageSend:
     """Test successful message:send execution paths."""
 
     @pytest.mark.asyncio
-    async def test_handle_message_send_persists_events_and_builds_message_response(self):
-        """Test simple requests persist the final answer and expose raw events."""
+    async def test_handle_message_send_exposes_only_accepted_answer(self):
+        """Test simple requests persist and expose only the accepted answer."""
         from management.services.agent.a2a.service import A2AServerService
 
         service = A2AServerService()
@@ -444,7 +445,7 @@ class TestHandleMessageSend:
         parsed_message = {"message": {"parts": [{"type": "text", "text": "hello"}]}}
         events = [
             {"type": "model_output_thinking", "content": "working"},
-            {"type": "final_answer", "content": "done"},
+            {"type": "final_answer", "content": "", "answer_phase": "complete", "accepted_answer": "done"},
         ]
         stream_response = MagicMock(
             status_code=200,
@@ -478,8 +479,8 @@ class TestHandleMessageSend:
         assert result == {"ok": True}
         store_response.assert_called_once_with(None, "done", "endpoint-1")
         build_response.assert_called_once()
-        assert build_response.call_args.kwargs["text"] is None
-        assert [part["data"] for part in build_response.call_args.kwargs["parts"]] == events
+        assert build_response.call_args.kwargs["text"] == "done"
+        assert "parts" not in build_response.call_args.kwargs
         assert forward_run.call_args.kwargs["user_id"] == "caller-user"
         assert forward_run.call_args.kwargs["tenant_id"] == "agent-tenant"
         forwarded_request = forward_run.call_args.kwargs["agent_request"]
@@ -490,7 +491,7 @@ class TestHandleMessageSend:
 
     @pytest.mark.asyncio
     async def test_handle_message_send_complex_request_builds_task_response(self):
-        """Test complex requests return a completed task with coalesced event parts."""
+        """Test complex requests return a completed task with an answer artifact."""
         from management.services.agent.a2a.service import A2AServerService
 
         service = A2AServerService()
@@ -528,8 +529,7 @@ class TestHandleMessageSend:
 
         assert result == {"task": True}
         store_response.assert_called_once_with("task-1", "AB", "endpoint-1")
-        parts = build_response.call_args.kwargs["parts"]
-        assert parts == [{"data": {"type": "final_answer", "content": "AB"}, "mediaType": "application/json"}]
+        assert build_response.call_args.kwargs["artifacts"] == [{"artifactId": "answer", "parts": [{"text": "AB"}]}]
         assert forward_run.call_args.kwargs["tenant_id"] == "caller-tenant"
 
     @pytest.mark.asyncio
@@ -649,7 +649,8 @@ class TestHandleMessageStream:
         service = A2AServerService()
         server_agent = {"agent_id": 7, "tenant_id": "agent-tenant", "version": "1", "is_enabled": True}
         parsed_message = {"message": {"parts": []}}
-        valid_event = {"type": "final_answer", "content": "done"}
+        process = {"type": "model_output_thinking", "content": "checking", "step_id": "step-1"}
+        valid_event = {"type": "final_answer", "content": "done", "answer_phase": "delta"}
         stream_response = MagicMock(
             status_code=200,
             headers={},
@@ -657,7 +658,9 @@ class TestHandleMessageStream:
                 b"comment\n",
                 b"data: invalid json",
                 b"data: [1, 2]",
+                f"data: {json.dumps(process)}",
                 f"data: {json.dumps(valid_event)}",
+                'data: {"type":"final_answer","content":"","answer_phase":"complete","accepted_answer":"done"}',
             ]),
         )
 
@@ -684,11 +687,14 @@ class TestHandleMessageStream:
                 )
             ]
 
-        assert result[0]["event_type"] == "taskStatusUpdate"
-        assert result[1]["data"]["artifact"]["parts"] == [
-            {"data": valid_event, "mediaType": "application/json"}
-        ]
-        assert result[-2]["data"]["lastChunk"] is True
+        assert len(result) == 4
+        assert result[0]["task"]["status"]["state"] == "TASK_STATE_WORKING"
+        assert result[1]["artifactUpdate"]["artifact"] == {
+            "artifactId": "execution-events", "parts": [{"mediaType": "application/json", "data": process}],
+        }
+        assert result[2]["artifactUpdate"]["artifact"] == {
+            "artifactId": "answer", "parts": [{"text": "done"}],
+        }
         assert result[-1]["data"]["status"]["state"] == "TASK_STATE_COMPLETED"
         store_response.assert_called_once_with("task-1", "done", "endpoint-1")
         assert forward_run.call_args.kwargs["user_id"] == "caller-user"
@@ -744,10 +750,9 @@ class TestHandleMessageStream:
                 )
             ]
 
-        assert [event["data"]["status"]["state"] for event in result] == [
-            "TASK_STATE_WORKING",
-            "TASK_STATE_FAILED",
-        ]
+        assert len(result) == 2
+        assert result[0]["task"]["status"]["state"] == "TASK_STATE_WORKING"
+        assert result[1]["data"]["status"]["state"] == "TASK_STATE_FAILED"
         store_error.assert_called_once_with(
             "task-1",
             "Runtime service returned HTTP 502",
@@ -804,8 +809,8 @@ class TestHandleMessageStream:
                 {"message": {}},
                 user_id="caller-user",
             )
-            assert (await anext(stream))["data"]["status"]["state"] == "TASK_STATE_WORKING"
-            assert (await anext(stream))["event_type"] == "taskArtifact"
+            assert (await anext(stream))["task"]["status"]["state"] == "TASK_STATE_WORKING"
+            assert (await anext(stream))["artifactUpdate"]["artifact"]["parts"] == [{"text": "partial"}]
             await stream.aclose()
 
         assert body_iterator.closed is True

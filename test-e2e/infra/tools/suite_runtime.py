@@ -241,7 +241,7 @@ def config_fingerprint(home):
     return digest.hexdigest()
 
 
-def finalize(directory, plan, rows, error=None, *, environment=None):
+def finalize(directory, plan, rows, error=None, *, environment=None, recovery_error=None):
     """Account for every planned Case; interrupted work can never become PASS."""
     counts = Counter(row["case_id"] for row in rows)
     duplicates = sorted(key for key, count in counts.items() if count > 1)
@@ -272,6 +272,8 @@ def finalize(directory, plan, rows, error=None, *, environment=None):
                "error": error, "duplicate_case_ids": duplicates, "unexpected_case_ids": unexpected,
                "d6_complete": True,
                "acceptance_counts": dict(Counter(row.get("acceptance_status", "UNREVIEWED") for row in rows))}
+    if recovery_error:
+        summary["recovery_error"] = recovery_error
     if validation is not None:
         summary["asset_validation"] = {"status": validation["status"], "issue_count": len(validation["issues"]),
                                        "blocked_cases": validation["blocked_cases"]}
@@ -343,10 +345,12 @@ def report_context(directory, summary, *, metadata_directory=None, evidence_root
                   "- 共享包只包含脱敏后的白名单文件，Ubuntu 原始证据保持不变。",
                   f"- 未共享的截图／Trace 等二进制证据：{sharing.get('excluded_binary_count', '未统计')} 个；未经隐私确认，保留在 Ubuntu，详见包内 `excluded-evidence.json`。", ""]
     if provenance.get("deployment_campaign"):
+        restored = snapshot("restoration.json").get("status")
+        recovery = ("未切换部署模式，无需执行完整 Local 恢复" if restored == "NOT_REQUIRED" else
+                    "通过" if state.get("local_restored_and_verified") else "未完成或未通过，不能认为环境已恢复可用")
         lines += ["## 部署切换与 Local 恢复", "",
                   "- 部署例外和执行分组：`deployment-plan.json`；常规用例不重复计数。",
-                  "- Local 配置恢复及部署模式、服务检查：" +
-                  ("通过" if state.get("local_restored_and_verified") else "未完成或未通过，不能认为环境已恢复可用"),
+                  "- Local 配置恢复及部署模式、服务检查：" + recovery,
                   "- 恢复记录：`restoration.json`；部署模式检查：`restore-local/mode-verification.json`。",
                   "- 原始配置备份仅保留在执行机器的私有 runtime 目录，不进入共享日志包。", ""]
     return lines

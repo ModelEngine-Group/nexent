@@ -44,6 +44,7 @@ class OpenAIStreamDecoder:
         self._sequence = 0
         self._closed = False
         self._finish = None
+        self._finish_details = None
         self._identity = {}
         self._content, self._reasoning, self._refusal = [], [], []
         self._calls = {}
@@ -106,7 +107,8 @@ class OpenAIStreamDecoder:
             self._fail("MODEL_TOOL_CALL_INVALID")
         body = {
             **self._identity,
-            "choices": [{"index": 0, "message": message, "finish_reason": self._finish}],
+            "choices": [{"index": 0, "message": message, "finish_reason": self._finish,
+                         "finish_details": self._finish_details}],
             "usage": self._usage_raw,
         }
         raw = RawHttpResponse(200, {}, json.dumps(body, ensure_ascii=False).encode())
@@ -229,6 +231,7 @@ class OpenAIStreamDecoder:
                 if not isinstance(finish, str) or not finish.strip():
                     self._fail("MODEL_RESPONSE_INVALID")
                 self._finish = finish
+                self._finish_details = choice.get("finish_details")
             # Do not promote provider-specific fields to visible output or change retry eligibility.
             observe = self._request._on_stream_output
             if unknown and observe is not None and has_reasoning_output(unknown):

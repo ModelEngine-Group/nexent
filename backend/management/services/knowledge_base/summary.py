@@ -218,7 +218,7 @@ def summarize_document(
 
     except Exception as e:
         logger.error(f"Error generating document summary: {str(e)}", exc_info=True)
-        return f"Failed to generate summary for {filename}: {str(e)}"
+        raise
 
 
 def summarize_cluster(
@@ -273,7 +273,7 @@ def summarize_cluster(
 
     except Exception as e:
         logger.error(f"Error generating cluster summary: {str(e)}", exc_info=True)
-        return f"Failed to generate summary: {str(e)}"
+        raise
 
 
 def extract_representative_chunks_smart(

@@ -972,6 +972,8 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                 for unit in message_units:
                     unit_id = unit.get('unit_id')
                     unit_type = unit.get('unit_type')
+                    if unit_type == 'history_summary_pending':
+                        continue
                     unit_content = unit.get('unit_content')
 
                     if unit_type == "turn_metrics_pending":
@@ -993,6 +995,9 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                                 "Skipping invalid history summary unit_id=%s",
                                 unit_id,
                             )
+                            continue
+                        if summary_payload.get("trigger") in {"deferred_completed_turn", "provider_overflow_recovery"}:
+                            # The adopting reply owns the visible history_summary_display unit.
                             continue
                         if covered_message_id != int(message_id):
                             logger.warning(

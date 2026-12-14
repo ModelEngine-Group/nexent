@@ -599,6 +599,7 @@ def _chunk_client(server):
     server._DOCUMENTS_BY_KB[_CHUNK_KB] = [
         {
             "file_uuid": _CHUNK_FILE,
+            "file_ino_no": 1008,
             "file_name": "切片样例.pdf",
             "status": 1,
             "first_upload_time": time.time(),
@@ -633,6 +634,38 @@ def test_chunk_list_uses_query_and_null_next_link_on_last_page(mock_aidp_server)
     assert last.status_code == 200
     assert last.json()["next_link"] is None
     assert [item["chunk_type"] for item in last.json()["value"]] == ["IMAGE"]
+
+
+def test_fusion_search_uses_view_image_locator_for_dynamic_image_chunk(mock_aidp_server):
+    client = _chunk_client(mock_aidp_server)
+    auth = {"Authorization": "Bearer mock-aidp-key"}
+    path = f"/KnowledgeBase/Tenants/aidp/KnowledgeBases/{_CHUNK_KB}/Chunks"
+
+    client.get(path, params={"file_uuid": _CHUNK_FILE, "page": 1, "page_size": 100}, headers=auth)
+    raw_page = client.get(
+        path, params={"file_uuid": _CHUNK_FILE, "page": 3, "page_size": 2}, headers=auth
+    ).json()
+    raw_image = next(item for item in raw_page["value"] if item["chunk_type"] == "IMAGE")
+    assert raw_image["file_url"].startswith(f"{_CHUNK_KB}/1008/")
+    assert "/ViewImage/" not in raw_image["file_url"]
+
+    response = _fusion(
+        mock_aidp_server,
+        query="图片说明示例",
+        kds_list=[_CHUNK_KB],
+        search_method="vector_search",
+        topk=10,
+        multi_modal_enable=True,
+        hybrid_search_config=_hybrid(),
+    )
+    assert response.status_code == 200, response.text
+    images = [
+        item for item in response.json()["result"]
+        if item.get("chunk_type") == "image"
+    ]
+    assert len(images) == 1
+    assert images[0]["file_url"].startswith(f"{_CHUNK_KB}/ViewImage/1008_")
+    assert images[0]["file_url"].endswith(".png")
 
 
 def test_chunk_create_returns_string_id_and_appends_to_the_end(mock_aidp_server):

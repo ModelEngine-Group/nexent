@@ -798,6 +798,19 @@ function parseSseChunk(line: string): SseChunk | HumanInteractionEvent | null {
     if (parsed.type === "error" && parsed.code === "model_capacity_not_configured") {
       parsed.content = i18next.t("modelProfile.capacityNotConfigured");
     }
+    if (parsed.type === "error" && parsed.code === "THREAD_POOL_CAPACITY_FULL") {
+      parsed.content = i18next.t(
+        parsed.retryable === true ? "chat.threadPoolCapacityFull" : "chat.threadPoolCapacityTerminated"
+      );
+    }
+    if (parsed.type === "error" && parsed.code === "THREAD_POOL_QUEUE_TIMEOUT") {
+      parsed.content = i18next.t(
+        parsed.retryable === true ? "chat.threadPoolQueueTimeout" : "chat.threadPoolQueueTerminated"
+      );
+    }
+    if (parsed.type === "error" && parsed.code === "AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE") {
+      parsed.content = i18next.t("chat.redisAsyncConnectionUnavailable");
+    }
     if (typeof parsed.type === "string") {
       // Preview and confirmation share one answer slot, separate from reasoning.
       if (
@@ -2831,18 +2844,38 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       } catch {
         return false;
       }
+      if (
+        !payload ||
+        typeof payload !== "object" ||
+        payload.display_in_next_turn === true
+      ) {
+        return false;
+      }
+      const displayId = payload.display_id;
       const existingIndex = contentParts.findIndex(
-        (part) => part.type === "data" && part.name === "history-summary"
+        (part) =>
+          part.type === "data" &&
+          part.name === "history-summary" &&
+          part.data.display_id === displayId &&
+          (typeof displayId === "string" ||
+            part.data.status === "compacting" ||
+            part.data.status === "ready")
       );
       if (payload.status === "idle") {
         if (existingIndex >= 0) contentParts.splice(existingIndex, 1);
         return true;
       }
-      if (payload.status !== "compacting" && payload.status !== "accepted") {
+      if (
+        payload.status !== "compacting" &&
+        payload.status !== "ready" &&
+        payload.status !== "accepted"
+      ) {
         return false;
       }
       const part = { type: "data", name: "history-summary", data: payload };
       if (existingIndex >= 0) contentParts[existingIndex] = part;
+      else if (payload.display_scope === "turn_start")
+        contentParts.unshift(part);
       else contentParts.push(part);
       return true;
     };
