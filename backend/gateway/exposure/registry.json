@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-733-rows",
+  "revision": "generated-734-rows",
   "routes": [
     {
       "method": "GET",
@@ -7393,6 +7393,18 @@
       "credential_kinds": [
         "anonymous",
         "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound_gates.knowledge.nb_download_knowledge_base_image",
+      "route_id": "route-5cde8ff49a551bae",
+      "capability_id": "knowledge.image.download",
+      "credential_kinds": [
+        "api_key"
       ]
     },
     {
