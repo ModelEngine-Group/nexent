@@ -44,6 +44,7 @@ def _db_preview(**overrides):
         "selected_count": 1,
         "descendant_count": 2,
         "member_binding_count": 6,
+        "group_ids": [5, 6, 7],
         "group_names": ["G1"],
         "descendant_names": ["G2", "G3"],
         "member_sample": [
@@ -77,6 +78,7 @@ def test_preview_passes_counts_through_and_resolves_display_names(
         "selected_count": 1,
         "descendant_count": 2,
         "member_binding_count": 6,
+        "group_ids": [5, 6, 7],
         "group_names": ["G1"],
         "descendant_names": ["G2", "G3"],
         # CAS name wins, then the account email, then the user ID.

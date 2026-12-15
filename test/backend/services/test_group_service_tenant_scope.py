@@ -228,7 +228,10 @@ def test_admin_batch_delete_accepts_a_selection_of_own_groups(mock_get_user, moc
     result = batch_delete_groups([5, 6], "admin-a")
 
     assert result["requested_count"] == 2
-    mock_remove.assert_called_once_with(group_ids=[5, 6], updated_by="admin-a")
+    mock_remove.assert_called_once_with(
+        group_ids=[5, 6], updated_by="admin-a",
+        expected_group_ids=None, expected_member_binding_count=None,
+    )
 
 
 @patch(f"{SERVICE}.remove_group_subtrees")
@@ -246,7 +249,10 @@ def test_su_batch_delete_cascades_across_tenants_without_a_tenant_lookup(
     batch_delete_groups([7], "su-1")
 
     mock_query.assert_not_called()
-    mock_remove.assert_called_once_with(group_ids=[7], updated_by="su-1")
+    mock_remove.assert_called_once_with(
+        group_ids=[7], updated_by="su-1",
+        expected_group_ids=None, expected_member_binding_count=None,
+    )
 
 
 @patch(f"{SERVICE}.move_group_subtree")

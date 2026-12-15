@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import GroupDeleteModal from "@/app/resource-manage/components/resources/group-tree/GroupDeleteModal";
 import {
   GroupDeleteRejectionError,
+  GroupDeleteScopeChangedError,
   type Group,
   type GroupDeleteImpact,
 } from "@/services/groupService";
@@ -104,6 +105,7 @@ function previewFor(
       (sum, group) => sum + (group.user_count ?? 0),
       0
     ),
+    group_ids: [rootId, ...descendants.map((group) => group.group_id)],
     group_names: [byId.get(rootId)!.group_name],
     descendant_names: descendants.map((group) => group.group_name),
     member_names: memberNames,
@@ -248,7 +250,12 @@ describe("non-empty group opens on the cascade confirm", () => {
     fireEvent.click(cascadeButton());
 
     await waitFor(() =>
-      expect(batchDeleteGroups).toHaveBeenCalledWith([VIEWED.group_id])
+      expect(batchDeleteGroups).toHaveBeenCalledWith(
+        [VIEWED.group_id],
+        expect.objectContaining({
+          expectedMemberBindingCount: expect.any(Number),
+        })
+      )
     );
     // The preview was read twice: on open and immediately before executing.
     expect(previewGroupsDeletion).toHaveBeenCalledTimes(2);
@@ -438,7 +445,12 @@ describe("pre-execution recheck closes the confirm-to-delete window", () => {
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.click(cascadeButton());
     await waitFor(() =>
-      expect(batchDeleteGroups).toHaveBeenCalledWith([VIEWED.group_id])
+      expect(batchDeleteGroups).toHaveBeenCalledWith(
+        [VIEWED.group_id],
+        expect.objectContaining({
+          expectedMemberBindingCount: expect.any(Number),
+        })
+      )
     );
   });
 
@@ -460,6 +472,73 @@ describe("pre-execution recheck closes the confirm-to-delete window", () => {
     expect(deleteGroup).not.toHaveBeenCalled();
     // The dialog stays open on the last known numbers.
     expect(cascadeButton()).toBeEnabled();
+  });
+});
+
+describe("equal-count scope changes and server-side scope conflicts", () => {
+  it("does not delete when the counts match but the group ID set changed", async () => {
+    renderModal();
+    await awaitPreviewSettled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(cascadeButton()).toBeEnabled();
+
+    // An empty child was moved out and another moved in: the descendant and
+    // binding counts are identical, but the actual deletion set differs.
+    previewGroupsDeletion.mockImplementation(async () => ({
+      ...previewFor(VIEWED.group_id, FLAT, VIEWED_MEMBER_NAMES),
+      group_ids: [VIEWED.group_id, CHILD.group_id, 999],
+    }));
+    fireEvent.click(cascadeButton());
+
+    await waitFor(() =>
+      expect(message.info).toHaveBeenCalledWith(tr("deleteImpactChanged"))
+    );
+    expect(batchDeleteGroups).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(cascadeButton()).toBeDisabled();
+  });
+
+  it("passes the confirmed group IDs and binding count to the cascade delete", async () => {
+    renderModal();
+    await awaitPreviewSettled();
+    fireEvent.click(screen.getByRole("checkbox"));
+
+    fireEvent.click(cascadeButton());
+
+    await waitFor(() =>
+      expect(batchDeleteGroups).toHaveBeenCalledWith([VIEWED.group_id], {
+        expectedGroupIds: [
+          VIEWED.group_id,
+          CHILD.group_id,
+          GRANDCHILD.group_id,
+        ],
+        expectedMemberBindingCount: 6,
+      })
+    );
+  });
+
+  it("refreshes and re-confirms in place when the server reports SCOPE_CHANGED", async () => {
+    const { onClose } = renderModal();
+    await awaitPreviewSettled();
+    fireEvent.click(screen.getByRole("checkbox"));
+
+    // The recheck matches, but the scope changed in the millisecond before the
+    // locked delete: the server refuses with a structured conflict.
+    batchDeleteGroups.mockRejectedValueOnce(
+      new GroupDeleteScopeChangedError("scope changed", [VIEWED.group_id], 6)
+    );
+    fireEvent.click(cascadeButton());
+
+    await waitFor(() =>
+      expect(message.info).toHaveBeenCalledWith(tr("deleteImpactChanged"))
+    );
+    // A state update, not a failure: no error toast, the check is reset and the
+    // preview is refetched so the administrator confirms the new scope.
+    expect(message.error).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(onClose).not.toHaveBeenCalled();
+    // Open + pre-execution recheck + the post-conflict refetch.
+    await waitFor(() => expect(previewGroupsDeletion).toHaveBeenCalledTimes(3));
   });
 });
 
@@ -493,7 +572,7 @@ describe("empty group keeps the plain confirm", () => {
     );
   });
 
-  it("deletes through the single endpoint after a matching recheck", async () => {
+  it("deletes through the single endpoint without a pre-execution recheck", async () => {
     deleteGroup.mockResolvedValue(undefined);
     const { onClose, onDeleted } = renderModal(EMPTY, [EMPTY]);
     await waitFor(() =>
@@ -507,7 +586,9 @@ describe("empty group keeps the plain confirm", () => {
     await waitFor(() =>
       expect(deleteGroup).toHaveBeenCalledWith(EMPTY.group_id)
     );
-    expect(previewGroupsDeletion).toHaveBeenCalledTimes(2);
+    // The plain path trusts the server's locked emptiness check: the preview is
+    // read once on open and never re-read before the single delete.
+    expect(previewGroupsDeletion).toHaveBeenCalledTimes(1);
     expect(message.success).toHaveBeenLastCalledWith(
       "tenantResources.groups.deleted"
     );
@@ -521,34 +602,30 @@ describe("empty group keeps the plain confirm", () => {
     ).toBeNull();
   });
 
-  it("does not plain-delete when the recheck finds a new impact", async () => {
-    renderModal(EMPTY, [EMPTY]);
+  it("deletes an empty group through the single endpoint even when the preview is unavailable", async () => {
+    // The preview endpoint is down, but the local tree judges the group empty.
+    // The plain delete must still reach the server, which checks emptiness
+    // under the tenant lock — an unavailable preview must not block it forever.
+    previewGroupsDeletion.mockRejectedValue(new Error("network down"));
+    deleteGroup.mockResolvedValue(undefined);
+    const { onClose, onDeleted } = renderModal(EMPTY, [EMPTY]);
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: "common.delete" })
       ).toBeEnabled()
     );
 
-    // The group was filled after the preview: the recheck must stop the
-    // delete and switch the dialog to the cascade confirm.
-    previewGroupsDeletion.mockImplementation(async () => ({
-      ...previewFor(EMPTY.group_id, [EMPTY]),
-      descendant_count: 1,
-      member_binding_count: 2,
-      descendant_names: ["新子组"],
-      member_names: ["A", "B"],
-    }));
     clickDelete();
 
-    await screen.findByText(tr("cascadeImpactChildrenCount", { count: 1 }));
-    expect(deleteGroup).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(deleteGroup).toHaveBeenCalledWith(EMPTY.group_id)
+    );
+    expect(message.success).toHaveBeenLastCalledWith(
+      "tenantResources.groups.deleted"
+    );
+    expect(onDeleted).toHaveBeenCalledWith(null);
+    expect(onClose).toHaveBeenCalled();
     expect(batchDeleteGroups).not.toHaveBeenCalled();
-    expect(message.info).toHaveBeenCalledWith(tr("deleteImpactChanged"));
-    expect(
-      screen.getByText(tr("cascadeImpactMembersCount", { count: 2 }))
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "common.delete" })).toBeNull();
-    expect(cascadeButton()).toBeDisabled();
   });
 
   it("switches in place to the cascade confirm when the backend rejects", async () => {
@@ -621,7 +698,12 @@ describe("empty group keeps the plain confirm", () => {
 
     fireEvent.click(cascadeButton());
     await waitFor(() =>
-      expect(batchDeleteGroups).toHaveBeenCalledWith([EMPTY.group_id])
+      expect(batchDeleteGroups).toHaveBeenCalledWith(
+        [EMPTY.group_id],
+        expect.objectContaining({
+          expectedMemberBindingCount: expect.any(Number),
+        })
+      )
     );
   });
 

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { message } from "antd";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import GroupBatchDeleteModal from "@/app/resource-manage/components/resources/group-tree/GroupBatchDeleteModal";
+import { GroupDeleteScopeChangedError } from "@/services/groupService";
 import type { Group, GroupDeleteImpact } from "@/services/groupService";
 
 const { batchDeleteGroups, previewGroupsDeletion } = vi.hoisted(() => ({
@@ -76,6 +77,7 @@ function previewFor(ids: number[], flat: Group[] = FLAT): GroupDeleteImpact {
     member_binding_count: flat
       .filter((group) => covered.has(group.group_id))
       .reduce((sum, group) => sum + (group.user_count ?? 0), 0),
+    group_ids: [...ids, ...cascade],
     group_names: roots.map((group) => group.group_name),
     descendant_names: [...cascade].map((id) => byId.get(id)!.group_name),
     member_names: [],
@@ -252,10 +254,12 @@ describe("batch delete of a selection with a subtree", () => {
     fireEvent.click(deleteButton());
 
     await waitFor(() =>
-      expect(batchDeleteGroups).toHaveBeenCalledWith([
-        ROOT.group_id,
-        LEAF.group_id,
-      ])
+      expect(batchDeleteGroups).toHaveBeenCalledWith(
+        [ROOT.group_id, LEAF.group_id],
+        expect.objectContaining({
+          expectedMemberBindingCount: expect.any(Number),
+        })
+      )
     );
     // The preview was read twice: on open and immediately before executing.
     expect(previewGroupsDeletion).toHaveBeenCalledTimes(2);
@@ -321,7 +325,12 @@ describe("pre-execution recheck closes the confirm-to-delete window", () => {
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.click(deleteButton());
     await waitFor(() =>
-      expect(batchDeleteGroups).toHaveBeenCalledWith([ROOT.group_id])
+      expect(batchDeleteGroups).toHaveBeenCalledWith(
+        [ROOT.group_id],
+        expect.objectContaining({
+          expectedMemberBindingCount: expect.any(Number),
+        })
+      )
     );
   });
 
@@ -350,6 +359,82 @@ describe("pre-execution recheck closes the confirm-to-delete window", () => {
   });
 });
 
+describe("equal-count scope changes and server-side scope conflicts", () => {
+  it("does not delete when the counts match but the group ID set changed", async () => {
+    renderModal([ROOT.group_id]);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", { name: confirmLabel(1, 2, 6) })
+      ).toBeEnabled()
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: confirmLabel(1, 2, 6) })
+    );
+    expect(deleteButton()).toBeEnabled();
+
+    // An empty child swapped for another: identical counts, different set.
+    previewGroupsDeletion.mockImplementation(async (ids: number[]) => ({
+      ...previewFor(ids),
+      group_ids: [ROOT.group_id, CHILD.group_id, 999],
+    }));
+    fireEvent.click(deleteButton());
+
+    await waitFor(() =>
+      expect(message.info).toHaveBeenCalledWith(tr("deleteImpactChanged"))
+    );
+    expect(batchDeleteGroups).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(deleteButton()).toBeDisabled();
+  });
+
+  it("passes the confirmed group IDs and binding count to the batch delete", async () => {
+    renderModal([ROOT.group_id]);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", { name: confirmLabel(1, 2, 6) })
+      ).toBeEnabled()
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: confirmLabel(1, 2, 6) })
+    );
+
+    fireEvent.click(deleteButton());
+
+    await waitFor(() =>
+      expect(batchDeleteGroups).toHaveBeenCalledWith([ROOT.group_id], {
+        expectedGroupIds: [ROOT.group_id, CHILD.group_id, GRANDCHILD.group_id],
+        expectedMemberBindingCount: 6,
+      })
+    );
+  });
+
+  it("refreshes and re-confirms in place when the server reports SCOPE_CHANGED", async () => {
+    const { onClose } = renderModal([ROOT.group_id]);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", { name: confirmLabel(1, 2, 6) })
+      ).toBeEnabled()
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: confirmLabel(1, 2, 6) })
+    );
+
+    batchDeleteGroups.mockRejectedValueOnce(
+      new GroupDeleteScopeChangedError("scope changed", [ROOT.group_id], 6)
+    );
+    fireEvent.click(deleteButton());
+
+    await waitFor(() =>
+      expect(message.info).toHaveBeenCalledWith(tr("deleteImpactChanged"))
+    );
+    expect(message.error).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(onClose).not.toHaveBeenCalled();
+    // Open + pre-execution recheck + the post-conflict refetch.
+    await waitFor(() => expect(previewGroupsDeletion).toHaveBeenCalledTimes(3));
+  });
+});
+
 describe("batch delete of a selection that takes nothing along", () => {
   it("needs no checkbox when no child group and no member binding is affected", async () => {
     const { onClose, onDeleted } = renderModal([EMPTY.group_id]);
@@ -367,7 +452,12 @@ describe("batch delete of a selection that takes nothing along", () => {
     fireEvent.click(deleteButton());
 
     await waitFor(() =>
-      expect(batchDeleteGroups).toHaveBeenCalledWith([EMPTY.group_id])
+      expect(batchDeleteGroups).toHaveBeenCalledWith(
+        [EMPTY.group_id],
+        expect.objectContaining({
+          expectedMemberBindingCount: expect.any(Number),
+        })
+      )
     );
     expect(previewGroupsDeletion).toHaveBeenCalledTimes(2);
     expect(onDeleted).toHaveBeenCalled();

@@ -17,7 +17,7 @@ def database(monkeypatch):
     engine = create_engine("sqlite://")
     mappings = registry()
     classes = {}
-    for name in ["TenantGroupInfo", "TenantGroupUser", "UserAccount"]:
+    for name in ["TenantGroupInfo", "TenantGroupUser", "UserAccount", "UserTenant"]:
         original = getattr(group, name)
         columns = [Column(c.name, JSON() if isinstance(c.type, (ARRAY, JSONB)) else c.type.copy(),
                           primary_key=c.primary_key, nullable=True) for c in original.__table__.columns]
@@ -60,13 +60,15 @@ def _memberships(insert):
     """Six active bindings in root 1's subtree, one in root 5, none in root 6.
 
     u1 sits in the parent and a child, u2 in two children plus a duplicate
-    row: bindings count per membership row, not per distinct person.
+    row: bindings count per membership row, not per distinct person. Every
+    sampled user holds an active relationship with tenant a, the groups' tenant.
     """
     for row_id, gid, uid in [(1, 1, "u1"), (2, 2, "u1"), (3, 2, "u2"), (4, 3, "u2"),
                              (5, 4, "u3"), (6, 5, "u4"), (7, 2, "u2")]:
         insert("TenantGroupUser", group_user_id=row_id, group_id=gid, user_id=uid)
     for uid in ["u1", "u2", "u3", "u4"]:
         insert("UserAccount", user_id=uid, user_email=f"{uid}@example.com")
+        insert("UserTenant", user_tenant_id=int(uid[1:]), user_id=uid, tenant_id="a")
 
 
 def test_preview_counts_the_whole_subtree_per_binding(database):
@@ -133,6 +135,7 @@ def test_preview_empty_group_reports_zeros(database):
         "selected_count": 1,
         "descendant_count": 0,
         "member_binding_count": 0,
+        "group_ids": [6],
         "group_names": ["g6"],
         "descendant_names": [],
         "member_sample": [],
@@ -192,6 +195,7 @@ def test_preview_caps_descendant_names_and_member_sample(database):
         insert("TenantGroupInfo", group_id=gid, tenant_id="a", group_name=f"g{gid}",
                parent_group_id=1, group_path=f"/1/{gid}/")
         insert("TenantGroupUser", group_user_id=gid, group_id=gid, user_id=f"u{gid}")
+        insert("UserTenant", user_tenant_id=gid, user_id=f"u{gid}", tenant_id="a")
 
     result = group.preview_group_subtree_deletion([1])
 
@@ -280,6 +284,10 @@ def test_preview_sample_keeps_a_binding_whose_account_is_gone(database):
     insert("TenantGroupUser", group_user_id=1, group_id=1, user_id="u1")
     insert("UserAccount", user_id="u1", user_email="u1@example.com", delete_flag="Y")
     insert("TenantGroupUser", group_user_id=2, group_id=1, user_id="u2")
+    # Both users still hold an active tenant relationship, so both are sampled
+    # even though their account email is gone.
+    insert("UserTenant", user_tenant_id=1, user_id="u1", tenant_id="a")
+    insert("UserTenant", user_tenant_id=2, user_id="u2", tenant_id="a")
 
     result = group.preview_group_subtree_deletion([1])
 
@@ -290,3 +298,62 @@ def test_preview_sample_keeps_a_binding_whose_account_is_gone(database):
         {"user_id": "u1", "username": ""},
         {"user_id": "u2", "username": ""},
     ]
+
+
+def test_preview_sample_skips_a_cross_tenant_historical_binding(database):
+    """A binding whose user belongs to another tenant is counted but never named.
+
+    Before the tenant-scope check existed, a user could be bound to a group of a
+    tenant they no longer belong to. The preview must not leak that foreign
+    identity into this tenant's confirmation dialog: the binding still counts
+    (the cascade unbinds it) but its email/CAS name is withheld from the sample.
+    """
+    insert, _ = database
+    insert("TenantGroupInfo", group_id=1, tenant_id="a", group_name="g1", group_path="/1/")
+    # u_foreign is bound to tenant a's group but only holds a relationship with b.
+    insert("TenantGroupUser", group_user_id=1, group_id=1, user_id="u_foreign")
+    insert("UserAccount", user_id="u_foreign", user_email="foreign@b.example.com")
+    insert("UserTenant", user_tenant_id=1, user_id="u_foreign", tenant_id="b")
+    # u_own is a normal member of tenant a.
+    insert("TenantGroupUser", group_user_id=2, group_id=1, user_id="u_own")
+    insert("UserAccount", user_id="u_own", user_email="own@a.example.com")
+    insert("UserTenant", user_tenant_id=2, user_id="u_own", tenant_id="a")
+
+    result = group.preview_group_subtree_deletion([1])
+
+    # Both bindings are unbound by the cascade, so both count.
+    assert result["member_binding_count"] == 2
+    # Only the in-tenant user is named; the foreign email never appears.
+    assert result["member_sample"] == [{"user_id": "u_own", "username": "own@a.example.com"}]
+
+
+def test_preview_sample_skips_a_binding_whose_tenant_relationship_is_soft_deleted(database):
+    insert, _ = database
+    insert("TenantGroupInfo", group_id=1, tenant_id="a", group_name="g1", group_path="/1/")
+    insert("TenantGroupUser", group_user_id=1, group_id=1, user_id="u_gone")
+    insert("UserAccount", user_id="u_gone", user_email="gone@a.example.com")
+    insert("UserTenant", user_tenant_id=1, user_id="u_gone", tenant_id="a", delete_flag="Y")
+    insert("TenantGroupUser", group_user_id=2, group_id=1, user_id="u_here")
+    insert("UserAccount", user_id="u_here", user_email="here@a.example.com")
+    insert("UserTenant", user_tenant_id=2, user_id="u_here", tenant_id="a")
+
+    result = group.preview_group_subtree_deletion([1])
+
+    assert result["member_binding_count"] == 2
+    assert result["member_sample"] == [{"user_id": "u_here", "username": "here@a.example.com"}]
+
+
+def test_preview_reports_the_whole_subtree_group_ids(database):
+    """group_ids names every group the cascade removes, roots included, stable order."""
+    insert, _ = database
+    _tree(insert)
+    _memberships(insert)
+
+    result = group.preview_group_subtree_deletion([1])
+
+    # Root 1 plus its descendants 2, 3, 4; shallowest first, ties by group ID.
+    assert result["group_ids"] == [1, 2, 3, 4]
+    # A nested selection still names the de-duplicated union once.
+    assert group.preview_group_subtree_deletion([1, 2])["group_ids"] == [1, 2, 3, 4]
+    # Disjoint roots name both subtrees: roots first (both depth 1), then descendants.
+    assert group.preview_group_subtree_deletion([1, 5])["group_ids"] == [1, 5, 2, 3, 4]

@@ -10,6 +10,8 @@ import { getDescendantIds } from "@/hooks/group/groupDisplay";
 import {
   batchDeleteGroups,
   previewGroupsDeletion,
+  isSameDeletionScope,
+  GroupDeleteScopeChangedError,
   type Group,
 } from "@/services/groupService";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
@@ -58,11 +60,13 @@ const MAX_LISTED_NAMES = 8;
  * checkbox. The button never enables while the selection is empty.
  *
  * Immediately before executing, the dialog re-reads the preview bypassing the
- * cache and compares it with the numbers on screen: unchanged → execute;
- * changed → update the summary, reset the checkbox and ask for a fresh
- * confirmation; recheck failed → do not delete. The residual millisecond
- * window between recheck and execution is covered by the server-side delete,
- * which holds the tenant lock while it collects the subtrees.
+ * cache and compares the whole group ID set plus the binding count with what is
+ * on screen: unchanged → execute; changed → update the summary, reset the
+ * checkbox and ask for a fresh confirmation; recheck failed → do not delete.
+ * The confirmed scope is sent with the delete, and the server re-validates it
+ * under the tenant lock, so the residual millisecond window between recheck and
+ * execution cannot remove a different set of groups: a changed scope comes back
+ * as a conflict that refreshes the preview and asks again.
  */
 export default function GroupBatchDeleteModal({
   open,
@@ -245,16 +249,21 @@ export default function GroupBatchDeleteModal({
         return;
       }
       if (
-        fresh.selected_count !== selectedCount ||
-        fresh.descendant_count !== descendantCount ||
-        fresh.member_binding_count !== memberCount
+        preview
+          ? !isSameDeletionScope(fresh, preview)
+          : fresh.selected_count !== selectedCount ||
+            fresh.descendant_count !== descendantCount ||
+            fresh.member_binding_count !== memberCount
       ) {
         queryClient.setQueryData(previewQueryKey, fresh);
         setConfirmed(false);
         message.info(t("tenantResources.groups.deleteImpactChanged"));
         return;
       }
-      const result = await batchDeleteGroups(groupIds);
+      const result = await batchDeleteGroups(groupIds, {
+        expectedGroupIds: fresh.group_ids,
+        expectedMemberBindingCount: fresh.member_binding_count,
+      });
       message.success(
         t("tenantResources.groups.batchDeleteDone", {
           count: result.deleted_count,
@@ -263,6 +272,14 @@ export default function GroupBatchDeleteModal({
       onDeleted();
       onClose();
     } catch (error) {
+      if (error instanceof GroupDeleteScopeChangedError) {
+        // The scope changed between the recheck and the locked delete: refresh
+        // the preview in place, reset the check and ask again. Not a failure.
+        setConfirmed(false);
+        void queryClient.resetQueries({ queryKey: previewQueryKey });
+        message.info(t("tenantResources.groups.deleteImpactChanged"));
+        return;
+      }
       message.error(
         getTenantResourceLimitMessage(error, t) ||
           (error instanceof Error

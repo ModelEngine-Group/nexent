@@ -247,6 +247,110 @@ describe("member table column filters", () => {
     expect(removeMembers.mock.calls[0][1]).toEqual(["alice"]);
   });
 
+  it("keeps a selection hidden by a filter when another visible row is ticked", async () => {
+    const { container } = renderPanel();
+    await screen.findAllByText("alice@test");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "tenantResources.groups.memberBatchMode",
+      })
+    );
+    const rowCheckboxes = await screen.findAllByRole("checkbox", {
+      name: "Select row",
+    });
+    // Tick alice.
+    fireEvent.click(rowCheckboxes[0]);
+    await screen.findByText(
+      translation("tenantResources.groups.selectedMemberCount", { count: 1 })
+    );
+
+    // Filter to bob: alice is hidden, so the effective selection is empty even
+    // though alice is still remembered.
+    openFilter(container, 0);
+    fireEvent.change(
+      screen.getByPlaceholderText("tenantResources.groups.searchEmailOrName"),
+      { target: { value: "bob" } }
+    );
+    fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
+    await waitFor(() => expect(screen.queryByText("alice@test")).toBeNull());
+    expect(
+      screen.getByText("tenantResources.groups.selectMembersFirst")
+    ).toBeInTheDocument();
+
+    // Tick bob, the only visible row. The hidden alice must survive the merge.
+    const visibleCheckboxes = screen.getAllByRole("checkbox", {
+      name: "Select row",
+    });
+    fireEvent.click(visibleCheckboxes[0]);
+    await screen.findByText(
+      translation("tenantResources.groups.selectedMemberCount", { count: 1 })
+    );
+
+    // Clear the filter: alice comes back and is still selected → both counted.
+    // Before the merge fix, ticking bob overwrote the selection and alice was lost.
+    openFilter(container, 0);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "tenantResources.groups.filterReset",
+      })
+    );
+    await screen.findAllByText("alice@test");
+    await screen.findByText(
+      translation("tenantResources.groups.selectedMemberCount", { count: 2 })
+    );
+  });
+
+  it("batch-removes only the visible selected rows after a hidden selection is merged", async () => {
+    const { container } = renderPanel();
+    await screen.findAllByText("alice@test");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "tenantResources.groups.memberBatchMode",
+      })
+    );
+    const rowCheckboxes = await screen.findAllByRole("checkbox", {
+      name: "Select row",
+    });
+    fireEvent.click(rowCheckboxes[0]); // alice
+
+    // Hide alice behind a bob-only filter, then tick bob.
+    openFilter(container, 0);
+    fireEvent.change(
+      screen.getByPlaceholderText("tenantResources.groups.searchEmailOrName"),
+      { target: { value: "bob" } }
+    );
+    fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
+    await waitFor(() => expect(screen.queryByText("alice@test")).toBeNull());
+    const visibleCheckboxes = screen.getAllByRole("checkbox", {
+      name: "Select row",
+    });
+    fireEvent.click(visibleCheckboxes[0]); // bob
+    await screen.findByText(
+      translation("tenantResources.groups.selectedMemberCount", { count: 1 })
+    );
+
+    const removeButtons = screen.getAllByRole("button", {
+      name: "tenantResources.groups.removeMember",
+    });
+    const batchRemoveButton = removeButtons.find((button) =>
+      button.textContent?.includes("tenantResources.groups.removeMember")
+    );
+    if (!batchRemoveButton)
+      throw new Error("The action bar has no remove button");
+    fireEvent.click(batchRemoveButton);
+
+    // Only bob is visible and selected; the hidden alice is not removed.
+    expect(confirmation().title).toBe(
+      translation("tenantResources.groups.batchRemoveConfirm", {
+        name: "研发部",
+        count: 1,
+      })
+    );
+    await confirmation().onOk?.();
+    expect(removeMembers).toHaveBeenCalledTimes(1);
+    expect(removeMembers.mock.calls[0][1]).toEqual(["bob"]);
+  });
+
   it("clears every column filter when the viewed group changes", async () => {
     const { container, rerender } = renderPanel();
     await screen.findAllByText("alice@test");

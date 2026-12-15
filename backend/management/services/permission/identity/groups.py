@@ -480,8 +480,19 @@ def move_group(group_id: int, new_parent_id: Optional[int], user_id: str) -> Dic
     }
 
 
-def batch_delete_groups(group_ids: List[int], user_id: str) -> Dict[str, Any]:
-    """Cascade delete of the requested roots and their active subtrees in one transaction."""
+def batch_delete_groups(
+    group_ids: List[int],
+    user_id: str,
+    expected_group_ids: Optional[List[int]] = None,
+    expected_member_binding_count: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Cascade delete of the requested roots and their active subtrees in one transaction.
+
+    When the caller passes the scope it confirmed (expected_group_ids and/or
+    expected_member_binding_count), the database layer re-validates it under the
+    tenant lock and refuses a changed scope with a structured SCOPE_CHANGED
+    rejection; passing neither keeps the historical unconditional behaviour.
+    """
     if not group_ids:
         raise ValidationError("group_ids is required for batch deletion")
 
@@ -498,7 +509,12 @@ def batch_delete_groups(group_ids: List[int], user_id: str) -> Dict[str, Any]:
     # check precedes the cascade, which looks groups up by ID alone.
     _require_groups_in_tenant(group_ids, user_info)
 
-    result = remove_group_subtrees(group_ids=group_ids, updated_by=user_id)
+    result = remove_group_subtrees(
+        group_ids=group_ids,
+        updated_by=user_id,
+        expected_group_ids=expected_group_ids,
+        expected_member_binding_count=expected_member_binding_count,
+    )
 
     logger.info(
         f"Batch deleted {result['deleted_count']} groups "

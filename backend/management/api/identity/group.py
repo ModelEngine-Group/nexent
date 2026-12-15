@@ -110,7 +110,12 @@ async def batch_delete_groups_endpoint(
         # Get current user ID from token
         user_id, operator_tenant_id = get_current_user_id(authorization)
 
-        result = batch_delete_groups(group_ids=request.group_ids, user_id=user_id)
+        result = batch_delete_groups(
+            group_ids=request.group_ids,
+            user_id=user_id,
+            expected_group_ids=request.expected_group_ids,
+            expected_member_binding_count=request.expected_member_binding_count,
+        )
 
         logger.info(f"Batch deleted {result['deleted_count']} groups by user {user_id}")
 
@@ -133,6 +138,13 @@ async def batch_delete_groups_endpoint(
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc))
     except ValidationError as exc:
         logger.warning(f"Batch group deletion validation error: {str(exc)}")
+        payload = getattr(exc, "payload", None)
+        if isinstance(payload, dict):
+            # A confirmed scope that changed under the tenant lock is a conflict,
+            # not a bad request: the client refreshes its preview and re-confirms.
+            if payload.get("reason") == "SCOPE_CHANGED":
+                return JSONResponse(status_code=HTTPStatus.CONFLICT, content=payload)
+            return JSONResponse(status_code=HTTPStatus.BAD_REQUEST, content=payload)
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
     except UnauthorizedError as exc:
         logger.warning(f"Unauthorized batch group deletion attempt: {str(exc)}")

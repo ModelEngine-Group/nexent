@@ -46,6 +46,7 @@ PREVIEW = {
     "selected_count": 1,
     "descendant_count": 2,
     "member_binding_count": 6,
+    "group_ids": [5, 6, 7],
     "group_names": ["G1"],
     "descendant_names": ["G2", "G3"],
     "member_names": ["Zhang Wei", "Li Na"],

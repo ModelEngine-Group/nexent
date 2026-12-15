@@ -1061,7 +1061,18 @@ export default function GroupMembersPanel({
             canManage && selectMode
               ? {
                   selectedRowKeys: effectiveSelectedMemberIds,
-                  onChange: (keys) => setSelectedMemberIds(keys as string[]),
+                  onChange: (keys) => {
+                    // antd only reports the visible rows' selection state, so
+                    // overwriting the whole selection would drop keys hidden by
+                    // a column filter. Keep the hidden keys and let the visible
+                    // rows follow the reported keys: clearing the filter then
+                    // restores the earlier selection instead of losing it.
+                    const nextVisible = keys as string[];
+                    const hidden = selectedMemberIds.filter(
+                      (id) => !visibleMemberIds.has(id)
+                    );
+                    setSelectedMemberIds([...hidden, ...nextVisible]);
+                  },
                   // A person who is here through a child department cannot be
                   // unbound from this group, so their checkbox is dead weight.
                   getCheckboxProps: (record) => ({

@@ -11,8 +11,11 @@ import {
   batchDeleteGroups,
   deleteGroup,
   previewGroupsDeletion,
+  isSameDeletionScope,
   GroupDeleteRejectionError,
+  GroupDeleteScopeChangedError,
   type Group,
+  type GroupDeleteImpact,
 } from "@/services/groupService";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 import DeleteImpactSummary, {
@@ -59,13 +62,15 @@ const MAX_LISTED_NAMES = 5;
  * undone, the danger button only unlocks after an explicit checkbox
  * confirmation, and the checkbox resets whenever new preview numbers arrive.
  *
- * Immediately before executing either delete, the dialog re-reads the
- * preview bypassing the cache and compares it with the numbers on screen:
- * unchanged → execute; changed → update the summary, reset the checkbox and
- * ask for a fresh confirmation; recheck failed → do not delete. This closes
- * the confirm→execute concurrency window down to milliseconds; the residual
- * window is covered by the server-side delete, which holds the tenant lock
- * and re-validates (the single delete refuses a non-empty group outright).
+ * Immediately before executing the cascade, the dialog re-reads the preview
+ * bypassing the cache and compares the whole group ID set plus the binding
+ * count with what is on screen: unchanged → execute (passing that scope to the
+ * server, which re-validates it under the tenant lock); changed → update the
+ * summary, reset the checkbox and ask for a fresh confirmation; recheck failed
+ * → do not delete. The plain empty-group delete skips the recheck and calls the
+ * single endpoint directly: the server checks emptiness under the tenant lock
+ * and refuses a non-empty group, so an unavailable preview never blocks
+ * deleting a genuinely empty group.
  *
  * If the single delete is refused because someone filled the group after the
  * dialog opened, the refusal switches the dialog in place to the cascade
@@ -245,26 +250,32 @@ export default function GroupDeleteModal({
   /**
    * Re-read the authoritative impact immediately before executing, bypassing
    * the cache: the confirmation may be minutes old and other administrators
-   * may have changed the subtree since. "match" → the caller may execute;
-   * "changed" → the summary now shows the fresh numbers and the checkbox is
-   * reset, so the caller must not execute; "failed" → the scope is unknown,
-   * so the caller must not execute either. A theoretical window remains
-   * between this recheck and the delete itself; it is milliseconds wide and
-   * the server-side delete holds the tenant lock and re-validates, which is
+   * may have changed the subtree since. The fresh preview is returned when the
+   * scope is unchanged (the caller may execute and pass it as the confirmed
+   * scope); "changed" → the summary now shows the fresh numbers and the
+   * checkbox is reset, so the caller must not execute; "failed" → the scope is
+   * unknown, so the caller must not execute either. The comparison uses the
+   * whole group ID set plus the binding count, so an equal-count swap of empty
+   * children is still detected. A theoretical window remains between this
+   * recheck and the delete itself; it is milliseconds wide and the server-side
+   * delete holds the tenant lock and re-validates the confirmed scope, which is
    * acceptable.
    */
-  const recheckImpact = async (): Promise<"match" | "changed" | "failed"> => {
-    let fresh;
+  const recheckImpact = async (): Promise<
+    GroupDeleteImpact | "changed" | "failed"
+  > => {
+    let fresh: GroupDeleteImpact;
     try {
       fresh = await previewGroupsDeletion([group!.group_id]);
     } catch {
       return "failed";
     }
-    if (
-      fresh.descendant_count === descendants &&
-      fresh.member_binding_count === bindings
-    ) {
-      return "match";
+    const unchanged = preview
+      ? isSameDeletionScope(fresh, preview)
+      : fresh.descendant_count === descendants &&
+        fresh.member_binding_count === bindings;
+    if (unchanged) {
+      return fresh;
     }
     queryClient.setQueryData(["group-delete-impact", groupId], fresh);
     setCascadeConfirmed(false);
@@ -276,12 +287,13 @@ export default function GroupDeleteModal({
     if (!group) return;
     setSubmitting(true);
     try {
-      const recheck = await recheckImpact();
-      if (recheck === "failed") {
-        message.error(t("tenantResources.groups.deleteImpactRecheckFailed"));
-        return;
-      }
-      if (recheck === "changed") return;
+      // The plain path only runs for a group the local tree judges empty (no
+      // descendants, no members, no rejection). It calls the single delete
+      // directly without a preview recheck: the server re-checks emptiness
+      // under the tenant lock (remove_empty_group) and refuses a non-empty
+      // group, which switches this dialog to the cascade confirm below. Gating
+      // the plain delete on the preview would make an unavailable preview
+      // block deleting a genuinely empty group forever.
       await deleteGroup(group.group_id);
       message.success(t("tenantResources.groups.deleted"));
       onDeleted(group.parent_group_id ?? null);
@@ -326,7 +338,10 @@ export default function GroupDeleteModal({
         return;
       }
       if (recheck === "changed") return;
-      const result = await batchDeleteGroups([group.group_id]);
+      const result = await batchDeleteGroups([group.group_id], {
+        expectedGroupIds: recheck.group_ids,
+        expectedMemberBindingCount: recheck.member_binding_count,
+      });
       message.success(
         t("tenantResources.groups.batchDeleteDone", {
           count: result.deleted_count,
@@ -335,6 +350,16 @@ export default function GroupDeleteModal({
       onDeleted(group.parent_group_id ?? null);
       onClose();
     } catch (error) {
+      if (error instanceof GroupDeleteScopeChangedError) {
+        // The scope changed between the recheck and the locked delete: refresh
+        // the preview in place, reset the check and ask again. Not a failure.
+        setCascadeConfirmed(false);
+        void queryClient.resetQueries({
+          queryKey: ["group-delete-impact", groupId],
+        });
+        message.info(t("tenantResources.groups.deleteImpactChanged"));
+        return;
+      }
       message.error(
         getTenantResourceLimitMessage(error, t) ||
           (error instanceof Error

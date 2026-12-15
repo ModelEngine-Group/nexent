@@ -1055,7 +1055,33 @@ def test_batch_delete_groups_success(mock_remove_subtrees, mock_query_groups, mo
     assert result["unbound_member_count"] == 4
     assert result["requested_count"] == 1
     assert result["deleted_group_ids"] == [5, 6, 7]
-    mock_remove_subtrees.assert_called_once_with(group_ids=[5], updated_by="test_user")
+    mock_remove_subtrees.assert_called_once_with(
+        group_ids=[5], updated_by="test_user",
+        expected_group_ids=None, expected_member_binding_count=None,
+    )
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.permission.identity.groups.remove_group_subtrees')
+def test_batch_delete_groups_passes_the_confirmed_scope_through(
+        mock_remove_subtrees, mock_query_groups, mock_get_user, mock_user_info):
+    """The expected scope the client confirmed reaches the database layer unchanged."""
+    mock_get_user.return_value = mock_user_info
+    mock_query_groups.return_value = [{"group_id": 5, "tenant_id": "test_tenant"}]
+    mock_remove_subtrees.return_value = {
+        "deleted_group_ids": [5, 6], "deleted_count": 2, "unbound_member_count": 1,
+    }
+
+    batch_delete_groups(
+        group_ids=[5], user_id="test_user",
+        expected_group_ids=[5, 6], expected_member_binding_count=1,
+    )
+
+    mock_remove_subtrees.assert_called_once_with(
+        group_ids=[5], updated_by="test_user",
+        expected_group_ids=[5, 6], expected_member_binding_count=1,
+    )
 
 
 @patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
