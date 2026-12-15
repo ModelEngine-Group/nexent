@@ -1,0 +1,44 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: MEM-RECORD-D3-001
+  feature_id: F-120
+  business_rule_ids: [F-120-RULE-01]
+  title: Respect Agent record status during vector search
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify the search API follows the persisted lifecycle of an indexed Agent record.
+  preconditions:
+  - An isolated test identity, prepared basic Agent and configured real embedding model are available.
+  test_data:
+    content: A unique synthetic marker in one case-owned Agent memory.
+  steps:
+  - order: 1
+    action: Create an active Agent record and search by its unique marker.
+    expected: The record ID appears in the results.
+  - order: 2
+    action: Disable the record and repeat the same search.
+    expected: The record remains accessible with disabled status and is absent from search.
+  - order: 3
+    action: Reactivate the record and repeat the same search.
+    expected: The same record ID is searchable again.
+  - order: 4
+    action: Delete the record and repeat the search and the record detail read.
+    expected: The record disappears from search and the detail endpoint returns 404.
+  expected_results:
+  - The same record ID is returned only while active.
+  forbidden_side_effects:
+  - A record owned by another test is never updated or deleted.
+  observations: [Record ID, saved lifecycle status and search inclusion. Use synthetic content only.]
+  cleanup: [Delete and verify removal of the case-owned record even if an assertion fails.]
+  integration_boundary:
+  - Real Management record and search endpoints, PostgreSQL lifecycle state, real embedding model and Elasticsearch.
+  acceptance:
+  - id: AC-01
+    description: Search visibility follows create, disable, reactivate and delete for the same indexed record.
+    steps: [1, 2, 3, 4]
+    expected_results: [1]
+    forbidden_side_effects: [1]

@@ -62,17 +62,22 @@ def read_prompt_memory_settings(
         return PromptMemorySettings([items[scope] for scope in ("tenant", "user") if scope in items], top_k)
 
 
-def read_prompt_memory_hits(request: MemorySearchRequest, ids: list[int]) -> dict[int, dict]:
+def read_prompt_memory_hits(
+    request: MemorySearchRequest, ids: list[int], *, allow_any_agent: bool = False,
+) -> dict[int, dict]:
     """Recheck current ownership and status of vector hits against PostgreSQL."""
     if not ids:
         return {}
     row = MemoryRecord
     with get_db_session() as session:
-        records = session.scalars(select(row).where(
+        query = select(row).where(
             row.memory_id.in_(ids), row.tenant_id == request.tenant_id, row.user_id == request.user_id,
-            row.agent_id == request.agent_id, row.layer == "agent", row.memory_type == "short_term",
+            row.layer == "agent", row.memory_type == "short_term",
             row.status == "active", row.delete_flag == "N",
-        )).all()
+        )
+        if request.agent_id is not None or not allow_any_agent:
+            query = query.where(row.agent_id == request.agent_id)
+        records = session.scalars(query).all()
         return {record.memory_id: {
             "content": record.content,
             "status": record.status,

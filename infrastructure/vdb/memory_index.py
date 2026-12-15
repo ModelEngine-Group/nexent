@@ -145,6 +145,13 @@ class MemoryIndexService:
             )
             return False
 
+    def update_record_status(self, memory_id: int, index_name: str, status: str) -> None:
+        """Update lifecycle metadata on an indexed record without re-embedding."""
+        try:
+            self.vdb_core.update_chunk(index_name, str(memory_id), {"metadata": {"status": status}})
+        except Exception:
+            logger.exception("update_record_status failed for %s", memory_id)
+
     def delete_record(self, memory_id: int, index_name: str) -> bool:
         """Remove a single memory document from ES."""
         try:

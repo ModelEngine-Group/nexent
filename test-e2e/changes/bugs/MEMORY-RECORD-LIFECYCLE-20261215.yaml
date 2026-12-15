@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: MEMORY-RECORD-LIFECYCLE-20261215
+  change_type: bugfix
+  bug_id: BUG-MEMORY-RECORD-LIFECYCLE
+  title: Enforce Agent memory status across vector search
+  description: Synchronize status metadata and verify indexed candidates against the current database record.
+  observed_behavior: Memory search can return disabled or deleted records still present in Elasticsearch.
+  expected_behavior: Search returns only current, active records in the authorized scope even if the index is stale.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The existing record case proves recall while active but does not verify recall after status changes.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-120, F-123]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [API-120, API-121, AGT-051]
+    added: [MEM-RECORD-D3-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Discard stale hits when PostgreSQL does not confirm an active, scoped memory.
+    - Synchronize status-only edits without embedding the content again.
+    - Use the new status when a content and status edit rebuilds the document.
+    test_selectors:
+    - test/backend/services/test_memory_index_service.py
+    - test/backend/services/test_memory_record_service.py
+    - test/backend/services/test_memory_retrieval_service.py
+    - test/backend/runtime/test_memory_preparation.py
+    reason: Controlled storage boundaries expose failure modes that a healthy real deployment cannot reproduce reliably.

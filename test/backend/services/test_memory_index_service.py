@@ -159,6 +159,7 @@ def service():
     fake_vdb.hybrid_search = MagicMock(name="vdb.hybrid_search", return_value=[])
     fake_vdb.create_index = MagicMock(name="vdb.create_index", return_value=True)
     fake_vdb.create_chunk = MagicMock(name="vdb.create_chunk", return_value=True)
+    fake_vdb.update_chunk = MagicMock(name="vdb.update_chunk")
     fake_vdb.delete_index = MagicMock(name="vdb.delete_index", return_value=True)
     fake_vdb.delete_chunk = MagicMock(name="vdb.delete_chunk", return_value=True)
     svc = memory_index_service.MemoryIndexService(vdb_core=fake_vdb)
@@ -350,3 +351,13 @@ def test_safe_score_preview_handles_empty_none_and_invalid_responses():
             raise RuntimeError("invalid response")
 
     assert memory_index_service._safe_score_preview(BrokenResponse()) is None
+
+
+@pytest.mark.parametrize("failure", [None, RuntimeError("index unavailable")])
+def test_update_record_status_only_patches_status(service, failure):
+    service.vdb_core.update_chunk.side_effect = failure
+
+    service.update_record_status(9, "mem_index", "disabled")
+
+    service.vdb_core.update_chunk.assert_called_once_with("mem_index", "9", {"metadata": {"status": "disabled"}})
+    service.vdb_core.create_chunk.assert_not_called()
